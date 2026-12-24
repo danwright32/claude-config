@@ -142,7 +142,7 @@ const mergeRow = merge
 const heldRow = held
 const his = (r: TickRow, needs: string) => ({ ...r, needs })
 
-test('the tool takes rows only where every row that needs Dan is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
+test('the tool takes rows only where every row the morning offered is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
   const merge = (k: number) => his(mergeRow(k), 'loosens-access')
   const held = (k: number) => his(heldRow(k), 'spending')
   const rows = [merge(1), held(1)]
@@ -236,12 +236,16 @@ test('a row settled is held to the same facts as one asked: it is one this morni
   expect(problem({ rows: [row('7.1')] }, offers('7.1', '7.2'))).toContain('7.2 is missing')
 })
 
-test('a row already put to Dan is never settled without him after that, and can be asked again (#5715)', () => {
+test('a row already put to Dan is asked again whatever is said of it, and never settled without him (#5715)', () => {
   const put: Offered = { ...offers('4.1', '4.2'), put: new Set(['4.1']) }
-  const said = problem({ rows: [row('4.1'), row('4.2')] }, put)
-  expect(said).toContain('row 4.1 was already put to Dan')
-  expect(said).not.toContain('row 4.2')
-  const read = ok({ rows: [row('4.1', { needs: 'spending' }), row('4.2')] }, put)
-  expect(read.rows.map(r => r.n)).toEqual(['4.1'])
-  expect(read.settled.map(r => r.n)).toEqual(['4.2'])
+  for (const again of [row('4.1'), row('4.1', { needs: 'spending' })]) {
+    const read = ok({ rows: [again, row('4.2')] }, put)
+    expect(read.rows.map(r => r.n)).toEqual(['4.1'])
+    expect(read.settled.map(r => r.n)).toEqual(['4.2'])
+  }
+})
+
+test('a question put to him during an interview with no reason given can be asked a second time, during it or after (#5715)', () => {
+  const put: Offered = { ...offers('3.1'), put: new Set(['3.1']) }
+  for (const interview of [true, false]) expect(ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' })] }, put, { said: [], interview }).rows.map(r => r.n)).toEqual(['3.1'])
 })

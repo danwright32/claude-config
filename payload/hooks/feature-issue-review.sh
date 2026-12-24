@@ -501,7 +501,7 @@ if [ -n "$pending" ]; then
         "$(shell_word "$SELF_DIR/lib/issue-spool.sh")" "$(shell_word "$proj")" \
         "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || true
     else
-      printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the picker is open. There is nothing to run; they stay pending and come back at the next review.\n' \
+      printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the review was filing. There is nothing to run; they stay pending and come back at the next review.\n' \
         >> "$findings_file" 2>/dev/null || true
     fi
   fi

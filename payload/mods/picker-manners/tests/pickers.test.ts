@@ -52,7 +52,7 @@ describe('needsFault', () => {
       expect(needsFault(STATED, { needs })).toContain('"needs"')
     }
   })
-  test('leaving the recommendation off a question gets it past nothing (#5715)', () => {
+  test('a question with no true reason is refused whether or not it recommends an answer (#5715)', () => {
     for (const options of [['Merge (Recommended)', 'Wait'], ['Merge', 'Wait']]) {
       expect(needsFault(put('Every check passed. Merge it?', options), { needs: 'security' })).toContain('Nothing was asked')
       expect(needsFault(put('Every check passed. Merge it?', options), {})).toContain('Nothing was asked')
@@ -80,12 +80,20 @@ describe('needsFault', () => {
       'Delete all rows from the branches table that were merged?',
       'Delete the stored key?',
       'The branch is merged. Delete the backup table?',
+      'Delete the branch? Its pull request is closed, and it cannot be restored.',
+      "Delete the closed pull request's branch? GitHub can't restore it.",
+      'Delete the branch? Its pull request is closed. Nothing in it was merged.',
+      'Delete the branch of the closed pull request? None of its commits were merged.',
+      'Delete the branch? Its pull request is closed and nobody could restore it.',
+      'Delete the throwaway branch? It would be impossible to restore.',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })
   test('a question written on the line that says why it needs him is read whole', () => {
     const one = 'Needs you: deleting a branch cannot be undone. The branch review/12-1-throwaway was made for a test merge. Delete it now?'
     expect(needsFault([{ question: one, header: 'Branch', multiSelect: false, options: [{ label: 'Delete it (Recommended)', description: 'Nobody needs it.' }, { label: 'Keep it', description: 'Nothing changes.' }] }], { needs: 'cannot-be-undone' })).toContain('restore')
+    for (const reason of ['its commits were never pushed anywhere.', 'it is the only copy of that work.'])
+      expect(needsFault([{ ...put('x')[0] as object, question: `Needs you: ${reason} Delete the branch whose pull request is closed?` }], { needs: 'cannot-be-undone' })).toBeUndefined()
   })
   test("a statement on a database he gave a standing answer for is not a change to a customer's record in another system", () => {
     const needs = 'customer-record'

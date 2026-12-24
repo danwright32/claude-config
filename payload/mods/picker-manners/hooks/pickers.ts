@@ -165,7 +165,7 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
   if (isNeedsKind(needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
     const options = optionsOf(questions[0])
     const asked = question.replace(REASON_SENTENCE, '').trim()
-    const untrue = untrueReason(needs, { question: asked, labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), quote, said })
+    const untrue = untrueReason(needs, { question: asked, labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said })
     if (untrue === undefined) return undefined
     return `Nothing was asked: "${needs}" is not true of this question. ${untrue} List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.`
   }

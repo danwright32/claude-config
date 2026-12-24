@@ -36,10 +36,12 @@ export type MorningIo = {
   /** Where a folder stands: the issues its branch names, and whether it is a checkout of the session's repository. Null when it cannot be read. */
   branchOf: (dir: string) => Promise<{ issues: number[]; own: boolean } | null>
   questionAnswered: (dir: string, n: string, answer: string) => Promise<string[]>
-  questionSettled: (dir: string, n: string, answer: string) => Promise<string[]>
+  questionSettled: (dir: string, n: string, answer: string) => Promise<Recorded>
   leftUnfiled: (n: string) => Promise<string | null>
   his: () => Promise<HisWords>
 }
+
+export type Recorded = { said: string[]; kept: boolean }
 
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
 
@@ -58,6 +60,12 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
   for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
   morningRows = { required }
+}
+export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
+  const added = questions.map((q, k) => [`3.${k + 1}`, q.options ?? []] as const)
+  const put = new Set(morningRows?.put)
+  for (const [n] of added) put.delete(n)
+  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put }
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -232,33 +240,33 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   const dir = await io.sleepDir()
   const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${JSON.stringify({ questions: kept.questions, metadata: kept.metadata })}`
   const unread = (kept: KeptMorning) => askFault({ questions: kept.questions, metadata: kept.metadata })
-  if (input.pasted !== undefined) {
-    const ticks = typeof input.pasted === 'string' ? pastedTicks(input.pasted) : undefined
-    const pageId = morningPageId
-    if (!morningPage || pageId === undefined) return { deny: 'There is no morning page to read back: no row of this morning was put on one.' }
-    if (ticks === undefined || ticks.id !== pageId) return { deny: `That is not the line this morning's page copies. Ask Dan to press Copy selection on the page and paste what it copies; it begins "Morning ticks ${pageId}:".` }
-    const stray = ticks.rows.find(n => !morningPage?.page.includes(n))
-    if (stray !== undefined) return { deny: `The pasted line names ${stray}, which is no row on this morning's page.` }
-    const other = morningPage.besideRows ?? []
-    if (ticks.other.some(k => !other.some(r => r.key === k))) return { deny: 'The pasted line names a row of another guard that is not on this morning\'s page.' }
-    if (ticks.other.length && beside === undefined)
-      return { deny: `The page also holds the bigger is better guard's rows, which only that guard reads back: call mcp__bigger-is-better__batch again with "ticked": ${JSON.stringify(ticks.other)} beside the same "bigger" and "why", then call this tool again with the same "pasted" and what it answers as "beside".` }
-    // A page of the other guard's rows alone, with none ticked, leaves this mod nothing to read back:
-    // a call of no questions is never built. Only that guard's own picker keeps or builds its rows.
-    if (!morningPage.page.length && beside === undefined)
-      return { result: 'Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.' }
-    const kept = readBackCall(id, morningPage, ticks.rows, beside)
-    const fault = unread(kept)
-    if (fault !== undefined) return { deny: `${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.` }
-    await $.state.set(morningPickerRef, kept as never)
-    return { result: `The read back of the page is built. ${handed(kept)}` }
-  }
   const leftOut: string[] = []
   for (const n of Array.isArray(input.unfiled) ? input.unfiled.map(String) : []) {
     const failed = await io.leftUnfiled(n)
     leftOut.push(failed === null ? `${n} is kept as left unfiled, so no later morning offers it.` : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`)
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
+  if (input.pasted !== undefined) {
+    const ticks = typeof input.pasted === 'string' ? pastedTicks(input.pasted) : undefined
+    const pageId = morningPageId
+    if (!morningPage || pageId === undefined) return { deny: withLeftOut('There is no morning page to read back: no row of this morning was put on one.') }
+    if (ticks === undefined || ticks.id !== pageId) return { deny: withLeftOut(`That is not the line this morning's page copies. Ask Dan to press Copy selection on the page and paste what it copies; it begins "Morning ticks ${pageId}:".`) }
+    const stray = ticks.rows.find(n => !morningPage?.page.includes(n))
+    if (stray !== undefined) return { deny: withLeftOut(`The pasted line names ${stray}, which is no row on this morning's page.`) }
+    const other = morningPage.besideRows ?? []
+    if (ticks.other.some(k => !other.some(r => r.key === k))) return { deny: withLeftOut('The pasted line names a row of another guard that is not on this morning\'s page.') }
+    if (ticks.other.length && beside === undefined)
+      return { deny: withLeftOut(`The page also holds the bigger is better guard's rows, which only that guard reads back: call mcp__bigger-is-better__batch again with "ticked": ${JSON.stringify(ticks.other)} beside the same "bigger" and "why", then call this tool again with the same "pasted" and what it answers as "beside".`) }
+    // A page of the other guard's rows alone, with none ticked, leaves this mod nothing to read back:
+    // a call of no questions is never built. Only that guard's own picker keeps or builds its rows.
+    if (!morningPage.page.length && beside === undefined)
+      return { result: withLeftOut('Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.') }
+    const kept = readBackCall(id, morningPage, ticks.rows, beside)
+    const fault = unread(kept)
+    if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.`) }
+    await $.state.set(morningPickerRef, kept as never)
+    return { result: withLeftOut(`The read back of the page is built. ${handed(kept)}`) }
+  }
   if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
     const waiting = [...(morningRows?.required.keys() ?? [])]
     return { result: withLeftOut(waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '') }
@@ -268,8 +276,13 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if ('problem' in read) return { deny: withLeftOut(read.problem) }
   const settle = async (): Promise<string> => {
     const said: string[] = []
-    for (const s of read.settled) if (s.answer !== undefined) said.push(...(await io.questionSettled(dir, s.n, s.answer)))
     const done = new Set(read.settled.map(s => s.n))
+    for (const s of read.settled) {
+      if (s.answer === undefined) continue
+      const recorded = await io.questionSettled(dir, s.n, s.answer)
+      said.push(...recorded.said)
+      if (!recorded.kept) done.delete(s.n)
+    }
     onlyStillOpen(n => !done.has(n))
     nowPut([...read.rows.map(r => r.n), ...read.alone])
     return withLeftOut([settledSaid(read.settled), ...said].filter(Boolean).join('\n'))

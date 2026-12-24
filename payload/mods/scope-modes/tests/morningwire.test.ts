@@ -46,7 +46,7 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
     },
     repo: async () => ({ root: ROOT, slug: c.slug === undefined ? 'o/r' : c.slug }),
     questionAnswered: async () => [],
-    questionSettled: async () => [],
+    questionSettled: async () => ({ said: [], kept: true }),
     leftUnfiled: async () => null,
     his: async () => ({ said: [], interview: false }),
     home: async () => {

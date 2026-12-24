@@ -13724,7 +13724,8 @@ questions like this and get it to just choose the recommend version without my i
 short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes), and each reason is checked
 by plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore is no
 deletion, a guard that ran out of time let nobody in, and "he asked to choose this himself" quotes three
-words or more he typed in that session. A "(Recommended)" label, or leaving it off, changes nothing. The
+words or more he typed in that session. A "(Recommended)" label, or leaving it off,
+gets no other kind of question through. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
 false in a way no rule names, and a question asked in prose.
 

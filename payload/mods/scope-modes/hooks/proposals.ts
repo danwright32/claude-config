@@ -14,21 +14,6 @@
 
 import { keyFile, repoKey } from './wake.ts'
 
-/**
- * How long a claim holds while the session that took it stays open. A claim covers the gap between
- * offering a proposal and filing it. A session that has closed cannot file, so its claim ends at
- * once, by the session registry, and the proposal is free for the next morning (never lost). An open
- * one can: a morning picker left unanswered is put to Dan again with his next message in that
- * session, so its claim is kept through his day. A day, so a session left open and never answered
- * does not hold the proposal past the next night's morning.
- *
- * What it bounds (L174, L669): only how long a second session waits before offering a proposal
- * another session took and has not filed. Whether a proposal was FILED never rests on it: that is
- * the filed entry, or the duplicate check against GitHub, which find it whatever the window. Made
- * longer, an unanswered proposal is offered elsewhere later; made shorter than a day, a second
- * session could offer it while the first still waits on Dan, and the first one's filing would then
- * be refused as held elsewhere.
- */
 export const CLAIM_MS = 24 * 60 * 60_000
 
 // A title as words, so case and punctuation never make two proposals of one.

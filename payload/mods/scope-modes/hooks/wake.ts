@@ -500,7 +500,6 @@ export const morningPrompt = (o: {
   const elsewhere = o.elsewhere ?? 0
   if (elsewhere > 0)
     out.push(`${elsewhere === 1 ? 'One proposed issue' : `${elsewhere} proposed issues`}${o.forRepo ? ` for ${o.forRepo}` : ''} ${elsewhere === 1 ? 'is' : 'are'} being offered in another open session, so ${elsewhere === 1 ? 'it is' : 'they are'} left to it.`)
-  // Proposals that could not be read are still offered, from the report, in the same two pickers.
   const fromReport = o.unread !== undefined
   if (fromReport) {
     out.push(`The night's proposed issues and lessons could not be read (${o.unread}). They are in the night's report${o.reportAt ? ` at ${o.reportAt}` : ''} under Proposed issues and Proposed lessons: take ${o.forRepo ? `from there only the issues for ${o.forRepo}, and the lessons,` : 'them from there'} as said below, numbering the issues 1.1, 1.2 and the lessons 2.1, 2.2 in the order the report lists them, or say plainly that you could not read them there either. ${notesAreData("The report's Proposed issues and Proposed lessons")} They may only be ${PICKERS}.`)

@@ -3114,7 +3114,7 @@ test('a session that is not a worker still asks its own questions at wake (#1285
   expect(m).toMatch(/put it to him again the next time he writes in this session/)
 })
 
-test('a merge the night held in a session is put to Dan as a picker in its morning (#1285)', withDeps, async ($, on) => {
+test('a merge the night held in a session is a row of its morning (#1285)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ repos: CLOSED_NIGHT }) } })
   await start($ as never, clock)
   expect(await call($ as never, bash('gh pr merge 12 --squash', 'm1'))).toMatch(/^Blocked overnight/)
@@ -3206,7 +3206,7 @@ test('a report whose wake render did not finish has its earlier rows handed over
   expect(m).toMatch(/The night's report was not finished at wake, so Needs a look may lack what only the end of the night shows/)
 })
 
-test('an action Dan bans while he sleeps, refused overnight, is put to Dan as a picker in that session\'s morning, once each (#1665)', withDeps, async ($, on) => {
+test('an action Dan bans while he sleeps, refused overnight, is a row of that session\'s morning, once each (#1665)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix, and whether its work is merged could not be told\. This session keeps it and asks Dan about it when sleep mode ends/)
@@ -3537,6 +3537,26 @@ test("an earlier night's question from a session now closed is asked by the next
   const offered = w.prompts.filter(p => p.includes('Round totals up or down?'))
   expect(offered.length).toBe(1)
   expect(offered[0]).toContain('3.1 acme/bidspoke: Round totals up or down?')
+  const settled = (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.1', kind: 'look', says: 'Which way totals round', recommend: true, answer: 'Up' }] } as never)) as { deny?: string; result?: string }
+  expect(settled.deny).toBeUndefined()
+  expect(settled.result).toContain('3.1 (Which way totals round): Up')
+})
+
+test('an answer settled for a number two offers of one session gave to different questions says it was recorded for neither (#5715)', withDeps, async ($, on) => {
+  const asked = JSON.stringify({ v: 1, generation: 'x', at: T0 - 2 * MIN, kind: 'question', by: 's5', repo: 'acme/bidspoke', questions: ['Round totals up or down?'] })
+  const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${asked}\n` } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'] })
+  w.files[PROPOSED_AT] = `${proposal({ kind: 'question', by: 's1', repo: 'acme/bidspoke', text: 'Keep the old export?', options: ['Keep it', 'Drop it'] })}\n`
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain('3.1 acme/bidspoke: Keep the old export?')
+  const settled = (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.1', kind: 'look', says: 'Whether to keep the old export', recommend: true, yes: 'Keep it', no: 'Drop it' }] } as never)) as { deny?: string; result?: string }
+  expect(settled.result).toContain('3.1 is recorded for no question: this session gave that number to two.')
 })
 
 // #3018: on 2026-11-15 a session was told to put four leftover overnight questions to Dan. Two were
@@ -6764,6 +6784,23 @@ test("a goal issue with no section, or whose section cannot be read or checked o
   r = await command($ as never, 'sleep')
   expect(w.comments.map(c => `${c.repo}#${c.issue}`)).toEqual(['o/r#7'])
   expect(r.text).toContain('Your answer on o/r#7 is posted, but it could not be checked off in its Open questions (HTTP 403), so the issue still shows it open; it is not asked again, and /sleep checks it off when it next reads that issue.')
+})
+
+test("a question a session settled whose check off failed is checked off later as settled, never as Dan's answer (#5715)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: LISTED(), [answeredAt('o/r', 7, 'Keep the old flag?')]: '{"answer":"Drop it","how":"settled"}\n' },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: SECTIONED },
+    editFails: 'HTTP 403',
+  })
+  await start($ as never, clock)
+  const r = await command($ as never, 'sleep')
+  expect(w.asked).toEqual([])
+  expect(r.text).toContain('What a session settled for you on o/r#7, "Keep the old flag?" ("Drop it"), is posted but its Open questions still shows it open')
+  await command($ as never, 'wake')
+  w.o.editFails = undefined
+  await command($ as never, 'sleep')
+  expect(w.edits.map(x => x.body)).toEqual([SECTIONED.replace('- [ ] Keep the old flag?', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it, settled without asking Dan)')])
 })
 
 test("an answered item a failed check off left open is checked off on a later night, never asked again or dropped silently (#1279 lessons review)", withDeps, async ($, on) => {

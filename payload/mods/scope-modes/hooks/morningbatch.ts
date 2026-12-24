@@ -83,11 +83,8 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     const noted = n.startsWith('3.')
-    if (r.needs === undefined && offered.put?.has(n)) {
-      faults.push(`row ${n} was already put to Dan, so it is his to answer: give it the "needs" it was asked with and ask him again`)
-      continue
-    }
-    if (r.needs === undefined && !(noted && his.interview)) {
+    const alreadyHis = offered.put?.has(n) === true || (noted && his.interview)
+    if (r.needs === undefined && !alreadyHis) {
       const choices = offered.required.get(n) ?? []
       const answer = r.answer ?? (r.recommend === true ? r.yes : r.no)
       if (noted && offered.required.has(n) && !(oneLine(answer, ANSWER_MAX) && (!choices.length || choices.includes(answer))))
@@ -95,7 +92,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       settled.push({ n, says: String(r.says ?? '').trim(), does: r.recommend === true, ...(noted ? { answer: String(answer ?? '').trim() } : {}) })
       continue
     }
-    const reason = r.needs === undefined ? undefined : reasonFault(r, n, his.said)
+    const reason = alreadyHis ? undefined : reasonFault(r, n, his.said)
     if (reason !== undefined) faults.push(reason)
     if (noted && offered.required.has(n)) {
       // A tick records one of the two choices the note itself gave, and a question noted with none

@@ -2749,7 +2749,7 @@ filing itself and says which it left (#5715).
   `how: 'settled'` and posted by `settledComment`, whose heading `decisionIn` never reads as Dan's
   decision. With no row left to ask, no call is built. While an interview he started is running, or
   where that cannot be read, every 3.n question is asked. Proposed issues (1.n) are filed by the session,
-  and the ones it leaves out go in `unfiled`, which records them declined. `tests/morningpicker.test.tsx` replays a morning of that shape and
+  and the ones it leaves out go in `unfiled`, which records them as left unfiled by a session. `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,

@@ -30,7 +30,7 @@ global writing rule, and a rule contradicted by the prose around it loses to the
 
 ## Folding into the issue review
 When both Stop hooks fire on one turn, the reflection hands its points to the issue review's second
-pass, so there is one banner and one picker.
+pass, so there is one banner.
 
 ## The Goal accomplished box, when there is no /goal
 With no /goal, the box (mods/goal-box) shows only when the session calls its tool, and nothing

@@ -64,6 +64,8 @@ import {
   BEDTIME_HEADER,
   type Decision,
   decisionComment,
+  asSettled,
+  reopenSettled,
   settledComment,
   decisionsIn,
   GO_TO_SLEEP,
@@ -116,8 +118,10 @@ import {
   morningPickerTool,
   morningRecorded,
   noteMorningCount,
+  addMorningQuestions,
   setMorningRows,
   type MorningIo,
+  type Recorded,
 } from './morningwire.ts'
 import { patchedPaths } from './mod-kit/patch.ts'
 import { answerMidTurn, drivenStop, midTurn, midTurnToast, resetMidTurn, startNight, takeNotes, turnEnded } from './midturn.ts'
@@ -1056,7 +1060,8 @@ const postAnswer = async (
 // written whole through gh, the item marked with the answer and its date, which is today's unless
 // the answer was read from a comment that carries its own (#5177). An item that records a decision
 // has no answer to add (`answer` null), and is checked off as it is written. Null once it is; else why.
-const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, answer: string | null, date?: string): Promise<string | null> => {
+const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, given: string | null, date?: string, settled = false): Promise<string | null> => {
+  const answer = given !== null && settled ? asSettled(given) : given
   const r = await ghAnyAccount($, ['issue', 'view', String(issue), '--repo', repo, '--json', 'body'])
   if (!('stdout' in r)) return ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun))
   let body: string
@@ -1066,7 +1071,7 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
   } catch {
     return "GitHub's answer was not JSON"
   }
-  const next = answer === null ? withItemChecked(body, text) : withQuestion(body, text, { answer, date: date ?? etDate(await $.clock.now()) })
+  const next = answer === null ? withItemChecked(body, text) : withQuestion(settled ? body : reopenSettled(body, text), text, { answer, date: date ?? etDate(await $.clock.now()) })
   if (next === body) return null
   const w = await ghAnyAccount($, ['issue', 'edit', String(issue), '--repo', repo, '--body-file', '-'], notFoundOnGitHub, next)
   return 'stdout' in w ? null : ghSaid(w.failures.find(f => !notFoundOnGitHub(f)) ?? (w.failures[0] as GhRun))
@@ -1176,16 +1181,18 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     // is on record, so it is checked off now rather than asked again or passed over (lessons review).
     if (!q.inSection?.length) continue
     let answer: string
+    let bySession = false
     try {
-      const rec = JSON.parse(await $.fs.read(path)) as { answer?: unknown }
+      const rec = JSON.parse(await $.fs.read(path)) as { answer?: unknown; how?: unknown }
+      bySession = rec.how === 'settled'
       if (typeof rec.answer !== 'string') throw new Error('it holds no answer')
       answer = rec.answer
     } catch (err) {
       problems.push(`${q.repo}#${q.issue}'s Open questions still shows "${q.text}" open, though it was answered, and the record of the answer could not be read (${msg(err)}); it is not asked again.`)
       continue
     }
-    const off = await checkOff($, q.repo, q.issue, q.text, answer)
-    if (off) problems.push(`Your answer on ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
+    const off = await checkOff($, q.repo, q.issue, q.text, answer, undefined, bySession)
+    if (off) problems.push(`${bySession ? 'What a session settled for you on' : 'Your answer on'} ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
   }
   // Each issue read once, the held guard questions' too (#2585): a closed one is no longer in any
   // queue. One that cannot be read is still asked about, ranked last, since dropping its question
@@ -2196,7 +2203,7 @@ const morningIo = ($: EngineInterface): MorningIo => ({
     return { issues: there.issues, own: there.main === here.main }
   },
   questionAnswered: (dir, n, answer) => questionAnswered($, dir, n, answer),
-  questionSettled: (dir, n, answer) => questionAnswered($, dir, n, answer, true),
+  questionSettled: (dir, n, answer) => recordQuestion($, dir, n, answer, true),
   leftUnfiled: n => leaveUnfiled($, n),
   his: async () => {
     try {
@@ -2728,32 +2735,37 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
   return said
 }
 
-// One answer to question `n` of this morning, recorded: posted on its issue where it names one, else kept in the answered folder.
-const questionAnswered = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<string[]> => {
+const questionAnswered = async ($: EngineInterface, dir: string, n: string, answer: string): Promise<string[]> => (await recordQuestion($, dir, n, answer)).said
+
+const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
   const a = askedByNumber.get(n)
-  if (!a) return []
+  if (!a) return { said: [`${n} is recorded for no question: this session gave that number to two. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
   const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
   const failed = await writeWhole($, answeredQuestionPath(dir, a.repo, a.q), `${JSON.stringify(record)}\n`)
-  if (failed) $.ui.log(`scope-modes: ${settled ? 'what was settled on' : "Dan's answer to"} "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
-  return []
+  if (!failed) return { said: [], kept: true }
+  if (settled) return { said: [`What this session settled for ${n} could not be recorded (${failed}): name row ${n} to this tool again.`], kept: false }
+  $.ui.log(`scope-modes: Dan's answer to "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
+  return { said: [], kept: false }
 }
 
 // A morning answer on its issue (#4377), posted under a claim linked into place first, so of every
 // session that asks the question and is answered exactly one posts it, and never twice: the claim
 // stays once posted, and is taken away only when the post failed, so it can be posted when asked again.
-const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<string[]> => {
+const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<Recorded> => {
   const his = settled ? 'What this session settled for' : "Dan's answer to"
   const yours = settled ? 'What the session settled for you on' : 'Your answer on'
   const where = `${repo}#${issue}`
   const claims = `${dir}/morning-posts`
-  const name = settledKey(repo, q)
-  const failed = (why: string) => {
-    const s = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded as answered and is asked again.`
+  const hisClaim = settledKey(repo, q)
+  const name = settled ? `${hisClaim}-settled` : hisClaim
+  const failed = (why: string): Recorded => {
+    const s = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), ${settled ? `so it is not recorded: name row ${n} to this tool again` : 'so it is not recorded as answered and is asked again'}.`
     $.ui.toast(s)
-    return [s]
+    return { said: [s], kept: false }
   }
+  if (settled && (await $.fs.exists(`${claims}/${hisClaim}`).catch(() => false))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true }
   const linked = await linkInto($, claims, name, by)
   // A claim proves only that a post began; the answered record, written once the post landed, is
   // what says it is on the issue.
@@ -2761,11 +2773,10 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     const holder = await $.fs.read(`${claims}/${name}`).catch((err: unknown) => ({ unread: msg(err) }))
     const who = typeof holder !== 'string' ? `a session that could not be read (${holder.unread})` : holder === by ? 'this session' : 'another session'
     const landed = await $.fs.exists(answeredQuestionPath(dir, repo, q)).catch(() => false)
-    return [
-      landed
-        ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
-        : `${his} ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`,
-    ]
+    const said = landed
+      ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
+      : `${his} ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`
+    return { said: [said], kept: true }
   }
   if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
   const p = await postAnswer($, dir, repo, issue, q.text, answer, { by, settled })
@@ -2773,7 +2784,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     const rm = await run($, ['rm', '-f', `${claims}/${name}`])
     return failed(rm.exitCode === 0 ? p.failed : `${p.failed}; its claim could not be taken away either (${rm.stderr.trim() || `rm exited ${rm.exitCode}`}), so it is not posted when asked again until ${claims}/${name} is removed`)
   }
-  const off = await checkOff($, repo, issue, q.text, settled ? `${answer}, settled without asking Dan` : answer)
+  const off = await checkOff($, repo, issue, q.text, answer, undefined, settled)
   const out = [`${his} ${n} ("${answer}") is posted on ${where} as ${settled ? 'settled without asking him' : 'his dated decision'}${off ? '' : ' and checked off in its Open questions'} by sleep mode: never post it again, and never pass it to another session.`]
   if (off) {
     const s = `${yours} ${where} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open.`
@@ -2781,7 +2792,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     out.push(s)
   }
   if (p.unkept) out.push(`${yours} ${where} is posted, but the record that it was could not be kept (${p.unkept}), so a later morning may offer it again; it is not posted a second time.`)
-  return out
+  return { said: out, kept: true }
 }
 
 // When the night a generation names began (its leading time), or null for one named by no time.
@@ -2912,6 +2923,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const asked = await stillOpen($, withoutQuiet(questions, quiet))
   rememberAsked(asked)
   const stillAsked = asked.map(a => a.q)
+  if (stillAsked.length) addMorningQuestions(stillAsked)
   if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =
     issues.length || stillAsked.length

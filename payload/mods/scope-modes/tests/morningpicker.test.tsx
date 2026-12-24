@@ -278,7 +278,7 @@ test('a morning with one row that needs him asks that row alone, and says what w
   expect(w.asked).toHaveLength(1)
 })
 
-test('a row Dan left unanswered is his from then on: a later call cannot settle it (#5715)', withDeps, async ($, on) => {
+test('a row Dan left unanswered is his from then on: a later call asks it again and never settles it (#5715)', withDeps, async ($, on) => {
   const answers: Record<string, unknown> = {}
   const { w, clock } = world(on, { pickerAnswers: answers, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }) } })
   await start($ as never, clock)
@@ -289,8 +289,12 @@ test('a row Dan left unanswered is his from then on: a later call cannot settle 
   const built = inputIn(await tool4561($, { rows: [{ ...row, needs: 'message-to-people' }] }, 'm1'))
   answers[String(built.questions[0]?.question)] = 'who gets that email?'
   expect((await askPicker($, built, 'q1')).context?.join('\n')).toContain('Nothing is recorded for 4.1')
-  expect((await tool4561($, { rows: [row] }, 'm2')).deny).toContain('row 4.1 was already put to Dan')
-  expect((await tool4561($, { rows: [{ ...row, needs: 'message-to-people' }] }, 'm3')).deny).toBeUndefined()
+  for (const [id, again] of [['m2', row], ['m3', { ...row, needs: 'message-to-people' }]] as const) {
+    const made = await tool4561($, { rows: [again] }, id)
+    expect(made.deny).toBeUndefined()
+    expect(inputIn(made).questions).toHaveLength(1)
+    expect(made.result).not.toContain('settled on your own recommendation')
+  }
   expect(w.asked).toHaveLength(1)
 })
 
@@ -309,6 +313,58 @@ test('naming the proposed issues left unfiled needs no row, and is kept even whe
   const refused = await tool4561($, { rows: [], unfiled: ['1.1'] }, 'm2')
   expect(refused.deny).toContain('4.1 is missing')
   expect(refused.deny).toContain('1.1 is kept as left unfiled')
+})
+
+const FLAG_BODY = ['The bug.', '', '## Open questions', '', '- [ ] Keep the old flag?', ''].join('\n')
+const FLAG_NOTE = noted4561({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it'] })
+const FLAG_ROW = { n: '3.1', kind: 'look', says: 'Whether to keep the old flag', recommend: true, yes: 'Keep it', no: 'Drop it' }
+const flagRecords = (w: { files: Record<string, unknown> }) => Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { answer: string; how?: string })
+
+test('a question settled whose post fails is still to settle, and posts when it is settled again (#5715)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const failed = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+  expect(failed.result).toContain('could not be posted (HTTP 502: Bad Gateway), so it is not recorded: name row 3.1 to this tool again.')
+  expect(failed.result).not.toContain('is asked again')
+  expect(flagRecords(w)).toEqual([])
+  w.o.commentFails = {}
+  const again = await tool4561($, { rows: [FLAG_ROW] }, 'm2')
+  expect(again.deny).toBeUndefined()
+  expect(w.comments.map(c => c.body.split(',')[0])).toEqual(['**Settled without asking Dan'])
+  expect(flagRecords(w).map(r => [r.answer, r.how])).toEqual([['Keep it', 'settled']])
+  expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('an answer Dan gives after a session settled the same question is posted as his decision and replaces what was settled (#5715)', withDeps, async ($, on) => {
+  const asked = '3.1 Keep the old flag?'
+  const { w, clock } = world(on, { pickerAnswers: { [asked]: 'Drop it' }, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+  expect(w.edits.at(-1)?.body).toContain('Keep it, settled without asking Dan)')
+  w.o.issueBodies = { 7: w.edits.at(-1)?.body as string }
+  const question = { question: asked, header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }
+  const r = await askPicker($, { questions: [question] } as never, 'q1')
+  expect(w.comments).toHaveLength(2)
+  expect(w.comments[1]?.body).toMatch(/^\*\*Decision from Dan, [^]*Answer: Drop it$/)
+  expect(r.context?.join('\n')).toContain('Dan\'s answer to 3.1 ("Drop it") is posted on o/r#7 as his dated decision')
+  expect(flagRecords(w).map(x => [x.answer, x.how])).toEqual([['Drop it', undefined]])
+  expect(w.edits.at(-1)?.body).toMatch(/- \[x\] Keep the old flag\? \(answered \d{4}-\d{2}-\d{2} ET: Drop it\)/)
+  expect(w.edits.at(-1)?.body).not.toContain('settled without asking Dan')
+})
+
+test('the proposed issues left unfiled are kept even where the call beside them reads back a page (#5715)', withDeps, async ($, on) => {
+  const issue = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'issue', by: 's1', repo: 'o/r', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen once.' })
+  const { clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${issue}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const made = await tool4561($, { pasted: 'Morning ticks m1: none', unfiled: ['1.1'] }, 'm1')
+  expect(made.deny).toContain('There is no morning page to read back')
+  expect(made.deny).toContain('1.1 is kept as left unfiled')
 })
 
 // The last line of the file (#3446): its closing checks read every world above.

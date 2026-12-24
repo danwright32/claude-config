@@ -54,7 +54,7 @@ Render a markdown report from the return value (executive summary, what's solid,
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
 ## 5. File issues  (user)
-Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audited repo. On approval:
+File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you":
 1. Ensure labels exist (create missing ones), one per domain key, plus the shared priority labels:
 
        bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"

@@ -57,7 +57,7 @@ The findings file ends with the exact command that files the findings away, writ
 values the render read them with. A hand built clear keyed on a different spool file, both reported
 truthfully, and 138 records sat unfiled while the same findings came back every review
 (claude-config#287). Its last argument is the stamp of which records this review read, so findings
-harvested while the picker was open are not filed unread (claude-config#381). A clear files only the
+harvested while the review was filing are not filed unread (claude-config#381). A clear files only the
 calling session's records; other sessions' findings are marked seen and stay pending for them
 (claude-config#322), except one whose session has plainly gone, which is shown as yours to file
 (claude-config#326). A clear that prints nothing is itself a fault (claude-config#1011). A review
