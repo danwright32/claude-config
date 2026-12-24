@@ -75,6 +75,7 @@ TEST_PARTS_MAX=40
 # does not, it is refused as could not judge, never allowed unread.
 PARTS_AT_ONCE=16
 CODE_PARTS_MAX=32
+FILES_NAMED_MAX=12
 PART_OVERLAP=4096      # bytes of a file repeated at the start of the next part, so a test cut in two is whole in one
 # The hook's own finish line, inside the 120 seconds its registration in settings.hooks.json sets
 # (a setting, not measured; these two are settings too): any call, the first included (#2249), is
@@ -1554,16 +1555,26 @@ if ! [ "$code_parts" -ge 1 ] 2>/dev/null; then
     "That was the gate's own scratch work failing, not a finding about the push. Nothing in it
 needs to change: send the same push again." "" ""
 fi
+files_of_parts() {
+  local i="$1" names count shown
+  names="$(while [ "$i" -le "$2" ]; do cat "$CP_DIR/part.$i.files"; i=$((i + 1)); done | awk 'NF && !seen[$0]++')"
+  count="$(printf '%s\n' "$names" | awk 'NF { n++ } END { print n + 0 }')"
+  shown="$(printf '%s\n' "$names" | head -n "$FILES_NAMED_MAX" | tr '\n' ' ')"
+  shown="${shown% }"
+  [ "$count" -le "$FILES_NAMED_MAX" ] || shown="$shown and $(( count - FILES_NAMED_MAX )) more"
+  printf '%s' "$shown"
+}
 if [ "$code_parts" -gt "$CODE_PARTS_MAX" ]; then
-  past_cap="$(i=$((CODE_PARTS_MAX + 1)); while [ "$i" -le "$code_parts" ]; do cat "$CP_DIR/part.$i.files"; i=$((i + 1)); done | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
+  past_cap="$(files_of_parts "$((CODE_PARTS_MAX + 1))" "$code_parts")"
   rm -rf "$CP_DIR"
-  refuse_unread "  - the code needs $code_parts readings and the gate makes at most $CODE_PARTS_MAX of them for one push, so it made none. Past that many readings: ${past_cap% }" \
+  refuse_unread "  - the code needs $code_parts readings and the gate makes at most $CODE_PARTS_MAX of them for one push, so it made none. Past that many readings: $past_cap" \
     "The branch changes more code than the gate reads for one push. Move a self contained part
 of the work to its own branch cut from ${PC_BASE:-its base} and push that first." "" ""
 fi
 
 i=1
 while [ "$i" -le "$code_parts" ]; do
+  [ $(( TESTS_DEADLINE - $(gate_clock) )) -ge "$PART_MIN_SECONDS" ] || break
   wave_last=$(( i + PARTS_AT_ONCE - 1 )); [ "$wave_last" -le "$code_parts" ] || wave_last=$code_parts
   wave_size=$(( wave_last - i + 1 ))
   wave_pids=""
@@ -1574,11 +1585,16 @@ while [ "$i" -le "$code_parts" ]; do
   done
   for p in $wave_pids; do wait "$p" 2>/dev/null || :; done
 done
+parts_started=$(( i - 1 ))
 
 J_BYTES=0; J_MS=""; J_COST=""; J_START=""; J_END=""
 parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""
+if [ "$parts_started" -lt "$code_parts" ]; then
+  parts_stopped="  - parts $((parts_started + 1)) to $code_parts of $code_parts ($(files_of_parts "$((parts_started + 1))" "$code_parts")): the gate ran out of time before their wave started, $(gate_clock) seconds having gone and the hook having to finish inside 120"$'\n'
+  parts_first_why="the gate ran out of time before a wave of the code was read"
+fi
 i=1
-while [ "$i" -le "$code_parts" ]; do
+while [ "$i" -le "$parts_started" ]; do
   part_state="$(cat "$CP_DIR/state.$i" 2>/dev/null)"
   part_why="$(cat "$CP_DIR/why.$i" 2>/dev/null)"
   [ "$(cat "$CP_DIR/judged.$i" 2>/dev/null)" = judged ] && parts_judged=judged

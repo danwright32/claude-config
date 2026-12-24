@@ -427,7 +427,7 @@ new_log c2
 W="$(mk_repo)"; seed_big_code "$W" 80 90
 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#5703 (control) large code beside large tests that every reading passes is allowed"
-if [ "$(calls_holding "$JUDGE_LOG" "part 1 of 2: ")" = 1 ] && [ "$(calls_in "$JUDGE_LOG")" = 2 ]; then ok; else bad "#5703 80 KB of code beside large tests was not read in two parts of three quarters of a reading: $(calls_in "$JUDGE_LOG") readings"; fi
+if [ "$(calls_holding "$JUDGE_LOG" "part 1 of 3: ")" = 1 ] && [ "$(calls_in "$JUDGE_LOG")" = 3 ]; then ok; else bad "#5703 92 KB of changed code beside large tests was not read in three parts of three quarters of a reading: $(calls_in "$JUDGE_LOG") readings"; fi
 if [ "$(fields_in "$JUDGE_LOG")" = "$((80 * 1024 / 40))" ]; then ok; else bad "#5703 two parts held $(fields_in "$JUDGE_LOG") of the $((80 * 1024 / 40)) changed lines of code"; fi
 big=0; for f in "$JUDGE_LOG"/call.*; do [ "$(wc -c < "$f")" -le 70000 ] || big=1; done
 if [ "$big" = 0 ]; then ok; else bad "#5703 a reading of three quarters code was sent more than 70,000 bytes"; fi
@@ -450,6 +450,7 @@ REQUIRE_TESTS_PARTS_AT_ONCE=2 REQUIRE_TESTS_CLOCK_FILE="$CLOCK" STUB_LOG="$JUDGE
 want_code 2 "#5703 a push is refused when the time runs out before a later wave of its code is read"
 want_err "could not judge this push in full" "#5703 as could not judge, a wave unread"
 want_err "ran out of time" "#5703 saying the time ran out before the wave"
+want_err "parts 3 to " "#5703 naming the parts whose wave never started in one line, not a line for each"
 if [ "$(calls_in "$JUDGE_LOG")" = 2 ]; then ok; else bad "#5703 $(calls_in "$JUDGE_LOG") readings were made, though the time ran out in the first wave of two"; fi
 
 { printf 'LATE_TEST_MARKER\tLATE_CODE_MARKER\t%s\n' "$COVERED_ONE"; printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'field\t-\t%s\n' "$(block_json "a field")"; } > "$RULES"
@@ -459,6 +460,24 @@ REQUIRE_TESTS_MAX_PARTS=9 STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$P
 want_code 2 "#5703 (control) code most of which has no test is refused"
 want_err "every byte of it" "#5703 the tests were read to their end beside every part of the code, so the refusal is a finding"
 case "$ERR" in *"the gate makes at most"*) bad "#5703 a part of the code was given only a share of the further readings of the tests: [${ERR:0:600}]" ;; *) ok ;; esac
+
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests
+  for n in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    python3 -c 'import sys
+for i in range(150):
+    print("export const many%s_%03d = () => %03d;" % (sys.argv[1], i, i))' "$n" > "lib/many$n.js"
+  done
+  printf 'test("many", () => { expect(many01_000()).toBe(0); });\n' > tests/many.test.js
+  git add lib tests && git commit -qm "thirty files"
+) >/dev/null 2>&1
+REQUIRE_TESTS_MAX_CODE_PARTS=1 STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) thirty files past the limit of parts are refused"
+want_err "lib/many12.js" "#5703 the refusal names the first files past the limit"
+want_err " more" "#5703 and counts the rest"
+case "$ERR" in *"lib/many30.js"*) bad "#5703 a refusal for size names every file past the limit, however many" ;; *) ok ;; esac
 
 echo
 echo "passed: $pass, failed: $fail"

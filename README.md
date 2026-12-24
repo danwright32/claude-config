@@ -10557,12 +10557,20 @@ loud fail open one failed reading is. At most 32 parts are read for one push
 is refused as could not judge before any reading is made. In the gate's record on 2026-12-23, 198
 passes were over cut code; at 45,000 bytes a part (an estimate, their size over the part size, so
 a little low), 192 of them need 26 parts or fewer and 6 need 80 to 333 (3.6 MB to 15 MB of changes
-that are not tests), so those 6 would be refused. The time
-32 parts take is not measured yet. What is measured is the first version of this, with parts of
-30,000 bytes, on 2026-12-23 with the real judge on a stand in push of real files (86,184 bytes of
-code, 69,206 of tests): 4 parts, 12 readings, 14 seconds both times it was run, against 13 and 15
-seconds for the three readings the gate made before; it sent 586 KB where it sent 172 KB and cost
-$0.45 and $0.69 where it cost $0.14 and $0.20.
+that are not tests), so those 6 would be refused. A refusal for size or for a wave that never
+started names the first 12 files and counts the rest. Measured on 2026-12-23 with the real judge
+on a stand in push of real files at the cap (1,281,810 bytes of code in 96 files, 8 KB of tests):
+32 parts in two waves of 16, each reading 9 to 13 seconds, the waves 12 and 13, 27 seconds in all
+of the 110, 1.72 MB sent, $2.15 (one run, the Mac's other load not recorded). Files kept whole
+packed those parts to 40,000 bytes each, so the estimate above is low and the pushes of 1.14 MB
+sit near the cap. The largest past push cannot fit: on a stand in of its size (15.5 MB, 369
+parts), with the cap lifted in a scratch copy and a stand in judge waiting 13 seconds a reading,
+the first reading began 32 seconds in and 48 of the 369 parts were read before the 110 seconds
+were up. So the cap stays at 32. Measured earlier the same day on the first version of this, with
+parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 readings, 14
+seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
+before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
+$0.20.
 
 A source file whose only change REMOVES comment lines or blank lines needs no test, and since
 #5703 the gate takes it out of the push before anything is judged, whether or not the push carries
