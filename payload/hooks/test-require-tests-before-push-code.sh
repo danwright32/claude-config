@@ -200,6 +200,9 @@ change no  "python: a docstring reworded" c10.py $'def f():\n    """Old words.""
 change no  "python: a hash line reworded inside a string" c11.py $'TEXT = """\n# old\n"""\n' $'TEXT = """\n# new\n"""\n'
 change no  "python: a trailing comment added to a code line" c12.py $'A = 1\n' $'A = 1  # note\n'
 change no  "python: a line added to an inline script metadata block" c13.py $'# /// script\n# ///\nA = 1\n' $'# /// script\n# dependencies = ["requests"]\n# ///\nA = 1\n'
+removal no  "python: a comment after a script block's first closing line, which the block runs past to its last" o2.py $'# /// script\n# dependencies = []\n# ///\n# x = 1\n# ///\nA = 1\n' $'# /// script\n# dependencies = []\n# ///\n# ///\nA = 1\n'
+removal no  "python: (control) a blank line whose removal joins a closing line to an open script block" o3.py $'# /// script\n# dependencies = []\n\n# ///\nA = 1\n' $'# /// script\n# dependencies = []\n# ///\nA = 1\n'
+change no  "python: a second closing line added after a script block, which lengthens it" c17.py $'# /// script\n# dependencies = []\n# ///\n# x = 1\nA = 1\n' $'# /// script\n# dependencies = []\n# ///\n# x = 1\n# ///\nA = 1\n'
 change no  "python: a comment added to a file that does not parse" c14.py $'def f(:\n' $'# note\ndef f(:\n'
 change no  "javascript: an added comment has no reader for the language" c15.js $'const a = 1;\n' $'// new\nconst a = 1;\n'
 change no  "ruby: an added comment has no reader for the language" c16.rb $'A = 1\n' $'# new\nA = 1\n'
@@ -512,6 +515,7 @@ W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is o
 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#5703 (control) a javascript comment added with no test, which the reviewer passes, is let through"
 if [ "$(calls_holding "$JUDGE_LOG" "why this is one")" -ge 1 ]; then ok; else bad "#5703 a javascript comment change with no test was passed with no reviewer shown it"; fi
+if [ -z "$ERR" ]; then ok; else bad "#5703 a comment change with no test that the reviewer passed is not let through in silence: [$(printf '%s' "$ERR" | head -c 300)]"; fi
 if [ "$(ledger_last 4)" = pass ]; then ok; else bad "#5703 a javascript comment change the reviewer passed was not recorded as a pass: [$(ledger_last 4)]"; fi
 case "$(ledger_last 14)" in *"no test"*) ok ;; *) bad "#5703 the record does not say the push carried no test and was read: [$(ledger_last 14)]" ;; esac
 
@@ -564,8 +568,64 @@ if [ "$(calls_holding "$JUDGE_LOG" "settled by python")" = 0 ]; then ok; else ba
 new_log e10
 W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
 STUB_LOG="$JUDGE_LOG" STUB_OUT="" run_hook "$W" "git push"
-want_code 0 "#5703 (control) a javascript comment change with no test is let through when no reviewer answers, as a push with tests is"
-case "$OUT$ERR" in *"DID NOT RUN"*) ok ;; *) bad "#5703 a comment change no reviewer read was let through without saying the gate did not run: [$(printf '%s' "$OUT$ERR" | head -c 300)]" ;; esac
+want_code 2 "#5703 a javascript comment change with no test is refused when the reviewer answers nothing, never let through unread"
+want_err "could not judge this push" "#5703 as could not judge"
+want_err "carries no test" "#5703 saying the push carried no test"
+want_err "send the same push again" "#5703 with the remedy a code push that could not be judged is given"
+if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 a comment change with no test that no reviewer read was recorded as [$(ledger_last 4)]"; fi
+
+printf 'lib/calc.js\t-\tFAIL\n' > "$TMPROOT/rules.fail"
+printf 'lib/calc.js\t-\tTIMEOUT\n' > "$TMPROOT/rules.timeout"
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_RULES="$TMPROOT/rules.fail" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a comment change with no test is refused when the reading fails"
+want_err "could not judge this push" "#5703 as could not judge, the reading having failed"
+
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_RULES="$TMPROOT/rules.timeout" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a comment change with no test is refused when the reading runs its whole time"
+want_err "timed out" "#5703 saying the reading timed out"
+
+CODEFAIL="$TMPROOT/codefail"; mkdir -p "$CODEFAIL"
+cat > "$CODEFAIL/git" <<CODEFAIL_EOF
+#!/usr/bin/env bash
+seen_diff=0
+for a in "\$@"; do
+  [ "\$a" = diff ] && seen_diff=1
+  [ "\$seen_diff" = 1 ] && [ "\$a" = . ] && exit 128
+done
+exec "$REAL_GIT" "\$@"
+CODEFAIL_EOF
+chmod +x "$CODEFAIL/git"
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$CODEFAIL:$PATH_STUB"
+want_code 2 "#5703 a comment change with no test is refused when git cannot show its diff to the reviewer"
+want_err "could not read the diff of the code" "#5703 saying git could not show the diff"
+W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
+( cd "$W" && git commit -qm "add two, with its test" ) >/dev/null 2>&1
+STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$CODEFAIL:$PATH_STUB"
+if [ "$CODE" = 0 ] && case "$OUT" in *"could not read the diff of the code"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a push with tests whose code git could not show is not let through with the notice, as before: exit $CODE [$(printf '%s' "$OUT$ERR" | head -c 300)]"; fi
+
+W="$(mk_repo)"; seed_untested "$W"
+( cd "$W" && python3 -c 'print("export const one = () => 1;")
+for i in range(2400):
+    print("// a long note about the one function, line %05d" % i)' > lib/calc.js && git add lib/calc.js && git commit -qm "a long note with no test" ) >/dev/null 2>&1
+STUB_RULES="$TMPROOT/rules.fail" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a long comment change with no test, read in parts, is refused when every part's reading fails"
+want_err "could not judge this push" "#5703 as could not judge, every part having failed"
+
+new_log e17
+W="$(mk_repo)"; seed_untested "$W"
+(
+  cd "$W" || exit 1
+  git checkout -qb feat
+  mkdir -p tests
+  printf 'test("one", () => { expect(one()).toBe(1); });\n' > tests/calc.test.js
+  git add tests/calc.test.js && git commit -qm "a test, pushed earlier" && git push -qu origin feat
+) >/dev/null 2>&1
+untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_OUT="" run_hook "$W" "git push"
+if [ "$CODE" = 0 ] && case "$OUT" in *"TEST GATE DID NOT RUN"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a comment change on a branch whose tests were pushed earlier, with no reviewer answering, is not let through with the notice as a push with tests is: exit $CODE"; fi
 
 new_log e11
 W="$(mk_repo)"; seed_untested "$W"

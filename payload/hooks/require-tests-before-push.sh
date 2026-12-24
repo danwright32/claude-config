@@ -16,6 +16,8 @@
 #   2. No source files changed in the pushed commits ........... allow
 #   3. Source changed but ZERO tests in the push and none pushed
 #      earlier on the branch since it left the default branch .. BLOCK (no model)
+#      unless every changed line looks like a comment (#5703): Python's own parser settles a
+#      Python file, and the model reads the rest with no test to show it.
 #   4. Source + some tests -> model grades per-change coverage . allow / BLOCK
 #      The tests the branch pushed earlier count beside the push's own (#2153, step 4b below),
 #      except on a stacked branch judged from its base (#3444), which counts no earlier tests, in
@@ -28,7 +30,8 @@
 #
 # Fails OPEN, but never quietly: any parse/git/model error allows the push (the
 # floor in step 3 still guarantees at least one test accompanies source changes)
-# AND says why, via fail_open() below. Blocking on infrastructure trouble is
+# AND says why, via fail_open() below. The comment push step 3 sends to the model
+# carries no test, so for it the same errors refuse as could not judge (#5703). Blocking on infrastructure trouble is
 # worse than allowing, but a push that was never gated must not look identical
 # to a push the gate approved. (#735)
 # Two exceptions refuse, as could not judge. A further call reading tests past the first call's
@@ -102,6 +105,7 @@ TG_DIR="$(cd "${TG_DIR:-/}" && pwd)"
 # docs-only) are correct verdicts, not failures: making them talk would train
 # everyone to tune the notice out. Recorded first once the command is known to be a push.
 fail_open() {   # $1 = why  $2 = judged, when a judge was called
+  [ "${comments_to_read:-0}" -eq 0 ] || first_cut "The gate could not have this push read ($1)" "${2:-}"
   if [ "${PC_PUSH:-0}" = 1 ]; then pc_record failopen "$1" "${2:-}" || :; fi
   hook_allow_notice "TEST GATE DID NOT RUN ($1). Push allowed ungated."
 }
@@ -109,7 +113,7 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 with_left_out() {
   local detail="$1"
   [ -z "${comment_list:-}" ] || detail="${detail:+$detail; }left out for only ${comment_doing:-removing} comment or blank lines: $(printf '%s' "$comment_list" | sed 's/^  - //' | paste -sd ',' -)"
-  [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, so the reviewer read it"
+  [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, so it was sent to the reviewer"
   printf '%s' "$detail"
 }
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
@@ -617,7 +621,8 @@ comments_to_read=0
 comment_note() {
   if [ "$comments_to_read" -eq 1 ]; then
     echo "Note: this push carries no test. Every line it changes looked like a comment or a blank line,"
-    echo "so the reviewer read the changes in place of the gate refusing a push with no test outright."
+    echo "so the gate has the reviewer read the changes in place of refusing a push with no test"
+    echo "outright. Such a push is never let through unread."
     echo ""
   fi
   if [ -n "$comment_list" ]; then
@@ -713,7 +718,7 @@ if [ "$test_changed" -eq 0 ]; then
   done <<DOCS_ONLY_EOF
 $source_paths
 DOCS_ONLY_EOF
-  [ "$examined" -ge 1 ] && [ "$docs_only" -eq 1 ] && comments_to_read=1
+  [ "$examined" -ge 1 ] && [ "$docs_only" -eq 1 ] && [ "${#EARLIER_TESTS[@]}" -eq 0 ] && comments_to_read=1
 fi
 
 # Said in a refusal when the docs only check could not read a diff, so a comment only change refused
@@ -743,6 +748,29 @@ test is needed or where the existing test already covers it -- so they
 can judge whether it makes sense. Never override silently.
 REFUSAL
 fi
+
+range_note() {
+  local after=""
+  [ -n "${PC_PASSED:-}" ] && after=" after those it passed on an earlier push"
+  printf 'The gate reads every commit the checked out commit adds to %s%s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}" "$after"
+}
+first_cut() {
+  refuse cantjudge "$1" "${2:-}" <<REFUSAL
+PUSH BLOCKED: the test gate could not judge this push.
+
+$1, so the reviewer never answered. A gate that could not read the push does
+not approve it. Nothing in the push needs to change for this: how long the gate takes
+depends on how busy the Mac is, so send the same push again, when fewer test suites are
+running if you can.
+$(range_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
+    SKIP_TEST_CHECK=1 <your original git push command>
+BEFORE overriding you MUST explain to the user, in plain non-technical
+language, WHY skipping is legitimate here so they can judge whether it
+makes sense. Never override silently.
+REFUSAL
+}
 
 # ---------------------------------------------------------------------------
 # 5. Tests are present. Ask the model whether every distinct change is covered.
@@ -831,7 +859,7 @@ else
   [ "$t_budget" -gt "$t_len" ] && t_budget=$t_len
 fi
 c_budget=$(( DIFF_BUDGET - t_budget ))
-test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
+test_diff=""; [ "$t_budget" -eq 0 ] || test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
 code_diff="$(printf '%s' "$diff_code" | head -c "$c_budget")"
 
 # Which files a cut reaches: the one it lands in and every one after it, read from the
@@ -931,7 +959,7 @@ if declare -F pc_subjects_note_set >/dev/null 2>&1; then
 fi
 if [ -n "$comment_list" ] && [ -n "$PC_NOTE_BLOCK" ]; then
   PC_NOTE_BLOCK=""; PC_NOTE_FAULT=0
-  PC_NOTE_OFF="this push holds a file the gate does not show the judge, because its only change removes comment or blank lines"
+  PC_NOTE_OFF="this push holds a file the gate does not show the judge, because its only change ${comment_does}s comment or blank lines"
 fi
 set_judge_input() {
   diff="$(printf '%s\n%s\n\n%s\n%s\n' "$t_label" "$test_diff" "$c_label" "$code_diff")"
@@ -1267,32 +1295,6 @@ except Exception:
 # refused as could not judge. Each changed outcome is a refusal where the old one was a kill or a
 # call answering in the hook's last seconds; a full length call that fails still fails open. Every
 # number in this paragraph is a setting, not measured.
-# What the gate reads, said in every could not judge refusal, because the advice it gave before
-# #3327, to push fewer commits, did nothing: pc_resolve reads from where the CHECKED OUT commit
-# leaves its base up to that commit, whatever commits the push command names, and a branch whose in
-# between commits are red cannot be pushed one at a time past the whole repository scanners anyway.
-range_note() {
-  local after=""
-  [ -n "${PC_PASSED:-}" ] && after=" after those it passed on an earlier push"
-  printf 'The gate reads every commit the checked out commit adds to %s%s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}" "$after"
-}
-first_cut() {   # $1 = why the reading was not made or not finished
-  refuse cantjudge "$1" "${2:-}" <<REFUSAL
-PUSH BLOCKED: the test gate could not judge this push.
-
-$1, so the reviewer never answered. A gate that could not read the push does
-not approve it. Nothing in the push needs to change for this: how long the gate takes
-depends on how busy the Mac is, so send the same push again, when fewer test suites are
-running if you can.
-$(range_note)
-$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
-OVERRIDE: if you have checked that every change in this push IS tested, re-run with:
-    SKIP_TEST_CHECK=1 <your original git push command>
-BEFORE overriding you MUST explain to the user, in plain non-technical
-language, WHY skipping is legitimate here so they can judge whether it
-makes sense. Never override silently.
-REFUSAL
-}
 judge_code() {
 first_left=$(( TESTS_DEADLINE - $(gate_clock) ))
 first_t=$JUDGE_TIMEOUT; [ "$first_left" -lt "$first_t" ] && first_t=$first_left

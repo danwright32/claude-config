@@ -157,17 +157,21 @@ def whole_comments(lines, changed):
             return False
         if names_a_tool(lines[at]):
             return False
-    if any(GENERATED_BLOCK in line for line in lines):
-        return False
-    opened = None
-    for at, line in enumerate(lines):
-        if opened is None and SCRIPT_BLOCK_OPEN.match(line):
-            opened = at
-        elif opened is not None and line.strip() == "# ///":
-            if any(opened <= c <= at for c in changed):
-                return False
-            opened = None
-    return opened is None or not any(c >= opened for c in changed)
+    return not any(GENERATED_BLOCK in line for line in lines)
+
+
+def script_blocks(lines):
+    blocks, at = [], 0
+    while at < len(lines):
+        if not SCRIPT_BLOCK_OPEN.match(lines[at]):
+            at += 1
+            continue
+        end = at + 1
+        while end < len(lines) and lines[end].startswith("#"):
+            end += 1
+        blocks.append(lines[at:end])
+        at = end
+    return blocks
 
 
 def changes_comments_only(text, path, adds_allowed):
@@ -180,6 +184,8 @@ def changes_comments_only(text, path, adds_allowed):
     if added and not adds_allowed:
         return False
     if not whole_comments(old, removed) or not whole_comments(new, added):
+        return False
+    if script_blocks(old) != script_blocks(new):
         return False
     before = python_meaning(old)
     return before is not None and before == python_meaning(new)

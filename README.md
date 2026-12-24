@@ -10499,12 +10499,19 @@ such push is read by the judge like a push with tests, with no test to show it, 
 passes it when the changes are comments and refuses it when they are not. A check written by hand
 decides which pushes with no test are read that way, and its answer is no longer a pass: measured
 on 2026-12-23, it called a changed line of a JavaScript template that starts with `//`, and a
-changed `#` line inside a Python string, comments, and both pushes went through unread. Over this
-Mac's record from 2026-10-13 to 2026-12-21, 82 of the 7,628 pushes the gate saw passed this way,
-so about one push a day now costs one reading it did not. The cost of one reading of a small diff
-was not measured; the three readings of a 155 KB push measured below took 13 to 15 seconds and
-cost $0.14 to $0.20, so it is under that. When no judge answers, such a push is let through with
-the same notice as a push with tests. Documentation is a comment in the file's own language: `#` in
+changed `#` line inside a Python string, comments, and both pushes went through unread. In this
+Mac's record from 2026-10-13 to 2026-12-23, 82 of the 7,628 pushes the gate saw passed this way
+(the last on 2026-12-21), so about one push a day now costs a reading it did not: one reading
+when the push's files that are not tests fit one, more when a large document rides beside the
+comment. The cost of one reading of a small diff was not measured; the three readings of a 155 KB
+push measured below took 13 to 15 seconds and cost $0.14 to $0.20, so it is under that. Such a
+push carries no test, so it is never let through unread: when the reading fails, times out, gives
+no answer the gate can read, or git cannot show the diff, it is refused as could not judge, with
+the same advice a code push gets (send it again; `SKIP_TEST_CHECK=1` is the way through while the
+judge is down), where a push with tests is let through with a notice. In the same record 17 of the
+4,717 pushes a judge was called for ended that way, so it is about one comment push in 280. A
+comment push on a branch whose tests were pushed earlier is treated as a push with tests.
+Documentation is a comment in the file's own language: `#` in
 Python, Ruby and Elixir, `//` and `/* */` elsewhere, with a `*` line trusted only where the whole
 file shows it inside an open block comment (#1238). Since #2247 a line lying wholly inside a Python
 docstring counts too: the first statement of a module, class or function when it is a plain
@@ -10601,8 +10608,8 @@ tag, or starting with a word and a colon that is not a note to people (`TODO:`, 
 and a few more), since the list of tools can never be whole; a file holding a `[[[cog` block is
 exempted nothing. In a push with tests an added or changed comment is still judged; in a push with
 no test the same reader also settles a Python file whose whole comment lines were added or
-reworded, under the same rules, so that push passes with no judge as it did before. So is every file in any other
-language: the first two versions of this read JavaScript, TypeScript and Swift with a reader
+reworded, under the same rules, so that push passes with no judge as it did before. Every file in any other language is judged,
+whatever its change: the first two versions of this read JavaScript, TypeScript and Swift with a reader
 written by hand, and two reviews each measured files where it called real code a comment (a false
 `/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
 whose own tokenizer can be asked is exempt. When git fails reading a file the file is judged as
