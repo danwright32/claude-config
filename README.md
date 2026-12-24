@@ -289,7 +289,9 @@ The work's GitHub organisations are never named in this repository (#1568), whic
 lesson's provenance is `name#123`, never `owner/name#123`, and a fixture invents its owner.
 `hooks/lib/work-names.py` is the one scanner for them. It holds the two organisation names only as
 sha256 hashes, and on a Mac with the dev update registry also checks the owner of every repository
-in it. It never prints a name it found, only where. It runs over the whole tree before every push
+in it. It never prints a name it found, only where. The one place a name is let through is a
+repository's own line in the list of repositories whose opening hold is on
+(`payload/hooks/lib/pr-opening-hold.tsv`, Dan's decision of 2026-12-23, under "The hold" below). It runs over the whole tree before every push
 and in CI (`tests/test-work-names-tree.sh`), and over what every send is about to publish: a send
 carrying a name is refused, naming the file and line, until it is gone. A send that cannot run the
 scanner is refused as well (#1621): python3 missing, the files it would publish not listable, or
@@ -7550,8 +7552,16 @@ each from a record it does not write:
   prints what the record holds (none, running or finished; the finished review's status; seconds;
   deadline) and starts nothing. The push gate always names the base the review reads from (the
   branch it is stacked on, else the default branch); this hook names one only when the command
-  does, with `--base`. A review that has not finished is STILL RUNNING, and one that did not exist
-  is started. A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
+  does, with `--base`. The check's exit says which case it is: 0 passes, 3 is a review that has
+  not finished, and 1 is told apart by the status the record holds, `ok` for findings and any
+  other for a review that did not end as one. A review that has not finished is STILL RUNNING,
+  and one that did not exist is started in a process of its own and not waited for, so the step
+  answers at once (#5410): a start made inside the gate would be stopped with it at the gate's
+  limit on every try, for a branch whose start takes longer. Where the push of that head skipped
+  the review (`SKIP_PR_REVIEW=1`), the refusal says so by name, `REVIEW SKIPPED AT PUSH`. Where
+  the start before died it says `START FAILED`, and names the file that keeps what that start
+  last wrote and its error output.
+  A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
   with the findings and their read key as the push gate words them, and with the push that reads
   them: the push gate judges a push by its folder's own head, so the refusal names the folder
   standing on the branch (`git -C <that folder> push origin HEAD:<branch>`), or says that none
@@ -7684,7 +7694,8 @@ each from a record it does not write:
   none.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
-repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
+repository the command names (`po_checkout_slug` in `lib/pr-opening.sh`, over
+`mt_review_checkout`, the merge gate's lookup), and with no `--head`
 the folder's branch is the one. `gh` is read in any letter case, since the file system a Mac ships
 with runs gh for `GH` and `Gh` too. A `gh pr create` that only prints (`--help`, `-h` or
 `--dry-run` standing as a flag of its own, where no flag before it could take it as a value) opens
@@ -7693,7 +7704,8 @@ to another flag as its value (`--title --help`), switched off (`--dry-run=false`
 value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call any word of which
 the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
 
-What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
+What it cannot read it refuses as RECORD NOT READ, never as one of the three cases (STILL
+RUNNING, FINDINGS UNREAD and, for the opening check below, CHECK NOT PASSED): a payload naming
 no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
 one or none, which would otherwise be judged in the folder the hook's own process stands in), a
 payload carrying no session id, a transcript that cannot be opened, that is not named for the
@@ -7711,7 +7723,7 @@ reading's word file `lib/shell-words.py` among them, without which that reading 
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
 "this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own
+is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7799,7 +7811,11 @@ clock set past the stop before the run starts, and once across two real seconds,
 that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
-four times a second while it waits for the stop and then ends itself (#4359).
+four times a second while it waits for the stop and then ends itself (#4359). The suites reach
+the stop through two settings the gate takes only under the hooks' test marker
+(`HOOK_TESTS_RUNNING=1`, which no session's call carries): `REVIEW_BEFORE_PR_BUDGET_SECONDS`, a
+shorter time for the gate's waits, and `REVIEW_BEFORE_PR_STOP_WHEN`, a file whose presence
+brings the stop. Each can only end the gate's time sooner, which can only refuse.
 
 The run is started by `lib/own-group.sh` (#5163), which `pr-merge-quiz.sh` uses for its label
 read too. A start under job control makes bash call `setpgid`
@@ -8141,7 +8157,9 @@ of repository. One has whole repository checks: its checkout holds
 `payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. The other has
 none and a pull request workflow that takes the merge line's ahead start, where the check runs
 the repository's own CI instead (#5640, below). Anywhere else it asks for nothing and the gate is as it
-was. A head with no pass is refused as CHECK NOT PASSED,
+was, unless the repository's hold is switched on (#5694, below): there a head with a pull request
+workflow nothing can run before the opening is refused as held (`verdict` exits 8).
+A head with no pass is refused as CHECK NOT PASSED,
 in the words of what happened: no check has run on it, the check failed (each failed check named),
 the check stopped without finishing (its record says running and its process is gone), the pass
 no longer stands, the record there is not one the check wrote, or origin does not hold the commit
@@ -8311,8 +8329,9 @@ A workflow is not started where a pull request of this branch would not start it
 changes match (`branches-ignore` and `paths-ignore` likewise, by GitHub's filter patterns), or
 `types` that leave `opened` out. It is named as `Not run before the opening`. So is a workflow
 that runs on pull requests and has no `workflow_dispatch` trigger, and one whose
-`workflow_dispatch` declares no `ahead` input: neither is ever started, with no list of
-repositories and no exemption, and the gate says each as the pull request opens. A workflow that
+`workflow_dispatch` declares no `ahead` input: neither is ever started, and where the
+repository's hold is off the gate says each as the pull request opens (where it is on, each holds
+the opening: "The hold", below). A workflow that
 declares the input and is new on the branch is named the same way and not held (decided
 2026-12-22 under the standing rule for this repository): GitHub starts a workflow by hand only
 once its file is on the default branch, so holding it would refuse every opening of the branch
@@ -8331,7 +8350,87 @@ exit, `null`, an object) is not read: only a list GitHub answered, an empty one 
 404 for the folder says what the default branch holds (decided 2026-12-23 under the standing
 rule for this repository). A repository whose pull request workflows are
 all of those three kinds is asked for nothing, as before, and the gate says
-`NOT RUN BEFORE OPENING` for each. Workflows that cannot be read refuse the opening.
+`NOT RUN BEFORE OPENING` for each, and `NOT HELD` beside them where the hold's list has lines
+and none is this repository's. Workflows that cannot be read refuse the opening.
+
+**The hold (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". A pull request
+workflow with no `workflow_dispatch` trigger, or with one that declares no `ahead` input, holds
+the opening in a repository whose hold is switched on: `verdict` exits 8 and says
+`HELD BEFORE OPENING` for each, naming the file and what to add (under `on:`, a
+`workflow_dispatch:` whose `inputs:` declare `ahead`, `type: boolean`, `default: false`), the
+gate refuses the `gh pr create`, and a run of the check stops before it starts any CI. What is
+held is a workflow that lacks the trigger or the input, whether it is new on the branch or one a
+pull request of the branch would not start: that stops the pull request that adds such a
+workflow. One that has both is never held, and where it is new on the branch, or a pull request
+of the branch would not start it, it is named as not run, as before. A branch that adds the
+trigger is not held: the hold reads the head's own copy of each file.
+
+The hold is switched on one repository at a time, in `hooks/lib/pr-opening-hold.tsv`: one line a
+repository, holding its `<owner>/<name>`, the day it was switched on, the commit of its default
+branch that was counted and how many pull request workflows that commit had, separated by tabs.
+A repository with no line is not held, and the list ships empty, so on the day this landed nothing
+was held anywhere. The list is read only where a head has a workflow to hold. One that is missing,
+or holds a line in any other shape, is never read as off: the verdict exits 2 and the run stops,
+naming the list and the line.
+
+Which repository a checkout is comes from origin's address as git holds it, in any form that
+names one: `https://` with or without a user, `ssh://` with or without a port, `git@host:` with
+GitHub's own host or an alias for it, with or without `.git` or a slash at the end. The owner and
+name are compared with the list without regard to case. While the list holds a line, an address
+that names no repository (a folder on disk, an owner alone, a longer path), or no origin at all,
+is never read as off either: the verdict exits 2 and the run stops, naming the address without
+any user or password in it.
+
+The list names repositories on GitHub, so the host is read too. A host with a dot in it and no
+`github` (`gitlab.com`, a company's own server) is another host: the same owner and name there
+is not held, and the verdict, the run and the opening say `NOT HELD: origin is on <host>, which
+is not GitHub`. A host with no dot is taken as an ssh alias for GitHub, which cannot be told
+from the address, and is held with the rest: holding one repository too many costs a trigger,
+and holding one too few lets a workflow through unrun. A repository on GitHub with no line,
+while the list holds one, is said too, as `NOT HELD: <owner>/<name> has no line in the list`,
+with the `count --switch-on` to run where it was switched on under another name. A rename
+cannot be told from a repository never switched on without asking GitHub, so both get that
+line, and neither is let through in silence.
+
+The list names every repository switched on in plain words, a work repository included. Dan,
+2026-12-23, asked where a work repository's switch on should be recorded given that this
+repository is public: "I don't care if repo names are public". So the work names scanner
+(`hooks/lib/work-names.py`) lets one thing through that it otherwise refuses: a line of
+`payload/hooks/lib/pr-opening-hold.tsv`, named from the root the scan was given, that is exactly
+a repository, a day, a commit and a count. Any other line of that file, the same line in any
+other file, and a work name in a commit message, a pull request or an issue are refused as
+before (`tests/test-work-names-tree.sh`).
+
+A line is written by the count, never by hand, and only once the repository's count reads zero:
+
+    bash payload/hooks/lib/pr-opening-check.sh count
+    bash payload/hooks/lib/pr-opening-check.sh count --repo <owner>/<name>
+    bash payload/hooks/lib/pr-opening-check.sh count --switch-on <owner>/<name>
+
+`count` lists, for every repository the repo digest lists (`repos.json` and `repos-weekly.json`
+of `dwright-pennie/repo-digest`, read live, or the repositories named with `--repo`), each
+workflow of its default branch that runs on pull requests and whether the opening check can run
+it ahead, by the same reading the hold uses (`lib/ci-direct-checks.py --dispatch`, then
+`lib/merge-ahead.sh declares-ahead`), so what the count calls not ready is what the hold would
+refuse. It reads the tip of the default branch once and every file at that commit, through the
+shared allowance and under the bound on a call, as the account that can read the repository. It
+exits 0 only when every repository was read and none has a workflow that is not ready, 1 when
+one has, and 2 when a repository or either list could not be read: a repository not read is never
+counted as zero, and a list not read counts nothing. A repository whose opening check runs its
+own whole repository checks (both marker files on its default branch) is named and left out of
+the total, since the hold never reads its workflows; it is never switched on.
+`count --switch-on` counts the one repository and appends its line only at zero, only to a list
+that is a tracked file of a checkout of this repository (a line written into `~/.claude` would be
+undone by the sync), so switching on is a commit and a pull request here. Run it from a worktree.
+A `--repo` or a `--switch-on` given with no name is refused before anything is counted, where an
+empty one was dropped and the count went on over the other repositories, or over all of them.
+
+A held run that had to bring the base in first has made a merge commit origin does not hold. Its
+last line says so, with the new head and the one it was, so the commit that adds the trigger is
+pushed with it.
+
+Switching a repository on makes its opening gate stricter: from then on a workflow added there
+without the trigger holds every opening in it until the trigger is added.
 
 A trial by hand: `bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <a checkout standing on a
 pushed branch> --ci-trial` runs only this CI step for the branch's head as it stands, with no base
@@ -8373,11 +8472,57 @@ and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails t
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
 the two marker files, and with no pull request workflow that takes the ahead start, is asked for
-nothing.
+nothing, unless its hold is on and it has a workflow the hold refuses.
+
+**CI once for a head: the pull request's run stands on the run started ahead (#5694).** The check
+above runs a repository's CI before the pull request opens, and opening it then runs the same
+workflows again on the same two commits. `tools/ci-reuse-ahead-run.sh` decides, inside the pull
+request's own run, whether the jobs it is asked about already passed in the run the opening check
+started, and `.github/actions/reuse-ahead-run` is the action another repository's workflow calls
+to ask it (inputs `jobs` and `github-token`, outputs `reused` and `reused-jobs`). It says yes only on proof, each
+part read from GitHub at the moment of deciding, and every other answer, a call that fails
+included, is the run in full:
+
+1. this run is a pull request's, and the commit it tests is a merge of exactly two parents, the
+   base and then the pull request's head;
+2. a run of this same workflow file, started by hand on a `merge-line/` branch, completed as
+   success on its first attempt, in this repository and not a fork, started and run by the
+   account that opened the pull request, and no more than 24 hours old (a setting,
+   not a measurement: it is as long as the opening check's pass stands);
+3. the commit that run tested, read by its id: its parents are exactly this run's base and then
+   its head, in that order, and it holds exactly this run's tree. A run of another head, or of
+   this head on another base, is never stood on;
+4. every job named in `jobs` is in that run and ended as success there, each run of a matrix
+   included, and every step of each ran to success. A job that passed with a step skipped is not
+   stood for: a step that reads the pull request itself is skipped on a start by hand, and stood
+   for it would run in neither run. GitHub's answer does not say why a step was skipped, so a
+   step that runs only on a failure counts the same, and a job that has one runs again in full
+   on every pull request. A workflow that wants the rest reused puts such a step in a job of its
+   own and leaves that job out of `jobs`.
+
+`reused-jobs` holds the jobs stood for, each between commas (`,test,lint,`), and a workflow gates
+each job on its own name: `if: ${{ !cancelled() && !contains(needs.reuse.outputs.reused-jobs,
+',test,') }}`. A job gated that way and left out of `jobs` runs, where a gate on the one word
+`reused` would skip it unread. `!cancelled()` is there because GitHub skips a job whose needed
+job failed unless its condition says otherwise, and a skipped required check counts as passed:
+with it, a decision that fails is a run in full. A decision stopped at a time limit is one only
+where the limit is on the step that calls the action: a step stopped at its `timeout-minutes`
+fails its job, while a job stopped at the job's own ends as `cancelled`, and the gated jobs are
+then skipped and read as passed. So the workflow puts `timeout-minutes` on that step, below the
+job's own, and the action's description says so. That a step stopped at its limit ends the job
+as failed and not as `cancelled` was not measured here: the first workflow that calls the
+action shows it (#5694, phase 2).
+
+A run started by hand never stands on another, so a reuse never chains. On a reuse the helper
+prints the line `lib/reuse-outcome.sh` matches, so the merge helper follows it to the run stood
+on. This decides when CI is skipped in a repository that calls it. No workflow calls it yet: the
+triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
+Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
 origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
-one case through the real script), the `#5640` rows of `payload/hooks/test-merge-ahead-line.sh`
+one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+(the count and the switch on, against a stand in for gh), the `#5640` rows of `payload/hooks/test-merge-ahead-line.sh`
 (`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
 `payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of
@@ -14387,6 +14532,26 @@ while the change is fresh (#4987):
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
+
+The night's preload moves the clock a program reads and leaves the operating system's own where it
+was, so code that sets one against the other is a year or a day out there, and out by whatever a
+wall clock stepped on a real machine (#5625: a stopped run disowned its own processes with the
+clock a day behind, and signaled another program's with it a year ahead). The times the system
+keeps are when a process started, when the machine booted, when it last woke and the stamp it puts
+on a line of its log. Two start times the kernel keeps are compared with each other, for being the
+same and, in `Lineage._merge` of run_session.py, to keep the later process under a process id, and
+never with the wall clock as they stand. Where one has to be set against a
+stamp from the wall clock, it goes through `payload/hooks/lib/os_clock.py` or
+`payload/hooks/lib/os-clock.sh`, the one place the two clocks are reconciled: on Linux by the gap
+between the wall clock and the system's (`/proc/stat` and `/proc/uptime`), and on a Mac, where no
+preload runs and the system's clock cannot be read apart from the wall clock, by nothing.
+`payload/hooks/test-os-clock.sh`, a whole tree scan, fails code outside those two files that does
+it by hand (`payload/hooks/lib/os-clock-scan.py` says what counts, and what it cannot see). The
+verification skill carries the Python helper as `scripts/os_clock.py`, byte for byte, because a run
+keeps its own copy of the skill and reaches nothing outside it; the suite fails when the two
+differ, and the scan passes over a file only while it is the helper to the byte. The
+night's probe reads a process's start time as ps prints it and names it as a known gap where the
+preload left it where it was (`tools/shifted-clock.sh read`, the `ps-lstart` line).
 
 ### Proving a check would notice
 

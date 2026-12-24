@@ -249,6 +249,9 @@ read_clocks(){
   emit core file-time-set "$(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$d/set" 2>/dev/null)" "$set"
   emit core node-file-time "$(node -e 'console.log(Math.floor(require("fs").statSync(process.argv[1]).mtimeMs / 1000))' "$d/new" 2>/dev/null)" "$exp"
   emit gap bash-epochseconds "${EPOCHSECONDS:-unread}" "$exp"
+  # shellcheck source=../payload/hooks/lib/os-clock.sh
+  emit gap ps-lstart "$(. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/os-clock.sh" 2>/dev/null \
+    && os_clock_lstart "$(LC_ALL=C bash -c 'ps -o lstart= -p "$$"' 2>/dev/null)")" "$exp"
   rm -rf "$d"
 }
 
