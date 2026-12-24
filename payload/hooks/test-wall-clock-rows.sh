@@ -16,6 +16,7 @@ SCAN="$DIR/lib/wall-clock-rows.py"
 YARD="$DIR/lib/wall_yardstick.py"
 ROOT="${WALL_CLOCK_ROWS_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"
 
+unset WALL_YARDSTICK_LOG WALL_YARDSTICK_PLANT WALL_YARDSTICK_UNIT
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)" | sed '2,$s/^/  /'; fi; }
