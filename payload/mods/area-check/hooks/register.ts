@@ -1721,7 +1721,7 @@ export const register: Register = on => {
     }
     if (narrow) {
       await release($, h, { decision: 'proceed', reason: input.reason as string }, who, true)
-      return { result: `${unreadTypeLead(narrow.unread)}Recorded: this command goes ahead once, and nothing is cleared for a later write to ${heldNames(h)}. ${again(h, agent)}` }
+      return { result: `${unreadTypeLead(narrow.unread)}Recorded: the next send of this command is not held for ${heldNames(h)}, and nothing is cleared for a later write there. Another held file the command writes would hold it again. ${again(h, agent)}` }
     }
     await release($, h, { decision: 'proceed', reason: input.reason as string }, who)
     return { result: `Recorded: this work goes ahead on ${heldNames(h)}. ${again(h, agent)}` }

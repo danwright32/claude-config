@@ -2118,7 +2118,7 @@ test("a reader's proceed lets that one command through once and clears nothing: 
   w.ctl.agents = { r1: 'reader', k1: 'builder' }
   await bash($ as never, w, SED, { agentId: 'r1' })
   const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
-  expect(said(d)).toContain('Recorded: this command goes ahead once, and nothing is cleared for a later write to src/lib/slack.ts. Send the Bash command again yourself, unchanged.')
+  expect(said(d)).toContain('Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there. Another held file the command writes would hold it again. Send the Bash command again yourself, unchanged.')
   expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
   expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c1'))).toContain('The area check held this Edit')
   expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b3'))).toContain('The area check held this Bash command')
@@ -2177,7 +2177,7 @@ test('an agent whose type cannot be read is held to the rule for a reader, told 
   expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
   const taken = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'u1' })
   expect(taken.deny).toBe(undefined)
-  expect(said(taken)).toContain('The area check could not read which type of agent you are (Claude Code lists no type for this agent), so it holds you to the rule for a reader. Recorded: this command goes ahead once, and nothing is cleared for a later write to src/lib/slack.ts.')
+  expect(said(taken)).toContain('The area check could not read which type of agent you are (Claude Code lists no type for this agent), so it holds you to the rule for a reader. Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there.')
   expect((await bash($ as never, w, SED, { agentId: 'u1' }, 'b2')).result).toBe('done')
   w.ctl.agentsFail = 'the agent list could not be read'
   await edit($ as never, w, SLACK, { agentId: 'u2' }, 'c1')
@@ -2322,4 +2322,20 @@ test("a builder's command over two held files is held for each in turn, and owes
   const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
   expect(owed).toContain('the description lacks the area check line for 2 files')
   expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a pass whose spending write does not land lets nothing run: the command is judged again with no pass and held, and the pass still buys one run once the store writes (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  let refusing = false
+  on('state.set', async (_$, e, next) => (refusing && (e as { plugin?: string; key?: string }).plugin === 'area-check' && (e as { key?: string }).key === 'judged' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  refusing = true
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect(w.passed).toEqual([])
+  refusing = false
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true]])
 })

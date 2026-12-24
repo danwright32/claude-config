@@ -8832,7 +8832,8 @@ facts and the bar are unchanged.
   judged with those files counted as claimed for that one call (`coveredOnce`, by the call's
   id), so any other held file the command writes holds it again under a new id, with its own
   decision and record (review 3 found one decision running a command over every held file it
-  named). Once nothing holds the command its passes are spent in one write and it runs; a send
+  named). Once nothing holds the command its passes are spent in one write and it runs, and where that
+  write does not land the command is judged again with no pass, so nothing runs unspent; a send
   after that is held again, and so is any Edit or Write to the file. Its record carries
   `once: true`, and
   `readDecisions` and `escalations` leave out a `once` record whose `agentType` is `reader`, so
