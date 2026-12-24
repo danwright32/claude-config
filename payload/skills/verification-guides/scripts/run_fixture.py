@@ -613,9 +613,9 @@ class RunFixture(unittest.TestCase):
                               env=self.env(scale, deadline),
                               pass_fds=self.tie[:1] if self.tie else ())
 
-    def start(self, sha, scale="1", areas="invoices", deadline="1"):
-        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--areas", areas, scale=scale,
-                         deadline=deadline)
+    def start(self, sha, scale="1", areas="invoices", deadline="1", base=None):
+        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--base", base or sha, "--areas", areas,
+                         scale=scale, deadline=deadline)
         if r.returncode == 0:
             self.started.append(json.loads(r.stdout)["receipt_id"])
         return r

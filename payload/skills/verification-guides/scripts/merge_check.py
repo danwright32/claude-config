@@ -115,6 +115,7 @@ base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a 
 on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
 files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
+base-guide-changed (the run was judged by an older copy of the base branch's guide),
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
 receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
@@ -620,6 +621,7 @@ class _Verdict:
         self.head = str(self.view.get("headRefOid") or "").lower()
         self.number = self.view.get("number")
         base_sha = str(self.view.get("baseRefOid") or "")
+        self.base = base_sha.lower()
         self.where = "%s at %s" % (self.view.get("baseRefName") or "the base branch", base_sha[:7] or "an unknown commit")
 
     def add(self, kind, area, message):
@@ -868,7 +870,14 @@ class _Verdict:
             mine = {c["id"]: c["text"] for c in rec["checks"]}
             missing = [c["id"] for c in guide["checks"] if c["id"] not in mine]
             differ = [c["id"] for c in guide["checks"] if c["id"] in mine and mine[c["id"]] != c["text"]]
-            if missing or differ:
+            theirs = {c["id"]: c["text"] for c in guide["checks"]}
+            if (missing or differ) and rec.get("guide_from") not in (None, self.base):
+                self.add("base-guide-changed", name, "%s was judged by the guide of %s as the base branch held it at %s,"
+                         " and that guide has changed since: %s. Run %s again; no other area needs it for this" % (
+                             at, name, rec["guide_from"][:7], "; ".join(
+                                 "%s is new and reads %r" % (c, theirs[c]) if c in missing else
+                                 "%s read %r and now reads %r" % (c, mine[c], theirs[c]) for c in missing + differ), name))
+            elif missing or differ:
                 what = []
                 if missing:
                     what.append("it has no %s" % ", ".join(missing))

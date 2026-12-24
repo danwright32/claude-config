@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import children  # noqa: E402
+import run_session  # noqa: E402
+import test_merge_check as tm  # noqa: E402
+import test_verification as tv  # noqa: E402
+import verification as v  # noqa: E402
+from run_fixture import GUIDE, RunFixture, git  # noqa: E402
+
+tearDownModule = children.end_of_suite
+
+GUIDE_PATH = ".claude/verification/guides/invoices.md"
+EDITED = GUIDE.replace("An invoice opens.", "An invoice opens in a new tab.")
+ADDED = EDITED.replace("- [C3] A draft sends.", "- [C3] A draft sends.\n- [C4] A draft is deleted.")
+BASE_SHA = "c" * 40
+
+
+def kinds(e):
+    return [k for k, _ in e.problems]
+
+
+class WhichGuideJudges(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = self.tmp.name
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.email", "test@example.com")
+        git(self.repo, "config", "user.name", "Test")
+        self.base = self.commit(GUIDE)
+
+    def doc(self, *names):
+        return {"schema": "verification-areas/1", "mode": "warn", "url": "http://127.0.0.1:4173",
+                "commands": {"serve": "true", "ready": "true", "stop": "true", "drive": "true"},
+                "areas": [{"name": n, "guide": ".claude/verification/guides/%s.md" % n, "owns": ["src/%s/**" % n]}
+                          for n in names]}
+
+    def commit(self, guide, names=("invoices",)):
+        for name in names:
+            self.put(".claude/verification/guides/%s.md" % name, guide)
+        self.put(".claude/verification/areas.json", json.dumps(self.doc(*names)))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "a commit")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def put(self, rel, text):
+        path = os.path.join(self.repo, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def judged(self, names=("invoices",), base=None):
+        return run_session.guides_from_base(self.repo, base or self.base, git(self.repo, "rev-parse", "HEAD"),
+                                            v.parse_areas(json.dumps(self.doc(*names))), list(names))
+
+    def test_an_edited_guide_judges_nothing_and_is_kept_as_what_the_branch_proposes(self):
+        self.commit(EDITED)
+        self.assertEqual(self.judged(), {"invoices": {"from": self.base, "judge": GUIDE, "proposed": EDITED}})
+
+    def test_a_branch_whose_guide_is_behind_the_bases_is_judged_by_the_bases(self):
+        newer = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", self.base)
+        got = self.judged(base=newer)["invoices"]
+        self.assertEqual((got["from"], got["judge"]), (newer, EDITED))
+
+    def test_a_guide_edited_outside_its_checks_proposes_nothing(self):
+        self.commit(GUIDE.replace("Seed data.", "Seed the demo data."))
+        self.assertEqual(self.judged()["invoices"], {"from": self.base, "judge": GUIDE, "proposed": None})
+
+    def test_an_area_the_base_does_not_have_is_judged_by_its_own_guide_and_says_no_base(self):
+        self.commit(GUIDE, names=("invoices", "clients"))
+        self.assertEqual(self.judged(("invoices", "clients"))["clients"],
+                         {"from": None, "judge": GUIDE, "proposed": None})
+
+    def test_a_guide_the_branch_does_not_hold_is_refused_by_its_path(self):
+        os.remove(os.path.join(self.repo, GUIDE_PATH))
+        git(self.repo, "commit", "-q", "-a", "-m", "take the guide out")
+        with self.assertRaises(v.VerificationError) as cm:
+            self.judged()
+        self.assertEqual(kinds(cm.exception), ["guide-missing"])
+        self.assertIn(GUIDE_PATH, cm.exception.problems[0][1])
+
+    def test_a_malformed_guide_on_the_base_is_refused_and_says_whose_it_is(self):
+        broken = self.commit("# No sections\n")
+        self.commit(GUIDE)
+        with self.assertRaises(v.VerificationError) as cm:
+            self.judged(base=broken)
+        self.assertEqual(kinds(cm.exception), ["base-guide-invalid"])
+        self.assertIn(broken[:7], cm.exception.problems[0][1])
+
+
+class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.join(self.tmp.name, "home")
+        self.transcripts = os.path.join(self.tmp.name, "projects")
+        tv.write(os.path.join(self.transcripts, "-w-app", "session", "subagents", "agent-abc123.jsonl"),
+                 json.dumps({"type": "user", "parentUuid": None, "agentId": "abc123",
+                             "message": {"role": "user", "content": "Nonce vg-0123456789abcdef"}}) + "\n")
+        self.checks = v.parse_guide(tv.GUIDE)["checks"]
+        first = self.checks[0]
+        self.old, self.new = first["text"], "The list shows every sent invoice, newest first."
+        tv.stopped_receipt(self.home, guides_from={"invoices": BASE_SHA}, guides_proposed=["invoices"])
+        tv.write(os.path.join(tv.kept_dir(self.home), "guide.invoices.md"), tv.GUIDE)
+        self.propose(tv.GUIDE.replace(self.old, self.new))
+
+    def propose(self, text):
+        tv.write(os.path.join(tv.kept_dir(self.home), "proposed.invoices.md"), text)
+
+    def draft(self, **over):
+        area = {"area": "invoices",
+                "checks": [{"id": c["id"], "result": "pass", "note": "seen"} for c in self.checks],
+                "done_when": [], "screenshots": [], "guide_edits": [],
+                "proposed": [{"id": "C1", "result": "pass", "note": "newest is on top"}]}
+        area.update(over)
+        return {"receipt_id": tv.RECEIPT_ID, "nonce": "vg-0123456789abcdef", "areas": [area]}
+
+    def render(self, draft):
+        return v.render_comment(draft, home=self.home, transcripts=self.transcripts)
+
+    def record(self, draft):
+        return v.parse_comment(self.render(draft), sha=tv.SHA)["matching"][0]
+
+    def refused(self, draft):
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(draft)
+        return kinds(cm.exception)
+
+    def test_the_record_holds_the_bases_text_and_beside_it_what_the_branch_proposes(self):
+        rec = self.record(self.draft())
+        self.assertEqual((rec["guide_from"], rec["checks"][0]["text"]), (BASE_SHA, self.old))
+        self.assertEqual(rec["proposed"], [{"id": "C1", "old": self.old, "new": self.new, "result": "pass",
+                                            "note": "newest is on top"}])
+
+    def test_a_reader_is_shown_both_wordings_and_how_the_app_did_by_the_new_one(self):
+        shown = self.render(self.draft()).split(v.FENCE_OPEN)[0]
+        for said in (self.old, self.new, "newest is on top"):
+            self.assertIn(said, shown)
+
+    def test_what_the_branch_proposes_decides_nothing(self):
+        fails = [{"id": "C1", "result": "fail", "note": "oldest is on top"}]
+        self.assertTrue(self.record(self.draft(proposed=fails))["passed"])
+        checks = [{"id": c["id"], "result": "pass", "note": "seen"} for c in self.checks]
+        checks[0].update(result="fail", note="by date now", blame="guide")
+        self.assertFalse(self.record(self.draft(checks=checks))["passed"])
+
+    def test_a_check_blamed_on_the_guide_carries_the_branchs_own_edit_when_it_proposes_one(self):
+        checks = [{"id": c["id"], "result": "pass", "note": "seen"} for c in self.checks]
+        checks[0].update(result="fail", note="by date now", blame="guide")
+        edit = self.record(self.draft(checks=checks))["guide_edits"][0]
+        self.assertEqual((edit["check_id"], edit["old"], edit["new"]), ("C1", self.old, self.new))
+
+    def test_a_proposed_check_nobody_judged_is_refused(self):
+        self.assertEqual(self.refused(self.draft(proposed=[])), ["render-proposed-mismatch"])
+        self.assertEqual(self.refused(self.draft(proposed=[{"id": "C2", "result": "pass", "note": "seen"}])),
+                         ["render-proposed-mismatch"])
+
+    def test_a_check_the_branch_takes_out_is_shown_and_asks_for_no_result(self):
+        last = self.checks[-1]
+        self.propose(tv.GUIDE.replace("- [%s] %s\n" % (last["id"], last["text"]), "- [C9] A new one.\n"))
+        got = self.record(self.draft(proposed=[{"id": "C9", "result": "pass", "note": "seen"}]))["proposed"]
+        self.assertEqual([(p["id"], p["old"], p["new"], p["result"]) for p in got],
+                         [(last["id"], last["text"], None, None), ("C9", None, "A new one.", "pass")])
+
+    def test_a_run_that_says_it_kept_a_proposal_and_did_not_is_refused(self):
+        os.remove(os.path.join(tv.kept_dir(self.home), "proposed.invoices.md"))
+        self.assertEqual(self.refused(self.draft()), ["run-not-kept"])
+
+
+class TheMergeCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = tm.Fixture(self.tmp.name)
+
+    def judged(self, checks, **said):
+        self.f.comments = [tm.comment(dict(tm.record(checks=checks), **said))]
+        return self.f.judge()
+
+    def test_a_pull_request_that_edits_a_guide_passes_when_the_app_meets_the_bases_checks(self):
+        cid, text = tm.CHECKS[0]
+        out = self.judged(tm.CHECKS, guide_from=tm.BASE, proposed=[
+            {"id": cid, "old": text, "new": "Another wording.", "result": "pass", "note": "seen"}])
+        self.assertEqual((tm.kinds(out), out["passed"]), ([], True))
+
+    def test_a_base_guide_that_changed_after_the_run_is_said_as_that_and_names_the_checks(self):
+        then = [("C1", "The older wording.")] + tm.CHECKS[1:]
+        out = self.judged(then, guide_from=tm.OLD)
+        self.assertEqual(tm.kinds(out), ["base-guide-changed"])
+        said = out["problems"][0]["message"]
+        for word in ("C1", "The older wording.", tm.CHECKS[0][1], tm.OLD[:7], "invoices"):
+            self.assertIn(word, said)
+        self.assertNotIn("C2", said)
+        self.assertEqual(tm.mc.sort_areas(out["problems"], ["invoices", "clients"])["run"], ["invoices"])
+
+    def test_a_check_added_to_the_base_after_the_run_is_named(self):
+        out = self.judged(tm.CHECKS[:-1], guide_from=tm.OLD)
+        self.assertEqual(tm.kinds(out), ["base-guide-changed"])
+        self.assertIn(tm.CHECKS[-1][1], out["problems"][0]["message"])
+
+    def test_a_record_that_claims_this_base_and_holds_another_text_was_not_run_against_it(self):
+        out = self.judged([("C1", "Easier.")] + tm.CHECKS[1:], guide_from=tm.BASE)
+        self.assertEqual(tm.kinds(out), ["record-not-base-guide"])
+
+
+class AWholeRun(RunFixture):
+    def test_a_run_of_a_branch_that_edits_its_guide_is_judged_by_the_bases_copy(self):
+        base = self.commit()
+        with open(os.path.join(self.repo, GUIDE_PATH), "w") as f:
+            f.write(ADDED)
+        git(self.repo, "commit", "-q", "-a", "-m", "edit the guide")
+        head = git(self.repo, "rev-parse", "HEAD")
+        r = self.start(head, base=base)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        self.assertEqual(self.run_cli("stop", rid).returncode, 0)
+        rec = self.receipt(rid)
+        self.assertEqual((rec["guides_from"], rec["guides_proposed"]), ({"invoices": base}, ["invoices"]))
+        rdir = os.path.join(self.home, "receipts", rid)
+        for name, text in (("invoices.md", GUIDE), ("invoices.proposed.md", ADDED)):
+            with open(os.path.join(rdir, "guides", name)) as f:
+                self.assertEqual(f.read(), text)
+        with open(run_session.kept(rdir, "guide.invoices.md")) as f:
+            self.assertEqual(f.read(), GUIDE)
+
+    def test_a_start_that_names_no_base_is_refused(self):
+        sha = self.commit()
+        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--base", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
