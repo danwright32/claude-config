@@ -201,17 +201,6 @@ fixture_land(){   # fixture_land <clone> <path under payload/> <source file, or 
 }
 
 suite_guard_seams(){
-  # The register of clones on this Mac (claude-config#189) is $HOME based by default, and every
-  # mutating run in this file would otherwise append its throwaway repo to the REAL one. Pointed
-  # somewhere unusable once, here, rather than at each of the hundreds of call sites, so no scenario
-  # can reach the live file by forgetting (L2).
-  #
-  # A path inside a directory that does not exist, not a real file: a register SHARED by every
-  # scenario in this file would hand each of them the others' fixture clones, and those hold records,
-  # so an unrelated section asserting that status says nothing would be answered by somebody else's
-  # failure. This way a run can neither read it nor write it, which is also the state a Mac is in
-  # before any clone has registered. The two sections that assert about clone discovery point it at a
-  # real file of their own.
   export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
   # The account limits app status reads, and the Application Support folder holding its install record
   # (claude-config#3981), for the whole suite. Paths that do not exist, so status reads no app here,
@@ -248,13 +237,6 @@ suite_guard_seams(){
   # either switch in a section: that drops the export, and the 1 assigned afterwards is then a shell
   # variable no claude-sync started later in the shard can see (a section may not export, #341).
   export SYNC_NO_HOOK_TESTS=1
-  # A clone under a disposable directory is not registered or reported on (claude-config#295), and
-  # EVERY fixture clone in this file lives under the real temp directory, so with the rule in force
-  # the sections about clone discovery would have nothing to discover and would pass by finding
-  # nothing (L98). Pointed at somewhere no path can sit under, once, here.
-  #
-  # The one section that is ABOUT the rule unsets this and puts its fixture under the real temp
-  # directory, so the shipped list is exercised rather than described (L322).
   export SYNC_TEMP_ROOTS="/no-such-temp-root-exists-here"
   # ---- every file seam the tool honours, pointed inside WORK, once (claude-config#220) ----
   # A test that seams SOME of a script's collaborators runs the rest for real, and the real ones are

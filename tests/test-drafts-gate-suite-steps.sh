@@ -94,9 +94,11 @@ tree grown-tree
 awk -v n="$((SUITE_STEPS / 2))" 'BEGIN { for (i = 0; i < n; i++) print "echo grown" }' >> "$W/grown-tree/$SUITE"
 judge grown "$W/grown-tree" "$SUITE"
 grown="$(within grown "$W/grown-tree")"
+largest="${grown#*largest first: }"; largest="${largest%%; *}"; largest_steps="${largest%% in *}"
+grown_said="it said: $grown"
 case "$grown" in
-  "it took "*" past the ceiling of $SUITE_STEPS."*"largest first: "[0-9]*" in $SUITE; "*) grown_said=ok ;;
-  *) grown_said="it said: $grown" ;;
+  "it took "*" past the ceiling of $SUITE_STEPS."*)
+    [ "$largest" = "$largest_steps in $SUITE" ] && [ -z "${largest_steps//[0-9]/}" ] && grown_said=ok ;;
 esac
 check "a suite grown past the ceiling fails, and the file that grew is named first" "$grown_said"
 

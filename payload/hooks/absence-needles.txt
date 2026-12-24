@@ -21,12 +21,12 @@
 # neighbours that each have one is evidence it was never reasoned about (L233).
 
 # Four, each a phrase the TOOL prints in the state being ruled out:
-#   2599  "agentMac1: launch agent"  the twin one line above says agentMac2, and the two differ by
+#   "agentMac1: launch agent"  the twin one line above says agentMac2, and the two differ by
 #         one character, so no literal run of six or more is shared. Sound, and the closest thing
 #         here to a case the scan could be taught to pair up.
-#   2869  "Received changes from the shared repo"  a header a first pull must not print.
-#   4533  "points somewhere else"    a conflict the tool must not report for a tilde alias.
-#   5093  "Verified:"                the verdict line a single published Mac must not get. Its own
+#   "Received changes from the shared repo"  a header a first pull must not print.
+#   "points somewhere else"    a conflict the tool must not report for a tilde alias.
+#   "Verified:"                the verdict line a single published Mac must not get. Its own
 #         comment records that an earlier version banned the WORD and wrongly failed on the correct
 #         message, so this one deliberately targets a string the suite never writes.
 tests/test-claude-sync.sh: 4
@@ -40,7 +40,8 @@ tests/test-claude-sync.sh: 4
 #             scan on the day it landed. It is the phrase the tool prints about a clone missing a
 #             command, asserted absent for a clone that has every one.
 #   derived   "merge=ours"  the rule the tool writes to a clone's attributes file, ruled out where a
-#             seam turns it off; asserted present in test-claude-sync.sh.
+#             seam turns it off; asserted present in
+#             test-claude-sync-clones-and-merges.sh.
 #   settings  "Already up to date" and "nothing on this Mac needed changing"  the tool's words for a
 #             pull that changed nothing, ruled out for one that replaced a file and one that left a
 #             file alone. Each check also asserts, positively, what that pull did say.

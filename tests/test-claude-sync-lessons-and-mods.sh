@@ -583,8 +583,6 @@ check "#606 and the pull does not claim it named any mods" "! line_has \"\$out_6
 MDBB="$WORK/mods-B"; git clone -q "$MDB" "$MDBB" 2>/dev/null
 MDHB="$WORK/mods-homeB"; mkdir -p "$MDHB"
 printf '{"hooks":{},"env":{"KEEP_ME":"1","CLAUDE_CODE_PLUGIN_DIRS":"/somewhere/else/hand-mod"}}\n' > "$MDHB/settings.json"
-# A stub claude that lists whatever names MDB_LISTED holds as loaded inline plugins, and validates
-# everything. The real binary is never run by this suite (L2): the prelude points the seam at nothing.
 MDFAKE="$WORK/mods-fake-claude"
 cat > "$MDFAKE" <<'FAKE'
 #!/bin/bash

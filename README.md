@@ -15176,10 +15176,10 @@ They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections ou
 `test-claude-sync.sh`, does not see them, so CI is where they run on Linux.
 
 They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
-run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,920
+run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
 once they had left. `tests/test-drafts-gate-suite-steps.sh` counts those steps in every full run and
 fails past 45,000, naming the files the steps went to, largest first. The ceiling
-leaves 2,080 steps, about a twentieth, for ordinary changes, and stands 3,952 short of the count
+leaves 2,070 steps, about a twentieth, for ordinary changes, and stands 3,952 short of the count
 that put main past its cost line on 2026-12-24 (the row `suite-live` of tools/gate-cost-rows.py), so
 the pull request that makes such growth fails before main does. When it fails, move sections of
 the main suite to one of the seven or to a new suite on `claude-sync-suite-alone.sh`, trim

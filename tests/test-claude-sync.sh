@@ -15176,13 +15176,6 @@ check "#55 no check matches only a bare path" "[ \"\${weak_bare:-999}\" -le 0 ]"
 # ban, because some were expected to be legitimate. None were: all 40 were read, and every one of
 # them could name what the word was ABOUT, so this is 0 and a ban like the other two.
 check "#71 no check matches only one bare word" "[ \"\${weak_word:-999}\" -le 0 ]"
-# A POSITIVE CONTROL on ALL THREE zeros (#68, extended by #69 and again by #71 as each half
-# reached zero; the check keeps its #69 name so it stays findable in the history). The
-# fixture proves the scanner on a file built for it; this proves it on the file actually being
-# scanned, in the same invocation, by planting one instance of each in a copy and requiring both
-# counts to move to exactly 1. Exactly 1, not at least 1, so it says two things at once: the scanner
-# is alive here, and the real file really did contribute none of either.
-# Without it a scanner broken by any later edit reports 0 and reads as a clean suite (L98, L171).
 WEAKPOS="$WORK/weak-positive-control.sh"
 cp "$SCRIPT_SELF" "$WEAKPOS"
 sed 's/^@@//' >> "$WEAKPOS" <<'WEAKPLANT'
@@ -20694,7 +20687,7 @@ check "#220 the notifier seam is on for the whole suite" "[ \"\$SYNC_NO_NOTIFY\"
 check "#220 and the watcher marker points inside this run's own directory" \
   "case \"\$SYNC_WATCH_PID_FILE\" in \"$WORK\"/*) true ;; *) false ;; esac"
 
-section "== this file's check cannot be handed the other suite's argument (#231) =="
+section "== this suite's check cannot be handed the other suite's argument (#231) =="
 check_expr_shape "[ 1 = 1 ]" \
   && check "#231 an ordinary expression is accepted" "true" \
   || check "#231 an ordinary expression is accepted" "false"
@@ -20753,6 +20746,12 @@ for _hs_f in test-claude-sync.sh claude-sync-suite-alone.sh; do
   grep -qx 'suite_guard_seams' "${SCRIPT%/*}/tests/$_hs_f" 2>/dev/null || uncalled="$uncalled $_hs_f"
 done
 check "#5724 and both files a claude-sync suite starts from call the shared redirects" "[ -z \"\$uncalled\" ]"
+mkdir -p "$WORK/no-kill-tree/tests" "$WORK/no-kill-tree/payload/hooks/lib"
+cp "${SCRIPT%/*}/tests/claude-sync-suite-alone.sh" "$WORK/no-kill-tree/tests/"
+cp "${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh" "$WORK/no-kill-tree/payload/hooks/lib/"
+_nkt_rc=0; _nkt_out="$(bash "$WORK/no-kill-tree/tests/claude-sync-suite-alone.sh" 2>&1)" || _nkt_rc=$?
+check "#5724 a suite of its own refuses to start with nothing to stop what it starts" \
+  "[ \"\$_nkt_rc\" = 1 ] && [[ \"\$_nkt_out\" == *'lib/kill-tree.sh is missing'*'SUITE-RESULT passed=0 failed=1' ]]"
 # And the one whose default is not a PATH in the home but a command on the PATH, which that
 # derivation cannot see: the operator's own authenticated GitHub CLI (claude-config#340).
 check "#301 the GitHub CLI is redirected suite-wide too" \
