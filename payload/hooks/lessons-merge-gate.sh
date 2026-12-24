@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Refuse a pull request merge that changes lesson entries in payload/LESSONS.md until Dan has
 # answered the lesson picker's merge form for exactly that change (claude-config#3343, route 3).

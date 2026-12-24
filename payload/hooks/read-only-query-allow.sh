@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # read-only-query-allow.sh
 # Claude Code PreToolUse(Bash|mcp__.*) hook: approve a read by itself, so auto mode does not refuse it (claude-config#2343).

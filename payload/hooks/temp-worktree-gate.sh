@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # temp-worktree-gate.sh
 # Claude Code PreToolUse(Bash|EnterWorktree) hook: refuse a git worktree placed under a temp folder a

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # env-print-gate.sh
 # Claude Code PreToolUse(Bash) hook: refuse a SUBAGENT's command that prints the whole environment,

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Refuse a pull request merge whose body closes an issue it says stays open (claude-config#1550),
 # puts a closing word before an open pull request or mid sentence before an issue, or names a number

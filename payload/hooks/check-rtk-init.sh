@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that runs `rtk init` (claude-config#1468).
 #
 # WHY. Measured in claude-config#1446, in a throwaway HOME holding a copy of this config's hook:

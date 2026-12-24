@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse `gh issue view --comments` and `gh pr view --comments` as text, which in a
 # Bash call prints only part of the thread, or nothing at all (claude-config#2891).
 #

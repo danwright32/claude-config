@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that names git, gh or rtk and hands a wrapper a command
 # nobody can read before it runs (claude-config#1478).
 #

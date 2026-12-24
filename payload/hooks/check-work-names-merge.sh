@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Refuse a pull request merge whose title, description or commit messages name a work organisation
 # or repository, in a repository that guards its files against them (claude-config#1995, #2111).

@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # design-score-gate.sh: refuse to close a "Match the settled design" issue, or its milestone, below
 # 100% on both halves of the design match score (claude-config#1364).
 #

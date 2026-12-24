@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # Refuse a session's ordinary command to put the changelog/announce label on a pull request until
 # Dan has approved the wording that pull request would carry (claude-config#3666; his words for the
 # feature: "it should ask me before applying the label"). And refuse a write to the record of what

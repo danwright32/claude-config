@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse deleting a branch on GitHub while an open pull request is based on it
 # (claude-config#1723).
 #
