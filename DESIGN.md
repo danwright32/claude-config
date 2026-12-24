@@ -2502,7 +2502,7 @@ the guard on gh catches them where the call runs. An address built from a variab
 substitution or `$'...'` is sent on and then read as written, which names no merge (#4725), and
 a script's line whose address is cut by a quote is not kept by the script reading. The guard on
 gh reads the words gh is handed, so each of those is put to the gates where the call runs.
-`test-gh-merge-gates.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
+`test-gh-merge-gates-copy.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
 reader that ships and fails when one is not put to the gates. In an install where
 `lib/merge-gates.sh` does not load, the guard's fallback refuses every `gh api` call that can
 write, the merge helper's own retarget and branch delete included. That is the side to be wrong

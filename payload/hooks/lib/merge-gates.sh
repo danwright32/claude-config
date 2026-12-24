@@ -222,7 +222,7 @@ mg__refuse_unread() {  # $1 = the sentence
 
 # gh's own commands. A first word among these is no gh alias, since gh lets no alias take the
 # name of one of its commands, so the alias reader is not started for it. The list only saves
-# that start: a word missing from it is asked about, and test-gh-merge-gates.sh holds every word
+# that start: a word missing from it is asked about, and test-gh-merge-gates-copy.sh holds every word
 # here to the alias reader's own list (BUILTIN in work_names_publish_gate.py).
 MG_GH_OWN=" accessibility actions agent-task alias api attestation auth browse cache codespace completion config copilot credits environment exit-codes extension formatting gist gpg-key help issue label licenses mintty org pr preview project reference release repo ruleset run search secret ssh-key status variable version workflow __complete __completeNoDesc "
 

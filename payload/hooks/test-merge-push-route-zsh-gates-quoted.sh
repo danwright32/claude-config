@@ -15,21 +15,17 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 mpr_world
 mpr_gates
-mpr_tests_through "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh"
+mpr_tests_through "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh"
 mpr_zsh_words
 mpr_zsh_forms
 
-echo "merge-push-route: a merge with a quoted word behind a count whose end cannot be told, through every merge gate (#3772)"
+echo "merge-push-route: a merge by gh with a quoted word behind a count whose end cannot be told, through every merge gate (#3772)"
 
 while IFS= read -r h; do
   [ -n "$h" ] || continue
-  for x in 'gh pr merge 7 --squash -t "a b"' 'gh pr merge 7 --squash --subject "a b"' "$CURL_MERGE -H \"X-Note: a b\""; do
+  for x in 'gh pr merge 7 --squash -t "a b"' 'gh pr merge 7 --squash --subject "a b"'; do
     out="$(gate "$h" "$FEAT" "$x")"
     if refused "$out"; then bare=refused; else bare=passed; fi
-    case "$x" in
-      gh*) ;;
-      *) if [ "$bare" = refused ]; then pass; else fail "control: $h passed [$x] typed bare: $out"; fi ;;
-    esac
     for form in 'repeat $[ "1 " ] @X@' 'repeat $[ 1 + "2 -2" ] @X@' 'timeout $[ 60 + "2 -2" ] @X@'; do
       cmd="${form//@X@/$x}"
       out="$(gate "$h" "$FEAT" "$cmd")"

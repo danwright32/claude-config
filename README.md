@@ -4163,7 +4163,7 @@ refused by the guard, which is handed none: every typed gh reaches the guard aft
 override no longer clears a merge that goes through the gh on PATH. The gates are listed and asked
 by `lib/merge-gates.sh`, the one
 place the rule for which hooks are merge gates is written: every suite that lists them takes the
-list from it, and `test-gh-merge-gates.sh` fails on a second copy of the rule. A guard that cannot
+list from it, and `test-gh-merge-gates-copy.sh` fails on a second copy of the rule. A guard that cannot
 ask (the library gone, no gate listed) refuses the merge. A gate that ran out of its own read
 budget decided nothing, so it is asked again, 4 asks in all and 30 seconds apart
 (`MG_GATE_TIMEOUT_TRIES`, `MG_GATE_TIMEOUT_RETRY_SECONDS`, settings and not measurements), as the
@@ -4360,7 +4360,7 @@ standard input) are taken. `lib/merge-spellings.tsv` holds each spelling served,
 (quotes, a backslash, `$'...'`, a variable, a substitution), and a filter in front of a merge
 reader passes every row of it. `test-merge-target-documents.sh` asks the gates' first filter and the
 reader's own filter about each row, then runs each with a reader that stops, where a command
-read on is refused as stopped and a dropped one passes. `test-gh-merge-gates.sh` runs each row
+read on is refused as stopped and a dropped one passes. `test-gh-merge-gates-copy.sh` runs each row
 through the guard, which must refuse it in each broken install and put it to the gates in a whole
 one, once with a reader that stops and once with the reader that ships, which has to name each
 row a merge. Both suites also run commands that are no `gh api` call and hold `api` and a flag as
@@ -4696,7 +4696,7 @@ four more of any text its commands repeat), and what a string holds is read once
 each way its line is read. A reading of a text gives only the commands no earlier reading of that
 text gave. The reading with its line joins taken out and its escaped dollars bare is a text of
 its own, read once and kept, and of its first reading it too gives only what the text's earlier
-readings did not. On the lines `test-merge-file-word.sh` builds, a command costs at most nine
+readings did not. On the lines `test-merge-file-word-cost.sh` builds, a command costs at most nine
 more readings of each of its texts and those 400,000 characters, and its records hold at most
 six times the characters of its first reading's records and its own text together: a 220 KB
 command of 20,000 short commands that holds five such words reads in about 2 s where it read in
@@ -4733,11 +4733,11 @@ as the same command written with `<(...)` is, and its text is never read, even w
 `echo`: zsh's own `echo` rewrites backslash escapes, so the text written is not always the script
 that runs. Where no shell runs the word (`cat =(...)`, `diff =(...) =(...)`, a script's argument,
 the word in quotes) the command is not refused for it: of 58 everyday commands
-`test-merge-file-word.sh` asks of the reader, the forms with `=(...)` and `<(...)` among them,
+`test-merge-file-word-zsh.sh` asks of the reader, the forms with `=(...)` and `<(...)` among them,
 none is refused. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
-it scans no tree and took 206 seconds at the opening check and 295 alone at load 27 (2026-12-23),
-so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs at the opening
-check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
+it scans no tree and took 41 seconds alone at load 123 (2026-12-24), against the 10 a guard may
+add to every push, so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs
+at the opening check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
 on 2026-12-02 over the 188,331 Bash calls the personal MacBook's session records hold: 42 calls
 feed a shell a file with `<`, 11 pipe a file into a shell, 2 hand a shell a process substitution,
 3 hand eval or a shell `$(cat <file>)`, 9 feed a shell a here document, 13 run a shell or a
@@ -4924,8 +4924,8 @@ and 11 for what stands behind a piped push and is in neither table: 8 a `gh` com
 whose words hold a variable, a substitution, a brace or a glob, and 1 a name set there. None is
 a pipe into `cut` or `wc`. With every pipe refused, before any reader was allowed, the rule
 refused 183 of the 1,536 commands recorded then. The forms measured are the rows of
-`test-merge-push-route.sh`, `test-merge-push-route-gates-front.sh` and
-`test-merge-push-route-gates-pipe.sh`; nothing
+`test-merge-push-route.sh`, `test-merge-push-route-gates-front.sh`,
+`test-merge-push-route-gates-pipe.sh` and `test-merge-push-route-gates-undone.sh`; nothing
 beyond these was measured. Not read: a setting or an alias the repository already holds from an
 earlier command, a push with no refspec under a push setting that sends other branches, and a
 branch made in an earlier command under a name that resolves to one of the default branch's
@@ -5370,21 +5370,25 @@ path of each passes. A suite a session runs by its path spells each git subcomma
 pair to `bp_holds_pair`, it also hands every hook the block registers on a Bash command an
 everyday command with a range and the same command with the words written out, and holds the
 two answers equal.
-`test-merge-push-route.sh` holds the reader's cases, in throwaway repositories, and
-`test-merge-push-route-gates.sh`, `-gates-front.sh`, `-gates-pipe.sh`, `-gates-undone.sh`,
-`-zsh.sh`, `-zsh-counts.sh`, `-zsh-gates.sh`, `-zsh-gates-push.sh`, `-zsh-gates-words.sh`,
-`-zsh-gates-quoted.sh`, `-zsh-gates-quoted-push.sh` and `-zsh-gates-untold.sh` a row for every
-merge gate the hooks block registers. They were one suite until it took 752 s on
+`test-merge-push-route.sh`, `-zsh.sh` and `-zsh-counts.sh` hold the reader's cases, in throwaway
+repositories, and `test-merge-push-route-gates.sh`, `-gates-front.sh`, `-gates-pipe.sh`,
+`-gates-undone.sh`, `-zsh-gates.sh`, `-zsh-gates-push.sh`, `-zsh-gates-words.sh`,
+`-zsh-gates-quoted.sh`, `-zsh-gates-quoted-curl.sh`, `-zsh-gates-quoted-push.sh` and
+`-zsh-gates-untold.sh` a row for every merge gate the hooks block registers. They were one suite until it took 752 s on
 GitHub's runners, past the suite cost guard's 600 s line, so its sections were dealt by measured
 cost into six, which run in one world, `lib/merge-push-route-harness.sh`, with every check as it
 was (#3772); `-gates-front.sh` was dealt again into three when this Mac recorded it at 736 s, and
-`-zsh.sh` into six when it took 643 s at a load of about 100 (#5662): the forms zsh runs a
+`-zsh.sh` into seven when it took 643 s at a load of about 100 (#5662): the forms zsh runs a
 command behind stay in `-zsh.sh`, the counts, braces, cds and the reader's own answers are
 `-zsh-counts.sh`, and the gate rows that were left in it are `-zsh-gates-words.sh` (what merges
-nothing, a cd in a group, a brace), `-zsh-gates-quoted.sh` and `-zsh-gates-quoted-push.sh` (a
-merge, then a merging script or a push, with a quoted word behind a count whose end cannot be told)
-and `-zsh-gates-untold.sh` (the same commands with no such word), 1123 checks before and after. Each piece names, with `mpr_tests_through`, the libraries it tests through the
-harness, so a change to one selects it. Each suite sourcing that harness fails, naming the line, when a
+nothing, a cd in a group, a brace), `-zsh-gates-quoted.sh`, `-zsh-gates-quoted-curl.sh` and
+`-zsh-gates-quoted-push.sh` (a merge by gh, a merge by curl, then a merging script or a push, with
+a quoted word behind a count whose end cannot be told) and `-zsh-gates-untold.sh` (the same
+commands with no such word), 1123 checks before and after. `test-gh-merge-gates.sh` (678 s,
+1223 checks) and `test-merge-file-word.sh` (610 s, 603 checks) were dealt the same way, on
+`lib/gh-merge-gates-harness.sh` and `lib/merge-file-word-harness.sh`, with every check kept. Each
+piece names, with `mpr_tests_through`, the libraries it tests through its harness, so a change to
+one selects it, and `test-touched-suites.sh` holds every piece to that. Each suite sourcing that harness fails, naming the line, when a
 row line of its own file never ran: a row bash could not run (a row name glued to a path), a row
 in a loop over an empty list, a row after the suite ended early with success. A row that does not
 run on some machine is marked `# row-may-skip: <why>` at the end of its line (#5120,
@@ -5923,7 +5927,7 @@ session and whatever program the text names, since braces can make the program's
 the pair makes is then judged as the plain command is: a merge through gh or its REST endpoint,
 `npm run mer{ge,ge}`, `git {-cx.y=pu,pu}sh origin HEAD:main` and a curl to
 `.../pulls/7/mer{ge,ge}` are refused by each merge gate that refuses the command the shells make
-of it, and by `monitor-action-gate.sh` in a Monitor (`test-gh-merge-gates.sh` asks each gate
+of it, and by `monitor-action-gate.sh` in a Monitor (`test-gh-merge-gates-pairs.sh` asks each gate
 both, and holds each pair of commands to real bash and zsh). In `lib/merge-target.sh` the pair
 is asked about beside each test that left on a command naming no merge or no push
 (`mt__may_build`); `mt__might_merge` stays a test for the words alone, because it also decides
