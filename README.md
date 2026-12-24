@@ -19373,6 +19373,13 @@ that mark too, whichever run is handed it (a program the reader does not know, a
 tool: `mystery "x \$(a | b) y"` runs), unless it names a look changing file anywhere in its text,
 where it is judged as before and held, as is a word with no mark or with anything but the reader's
 own `true` for one,
+and since #5709 a shell's syntax check of a script (`bash -n x.sh`, with only `-e`, `-u`, `-v` or
+`-x` beside the `-n`) read as running nothing, and a screen file name handed to a function of the
+script's own that the reading cannot follow left out where that file is neither on disk nor tracked
+by git where the script runs (a suite's fixture name, `removal no "jsx row" a.jsx`), while a name
+that is on disk or tracked, a helper followed to a write of the name or to a program handed it, a
+helper from a file read in, and a name that may run a program are judged as before (what this
+leaves open is in docs/mods-design.md under #5709),
 while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
 caught), a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and
@@ -19721,7 +19728,7 @@ Dan as a change to a message's words.
 
 #978, #1138, #1158, #1191, #1194, #1248, #1275, #1296, #1306, #1322, #1341, #1524, #1576, #1586,
 #1593, #1682, #1773, #1765, #1814, #1815, #1823, #1832, #1841, #1864, #1904, #1911, #1951, #1953,
-#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416
+#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709
 
 </td></tr>
 <tr><td>

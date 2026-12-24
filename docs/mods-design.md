@@ -4232,6 +4232,74 @@ the reader does not know (`files=( notes.txt app/page.tsx ); mystery "${files[@]
 gives the array's own line as its reason for both, as it does for an array nothing uses. A fix
 has to go on holding the two, and `tests/suite-text.test.ts` holds a test for them.
 
+**A shell's syntax check, and a name handed to a helper the reading cannot follow (#5709), built
+2026-12-24 for the design round guard.** Built under Dan's pick of that day, the version as he asked
+for it: "Read bash -n as running nothing, and count a screen file name handed to a suite's own
+helper function only where that file exists or is tracked." Two readings changed, and both loosen
+the guard.
+
+The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
+checking a suite's syntax was held for every file the suite's text writes or hands on. The script
+is no longer read where the shell only checks it (rules.ts `onlyChecksSyntax`, asked by
+`scriptOf`): `sh`, `bash`, `zsh`, `dash` or `ksh`, with at least one option word before the script,
+every one of them a cluster of the letters e, n, u, v and x after one `-`, and an n among them.
+Anything else beside it leaves the command read as a run: `+n`, `-i`, `-o`, `--`, a long option, a
+redirect before the script. Measured on the personal MacBook on 2026-12-24 (bash 3.2.57, zsh 5.9,
+and its sh, dash and ksh): each of the five ran a one line script without `-n` and did not run it
+with `-n`, and `bash +n x.sh` and `bash -n +n x.sh` both ran it. A script on standard input and a
+`-c` text are read by mod-kit as the commands they hold, and are judged as before.
+
+The handed name. Every name a call hands a function of the script's own, where the helper reading
+above gave up, was judged as a write of a file of that name in the folder the script runs in. A
+suite handing its helper a fixture name (`removal no "jsx row" a.jsx before after`, the helper
+writing it under a `mktemp -d` folder) was held for a file that was never there. Now
+`withoutOwnCalls` marks such a name (`ownUnfollowed`), and the guard leaves a marked screen file
+name out where the file is neither on disk nor tracked by git at the path the reader placed it
+(register.ts, asked of git once a checkout through #1933's `neverTracked`, which counts a file git
+cannot answer for as tracked). A name is marked only where both hold:
+
+- the function is surely the script's own, by the checks that were there: defined exactly once at
+  the top of the script's own text as a command of its own, before every call, every call plain,
+  no eval, alias, unset of it or unread trap in the script;
+- and the reading did not follow the name to anything it judges as typed. Either the body is one
+  it does not read with a call's words in place (it keeps what it was handed in a variable, shifts
+  or loops over it, names it as `${1:-x}`, holds a heredoc), or its reading of the body names the
+  file only in a word joined to a value it cannot read (`"$UNIT/$3"`), in a command mod-kit marks
+  unread, as the command the body runs (`"$1" --fix`), or as a word handed to a script file, a
+  module or a tool run through npx. A script's own text typed at its top is not judged for that
+  last kind either.
+
+Not marked, so judged as before whatever the disk holds: a body the reading follows to a write, a
+removal or a change of the name as typed or joined to typed text (`> "$1"`, `> "app/$1"`, a
+variable the body itself sets), or to a program the reader does not know (`prettier --write "$1"`);
+a helper from a file the script reads in; and every name that may run a program (not defined
+exactly once at the top, called before the definition, called behind `timeout`). A mod hook file,
+a name the reader could not place in a folder, and a program that is no function of the script are
+judged as before too.
+
+What this leaves open, said so it is never claimed otherwise (L460). The mark trusts that a name
+neither on disk nor tracked where the script runs is a fixture. A helper the reading cannot follow
+now runs unasked when handed such a name, whatever its body does. It can create a new screen file
+by that name. And a body that puts the name under a folder held in a variable (`"$ROOT/$1"`), or
+that builds another name or a flag from a piece of its words (the #3602 shapes, such as
+`sed "${2:0:2}" s/a/b/ app/page.tsx`), can change a screen file that is there. Such a body already
+ran unasked when handed any word that is not a screen file's name, so the hold this removes was a
+hold on the fixture's name and never a reading of the body. The stricter form, holding a marked
+name wherever any tracked file ends with it, was not built: it is a different rule from the one
+picked.
+
+The count. The guard's own record keeps the answers Dan gave and the calls it passed itself, and
+no held call, so nothing could be replayed from it. From the session records the investigation
+listed (38 files on the personal MacBook, read 2026-12-24): 52 refused calls carry the guard's
+sentence for this rule with their command recorded, dated 2026-12-04 to 2026-12-24. 48 are a suite
+of this repository handing its own function a fixture name (18 suites), 2 are Ovation's
+`scripts/check-whole-target.sh`, and 2 are a `gh api` address ending in a screen file's name,
+another kind this change leaves held. Of the 144 distinct names those calls were held for, 1 is
+tracked or on disk today, the one Ovation's script names, so those 2 calls stay held as they
+should. Not measured: how many of the 48 the changed reading passes. That takes the suites read
+again by the changed reader (a helper followed to a write, or defined in a file the suite reads
+in, stays held), and that replay was not run.
+
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
 decided on, the design round guard 13 and ask before saving 3 (swiftc 8, gh 3, chk 2, swift 1, set

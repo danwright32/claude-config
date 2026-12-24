@@ -588,7 +588,7 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // it also carries what to do instead where there is something.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string } }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string }; ownUnfollowed?: true }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -1634,7 +1634,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
           continue
         }
         // #3602: with the reader's mark on a word whose every $ the shell hands on as written.
-        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}) })
+        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed ? { ownUnfollowed: true as const } : {}) })
       }
     }
     // #3036: a command in the script that mod-kit marks `unread` runs what its words do not say, so
@@ -2693,7 +2693,7 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
   }
   // Which files taken away git has never tracked (#1933, #2991), asked once per checkout for every
   // file the call takes away there (#3022), the first time a removal in it needs the answer.
-  const removed = [...new Set(targets.flatMap(t => (t.removes && t.path !== undefined ? [t.path] : [])))]
+  const removed = [...new Set(targets.flatMap(t => ((t.removes || t.ownUnfollowed) && t.path !== undefined ? [t.path] : [])))]
   const untrackedAsked = new Map<string, Promise<Set<string>>>()
   const untrackedIn = (tree: string): Promise<Set<string>> => {
     let got = untrackedAsked.get(tree)
@@ -2860,6 +2860,7 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     // of the product, so taking it away (rm, or the source mv moves) passes. What the same command
     // writes, the destination of that mv included, is a target of its own, judged as ever.
     if (t.removes && (await untrackedIn(tree)).has(t.path)) continue
+    if (t.ownUnfollowed && !modTs && !isModHook(relTo(t.path, tree)) && !(await $.fs.exists(t.path).catch(() => true)) && (await untrackedIn(tree)).has(t.path)) continue
     // #3280 (Dan, 2026-11-21, "Allow exact restore (Recommended)"): a file a git checkout or restore
     // puts back byte for byte as the default branch holds it changes no look that has not shipped,
     // and is not asked about, whatever kind of look changing file it is; the guard decides that

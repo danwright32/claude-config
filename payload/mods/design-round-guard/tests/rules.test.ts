@@ -4614,3 +4614,93 @@ test('#3017: a hook file of a mod that draws nothing is judged as code beside a 
   // A file that builds a line run where it can be read stays held, though no surface is named.
   expect(changeOf(conflicted, 'row.ts', undefined, "export const row = (t: string) => [{ text: t, color: 'warning' }]\n", [])).toBe('look')
 })
+
+test("#5709: scriptOf reads a shell's -n syntax check, alone or beside -e, -u, -v or -x, as running no script, and every other shell command as before", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c))
+  for (const command of ['bash -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', 'bash -nv x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
+    expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
+  for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
+    expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+  expect(of('python3 -n x.py')).toEqual([{ word: 'x.py' }])
+  expect(of('bash -n x.sh && bash x.sh').filter(r => r !== undefined)).toEqual([{ word: 'x.sh', shell: true }])
+})
+
+const ownMarked = async (text: string): Promise<string[]> => {
+  const io = {
+    pipeline: async (t: string, assignments?: boolean) => pipelineIn(t, '/s', '/h', assignments ? { assignments: true } : {}) as readonly RunCommand[],
+    writes: async (t: string) => commandWrites(t, '/s', '/h') as never,
+  }
+  const worth = (p: string) => allRules.shapeKind(p) !== null || isModHookTs(p)
+  const left = await withoutOwnCalls(io, text, pipelineIn(text, '/s', '/h') as readonly RunCommand[], commandWrites(text, '/s', '/h').runs as never, worth)
+  return handedToUnknown(left)
+    .filter(h => worth(h.path))
+    .map(h => `${h.program} ${h.path}${h.ownUnfollowed ? ' unfollowed' : ''}`)
+}
+
+test("#5709: a name handed to the script's own function is marked unfollowed only where that function is surely the script's own and its body is not followed to a write or to a program", async () => {
+  const unfollowed = ['run /s/app/page.tsx unfollowed']
+  for (const text of [
+    'run() { local f="$1"; mystery "$f"; }\nrun app/page.tsx\n',
+    'run() {\n  f=$1\n  mystery "$f"\n}\nrun app/page.tsx\n',
+    'run() { for f in "$@"; do mystery "$f"; done; }\nrun app/page.tsx\n',
+    'run() { shift; mystery "$1"; }\nrun x app/page.tsx\n',
+    'run() { mystery "${1:-x}"; }\nrun app/page.tsx\n',
+    'run() { printf x > "${1%.bak}"; }\nrun app/page.tsx\n',
+    'run() { printf x > "$ROOT/$1"; }\nrun app/page.tsx\n',
+    'run() { rm -f "$ROOT/$1"; }\nrun app/page.tsx\n',
+    'run() { python3 "$READER" check "$1"; }\nrun app/page.tsx\n',
+    'run() { python3 lib/reads.py check "$1"; }\nrun app/page.tsx\n',
+    'run() { git -C "$UNIT" diff -- "$1" | python3 "$READER" check "$1"; }\nrun app/page.tsx\n',
+    'run() { npx prettier --write "$1"; }\nrun app/page.tsx\n',
+    'keep() { local f="$1"; mystery "$f"; }\nrun() { keep "$1"; }\nrun app/page.tsx\n',
+    'run() { later "$1"; }\nlater() { local f="$1"; mystery "$f"; }\nrun app/page.tsx\n',
+    'run() { "$CMD" "$1"; }\nrun app/page.tsx\n',
+    'run() { "$1" --fix; }\nrun app/page.tsx\n',
+    'run() {\n  cat > "$1" <<EOF\nx\nEOF\n}\nrun app/page.tsx\n',
+  ])
+    expect({ text, left: await ownMarked(text) }).toEqual({ text, left: unfollowed })
+})
+
+test("#5709: a name handed to the script's own function is not marked where its body is followed to a write of it or to a program handed it, where the name is joined to typed text, or where the name may run a program", async () => {
+  const held = ['run /s/app/page.tsx']
+  for (const text of [
+    'run() { someunknownprogram "$@"; }\nrun app/page.tsx\n',
+    'run() { prettier --write "$1"; }\nrun app/page.tsx\n',
+    'function run {\n  timeout 5 prettier --write "${1}"\n}\nrun app/page.tsx\n',
+    'run() { sed -i s/a/b/ "$1"; }\nrun app/page.tsx\n',
+    'run() { echo x > "$1"; }\nrun app/page.tsx\n',
+    'run() { rm -f "$1"; }\nrun app/page.tsx\n',
+    'run() { cp notes.txt "$1"; }\nrun app/page.tsx\n',
+    'run() { ROOT=app; echo x > "$ROOT/$1"; }\nrun app/page.tsx\n',
+    'put() { echo x > "$1"; }\nrun() { put "$1"; }\nrun app/page.tsx\n',
+    'run() { xargs touch "$1"; }\nrun app/page.tsx\n',
+    'run() { later "$1"; }\nrun app/page.tsx\nlater() { local f="$1"; mystery "$f"; }\n',
+    'run app/page.tsx\nrun() { local f="$1"; mystery "$f"; }\n',
+    'run() { local f="$1"; mystery "$f"; }\ntimeout 5 run app/page.tsx\n',
+    'if [ -n "$X" ]; then\n  run() { local f="$1"; mystery "$f"; }\nfi\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; }\nrun() { echo "$1"; }\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; } | cat\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; } > "$1"\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; }\neval "$LATER"\nrun app/page.tsx\n',
+    'run() { local f="$1"; mystery "$f"; }\nunset -f run\nrun app/page.tsx\n',
+    'run() { eval "$1"; }\nrun app/page.tsx\n',
+  ])
+    expect({ text, left: await ownMarked(text) }).toEqual({ text, left: held })
+  expect(await ownMarked('run() { echo x > "app/$1"; }\nrun page.tsx\n')).toEqual(['run /s/page.tsx'])
+  expect(await ownMarked('prettier --write app/page.tsx\nmystery app/page.tsx\n')).toEqual(['prettier /s/app/page.tsx', 'mystery /s/app/page.tsx'])
+})
+
+test('#5709: a helper a file the script reads in defines is never marked unfollowed', async () => {
+  const text = '. ./lib.sh\nrun app/page.tsx\n'
+  const left = async (lib: string) => {
+    const io = {
+      pipeline: async (t: string, assignments?: boolean) => pipelineIn(t, '/s', '/h', assignments ? { assignments: true } : {}) as readonly RunCommand[],
+      writes: async (t: string) => commandWrites(t, '/s', '/h') as never,
+      sourced: async () => ({ path: '/s/lib.sh', text: lib }),
+    }
+    const runs = await withoutOwnCalls(io, text, pipelineIn(text, '/s', '/h') as readonly RunCommand[], commandWrites(text, '/s', '/h').runs as never, p => allRules.shapeKind(p) !== null)
+    return handedToUnknown(runs).map(h => `${h.program} ${h.path}${h.ownUnfollowed ? ' unfollowed' : ''}`)
+  }
+  expect(await left('run() { local f="$1"; mystery "$f"; }\n')).toEqual(['run /s/app/page.tsx'])
+  expect(await left('run() { echo "$1"; }\n')).toEqual([])
+})
