@@ -3133,7 +3133,7 @@ MT__SHARE_DIR=""; MT__SHARE_KEY=""; MT__SHARE_MINE=0; MT__SHARE_RC=1; MT__SHARE_
 # any merge gate is registered with, MT__SHARE_GATE_SECONDS, for the gate's own reading; most
 # readings take under a second. test-merge-reading-share.sh holds MT__SHARE_GATE_SECONDS to the
 # hooks block.
-MT__SHARE_GATE_SECONDS=30
+MT__SHARE_GATE_SECONDS=180
 MT__SHARE_OWN_READ_SECONDS=5
 MT__SHARE_WAIT_SECONDS=$((MT__SHARE_GATE_SECONDS - MT__SHARE_OWN_READ_SECONDS))
 MT__SHARE_WAIT_TENTHS=$((MT__SHARE_WAIT_SECONDS * 10))
