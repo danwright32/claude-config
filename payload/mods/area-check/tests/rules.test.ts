@@ -1058,3 +1058,10 @@ test('a held command is let through once only where the hold kept which command 
   expect(onceProblem({ ...SHELL, agent: 'ag1', command: 'shell:1\nag1' })).toBe(undefined)
   expect(onceProblem({ ...SHELL, agent: 'ag1' })).toBe('This hold was taken before the area check kept which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.')
 })
+
+test("Dan is offered Fold in only where whoever is held can fold: never on the hold of a reader, or of an agent whose type could not be read (#5706)", () => {
+  expect(restructureQuestion(HELD, false).options.map(o => o.label)).toEqual(['Restructure first', 'Proceed anyway'])
+  expect(restructureQuestion(HELD, true).options.map(o => o.label)).toEqual(['Restructure first', 'Proceed anyway', 'Fold in'])
+  expect(restructureQuestion(HELD).options.map(o => o.label)).toEqual(['Restructure first', 'Proceed anyway', 'Fold in'])
+  expect(restructureQuestion(HELD, false).question).toBe(restructureQuestion(HELD).question)
+})

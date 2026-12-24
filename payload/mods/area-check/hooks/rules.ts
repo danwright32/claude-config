@@ -1100,14 +1100,13 @@ export const onceProblem = (h: Held): string | undefined =>
 
 export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
 
-/** The restructure question as Dan reads it in the dialog; Fold in only where an issue was shown. */
-export const restructureQuestion = (h: Held): { question: string; options: { label: Answer; description: string }[] } => {
+export const restructureQuestion = (h: Held, mayFold = true): { question: string; options: { label: Answer; description: string }[] } => {
   const facts = holdCard(h).reason
   const options: { label: Answer; description: string }[] = [
     { label: 'Restructure first', description: 'The structural fix is done before this work, and the file is released for it.' },
     { label: 'Proceed anyway', description: 'This work goes ahead on the file as it is.' },
   ]
-  if (foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
+  if (mayFold && foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
   return { question: `Restructure ${heldNames(h)} before this work? ${facts}`, options }
 }
 

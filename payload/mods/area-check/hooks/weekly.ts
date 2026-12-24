@@ -162,7 +162,7 @@ export const escalations = (records: readonly Rec[], repo: string, nowMs: number
   const mine = records.filter(x => x.atMs >= since && typeof x.r.repo === 'string' && x.r.repo.toLowerCase() === want && typeof x.r.path === 'string')
   const sessions = new Map<string, Set<string>>()
   for (const { r } of mine) {
-    if (r.kind !== 'decided' || r.decision !== 'proceed' || r.once === true) continue
+    if (r.kind !== 'decided' || r.decision !== 'proceed' || (r.once === true && r.agentType === 'reader')) continue
     const p = r.path as string
     const set = sessions.get(p) ?? new Set<string>()
     set.add(String(r.session))

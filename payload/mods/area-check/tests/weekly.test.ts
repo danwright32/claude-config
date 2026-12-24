@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { rotationStamp } from '../hooks/prline.ts'
+import { READER_TYPE } from '../hooks/rules.ts'
 import {
   DAY_MS,
   ESCALATE_AGAIN_MS,
@@ -209,4 +210,12 @@ test("a reader's proceed for one call, which clears nothing on the file, does no
   expect(escalations(recs(judged({ decision: 'held' }), ...once), 'dan/app', NOW)).toEqual([])
   expect(escalations(recs(judged({ decision: 'held' }), ...once.slice(1), decided({ session: 'e' })), 'dan/app', NOW)).toEqual([])
   expect(escalations(recs(judged({ decision: 'held' }), ...once, ...fiveSessions()), 'dan/app', NOW)).toEqual([{ repo: 'dan/app', path: 'src/a.ts', sessions: 5 }])
+})
+
+test("a one call proceed counts toward escalating a file unless the agent was read as a reader: one whose type could not be read may be a builder (#5706)", () => {
+  const once = (who: object) => ['a', 'b', 'c', 'd', 'e'].map(s => line({ v: 3, kind: 'decided', at: ago(1), session: s, agent: 'u1', ...who, once: true, repo: 'dan/app', branch: 'b', mergeBase: null, path: 'src/a.ts', call: 'c', decision: 'proceed', reason: 'r' }))
+  const unread = once({ agentType: null, agentTypeUnread: 'Claude Code lists no type for this agent' })
+  expect(escalations(recs(judged({ decision: 'held' }), ...unread), 'dan/app', NOW)).toEqual([{ repo: 'dan/app', path: 'src/a.ts', sessions: 5 }])
+  expect(escalations(recs(judged({ decision: 'held' }), ...once({})), 'dan/app', NOW)).toEqual([{ repo: 'dan/app', path: 'src/a.ts', sessions: 5 }])
+  expect(escalations(recs(judged({ decision: 'held' }), ...once({ agentType: READER_TYPE })), 'dan/app', NOW)).toEqual([])
 })

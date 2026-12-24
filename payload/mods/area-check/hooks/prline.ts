@@ -1,4 +1,4 @@
-import { DECISIONS, type Decision } from './rules.ts'
+import { DECISIONS, READER_TYPE, type Decision } from './rules.ts'
 
 // The area check line in a pull request description (#1510, plan phase 5.2). Every file the area
 // check decided on a branch, at the merge base that branch had with the default branch, carries one
@@ -57,7 +57,7 @@ export const readDecisions = (out: string): { decisions: PrDecision[]; malformed
     }
     if (r.kind === 'decided') {
       if (typeof r.v !== 'number' || r.v < 3) continue
-      if (r.once === true) continue
+      if (r.once === true && r.agentType === READER_TYPE) continue
       // A decision taken on a detached head has no branch, so no pull request is made from it.
       if (r.branch === null) continue
       const mergeBase = baseOf(r.mergeBase)

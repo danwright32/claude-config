@@ -60,6 +60,7 @@ import {
   reasonProblem,
   readerProblem,
   onceProblem,
+  unreadTypeLead,
   READER_TYPE,
   type AgentKind,
   foldable,
@@ -95,7 +96,7 @@ import { withoutOwnFolder } from './mod-kit/scriptvars.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
-import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, proceedRecorded, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from './unjudged.ts'
+import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, passOf, proceedRecorded, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from './unjudged.ts'
 
 // The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
 // in fragile areas without noticing that the area already has open structural issues, or is growing
@@ -688,7 +689,8 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
   } catch {
     // The whole path names it then.
   }
-  const first: Unjudged = { key: c.key, agent: c.agent, what, why, id: c.id, at: 0, times: 1 }
+  const sentAs = c.command === undefined ? undefined : await commandKey(c.command, c.agent)
+  const first: Unjudged = { key: c.key, agent: c.agent, what, why, id: c.id, at: 0, times: 1, ...(sentAs !== undefined ? { command: sentAs } : {}) }
   const now = await nowOr($)
   troubled.add(c.key)
   let next: ReturnType<typeof nextUnjudged>
@@ -706,7 +708,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
   // The session's id where it can be asked: the pass is on record either way.
   const session = await $.session.id().catch(() => null)
   // A command is on record by its hash, never its words, which can carry a secret.
-  const commandKey = c.command === undefined ? undefined : await shellKey(c.command).catch(() => `shell:unhashed:${c.command?.length ?? 0}`)
+  const hashed = c.command === undefined ? undefined : await shellKey(c.command).catch(() => `shell:unhashed:${c.command?.length ?? 0}`)
   await logged($, c.path, {
     v: 1,
     kind: 'unjudged',
@@ -715,7 +717,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
     agent: c.agent,
     ...(next.passed.proceed?.who ?? {}),
     path: c.path,
-    ...(commandKey !== undefined ? { commandKey } : {}),
+    ...(hashed !== undefined ? { commandKey: hashed } : {}),
     why,
     decision: 'proceed',
     reason: next.passed.proceed?.reason,
@@ -754,18 +756,18 @@ const decideUnjudged = async ($: EngineInterface, u: Unjudged, input: Record<str
   const reason = String(input.reason).trim()
   const now = await nowOr($)
   if (aside.some(a => a.id === u.id)) {
-    aside = proceeded(aside, u.id, reason, now, who ?? undefined)
+    aside = proceeded(aside, u.id, reason, now, who ?? undefined, narrow !== null)
     return { result: proceedRecorded(u) }
   }
   try {
     for (let i = 0; i < 5; i++) {
       const s = await $.state.get(unjudgedRef)
-      if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, reason, now, who ?? undefined), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
+      if ((await $.state.set(unjudgedRef, proceeded(s.value ?? [], u.id, reason, now, who ?? undefined, narrow !== null), { ifVersion: s.version })).isSet) return { result: proceedRecorded(u) }
     }
   } catch {
     // Kept aside below, as a write that kept losing is.
   }
-  aside = [...aside.filter(a => a.key !== u.key), { ...u, at: now, proceed: { reason, ...(who ? { who } : {}) } }]
+  aside = [...aside.filter(a => a.key !== u.key), { ...u, at: now, proceed: passOf(u, reason, who ?? undefined, narrow !== null) }]
   return { result: proceedRecorded(u) }
 }
 
@@ -1014,11 +1016,11 @@ const allPlaced = async ($: EngineInterface, runs: readonly ShellRun[], folder: 
 // by one, or a path that may be a folder but cannot be read, comes back as a write that cannot be
 // named, held as one (fail closed: one decision lets it through, where letting it pass would let a
 // write into a held file go unasked). A judging that throws holds the command, as gate's own does.
-const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
+const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string, command?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
   const v = await tryGate($, 'Bash', id, t.path, agent, declined)
   if ('deny' in v) return v
-  const r = await gateUnder($, id, t, agent, declined)
-  const sent: Sent = { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path }
+  const r = await gateUnder($, id, t, agent, declined, command)
+  const sent: Sent = { id, tool: 'Bash', agent, key: unjudgedKey(t.path, agent), path: t.path, ...(command !== undefined ? { command } : {}) }
   // What the path reaches could not be read: the command is held for that (#4469), counted under
   // the path's key, which nothing has dropped since the path alone answering is not the whole of it.
   if ('threw' in r) {
@@ -1039,7 +1041,7 @@ const gatePath = async ($: EngineInterface, id: string, t: Extract<ShellTarget, 
 
 // What a path a command writes reaches beyond itself: the files under it where it is a folder. A
 // look or a listing that throws is handed back for gatePath to hold the command on.
-const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread | { threw: unknown }> => {
+const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget, { path: string }>, agent: string | null, declined?: string, command?: string): Promise<{ deny: string } | typeof PASS | Unread | { threw: unknown }> => {
   let at = plain(t.path)
   if (!t.tree) {
     let kind: Awaited<ReturnType<typeof folderAt>>
@@ -1059,7 +1061,7 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
     // whether they passed, so a reading that lets everything through, or one that never places
     // anything, shows in the log rather than as quiet (L551).
     const placed = t.runs?.length ? await allPlaced($, t.runs, at) : null
-    if (t.runs && placed) return judgePlaced($, id, t.word, t.runs, placed, agent, at, declined)
+    if (t.runs && placed) return judgePlaced($, id, t.word, t.runs, placed, agent, at, declined, command)
   }
   let under: Awaited<ReturnType<typeof underTree>>
   try {
@@ -1068,7 +1070,7 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
     return { threw: err }
   }
   if ('unread' in under) return { word: t.word, unread: `${t.word} reaches every file under it, and ${under.unread}`, folder: t.path }
-  return gateFolder($, id, t.word, under.paths, agent, declined)
+  return gateFolder($, id, t.word, under.paths, agent, declined, command)
 }
 
 // The placed writes of the scripts a word was handed to (#2407, #2565, #3082), each judged where it
@@ -1076,13 +1078,13 @@ const gateUnder = async ($: EngineInterface, id: string, t: Extract<ShellTarget,
 // naming it. Each reading is logged with how many writes were placed and whether they passed, so a
 // reading that lets everything through, or one that never places anything, shows in the log rather
 // than as quiet (L551). `at` is where a failure to log is said to be.
-const judgePlaced = async ($: EngineInterface, id: string, word: string, runs: readonly ShellRun[], placed: readonly ScriptPlaced[][], agent: string | null, at: string, declined?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
+const judgePlaced = async ($: EngineInterface, id: string, word: string, runs: readonly ShellRun[], placed: readonly ScriptPlaced[][], agent: string | null, at: string, declined?: string, command?: string): Promise<{ deny: string } | typeof PASS | Unread> => {
   let verdict: Awaited<ReturnType<typeof gatePath>> = PASS
   const judged = new Set<string>()
   for (const p of placed.flat()) {
     if (judged.has(p.path)) continue
     judged.add(p.path)
-    verdict = await gatePath($, id, { word: p.word, path: p.path, ...(p.tree ? { tree: true as const } : {}) }, agent, declined)
+    verdict = await gatePath($, id, { word: p.word, path: p.path, ...(p.tree ? { tree: true as const } : {}) }, agent, declined, command)
     if (!('pass' in verdict)) break
   }
   const decision = 'pass' in verdict ? 'passed' : 'held'
@@ -1097,11 +1099,11 @@ const judgePlaced = async ($: EngineInterface, id: string, word: string, runs: r
 // whichever of its words the name was built on. Null, for the word to be judged as one that cannot
 // be named, wherever a script cannot be read, a write cannot be placed, or the reading throws (fail
 // closed).
-const gateHanded = async ($: EngineInterface, id: string, t: Unread & { runs: readonly ShellRun[] }, agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS | Unread | null> => {
+const gateHanded = async ($: EngineInterface, id: string, t: Unread & { runs: readonly ShellRun[] }, agent: string | null, declined?: string, command?: string): Promise<{ deny: string } | typeof PASS | Unread | null> => {
   try {
     const placed = await allPlaced($, t.runs, SCRIPT_RUN_FROM)
     if (!placed || placed.flat().some(p => p.handed)) return null
-    return await judgePlaced($, id, t.word, t.runs, placed, agent, await $.session.cwd(), declined)
+    return await judgePlaced($, id, t.word, t.runs, placed, agent, await $.session.cwd(), declined, command)
   } catch (err) {
     await failed($, t.word, err, 'handed')
     return null
@@ -1112,7 +1114,7 @@ const gateHanded = async ($: EngineInterface, id: string, t: Unread & { runs: re
 // for the folder (#2920): every held file named in one refusal under the call's id, and one decision
 // taken for them all, where each was held in turn, one decision and resend per file. A file whose
 // judging throws is said and the rest are still judged.
-const gateFolder = async ($: EngineInterface, id: string, word: string, paths: readonly string[], agent: string | null, declined?: string): Promise<{ deny: string } | typeof PASS> => {
+const gateFolder = async ($: EngineInterface, id: string, word: string, paths: readonly string[], agent: string | null, declined?: string, command?: string): Promise<{ deny: string } | typeof PASS> => {
   const held: Held[] = []
   let unjudged: { path: string; err: unknown } | undefined
   for (const p of paths) {
@@ -1130,7 +1132,7 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
   const [lead, ...more] = held
   // With nothing held, a file that could not be judged holds the command for itself (#4469); with
   // a file held, it is judged again when the command is sent again after that decision.
-  if (!lead && unjudged) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(unjudged.path, agent), path: unjudged.path }, unjudged.err, true)
+  if (!lead && unjudged) return couldNotJudge($, { id, tool: 'Bash', agent, key: unjudgedKey(unjudged.path, agent), path: unjudged.path, ...(command !== undefined ? { command } : {}) }, unjudged.err, true)
   if (!lead) return PASS
   const h: Held = { ...(more.length ? { ...lead, more, under: word } : lead), ...(declined ? { declined } : {}) }
   // Each judging kept its own entry under this id, each replacing the last; the one hold replaces them.
@@ -1191,7 +1193,7 @@ const judgeShell = async ($: EngineInterface, id: string, command: string, agent
     let t: Unread
     // A hold on what a named script that was not let through reaches says why it was not (#3162).
     const declined = declinedNote(named, (target.runs ?? []).map(r => r.path))
-    const r = 'path' in target ? await gatePath($, id, target, agent, declined) : target.runs ? await gateHanded($, id, { ...target, runs: target.runs }, agent, declined) : null
+    const r = 'path' in target ? await gatePath($, id, target, agent, declined, command) : target.runs ? await gateHanded($, id, { ...target, runs: target.runs }, agent, declined, command) : null
     if (r === null) t = target as Unread
     else if ('deny' in r) return r
     else if ('pass' in r) continue
@@ -1669,8 +1671,6 @@ export const register: Register = on => {
     const decideId = x.tool_use_id
     const agent = typeof x.agentId === 'string' ? x.agentId : null
     const call = String(input.call ?? '')
-    // A call the check could not judge twice, kept by this module while the store could not keep
-    // it, is decided before the store is asked anything, since the store may still be down (#4469).
     const who = await agentTypeOf($, agent)
     const narrow = narrowOf(who)
     const kept = decidable(aside, call, agent, await nowOr($))
@@ -1695,7 +1695,7 @@ export const register: Register = on => {
     }
     if (narrow) {
       await release($, h, { decision: 'proceed', reason: input.reason as string }, who, true)
-      return { result: `Recorded: this command goes ahead once, and nothing is cleared for a later write to ${heldNames(h)}. ${again(h, agent)}` }
+      return { result: `${unreadTypeLead(narrow.unread)}Recorded: this command goes ahead once, and nothing is cleared for a later write to ${heldNames(h)}. ${again(h, agent)}` }
     }
     await release($, h, { decision: 'proceed', reason: input.reason as string }, who)
     return { result: `Recorded: this work goes ahead on ${heldNames(h)}. ${again(h, agent)}` }
@@ -1711,7 +1711,8 @@ export const register: Register = on => {
     const id = source.slice(ASK_SOURCE.length + 1)
     const h = await heldOf($, id)
     if (!h) return { deny: `No edit is held under ${id}: it was decided already, or the session ended. Send the edit again, and if it is held you are told how to decide.` }
-    const q = restructureQuestion(h)
+    const whose = await agentTypeOf($, h.agent)
+    const q = restructureQuestion(h, narrowOf(whose) === null)
     // He decides on the words he reads (#3321), so the call is judged as the dialog will get it,
     // the hook's own question, header and answers in place and every field sent beside them, by
     // the one check of text a person approves in a picker (mod-kit's hooks/shown.ts). One that
@@ -1755,7 +1756,6 @@ export const register: Register = on => {
     // His answer stands for each file a folder held once stands for (#2920), each with its own issues.
     const at = await $.clock.now()
     for (const f of heldFiles(h)) await $.store.set(await questionKey(f.repo, f.rel), { state: 'answered', answer: chosen, at, issues: f.shown.map(m => m.n) } satisfies Question)
-    const whose = await agentTypeOf($, h.agent)
     if (chosen === 'Restructure first') {
       await release($, h, { decision: 'restructure', by: 'dan' }, whose)
       return say(`Dan chose Restructure first: do the structural fix on ${heldNames(h)} before this work; ${h.more?.length ? 'the files are' : 'the file is'} released for it. ${again(h, null)}`)

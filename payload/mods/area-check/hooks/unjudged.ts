@@ -17,11 +17,23 @@ export const RETRY_WINDOW_MS = 10 * 60_000
 /** How many calls that could not be judged are remembered at once, the oldest dropped first. */
 export const UNJUDGED_MAX = 50
 
-export type Unjudged = { key: string; agent: string | null; what: string; why: string; id: string; at: number; times: number; proceed?: { reason: string; who?: AgentKind } }
+export type Unjudged = {
+  key: string
+  agent: string | null
+  what: string
+  why: string
+  id: string
+  at: number
+  times: number
+  command?: string
+  proceed?: { reason: string; who?: AgentKind; command?: string }
+}
 
 export const COMMAND_WHAT = 'Bash command'
 
-type Failure = Pick<Unjudged, 'key' | 'agent' | 'what' | 'why' | 'id'>
+type Failure = Pick<Unjudged, 'key' | 'agent' | 'what' | 'why' | 'id' | 'command'>
+
+const spends = (pass: NonNullable<Unjudged['proceed']>, f: Failure) => pass.command === undefined || pass.command === f.command
 
 const live = (list: readonly Unjudged[], now: number) => list.filter(u => now - u.at < RETRY_WINDOW_MS)
 
@@ -33,7 +45,7 @@ export const nextUnjudged = (list: readonly Unjudged[], f: Failure, now: number)
   const kept = live(list, now)
   const had = kept.find(u => u.key === f.key)
   const rest = kept.filter(u => u.key !== f.key)
-  if (had?.proceed) return { list: rest, passed: had }
+  if (had?.proceed && spends(had.proceed, f)) return { list: rest, passed: had }
   const entry: Unjudged = { ...f, at: now, times: (had?.times ?? 0) + 1 }
   return { list: [...rest, entry].slice(-UNJUDGED_MAX), entry }
 }
@@ -42,8 +54,14 @@ export const nextUnjudged = (list: readonly Unjudged[], f: Failure, now: number)
 export const decidable = (list: readonly Unjudged[], id: string, agent: string | null, now: number): Unjudged | undefined =>
   live(list, now).find(u => u.id === id && u.agent === agent && u.times >= 2 && !u.proceed)
 
-export const proceeded = (list: readonly Unjudged[], id: string, reason: string, now: number, who?: AgentKind): Unjudged[] =>
-  list.map(u => (u.id === id ? { ...u, at: now, proceed: { reason, ...(who ? { who } : {}) } } : u))
+export const passOf = (u: Unjudged, reason: string, who?: AgentKind, tied = false): NonNullable<Unjudged['proceed']> => ({
+  reason,
+  ...(who ? { who } : {}),
+  ...(tied && u.command !== undefined ? { command: u.command } : {}),
+})
+
+export const proceeded = (list: readonly Unjudged[], id: string, reason: string, now: number, who?: AgentKind, tied = false): Unjudged[] =>
+  list.map(u => (u.id === id ? { ...u, at: now, proceed: passOf(u, reason, who, tied) } : u))
 
 const counted = (u: Pick<Unjudged, 'times'>) => (u.times < 2 ? '' : u.times === 2 ? ' a second time' : ` ${u.times} times in a row`)
 
@@ -53,7 +71,7 @@ const noDecideTool = (u: Unjudged): string =>
     : ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, waiting and sending it again is your only way on: do not reach the same end with another command or tool. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (${u.id}), the call as you sent it and the reason above.`
 
 export const unjudgedReaderProblem = (u: Unjudged, unread?: string): string | undefined =>
-  u.what === COMMAND_WHAT
+  u.command !== undefined
     ? undefined
     : `${unreadTypeLead(unread)}A reader changes nothing in a repository, and this ${u.what} could not be judged, so no decision of yours lets it through: wait a minute and send it again, unchanged, and the check judges it then. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (${u.id}), the call as you sent it and the reason it was held.`
 

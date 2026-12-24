@@ -8818,22 +8818,33 @@ facts and the bar are unchanged.
   because a held edit always changes a file in a repository. The rule is asked on every route a
   decision takes, the one for a call the check could not judge included
   (`unjudgedReaderProblem` in `unjudged.ts`): there a reader may proceed on a command and on
-  nothing else. A reader's `proceed` lets that one command through once and claims nothing
+  nothing else, and its pass is kept with the key of that command (`command` on the entry and
+  on its `proceed`), so only that command failing again spends it. A failure of the check on a
+  command is counted under the key of the file it names, which an Edit or Write of that file
+  shares (review 2 found the reader's pass spent by its own later Edit), so any other failure
+  under that key, an Edit, a Write or another command, is counted and held and ends the pass
+  unspent. A builder's pass is not tied and is spent as before. A reader's `proceed` lets that one command through once and claims nothing
   (review 1 of this change found that claiming the named file, as a builder's decision does,
   left the reader's later Write to that file unheld and unrecorded). The hold keeps the key of
   its command (`command` on the held entry, written by `gateShell`), the decision stores a
   one time pass under it in the list of claims, and the next send of that command spends the
   pass and runs without being judged again, whatever files it names; a send after that is held
   again, and so is any Edit or Write to the file. Its record carries `once: true`, and
-  `readDecisions` and `escalations` leave such a record out, so a reader's decision asks for no
-  line in a pull request and does not move a file toward escalation: it changed nothing the
-  branch carries. The agent's type is read from `$.agent.list()` by its id (`agentTypeOf` in
+  `readDecisions` and `escalations` leave out a `once` record whose `agentType` is `reader`, so
+  a reader's decision asks for no line in a pull request and does not move a file toward
+  escalation: a reader that kept its rule changed nothing the branch carries. A `once` record
+  of an agent whose type was unread is kept by both, since that agent may be a builder whose
+  command wrote the file. The weekly line's count of proceeds still counts every record. Dan's
+  restructure question, which the main session may ask about any hold, offers no Fold in on
+  the hold of a reader or of an agent whose type is unread, since their fold is refused. The
+  agent's type is read from `$.agent.list()` by its id (`agentTypeOf` in
   `register.ts`), once for each decision and before anything is released. An agent whose type
   cannot be read is held to the reader's rule and told why, with the reason the list gave: the
   building session's choice of 2026-12-24, not a decision of Dan's, made so that a failed read
   never widens what an agent may decide. Its cost is that a Workflow's agents, which Claude
   Code's type file says no list names, get the reader's rule whatever they are, and so would
-  every builder if the live list gave no type. The other option is that an unread type gets the
+  every builder if the live list gave no type. A reader the live list named under any other
+  type would get the builder's whole rule, which only the log would show. The other option is that an unread type gets the
   builder's rule. Second, every hold on a subagent's call, a command or an edit, now ends with
   `noDecideTool`: an agent with no decide tool, once one search finds none, treats the hold as
   final for that one call, does not send it again or reach the same end another way, goes on
