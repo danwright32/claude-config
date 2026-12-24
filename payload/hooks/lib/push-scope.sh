@@ -331,7 +331,7 @@ ps_parse_payload() {   # $1 = payload JSON  $2 = segmented (default) | raw
       *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*)
         # Printed only once the reader has finished, the x keeping a line break that ends the text.
         if command -v python3 >/dev/null 2>&1 && [ -f "${PS_SHELL_WORDS:-}" ]; then
-          if out="$(printf '%s' "$payload" | ps__py flatten 2>/dev/null && printf x)" \
+          if out="$(printf '%s' "$payload" | python3 "$PS_SHELL_WORDS" flatten 2>/dev/null && printf x)" \
             && [ "${out: -1}" = x ]; then
             printf '%s' "${out%x}"; return 0
           fi
@@ -536,7 +536,7 @@ ps_both_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   # holds more commands after its heredoc openers than it rewrites, with that number alone on
   # standard error: a text rewritten only that far would pass whatever stands after it. Any
   # other failure is the reader not saying, which is not a command with nothing hidden.
-  said="$(printf '%s' "$clean" | ps__py second 2>&1 >/dev/null)"; rc=$?
+  said="$(printf '%s' "$clean" | python3 "$PS_SHELL_WORDS" second 2>&1 >/dev/null)"; rc=$?
   [ "$rc" -ne 4 ] || return 0
   if [ "$rc" -eq 5 ]; then
     case "$said" in ''|*[!0-9]*) ;; *) over="$said" ;; esac
@@ -892,26 +892,9 @@ _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
 { . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
-PS__PY_LAUNCH='import sys
-p = sys.argv[1]
-sys.path[0] = p.rpartition("/")[0] or "/"
-if sys.argv[2]:
-    sys.pycache_prefix = sys.argv[2]
-else:
-    sys.dont_write_bytecode = True
-sys.argv = [p] + sys.argv[3:]
-import importlib.util
-s = importlib.util.spec_from_file_location("__main__", p)
-m = importlib.util.module_from_spec(s)
-sys.modules["__main__"] = m
-s.loader.exec_module(m)'
-ps__py() {
-  python3 -c "$PS__PY_LAUNCH" "$PS_SHELL_WORDS" "${HOME:+$HOME/.claude/state/reader-pycache}" "$@"
-}
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
-PS__FORGOTTEN=0
 PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
 PS__R_AT=(); PS__R_MOVE=()
@@ -968,7 +951,6 @@ PS__M_MAX=256
 PS__M_ASKED=0
 
 ps__forget() {
-  PS__FORGOTTEN=$((PS__FORGOTTEN + 1))
   PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_LEN=(); PS__M_KEYED=(); PS__M_ASKED=0
   PS__M_SPLIT=()
   unset PS__M_AT_00 PS__M_AT_01 PS__M_AT_02 PS__M_AT_03 PS__M_AT_04 PS__M_AT_05 PS__M_AT_06 PS__M_AT_07 \
@@ -1246,7 +1228,7 @@ ps__read() {   # $1 = command
   command -v python3 >/dev/null 2>&1 || { PS__READ_NONE=python3; return 1; }
   [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
   # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
-  out="$(printf '%s' "$1" | ps__py read 2>/dev/null)"; rc=$?
+  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
   case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   # A reader that printed nothing for a command holding words has not read it: answering "it runs
   # nothing" would stand every gate down on a reader's crash (L42, L490).
@@ -1383,7 +1365,7 @@ ps__read_each() {   # $@ = commands
   [ "$n" -gt 0 ] || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  out="$(printf '%s\x1e' "${need[@]}" | ps__py read-each "$n" 2>/dev/null)" || return 0
+  out="$(printf '%s\x1e' "${need[@]}" | python3 "$PS_SHELL_WORDS" read-each "$n" 2>/dev/null)" || return 0
   [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
   PS__M_ASKED=$((PS__M_ASKED + 1))
   while IFS= read -r -d $'\x1e' rec; do
@@ -1600,7 +1582,7 @@ ps__runs_tool() {   # $1 = one command, $2 = gh | git, $3 = the subcommand, $4 =
     ps__tool_field "${PS__R_TOOL[$PS__REC]}" "$2" "$3" "${4:-}"; return
   fi
   if [ -f "$PS_SHELL_WORDS" ] && command -v python3 >/dev/null 2>&1 \
-    && field="$(printf '%s' "$1" | ps__py tool 2>/dev/null)"; then
+    && field="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" tool 2>/dev/null)"; then
     ps__tool_field "$field" "$2" "$3" "${4:-}"; return
   fi
   # The words after the last one asked about are taken for its own, split on whitespace, so a caller
@@ -1974,7 +1956,7 @@ ps__action_records() {   # $1 = command  $2 = the action's predicate
           done
           if [ "$n" -gt 1 ]; then
             heads=(); pieces=(); m=-1
-            got="$(printf '%s\x1e' "${ask[@]}" | ps__py bare-each "$n" 2>/dev/null)" || got=""
+            got="$(printf '%s\x1e' "${ask[@]}" | python3 "$PS_SHELL_WORDS" bare-each "$n" 2>/dev/null)" || got=""
             while IFS= read -r -d $'\x1e' piece; do
               if [ "$m" -lt 0 ]; then read -r -a heads <<< "$piece"; m=0
               else pieces[$m]="$piece"; m=$((m + 1)); fi
@@ -2005,7 +1987,7 @@ LOOP_INPUT
         if [ -n "${known[$p]-}" ]; then
           b="${bared[$p]}"
           if ! "$pred" "$b" </dev/null; then continue; fi
-        elif b="$(printf '%s' "$text" | ps__py bare 2>/dev/null)" \
+        elif b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" bare 2>/dev/null)" \
           && ! "$pred" "$b" </dev/null; then
           continue
         fi ;;
@@ -2070,7 +2052,7 @@ ps_git_c_target() {   # $1 = one command; prints the path, or nothing
   if ps__record_of "$1"; then printf '%s' "${PS__R_GITDIR[$PS__REC]}"; return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
-  printf '%s' "$1" | ps__py gitdir 2>/dev/null
+  printf '%s' "$1" | python3 "$PS_SHELL_WORDS" gitdir 2>/dev/null
 }
 
 # ps_git_c_target into PS__GIT_C, for a caller asking about many commands: with no subshell for a
