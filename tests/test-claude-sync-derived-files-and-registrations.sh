@@ -408,7 +408,7 @@ check "#283 and still prints its own closing line" \
 out_sr2="$(CLAUDE_HOME="$SRHB" SYNC_REPO="$SRRB" SYNC_NO_NOTIFY=1 bash "$SCRIPT" sync 2>&1)"
 dbg "#283 the second, empty sync said: $out_sr2"
 check "#283 a sync that received nothing says so instead" \
-  "line_has \"\$out_sr2\" 'Already up to date' 'nothing on this Mac'"
+  "line_has \"\$out_sr2\" 'Already up to date' 'nothing on this Mac needed changing'"
 check "#283 and does not carry a new session notice over an empty apply" \
   "out_lacks \"\$out_sr2\" 'Start a new Claude Code session'"
 

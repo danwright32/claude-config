@@ -98,7 +98,10 @@ largest="${grown#*largest first: }"; largest="${largest%%; *}"; largest_steps="$
 grown_said="it said: $grown"
 case "$grown" in
   "it took "*" past the ceiling of $SUITE_STEPS."*)
-    [ "$largest" = "$largest_steps in $SUITE" ] && [ -z "${largest_steps//[0-9]/}" ] && grown_said=ok ;;
+    case "$largest_steps" in
+      ''|*[!0-9]*) ;;
+      *) [ "$largest" = "$largest_steps in $SUITE" ] && grown_said=ok ;;
+    esac ;;
 esac
 check "a suite grown past the ceiling fails, and the file that grew is named first" "$grown_said"
 

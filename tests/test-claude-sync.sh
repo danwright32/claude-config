@@ -11916,7 +11916,7 @@ check "#210 there are workflow files to check" "[ \"\${_wf_n:-0}\" -ge 1 ]"
 # run-all-tests.sh also uses to hold a flake recheck to the job's own limit (#1901), so the two can
 # never disagree about what a job's timeout is (L370). A job is a two-space key under `jobs:`, and
 # its block runs to the next such key or the end of the file.
-# It is loaded near the top, beside fn_drive, where the drafts gate can still work out SCRIPT (#2538).
+# It is loaded near the top, where the drafts gate can still work out SCRIPT (#2538).
 check "#1901 the shared workflow timeout reader loads from $_wf_lib" "[ $_wf_lib_ok -eq 1 ]"
 _wf_jobs(){   # _wf_jobs <file>... -> "<file>\t<job>\t<minutes or NONE>" per job
   [ "$_wf_lib_ok" -eq 1 ] || return 0
@@ -20746,9 +20746,10 @@ for _hs_f in test-claude-sync.sh claude-sync-suite-alone.sh; do
   grep -qx 'suite_guard_seams' "${SCRIPT%/*}/tests/$_hs_f" 2>/dev/null || uncalled="$uncalled $_hs_f"
 done
 check "#5724 and both files a claude-sync suite starts from call the shared redirects" "[ -z \"\$uncalled\" ]"
-mkdir -p "$WORK/no-kill-tree/tests" "$WORK/no-kill-tree/payload/hooks/lib"
+mkdir -p "$WORK/no-kill-tree/tests"
 cp "${SCRIPT%/*}/tests/claude-sync-suite-alone.sh" "$WORK/no-kill-tree/tests/"
-cp "${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh" "$WORK/no-kill-tree/payload/hooks/lib/"
+python3 "${SCRIPT%/*}/payload/hooks/lib/install-hook-libs.py" "${SCRIPT%/*}/payload/hooks/lib" "$WORK/no-kill-tree/payload/hooks/lib" hang-wait.sh >/dev/null \
+  || bad "#5724 the scratch checkout with no kill-tree.sh could not be built"
 _nkt_rc=0; _nkt_out="$(bash "$WORK/no-kill-tree/tests/claude-sync-suite-alone.sh" 2>&1)" || _nkt_rc=$?
 check "#5724 a suite of its own refuses to start with nothing to stop what it starts" \
   "[ \"\$_nkt_rc\" = 1 ] && [[ \"\$_nkt_out\" == *'lib/kill-tree.sh is missing'*'SUITE-RESULT passed=0 failed=1' ]]"
