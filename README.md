@@ -10579,7 +10579,10 @@ passes only when every part passed, and that pass is written to the record of pa
 any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
 push, the refusal listing what every part found. A part whose reading failed, timed out or ran
 out of the gate's time, or whose wave never started because the time had gone, is never passed
-over: the push is refused as could not judge, naming the files of that part. That holds when
+over: the push is refused as could not judge, naming the files of that part. A part that stopped
+after its first reading found no test for a change is in that group: the change was not judged
+beside every test change, so the refusal names it on that part's line and keeps it out of the
+list of changes the judge said have no test. That holds when
 every part timed out too. Only a judge that is unreachable or unreadable for every part stays the
 loud fail open one failed reading is, and not for a comment push with no test, which is refused. At most 32 parts are read for one push
 (`REQUIRE_TESTS_MAX_CODE_PARTS` can lower that, never raise it), and a push whose code needs more
@@ -10636,7 +10639,7 @@ judge too, since its text can be read by the running program.
 
 The gate counts the tests and the code in bytes, the unit it cuts them in. Until #5703 it counted
 characters, so code holding characters of more than one byte lost its tail while the reading was
-told it was shown whole (measured: 468 of 700 changed lines reached a reading).
+told it was shown whole (measured 2026-12-23: 468 of 700 changed lines reached a reading).
 
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan

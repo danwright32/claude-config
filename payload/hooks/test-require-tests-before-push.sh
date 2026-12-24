@@ -1427,6 +1427,9 @@ not_in_call() {   # <file> <text> <label>
 in_call() {   # <file> <text> <label>
   if [ -f "$1" ] && grep -q "$2" "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 $3: the judge was not shown $2"; fi
 }
+in_a_call() {
+  if grep -q "$2" "$1"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2028 $3: no reading was shown $2"; fi
+}
 not_in_stderr() {   # <ERE> <label>
   if grep -Eq "$1" <<< "$ERR"; then fail=$((fail+1)); echo "FAIL: #2028 $2: stderr matched /$1/: [$ERR]"; else pass=$((pass+1)); fi
 }
@@ -1492,7 +1495,7 @@ if git -C "$W" rev-parse --verify --quiet '@{u}' >/dev/null && ! git -C "$W" rev
 else fail=$((fail+1)); echo "FAIL: #2028 the no default branch case lost its upstream or kept a default branch"; fi
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#2028 with no default branch known, the whole push is judged"
-in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "with no default branch known, main's change is judged too"
+in_a_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "with no default branch known, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says the merged changes could not be set apart"
 
 # The merge cannot be worked out (git merge-tree fails): the same, everything is judged and said so.
@@ -1503,7 +1506,7 @@ JUDGE_LOG="$TMPROOT/judge-log-2028f"; mkdir -p "$JUDGE_LOG"
 W="$(mk_repo)"; mk_merged_main "$W" own
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$FAKE_GIT_DIR:$PATH_STUB"
 want_code 2 "#2028 when the merge cannot be worked out, the whole push is judged"
-in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
+in_a_call "$JUDGE_LOG" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says why main's changes were judged"
 
 # --- claude-config#3901: the judge is told how to read a subject, and is still shown every one ----

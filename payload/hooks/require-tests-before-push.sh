@@ -1561,15 +1561,17 @@ META_EOF
   case "$part_readings" in ''|*[!0-9]*) part_readings=0 ;; esac
   parts_readings=$(( parts_readings + part_readings ))
   part_missing="$(cat "$CP_DIR/missing.$i" 2>/dev/null)"
-  [ -z "$part_missing" ] || parts_missing="${parts_missing}${part_missing}"$'\n'
   [ "$part_state" != block ] || [ -n "$part_missing" ] || { part_state=""; part_why="its reading called a change untested and left no list of which"; }
   case "$part_state" in
-    pass|block) ;;
+    pass) ;;
+    block) parts_missing="${parts_missing}${part_missing}"$'\n' ;;
     *)
       [ "$part_state" = failopen ] && parts_failopen=$(( parts_failopen + 1 ))
       [ -n "$part_state$part_why" ] || part_why="its reading left no result behind"
       part_unseen="$(cat "$CP_DIR/unseen.$i" 2>/dev/null)"
-      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(part_files "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}"$'\n'
+      part_open=""
+      [ -z "$part_missing" ] || part_open="$(printf '%s\n' "$part_missing" | sed 's/^  - //' | paste -sd '|' -)"
+      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(part_files "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}${part_open:+; its first reading found no test for these in the tests it was shown, and they were not judged beside every test change: $part_open}"$'\n'
       [ -n "$parts_first_why" ] || parts_first_why="$part_why" ;;
   esac
   i=$((i + 1))

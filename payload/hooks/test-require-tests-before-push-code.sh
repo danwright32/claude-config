@@ -102,8 +102,8 @@ sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd"
   ERR="$(cat "$errf")"
   rm -f "$errf"
 }
-want_code() { if [ "$CODE" = "$1" ]; then ok; else bad "$2: expected exit $1, got $CODE: [$(printf '%s' "$ERR" | head -c 600)]"; fi; }
-want_err() { case "$ERR" in *"$1"*) ok ;; *) bad "$2: the refusal does not say [$1]: [$(printf '%s' "$ERR" | head -c 900)]" ;; esac; }
+want_code() { if [ "$CODE" = "$1" ]; then ok; else bad "$2: expected exit $1, got $CODE: [${ERR:0:600}]"; fi; }
+want_err() { case "$ERR" in *"$1"*) ok ;; *) bad "$2: the refusal does not say [$1]: [${ERR:0:900}]" ;; esac; }
 want_no_err() { case "$ERR" in *"$1"*) bad "$2: the refusal says [$1]" ;; *) ok ;; esac; }
 calls_in() { local n=0; while [ -e "$1/call.$((n+1))" ]; do n=$((n+1)); done; echo "$n"; }
 calls_holding() { local n=0 f; for f in "$1"/call.*; do [ -e "$f" ] || continue; grep -Fq -- "$2" "$f" && n=$((n+1)); done; echo "$n"; }
@@ -466,6 +466,15 @@ want_code 2 "#5703 (control) code most of which has no test is refused"
 want_err "every byte of it" "#5703 the tests were read to their end beside every part of the code, so the refusal is a finding"
 case "$ERR" in *"the gate makes at most"*) bad "#5703 a part of the code was given only a share of the further readings of the tests: [${ERR:0:600}]" ;; *) ok ;; esac
 
+{ printf '%s\tLATE_CODE_MARKER\tTIMEOUT\n' "$LATER_CALL"; printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'LATE_CODE_MARKER\t-\t%s\n' "$(block_json "the late field")"; printf 'FIRST_CODE_MARKER\t-\t%s\n' "$(block_json "the first field")"; } > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 80 90
+STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a push is refused when one part's reading of the rest of the tests stops"
+want_err "could not judge this push in full" "#5703 as could not judge, a part's tests not read to their end"
+want_err "  - the first field" "#5703 (control) a change that a part read beside every test called untested is listed as having no test"
+want_no_err "  - the late field" "#5703 a change called untested by a part that did not read every test beside it is not listed as having no test"
+want_err "not judged beside every test change: the late field" "#5703 that change is named as not judged"
+
 W="$(mk_repo)"
 (
   cd "$W" || exit 1
@@ -516,7 +525,7 @@ W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is o
 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#5703 (control) a javascript comment added with no test, which the reviewer passes, is let through"
 if [ "$(calls_holding "$JUDGE_LOG" "why this is one")" -ge 1 ]; then ok; else bad "#5703 a javascript comment change with no test was passed with no reviewer shown it"; fi
-if [ -z "$ERR" ]; then ok; else bad "#5703 a comment change with no test that the reviewer passed is not let through in silence: [$(printf '%s' "$ERR" | head -c 300)]"; fi
+if [ -z "$ERR" ]; then ok; else bad "#5703 a comment change with no test that the reviewer passed is not let through in silence: [${ERR:0:300}]"; fi
 if [ "$(ledger_last 4)" = pass ]; then ok; else bad "#5703 a javascript comment change the reviewer passed was not recorded as a pass: [$(ledger_last 4)]"; fi
 case "$(ledger_last 14)" in *"no test"*) ok ;; *) bad "#5703 the record does not say the push carried no test and was read: [$(ledger_last 14)]" ;; esac
 
@@ -608,7 +617,7 @@ want_err "could not read the diff of the code" "#5703 saying git could not show 
 W="$(mk_repo)"; seed_base "$W"; change_calc "$W"
 ( cd "$W" && git commit -qm "add two, with its test" ) >/dev/null 2>&1
 STUB_OUT="$PASS_JSON" run_hook "$W" "git push" "$CODEFAIL:$PATH_STUB"
-if [ "$CODE" = 0 ] && case "$OUT" in *"could not read the diff of the code"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a push with tests whose code git could not show is not let through with the notice, as before: exit $CODE [$(printf '%s' "$OUT$ERR" | head -c 300)]"; fi
+if [ "$CODE" = 0 ] && case "$OUT" in *"could not read the diff of the code"*) true ;; *) false ;; esac; then ok; else bad "#5703 (control) a push with tests whose code git could not show is not let through with the notice, as before: exit $CODE [${OUT:0:300}${ERR:0:300}]"; fi
 
 W="$(mk_repo)"; seed_untested "$W"
 ( cd "$W" && python3 -c 'print("export const one = () => 1;")
@@ -647,18 +656,17 @@ STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES_E" STUB_OUT="$PASS_JSON" run_hook "$W" 
 want_code 2 "#5703 a javascript comment change on a branch whose tests were pushed earlier is read, not passed unread"
 want_err "the calc file change" "#5703 the refusal names what the reviewer found in it"
 
-wide_locale() {
-  local name
-  for name in "$@"; do
-    if [ "$(LC_ALL="$name" bash -c 'x="$(printf "\342\200\242")"; printf %s "${#x}"' 2>/dev/null)" = 1 ]; then
-      printf '%s' "$name"; return 0
-    fi
-  done
-  return 1
+counts_characters() {
+  [ "$(LC_ALL="$1" bash -c 'x="$(printf "\342\200\242")"; printf %s "${#x}"' 2>/dev/null)" = 1 ]
 }
-if [ -z "$(wide_locale no_SUCH.UTF-8)" ]; then ok; else bad "#5703 a locale this machine does not have was taken as one that counts characters"; fi
-WIDE="$(wide_locale no_SUCH.UTF-8 en_US.UTF-8 C.UTF-8)"
-if [ -n "$WIDE" ]; then ok; else bad "UNMEASURED: this machine has neither en_US.UTF-8 nor C.UTF-8, so the row for code counted in characters and cut in bytes cannot run"; fi
+if counts_characters no_SUCH.UTF-8; then bad "#5703 a locale this machine does not have was taken as one that counts characters"; else ok; fi
+WIDE=""
+if . "$DIR/lib/test_bad_byte_locale.sh" 2>/dev/null; then
+  WIDE="$(bad_byte_locale)" || WIDE=""
+else
+  bad "lib/test_bad_byte_locale.sh is missing, so the row for code counted in characters and cut in bytes has no locale to run under"
+fi
+if [ -n "$WIDE" ] && counts_characters "$WIDE"; then ok; else bad "UNMEASURED: under the locale lib/test_bad_byte_locale.sh names for this machine (${WIDE:-none}) bash does not count a character of three bytes as one, so the row for code counted in characters and cut in bytes cannot run"; WIDE=""; fi
 
 new_log d1
 W="$(mk_repo)"; on_feat "$W"
