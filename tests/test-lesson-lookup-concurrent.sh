@@ -152,7 +152,6 @@ check "no hasher: refused, not exit 0" [ "$rc" -ne 0 ]
 check "no hasher: says the lookup failed" has "$out" "could not be looked up"
 check "no hasher: does not say no lesson has the id" bash -c '! grep -qF -- "has the id" <<< "$1"' _ "$out"
 
-# ---- two ids that gawk reads as one number (claude-config#5600) ----
 num_home="$WORK/numeric-home"
 mkdir -p "$num_home"
 printf '# Build-time lessons\n\n## Proof over green\n\n- **L1. Rule 106 keeps its words when re wrapped.** Body.\n  (someproject#1)\n- **L2. Rule 2940 keeps its words when re wrapped.** Body.\n  (someproject#2)\n' > "$num_home/LESSONS.md"
