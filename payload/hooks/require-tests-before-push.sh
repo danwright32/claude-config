@@ -108,7 +108,8 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 
 with_left_out() {
   local detail="$1"
-  [ -z "${comment_list:-}" ] || detail="${detail:+$detail; }left out for only removing comment or blank lines: $(printf '%s' "$comment_list" | sed 's/^  - //' | paste -sd ',' -)"
+  [ -z "${comment_list:-}" ] || detail="${detail:+$detail; }left out for only ${comment_doing:-removing} comment or blank lines: $(printf '%s' "$comment_list" | sed 's/^  - //' | paste -sd ',' -)"
+  [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, so the reviewer read it"
   printf '%s' "$detail"
 }
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
@@ -570,9 +571,10 @@ EOF
 [ "$source_changed" -eq 1 ] || allow nosource \
   "$([ -n "$modkit_list" ] && printf 'mod-kit copies counted as tested: %s' "$(printf '%s' "$modkit_list" | sed 's/^  - //' | paste -sd ',' -)")"
 
-COMMENT_EXCLUDES=(); comment_list=""; COMMENT_UNREAD=""
-leave_out_comment_removals() {
-  local every names f f_diff rc kept_list="" kept_paths=""
+COMMENT_EXCLUDES=(); comment_list=""; COMMENT_UNREAD=""; comment_does="remove"; comment_doing="removing"
+leave_out_comment_only() {
+  local every names f f_diff rc kept_list="" kept_paths="" offer=candidates ask=check
+  [ "$1" = changes ] && { offer=changed-candidates; ask=check-changes; comment_does="change"; comment_doing="changing"; }
   local -a paths=()
   while IFS= read -r f; do
     [ -n "$f" ] && paths+=(":(literal)$f")
@@ -580,18 +582,18 @@ leave_out_comment_removals() {
 $source_paths
 SOURCE_PATHS_EOF
   every="$(pc_diff "${paths[@]}")" || return 0
-  names="$(printf '%s' "$every" | python3 "$HOOK_DIR/lib/comment-removals.py" candidates 2>/dev/null)" || return 0
+  names="$(printf '%s' "$every" | python3 "$HOOK_DIR/lib/comment-removals.py" "$offer" 2>/dev/null)" || return 0
   [ -n "$names" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    gate_over && time_cut "checking which files only remove comments"
+    gate_over && time_cut "checking which files only $comment_does comments"
     case $'\n'"$source_paths" in *$'\n'"$f"$'\n'*) ;; *) continue ;; esac
     f_diff="$(PC_DIFF_CONTEXT="$DOCS_ONLY_CONTEXT" pc_diff ":(literal)$f")" || {
       rc=$?
-      COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only removes comment or blank lines, because"$'\n'"git failed reading $(pc_diff_failure "$rc"), so the file was judged as code."$'\n\n'
+      COMMENT_UNREAD="${COMMENT_UNREAD}Note: the gate could not check whether $f only ${comment_does}s comment or blank lines, because"$'\n'"git failed reading $(pc_diff_failure "$rc"), so the file was judged as code."$'\n\n'
       continue
     }
-    printf '%s' "$f_diff" | python3 "$HOOK_DIR/lib/comment-removals.py" check "$f" 2>/dev/null || continue
+    printf '%s' "$f_diff" | python3 "$HOOK_DIR/lib/comment-removals.py" "$ask" "$f" 2>/dev/null || continue
     COMMENT_EXCLUDES+=(":(exclude,literal)$f")
     comment_list="${comment_list}  - ${f}"$'\n'
   done <<CANDIDATES_EOF
@@ -608,12 +610,18 @@ $source_paths
 SOURCE_PATHS_EOF
   source_list="$kept_list"; source_paths="$kept_paths"
 }
-leave_out_comment_removals
+leave_out_comment_only removals
 [ -n "$source_paths" ] || allow docsonly
 
+comments_to_read=0
 comment_note() {
+  if [ "$comments_to_read" -eq 1 ]; then
+    echo "Note: this push carries no test. Every line it changes looked like a comment or a blank line,"
+    echo "so the reviewer read the changes in place of the gate refusing a push with no test outright."
+    echo ""
+  fi
   if [ -n "$comment_list" ]; then
-    echo "Note: these files only remove comment or blank lines, which needs no test, so they were"
+    echo "Note: these files only $comment_does comment or blank lines, which needs no test, so they were"
     echo "left out of what the reviewer was shown and asked about:"
     printf '%s' "$comment_list"
     echo ""
@@ -687,16 +695,9 @@ branch_note() {
   echo ""
 }
 
-# Source touched but not a single test in the push -> block without a model.
 if [ "$test_changed" -eq 0 ]; then
-  # Documentation-only change: if EVERY changed line in EVERY source file that
-  # tripped the gate is blank or a comment, there is no behavior to test -> pass.
-  # Mirrors the model rubric's needsTest=false for comments; this path exists
-  # because the zero-test floor below never reaches the model. (#733)
-  # A diff git failed to show is not docs only either (#2349 review): it fails closed onto the floor
-  # below like any diff it cannot see, and the refusal says why the exemption was not given. The
-  # diff is captured before it is classified, so git's failure is its own status, never lost on the
-  # left of a pipe whose classifier also answers "not docs only" for an empty stream.
+  leave_out_comment_only changes
+  [ -n "$source_paths" ] || allow docsonly
   docs_only=1; examined=0; DOCS_UNREAD=""
   while IFS= read -r f; do
     [ -z "$f" ] && continue
@@ -712,7 +713,7 @@ if [ "$test_changed" -eq 0 ]; then
   done <<DOCS_ONLY_EOF
 $source_paths
 DOCS_ONLY_EOF
-  [ "$examined" -ge 1 ] && [ "$docs_only" -eq 1 ] && allow docsonly
+  [ "$examined" -ge 1 ] && [ "$docs_only" -eq 1 ] && comments_to_read=1
 fi
 
 # Said in a refusal when the docs only check could not read a diff, so a comment only change refused
@@ -724,9 +725,7 @@ docs_note() {
   echo ""
 }
 
-# Source touched and no test in the push or anywhere else on the branch -> block without a model.
-# With a test the branch pushed earlier, the judge decides whether it covers this push (#2153).
-if [ "$test_changed" -eq 0 ] && [ "${#EARLIER_TESTS[@]}" -eq 0 ]; then
+if [ "$test_changed" -eq 0 ] && [ "${#EARLIER_TESTS[@]}" -eq 0 ] && [ "$comments_to_read" -eq 0 ]; then
   refuse untested "$(printf '%s' "$source_list" | sed 's/^  - //' | paste -sd ',' -)" <<REFUSAL
 PUSH BLOCKED: this push changes source code but adds or modifies no tests.
 

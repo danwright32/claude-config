@@ -1062,7 +1062,7 @@ want_silent "no source touched"
 W="$(mk_repo)"
 ( cd "$W" && mkdir -p lib && printf 'const x = 1;\n' > lib/a.js && git add lib/a.js && git commit -qm base && git push -q ) >/dev/null 2>&1
 ( cd "$W" && printf 'const x = 1;\n// explain the thing\n' > lib/a.js && git add lib/a.js && git commit -qm comment ) >/dev/null 2>&1
-run_hook "$W" "git push"
+STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git push"
 want_code 0 "comment-only change"
 want_silent "comment-only change"
 
@@ -1086,13 +1086,13 @@ DOC_AFTER='/**\n * Adds two numbers.\n *\n * Both may be negative.\n * Neither m
 W="$(mk_repo)"
 ( cd "$W" && mkdir -p lib && printf "$DOC_BEFORE" > lib/doc.js && git add lib/doc.js && git commit -qm base && git push -q ) >/dev/null 2>&1
 ( cd "$W" && printf "$DOC_AFTER" > lib/doc.js && git add lib/doc.js && git commit -qm reword ) >/dev/null 2>&1
-run_hook "$W" "git push"
+STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git push"
 want_code 0 "#1238 rewording inside an existing block comment is allowed"
 # The same edit made by the commit in the command, which reads a different diff.
 W="$(mk_repo)"
 ( cd "$W" && mkdir -p lib && printf "$DOC_BEFORE" > lib/doc.js && git add lib/doc.js && git commit -qm base && git push -q ) >/dev/null 2>&1
 ( cd "$W" && printf "$DOC_AFTER" > lib/doc.js ) >/dev/null 2>&1
-run_hook "$W" "git add lib/doc.js && git commit -m reword && git push"
+STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git add lib/doc.js && git commit -m reword && git push"
 want_code 0 "#1238 the same rewording made by the command's own commit is allowed"
 # And a leading-operator change BELOW a closed block comment still blocks: the
 # comment above it is closed, so the '*' line is code.
@@ -1111,13 +1111,13 @@ PYDOC_AFTER='"""Adds numbers.\n\nBoth may be negative.\nNeither may be NaN.\n\nR
 W="$(mk_repo)"
 ( cd "$W" && mkdir -p lib && printf "$PYDOC_BEFORE" > lib/doc.py && git add lib/doc.py && git commit -qm base && git push -q ) >/dev/null 2>&1
 ( cd "$W" && printf "$PYDOC_AFTER" > lib/doc.py && git add lib/doc.py && git commit -qm reword ) >/dev/null 2>&1
-run_hook "$W" "git push"
+STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git push"
 want_code 0 "#2247 rewording inside a module and a function docstring is allowed"
 # The same edit made by the commit in the command, which reads a different diff.
 W="$(mk_repo)"
 ( cd "$W" && mkdir -p lib && printf "$PYDOC_BEFORE" > lib/doc.py && git add lib/doc.py && git commit -qm base && git push -q ) >/dev/null 2>&1
 ( cd "$W" && printf "$PYDOC_AFTER" > lib/doc.py ) >/dev/null 2>&1
-run_hook "$W" "git add lib/doc.py && git commit -m reword && git push"
+STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' run_hook "$W" "git add lib/doc.py && git commit -m reword && git push"
 want_code 0 "#2247 the same docstring rewording made by the command's own commit is allowed"
 # The docstring reworded and the code beside it changed still blocks.
 W="$(mk_repo)"

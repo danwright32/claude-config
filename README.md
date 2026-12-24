@@ -10492,8 +10492,19 @@ a file the push does not carry, or any other kind stands as the judge gave it. A
 is listed under its own heading beside a block, and recorded in the row's detail as `withdrawn:`
 beside a pass, so how often it fires is read from the record.
 
-A push carrying no test whose every changed source line is blank or documentation is let through
-without asking the judge (#733). Documentation is a comment in the file's own language: `#` in
+A push carrying no test whose every changed source line is blank or documentation is not refused
+for having no test (#733). Until #5703 it was let through without asking the judge; since #5703
+only a Python file is settled without the judge, by Python's own parser (below), and every other
+such push is read by the judge like a push with tests, with no test to show it, so the judge
+passes it when the changes are comments and refuses it when they are not. A check written by hand
+decides which pushes with no test are read that way, and its answer is no longer a pass: measured
+on 2026-12-23, it called a changed line of a JavaScript template that starts with `//`, and a
+changed `#` line inside a Python string, comments, and both pushes went through unread. Over this
+Mac's record from 2026-10-13 to 2026-12-21, 82 of the 7,628 pushes the gate saw passed this way,
+so about one push a day now costs one reading it did not. The cost of one reading of a small diff
+was not measured; the three readings of a 155 KB push measured below took 13 to 15 seconds and
+cost $0.14 to $0.20, so it is under that. When no judge answers, such a push is let through with
+the same notice as a push with tests. Documentation is a comment in the file's own language: `#` in
 Python, Ruby and Elixir, `//` and `/* */` elsewhere, with a `*` line trusted only where the whole
 file shows it inside an open block comment (#1238). Since #2247 a line lying wholly inside a Python
 docstring counts too: the first statement of a module, class or function when it is a plain
@@ -10579,18 +10590,27 @@ which files were left out. On 2026-12-23 two pushes of one branch were refused f
 whose only change deleted a two line comment. `hooks/lib/comment-removals.py` decides, and says
 yes only when it is sure: the lines removed must be whole line `#` comments or blank, and the file
 before and after must parse to the same tree and read as the same tokens to Python's own parser
-and tokenizer, so a line inside a string, an f string or a docstring is code. Removing a shebang
-or a tool directive (`noqa`, `type: ignore`, `pragma no cover`, a `pylint:` line and the like)
-counts as code, and so does any comment holding an `@` tag, or starting with a word and a colon
-that is not a note to people (`TODO:`, `FIXME:`, `NOTE:` and a few more), since the list of tools
-can never be whole. An added or changed comment is still judged. So is every file in any other
+and tokenizer, so a line inside a string, an f string or a docstring is code. Both are given the
+file's bytes, as Python reads them, so its encoding line counts: a third review measured six
+removals (an encoding line spelled `encoding=`, `fileencoding=` or as PEP 263's sentence, and a
+comment or blank line whose removal lifts line 3 to line 2, where Python starts to honor it) that
+read as comments while the file was parsed as text, and the file then ran differently. Removing a
+shebang or a tool directive (`noqa`, `type: ignore`, `pragma no cover`, a `pylint:` line, the
+`PYTHON_ARGCOMPLETE_OK` mark and the like) counts as code, and so does any comment holding an `@`
+tag, or starting with a word and a colon that is not a note to people (`TODO:`, `FIXME:`, `NOTE:`
+and a few more), since the list of tools can never be whole; a file holding a `[[[cog` block is
+exempted nothing. In a push with tests an added or changed comment is still judged; in a push with
+no test the same reader also settles a Python file whose whole comment lines were added or
+reworded, under the same rules, so that push passes with no judge as it did before. So is every file in any other
 language: the first two versions of this read JavaScript, TypeScript and Swift with a reader
 written by hand, and two reviews each measured files where it called real code a comment (a false
 `/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
 whose own tokenizer can be asked is exempt. When git fails reading a file the file is judged as
-code and the refusal says so. The older check above, for a push with no test at all, is
-unchanged: it lets added comments and docstring lines through in every language, as #733 and
-#2247 decided, and making it removals only would reverse both.
+code and the refusal says so. The older check above, for a push with no test at all, still
+spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
+but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
+no push passes over code that no reading saw. A reworded docstring is one of those, since its text
+can be read by the running program.
 
 The gate counts the tests and the code in bytes, the unit it cuts them in. Until #5703 it counted
 characters, so code holding characters of more than one byte lost its tail while the reading was

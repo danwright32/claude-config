@@ -120,18 +120,19 @@ want_code 2 "(canary) source with no test is refused, so this harness reaches th
 UNIT="$TMPROOT/unit"
 git init -q "$UNIT"
 ( cd "$UNIT" && git config user.email t@example.com && git config user.name tester && git config commit.gpgsign false ) >/dev/null 2>&1
-removal() {
-  local want="$1" shows="$2" name="$3" before="$4" after="$5" got=no
+reader_row() {
+  local mode="$1" want="$2" shows="$3" name="$4" before="$5" after="$6" got=no
   printf '%s' "$before" > "$UNIT/$name"
   git -C "$UNIT" add -- "$name" >/dev/null 2>&1
   git -C "$UNIT" commit -qm "before" >/dev/null 2>&1
   printf '%s' "$after" > "$UNIT/$name"
-  if git -C "$UNIT" diff -U1000000 -- "$name" | python3 "$READER" check "$name" >/dev/null 2>&1; then got=yes; fi
+  if git -C "$UNIT" diff -U1000000 -- "$name" | python3 "$READER" "$mode" "$name" >/dev/null 2>&1; then got=yes; fi
   git -C "$UNIT" add -- "$name" >/dev/null 2>&1
   git -C "$UNIT" commit -qm "after" >/dev/null 2>&1
-  if [ "$got" = "$want" ]; then ok; else bad "reader: $shows ($name): expected $want, got $got"; fi
+  if [ "$got" = "$want" ]; then ok; else bad "reader ($mode): $shows ($name): expected $want, got $got"; fi
 }
-
+removal() { reader_row check "$@"; }
+change() { reader_row check-changes "$@"; }
 removal yes "python: two comment lines removed" a.py $'# stale one\n# stale two\nLIMIT = 3\n' $'LIMIT = 3\n'
 removal yes "python: a blank line removed" b.py $'A = 1\n\nB = 2\n' $'A = 1\nB = 2\n'
 removal yes "python: an indented comment removed" c.py $'def f():\n    # note\n    return 1\n' $'def f():\n    return 1\n'
@@ -164,6 +165,19 @@ removal no  "swift: a removed comment is still judged" a.swift $'// stale\nlet a
 removal no  "shell: a removed comment is still judged" a.sh $'# stale\nA=1\n' $'A=1\n'
 removal no  "python: a coverage pragma with no colon" s.py $'A = 1\n# pragma no cover\nB = 2\n' $'A = 1\nB = 2\n'
 removal no  "python: a nopep8 mark" t.py $'# nopep8\nA = 1\n' $'A = 1\n'
+removal no  "python: an encoding line spelled encoding=" v1.py $'# encoding=latin-1\nprint(len("\xc3\xa9"))\n' $'print(len("\xc3\xa9"))\n'
+removal no  "python: an encoding line written as a sentence" v2.py $'# This Python file uses the following encoding: latin-1\nprint(len("\xc3\xa9"))\n' $'print(len("\xc3\xa9"))\n'
+removal no  "python: an encoding line spelled fileencoding=" v3.py $'# fileencoding=latin-1\nprint(len("\xc3\xa9"))\n' $'print(len("\xc3\xa9"))\n'
+removal no  "python: a plain comment whose removal lifts an encoding line from line 3 to line 2" v4.py $'# Copyright\n\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n' $'\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n'
+removal no  "python: a blank line whose removal lifts an encoding line from line 3 to line 2" v5.py $'\n\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n' $'\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n'
+removal no  "python: a plain comment whose removal lifts a line Python then reads as an unknown encoding" v6.py $'# Copyright\n\n# Character encoding: see the README\nprint("ok")\n' $'\n# Character encoding: see the README\nprint("ok")\n'
+removal yes "python: a plain comment above a utf-8 encoding line on line 3" v7.py $'# Copyright\n\n# -*- coding: utf-8 -*-\nprint("ok")\n' $'\n# -*- coding: utf-8 -*-\nprint("ok")\n'
+removal no  "python: the mark a completion tool looks for" v8.py $'# PYTHON_ARGCOMPLETE_OK\nA = 1\n' $'A = 1\n'
+removal no  "python: the opening mark of a generated block" v9.py $'# [[[cog\n# import cog\n# ]]]\nA = 1\n# [[[end]]]\n' $'# import cog\n# ]]]\nA = 1\n# [[[end]]]\n'
+removal no  "python: the closing mark of a generated block" w1.py $'# [[[cog\n# import cog\n# ]]]\nA = 1\n# [[[end]]]\n' $'# [[[cog\n# import cog\n# ]]]\nA = 1\n'
+removal no  "python: a nocov mark" w2.py $'# nocov\nA = 1\n' $'A = 1\n'
+removal no  "python: a sourcery skip" w3.py $'# sourcery skip: merge-nested-ifs\nA = 1\n' $'A = 1\n'
+removal no  "python: a comment line of the generator's own code in a file that holds a generated block" w4.py $'# [[[cog\n# import cog\n# cog.outl("A = 1")\n# ]]]\nA = 1\n# [[[end]]]\n' $'# [[[cog\n# cog.outl("A = 1")\n# ]]]\nA = 1\n# [[[end]]]\n'
 removal no  "python: (control) a hash line inside a many line f string" u.py $'NAME = "x"\nTEXT = f"""\n# not a comment {NAME}\nkept\n"""\n' $'NAME = "x"\nTEXT = f"""\nkept\n"""\n'
 
 removal no  "python: a ty ignore" r2u.py $'# ty: ignore[unresolved-import]\nimport a\n' $'import a\n'
@@ -172,6 +186,25 @@ removal no  "python: a spellchecker switch" r2w.py $'# spellchecker:disable\nA =
 removal no  "python: a notebook cell marker" r2x.py $'# %%\nA = 1\n' $'A = 1\n'
 removal no  "python: a tool named by a word and a colon the reader has no list for" r2y.py $'# sometool: off\nA = 1\n' $'A = 1\n'
 removal yes "python: a todo note" r2z.py $'# TODO: tidy this\nA = 1\n' $'A = 1\n'
+
+change yes "python: a comment added" c1.py $'A = 1\n' $'# new\nA = 1\n'
+change yes "python: a comment reworded" c2.py $'# old words\nA = 1\n' $'# new words\nA = 1\n'
+change yes "python: a comment removed" c3.py $'# stale\nA = 1\n' $'A = 1\n'
+change yes "python: a blank line added" c4.py $'A = 1\nB = 2\n' $'A = 1\n\nB = 2\n'
+change yes "python: an indented comment added inside a function" c5.py $'def f():\n    return 1\n' $'def f():\n    # why\n    return 1\n'
+change no  "python: a code line added beside a comment" c6.py $'A = 1\n' $'# new\nA = 1\nB = 2\n'
+change no  "python: a type ignore directive added on its own line" c7.py $'A = f()\nB = 2\n' $'A = f()\n# type: ignore\nB = 2\n'
+change no  "python: an encoding line added" c8.py $'print(len("\xc3\xa9"))\n' $'# encoding=latin-1\nprint(len("\xc3\xa9"))\n'
+change no  "python: a comment added above an encoding line, which drops it to line 3" c9.py $'\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n' $'# Copyright\n\n# -*- coding: latin-1 -*-\nprint(len("\xc3\xa9"))\n'
+change no  "python: a docstring reworded" c10.py $'def f():\n    """Old words."""\n    return 1\n' $'def f():\n    """New words."""\n    return 1\n'
+change no  "python: a hash line reworded inside a string" c11.py $'TEXT = """\n# old\n"""\n' $'TEXT = """\n# new\n"""\n'
+change no  "python: a trailing comment added to a code line" c12.py $'A = 1\n' $'A = 1  # note\n'
+change no  "python: a line added to an inline script metadata block" c13.py $'# /// script\n# ///\nA = 1\n' $'# /// script\n# dependencies = ["requests"]\n# ///\nA = 1\n'
+change no  "python: a comment added to a file that does not parse" c14.py $'def f(:\n' $'# note\ndef f(:\n'
+change no  "javascript: an added comment has no reader for the language" c15.js $'const a = 1;\n' $'// new\nconst a = 1;\n'
+change no  "ruby: an added comment has no reader for the language" c16.rb $'A = 1\n' $'# new\nA = 1\n'
+both="$(printf 'diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,2 @@\n+# new\n A = 1\ndiff --git a/b.js b/b.js\n--- a/b.js\n+++ b/b.js\n@@ -1,1 +1,2 @@\n+// new\n const a = 1;\n' | python3 "$READER" changed-candidates 2>/dev/null)"
+if [ "$both" = "a.py" ]; then ok; else bad "reader: the files offered for a comment only change are not the python file alone: [$both]"; fi
 
 printf 'A = 1\n' > "$UNIT/mode.py"; git -C "$UNIT" add mode.py >/dev/null 2>&1; git -C "$UNIT" commit -qm mode >/dev/null 2>&1
 chmod +x "$UNIT/mode.py"
@@ -447,6 +480,120 @@ want_err "lib/many12.js" "#5703 the refusal names the first files past the limit
 want_err " more" "#5703 and counts the rest"
 case "$ERR" in *"lib/many30.js"*) bad "#5703 a refusal for size names every file past the limit, however many" ;; *) ok ;; esac
 
+seed_untested() {
+  (
+    cd "$1" || exit 1
+    mkdir -p lib
+    printf 'A = 1\n' > lib/plain.py
+    printf 'def f():\n    """Old words."""\n    return 1\n' > lib/doc.py
+    printf 'TEXT = """\n# old\n"""\n' > lib/text.py
+    printf 'export const one = () => 1;\n' > lib/calc.js
+    printf 'export const page = `\n// shown to the reader\n`;\n' > lib/page.js
+    git add lib && git commit -qm "base" && git push -q origin HEAD
+  ) >/dev/null 2>&1
+}
+untested() {
+  local w="$1" file="$2" body="$3"
+  ( cd "$w" && printf '%s' "$body" > "$file" && git add -- "$file" && git commit -qm "a change with no test" ) >/dev/null 2>&1
+}
+RULES_E="$TMPROOT/rules.untested"
+printf 'lib/calc.js\t-\t%s\nlib/page.js\t-\t%s\nlib/text.py\t-\t%s\n' "$(block_json "the calc file change")" "$(block_json "the page text change")" "$(block_json "the text value change")" > "$RULES_E"
+
+new_log e1
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/plain.py $'# why this is one\nA = 1\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$(block_json "anything at all")" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a python comment added with no test is let through, as before"
+if [ "$(calls_in "$JUDGE_LOG")" = 0 ]; then ok; else bad "#5703 (control) a judge was called for a python comment that python's own reader settled"; fi
+if [ "$(ledger_last 4)" = docsonly ]; then ok; else bad "#5703 (control) a python comment added with no test was not recorded as docsonly: [$(ledger_last 4)]"; fi
+case "$(ledger_last 14)" in *"lib/plain.py"*) ok ;; *) bad "#5703 the docsonly record of a push with no test does not name the file python's own reader settled: [$(ledger_last 14)]" ;; esac
+
+new_log e2
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a javascript comment added with no test, which the reviewer passes, is let through"
+if [ "$(calls_holding "$JUDGE_LOG" "why this is one")" -ge 1 ]; then ok; else bad "#5703 a javascript comment change with no test was passed with no reviewer shown it"; fi
+if [ "$(ledger_last 4)" = pass ]; then ok; else bad "#5703 a javascript comment change the reviewer passed was not recorded as a pass: [$(ledger_last 4)]"; fi
+case "$(ledger_last 14)" in *"no test"*) ok ;; *) bad "#5703 the record does not say the push carried no test and was read: [$(ledger_last 14)]" ;; esac
+
+new_log e3
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES_E" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a javascript comment change with no test is refused when the reviewer finds a change that needs one"
+want_err "the calc file change" "#5703 the refusal names what the reviewer found"
+want_err "carries no test" "#5703 the refusal says the push carried no test and was read all the same"
+
+new_log e4
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/page.js $'export const page = `\n// shown to nobody\n`;\n'
+STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES_E" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a changed line of a javascript template that looks like a comment is not passed unread"
+want_err "the page text change" "#5703 the refusal names the change to the template"
+if [ "$(calls_holding "$JUDGE_LOG" "shown to nobody")" -ge 1 ]; then ok; else bad "#5703 no reviewer was shown the changed line of the template"; fi
+
+new_log e5
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/doc.py $'def f():\n    """New words."""\n    return 1\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a python docstring reworded with no test, which the reviewer passes, is let through"
+if [ "$(calls_holding "$JUDGE_LOG" "New words.")" -ge 1 ]; then ok; else bad "#5703 a python docstring change with no test was passed with no reviewer shown it"; fi
+
+new_log e6
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/text.py $'TEXT = """\n# new\n"""\n'
+STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES_E" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a changed hash line inside a python string is not passed unread"
+want_err "the text value change" "#5703 the refusal names the change to the string"
+
+new_log e7
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'export const one = () => 2;\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) code changed with no test is still refused"
+want_err "adds or modifies no tests" "#5703 (control) and the refusal is the one for a push with no test"
+if [ "$(calls_in "$JUDGE_LOG")" = 0 ]; then ok; else bad "#5703 (control) a reviewer was asked about code pushed with no test, which is refused without one"; fi
+
+new_log e8
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'; untested "$W" lib/page.js $'export const page = `changed`;\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a comment change beside a code change, with no test, is still refused"
+if [ "$(calls_in "$JUDGE_LOG")" = 0 ]; then ok; else bad "#5703 (control) a reviewer was asked about a push with code and no test"; fi
+
+new_log e9
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'; untested "$W" lib/plain.py $'# settled by python\nA = 1\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a python comment and a javascript comment added with no test are let through"
+if [ "$(calls_holding "$JUDGE_LOG" "why this is one")" -ge 1 ]; then ok; else bad "#5703 the javascript comment beside a python one was passed with no reviewer shown it"; fi
+if [ "$(calls_holding "$JUDGE_LOG" "settled by python")" = 0 ]; then ok; else bad "#5703 the python comment that python's own reader settled was shown to the reviewer"; fi
+
+new_log e10
+W="$(mk_repo)"; seed_untested "$W"; untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_LOG="$JUDGE_LOG" STUB_OUT="" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a javascript comment change with no test is let through when no reviewer answers, as a push with tests is"
+case "$OUT$ERR" in *"DID NOT RUN"*) ok ;; *) bad "#5703 a comment change no reviewer read was let through without saying the gate did not run: [$(printf '%s' "$OUT$ERR" | head -c 300)]" ;; esac
+
+new_log e11
+W="$(mk_repo)"; seed_untested "$W"
+(
+  cd "$W" || exit 1
+  git checkout -qb feat
+  mkdir -p tests
+  printf 'test("one", () => { expect(one()).toBe(1); });\n' > tests/calc.test.js
+  git add tests/calc.test.js && git commit -qm "a test, pushed earlier" && git push -qu origin feat
+) >/dev/null 2>&1
+untested "$W" lib/calc.js $'// why this is one\nexport const one = () => 1;\n'
+STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES_E" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 a javascript comment change on a branch whose tests were pushed earlier is read, not passed unread"
+want_err "the calc file change" "#5703 the refusal names what the reviewer found in it"
+
+wide_locale() {
+  local name
+  for name in "$@"; do
+    if [ "$(LC_ALL="$name" bash -c 'x="$(printf "\342\200\242")"; printf %s "${#x}"' 2>/dev/null)" = 1 ]; then
+      printf '%s' "$name"; return 0
+    fi
+  done
+  return 1
+}
+if [ -z "$(wide_locale no_SUCH.UTF-8)" ]; then ok; else bad "#5703 a locale this machine does not have was taken as one that counts characters"; fi
+WIDE="$(wide_locale no_SUCH.UTF-8 en_US.UTF-8 C.UTF-8)"
+if [ -n "$WIDE" ]; then ok; else bad "UNMEASURED: this machine has neither en_US.UTF-8 nor C.UTF-8, so the row for code counted in characters and cut in bytes cannot run"; fi
+
 new_log d1
 W="$(mk_repo)"; on_feat "$W"
 (
@@ -463,15 +610,13 @@ out.close()'
   git add lib/aa-wide.js tests/wide.test.js
   git commit -qm "code holding characters of three bytes, with its tests"
 ) >/dev/null 2>&1
-if [ "$(LC_ALL=en_US.UTF-8 bash -c 'x="$(printf "\342\200\242")"; printf %s "${#x}"' 2>/dev/null)" = 1 ]; then
-  LC_ALL=en_US.UTF-8 STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+if [ -n "$WIDE" ]; then
+  LC_ALL="$WIDE" STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
   want_code 0 "#5703 (control) code holding characters of three bytes that every reading passes is allowed"
   if [ "$(calls_holding "$JUDGE_LOG" FIRST_CODE_MARKER)" -ge 1 ]; then ok; else bad "#5703 (control) no reading held the start of the code of three byte characters"; fi
   if [ "$(calls_holding "$JUDGE_LOG" LATE_CODE_MARKER)" -ge 1 ]; then ok; else bad "#5703 the end of code holding characters of three bytes was shown to no reading: its length was counted in characters and cut in bytes"; fi
   wide="$(cat "$JUDGE_LOG"/call.* 2>/dev/null | grep -o 'wide[0-9][0-9][0-9][0-9][0-9] = ' | sort -u | wc -l | tr -d ' ')"
   if [ "$wide" = 700 ]; then ok; else bad "#5703 the readings held $wide of the 700 changed lines of three byte characters"; fi
-else
-  echo "UNMEASURED: this machine has no en_US.UTF-8 locale, so the row for code counted in characters and cut in bytes did not run"
 fi
 
 echo

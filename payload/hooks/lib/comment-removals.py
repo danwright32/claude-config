@@ -7,11 +7,16 @@ import tokenize
 
 USAGE = """usage: comment-removals.py candidates < a diff of several files
        comment-removals.py check <path> < that file's diff with the whole file as context
+       comment-removals.py changed-candidates < a diff of several files
+       comment-removals.py check-changes <path> < that file's diff with the whole file as context
 
 candidates prints, one a line, each Python path whose diff removes lines and adds none.
-check exits 0 only when the path is a Python file and every removed line is a whole comment line or
-a blank line to Python's own tokenizer and parser, and 1 for anything else, anything it is unsure
-of and every other language included."""
+check exits 0 only when the path is a Python file, the diff adds no line, and every removed line is
+a whole comment line or a blank line to Python's own tokenizer and parser, reading the file's bytes
+as Python does, its encoding line included. It exits 1 for anything else, anything it is unsure of
+and every other language included.
+changed-candidates and check-changes are the same two questions for a diff that may also add or
+reword whole comment lines and blank lines."""
 
 REFUSED_HEADERS = (
     "rename from ", "rename to ", "copy from ", "copy to ", "old mode ", "new mode ",
@@ -20,8 +25,8 @@ REFUSED_HEADERS = (
 )
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIRECTIVE = re.compile(
-    r"#!|-\*-|\bcoding[:=]"
-    r"|\b(?:noqa|nosec|nosemgrep|nosonar|nolint|noinspection|skipcq|nopep8|pragma)\b"
+    r"#!|-\*-|coding[:=]|PYTHON_ARGCOMPLETE_OK|\[\[\[|\]\]\]"
+    r"|\b(?:noqa|nosec|nosemgrep|nosonar|nolint|noinspection|skipcq|nopep8|pragma|nocov|sourcery)\b"
     r"|\b(?:type|pylint|pyright|mypy|ruff|flake8|fmt|yapf|isort|pytype|pyre|cython|distutils|autopep8"
     r"|bandit|semgrep|coverage|codespell|cspell|spell-checker|gitleaks|trufflehog|checkov|snyk|codeql"
     r"|lgtm|sonar|jscpd)\s*[:=\[-]"
@@ -37,6 +42,7 @@ TAG = re.compile(r"@[A-Za-z]")
 NAMED = re.compile(r"^\s*#+!?\s*([A-Za-z][\w.-]*)\s*:", re.M)
 PROSE_NAMES = {"todo", "fixme", "note", "xxx", "hack", "warning", "nb"}
 SCRIPT_BLOCK_OPEN = re.compile(r"^# /// [A-Za-z0-9-]+\s*$")
+GENERATED_BLOCK = "[[[cog"
 
 
 def sections(text):
@@ -75,16 +81,17 @@ def is_python(path):
     return path.lower().endswith(".py")
 
 
-def candidates(text):
-    only_removes = {}
+def candidates(text, adds_allowed):
+    wanted = {}
     for section in sections(text):
         header, body = split_section(section)
         path = same_path(header)
         if path is None or not is_python(path):
             continue
         marks = [line[0] for line in body if line and not line.startswith("@@")]
-        only_removes[path] = path not in only_removes and "-" in marks and "+" not in marks
-    return [path for path, wanted in only_removes.items() if wanted]
+        changes = "-" in marks or "+" in marks if adds_allowed else "-" in marks and "+" not in marks
+        wanted[path] = path not in wanted and changes
+    return [path for path, yes in wanted.items() if yes]
 
 
 def names_a_tool(text):
@@ -93,7 +100,7 @@ def names_a_tool(text):
     return any(name.lower() not in PROSE_NAMES for name in NAMED.findall(text))
 
 
-def old_image(text, path):
+def images(text, path):
     found = list(sections(text))
     if len(found) != 1:
         return None
@@ -101,10 +108,11 @@ def old_image(text, path):
     if same_path(header) != path or not body:
         return None
     hunk = HUNK.match(body[0])
-    if not hunk or int(hunk.group(1)) != 1:
+    if not hunk or int(hunk.group(1)) != 1 or int(hunk.group(3)) != 1:
         return None
-    wanted = int(hunk.group(2)) if hunk.group(2) is not None else 1
-    lines, removed = [], []
+    old_wanted = int(hunk.group(2)) if hunk.group(2) is not None else 1
+    new_wanted = int(hunk.group(4)) if hunk.group(4) is not None else 1
+    old, new, removed, added = [], [], [], []
     rest = body[1:]
     if rest and rest[-1] == "":
         rest = rest[:-1]
@@ -112,73 +120,79 @@ def old_image(text, path):
         if line.startswith("\\"):
             continue
         if line.startswith(" "):
-            lines.append(line[1:])
+            old.append(line[1:])
+            new.append(line[1:])
         elif line.startswith("-"):
-            removed.append(len(lines))
-            lines.append(line[1:])
+            removed.append(len(old))
+            old.append(line[1:])
+        elif line.startswith("+"):
+            added.append(len(new))
+            new.append(line[1:])
         else:
             return None
-    if len(lines) != wanted or not removed:
+    if len(old) != old_wanted or len(new) != new_wanted or not (removed or added):
         return None
-    return lines, removed
+    return old, removed, new, added
 
 
 def python_meaning(lines):
-    source = "".join(line + "\n" for line in lines)
+    source = "".join(line + "\n" for line in lines).encode("utf-8", "surrogateescape")
     try:
         tree = ast.dump(ast.parse(source))
         tokens = []
-        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        for token in tokenize.tokenize(io.BytesIO(source).readline):
             if token.type in (tokenize.COMMENT, tokenize.NL):
                 continue
             bare = token.type in (tokenize.NEWLINE, tokenize.DEDENT, tokenize.ENDMARKER)
             tokens.append((token.type, "" if bare else token.string))
-    except (SyntaxError, ValueError, tokenize.TokenError, RecursionError, MemoryError):
+    except (SyntaxError, ValueError, LookupError, tokenize.TokenError, RecursionError, MemoryError):
         return None
     return tree, tokens
 
 
-def python_removes_comments_only(lines, removed):
-    for at in removed:
+def whole_comments(lines, changed):
+    for at in changed:
         text = lines[at].strip()
         if text and not text.startswith("#"):
             return False
+        if names_a_tool(lines[at]):
+            return False
+    if any(GENERATED_BLOCK in line for line in lines):
+        return False
     opened = None
     for at, line in enumerate(lines):
         if opened is None and SCRIPT_BLOCK_OPEN.match(line):
             opened = at
         elif opened is not None and line.strip() == "# ///":
-            if any(opened <= r <= at for r in removed):
+            if any(opened <= c <= at for c in changed):
                 return False
             opened = None
-    if opened is not None and any(r >= opened for r in removed):
-        return False
-    gone = set(removed)
-    before = python_meaning(lines)
-    after = python_meaning([line for at, line in enumerate(lines) if at not in gone])
-    return before is not None and before == after
+    return opened is None or not any(c >= opened for c in changed)
 
 
-def removes_comments_only(text, path):
+def changes_comments_only(text, path, adds_allowed):
     if not is_python(path):
         return False
-    image = old_image(text, path)
+    image = images(text, path)
     if image is None:
         return False
-    lines, removed = image
-    if any(names_a_tool(lines[at]) for at in removed):
+    old, removed, new, added = image
+    if added and not adds_allowed:
         return False
-    return python_removes_comments_only(lines, removed)
+    if not whole_comments(old, removed) or not whole_comments(new, added):
+        return False
+    before = python_meaning(old)
+    return before is not None and before == python_meaning(new)
 
 
 def main(argv):
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    if len(argv) == 2 and argv[1] == "candidates":
-        for path in candidates(text):
+    if len(argv) == 2 and argv[1] in ("candidates", "changed-candidates"):
+        for path in candidates(text, argv[1] == "changed-candidates"):
             sys.stdout.buffer.write(path.encode("utf-8", "surrogateescape") + b"\n")
         return 0
-    if len(argv) == 3 and argv[1] == "check":
-        return 0 if removes_comments_only(text, argv[2]) else 1
+    if len(argv) == 3 and argv[1] in ("check", "check-changes"):
+        return 0 if changes_comments_only(text, argv[2], argv[1] == "check-changes") else 1
     sys.stderr.write(USAGE + "\n")
     return 2
 
