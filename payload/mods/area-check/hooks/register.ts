@@ -58,6 +58,8 @@ import {
   repoIssues,
   decideProblem,
   reasonProblem,
+  readerProblem,
+  READER_TYPE,
   foldable,
   heldCall,
   heldFiles,
@@ -456,6 +458,18 @@ const failed = async ($: EngineInterface, path: string, err: unknown, kept: 'hel
   }
 }
 
+type AgentType = { agentType: string } | { agentType: null; agentTypeUnread: string }
+const agentTypeOf = async ($: EngineInterface, agent: string | null): Promise<AgentType | Record<string, never>> => {
+  if (agent === null) return {}
+  try {
+    const listed = (await $.agent.list()) as readonly { id?: unknown; type?: unknown }[]
+    const type = listed.find(a => a.id === agent)?.type
+    return typeof type === 'string' && type ? { agentType: type } : { agentType: null, agentTypeUnread: 'Claude Code lists no type for this agent' }
+  } catch (err) {
+    return { agentType: null, agentTypeUnread: msg(err) }
+  }
+}
+
 // A log record whose write failing is an error of its own: whatever the record was about stands.
 const logged = async ($: EngineInterface, path: string, record: Record<string, unknown>) => {
   try {
@@ -694,6 +708,7 @@ const couldNotJudge = async ($: EngineInterface, c: Sent, err: unknown, recorded
     at: new Date(now).toISOString(),
     session,
     agent: c.agent,
+    ...(await agentTypeOf($, c.agent)),
     path: c.path,
     ...(commandKey !== undefined ? { commandKey } : {}),
     why,
@@ -1192,6 +1207,7 @@ const release = async ($: EngineInterface, h: Held, decided: { decision: Decisio
   // A write whose file cannot be named is claimed by its command, so only that command runs unjudged.
   for (const f of files) await claim($, f.unread ? f.unread.key : keyOf(f.main, f.rel, f.agent))
   await updateHeld($, list => list.filter(x => x.id !== h.id))
+  const type = await agentTypeOf($, h.agent)
   for (const f of files) {
     // Version 3 (#1510): the branch and merge base, which the pull request line is matched by (L1010).
     await logged($, `${f.main}/${f.rel}`, {
@@ -1200,6 +1216,7 @@ const release = async ($: EngineInterface, h: Held, decided: { decision: Decisio
       at: new Date(await $.clock.now()).toISOString(),
       session: await $.session.id(),
       agent: f.agent,
+      ...type,
       repo: f.repo,
       branch: f.branch ?? null,
       mergeBase: f.mergeBase ?? null,
@@ -1631,6 +1648,9 @@ export const register: Register = on => {
       if (u) return decideUnjudged($, u, input)
       return { deny: `No edit of yours is held under ${call}: it was decided already, or never held. Send the edit, and if it is held you are told how to decide.` }
     }
+    const who = await agentTypeOf($, agent)
+    const barred = 'agentType' in who && who.agentType === READER_TYPE ? readerProblem(input, h) : undefined
+    if (barred !== undefined) return { deny: barred }
     const problem = decideProblem(input, h)
     if (problem !== undefined) return { deny: problem }
     if (input.decision === 'restructure') return restructure($, h, String(decideId ?? ''))

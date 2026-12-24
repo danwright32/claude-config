@@ -1997,6 +1997,8 @@ const MEASURE_TS = "import { readdirSync, writeFileSync } from 'node:fs'\nimport
 const PLANT_PY = "import os, sys\nopen(os.path.join(sys.argv[1], 'gen', 'f1.ts'), 'a').write('x')\n"
 const COUNT = `python3 -I -B ${NOTES}/count.py plant /scratch/s1/planted ${APP} /scratch/s1/work`
 const MEASURE_RUN = `node ${NOTES}/measure.ts ${APP} /scratch/s1/measured`
+const noToolFor = (id: string) =>
+  ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this command. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${id}), the command as you sent it and the reason above.`
 const handBackFor = (id: string) => ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
 const notesWorld = ($: unknown, on: Parameters<typeof world>[1]) => {
   const w = genWorld($, on, 26)
@@ -2015,7 +2017,7 @@ test("a subagent's script handed a checkout to read and a scratch folder to writ
   for (const [i, command] of [COUNT, MEASURE_RUN].entries()) {
     const why = refusal(await bash($ as never, w, command, { agentId: 'a1' }, `b${i + 1}`))
     expect(why).toContain('The area check held this Bash command')
-    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}`)).toBe(true)
+    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}${noToolFor(`b${i + 1}`)}`)).toBe(true)
   }
   expect(heldForCheckout(w)).toEqual([[APP, 'held'], [APP, 'held']])
   // The hold is still the agent's own to decide where its brief lets it, and the command then runs.
@@ -2053,7 +2055,86 @@ test("a subagent's script that may write into the checkout it is handed, or cann
   for (const [i, [what, command]] of HANDED_A_CHECKOUT.entries()) {
     const r = await bash($ as never, w, command, { agentId: 'a1' }, `s${i + 1}`)
     const why = r.result === 'done' ? 'ran' : refusal(r)
-    held.push(why.includes('The area check held this Bash command') && why.endsWith(handBackFor(`s${i + 1}`)) ? `held: ${what}` : `${what}: ${why}`)
+    held.push(why.includes('The area check held this Bash command') && why.endsWith(`${handBackFor(`s${i + 1}`)}${noToolFor(`s${i + 1}`)}`) ? `held: ${what}` : `${what}: ${why}`)
   }
   expect(held).toEqual(HANDED_A_CHECKOUT.map(([what]) => `held: ${what}`))
+})
+
+const decidedBy = (w: ReturnType<typeof world>) => w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.decision, x.reason ?? x.issue, x.call])
+
+test("a reader's proceed on a held command is logged with its reason and its agent type, in the record a builder's decision is logged in, and the command then runs (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  const why = refusal(await bash($ as never, w, SED, { agentId: 'r1' }))
+  expect(why).toContain('The area check held this Bash command')
+  expect(why.endsWith(noToolFor('b1'))).toBe(true)
+  const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(d.deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1']])
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b3')
+  await decide($ as never, { call: 'b3', decision: 'fold', issue: 41 }, { agentId: 'k1' })
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1'], ['k1', 'builder', 'fold', 41, 'b3']])
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.v, x.kind, x.path, 'agentTypeUnread' in x])).toEqual([[3, 'decided', 'src/lib/slack.ts', false], [3, 'decided', 'src/lib/slack.ts', false]])
+})
+
+test("a reader's fold or restructure is refused, records nothing, asks Dan nothing and leaves the command held, and its proceed is then taken (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  for (const input of [{ decision: 'fold', issue: 41 }, { decision: 'restructure' }]) {
+    const no = refusal(await decide($ as never, { call: 'b1', ...input }, { agentId: 'r1' }))
+    expect(no).toContain('A reader changes nothing in a repository')
+    expect(no).toContain('its only decision is proceed')
+    expect(no).toContain('report in your hand back the id of this call (b1), the command as you sent it and the reason it was held')
+  }
+  expect(decidedBy(w)).toEqual([])
+  expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b2']])
+})
+
+test("a reader's proceed never lets its held edit of a file in a repository through, where a builder's does (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }))).toContain('The area check held this Edit')
+  const no = refusal(await decide($ as never, { call: 'c1', decision: 'proceed', reason: REASON }, { agentId: 'r1' }))
+  expect(no).toContain('A reader changes nothing in a repository, and this Edit would change src/lib/slack.ts there, so no decision of yours lets it through')
+  expect(no).toContain('report in your hand back the id of this call (c1), the edit as you sent it and the reason it was held')
+  expect(decidedBy(w)).toEqual([])
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2'))).toContain('The area check held this Edit')
+  expect(w.passed).toEqual([])
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c3')
+  expect((await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c4')).result).toBe('done')
+  expect(decidedBy(w)).toEqual([['k1', 'builder', 'proceed', REASON, 'c3']])
+})
+
+test('a decision by an agent whose type cannot be read is still recorded, with the type marked unread and why, and the main session records no agent type (#5706)', KIT, async ($, on) => {
+  const w = world($, on)
+  await bash($ as never, w, SED, { agentId: 'a1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'a1' })).deny).toBe(undefined)
+  w.ctl.agentsFail = 'the agent list could not be read'
+  await edit($ as never, w, SLACK, { agentId: 'a2' }, 'c1')
+  expect((await decide($ as never, { call: 'c1', decision: 'fold', issue: 41 }, { agentId: 'a2' })).deny).toBe(undefined)
+  w.ctl.agentsFail = undefined
+  await edit($ as never, w, SLACK, {}, 'c2')
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).deny).toBe(undefined)
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.agentTypeUnread, 'agentType' in x])).toEqual([
+    ['a1', null, 'Claude Code lists no type for this agent', true],
+    ['a2', null, 'the agent list could not be read', true],
+    [null, undefined, undefined, false],
+  ])
+})
+
+test("a reader's proceed on a call the check could not judge is logged with its agent type when the pass is spent (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK, { agentId: 'r1' })
+  await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect((await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c3')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'r1', agentType: 'reader', path: SLACK, decision: 'proceed', reason: REASON })])
 })

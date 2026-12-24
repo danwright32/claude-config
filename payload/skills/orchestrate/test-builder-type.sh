@@ -57,9 +57,7 @@ PAYLOAD=""
 # and with the rule that every builder claims before its first change (claude-config#4185). It is
 # set just over what the payload renders to with both, so the next rule added is still a decision.
 BUDGET="${BUILDER_TYPE_BUDGET:-92600}"
-# The same for the reader type, which leaves the lessons core out (claude-config#4412). The payload
-# rendered it to 39,210 bytes on 2026-12-04 (one reading). It has to hold the same rule.
-READER_BUDGET="${READER_TYPE_BUDGET:-41250}"
+READER_BUDGET="${READER_TYPE_BUDGET:-42620}"
 
 pass=0
 fail=0
@@ -498,10 +496,17 @@ TOOLS
   for want in Bash Read Write SubagentHandback ToolSearch; do
     check "the reader tool list keeps $want" "$(grep -qx -- "$want" "$WORK/reader-tools.txt" && echo ok || echo "it is not listed")"
   done
-  # A reader changes nothing in a repository and starts no agent of its own.
-  for unwanted in Edit NotebookEdit Agent EnterWorktree mcp__bigger-is-better mcp__area-check; do
-    check "the reader tool list leaves out $unwanted" "$(grep -qx -- "$unwanted" "$WORK/reader-tools.txt" && echo "it is listed" || echo ok)"
+  check "the reader tool list keeps mcp__area-check, so a reader answers a held command that only reads with a logged reason: without it 61 holds on 51 readers in 14 days had no answer, and 37 went looking for the tool (claude-config#5706)" \
+    "$(grep -qx -- "mcp__area-check" "$WORK/reader-tools.txt" && echo ok || echo "it is not listed")"
+  for unwanted in Edit NotebookEdit Agent EnterWorktree mcp__bigger-is-better; do
+    check "the reader tool list leaves out $unwanted, since a reader changes nothing in a repository and starts no agent of its own" "$(grep -qx -- "$unwanted" "$WORK/reader-tools.txt" && echo "it is listed" || echo ok)"
   done
+  check "the head names the decide tool a reader answers an area check hold with" "$(has "$RREAL" '`mcp__area-check__decide`')"
+  check "the head keeps a reader's answer to proceed, never fold or restructure" "$(has "$RREAL" 'Your answer is only ever `proceed`, never `fold` or `restructure`')"
+  check "the head lets a reader proceed only where the held command changes no file in any repository" "$(has "$RREAL" "only when the held command changes no file in any repository")"
+  check "the head says a reader's reason is logged for Dan and must be true and specific" "$(has "$RREAL" "The reason you give is logged under your agent type for Dan to read, so make it true and specific")"
+  check "the head tells a reader whose held command would write to leave it unrun and report the hold, never to reach the same end another way" \
+    "$([ "$(has "$RREAL" "do not decide it and do not reach the same end with another command or tool")" = ok ] && [ "$(has "$RREAL" "report the hold in your hand back (the id of the call, the command as you sent it and the reason it was held)")" = ok ] && echo ok || echo "the refusal to work around it, or what to report, is missing from the head")"
   rstrangers="$(strangers_of "$RREAL")"
   check "the reader tool list names no connected server" "$([ -s "$WORK/reader-tools.txt" ] && [ -z "$rstrangers" ] && echo ok || echo "it names: $rstrangers, or there is no list")"
   for want in "## Scope" "## Reading code" "## Never do these yourself" "## Tools" "## Your report" "## Git settings that name a program"; do

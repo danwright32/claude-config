@@ -1072,8 +1072,24 @@ export const handBack = (h: Held): string =>
     ? ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
     : ''
 
-/** What the held session reads: the facts, how to decide under this call's id, and what a subagent that may not decide a held command hands back. */
-export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}`
+const heldKind = (h: Held): 'command' | 'edit' => (h.tool === 'Bash' ? 'command' : 'edit')
+
+export const noDecideTool = (h: Held): string =>
+  h.agent === null
+    ? ''
+    : ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this ${heldKind(h)}. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason above.`
+
+export const READER_TYPE = 'reader'
+
+export const readerProblem = (input: { decision?: unknown }, h: Held): string | undefined => {
+  const report = `go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason it was held`
+  if (h.tool !== 'Bash') return `A reader changes nothing in a repository, and this ${h.tool} would change ${h.rel} there, so no decision of yours lets it through: leave it unmade, ${report}.`
+  return input.decision === 'fold' || input.decision === 'restructure'
+    ? `A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, ${report}.`
+    : undefined
+}
+
+export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
 
 /** The restructure question as Dan reads it in the dialog; Fold in only where an issue was shown. */
 export const restructureQuestion = (h: Held): { question: string; options: { label: Answer; description: string }[] } => {

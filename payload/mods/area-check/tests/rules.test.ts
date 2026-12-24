@@ -38,6 +38,8 @@ import {
   holdCard,
   holdRefusal,
   handBack,
+  noDecideTool,
+  readerProblem,
   questionKey,
   reasonProblem,
   restructureQuestion,
@@ -634,6 +636,9 @@ test("a held Bash command is named as a command that writes the file, and is sen
   expect(r).not.toContain('Before editing it')
 })
 
+const noTool = (it: 'command' | 'edit') =>
+  ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this ${it}. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (toolu_1), the ${it} as you sent it and the reason above.`
+
 // #3856: a brief may keep a hold on a command for the main session, and the decide tool takes a
 // decision only from the agent the call was held for, so the agent is told what to hand over.
 // #4339: the hold is the agent's own by default, so it is told so before the exception.
@@ -644,16 +649,64 @@ test("a subagent's held command ends with what to hand back to the main session 
     const mine = holdRefusal(h)
     const agents = holdRefusal({ ...h, agent: 'ag1' })
     expect(mine).not.toContain('hand back')
-    expect(agents.endsWith(`Then send the Bash command again, unchanged.${HAND_BACK}`)).toBe(true)
+    expect(agents.endsWith(`Then send the Bash command again, unchanged.${HAND_BACK}${noTool('command')}`)).toBe(true)
     expect(handBack({ ...h, agent: 'ag1' })).toBe(HAND_BACK)
     expect(handBack(h)).toBe('')
   }
 })
 
-test("a subagent's held edit, which is its own to decide, says nothing of handing back (#3856)", () => {
+test("a subagent's held edit, which is its own to decide, says nothing of handing back to the main session (#3856)", () => {
   expect(handBack({ ...HELD, agent: 'ag1' })).toBe('')
-  expect(holdRefusal({ ...HELD, agent: 'ag1' })).not.toContain('hand back')
-  expect(holdRefusal({ ...HELD, agent: 'ag1' }).endsWith('Then send the Edit again, unchanged.')).toBe(true)
+  expect(holdRefusal({ ...HELD, agent: 'ag1' })).not.toContain('hand back to the main session')
+  expect(holdRefusal({ ...HELD, agent: 'ag1' }).endsWith(`Then send the Edit again, unchanged.${noTool('edit')}`)).toBe(true)
+})
+
+test("a subagent's hold ends by telling an agent with no decide tool that the hold is final for that one call, what to report and to go on with the rest (#5706)", () => {
+  for (const h of [SHELL, UNREAD, LISTED]) {
+    expect(noDecideTool({ ...h, agent: 'ag1' })).toBe(noTool('command'))
+    expect(holdRefusal({ ...h, agent: 'ag1' }).endsWith(noTool('command'))).toBe(true)
+  }
+  expect(noDecideTool({ ...HELD, agent: 'ag1' })).toBe(noTool('edit'))
+  expect(holdRefusal({ ...HELD, agent: 'ag1' }).endsWith(noTool('edit'))).toBe(true)
+})
+
+test('the main session, which always has the decide tool, is told nothing of an agent without one, so its hold reads as it did (#5706)', () => {
+  for (const h of [HELD, SHELL, UNREAD, LISTED]) {
+    expect(noDecideTool(h)).toBe('')
+    expect(holdRefusal(h)).not.toContain('If you have no')
+    expect(holdRefusal(h).endsWith(`Then send the ${h.tool === 'Bash' ? 'Bash command' : h.tool} again, unchanged.`)).toBe(true)
+  }
+})
+
+test('what an agent with no decide tool is told names no other way to the same end, and rules out the ways the hold offered before it (#5706)', () => {
+  for (const h of [HELD, SHELL, UNREAD, LISTED]) {
+    const told = noDecideTool({ ...h, agent: 'ag1' })
+    expect(told).toContain('none of that is yours to do')
+    expect(told).toContain('do not reach the same end with another command or tool')
+    expect(told).not.toMatch(/instead|Edit or Write|try |use another/i)
+  }
+})
+
+test("a reader's only decision on a held command is proceed: its fold or restructure is refused, saying what to do where the command would write (#5706)", () => {
+  expect(readerProblem({ decision: 'proceed' }, { ...SHELL, agent: 'ag1' })).toBe(undefined)
+  expect(readerProblem({ decision: 'maybe' }, { ...SHELL, agent: 'ag1' })).toBe(undefined)
+  const said =
+    'A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, go on with the work that does not need it, and report in your hand back the id of this call (toolu_1), the command as you sent it and the reason it was held.'
+  for (const decision of ['fold', 'restructure']) {
+    expect(readerProblem({ decision }, { ...SHELL, agent: 'ag1' })).toBe(said)
+    expect(readerProblem({ decision }, { ...UNREAD, agent: 'ag1' })).toBe(said)
+    expect(readerProblem({ decision }, { ...LISTED, agent: 'ag1' })).toBe(said)
+  }
+})
+
+test('no decision of a reader lets a held edit through, since a held edit always changes a file in a repository (#5706)', () => {
+  for (const tool of ['Edit', 'Write']) {
+    for (const decision of ['proceed', 'fold', 'restructure', 'maybe']) {
+      expect(readerProblem({ decision }, { ...HELD, tool, agent: 'ag1' })).toBe(
+        `A reader changes nothing in a repository, and this ${tool} would change src/lib/slack.ts there, so no decision of yours lets it through: leave it unmade, go on with the work that does not need it, and report in your hand back the id of this call (toolu_1), the edit as you sent it and the reason it was held.`,
+      )
+    }
+  }
 })
 
 test('a command whose file cannot be read is held saying so, and with no issue listed can only proceed: there is no file to fold into or restructure', () => {

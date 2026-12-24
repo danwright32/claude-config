@@ -8804,6 +8804,33 @@ facts and the bar are unchanged.
   python or node program's write named by an argument with no word of which argument names it, so
   reading the script cannot show the checkout is only read. One that only reads and prints, its
   output sent to a file by the command, is read as writing nothing and runs (#2920).
+- **A reader decides its own held command, and an agent with no decide tool is told what to do
+  (#5706).** Measured on the personal MacBook over the 14 days to 2026-12-24: 1,527 held Bash
+  commands, 61 of them on 51 agents of the reader type, which had no decide tool. After 37 of the
+  61 the reader's next call was a search for the tool, none handed back at once, and the median
+  reader made 31 more calls. The rule that an agent without the tool reports the hold had been in
+  the agent rules since 2026-12-05 and was not followed. Two changes. First, the reader type now
+  lists `mcp__area-check`, which reverses the choice #4412 tested (a reader had no tool of the
+  area check's, since it changes nothing in a repository). What a reader may decide is narrower
+  than what a builder may, and the tool enforces it (`readerProblem` in `rules.ts`, asked before
+  `decideProblem`): on a held command its only decision is `proceed` with a reason, so a `fold`
+  or a `restructure` is refused, and on a held Edit or Write no decision of a reader's is taken,
+  because a held edit always changes a file in a repository. The agent's type is read from
+  `$.agent.list()` by its id (`agentTypeOf` in `register.ts`). Second, every hold on a
+  subagent's call, a command or an edit, now ends with `noDecideTool`: an agent with no decide
+  tool, once one search finds none, treats the hold as final for that one call, does not send it
+  again or reach the same end another way, goes on with the work that does not need it, and
+  reports the call's id, the call and the reason in its hand back. That a hold ends only the one
+  call, and not the agent's whole run, is the building session's choice of 2026-12-24, not a
+  decision of Dan's: the other option is that such an agent stops and hands back at once. The
+  main session's own hold is unchanged, since it always has the tool. Every `decided` record of
+  a subagent's call now carries `agentType` (still version 3: `readDecisions` reads the fields
+  it names and ignores the rest), and so does the `unjudged` record of a pass that was spent.
+  Where the type cannot be read, the record carries `agentType: null` and `agentTypeUnread`
+  with the reason, the decision is still recorded, and the reader rule is not applied. A
+  reader's `proceed` is a `decided` record like any other, so on a branch it asks for its line
+  in the pull request and counts toward the escalation of a file sessions keep proceeding past.
+  Which calls are held did not change.
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline
