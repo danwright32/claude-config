@@ -29,6 +29,11 @@ and the row is UNMEASURED, never passed or failed.
 WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it, for a test of
 this helper's own verdicts.
 
+WALL_YARDSTICK_LOG=<file> appends one line for each judgement: the row's name (WALL_YARDSTICK_NAME
+from a shell row), its verdict, the seconds it took, its quiet Mac ceiling, the factor, the quicker
+of its two yardstick readings and the fault's wait or -. That is how a row's quiet Mac cost is read,
+from a run at a known load, to set its ceiling.
+
 Exits 2 on arguments it cannot read.
 """
 import os
@@ -39,13 +44,16 @@ import time
 REF_UNIT = 0.040
 SPAWNS = 10
 SAMPLES = 3
+_CLOCK = time.monotonic
+_POPEN = subprocess.Popen
+_SLEEP = time.sleep
 
 
 def sample():
-    t = time.monotonic()
+    t = _CLOCK()
     for _ in range(SPAWNS):
-        subprocess.run(["/bin/sh", "-c", "exit 0"], check=False)
-    return time.monotonic() - t
+        _POPEN(["/bin/sh", "-c", "exit 0"]).wait()
+    return _CLOCK() - t
 
 
 def unit(samples=SAMPLES):
@@ -66,21 +74,22 @@ def plant(name, env=None):
         key, _, seconds = item.partition("=")
         if key and (key == name or key == "*"):
             try:
-                time.sleep(float(seconds))
+                _SLEEP(float(seconds))
             except ValueError:
                 pass
 
 
 def begin(name=""):
     u = unit()
-    t0 = time.monotonic()
+    t0 = _CLOCK()
     plant(name)
     return t0, u
 
 
-def judge(t0, unit_before, ceiling, fault=None, took=None):
-    took = time.monotonic() - t0 if took is None else took
-    f = factor(unit_before, unit())
+def judge(t0, unit_before, ceiling, fault=None, took=None, name=None):
+    took = _CLOCK() - t0 if took is None else took
+    u = unit()
+    f = factor(unit_before, u)
     bound = ceiling * f
     if fault is not None and bound >= fault:
         verdict = "unmeasured"
@@ -88,7 +97,21 @@ def judge(t0, unit_before, ceiling, fault=None, took=None):
         verdict = "within"
     else:
         verdict = "over"
-    return {"verdict": verdict, "took": took, "bound": bound, "factor": f, "ceiling": ceiling, "fault": fault}
+    v = {"verdict": verdict, "took": took, "bound": bound, "factor": f, "ceiling": ceiling, "fault": fault}
+    record(name or os.environ.get("WALL_YARDSTICK_NAME", "") or "a timed row", v, min(unit_before, u))
+    return v
+
+
+def record(name, v, quickest):
+    path = os.environ.get("WALL_YARDSTICK_LOG", "")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%.3f\t%g\t%.2f\t%.4f\t%s\n" % (
+                name, v["verdict"], v["took"], v["ceiling"], v["factor"], quickest, "-" if v["fault"] is None else "%g" % v["fault"]))
+    except OSError as e:
+        print("wall_yardstick: could not record %s in WALL_YARDSTICK_LOG %s: %s" % (name, path, e), file=sys.stderr)
 
 
 def said(v):
@@ -103,10 +126,16 @@ def within(started, ceiling, fault=None, what="a timed row", err=None, took=None
     """For a python row: started is begin()'s pair. True within, False over; unmeasured says so on err and is True.
     took, when given, is the span judged in place of the time since begin: the fastest of several readings
     taken after it, say, each of which called plant() inside its own timing."""
-    v = judge(started[0], started[1], ceiling, fault, took)
+    v = judge(started[0], started[1], ceiling, fault, took, what)
     if v["verdict"] == "unmeasured":
         print("SUITE-PART-UNMEASURED %s: %s (claude-config#5677)" % (what, said(v)), file=err or sys.stderr)
     return v["verdict"] != "over", said(v)
+
+
+def at_least(started, seconds):
+    """For a python row: True when at least that long has passed since begin()'s pair, unscaled, since load only lengthens it."""
+    took = _CLOCK() - started[0]
+    return took >= seconds, "took %.2f s, against at least %g s" % (took, seconds)
 
 
 def _num(s):
@@ -128,7 +157,7 @@ def main(argv):
             print("%s %.2f %.2f %.2f" % (v["verdict"], v["took"], v["bound"], v["factor"]))
             return {"within": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
         if cmd == "atleast" and len(argv) == 4:
-            took = time.monotonic() - _num(argv[2])
+            took = _CLOCK() - _num(argv[2])
             print("%.2f" % took)
             return 0 if took >= _num(argv[3]) else 1
         if cmd == "unit" and len(argv) == 2:

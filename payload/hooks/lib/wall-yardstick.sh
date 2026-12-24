@@ -30,7 +30,7 @@ wall_within(){
     WALL_TOOK=""; WALL_SAID="no wall_begin reading to judge from, so how long it took is not known"
     return 1
   fi
-  got="$(python3 "$_WY_LIB/wall_yardstick.py" within "$WALL_T0" "$WALL_U0" "$@")"; rc=$?
+  got="$(WALL_YARDSTICK_NAME="$WALL_NAME" python3 "$_WY_LIB/wall_yardstick.py" within "$WALL_T0" "$WALL_U0" "$@")"; rc=$?
   verdict="${got%% *}"; rest="${got#* }"
   WALL_TOOK="${rest%% *}"; rest="${rest#* }"; bound="${rest%% *}"; factor="${rest#* }"
   WALL_SAID="took ${WALL_TOOK} s against a ceiling of ${bound} s (${1} s on a quiet Mac, times ${factor} for this run's yardstick)"

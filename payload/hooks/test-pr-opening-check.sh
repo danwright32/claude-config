@@ -24,6 +24,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: lib/wall-yardstick.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$DIR/lib/pr-opening-check.sh"
 DIRECT="$DIR/lib/ci-direct-checks.py"
 # Its real path, which is what git names a checkout by.
@@ -1765,8 +1766,9 @@ answer "started branch=merge-line/abc run=pending prev=none runs=" > "$GH_DIR/ah
 answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=queued" > "$GH_DIR/ahead.2"
 answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=in_progress" > "$GH_DIR/ahead.3"
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
-t_before=$SECONDS
+wall_begin opening-waits-injected
 ci_run
+wall_within 10 60; waits_rc=$?
 check_eq "once origin holds the head and its ahead run passes, the check exits 0" "0" "$RC"
 check "it says what runs" "this repository's own CI (ci.yml), on origin/main plus $SHORT_NOW as the merge line starts it, and the lessons review" "$OUT"
 check "it asks the merge line's own script for the run of the base plus the exact head" "opening --repo acme/widget --base main --head $HEAD_NOW --workflows ci.yml --pid " "$(cat "$GH_DIR/ahead-calls")"
@@ -1780,7 +1782,7 @@ check "and only those, never the line's own" " --only opening" "$(grep '^sweep '
 check_eq "one sweep in the whole run" "1" "$(grep -c '^sweep ' "$GH_DIR/ahead-calls")"
 check_not "no workflow is started on the pull request's own branch" "workflow run" "$(cat "$GH_DIR/calls")"
 [ "$(slept)" -ge 60 ] && ok || bad "the waits between looks went through the sleep it was handed (asked for $(slept)s in all)"
-[ $(( SECONDS - t_before )) -lt 30 ] && ok || bad "no wait on GitHub was a real one (the run took $(( SECONDS - t_before ))s)"
+[ "$waits_rc" = 0 ] && ok || bad "no wait on GitHub was a real one (the run $WALL_SAID)"
 [ -f "$GH_POLL_STATE_DIR/t5640/polls" ] && ok || bad "each look was counted against the session's looks a minute (lib/gh-poll.sh)"
 verdict
 check_eq "R1 the verdict is then a pass" "0" "$VRC"
@@ -1898,10 +1900,11 @@ mk_ci ci-tokenhang; G push -q origin HEAD:feat/x 2>/dev/null
 printf 'work\n' > "$GH_DIR/only-account"
 printf 'github.com\n  Logged in to github.com account home (keyring)\n  - Active account: true\n  Logged in to github.com account work (keyring)\n  - Active account: false\n' > "$GH_DIR/auth-status"
 printf '15\n' > "$GH_DIR/token-sleep"
-t_before=$SECONDS
+wall_begin opening-token-bound
 PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS=3 verdict
+wall_within 5 15; token_rc=$?
 check "R2 a read of another account's token that never answers is stopped inside the verdict's bound, and named" "the read of another account's token did not answer within" "$VOUT"
-[ "$VRC" = 4 ] && [ $(( SECONDS - t_before )) -lt 12 ] && ok || bad "R2 the verdict is no pass, and its whole look at GitHub stayed inside its bound (exit $VRC, and it took $(( SECONDS - t_before ))s for a bound of 3)"
+[ "$VRC" = 4 ] && [ "$token_rc" = 0 ] && ok || bad "R2 the verdict is no pass, and its whole look at GitHub stayed inside its bound (exit $VRC, and it $WALL_SAID, for a bound of 3)"
 answer "passed run=601 url=u runs=ci.yml=601=success" > "$GH_DIR/ahead"
 PR_OPENING_CHECK_CALL_SECONDS=3 ci_run
 check_eq "R2 nor in the run, which holds the opening" "1" "$RC"
@@ -2034,14 +2037,15 @@ check "R2 and it is named" ".github/workflows/deep.yml is not a plain file" "$VO
 echo "an ahead run still going at the deadline is not a pass, and the wait for it is on the injected clock"
 mk_ci ci-slow; G push -q origin HEAD:feat/x 2>/dev/null
 answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=queued" > "$GH_DIR/ahead"
-t_before=$SECONDS
+wall_begin opening-deadline-injected
 PR_OPENING_CHECK_DEADLINE_SECONDS=900 ci_run
+wall_within 10 900; deadline_rc=$?
 check_eq "it exits 1" "1" "$RC"
 check "it says it stopped, and on what" "STOPPED after 15m 00s" "$OUT"
 check "naming the run it was waiting on" "ci.yml run 601 (queued)" "$OUT"
 check "and that the run goes on at GitHub for the next check to read" "The run goes on at GitHub" "$OUT"
 [ "$(slept)" -ge 900 ] && ok || bad "the deadline was reached on the injected clock (slept $(slept)s)"
-[ $(( SECONDS - t_before )) -lt 30 ] && ok || bad "and not by waiting for real (the run took $(( SECONDS - t_before ))s)"
+[ "$deadline_rc" = 0 ] && ok || bad "and not by waiting for real (the run $WALL_SAID)"
 looks="$(cat "$GH_DIR/looks")"
 [ "$looks" -ge 5 ] && [ "$looks" -le 8 ] && ok || bad "the wait between looks grew from a minute to three while nothing changed, as lib/gh-poll.sh has it ($looks looks in 15 minutes, where a look a minute is 15)"
 

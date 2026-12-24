@@ -79,6 +79,35 @@ ok, said = w.within(s, 1)
 print("%s|%s" % (ok, said))' "$DIR/lib")"
 case "$r" in False\|*"ceiling of 1.0 s"*) check "a python row judges through the same helper, and fails its planted slowdown" ok ;;
   *) check "a python row judges through the same helper, and fails its planted slowdown" "$r" ;; esac
+r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1' python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import wall_yardstick as w
+s = w.begin("row")
+print("%s|%s" % (w.at_least(s, 1)[0], w.at_least(s, 30)[0]))' "$DIR/lib")"
+[ "$r" = "True|False" ] && check "a python lower bound holds for a wait that lasted, and fails one that did not" ok \
+  || check "a python lower bound holds for a wait that lasted, and fails one that did not" "it said '$r' where True|False was wanted"
+WALL_YARDSTICK_LOG="$TMPROOT/log" run_row "$FOUR" 0 1 3 > /dev/null
+WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import wall_yardstick as w
+w.within(w.begin("py"), 2, what="a python row")' "$DIR/lib"
+r="$(awk -F '\t' '{ printf "%s|%s|%s|%s|%s;", $1, $2, $4, $5, $7 }' "$TMPROOT/log" 2>&1)"
+[ "$r" = "row|unmeasured|1|4.00|3;a python row|within|2|1.00|-;" ] \
+  && check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" ok \
+  || check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" "it recorded '$r'"
+r="$(WALL_YARDSTICK_PLANT='row=1.5' python3 -c '
+import subprocess, sys, time
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+import wall_yardstick as w
+with mock.patch.object(subprocess, "run", side_effect=AssertionError("the test stand in")), mock.patch.object(subprocess, "Popen", side_effect=AssertionError("the test stand in")), mock.patch.object(time, "monotonic", return_value=0.0):
+    s = w.begin("row")
+    ok, said = w.within(s, 1)
+print("%s|%s" % (ok, said))' "$DIR/lib")"
+case "$r" in *"|took 1."*) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" ok ;;
+  *) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" "$r" ;; esac
 
 # ---------------------------------------------------------------------------
 # The scan sees every spelling of a row, and none of what is not one, before the tree is asked (L1).
@@ -130,13 +159,47 @@ $probe"
 cp "$TMPROOT/payload/hooks/test-probe.sh" "$TMPROOT/payload/hooks/probe-not-a-test.sh"
 probe="$(printf 'payload/hooks/probe-not-a-test.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 [ "$probe_rc" = 0 ] && check "a file that is not a test is not judged" ok || check "a file that is not a test is not judged" "exit $probe_rc: $probe"
+{
+  printf 'began=$%s\n' "$_SEC"
+  printf "cat > \"\$W/fixture.py\" <<'EOS'\n"
+  printf 'def old(pid):\n'
+  printf '    began = kernel_began(pid)\n'
+  printf '    return time.time() - began > 60\n'
+  printf 'EOS\n'
+  printf "cat > \"\$W/stub.py\" <<'EOS'\n"
+  printf 'began = %s\n' "$_M"
+  printf 'assert %s - began < 5\n' "$_M"
+  printf 'EOS\n'
+  printf '[ $((%s - began)) -lt 9 ] || fail\n' "$_SEC"
+} > "$TMPROOT/payload/hooks/test-heredoc.sh"
+probe="$(printf 'payload/hooks/test-heredoc.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "9 11 " ] \
+  && check "a heredoc is a program of its own: a name its body sets from no clock is not one the script around it set from the clock, and a row in its body is still reported" ok \
+  || check "a heredoc is a program of its own: a name its body sets from no clock is not one the script around it set from the clock, and a row in its body is still reported" "exit $probe_rc, lines '$probe_lines' where 9 11 were wanted:
+$probe"
+for after in 'echo "SUITE-PART-UNMEASURED $row, because every reading was slow"' 'check "$row" "every reading was slow"'; do
+  {
+    printf 'tries=0\n'
+    printf 'while [ "$tries" -lt 5 ]; do\n'
+    printf '  tries=$((tries + 1)); s=$(%s); got="$(read_it)"; took=$(( $(%s) - s ))\n' "$_D" "$_D"
+    printf '  if [ "$took" -le 1 ]; then is "$row" "$got" "$want"; return; fi\n'
+    printf 'done\n'
+    printf '%s\n' "$after"
+  } > "$TMPROOT/payload/hooks/test-retry.sh"
+  probe="$(printf 'payload/hooks/test-retry.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+  case "$after" in
+    *UNMEASURED*) [ "$probe_rc" = 0 ] && check "a reading retried while slow, said UNMEASURED once every try was slow, judges nothing by the clock and is not reported" ok \
+      || check "a reading retried while slow, said UNMEASURED once every try was slow, judges nothing by the clock and is not reported" "exit $probe_rc: $probe" ;;
+    *) [ "$probe_rc" = 1 ] && [ "$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')" = "4 " ] \
+      && check "and the same loop that fails once every try was slow is reported" ok \
+      || check "and the same loop that fails once every try was slow is reported" "exit $probe_rc: $probe" ;;
+  esac
+done
 
 # ---------------------------------------------------------------------------
 # The real tree: none at all, anywhere.
 # ---------------------------------------------------------------------------
-LEFT_TO_OTHERS="payload/skills/verification-guides/scripts/test_egress.py 5625
-payload/skills/verification-guides/scripts/test_egress_refusing.py 5625
-payload/skills/verification-guides/scripts/test_shoot_native.py 5625"
 if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the repository's own tests, because $DIR/.. is not the payload of a claude-config checkout"
 else
@@ -145,17 +208,6 @@ else
   [ "$tests_n" -gt 0 ] && check "the tests to judge were listed ($tests_n)" ok \
     || check "the tests to judge were listed" "lib/repo-files.sh gave no test for $ROOT, so nothing below was read"
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; found_rc=$?
-  while read -r left_path left_issue; do
-    [ -n "$left_path" ] || continue
-    left_n="$(printf '%s\n' "$found" | grep -c -F "$left_path:")"
-    if [ "$left_n" -gt 0 ]; then
-      echo "SUITE-PART-UNMEASURED $left_path: $left_n wall clock rows left to claude-config#$left_issue, whose work holds that file (claude-config#5677)"
-      found="$(printf '%s\n' "$found" | grep -v -F "$left_path:")"
-    else
-      check "$left_path is held out of this check only while it has rows" "it has none left, so take it out of LEFT_TO_OTHERS in $(basename "$0")"
-    fi
-  done <<< "$LEFT_TO_OTHERS"
-  [ -z "$found" ] && found_rc=0
   [ "$found_rc" = 0 ] && [ -z "$found" ] \
     && check "no test judges its subject by the wall clock outside the shared yardstick" ok \
     || check "no test judges its subject by the wall clock outside the shared yardstick" "exit $found_rc; these do, and a busy Mac fails them with nothing broken:

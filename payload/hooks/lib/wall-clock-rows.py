@@ -22,6 +22,11 @@ through arithmetic into another name, or a span compared in a file named other t
 A comparison against the hang ceiling (a bound naming HANG: `$HANG_S`, `$FAKE_HANG_S`) is a
 stand in's own way out of a hang that only a hang reaches, not a judgement of speed, and is not
 reported. Nor is a reading compared with a moment rather than a span (`$SECONDS -ge $deadline`).
+A heredoc in a shell test is a program of its own (a stand in, or a fixture another checker reads):
+its rows are judged by the names its own body sets, never by a name the script around it set from
+the clock. A shell reading retried while it was slow, in a loop that says SUITE-PART-UNMEASURED
+once every try was slow, judges nothing by the clock: the comparison only picks which reading is
+precise enough to compare, and no slowness fails it.
 
 Reads the paths to judge, relative to --root, one per line on stdin, and judges only the test files
 among them. Prints `<path>:<line>: <text>` for each, and exits 1 when there is any.
@@ -77,8 +82,47 @@ def elapsed_pattern(names, typescript):
     return re.compile(r"(?:" + sh + r"|" + py + r")")
 
 
+HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+
+
+def heredocs(lines):
+    bodies = []
+    i = 0
+    while i < len(lines):
+        m = None if comment(lines[i]) else HEREDOC.search(lines[i])
+        if m:
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == m.group(2)), None)
+            if end is not None:
+                bodies.append(range(i + 1, end))
+                i = end
+        i += 1
+    return bodies
+
+
+def retried(lines, i):
+    for j in range(i + 1, min(i + 5, len(lines))):
+        if lines[j].strip() == "done":
+            return any("SUITE-PART-UNMEASURED" in lines[k] for k in range(j + 1, min(j + 3, len(lines))))
+    return False
+
+
 def judge_file(path, text):
     lines = text.split("\n")
+    if not path.endswith(".sh"):
+        return judge_lines(path, lines)
+    bodies = heredocs(lines)
+    inside = set(k for b in bodies for k in b)
+    parts = [[ln if k not in inside else "" for k, ln in enumerate(lines)]]
+    parts += [[ln if k in b else "" for k, ln in enumerate(lines)] for b in bodies]
+    found = {}
+    for part in parts:
+        for i, s in judge_lines(path, part):
+            if not retried(part, i - 1):
+                found[i] = s
+    return sorted(found.items())
+
+
+def judge_lines(path, lines):
     names = clock_names(lines)
     elapsed = elapsed_pattern(names, path.endswith(".ts"))
     spans = set()
