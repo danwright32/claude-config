@@ -2144,7 +2144,7 @@ test("a reader's proceed on a command whose file cannot be named lets it through
   expect(onceOf(w)).toEqual([['r1', '$OUT/big.ts', true], ['k1', '$OUT/big.ts', undefined]])
 })
 
-test("a reader's proceed asks for no line in the branch's pull request, where a builder's on the same file does, and so does that of an agent whose type cannot be read (#5706)", KIT, async ($, on) => {
+test("a reader's proceed asks for no line in the branch's pull request, where a builder's on the same file does (#5706)", KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.agents = { r1: 'reader', k1: 'builder' }
   const pr = 'gh pr create --title "Feature" --body "Adds the feature"'
@@ -2278,4 +2278,48 @@ test("Dan is not offered Fold in on the hold of a reader, or of an agent whose t
     ['Restructure first', 'Proceed anyway'],
     ['Restructure first', 'Proceed anyway', 'Fold in'],
   ])
+})
+
+const TWO = "sed -i '' 's/a/b/' src/lib/slack.ts src/big.ts"
+const PR = 'gh pr create --title "Feature" --body "Adds the feature"'
+
+test("a proceed by a reader, or by an agent whose type cannot be read, covers only the held file its hold listed: a second held file the command writes holds the command again, each file gets its own record, and the unread type owes a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  for (const [n, agentId] of ['r1', 'u1'].entries()) {
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}1`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect((await decide($ as never, { call: `${agentId}1`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}2`))).toContain('The area check held this Bash command, which writes src/big.ts')
+    expect(w.passed.length).toBe(n)
+    expect((await decide($ as never, { call: `${agentId}2`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect((await bash($ as never, w, TWO, { agentId }, `${agentId}3`)).result).toBe('done')
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}4`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect(refusal(await edit($ as never, w, SLACK, { agentId }, `${agentId}5`))).toContain('The area check held this Edit')
+  }
+  expect(w.passed).toEqual([`Bash ${TWO}`, `Bash ${TWO}`])
+  expect(onceOf(w)).toEqual([
+    ['r1', 'src/lib/slack.ts', true],
+    ['r1', 'src/big.ts', true],
+    ['u1', 'src/lib/slack.ts', true],
+    ['u1', 'src/big.ts', true],
+  ])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a builder's command over two held files is held for each in turn, and owes a record and a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { k1: 'builder' }
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/big.ts')
+  expect(w.passed).toEqual([])
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, TWO, { agentId: 'k1' }, 'b3')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['k1', 'src/lib/slack.ts', undefined], ['k1', 'src/big.ts', undefined]])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
 })

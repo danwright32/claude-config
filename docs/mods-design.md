@@ -8823,13 +8823,18 @@ facts and the bar are unchanged.
   command is counted under the key of the file it names, which an Edit or Write of that file
   shares (review 2 found the reader's pass spent by its own later Edit), so any other failure
   under that key, an Edit, a Write or another command, is counted and held and ends the pass
-  unspent. A builder's pass is not tied and is spent as before. A reader's `proceed` lets that one command through once and claims nothing
-  (review 1 of this change found that claiming the named file, as a builder's decision does,
-  left the reader's later Write to that file unheld and unrecorded). The hold keeps the key of
-  its command (`command` on the held entry, written by `gateShell`), the decision stores a
-  one time pass under it in the list of claims, and the next send of that command spends the
-  pass and runs without being judged again, whatever files it names; a send after that is held
-  again, and so is any Edit or Write to the file. Its record carries `once: true`, and
+  unspent. A builder's pass is not tied and is spent as before. A reader's `proceed` lets that
+  one command through once and claims nothing for good (review 1 of this change found that
+  claiming the named file, as a builder's decision does, left the reader's later Write to that
+  file unheld and unrecorded). The hold keeps the key of its command (`command` on the held
+  entry, written by `gateShell`), and the decision stores a one time pass in the list of
+  claims for that command and each file the hold listed. The next send of that command is
+  judged with those files counted as claimed for that one call (`coveredOnce`, by the call's
+  id), so any other held file the command writes holds it again under a new id, with its own
+  decision and record (review 3 found one decision running a command over every held file it
+  named). Once nothing holds the command its passes are spent in one write and it runs; a send
+  after that is held again, and so is any Edit or Write to the file. Its record carries
+  `once: true`, and
   `readDecisions` and `escalations` leave out a `once` record whose `agentType` is `reader`, so
   a reader's decision asks for no line in a pull request and does not move a file toward
   escalation: a reader that kept its rule changed nothing the branch carries. A `once` record

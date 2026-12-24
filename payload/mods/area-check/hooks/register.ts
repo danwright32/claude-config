@@ -380,7 +380,10 @@ const goalOf = async ($: EngineInterface, d: Deadline): Promise<GoalFacts> => {
 
 const keyOf = (main: string, rel: string, agent: string | null) => [main, rel, agent ?? ''].join('\n')
 
-const isClaimed = async ($: EngineInterface, key: string) => ((await $.state.get(judgedRef)).value ?? []).includes(key)
+const coveredOnce = new Map<string, ReadonlySet<string>>()
+
+const isClaimed = async ($: EngineInterface, key: string, call?: string) =>
+  (call !== undefined && coveredOnce.get(call)?.has(key) === true) || ((await $.state.get(judgedRef)).value ?? []).includes(key)
 
 const claim = async ($: EngineInterface, key: string): Promise<boolean> => {
   for (let i = 0; i < 5; i++) {
@@ -526,7 +529,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
   const kind = fileKind(rel)
   if (!kind) return PASS
   const key = keyOf(b.main, rel, agent)
-  if (await isClaimed($, key)) return PASS
+  if (await isClaimed($, key, id)) return PASS
   const remote = await runIn($, d, ['git', '-C', b.root, 'remote', 'get-url', 'origin'])
     .then(r => (r.exitCode === 0 ? r.stdout.trim() || null : null))
     .catch(() => null)
@@ -806,7 +809,7 @@ const judgeUnread = async ($: EngineInterface, id: string, t: Extract<ShellTarge
   const started = await $.clock.now()
   const d: Deadline = { at: started + DEADLINE_MS }
   const key = `${await shellKey(command)}\n${agent ?? ''}`
-  if (await isClaimed($, key)) return PASS
+  if (await isClaimed($, key, id)) return PASS
   const where = t.folder ?? (await $.session.cwd())
   const b = await branchOf($, where)
   if (!b || 'unreadable' in b) return PASS
@@ -1141,27 +1144,48 @@ const gateFolder = async ($: EngineInterface, id: string, word: string, paths: r
   return { deny: holdRefusal(h) }
 }
 
-const onceKeyOf = (command: string) => `once\n${command}`
+const onceOf = (command: string) => `once\n${command}\n`
+const onceKeyOf = (command: string, file: string) => `${onceOf(command)}${file}`
 
-const spend = async ($: EngineInterface, key: string): Promise<boolean> => {
+const spend = async ($: EngineInterface, keys: readonly string[]): Promise<boolean> => {
   for (let i = 0; i < 5; i++) {
     const s = await $.state.get(judgedRef)
     const list = s.value ?? []
-    if (!list.includes(key)) return false
-    if ((await $.state.set(judgedRef, list.filter(k => k !== key), { ifVersion: s.version })).isSet) return true
+    if (!keys.every(k => list.includes(k))) return false
+    if ((await $.state.set(judgedRef, list.filter(k => !keys.includes(k)), { ifVersion: s.version })).isSet) return true
   }
   return false
+}
+
+const judgeShellOnce = async ($: EngineInterface, id: string, command: string, agent: string, key: string): Promise<{ deny: string } | typeof PASS> => {
+  let passes: string[] = []
+  try {
+    passes = ((await $.state.get(judgedRef)).value ?? []).filter(k => k.startsWith(onceOf(key)))
+  } catch (err) {
+    await failed($, 'a shell command', err, 'between')
+  }
+  if (!passes.length) return judgeShell($, id, command, agent)
+  coveredOnce.set(id, new Set(passes.map(k => k.slice(onceOf(key).length))))
+  let v: { deny: string } | typeof PASS
+  try {
+    v = await judgeShell($, id, command, agent)
+  } finally {
+    coveredOnce.delete(id)
+  }
+  if ('deny' in v) return v
+  let spent = false
+  try {
+    spent = await spend($, passes)
+  } catch (err) {
+    await failed($, 'a shell command', err, 'between')
+  }
+  return spent ? v : judgeShell($, id, command, agent)
 }
 
 const gateShell = async ($: EngineInterface, id: string, command: string, agent: string | null): Promise<{ deny: string } | typeof PASS> => {
   if (agent === null) return judgeShell($, id, command, agent)
   const key = await commandKey(command, agent)
-  try {
-    if (await spend($, onceKeyOf(key))) return PASS
-  } catch (err) {
-    await failed($, 'a shell command', err, 'between')
-  }
-  const v = await judgeShell($, id, command, agent)
+  const v = await judgeShellOnce($, id, command, agent, key)
   if (!('deny' in v)) return v
   try {
     await updateHeld($, list => list.map(x => (x.id === id && x.tool === 'Bash' ? { ...x, command: key } : x)))
@@ -1240,8 +1264,10 @@ const again = (h: Held, by: string | null) => {
 
 const release = async ($: EngineInterface, h: Held, decided: { decision: Decision; reason?: string; issue?: number; by?: 'dan' }, who: Who, once = false) => {
   const files = heldFiles(h)
-  if (once) await claim($, onceKeyOf(h.command ?? ''))
-  else for (const f of files) await claim($, f.unread ? f.unread.key : keyOf(f.main, f.rel, f.agent))
+  for (const f of files) {
+    const key = f.unread ? f.unread.key : keyOf(f.main, f.rel, f.agent)
+    await claim($, once ? onceKeyOf(h.command ?? '', key) : key)
+  }
   await updateHeld($, list => list.filter(x => x.id !== h.id))
   for (const f of files) {
     await logged($, `${f.main}/${f.rel}`, {
