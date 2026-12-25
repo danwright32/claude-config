@@ -181,6 +181,10 @@ describe('needsFault', () => {
     for (const line of ['Needs you:', 'Needs you: yes', 'Needs you: yes. How long does the team look back?', 'Needs you: your call here', 'This needs you: only you know how long the team looks back.'])
       expect(needsFault(asks(line), { needs: 'only-dan-knows' })).toContain('"Needs you: "')
   })
+  test('a question written wholly as its reason is refused, since nothing of it would be left to judge or to record', () => {
+    for (const line of ['Needs you: this deletes stored rows, so drop the table for issue #12?', 'Needs you: this plan changes the live site, so approve the plan?'])
+      expect(needsFault([{ ...RETENTION, question: line }], { needs: line.includes('plan') ? 'plan' : 'cannot-be-undone' })).toContain('put the question itself outside')
+  })
   test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
     for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'merge-quiz'])
       expect(needsFault([RETENTION], { source })).toBeUndefined()

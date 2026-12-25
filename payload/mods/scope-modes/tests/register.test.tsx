@@ -3451,7 +3451,7 @@ const OFFERED = `${SLEEP}/offered`
 const IN_BIDSPOKE: Opts = { remote: 'git@github.com:acme/bidspoke.git' }
 const perNightRecord = (generation: string) => asleepRecord({ generation })
 
-test("the session that ends sleep offers only its own repository's proposed issues, and the lessons, never another repository's (#1286)", withDeps, async ($, on) => {
+test("the session that ends sleep takes up only its own repository's proposed issues, and the lessons, never another repository's (#1286)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${PROPOSED}${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await command($ as never, 'wake')
@@ -3817,7 +3817,6 @@ test('a proposal another open session holds is not offered here, and is not file
   await clock.advance(MIN)
   await clock.settle()
   expect(offeredBids(w)).toEqual([])
-  // GitHub is not asked about a proposal another session is offering.
   expect(w.dupChecks).toEqual([])
   // Dan picking it here too is refused, so the two sessions file it once.
   const r = await call($ as never, FILE_BIDS)
@@ -3825,7 +3824,7 @@ test('a proposal another open session holds is not offered here, and is not file
   expect(w.reached).not.toContain((FILE_BIDS as unknown as { command: string }).command)
 })
 
-test('two sessions offering one proposal file it once: the first records it filed, and the second is refused with its link (#1389)', withDeps, async ($, on) => {
+test('two sessions taking up one proposal file it once: the first records it filed, and the second is refused with its link (#1389)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...IN_BIDSPOKE, issueCreated: 'https://github.com/acme/bidspoke/issues/4650\n', files: { [EARLIER]: `${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)

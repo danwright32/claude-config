@@ -156,7 +156,7 @@ test('what the session held overnight is put to Dan once at /wake-here, and neve
   await call($ as never, PUBLISH('p1'))
   await clock.advance(MIN)
   const r = await command($ as never, 'wake-here')
-  expect(r.text).toBe(`${OUT} What it held overnight (one thing) is put to you now.`)
+  expect(r.text).toBe(`${OUT} What it held overnight (one thing) is taken up now, and you are asked only what needs you.`)
   // Its own turn, started once the command is done.
   expect(heldPrompts(w)).toEqual([])
   await clock.settle()

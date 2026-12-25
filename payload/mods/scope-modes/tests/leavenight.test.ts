@@ -69,7 +69,7 @@ describe('leaveNight: one session out of the night, a step at a time (#4437)', (
   test('a queue that cannot be settled is said, and the session is still out, drawn and handed what it held', async () => {
     const { all, did } = io({ queue: boom, held: async () => 2 })
     const r = await leaveNight(all)
-    expect(r.said).toBe(`${OUT} Whether it was working the night's queue could not be settled (boom); type /wake-here again to try once more. What it held overnight (2 things) is put to you now.`)
+    expect(r.said).toBe(`${OUT} Whether it was working the night's queue could not be settled (boom); type /wake-here again to try once more. What it held overnight (2 things) is taken up now, and you are asked only what needs you.`)
     expect(r.left).toBe(true)
     expect(r.held).toBe(2)
     expect(did).toEqual(['mark g0', 'shown'])
@@ -78,7 +78,7 @@ describe('leaveNight: one session out of the night, a step at a time (#4437)', (
   test('a band that cannot be drawn again is said, and what it held is still put to Dan', async () => {
     const { all } = io({ shown: boom, held: async () => 1 })
     const r = await leaveNight(all)
-    expect(r.said).toBe(`${OUT} The band and the held card could not be drawn again (boom). What it held overnight (one thing) is put to you now.`)
+    expect(r.said).toBe(`${OUT} The band and the held card could not be drawn again (boom). What it held overnight (one thing) is taken up now, and you are asked only what needs you.`)
     expect(r.left).toBe(true)
   })
 

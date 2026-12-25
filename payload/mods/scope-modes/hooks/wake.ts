@@ -111,13 +111,8 @@ export const withoutQuiet = <Q extends NightQuestion>(qs: readonly Q[], quiet: r
 /** A question with no mark of a skip, for one skipped before a later /sleep, which asks it again. */
 export const unskipped = ({ skipped: _, ...q }: NightQuestion): NightQuestion => q
 
-// #1286: what a session offers is its own repository's. Dan, 2026-10-17: "I'm in a Slate session
-// getting asked about Bidspoke's overnight issues when I turn sleep off." Each proposal is keyed by
-// its repository; a lesson (LESSONS.md is the whole config's) and one naming no repository are the
-// session that ended sleep's to offer.
 export const UNATTRIBUTED = '_unattributed'
 export const LESSONS_KEY = '_lessons'
-/** The key a repository's proposals are claimed and offered by: owner/name in lower case. */
 export const repoKey = (repo: string | null): string => (repo ? repo.trim().toLowerCase() : UNATTRIBUTED)
 /** A key as a file name, for its claim on disk. */
 export const keyFile = (key: string): string => key.replace(/[^\w.-]/g, '_')
@@ -282,7 +277,6 @@ export const morningPrompt = (o: {
   bad?: number
   unread?: string
   held?: readonly HeldDelivery[]
-  /** Whether this session offers proposals: the one that ended sleep, or one that claimed its repository's (#1285, #1286). */
   offers?: boolean
   /** The questions this session noted overnight (#1285). */
   questions?: readonly NightQuestion[]
@@ -290,16 +284,12 @@ export const morningPrompt = (o: {
   skipped?: readonly NightQuestion[]
   /** The merges and deploys the night's lists held in this session (#1285). */
   merges?: readonly HeldMerge[]
-  /** The repository the proposals offered are for (#1286), named where none was proposed. */
   forRepo?: string
-  /** The opening line in place of waking's, for proposals from an earlier night offered later (#1286). */
   lead?: string
   /** This session's report's name without .md (#1287), which a page of the night's results is titled. */
   reportName?: string
-  /** Proposed issues already filed (#1389): by a session, with its link, or found on GitHub, by number. Said, never offered. */
   filed?: readonly FiledProposal[]
   notFiled?: readonly NotFiled[]
-  /** How many proposed issues another open session holds and offers (#1389), left to it. */
   elsewhere?: number
   /** Why whether the issues offered were already filed could not be checked (#1389). */
   unchecked?: string
@@ -450,7 +440,6 @@ export const morningPrompt = (o: {
     banned.length ? 'the actions refused as banned, 9.n' : '',
   ].filter(Boolean)
   const ASKS = `given to the morning's tool and the AskUserQuestion pickers named above${asked.length ? ` (${asked.join('; ')})` : ''}, and acted on only by his answer there or, for one that needs nothing of him, on your own recommendation`
-  // #1389: proposed issues already filed are said, from the same block, and never offered again.
   const filed = o.offers === false ? [] : (o.filed ?? [])
   const notFiled = o.offers === false ? [] : (o.notFiled ?? [])
   const FILED_SAID = 'told to Dan as already filed (the proposed issues already filed, 5.n), never offered or filed again'
@@ -502,7 +491,6 @@ export const morningPrompt = (o: {
   if (!fromReport && !o.issues.length && !o.lessons.length) {
     const none = asksAny || (o.judge !== undefined && 'path' in o.judge) ? 'so there are no pickers for proposals' : 'so there are no morning pickers'
     const scope = o.forRepo ? ` for ${o.forRepo}` : ''
-    // Proposals filed or offered elsewhere were proposed: only nothing being left is said (#1389).
     if (filed.length || notFiled.length || elsewhere > 0) out.push(`No other issue or lesson is left to offer${scope}, ${none}.`)
     else out.push(o.bad ? `No issue or lesson could be read from the notes${scope}, ${none}.` : `No issue or lesson was proposed overnight${scope}, ${none}.`)
     return finish(false)

@@ -1685,7 +1685,6 @@ const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
     return
   }
   await releaseAwake($, (await sleepPaths($)).dir)
-  // The session that ended the night offers its proposals in its morning, as a waking one does (#1285).
   try {
     await setNight($, endedNight(record, await $.session.id()))
   } catch (err) {
@@ -2320,11 +2319,6 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       anything: true,
     }
   }
-  // What this session offers is its own repository's (#1286): the proposed issues and the questions
-  // no open session will ask (one naming no session, or one whose session has closed), each keyed by
-  // repository, and, in the session that ended sleep, the lessons and what names no repository. Each
-  // key is claimed for the night first, so no two sessions offer one; a key another session holds,
-  // or whose claim cannot be written, is left (and the latter logged), never offered twice.
   const mine = (await repoOf($)).slug
   const keys = new Set<string>([...(mine ? [mine] : []), ...(night.offers ? [UNATTRIBUTED, LESSONS_KEY] : [])])
   const orphans: { q: NightQuestion; key: string }[] = []
@@ -2366,8 +2360,6 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
   // of its questions (#4377): his next /sleep asks it again.
   const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
-  // "Nothing proposed" is said only where nothing was: proposals another session claimed are its to
-  // offer, and this session says nothing of them (lessons review).
   const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.notFiled.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
   const said = needsSaid()
   return {
@@ -2413,12 +2405,6 @@ const needsOfNight = async ($: EngineInterface, generation: string): Promise<Nig
   }
 }
 
-// One key of a night's proposals claimed for this session (#1286), by linking a file into place, so
-// of two sessions claiming at once exactly one wins (assume it runs twice). True once claimed here;
-// false when another holds it, or when the claim could not be written, which is logged: offering
-// nothing is the safe side, since the proposals stay in the report and unclaimed for a later session.
-// `fresh` takes only a new claim: the backlog's, which must never offer again what this session's own
-// morning already offered (lessons review).
 const claimOffer = async ($: EngineInterface, generation: string, key: string, fresh = false): Promise<boolean> => {
   const dir = `${(await sleepPaths($)).dir}/offered/${generation.replace(/[^\w.-]/g, '_')}`
   const linked = await linkInto($, dir, keyFile(key), await $.session.id())
@@ -2429,11 +2415,6 @@ const claimOffer = async ($: EngineInterface, generation: string, key: string, f
   return false
 }
 
-// One file written whole beside its name, then linked into place: `ln` refuses when the name is
-// there, so of two sessions writing one name exactly one succeeds (assume it runs twice). The one
-// way this mod claims anything in the shared sleep state: a night's proposals by repository
-// (#1286), and each proposal before it is offered and filed (#1389). `taken` is the name already
-// there; anything else that stops the link is said, never read as a lost race (L11).
 const linkInto = async ($: EngineInterface, dir: string, name: string, text: string): Promise<'linked' | 'taken' | { error: string }> => {
   const tmp = `${dir}/.${name}.${Math.random().toString(36).slice(2, 10)}.tmp`
   try {
@@ -2736,7 +2717,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
   const failed = (why: string): Recorded => {
     const s = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), ${settled ? `so it is not recorded: name row ${n} to this tool again` : 'so it is not recorded as answered and is asked again'}.`
     $.ui.toast(s)
-    return { said: [s], kept: false }
+    return { said: [settled ? s : `${s} Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.`], kept: false }
   }
   if (settled) {
     const had = await whoAnswered($, answeredQuestionPath(dir, repo, q))
@@ -2815,9 +2796,6 @@ const proposalFiling = async ($: EngineInterface, raw: string): Promise<{ dir: s
   return { dir }
 }
 
-// Once gh made the issue, the proposal is recorded filed, with its link, so no session offers or
-// files it again. One that cannot be recorded is logged: the next morning's duplicate check against
-// GitHub still finds it.
 const noteProposalFiled = async ($: EngineInterface, dir: string, result: { text?: string }) => {
   const made = issueLinkIn(String(result.text ?? ''))
   // A link mod-kit's one link reader does not read as a repository's is no issue made (L613).
@@ -2826,15 +2804,9 @@ const noteProposalFiled = async ($: EngineInterface, dir: string, result: { text
   if ('error' in r) $.ui.log(`scope-modes: ${made.url} was filed from an overnight proposal but could not be recorded (${r.error}); a later morning's check against GitHub still finds it`, { to: 'debug' })
 }
 
-// How far back a session started later looks for its repository's proposals no session offered
-// (#1286): the nights the record of the morning reviews keeps, a chosen limit.
 const BACKLOG_MS = 14 * 24 * 60 * MIN
-// Once a session, while awake: its repository's proposals from an earlier night that no session in
-// it was open to offer, claimed and offered in a turn of their own. A night still asleep is skipped,
-// and a notes file named by no time is left alone.
 let backlogChecked = false
 const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
-  // A session that left the night offers no backlog either: the night's proposals wait for its end (#4437).
   if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
   backlogChecked = true
   const mine = (await repoOf($)).slug
@@ -2894,8 +2866,6 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
       if (mineHere.length) since = Math.min(since, at)
     }
   }
-  // A proposal filed since its night, by a session or by hand, is said as filed and never offered
-  // again (#1389: on 2026-10-20 four were offered here that had been filed eleven days before).
   const sorted = await sortProposals($, claimedIssues, since)
   const issues = sorted.offer
   // The questions still open, each once across the nights (#3018: on 2026-11-15 four were offered
@@ -3672,9 +3642,6 @@ const wake = async ($: EngineInterface): Promise<Woke | null> => {
   }
   const others = await othersAtWake($, record, self)
   if (others) s += ` ${others}`
-  // This session's own morning (#1285), the night's proposals with it since it ended sleep, and what
-  // it held overnight (#1284), kept until that turn has gone in and meanwhile out of the minute's
-  // own asking. Noted as offering first, so a turn that never goes in leaves the minute to offer them.
   const night = endedNight(record, self)
   const held = await heldForMorning($, night.generation)
   morningInFlight = { generation: night.generation, held }
@@ -6378,7 +6345,6 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check of this session's awake mark failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Once a session, awake: its repository's proposals no session was open to offer (#1286).
         try {
           await offerBacklog($, seen)
         } catch (err) {
@@ -6961,8 +6927,6 @@ export const register: Register = on => {
         return { deny: held.deny }
       }
     }
-    // Whatever mode is on (#1389): an overnight proposal another session filed or is offering is
-    // refused here, so two sessions never file one twice.
     if (/\bgh\b/.test(raw) && /\bissue\b/.test(raw) && /\bcreate\b/.test(raw)) {
       const f = await proposalFiling($, raw)
       if (f && 'deny' in f) {

@@ -15,7 +15,7 @@
 # ONE STOP, NOT THREE. Claude Code runs every Stop hook on the same stop and hands back every
 # reason together as one continuation, so this rides the same refusal as the session reflection and
 # the issue review rather than adding one. The reason asks for the check-later rows first, so their
-# questions come before the reflection's and the review's pickers. On that continuation
+# questions come before the reflection's pickers and any the review still has to ask. On that continuation
 # stop_hook_active is set and all three stand down.
 #
 # FAILS LOUD. A transcript that cannot be read is never "nothing to check" (L98): the hook still

@@ -408,6 +408,7 @@ test('a question Dan ticked whose post fails is asked again, still with no recom
   answers[String(question?.question)] = question?.options.find(o => o.label.startsWith('3.1'))?.label
   const answered = (await askPicker($, built, 'q1')).context?.join('\n')
   expect(answered).toContain('could not be posted (HTTP 502: Bad Gateway), so it is not recorded as answered and is asked again')
+  expect(answered).toContain('Call mcp__scope-modes__morning_picker again with row 3.1')
   expect(answered).not.toContain('Do each now')
   w.o.commentFails = {}
   const again = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false }] }, 'm2')

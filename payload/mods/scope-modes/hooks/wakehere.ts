@@ -39,12 +39,6 @@ const queueSaid = (q: QueueLeft, stopped: boolean): string[] => {
   return said
 }
 
-/**
- * What /wake-here answers once the session is out of the night. `already` is a session that had
- * left before this call, which is told so and has only what was left undone tried again; `queue`
- * is given for a session the record names a night worker; `held` is how many things it held
- * overnight that are put to Dan now.
- */
 export const hereSaid = (o: { until: number; now: number; already: boolean; queue?: QueueLeft; held: number; trouble?: { queue?: string; shown?: string; held?: string } }): string =>
   [
     o.already ? 'This session is already out of sleep mode.' : 'This session is out of sleep mode: it asks and delivers again.',
@@ -52,7 +46,7 @@ export const hereSaid = (o: { until: number; now: number; already: boolean; queu
     ...(o.queue ? queueSaid(o.queue, !o.already) : []),
     ...(o.trouble?.queue !== undefined ? [`Whether it was working the night's queue could not be settled (${o.trouble.queue}); type /wake-here again to try once more.`] : []),
     ...(o.trouble?.shown !== undefined ? [`The band and the held card could not be drawn again (${o.trouble.shown}).`] : []),
-    ...(o.held ? [`What it held overnight (${o.held === 1 ? 'one thing' : `${o.held} things`}) is put to you now.`] : []),
+    ...(o.held ? [`What it held overnight (${o.held === 1 ? 'one thing' : `${o.held} things`}) is taken up now, and you are asked only what needs you.`] : []),
     ...(o.trouble?.held !== undefined ? [`What it held overnight could not be put to you (${o.trouble.held}); type /wake-here again to have it put to you, or it comes with this session's morning when sleep mode ends.`] : []),
   ].join(' ')
 
