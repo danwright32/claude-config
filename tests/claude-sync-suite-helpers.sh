@@ -258,14 +258,6 @@ suite_guard_seams(){
   # The sync log a held back hooks block is appended to (claude-config#592), whose default is the
   # log the scheduled and watch jobs write to in the home folder.
   export SYNC_LOG_FILE="$WORK/sync-log-guard"
-  # The GitHub CLI. Its default is whatever `gh` the operator has, authenticated as them, and the
-  # #221 section exports a repo slug for the whole run, so from that point on ANY fixture that asks
-  # for a CI verdict reaches real GitHub about a repository that is not this one. It was reached the
-  # moment a verdict lookup landed on the path every mutating run takes (claude-config#340): measured
-  # 2026-09-07 it took this suite from 190 to 235 seconds and failed twenty nine timing sensitive
-  # checks that had nothing to do with CI, none of them naming the cause. Pointed at nothing, once,
-  # here, exactly as the notifier and the launch agents are; the five sections that are ABOUT the
-  # gate set their own stub (L2, and the same rule as claude-config#301).
   export SYNC_GH="$WORK/no-such-gh-here"
   # The claude binary, which the mods load check asks (claude-config#606). Pointed at nothing for the
   # whole suite, as gh is: the one section ABOUT the check sets its own stub, and nothing else may

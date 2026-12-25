@@ -40,8 +40,6 @@ printf '# Lessons\n\n## Proof over green\n\n- **L1. one.** body one\n\n## Data s
 # $3.. are extra environment assignments, which is how the recovery half below turns the merge rule
 # off without a second copy of this helper.
 unsync(){ local h="$1" r="$2"; shift 2; env CLAUDE_HOME="$h" SYNC_REPO="$r" SYNC_NO_NOTIFY=1 "$@" bash "$SCRIPT" sync 2>&1; }
-# Appends at the SAME position, which is what makes git call it a conflict. Appending in different
-# sections merges cleanly and would test nothing (#282's fixture is deliberately the other shape).
 un_append(){   # $1 = lessons file  $2 = the entry line to add after L1
   python3 - "$1" "$2" <<'UN_PY'
 import sys
