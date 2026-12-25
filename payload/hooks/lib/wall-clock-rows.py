@@ -40,9 +40,8 @@ reported; in a file that sets either to a number of its own it is, however it is
 readonly, declare, local, :=, for, in front of a command for FAKE_HANG_S, or python's environment).
 HANG_S handed to one command of the lib under test is that command's, not the suite's. A bound
 merely named HANG is not that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
-The sync suite's own watchdog, the line of tests/test-claude-sync.sh that ends a whole run past its
-SUITE_TIMEOUT (why=ceiling), stops the suite rather than judging a row, and is not reported; the
-same line in any other file is.
+A span compared with a name set from `$(wall_deadline N)` is held to a bound the yardstick scaled,
+as a deadline kill of one is, and is not reported.
 A reading compared with a moment rather than a span (`$SECONDS -ge $deadline`, the deadline set
 from $SECONDS) is not reported.
 A heredoc in a shell test is a program of its own (a stand in, or a fixture another checker reads):
@@ -277,15 +276,7 @@ def retried(lines, i):
     return False
 
 
-OWN_WATCHDOGS = (("tests/test-claude-sync.sh", "why=ceiling; break"),)
-
-
 def judge_file(path, text):
-    return [(i, s) for i, s in judge_any(path, text)
-            if not any(path == p and marker in s for p, marker in OWN_WATCHDOGS)]
-
-
-def judge_any(path, text):
     lines = text.split("\n")
     if not path.endswith(".sh"):
         return judge_lines(path, lines, False)
@@ -435,9 +426,13 @@ def judge_lines(path, lines, outer=False):
     sec_sh = re.compile(r"\$\{?SECONDS\}?(?:\s*\)\))?[\"']?\s*(?:\]\s*)?" + SH_CMP + r"\s*(\S+)|\(\(\s*\$?SECONDS\s*" + PY_CMP + r"\s*([^)]+)")
     is_moment = re.compile(r"\"?\$\{?\b(?:" + alt(moments) + r")\b\}?\"?")
     shared = hang_is_shared(lines)
+    scaled = scaled_names(lines)
+    scaled_bound = re.compile(r"\s*\\?\"?\$\{?(?:" + alt(scaled) + r")\}?\\?\"?(?=[\s\]);]|$)") if scaled else None
 
     def ceiling(text):
-        return shared and bool(SHARED_HANG.match(text))
+        if shared and SHARED_HANG.match(text):
+            return True
+        return bool(scaled_bound and scaled_bound.match(text))
 
     found = []
     for i, ln in enumerate(lines, 1):

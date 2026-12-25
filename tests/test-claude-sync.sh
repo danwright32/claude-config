@@ -1447,8 +1447,15 @@ else
   SUITE_SECTION_MARK="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-section.XXXXXXXX")"
   SUITE_SECTION_MARK_OWNED=1
 fi
+if ! . "${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh"; then
+  echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 if [ "$SUITE_TIMEOUT" -gt 0 ] || [ "$SUITE_STALL_TIMEOUT" -gt 0 ]; then
   _suite_pid=$$
+  SUITE_WATCHDOG_CEILING="$(wall_deadline "$SUITE_TIMEOUT")"
+  SUITE_WATCHDOG_STALL="$(wall_deadline "$SUITE_STALL_TIMEOUT")"
   # A watchdog must not share the abort-on-error behaviour of the work it watches, or an
   # incidental failure kills the watchdog and leaves the work running unobserved, which looks
   # exactly like a healthy system (L71). This is a plain subshell with no `set -e` reaching it.
@@ -1471,12 +1478,13 @@ if [ "$SUITE_TIMEOUT" -gt 0 ] || [ "$SUITE_STALL_TIMEOUT" -gt 0 ]; then
     # four shards and each has one of its own, so a global count moves for reasons that have
     # nothing to do with the runs being watched (L205, L134). Nothing sets this but the #31
     # section; a run with no tag is named exactly as before.
-    exec -a "suite-deadline-watchdog${SUITE_WATCHDOG_TAG:+.$SUITE_WATCHDOG_TAG}" sh -c '
+    SUITE_WATCHDOG_CEILING="$SUITE_WATCHDOG_CEILING" SUITE_WATCHDOG_STALL="$SUITE_WATCHDOG_STALL" \
+      exec -a "suite-deadline-watchdog${SUITE_WATCHDOG_TAG:+.$SUITE_WATCHDOG_TAG}" sh -c '
       # Both clocks are read from `date`, never accumulated from the sleeps (claude-config#152).
       # Each turn of this loop costs its sleep PLUS a fork of sleep and a process check, and on a
       # busy Mac that overhead is not small, so a counter built by adding the sleep length runs far
       # behind the clock and the deadline silently means whatever the machine felt like.
-      ceiling="$2"; mark="$3"; stall="$4"; poll="$6"
+      ceiling="$SUITE_WATCHDOG_CEILING"; mark="$3"; stall="$SUITE_WATCHDOG_STALL"; poll="$6"
       start="$(date +%s)"
       last="$(cat "$mark" 2>/dev/null || true)"
       moved="$start"
@@ -1493,8 +1501,8 @@ if [ "$SUITE_TIMEOUT" -gt 0 ] || [ "$SUITE_STALL_TIMEOUT" -gt 0 ]; then
         # keeps moving it, however slowly the machine is going.
         cur="$(cat "$mark" 2>/dev/null || true)"
         if [ "$cur" != "$last" ]; then last="$cur"; moved="$now"; fi
-        if [ "$stall" -gt 0 ] && [ "$(( now - moved ))" -ge "$stall" ]; then why=stall; break; fi
-        if [ "$ceiling" -gt 0 ] && [ "$(( now - start ))" -ge "$ceiling" ]; then why=ceiling; break; fi
+        if [ "$stall" -gt 0 ] && [ "$(( now - moved ))" -ge "$SUITE_WATCHDOG_STALL" ]; then why=stall; break; fi
+        if [ "$ceiling" -gt 0 ] && [ "$(( now - start ))" -ge "$SUITE_WATCHDOG_CEILING" ]; then why=ceiling; break; fi
       done
       where="$(cat "$mark" 2>/dev/null)"
       echo "" >&2
@@ -2293,11 +2301,6 @@ SUITE_LOAD_FIGURE=""
 # refuses rather than guessing a ceiling.
 if ! . "${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh"; then
   echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-fi
-if ! . "${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh"; then
-  echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi

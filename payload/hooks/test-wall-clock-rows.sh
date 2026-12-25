@@ -371,15 +371,17 @@ $probe"
 mkdir -p "$TMPROOT/tests"
 {
   printf 'now="$(%s)"; start="$(%s)"\n' "$_D" "$_D"
-  printf 'if [ "$ceiling" -gt 0 ] && [ "$(( now - start ))" -ge "$ceiling" ]; then why=ceiling; break; fi\n'
+  printf 'RUN_CEILING="$(wall_deadline 30)"\n'
+  printf 'if [ "$(( now - start ))" -ge "$RUN_CEILING" ]; then why=ceiling; break; fi\n'
+  printf 'RUN_FLAT=30\n'
+  printf 'if [ "$(( now - start ))" -ge "$RUN_FLAT" ]; then why=ceiling; break; fi\n'
   printf '[ "$(( now - start ))" -ge 5 ] && echo slow\n'
 } > "$TMPROOT/tests/test-claude-sync.sh"
-cp "$TMPROOT/tests/test-claude-sync.sh" "$TMPROOT/tests/test-other.sh"
-probe="$(printf 'tests/test-claude-sync.sh\ntests/test-other.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
-probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s:%s ", $1, $2 }')"
-[ "$probe_rc" = 1 ] && [ "$probe_lines" = "tests/test-claude-sync.sh:3 tests/test-other.sh:2 tests/test-other.sh:3 " ] \
-  && check "#5677 the sync suite's own watchdog, which ends a whole run past its SUITE_TIMEOUT, is not reported by name, and the same line anywhere else is" ok \
-  || check "#5677 the sync suite's own watchdog, which ends a whole run past its SUITE_TIMEOUT, is not reported by name, and the same line anywhere else is" "exit $probe_rc, lines '$probe_lines':
+probe="$(printf 'tests/test-claude-sync.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "5 6 " ] \
+  && check "#5677 a span held to a bound the yardstick scaled (a name set from wall_deadline) is not reported, and one held to a flat number, named or not, is, in the sync suite as anywhere" ok \
+  || check "#5677 a span held to a bound the yardstick scaled (a name set from wall_deadline) is not reported, and one held to a flat number, named or not, is, in the sync suite as anywhere" "exit $probe_rc, lines '$probe_lines' where 5 6 were wanted:
 $probe"
 _HR='Time::Hi''Res'
 {
