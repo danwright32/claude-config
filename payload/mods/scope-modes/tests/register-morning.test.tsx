@@ -394,7 +394,7 @@ test('a held delivery whose morning prompt cannot start is kept, and asked for a
 const theirQuestion = proposal({ kind: 'question', by: 's2', cwd: '/other', questions: ['Rename the parser?'] })
 const CLOSED_NIGHT = { mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'o/r waits overnight' }] }
 
-test('a worker that did not wake sleep puts its own morning to Dan at its next minute: its summary and its own questions, leaving the proposals of its repository to the session that claimed them (#1285, #1286)', withDeps, async ($, on) => {
+test('a worker that did not wake sleep starts its own morning at its next minute: its summary, and its own questions to take up, leaving the proposals of its repository to the session that claimed them (#1285, #1286)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1', 's9'] }), [PROPOSED_AT]: `${PROPOSED}${myQuestion}\n${theirQuestion}\n`, [`${SLEEP}/offered/g0/o_r`]: 's9' } })
   await start($ as never, clock)
   await clock.advance(MIN)
@@ -425,7 +425,7 @@ test('a session with nothing of its own from the night starts no turn at wake (#
   expect(morningOf(w)).toEqual([])
 })
 
-test('a session that is not a worker still asks its own questions at wake (#1285)', withDeps, async ($, on) => {
+test('a session that is not a worker still takes up its own questions at wake (#1285)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${myQuestion}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
@@ -715,7 +715,7 @@ test("/wake's own morning that could not be marked done is said once, and the mi
   expect(w.toasts.filter(t => MARK_SAID.test(t)).length).toBe(1)
 })
 
-test("/wake's own morning turn asks its own questions with the proposals, and a turn that fails is put to Dan by the minute, proposals included (#1285)", withDeps, async ($, on) => {
+test("/wake's own morning turn takes up its own questions with the proposals, and a turn that fails is put to Dan by the minute, proposals included (#1285)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${PROPOSED}${myQuestion}\n` } })
   await start($ as never, clock)
   w.o.promptFails = 1
@@ -731,7 +731,7 @@ test("/wake's own morning turn asks its own questions with the proposals, and a 
   expect(morningOf(w).length).toBe(1)
 })
 
-test('a question from a session that has closed, or that names no session, is asked by the session that ended sleep, and an open one\'s is left to it (lessons review)', withDeps, async ($, on) => {
+test('a question from a session that has closed, or that names no session, is taken up by the session that ended sleep, and an open one\'s is left to it (lessons review)', withDeps, async ($, on) => {
   const gone = proposal({ kind: 'question', by: 's5', cwd: '/gone', questions: ['Drop the legacy route?'] })
   const nobody = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'question', cwd: '/x', questions: ['Which locale?'] })
   const { w, clock } = world(on, { open: [interactive('s2')], files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${gone}\n${nobody}\n${theirQuestion}\n` } })
@@ -829,7 +829,7 @@ test("a session's own morning claim is never offered again by its backlog check 
   expect(w.prompts.filter(p => p.includes('Bid totals round twice')).length).toBe(1)
 })
 
-test("an earlier night's question from a session now closed is asked by the next session in its repository (#1286 lessons review)", withDeps, async ($, on) => {
+test("an earlier night's question from a session now closed is taken up by the next session in its repository (#1286 lessons review)", withDeps, async ($, on) => {
   const asked = JSON.stringify({ v: 1, generation: 'x', at: T0 - 2 * MIN, kind: 'question', by: 's5', repo: 'acme/bidspoke', questions: ['Round totals up or down?'] })
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${asked}\n` } })
   await start($ as never, clock)

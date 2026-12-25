@@ -1199,7 +1199,6 @@ test('a question from each real source reaches the dialog with its answer choice
       .replace('- [ ] Keep the old flag? (choices: Keep it / Drop it)', '- [x] Keep the old flag? (answered 1969-12-31 ET: Drop it)')
       .replace('- [ ] Is the cache safe to clear?', '- [x] Is the cache safe to clear? (answered 1969-12-31 ET: Yes)'),
   ])
-  // The one not asked is noted for the morning as itself, with why, so a morning picker asks it.
   expect(morningQuestions(w).map(n => [n.issue, n.text, n.options, n.why])).toEqual([[7, 'Which mechanism measures it?', [], 'not asked before bed, since it has fewer than two answers to pick from']])
 })
 
