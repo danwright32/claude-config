@@ -892,10 +892,12 @@ _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
 { . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
-PS_GIT_PINNED=(-c core.quotePath=true -c color.ui=false -c color.diff=false -c color.grep=false
+PS_GIT_PINNED=(-c core.quotePath=false -c color.ui=false -c color.diff=false -c color.grep=false
   -c diff.relative=false -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.srcPrefix=a/ -c diff.dstPrefix=b/
   -c diff.suppressBlankEmpty=false -c diff.renames=true -c diff.algorithm=myers -c diff.indentHeuristic=true
-  -c diff.context=3 -c diff.interHunkContext=0 -c diff.submodule=short -c diff.orderFile=/dev/null
+  -c diff.context=3 -c diff.interHunkContext=0 -c diff.submodule=short -c diff.ignoreSubmodules=untracked
+  -c diff.autoRefreshIndex=true -c diff.orderFile=/dev/null -c submodule.recurse=false
+  -c grep.fullName=false -c grep.patternType=default -c grep.extendedRegexp=false -c grep.lineNumber=false -c grep.column=false
   -c log.showSignature=false)
 ps_git_read() { git "${PS_GIT_PINNED[@]}" "$@"; }
 PS__M_ENV=""

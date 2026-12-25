@@ -274,12 +274,13 @@ fi
 # the push carries. A finding naming no symbol, a file the push does not carry, or any other kind is
 # kept exactly as the judge gave it. A withdrawn finding is said beside a block and recorded beside a
 # pass, so how often it happens is read from the record rather than guessed.
-verdict="$(printf '%s' "$PC_JUDGE_OBJ" | SIMPLIFY_FILES="$(printf '%s\n' "${SRC_PATHSPEC[@]}")" SIMPLIFY_CHAIN="${PC_COMMIT_IN_CHAIN:-0}" python3 -c '
+verdict="$(printf '%s' "$PC_JUDGE_OBJ" | SIMPLIFY_FILES="$(printf '%s\n' "${SRC_PATHSPEC[@]}")" SIMPLIFY_CHAIN="${PC_COMMIT_IN_CHAIN:-0}" SIMPLIFY_GIT_PINNED="$(printf '%s\n' "${PS_GIT_PINNED[@]}")" python3 -c '
 import sys, json, os, re, subprocess
 sys.stdout.reconfigure(errors="replace")
 
 files = set(os.environ.get("SIMPLIFY_FILES", "").split("\n")) - {""}
 chain = os.environ.get("SIMPLIFY_CHAIN") == "1"
+GIT_PINNED = [word for word in os.environ.get("SIMPLIFY_GIT_PINNED", "").split("\n") if word]
 
 def pushed(path):
     try:
@@ -287,7 +288,7 @@ def pushed(path):
             top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, errors="replace").stdout.strip()
             with open(os.path.join(top, path), encoding="utf-8", errors="replace") as fh:
                 return fh.read()
-        r = subprocess.run(["git", "show", "HEAD:" + path], capture_output=True, text=True, errors="replace")
+        r = subprocess.run(["git", *GIT_PINNED, "show", "HEAD:" + path], capture_output=True, text=True, errors="replace")
         return r.stdout if r.returncode == 0 else None
     except Exception:
         return None

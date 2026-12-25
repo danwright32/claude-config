@@ -443,7 +443,7 @@ mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted) " && git add lib && git
   "git push" "a new file whose name is the deleted mark and a space"
 mark_more_case 'mkdir -p zz && printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file) " && git add zz && git commit -qm "an odd script name"' \
   "git push" "a new file whose name is the never shown mark and a space"
-mark_more_case 'printf "z = 1\n" > "$(printf "lib/z\303\251d.py (deleted)")" && git add lib && git commit -qm "an odd name"' \
+mark_more_case 'printf "z = 1\n" > "$(printf "lib/z\td.py (deleted)")" && git add lib && git commit -qm "an odd name"' \
   "git push" "a new file named like the deleted mark that git prints in quotes"
 mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted) "' \
   "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
@@ -454,7 +454,7 @@ mark_more_case 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && gi
 # prints in quotes, and a removed path whose name is the mark and a blank.
 mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted)  " && git add lib && git commit -qm "an odd name"' \
   "git push" "a new file whose name is the deleted mark and two spaces"
-mark_more_case 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")" && git add zz && git commit -qm "an odd script name"' \
+mark_more_case 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/ca\tfe.sh (never shown: a generated, lock or image file)")" && git add zz && git commit -qm "an odd script name"' \
   "git push" "a new file named like the never shown mark that git prints in quotes"
 mark_more_case 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted) " && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted) " && printf "y = 2\n" > lib/more.py && git add lib && git commit -qm "remove the odd name"' \
   "git push" "a removed path whose name is the deleted mark and a space"

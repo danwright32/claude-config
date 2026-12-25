@@ -253,7 +253,7 @@ mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted) "; git ad
   "git push" "a new file whose name is the deleted mark and a space"
 mark_more_case 'mkdir -p zz; printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file) "; git add zz; git commit -qm "an odd script name"' \
   "git push" "a new file whose name is the never shown mark and a space"
-mark_more_case 'printf "export const z = 1;\n" > "$(printf "lib/z\303\251d.js (deleted)")"; git add lib; git commit -qm "an odd name"' \
+mark_more_case 'printf "export const z = 1;\n" > "$(printf "lib/z\td.js (deleted)")"; git add lib; git commit -qm "an odd name"' \
   "git push" "a new file named like the deleted mark that git prints in quotes"
 mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted) "' \
   "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
@@ -261,7 +261,7 @@ mark_more_case 'mkdir -p zz; printf "echo old\n" > "zz/old.sh (deleted)"; git ad
   "git push" "a removed path whose name ends in the deleted mark"
 mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted)  "; git add lib; git commit -qm "an odd name"' \
   "git push" "a new file whose name is the deleted mark and two spaces"
-mark_more_case 'mkdir -p zz; printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")"; git add zz; git commit -qm "an odd script name"' \
+mark_more_case 'mkdir -p zz; printf "echo run\n" > "$(printf "zz/ca\tfe.sh (never shown: a generated, lock or image file)")"; git add zz; git commit -qm "an odd script name"' \
   "git push" "a new file named like the never shown mark that git prints in quotes"
 mark_more_case 'mkdir -p zz; printf "echo old\n" > "zz/old.sh (deleted) "; git add zz; git commit -qm "an odd name"; git push -q; git rm -q "zz/old.sh (deleted) "; printf "export const p = 1;\n" > lib/own2.js; printf "test(\"p\", () => { expect(p).toBe(1); });\n" > tests/own2.test.js; git add lib tests; git commit -qm "remove the odd name"' \
   "git push" "a removed path whose name is the deleted mark and a space"

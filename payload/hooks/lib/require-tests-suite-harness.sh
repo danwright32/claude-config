@@ -130,7 +130,7 @@ want_allowed_notice() {
   local why
   why="$(hook_notice_verdict "$OUT" "${2:-TEST GATE DID NOT RUN}")"
   if [ "$CODE" = 0 ] && [ -z "$why" ]; then pass=$((pass+1));
-  else fail=$((fail+1)); echo "FAIL: #1912 $1: expected exit 0 with the notice as a systemMessage, got exit $CODE. $why"; fi
+  else fail=$((fail+1)); echo "FAIL: #1912 $1: expected exit 0 with the notice in the form lib/hook-notice.sh writes, got exit $CODE. $why"; fi
 }
 want_stderr() {
   if grep -Eiq "$1" <<< "$ERR"; then pass=$((pass+1));

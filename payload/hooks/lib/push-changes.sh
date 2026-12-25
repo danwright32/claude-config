@@ -388,10 +388,10 @@ pc__passed_tests_changed() {   # $1 = the passed commit
   # Each reading goes into a variable, so its exit status is its own and no child outlives the
   # loop. git quotes a path holding a tab, a newline, a quote or a backslash, which no test name
   # matches as written, so such a path counts as a test: unread, it judges again.
-  numstat="$(ps_git_read -c core.quotePath=false diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
+  numstat="$(ps_git_read diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
     || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (git could not read those commits)"; return 0; }
   if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
-    worktree="$(ps_git_read -c core.quotePath=false diff --no-renames --numstat HEAD 2>/dev/null)" \
+    worktree="$(ps_git_read diff --no-renames --numstat HEAD 2>/dev/null)" \
       || { PC__PASSED_TEST_WHY="it could not tell whether the commit this command makes changes a test (git could not read the working tree)"; return 0; }
     numstat="$numstat
 $worktree"

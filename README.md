@@ -10798,15 +10798,19 @@ failed. A path that holds a space is read like any other: git ends such a path's
 a tab, which the reader and the gate's reading of file names drop, and a renamed file is named by
 its new path, so it is ordered with the source files and listed in its part.
 
-**Every git read the gate's verdict rests on has one pinned form.** A `git diff`, `log`, `show`,
-`ls-files`, `ls-tree` or `grep` on the path of the test gate or the simplify gate (the gate files,
-`lib/push-changes.sh`, `lib/push-scope.sh` and every library or reader they load or run) goes
-through `ps_git_read` in `lib/push-scope.sh`, which runs git with `PS_GIT_PINNED` in front: git's
-own defaults for every setting its documentation lists as changing what those reads print
+**The git reads a scan can see on the gates' path have one pinned form.** A `git diff`, `log`,
+`show`, `ls-files`, `ls-tree` or `grep` on the path of the test gate or the simplify gate (the gate
+files, `lib/push-changes.sh`, `lib/push-scope.sh` and every library or reader they load or run)
+goes through `ps_git_read` in `lib/push-scope.sh`, which runs git with `PS_GIT_PINNED` in front:
+git's own defaults for the settings found in its documentation as changing what those reads print
 (`diff.relative`, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`, `diff.dstPrefix`,
 `diff.suppressBlankEmpty`, `diff.renames`, `diff.algorithm`, `diff.indentHeuristic`,
-`diff.context`, `diff.interHunkContext`, `diff.submodule`, `diff.orderFile`, `color.ui`,
-`color.diff`, `color.grep`, `core.quotePath`, `log.showSignature`). A read that prints a patch
+`diff.context`, `diff.interHunkContext`, `diff.submodule`, `diff.ignoreSubmodules`,
+`diff.autoRefreshIndex`, `diff.orderFile`, `submodule.recurse`, `grep.fullName`,
+`grep.patternType`, `grep.extendedRegexp`, `grep.lineNumber`, `grep.column`, `color.ui`,
+`color.diff`, `color.grep`, `log.showSignature`), and `core.quotePath` turned off, which is not
+git's default (below). The list was read from the documentation by hand, so a setting missed
+there is not pinned, and nothing checks the list against git. A read that prints a patch
 also carries `PC_DIFF_AS_WRITTEN` from `lib/push-changes.sh` (`--src-prefix=a/ --dst-prefix=b/
 --no-color --text --no-ext-diff --no-textconv`), because an external diff program and a textconv
 program have no setting that turns them off. `lib/push-changes.sh` asks for `ps_git_read` in
@@ -10815,9 +10819,18 @@ not run a read unpinned. With `diff.relative=false` pinned a listing names every
 of the repository wherever the command runs, which is what running it from the top would print;
 the reads of the files a commit in the command takes stay in the command's folder, because the
 paths its `git add` names are relative to it. `test-push-gate-git-reads.sh` follows the two gates
-to every file they load or run and fails on a git read there that is not in this form, on a patch
-without the flags, and on a Python file there that starts any program. It reads a command git
-runs from words it can see, so a read whose subcommand is held in a variable is not seen.
+to every file they load or run by a path it can read from the code, and fails there on one of the
+six reads above that is not in this form, on a `diff`, `show` or `log` that prints a patch without
+the flags, on git run from a list of words in Python (in a Python file, or in Python a shell file
+holds) that does not put `*GIT_PINNED` right after the word git in a file that hands over
+`PS_GIT_PINNED`, or that can print a patch, and on a Python file there that starts any program.
+That is all the scan proves. It reads a command from words it can see, so it does not see a read
+whose subcommand is held in a variable, a list of words put together in pieces, a file loaded by a
+path it cannot read from the code, or any git command but those reads (`git cat-file` and
+`git rev-parse` are not judged). The simplify gate's one read in Python, `git show HEAD:<file>`
+for its whole file check (#1722), is handed the pinned settings in `SIMPLIFY_GIT_PINNED`; no
+setting was found to change what that read prints, so this keeps it in the scan's form and was
+not measured as changing a verdict.
 
 Without the pins the repository under review decided what the gate saw (L1045). Its settings for
 prefixes, color and blank lines changed the shape of the diff, so the search for comment only
@@ -10831,11 +10844,27 @@ same push from the same folder is read in full with the setting off: a change of
 an earlier pass was let through unjudged (the test under `tests/`, the push from `lib/`,
 committed or taken by `git commit -am`); `git commit -am x && git push` from `tests/` passed with
 no reviewer shown its code or its test; and with `git add -A` or files named to `git add` the gate
-saw only the one new file and refused the push as code with no test. Measured as changing nothing, with a row each: `diff.context`,
-`diff.interHunkContext`, `diff.algorithm`, `diff.renames`, `diff.submodule`, `diff.orderFile`,
-and `diff.mnemonicPrefix` between two commits. `core.quotePath` is pinned to git's default, so a
-Mac that turns it off now reads names as every other Mac does; whether that suits a repository
-with names outside ASCII was not measured. With a textconv program a code change
+saw only the one new file and refused the push as code with no test. With
+`diff.ignoreSubmodules=all` a push that only moves a submodule was listed as changing nothing and
+passed (measured on 2026-12-25 with a submodule named like a source file, `lib/sub.js`); pinned to
+`untracked`, which is what git 2.51.1 does with the setting unset (measured the same day), the
+push is listed and refused as code with no test. Measured as changing nothing, with a row each:
+`diff.context`, `diff.interHunkContext`, `diff.algorithm`, `diff.renames`, `diff.submodule`,
+`diff.orderFile`, `submodule.recurse`, `diff.ignoreSubmodules=all` on a push that moves no
+submodule, and `diff.mnemonicPrefix` between two commits. `diff.autoRefreshIndex` and the five
+`grep` settings are pinned from the documentation alone, with no row.
+
+`core.quotePath` is pinned off, which is not git's default. With it on, as git has it unset and
+as the pinned form first had it, git writes a name holding a byte outside ASCII in quotes with
+the byte as an octal escape (`"lib/caf\303\251.js"`), which ends in a quote, so no rule that
+reads a file's kind from the end of its name knew it as source: a push changing only such a
+file passed where it should be refused for having no test, the change committed or still to
+be committed by the command, the setting unset or on, and beside its test no reviewer was
+shown the file and the record named no Python file of such a name as left out for removing
+only comments (four cases on 2026-12-25).
+Pinned off, the name is read as written. git still quotes a name holding a tab, a newline, a
+double quote or a backslash whatever the setting, and such a name is read as before: this
+changed nothing for it and no row was added for it. With a textconv program a code change
 read as a comment removal and was left out unjudged, with an external diff program that prints
 nothing the push read as empty and passed, and a file its attributes call binary was shown to no
 reading (each measured with a row on 2026-12-24). The cost is that every binary file whose name
@@ -10894,7 +10923,7 @@ something (`unshown` in the harness, `in_no_call` in the merged suite) search ev
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
 suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
-the lessons merge gate (565 lines naming push on 2026-12-25), and fails its control if they ever
+the lessons merge gate (578 lines naming push on 2026-12-25), and fails its control if they ever
 come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one

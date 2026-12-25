@@ -594,9 +594,9 @@ NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted) 
 mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and a space"
 NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file) " && git add lib zz && git commit -qm "an odd name"')"
 mark_name_case "$NM" "git push" "a new file whose name is the never shown mark and a space"
-NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\303\251d.js (deleted)")" && git add lib && git commit -qm "an odd name"')"
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\td.js (deleted)")" && git add lib && git commit -qm "an odd name"')"
 mark_name_case "$NM" "git push" "a new file named like the deleted mark that git prints in quotes"
-NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\303\251d.js (deleted) ")" && git add lib && git commit -qm "an odd name"')"
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\td.js (deleted) ")" && git add lib && git commit -qm "an odd name"')"
 mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and a space, which git prints in quotes"
 NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted) "')"
 mark_name_case "$NM" "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
@@ -611,7 +611,7 @@ mark_name_case "$NM" "git commit -m rm && git push" "a path named like the delet
 NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)  " && git add lib && git commit -qm "an odd name"')"
 mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and two spaces"
 # The closing quote is taken off for the never shown mark as it is for the deleted one.
-NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")" && git add lib zz && git commit -qm "an odd name"')"
+NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "$(printf "zz/ca\tfe.sh (never shown: a generated, lock or image file)")" && git add lib zz && git commit -qm "an odd name"')"
 mark_name_case "$NM" "git push" "a new file named like the never shown mark that git prints in quotes"
 # The blanks are taken off the name of a path the range REMOVES too: its line would end in the mark,
 # a blank and the mark again.
@@ -621,8 +621,8 @@ NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted) " && git
 mark_name_case "$NM" "git commit -m rm && git push" "a path whose name is the deleted mark and a space that the command's commit removes"
 # The control for the quotes: a path git prints in quotes that the range removes carries its mark
 # after the closing quote, and is listed.
-NM="$(mk_net 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh")" && git add zz && git commit -qm "a script" && git push -q origin HEAD && git rm -q "$(printf "zz/caf\303\251.sh")" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the script"')"
-net_is "$(net_paths "$NM" "git push")" '  - "zz/caf\303\251.sh" (deleted)
+NM="$(mk_net 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/ca\tfe.sh")" && git add zz && git commit -qm "a script" && git push -q origin HEAD && git rm -q "$(printf "zz/ca\tfe.sh")" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the script"')"
+net_is "$(net_paths "$NM" "git push")" '  - "zz/ca\tfe.sh" (deleted)
   - lib/own.js
 rc=0' "(control) a removed path git prints in quotes should be listed with its mark after the quotes"
 # The control: a name that holds a mark's words anywhere but at its end is listed as git reports

@@ -26,12 +26,16 @@ READS = "diff|log|show|ls-files|ls-tree|grep|diff-tree|diff-index|diff-files|sta
 OPTION = r'(?:-C\s+\S+|-c\s+\S+|--[a-z-]+(?:=\S+)?|\$\{[A-Za-z_]+\[@\]\+"\$\{[A-Za-z_]+\[@\]\}"\}|"?\$\{[^}]*\}[^\s"]*"?|"?\$[A-Za-z_]+"?)'
 RAW = re.compile(r'(?<![\w./$-])git((?:\s+' + OPTION + r')*)\s+(' + READS + r')(?![\w-])')
 PINNED = re.compile(r'(?<![\w./$-])ps_git_read(?:\s+' + OPTION + r')*\s+(diff|show|log)(?![\w-])(.*)')
-LISTING = re.compile(r'(?<![\w-])(--name-only|--name-status|--numstat|--shortstat|--stat|--raw|--quiet|--exit-code|--format=\S+|--no-patch)(?![\w-])')
+LISTING = re.compile(r'(?<![\w-])(--name-only|--name-status|--numstat|--shortstat|--stat|--raw|--quiet|--no-patch|-s)(?![\w-])')
 PATCH_LOG = re.compile(r'(?<![\w-])(-p|--patch|-U\d*)(?![\w-])')
 LOADS = (
     re.compile(r'(?:^|[\s;&|({])(?:\.|source|python3(?:\s+-[A-Za-z]+)*|bash|sh)\s+"?[^\s"]*?/([A-Za-z0-9_.-]+\.(?:sh|py))'),
     re.compile(r'[A-Za-z_]+="?\$\{?[A-Za-z_]+\}?"?/(?:lib/)?([A-Za-z0-9_.-]+\.(?:sh|py))'),
 )
+WORDS = re.compile(r'\[\s*\\?["\']git\\?["\']\s*,([^\]]*?)\\?["\'](' + READS + r')\\?["\']([^\]]*)')
+WORDS_PINNED = re.compile(r'\s*\*GIT_PINNED\s*,\s*$')
+WORDS_BLOB = re.compile(r'\s*,\s*\\?["\'][^"\']*:[^"\']*["\']')
+WORDS_HANDED = '"${PS_GIT_PINNED[@]}"'
 PY_STARTS = re.compile(r'\bsubprocess\b|\bPopen\b|\bos\.(?:system|popen|exec[a-z]*|spawn[a-z]*|posix_spawn[a-z]*)\s*\(')
 
 
@@ -68,8 +72,27 @@ def files_on_path(root, gates):
     return sorted(seen)
 
 
+def word_lists(path):
+    starts, parts, at = [], [], 0
+    for number, line in code_lines(path):
+        starts.append((at, number))
+        parts.append(line)
+        at += len(line) + 1
+    text = "\n".join(parts)
+    for match in WORDS.finditer(text):
+        yield max(number for offset, number in starts if offset <= match.start()), match, text
+
+
 def findings(root, name):
     path = os.path.join(root, name)
+    for number, match, text in word_lists(path):
+        read, shown = match.group(2), " ".join(match.group(0).split())[:120]
+        if not WORDS_PINNED.match(match.group(1)):
+            yield "%s:%d: git %s, run from a list of words, does not carry the pinned settings (*GIT_PINNED right after the word git): %s" % (name, number, read, shown)
+        elif WORDS_HANDED not in text:
+            yield "%s:%d: git %s, run from a list of words, names GIT_PINNED in a file that never hands over PS_GIT_PINNED: %s" % (name, number, read, shown)
+        elif read not in ("ls-files", "ls-tree", "grep") and not (read == "show" and WORDS_BLOB.match(match.group(3))):
+            yield "%s:%d: git %s, run from a list of words, can print a patch, where PC_DIFF_AS_WRITTEN cannot be checked: %s" % (name, number, read, shown)
     for number, line in code_lines(path):
         if name.endswith(".py"):
             if PY_STARTS.search(line):
@@ -112,8 +135,7 @@ done
 
 real_found="$(scan check "$DIR" "${GATES[@]}")"; real_rc=$?
 if [ "$real_rc" -eq 0 ] && [ -z "$real_found" ]; then ok; else
-  bad "a git read on the path of the push test gate or the simplify gate is not in the pinned form (ps_git_read in lib/push-scope.sh, with PC_DIFF_AS_WRITTEN where it prints a patch), so a setting of the repository under review can change what the gate reads:
-$real_found"
+  bad "a git read on the path of the push test gate or the simplify gate is not in the pinned form (ps_git_read in lib/push-scope.sh, with PC_DIFF_AS_WRITTEN where it prints a patch), so a setting of the repository under review can change what the gate reads:$(printf '\n%s' "$real_found" | sed '2,$s/^/  /')"
 fi
 
 FX="$TMPROOT/fixture"; mkdir -p "$FX/lib"
@@ -162,6 +184,10 @@ clean_in "a pinned listing" 'names="$(ps_git_read diff --name-only --diff-filter
 found_in "a pinned patch behind a setting of its own, without the flags" 'ps_git_read -c core.quotePath=false diff "$1" HEAD'
 clean_in "a pinned count of lines" 'ps_git_read -c core.quotePath=false diff --no-renames --numstat "$1" HEAD'
 clean_in "a pinned patch with the flags" 'ps_git_read diff "${PC_DIFF_AS_WRITTEN[@]}" "$from" HEAD -- "$@"'
+found_in "a pinned diff that only sets its exit code beside the patch" 'ps_git_read diff --exit-code "$from" HEAD'
+found_in "a pinned show with a format of its own, which still prints the patch" 'ps_git_read show --format=%H HEAD'
+clean_in "a pinned show with a format and no patch" 'ps_git_read show -s --format=%H HEAD'
+clean_in "a pinned diff that prints nothing" 'ps_git_read diff --quiet "$from" HEAD'
 clean_in "a pinned log of names" 'ps_git_read log --format=%H -n 3'
 clean_in "a pinned ls-files" 'ps_git_read ls-files --others --exclude-standard --full-name'
 clean_in "a git call that reads no content" 'top="$(git rev-parse --show-toplevel)"; git merge-base --is-ancestor "$a" "$b"'
@@ -170,6 +196,34 @@ clean_in "a message that names git and a read apart" 'NOTE="git could not show t
 found_in "a Python reader that starts a program from a list held in a name" 'x=1' 'from subprocess import run'
 clean_in "a Python reader that names git only in its words" 'x=1' 'print("reads a git diff on stdin")'
 clean_in "a Python reader that reads which program a command runs" 'x=1' 'if name == "git": return ("git", sub)'
+
+HANDED='GIT_PINNED="$(printf "%s\n" "${PS_GIT_PINNED[@]}")" python3 -c "'
+found_in "Python inside a shell file that runs git show from a list of words" "$HANDED"'
+r = subprocess.run(["git", "show", "HEAD:" + path], capture_output=True)"'
+found_in "a list of words with no spaces" "$HANDED"'
+r = subprocess.run(["git","show","HEAD:" + path])"'
+found_in "a list of words in single quotes" 'python3 - <<PY
+out = subprocess.check_output(['"'git'"', '"'ls-files'"'])
+PY'
+found_in "a list of words written over several lines" "$HANDED"'
+r = subprocess.run(
+    ["git",
+     "-C", top,
+     "diff", "--name-only"])"'
+found_in "a list of words that spreads some other name" "$HANDED"'
+r = subprocess.run(["git", *OTHER, "ls-files"])"'
+found_in "a pinned list of words in a file never handed the pinned settings" 'python3 -c "
+r = subprocess.run([\"git\", *GIT_PINNED, \"show\", \"HEAD:\" + path])"'
+found_in "a pinned list of words that prints a diff" "$HANDED"'
+r = subprocess.run(["git", *GIT_PINNED, "diff", base, "HEAD"])"'
+found_in "a pinned list of words that shows a commit, patch and all" "$HANDED"'
+r = subprocess.run(["git", *GIT_PINNED, "show", sha])"'
+clean_in "a pinned list of words that shows one file of a commit" "$HANDED"'
+r = subprocess.run(["git", *GIT_PINNED, "show", "HEAD:" + path], capture_output=True)"'
+clean_in "a pinned list of words that lists files" "$HANDED"'
+r = subprocess.run(["git", *GIT_PINNED, "ls-files", "--others"])"'
+clean_in "a list of words that reads no content" 'python3 -c "
+top = subprocess.run([\"git\", \"rev-parse\", \"--show-toplevel\"])"'
 
 fixture 'x=1'
 printf '%s\n' 'git diff HEAD' > "$FX/lib/unloaded.sh"
@@ -181,7 +235,7 @@ out="$(scan check "$FX" gate.sh)"; rc=$?
 case "$out" in *"lib/deeper.sh:1:"*) ok ;; *) bad "the scan did not follow a library to the library it loads: [$out] (exit $rc)" ;; esac
 
 PINS="$( . "$DIR/lib/push-scope.sh" 2>/dev/null; printf '%s\n' ${PS_GIT_PINNED[@]+"${PS_GIT_PINNED[@]}"} )"
-for pin in core.quotePath=true color.ui=false color.diff=false color.grep=false diff.relative=false diff.noprefix=false diff.mnemonicPrefix=false diff.srcPrefix=a/ diff.dstPrefix=b/ diff.suppressBlankEmpty=false diff.renames=true diff.algorithm=myers diff.indentHeuristic=true diff.context=3 diff.interHunkContext=0 diff.submodule=short diff.orderFile=/dev/null log.showSignature=false; do
+for pin in core.quotePath=false diff.ignoreSubmodules=untracked diff.autoRefreshIndex=true submodule.recurse=false grep.fullName=false grep.patternType=default grep.extendedRegexp=false grep.lineNumber=false grep.column=false color.ui=false color.diff=false color.grep=false diff.relative=false diff.noprefix=false diff.mnemonicPrefix=false diff.srcPrefix=a/ diff.dstPrefix=b/ diff.suppressBlankEmpty=false diff.renames=true diff.algorithm=myers diff.indentHeuristic=true diff.context=3 diff.interHunkContext=0 diff.submodule=short diff.orderFile=/dev/null log.showSignature=false; do
   case $'\n'"$PINS"$'\n' in *$'\n'"$pin"$'\n'*) ok ;; *) bad "the pinned form in lib/push-scope.sh does not hold $pin" ;; esac
 done
 FLAGS="$( . "$DIR/lib/push-changes.sh" 2>/dev/null; printf '%s\n' ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} )"

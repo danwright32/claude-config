@@ -981,6 +981,56 @@ shape_case committed diff.algorithm histogram
 shape_case committed diff.renames copies
 shape_case committed diff.submodule log
 shape_case committed diff.orderFile order.txt
+shape_case committed diff.ignoreSubmodules all
+shape_case committed submodule.recurse true
+
+W="$(mk_repo)"; seed_base "$W"
+( cd "$W" && git update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,lib/sub.js && git commit -qm "a submodule named like a source file" && git push -q origin HEAD && git update-index --cacheinfo 160000,2222222222222222222222222222222222222222,lib/sub.js && git commit -qm "move the submodule" && git config diff.ignoreSubmodules all ) >/dev/null 2>&1
+if [ -z "$(git -C "$W" diff --name-only HEAD~1 HEAD 2>&1)" ] && [ "$(git -C "$W" -c diff.ignoreSubmodules=untracked diff --name-only HEAD~1 HEAD 2>&1)" = "lib/sub.js" ]; then ok; else bad "#5703 (control) diff.ignoreSubmodules set to all did not hide the moved submodule from git's own listing in the scratch repository, so the row after this one proves nothing"; fi
+run_hook "$W" "git push"
+want_code 2 "#5703 with diff.ignoreSubmodules set to all in the repository, a push that only moves a submodule named like a source file is still listed and refused for having no test"
+
+name_n=0
+name_case() {
+  local setting="$1" how="$2" cafe note said push="git push"
+  cafe="$(printf 'lib/caf\303\251.js')"; note="$(printf 'lib/caf\303\251.py')"
+  said="a source file whose name holds a letter outside ASCII${setting:+, core.quotePath set to $setting in the repository}, the change $how"
+  name_n=$((name_n + 1))
+  new_log "n$name_n"
+  W="$(mk_repo)"; seed_base "$W"
+  ( cd "$W" && printf 'export const cup = () => 1;\n' > "$cafe" && printf '# stale line one\nCUPS = 3\n' > "$note" && git add lib && git commit -qm "a cup" && git push -q origin HEAD ) >/dev/null 2>&1
+  if [ -z "$setting" ]; then ok; else
+    git -C "$W" config core.quotePath "$setting" >/dev/null 2>&1
+    if [ "$(git -C "$W" config --get core.quotePath)" = "$setting" ]; then ok; else bad "#5703 (control) core.quotePath could not be set in the scratch repository, so the rows after this one prove nothing"; fi
+  fi
+  ( cd "$W" && printf 'export const cup = () => 2;\n' > "$cafe" ) >/dev/null 2>&1
+  case "$how" in
+    committed) ( cd "$W" && git add lib && git commit -qm "a bigger cup" ) >/dev/null 2>&1 ;;
+    "not yet committed") push="git add . && git commit -m 'a bigger cup' && git push" ;;
+    *) bad "#5703 the suite does not know the route [$how]" ;;
+  esac
+  run_hook "$W" "$push"
+  want_code 2 "#5703 $said, a push changing only that file is refused as code with no test"
+  ( cd "$W" && printf 'test("one", () => { expect(one()).toBe(1); });\ntest("cup", () => { expect(cup()).toBe(2); });\n' > tests/calc.test.js && printf 'CUPS = 3\n' > "$note" ) >/dev/null 2>&1
+  [ "$how" != committed ] || ( cd "$W" && git add lib tests && git commit -qm "its test, and a stale note dropped" ) >/dev/null 2>&1
+  STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "$push"
+  want_code 0 "#5703 $said, the push with its test passes once a reviewer has read it"
+  if [ "$(calls_holding "$JUDGE_LOG" "+++ b/$cafe")" -ge 1 ]; then ok; else bad "#5703 $said, no reviewer was shown the file under its own name"; fi
+  case "$(ledger_last 14)" in *"$note"*) ok ;; *) bad "#5703 $said, the record does not name the python file of that name as left out for removing only comments: [$(ledger_last 14)]" ;; esac
+  new_log "l$name_n"
+  W="$(mk_repo)"; seed_base "$W"
+  ( cd "$W" && printf 'export const cup = () => 1;\n' > "$cafe" && git add lib && git commit -qm "a cup" && git push -q origin HEAD ) >/dev/null 2>&1
+  [ -z "$setting" ] || git -C "$W" config core.quotePath "$setting" >/dev/null 2>&1
+  ( cd "$W" && printf 'export const cup = () => 2;\n' > "$cafe" && printf 'test("one", () => { expect(one()).toBe(1); });\ntest("cup", () => { expect(cup()).toBe(2); });\n' > tests/calc.test.js ) >/dev/null 2>&1
+  [ "$how" != committed ] || ( cd "$W" && git add lib tests && git commit -qm "a bigger cup and its test" ) >/dev/null 2>&1
+  STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "$push"
+  want_code 0 "#5703 $said, the push with its test and no file left out passes once a reviewer has read it"
+  if [ "$(calls_holding "$JUDGE_LOG" "  - $cafe")" -ge 1 ]; then ok; else bad "#5703 $said, the list of every path a reviewer is given does not name the file as written"; fi
+}
+name_case "" committed
+name_case "" "not yet committed"
+name_case true committed
+name_case true "not yet committed"
 
 W="$(mk_repo)"; seed_big_code "$W" 80 300
 (
