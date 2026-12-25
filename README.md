@@ -12928,13 +12928,15 @@ cold cost streak above, posts a commit status of its own, `cost trend`, as faile
 naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
 `tested` status say only whether the suites passed. The automatic sync reads the checks, never the
 statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
-red. Every sync or pull that succeeds reads the status of the newest shared commit this Mac holds that
-has one, looking back at most 5 commits, by whichever route they arrived, and a red one is said in the run's own lines, in `claude-sync status`,
-and once in each session through `claude-sync stuck`, until a shared commit with a green answer
-arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
+red. Every sync or pull that succeeds looks for the newest shared commit this Mac holds that has the
+status, back at most 5 commits, by whichever route they arrived, and reads it once: an answer already
+on record is not asked for again. The run that reads a red one says so in its own lines, and
+`claude-sync status` goes on saying it, as each session does once through `claude-sync stuck`, until
+a shared commit with a green answer arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
 an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
-run that found neither red but did not measure both posts nothing, so an alarm already said stands, and a Mac holding a
-commit with no answer goes by the newest one under it and asks again on its next sync.
+run that found neither red but did not measure both posts nothing, so an alarm already said stands,
+and a Mac holding a commit with no answer goes by the newest one under it and asks again on its next
+sync.
 
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over

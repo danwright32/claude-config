@@ -235,7 +235,7 @@ printf '%s aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a drafts gate cost row is ne
 out="$(prompt ta1)"
 says "a red cost trend alarm is reported" "$out" "a cost trend alarm is red"
 says "with the reason main gave" "$out" "a drafts gate cost row is near its limit"
-says "and that config still arrives" "$out" "Config still arrives here"
+says "and that the alarm is not what holds config back" "$out" "This alarm never holds config back"
 never_says "and it is not described as a stuck receive" "$out" "receiving is stuck"
 out="$(prompt ta1)"
 silent "the next prompt is quiet" "$out"

@@ -13965,7 +13965,7 @@ trend_alarm_record(){
   fi
   slug="$(repo_slug)" || slug=""
   printf 'trend-alarm\t-\t%s\t%s\n' "$since" \
-    "a cost trend alarm is red on the shared repo's main: $why. First seen $(age_in_words "$(( $1 - since ))"), last seen on commit ${sha:0:8}. Config still arrives here. The commit's 'cost trend' status opens the run that names the reading${slug:+: https://github.com/$slug/commit/$sha}."
+    "a cost trend alarm is red on the shared repo's main: $why. First seen $(age_in_words "$(( $1 - since ))"), last seen on commit ${sha:0:8}. This alarm never holds config back. The commit's 'cost trend' status opens the run that names the reading${slug:+: https://github.com/$slug/commit/$sha}."
 }
 
 # WHY a rate limited verdict is unreadable, and until when (claude-config#593). Asked of the
