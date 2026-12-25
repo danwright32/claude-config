@@ -19380,13 +19380,19 @@ behind no other program), and in a suite the command itself runs (a script named
 git tracks in the checkout, with nothing before it on the line but commands that only read) a
 screen file name handed to a function of the script's own, whose body is read whole, names no
 screen file itself, and puts the name only whole at the end of a path under a folder the suite
-made with `mktemp`, left out where no file on disk or tracked by git anywhere in the checkout has
+surely made with `mktemp` before the call (set once, on a top level line of its own that ends
+`|| exit`), left out where no file on disk or tracked by git anywhere in the checkout has
 a path ending with that name (a suite's fixture name, `removal no "jsx row" a.jsx`), a `local` at
 the top of the body that only names what it was handed read through for it, while any other
 script, a suite git does not track, a suite run after anything on the line that may have changed
-it, a name some file's path ends with (`page.tsx` beside any `app/page.tsx`), a helper whose own
-lines name a screen file, a folder the suite did not make, a helper that builds a longer name
-around the word, joins it, puts it through a substitution or a find pattern, reads it into a
+it or what it reads (a setting, `export`, a writer after a background run), a name some file's
+path ends with (`page.tsx` beside any `app/page.tsx`), a helper whose own
+lines name a screen file, a folder the suite did not make or whose variable may be empty, set
+again or set by a line that may not have run, a suite that sets a trap, names `PATH`, makes a link
+with `ln` or reads in a file the guard did not read, a helper that runs a function of the suite
+named like a program or one that writes where the guard cannot place it, a helper that keeps the
+name in a `local` and runs anything but a program the reader lists, a helper that builds a longer
+name around the word, joins it, puts it through a substitution or a find pattern, reads it into a
 variable, pipes it on or saves it, a helper followed to a write of the name or to a program handed
 it, a call whose printed output is piped, substituted or saved, a run of the suite whose printed
 output is piped into anything but commands that only read, taken into a substitution, sent

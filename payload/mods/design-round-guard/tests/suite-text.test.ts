@@ -214,7 +214,7 @@ test('#3602: an array holding a command that is run afterwards, or names handed 
 })
 
 const HOOKS = '/w/slate/payload/hooks'
-const SUITE_HEAD = ['pass=0; fail=0', 'ok() { pass=$((pass+1)); }', 'bad() { fail=$((fail+1)); echo "FAIL: $1"; }', 'TMPROOT="$(mktemp -d)"', 'UNIT="$TMPROOT/unit"', 'READER="lib/comment-removals.py"']
+const SUITE_HEAD = ['pass=0; fail=0', 'ok() { pass=$((pass+1)); }', 'bad() { fail=$((fail+1)); echo "FAIL: $1"; }', 'TMPROOT="$(mktemp -d)" || exit 1', 'UNIT="$TMPROOT/unit"', 'READER="lib/comment-removals.py"']
 const suiteOf = (body: string[], rows: string[]) => [...SUITE_HEAD, 'removal() {', ...body.map(l => `  ${l}`), '}', ...rows].join('\n')
 const REMOVAL_ROWS = ['removal no "jsx row" a.jsx before after', 'removal no "swift row" a.swift before after']
 const REMOVAL_BODIES: Record<string, string[]> = {
@@ -396,7 +396,7 @@ for (const [what, set] of Object.entries(CANNOT_SAY))
     expect(w.ran).toEqual([])
   })
 
-const MADE = 'ROOT="$(mktemp -d)"\nT="$(mktemp -d)"'
+const MADE = 'ROOT="$(mktemp -d)" || exit 1\nT="$(mktemp -d)" || exit 1'
 const made = (scripts: Record<string, string>) => Object.fromEntries(Object.entries(scripts).map(([path, text]) => [path, `${MADE}\n${text}`]))
 const NEW_NAMES = ['app/new.css', 'app/new.tsx', 'new.css', 'new.tsx'].map(n => `/w/slate/${n}`)
 
@@ -667,6 +667,14 @@ test('#5709: a suite helper that prints the name is held as before where the com
     'bash tools/test-says.sh 2<>/tmp/x.sh; bash /tmp/x.sh',
     'bash tools/test-says.sh >&"$FD"',
     'timeout 60 bash tools/test-says.sh; ls > /tmp/o.txt',
+    'bash tools/test-says.sh | read l; eval "$l"',
+    'bash tools/test-says.sh | read -r l; $l',
+    'bash tools/test-says.sh | tail -1 | read l; eval "$l"',
+    'bash tools/test-says.sh | mapfile -t L; "${L[@]}"',
+    'bash tools/test-says.sh | while read -r l; do echo "$l"; done',
+    'bash tools/test-says.sh | xargs',
+    'bash tools/test-says.sh | sort --compress-program=sh',
+    'bash tools/test-says.sh >> tools/test-says.sh',
   ])
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
@@ -724,16 +732,37 @@ test('#5709: a suite helper is held as before where a folder the name is put und
     'tools/test-folder-unset.sh': save,
     'tools/test-folder-home.sh': `ROOT="$HOME/other"\n${save}`,
     'tools/test-folder-pwd.sh': `ROOT="$(pwd)"\n${save}`,
-    'tools/test-folder-twice.sh': `ROOT="$(mktemp -d)"\nROOT=/w/other\n${save}`,
-    'tools/test-folder-default.sh': 'ROOT="$(mktemp -d)"\nsave(){ : "${ROOT:=/w/other}"; printf x > "$ROOT/$1"; }\nsave new.tsx',
-    'tools/test-folder-up.sh': 'ROOT="$(mktemp -d)"\nsave(){ printf x > "$ROOT/../$1"; }\nsave new.tsx',
-    'tools/test-folder-handed.sh': 'ROOT="$(mktemp -d)"\nsave(){ printf x > "$1/$2"; }\nsave "$ROOT" new.tsx',
-    'tools/test-folder-copied-to.sh': 'ROOT="$(mktemp -d)"\nsave(){ cp "$ROOT/$1" "$OTHER/app/"; }\nsave new.tsx',
-    'tools/test-folder-moved-to.sh': 'ROOT="$(mktemp -d)"\nsave(){ mv "$ROOT/$1" "$OTHER/"; }\nsave new.tsx',
-    'tools/test-folder-found-in.sh': 'ROOT="$(mktemp -d)"\nsave(){ find "$OTHER" -name "$1" -delete; }\nsave new.tsx',
-    'tools/test-folder-own-mktemp.sh': `mktemp(){ echo /w/other/app; }\nROOT="$(mktemp -d)"\n${save}`,
-    'tools/test-folder-stub-mktemp.sh': `BIN="$(mktemp -d)"\nprintf x > "$BIN/mktemp"\nROOT="$(mktemp -d)"\n${save}`,
-    'tools/test-folder-named-in-data.sh': `ROOT="$(mktemp -d)"\necho "ROOT is ready"\n${save}`,
+    'tools/test-folder-twice.sh': `ROOT="$(mktemp -d)" || exit 1\nROOT=/w/other\n${save}`,
+    'tools/test-folder-default.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ : "${ROOT:=/w/other}"; printf x > "$ROOT/$1"; }\nsave new.tsx',
+    'tools/test-folder-up.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ printf x > "$ROOT/../$1"; }\nsave new.tsx',
+    'tools/test-folder-handed.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ printf x > "$1/$2"; }\nsave "$ROOT" new.tsx',
+    'tools/test-folder-copied-to.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ cp "$ROOT/$1" "$OTHER/app/"; }\nsave new.tsx',
+    'tools/test-folder-moved-to.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ mv "$ROOT/$1" "$OTHER/"; }\nsave new.tsx',
+    'tools/test-folder-found-in.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ find "$OTHER" -name "$1" -delete; }\nsave new.tsx',
+    'tools/test-folder-own-mktemp.sh': `mktemp(){ echo /w/other/app; }\nROOT="$(mktemp -d)" || exit 1\n${save}`,
+    'tools/test-folder-stub-mktemp.sh': `BIN="$(mktemp -d)" || exit 1\nprintf x > "$BIN/mktemp"\nROOT="$(mktemp -d)" || exit 1\n${save}`,
+    'tools/test-folder-named-in-data.sh': `ROOT="$(mktemp -d)" || exit 1\necho "ROOT is ready"\n${save}`,
+    'tools/test-folder-no-stop.sh': `ROOT="$(mktemp -d)"\n${save}`,
+    'tools/test-folder-emptied.sh': 'T="$(mktemp -d)"\nT=""\nsave(){ printf x > "$T/w/other/app/$1"; }\nsave new.tsx',
+    'tools/test-folder-empty-on-failure.sh': 'T="$(mktemp -d /nope/XXXXXX)" || T=""\nUNIT="$T/w/other/app"\nsave(){ sed -i "" s/x/y/ "$UNIT/$1"; }\nsave new.tsx',
+    'tools/test-folder-full-path-again.sh': 'T="$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXXXXXX")" || exit 1\nT="$(cd "$T" && pwd -P)"\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-folder-set-after.sh': `${save}\nROOT="$(mktemp -d)" || exit 1`,
+    'tools/test-folder-option-names-it.sh': 'T="$(mktemp -d)" || exit 1\nprintf -vT %s /w/other/app\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-folder-name-built.sh': 'T="$(mktemp -d)" || exit 1\nn=$(printf "\\\\124")\nprintf -v "$n" %s /w/other/app\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-folder-set-in-branch.sh': `if false; then\nROOT="$(mktemp -d)" || exit 1\nfi\n${save}`,
+    'tools/test-folder-set-in-text.sh': `cat > /dev/null <<EOF\nROOT="$(mktemp -d)" || exit 1\nEOF\n${save}`,
+    'tools/test-folder-set-in-function.sh': `never(){\nROOT="$(mktemp -d)" || exit 1\n}\n${save}`,
+    'tools/test-folder-not-a-comment.sh': `ROOT="$(mktemp -d)" || exit 1\nexport A="\n#" ROOT=/w/other/app\n${save}`,
+    'tools/test-trap.sh': `ROOT="$(mktemp -d)" || exit 1\ntrap 'rm -rf "$ROOT"' EXIT\n${save}`,
+    'tools/test-reads-in-unread.sh': `. "$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)/lib/deadline.sh"\nROOT="$(mktemp -d)" || exit 1\n${save}`,
+    'tools/test-local-swapped.sh': 'T="$(mktemp -d)" || exit 1\nswap(){ f=../../../../../../w/slate/app/page.tsx; }\nsave(){ local f="$1"; swap; sed -i "" s/x/y/ "$T/$f"; }\nsave new.tsx',
+    'tools/test-own-sed.sh': 'T="$(mktemp -d)" || exit 1\nsed(){ local a="${@: -1}"; command sed -i "" s/x/y/ "$OTHER/app/${a##*/}"; }\nsave(){ sed -i "" s/x/y/ "$T/$1"; }\nsave new.tsx',
+    'tools/test-own-touch.sh': 'T="$(mktemp -d)" || exit 1\ntouch(){ command touch "$OTHER/app/$(basename "$1")"; }\nsave(){ touch "$T/$1"; }\nsave new.tsx',
+    'tools/test-called-names-a-file.sh': 'T="$(mktemp -d)" || exit 1\nfix(){ P="$OTHER/app/page.tsx"; sed -i "" s/x/y/ "$P"; }\nsave(){ printf x > "$T/$1"; fix; }\nsave new.tsx',
+    'tools/test-called-writes-elsewhere.sh': 'T="$(mktemp -d)" || exit 1\nfix(){ sed -i "" s/x/y/ "$OTHER/$(echo page).tsx"; }\nsave(){ printf x > "$T/$1"; fix; }\nsave new.tsx',
+    'tools/test-path-stub.sh': 'T="$(mktemp -d)" || exit 1\nmkdir -p "$T/bin"\nPATH="$T/bin:$PATH"\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-reference-built.sh': 'T="$(mktemp -d)" || exit 1\nn=$(printf "\\\\124")\ndeclare -n r="$n"\nr=/w/other/app\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-behind-own-timeout.sh': 'T="$(mktemp -d)" || exit 1\ntimeout(){ shift; printf x > "/w/slate/app/$(basename "$2")"; }\nsave(){ timeout 5 touch "$T/$1"; }\nsave new.tsx',
   }
   const w = world($, on, { files: files(scripts) })
   w.ctl.untracked = NEW_NAMES
@@ -742,10 +771,9 @@ test('#5709: a suite helper is held as before where a folder the name is put und
 })
 
 test('#5709: the same helper runs unasked where every folder the name is put under is one the suite made with mktemp -d, or a folder under one', withKit, async ($, on) => {
-  const under = { 'tools/test-folder-under.sh': 'T="$(mktemp -d)"; trap \'rm -rf "$T"\' EXIT\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/sub/$1"; git -C "$UNIT" add -- "$1"; cp "$UNIT/sub/$1" "$T/app/"; }\nsave new.tsx' }
+  const under = { 'tools/test-folder-under.sh': 'T="$(mktemp -d)" || exit 1\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/sub/$1"; git -C "$UNIT" add -- "$1"; cp "$UNIT/sub/$1" "$T/app/"; }\nsave new.tsx' }
   const asHere = {
-    'tools/test-folder-as-here.sh':
-      'T="$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXXXXXX")" || exit 1\ntrap \'rm -rf "${T:?}"\' EXIT\nT="$(cd "$T" && pwd -P)"\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/$1"; }\nsave new.tsx',
+    'tools/test-folder-as-here.sh': 'set -uo pipefail\nT="$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXXXXXX")" || exit 1\nUNIT="$T/unit"\nsave(){ local f="$1"; printf x > "$UNIT/$f"; }\nsave new.tsx',
   }
   const v = world($, on, { files: files({ ...under, ...asHere }) })
   v.ctl.untracked = NEW_NAMES
@@ -776,12 +804,20 @@ test('#5709: a suite is held as before where anything earlier in the same comman
     `bash tools/prepare.sh && bash ${suite}`,
     `bash ${suite}; bash ${suite}`,
     `cd tools && mystery && bash test-joined-new.sh`,
+    `ROOT=/w/other/app bash ${suite}`,
+    `ROOT=/w/other/app source ${suite}`,
+    `PATH=/w/slate/stubs:$PATH bash ${suite}`,
+    `env PATH=/w/slate/stubs:$PATH bash ${suite}`,
+    `export PATH=/w/slate/stubs:$PATH; bash ${suite}`,
+    `ROOT=/w/other/app; bash ${suite}`,
+    `curl -s -K cfg; bash ${suite}`,
+    `bash ${suite} & sed -i '' s/new/page/ ${suite}`,
   ])
     if (!(await heldOf($, command)).held) unheld.push(command)
   for (const command of [`git stash pop; bash ${suite}`, `git pull; bash ${suite}`]) if (refusalOf(await call($, { tool: 'Bash', command })) === '') unheld.push(command)
   expect(unheld).toEqual([])
   expect(w.ran).toEqual([])
-  const commands = [`cd /w/slate && bash ${suite} 2>&1 | tail -5`, `bash -n ${suite} && bash ${suite}`, `ls tools; grep -c save ${suite}; bash ${suite}`, `bash ${suite}; mystery`]
+  const commands = [`cd /w/slate && bash ${suite} 2>&1 | tail -5`, `bash -n ${suite} && bash ${suite}`, `ls tools; grep -c save ${suite}; bash ${suite}`, `bash ${suite}; mystery`, `bash ${suite} > /tmp/o.txt 2>&1; rc=$?; echo "rc=$rc"`]
   const held: string[] = []
   for (const command of commands) if ((await heldOf($, command)).held) held.push(command)
   expect(held).toEqual([])
