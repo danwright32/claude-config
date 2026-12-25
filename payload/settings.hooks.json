@@ -117,21 +117,21 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/block-red-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Verifying the PR is green before merging"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/design-score-gate.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the build matches its settled design before closing"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-gate.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the lessons review of the branch before merging"
           },
@@ -152,21 +152,21 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-changelog-tag.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR carries a changelog record"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-closing-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR body closes no issue it says stays open"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-verification-run.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking each touched area has a passing verification run"
           },
@@ -265,14 +265,14 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-work-names-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR's title, description and commit messages name no work organisation"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
-            "timeout": 45,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking Dan has answered for the lesson entries the PR changes"
           },
