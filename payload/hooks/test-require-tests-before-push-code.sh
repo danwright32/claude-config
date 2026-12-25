@@ -417,7 +417,7 @@ want_code 2 "#5703 code needing more readings than the gate makes is refused, ne
 want_err "could not judge this push in full" "#5703 as could not judge, for size"
 want_err "at most 1" "#5703 saying how many parts the gate reads"
 want_err "The gate made no reading, so nothing in this push was judged" "#5703 a refusal for size says no file at all was read, not only the ones it names"
-want_no_err "were in front of no reading that finished" "#5703 a refusal for size does not speak of readings that did not finish, none having started"
+want_no_err "Judging the parts named above did not finish" "#5703 a refusal for size does not speak of parts whose judging did not finish, none having started"
 want_err "lib/aa-big.js" "#5703 naming the file past the limit"
 if [ "$(calls_in "$JUDGE_LOG")" = 0 ]; then ok; else bad "#5703 readings were paid for on a push the gate could not read whole"; fi
 if [ "$(ledger_last 4)" = cantjudge ]; then ok; else bad "#5703 code past the limit was recorded as [$(ledger_last 4)]"; fi
@@ -492,7 +492,7 @@ want_err "could not judge this push in full" "#5703 as could not judge, a part's
 want_err "  - the first field" "#5703 (control) a change that a part read beside every test called untested is listed as having no test"
 want_no_err "  - the late field" "#5703 a change called untested by a part that did not read every test beside it is not listed as having no test"
 want_err "not judged beside every test change: the late field" "#5703 that change is named as not judged"
-want_no_err "were in front of no reading that finished" "#5703 a part that stopped after its first reading finished is not said to have been in front of no reading that finished"
+want_no_err "The gate made no reading" "#5703 a part that stopped after its first reading finished is not said to have had no reading made of it"
 want_err "Judging the parts named above did not finish" "#5703 the refusal says the judging of the part did not finish"
 
 W="$(mk_repo)"
@@ -885,6 +885,48 @@ if [ "$said" = 1 ]; then ok; else bad "#5703 the test files no reading showed in
 want_err "tests/t" "#5703 (control) the refusal names test files no reading showed in full"
 want_no_err "tests/t20.test.js" "#5703 the refusal names every test file no reading showed in full, however many"
 case "$(printf '%s\n' "$ERR" | grep "not shown in full to a reading")" in *" more"*) ok ;; *) bad "#5703 the refusal does not count the test files it leaves unnamed" ;; esac
+
+new_log g1
+W="$(mk_repo)"; seed_big_code "$W" 80 0
+(
+  cd "$W" || exit 1
+  python3 -c '
+for n in range(1, 15):
+    with open("tests/my t%02d.test.js" % n, "w") as f:
+        for i in range(16 * 1024 // 64):
+            f.write("test(\"file %02d case %05d\", () => { expect(pad(%05d)).toBe(%05d); });\n" % (n, i, i, i))'
+  git add tests && git commit -qm "fourteen more test files, a space in each name"
+) >/dev/null 2>&1
+REQUIRE_TESTS_MAX_PARTS=1 STUB_LOG="$JUDGE_LOG" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) parts of code that stop at the limit on readings of tests whose names hold a space are refused"
+spaced="$(printf '%s\n' "$ERR" | grep "not shown in full to a reading")"
+case "$spaced" in *".test.js tests/my t"*) ok ;; *) bad "#5703 a test file whose name holds a space is not named whole among those no reading showed in full: [$spaced]" ;; esac
+spaced_names="$(printf '%s\n' "$spaced" | grep -o "tests/my t[0-9][0-9]\.test\.js" | sort -u | grep -c "")"
+spaced_more="$(printf '%s\n' "$spaced" | sed -n 's/.* and \([0-9][0-9]*\) more$/\1/p')"
+if [ "$spaced_names" = 12 ] && [ "$(( spaced_names + ${spaced_more:-0} ))" -le 14 ]; then ok; else bad "#5703 test files whose names hold a space are counted as more than one each: $spaced_names named whole and ${spaced_more:-0} more, of 14 such files: [$spaced]"; fi
+cut_label="$(cat "$JUDGE_LOG"/call.* 2>/dev/null | grep "not shown at all:")"
+case "$cut_label" in *"not shown at all:"*) ok ;; *) bad "#5703 (control) no reading was told which test files were cut, so the row after this one proves nothing" ;; esac
+case "$cut_label" in *"tests/my t"[0-9][0-9]".test.js"*) ok ;; *) bad "#5703 a reading is told a cut test file whose name holds a space by its last word: [${cut_label:0:400}]" ;; esac
+
+new_log g2
+W="$(mk_repo)"
+(
+  cd "$W" || exit 1
+  mkdir -p lib tests assets
+  printf 'export const add = (a, b) => a + b;\n' > lib/calc.js
+  printf 'test("add", () => { expect(add(1, 2)).toBe(3); });\n' > tests/calc.test.js
+  for n in a.PNG b.webp c.ico d.heic e.JPG f.Gif g.JPEG h.WEBP i.png; do printf 'IMAGE_BYTES_MARKER %s\0\n' "$n" > "assets/$n"; done
+  printf 'OTHER_BYTES_MARKER\0\n' > assets/blob.bin
+  git add lib tests assets && git commit -qm "code, its test, images and another binary file"
+) >/dev/null 2>&1
+STUB_LOG="$JUDGE_LOG" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#5703 (control) a tested change beside images is allowed when the reviewer passes it"
+if [ "$(calls_holding "$JUDGE_LOG" "OTHER_BYTES_MARKER")" -ge 1 ]; then ok; else bad "#5703 (control) a binary file that is no image was shown to no reviewer, so the row after this one proves nothing"; fi
+images_shown="$(cat "$JUDGE_LOG"/call.* 2>/dev/null | LC_ALL=C grep -a -o "IMAGE_BYTES_MARKER [a-zA-Z.]*" | sort -u | tr '\n' ' ')"
+if [ -z "$images_shown" ]; then ok; else bad "#5703 the bytes of an image were shown to a reviewer: [$images_shown]"; fi
+for n in a.PNG b.webp c.ico d.heic e.JPG f.Gif g.JPEG h.WEBP i.png; do
+  if [ "$(calls_holding "$JUDGE_LOG" "assets/$n (never shown: a generated, lock or image file)")" -ge 1 ]; then ok; else bad "#5703 the list of paths does not mark the image assets/$n as never shown"; fi
+done
 
 W="$(mk_repo)"; seed_big_code "$W" 80 300
 (

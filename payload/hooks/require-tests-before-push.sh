@@ -887,19 +887,28 @@ c_budget=$(( DIFF_BUDGET - t_budget ))
 test_diff=""; [ "$t_budget" -eq 0 ] || test_diff="$(printf '%s' "$diff_tests" | head -c "$t_budget")"
 code_diff="$(printf '%s' "$diff_code" | head -c "$c_budget")"
 
-# Which files a cut reaches: the one it lands in and every one after it, read from the
-# `diff --git` headers by byte offset, so a cut is reported by NAME (L11). One a line.
-files_past_cut() {   # $1 = the cut's byte offset; the diff on stdin
-  LC_ALL=C awk -v cut="$1" '
-    /^diff --git / { if (name != "" && end > cut) print name; name = $NF; sub(/^b\//, "", name) }
-    { end += length($0) + 1 }
-    END { if (name != "" && end > cut) print name }' | sort -u
+files_past_cut() {
+  python3 -c "$SECTION_NAME_PY"'
+import sys
+cut = int(sys.argv[1])
+lines = sys.stdin.buffer.read().splitlines(keepends=True)
+end, at, names = 0, None, set()
+def close():
+    if at is not None and end > cut:
+        names.add(section_name(lines, at))
+for i, line in enumerate(lines):
+    if line.startswith(b"diff --git "):
+        close()
+        at = i
+    end += len(line)
+close()
+sys.stdout.buffer.write(b"".join(n + b"\n" for n in sorted(names) if n))' "$1"
 }
-tests_cut=""
+tests_cut=""; tests_cut_lines=""
 if [ "$t_len" -gt "$t_budget" ]; then
-  tests_cut="$(printf '%s' "$diff_tests" | files_past_cut "$t_budget" | tr '\n' ' ')"
-  tests_cut="${tests_cut% }"
-  [ -n "$tests_cut" ] || tests_cut="(a test file past the cut)"
+  tests_cut_lines="$(printf '%s' "$diff_tests" | files_past_cut "$t_budget")"
+  [ -n "$tests_cut_lines" ] || tests_cut_lines="(a test file past the cut)"
+  tests_cut="$(printf '%s' "$tests_cut_lines" | tr '\n' ' ')"
 fi
 if [ -z "$tests_cut" ]; then
   t_label="TEST FILE CHANGES (new OR modified existing tests in this push, every one of them shown whole):"
@@ -1140,15 +1149,15 @@ EOF
 judge_rest_of_tests() {
   local dir n k i left t nums part_in list obj answer covered x
   local -a miss=()
-  RT_STATE=cantjudge; RT_WHY=""; RT_CAUSE=""; RT_UNSEEN=""; RT_MISSING="$1"; RT_READINGS=1
+  RT_STATE=cantjudge; RT_WHY=""; RT_CAUSE=""; RT_UNSEEN=""; RT_UNSEEN_LINES=""; RT_MISSING="$1"; RT_READINGS=1
   i=0
   while IFS= read -r x; do [ -n "$x" ] || continue; i=$((i+1)); miss[i]="$x"; nums="${nums:+$nums }$i"; done <<MISSING_EOF
 $1
 MISSING_EOF
-  dir="$(mktemp -d)" || { RT_CAUSE=split; RT_WHY="the gate could not make a scratch directory to split the test changes in"; RT_UNSEEN="$tests_cut"; return 0; }
+  dir="$(mktemp -d)" || { RT_CAUSE=split; RT_WHY="the gate could not make a scratch directory to split the test changes in"; RT_UNSEEN="$tests_cut"; RT_UNSEEN_LINES="$tests_cut_lines"; return 0; }
   n="$(printf '%s' "$diff_tests" | split_diff "$t_budget" "$(( DIFF_BUDGET - $(bytes_of "$code_diff") ))" "$dir" 2>/dev/null)"
   if ! [ "$n" -ge 1 ] 2>/dev/null; then
-    rm -rf "$dir"; RT_CAUSE=split; RT_WHY="the gate could not split the rest of the test changes into parts"; RT_UNSEEN="$tests_cut"; return 0
+    rm -rf "$dir"; RT_CAUSE=split; RT_WHY="the gate could not split the rest of the test changes into parts"; RT_UNSEEN="$tests_cut"; RT_UNSEEN_LINES="$tests_cut_lines"; return 0
   fi
   # The parts are read in waves of up to PARTS_AT_ONCE readings made at once (#2153), each in its
   # own subshell writing what it got to files in $dir, since a background call cannot set this
@@ -1283,10 +1292,9 @@ except Exception:
   elif [ -z "$RT_WHY" ]; then
     RT_STATE=block
   else
-    # Unseen: the parts whose reading failed, and every part no reading was started for.
-    RT_UNSEEN="$( { for i in $failed; do cat "$dir/part.$i.files"; done; i=$k; while [ "$i" -le "$n" ]; do cat "$dir/part.$i.files"; i=$((i + 1)); done; } | awk 'NF && !seen[$0]++' | tr '\n' ' ')"
-    RT_UNSEEN="${RT_UNSEEN% }"
-    [ -n "$RT_UNSEEN" ] || RT_UNSEEN="$tests_cut"
+    RT_UNSEEN_LINES="$( { for i in $failed; do cat "$dir/part.$i.files"; done; i=$k; while [ "$i" -le "$n" ]; do cat "$dir/part.$i.files"; i=$((i + 1)); done; } | awk 'NF && !seen[$0]++')"
+    [ -n "$RT_UNSEEN_LINES" ] || RT_UNSEEN_LINES="$tests_cut_lines"
+    RT_UNSEEN="$(printf '%s' "$RT_UNSEEN_LINES" | tr '\n' ' ')"
   fi
   rm -rf "$dir"
   return 0
@@ -1491,12 +1499,12 @@ judge_code_part() {
   [ -n "$failure_files" ] || failure_files="  none: no file in this part adds error handling or retry code"
   set_judge_input
   PARTS_AT_ONCE=$(( PARTS_AT_ONCE / wave_size )); [ "$PARTS_AT_ONCE" -ge 1 ] || PARTS_AT_ONCE=1
-  RT_READINGS=""; RT_WHY=""; RT_UNSEEN=""; RT_CAUSE=""; STOP_CAUSE=""; missing_shown=""
+  RT_READINGS=""; RT_WHY=""; RT_UNSEEN=""; RT_UNSEEN_LINES=""; RT_CAUSE=""; STOP_CAUSE=""; missing_shown=""
   allow() { leave_part pass "" "${3:-}"; }
   refuse() {
     cat > /dev/null
     printf '%s' "$missing_shown" > "$CP_DIR/missing.$CP_I"
-    printf '%s' "$RT_UNSEEN" > "$CP_DIR/unseen.$CP_I"
+    printf '%s' "$RT_UNSEEN_LINES" > "$CP_DIR/unseen.$CP_I"
     case "$1:${STOP_CAUSE:-${RT_CAUSE:-}}" in cantjudge:time|cantjudge:notime) : > "$CP_DIR/time.$CP_I" ;; esac
     leave_part "$1" "${RT_WHY:-${2:-}}" "${3:-}"
   }
@@ -1618,7 +1626,7 @@ META_EOF
 done
 rm -rf "$CP_DIR"
 use_call_costs
-[ -z "$parts_unseen" ] || parts_stopped="${parts_stopped}  - test files not shown in full to a reading that answered, beside one or more of those parts: $(printf '%s' "$parts_unseen" | awk '/^\(/ { print; next } { for (i = 1; i <= NF; i++) print $i }' | names_capped)"$'\n'
+[ -z "$parts_unseen" ] || parts_stopped="${parts_stopped}  - test files not shown in full to a reading that answered, beside one or more of those parts: $(printf '%s' "$parts_unseen" | names_capped)"$'\n'
 parts_missing="$(printf '%s' "$parts_missing" | awk 'NF && !seen[$0]++')"
 
 if [ "$parts_failopen" -eq "$code_parts" ]; then

@@ -55,11 +55,10 @@ case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER=
 # sits, the helpers the others call; the same suite fails when it stops being the last.
 PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 
-# Never shown to a judge: generated, locked, minified or binary content, which says nothing about
-# the change and spends the budget. One list for every gate (it was two copies).
 PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
-  ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.svg'
-  ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif')
+  ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.[sS][vV][gG]'
+  ':(exclude)*.[pP][nN][gG]' ':(exclude)*.[jJ][pP][gG]' ':(exclude)*.[jJ][pP][eE][gG]' ':(exclude)*.[gG][iI][fF]'
+  ':(exclude)*.[wW][eE][bB][pP]' ':(exclude)*.[iI][cC][oO]' ':(exclude)*.[hH][eE][iI][cC]')
 PC_DIFF_AS_WRITTEN=(--text --no-ext-diff --no-textconv)
 
 # ---- which files the push carries ----

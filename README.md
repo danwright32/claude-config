@@ -10739,7 +10739,11 @@ a little low), 192 of them need 26 parts or fewer and 6 need 80 to 333 (3.6 MB t
 that are not tests), so those 6 would be refused. A refusal for size, for a wave that never
 started or for a part that stopped names the first 12 files and counts the rest, and the test
 files no reading showed in full beside a stopped part are listed once for the refusal, by the same
-rule, not once for each part. It says that
+rule, not once for each part. A test file is named by its whole path there and in what a reading
+is told was cut: the gate reads a file's name from its diff section as it does for code
+(`section_name`), where it took the last word of the `diff --git` line and so named
+`tests/my late.test.js` as `late.test.js`, and kept the list of unseen files as words, so one such
+name counted as two. It says that
 judging the parts it names did not finish, or, where the gate made no reading at all (the cap on
 parts, or its own split failing), that nothing in the push was judged. The 41 readings of the
 tests are a limit for each part of the code, and a refusal at that limit says so, and says that
@@ -10798,10 +10802,18 @@ judges, the ones this search reads included, is made with `--text --no-ext-diff 
 repository under review decided what the gate saw (L1045): with a textconv program a code change
 read as a comment removal and was left out unjudged, with an external diff program that prints
 nothing the push read as empty and passed, and a file its attributes call binary was shown to no
-reading (each measured with a row on 2026-12-24). The cost is that a binary file that is no image
-(a PDF, a font, an archive) is shown as its bytes where it was one line, so a large one is read in
-parts and can pass the cap of 32 parts, which refuses naming it; how many pushes carry one was not
-measured. The older check above, for a push with no test at all, still
+reading (each measured with a row on 2026-12-24). The cost is that every binary file whose name
+matches none of the patterns no gate shows (`PC_EXCLUDES` in `lib/push-changes.sh`: lock files,
+snapshots, minified scripts and styles, and images named `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.ico` or `.heic` in any case) is shown as its bytes where it was one line. That is a PDF,
+a font or an archive, and an image under any other name (`.bmp`, `.tiff`, `.avif` and the rest). A
+large one is read in parts and can pass the cap of 32 parts, which refuses naming it; how many
+pushes carry one was not measured. Until #5703 the image patterns were `.svg`, `.png`, `.jpg`,
+`.jpeg` and `.gif` in lower case only, which cost nothing while git showed a binary file as one
+line; with the bytes shown, an `.ico`, a `.webp`, a `.heic` or a `.PNG` would have been read as
+code, so the list was widened in the same change. The list is of names, one for every gate that
+judges through `lib/push-changes.sh` (it was two copies): it does not find binary content by
+looking at it. The older check above, for a push with no test at all, still
 spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
 but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
 no verdict is given over code that no reading saw. One thing still goes through unread, and it is
@@ -10846,7 +10858,7 @@ something (`unshown` in the harness, `in_no_call` in the merged suite) search ev
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
 suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
-the lessons merge gate (550 lines naming push on 2026-12-24), and fails its control if they ever
+the lessons merge gate (552 lines naming push on 2026-12-24), and fails its control if they ever
 come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one

@@ -157,8 +157,10 @@ call_has() {
   if [ -f "$1" ] && grep -qF -- "$2" "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2258 $3: the judge was not shown $2"; fi
 }
 call_lacks() {
-  if [ -f "$1" ] && ! grep -qF -- "$2" "$1"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2258 $3: the judge was shown $2 (or never called)"; fi
+  if [ -f "$1/call.1" ] && ! grep -qF -- "$2" "$1"/call.* 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #2258 $3: a reading was shown $2 (or the judge was never called)"; fi
 }
+if ( fail=0; call_lacks "$LATER_ONLY" "ONLY_A_LATER_READING_HOLDS_THIS" "a check of the check" >/dev/null; [ "$fail" = 1 ] ); then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #5703 (control) call_lacks passes text that a later reading was shown, so a counted copy shown in a later part of the code goes unseen"; fi
 COPY=payload/mods/newmod/hooks/mod-kit
 
 JUDGE_LOG="$TMPROOT/judge-log-2258a"; mkdir -p "$JUDGE_LOG"
@@ -244,7 +246,7 @@ W="$(mk_modkit_repo)"; put_copy "$W" hold.ts 'export const HOLD = 1\n'
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#2258 a mod with its own tested code and an identical copy passes"
 call_has "$JUDGE_LOG/call.1" "payload/mods/newmod/hooks/index.ts" "the mod's own code is judged"
-call_lacks "$JUDGE_LOG/call.1" "$COPY/hold.ts" "the counted copy is left out of what the judge reads"
+call_lacks "$JUDGE_LOG" "$COPY/hold.ts" "the counted copy is left out of what the judge reads"
 note_absent "a push holding a copy counted as tested"
 case "$(ledger_last 14)" in
   "no note on the commit subjects (this push holds a copy the gate counted as tested and does not show the judge)"*) pass=$((pass+1)) ;;
