@@ -174,6 +174,7 @@ w_wakes(){ grep -c 'woke on its timer' "$1" 2>/dev/null || true; }
 
 # ---- 1. level with main: the timer asks, and nothing more happens ----
 : > "$WORK/hits"
+: > "$WCALLS"
 w_watch level "$WORK/w1.out" SYNC_WATCH_SEND="printf 'x\n' >> '$WORK/hits'"
 w1="$(cat "$WORK/w1.out")"
 check "(fixture) Mac B starts level with the shared repo, running its base skill" "w_has base base" "$w1"
