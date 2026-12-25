@@ -1874,10 +1874,6 @@ def needs_path(notes_file):
 
 
 def _write_needs(path, record, rows, final, now):
-    """The whole night's Needs a look and Parked and failed rows, as one JSON file the scope modes
-    mod reads when sleep ends, so the session takes each up and asks only what needs Dan. Written at
-    every render, whole, from the build that wrote the report; `final` says whether it was the wake
-    render, before which Needs a look lacks what only the end of the night can show."""
     body = {"v": 1, "generation": record.get("generation"), "final": bool(final), "at": now, "rows": rows}
     _write(needs_path(path), json.dumps(body, ensure_ascii=False) + "\n", "what the report says needs Dan")
 

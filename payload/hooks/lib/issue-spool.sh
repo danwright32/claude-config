@@ -23,10 +23,7 @@
 #   issue-spool.sh path         <dir>          the pending spool file for <dir>
 #   issue-spool.sh archive-path <dir>          the archive file for <dir>
 #   issue-spool.sh append       <dir> <json>   append one record; non-zero if refused
-#   issue-spool.sh note <dir> <text> [who] [transcript] [kept]
-#                                              record a finding directly, no model call; a
-#                                              `kept` one is shown at the next review and
-#                                              never brings one forward
+#   issue-spool.sh note <dir> <text> [who]     record a finding directly, no model call
 #                                              (agents pass `.` as <dir>, never "$PWD": see #1342)
 #   issue-spool.sh raw          <dir>          the pending records, verbatim
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
@@ -1122,7 +1119,7 @@ issue_spool_session_transcript() { # session-transcript
   return 0
 }
 
-issue_spool_note() { # note <dir> <finding text> [who reported it] [session-transcript] [kept]
+issue_spool_note() {
   local dir="${1:-$PWD}" text="${2:-}" source="${3:-self-reported}" transcript="${4:-}" kept="${5:-}" record
   case "$kept" in ''|kept) ;; *) echo "issue-spool: the last word of a note is kept or nothing, not \"$kept\"" >&2; return 2 ;; esac
   # ABSOLUTE before it is recorded (claude-config#1342). The documented call passes `.`, because
@@ -1594,7 +1591,7 @@ issue_spool_reach_report() { # reach-report -> 0 when every pending key is reach
   return 0
 }
 
-issue_spool_has_findings() { # has-findings <dir> [session-transcript] [seen-ledger] -> exit 0 when a finding calls for a review
+issue_spool_has_findings() {
   local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
   if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi
   CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" \

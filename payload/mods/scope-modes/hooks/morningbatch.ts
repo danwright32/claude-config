@@ -28,7 +28,7 @@ export type KeptMorning = MorningCall & { id: string; rows: TickRow[]; asked: st
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const oneLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v) && v.length <= max
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text)
-const listOf = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
+export const listOf = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 const ROW_N = /^(?:3|4|7|8|9)\.\d{1,3}$/
 
 /** A question as another guard handed it, or undefined for anything else. */

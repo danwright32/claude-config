@@ -543,7 +543,7 @@ test('a row of a picker built and never sent is still to ask, until that picker 
 test('a row on the page is still to answer once the picker beside it reached him, until the page is read back (#5715)', withDeps, async ($, on) => {
   const issues = Array.from({ length: 20 }, (_, k) => k + 1)
   const notes = issues.map(i => noted4561({ repo: 'o/r', issue: i, text: `Keep flag ${i}?`, options: ['Keep it', 'Drop it'] }))
-  const { clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
@@ -559,6 +559,13 @@ test('a row on the page is still to answer once the picker beside it reached him
   expect(again.deny).toBeUndefined()
   expect(again.result).toContain(`${onPage.join(', ')} wait on this morning's page for Dan to tick and paste back`)
   expect(again.result).not.toContain(`${onPage[0]} was put to Dan already`)
+  const paged = rows.filter(r => onPage.includes(r.n))
+  const replaced = await tool4561($, { rows: paged.slice(0, 1) }, 'm2b')
+  expect(replaced.deny).toContain(`it would replace this morning's page, where ${onPage.slice(1, -1).join(', ')} and ${onPage.at(-1)} still wait for Dan`)
+  w.refusing = true
+  const unwritten = await tool4561($, { rows }, 'm2c')
+  expect(unwritten.deny).toContain('could not be written')
+  w.refusing = false
   await turnEnd($, 'morning')
   await clock.settle()
   await turnStart($, 'paste', `Morning ticks m1: ${onPage[0]} | other: none`)

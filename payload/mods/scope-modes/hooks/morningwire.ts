@@ -7,7 +7,7 @@ import type { EngineInterface } from 'claude-code'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
-import { MORNING_TOOL, besideOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, settledSaid, tickedIn, type HisWords, type KeptMorning, type Offered } from './morningbatch.ts'
+import { MORNING_TOOL, besideOf, listOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, settledSaid, tickedIn, type HisWords, type KeptMorning, type Offered } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
@@ -339,12 +339,11 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   const fault = unread(kept)
   if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
   let page = ''
-  const pageStands = morningPage !== undefined && !morningPage.page.some(n => read.rows.some(r => r.n === n)) && !(beside !== undefined && morningPage.besideRows?.length)
-  if (!pageStands) {
-    morningPage = undefined
-    morningPageId = undefined
-  }
-  if (kept.page.length || kept.besideRows?.length) {
+  const makesPage = kept.page.length > 0 || Boolean(kept.besideRows?.length)
+  const pageStands = !makesPage && morningPage !== undefined && !morningPage.page.some(n => read.rows.some(r => r.n === n)) && !(beside !== undefined && morningPage.besideRows?.length)
+  const dropped = pageStands ? [] : [...(morningRows?.paged ?? [])].filter(n => morningRows?.required.has(n) && !read.rows.some(r => r.n === n))
+  if (dropped.length) return { deny: withLeftOut(`The morning picker was not built: it would replace this morning's page, where ${listOf(dropped)} still ${dropped.length === 1 ? 'waits' : 'wait'} for Dan. Name ${dropped.length === 1 ? 'it' : 'them'} in "rows" too, or read back what he ticked on the page first.`) }
+  if (makesPage) {
     const path = morningPagePath(dir, id)
     const failed = await io.writeWhole(path, pageOf(kept))
     if (failed) return { deny: withLeftOut(`The morning picker was not built: the page for the rows past it could not be written (${failed}). Send the call again, and if it fails again tell Dan.`) }
@@ -352,8 +351,12 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     morningPageId = id
     page = ` ${kept.page.length ? `${kept.page.length} ${kept.page.length === 1 ? 'row does' : 'rows do'} not fit in the picker (${kept.page.join(', ')}) and ${kept.page.length === 1 ? 'is' : 'are'} on a page` : 'The other guard\'s rows are on a page, for where he chooses them himself'}: ${path}. Open it for him with: open -a "Google Chrome" "${path}". He ticks there, presses Copy selection and pastes the line to you; then call this tool again with "pasted". Nothing on the page is done until he confirms the read back.`
   }
+  if (!pageStands && !makesPage) {
+    morningPage = undefined
+    morningPageId = undefined
+  }
   await $.state.set(morningPickerRef, kept as never)
-  nowBuilt(kept.rows, kept.page.length > 0)
+  nowBuilt(kept.rows, !pageStands)
   const settledToo = await settle()
   const alone = read.alone.length ? ` After it, ask ${read.alone.join(', ')} each in its own picker, as the morning says.` : ''
   return { result: `This morning's one picker is built, ${kept.questions.length} ${kept.questions.length === 1 ? 'question' : 'questions'}. ${handed(kept)}\nSend exactly that.${page}${alone}${settledToo ? `\n${settledToo}` : ''}` }
