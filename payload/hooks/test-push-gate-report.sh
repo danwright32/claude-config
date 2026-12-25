@@ -70,7 +70,7 @@ out="$(python3 "$REPORT" --ledger "$TMPROOT/none.tsv" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: a missing ledger exits $rc"; }
 want "No push gate record on" "a missing ledger is said"
 
-of_report="$(python3 -c '
+of_report="$(python3 -B -c '
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("report", sys.argv[1])
 report = importlib.util.module_from_spec(spec)
