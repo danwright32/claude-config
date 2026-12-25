@@ -12936,7 +12936,8 @@ a shared commit with a green answer arrives. A red alarm GitHub refuses to take 
 an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
 run that found neither red but did not measure both posts nothing, so an alarm already said stands,
 and a Mac holding a commit with no answer goes by the newest one under it and asks again on a later
-sync, at most once a minute.
+sync. GitHub is asked at most once a minute, so a commit taken in sooner than that has its answer read
+by a later sync.
 
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
@@ -23459,7 +23460,8 @@ place, so a reader never meets half of it
 </td><td>
 
 `claude-sync status`, `claude-sync stuck` and so the per prompt notice, and the next sync, which asks
-GitHub again only when the commit it holds is not the one recorded
+GitHub again only when the commit it holds is not the one recorded, and at most once a minute whatever
+commit it holds: `.trend-alarm-asked`, beside this file, holds the time GitHub was last asked
 
 </td><td>
 
