@@ -6506,6 +6506,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#5799, 2026-12-21)
   NO CHECK: which senders a route really serves is a fact of live traffic, not of the code.
   SHORT: A filter refusing self-named bots must first list each route's machine senders, since platform webhooks name themselves bots and cannot send your key.
+- **L947. Never run a job that holds secrets on a runner pull request jobs share: a branch rule limits who is given a secret, not who can read it there.**
+  (slate#6678, 2026-12-24)
+  NO CHECK: each repository needs its own workflow scan, and Slate's is being built under slate#3008
 
 ## UX completeness
 - **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
