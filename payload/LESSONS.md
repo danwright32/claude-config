@@ -4849,6 +4849,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
 ## State and identity
 
+- **L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.**
+  (ovation#1218, 2026-12-24)
+  NO CHECK: no scan can tell which actions read which fields, so each screen needs a test that types and presses at once
+
 - **L939. When a link or token chooses which record a submission belongs to, check that the contact
   details the person types match that record before writing them to it as its identity, because
   links get forwarded and the typist can be someone else.**
