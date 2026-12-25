@@ -302,13 +302,17 @@ removing a label strips it from every issue that carries it, so that is Dan's ca
 A session files its own issues without asking (Dan, 2026-12-24, claude-config#5715), and an issue in
 a public repository is read by anyone. Closing it, or editing it, takes nothing back. So before
 filing a finding that would show a stranger a way into a running system, somebody's data, or a law
-being broken, read who can see the repository:
+being broken, or one that names another repository, read who can see the one it is filed in:
 
     gh repo view "<owner/name>" --json visibility --jq .visibility
 
 Unless it answers `PRIVATE` or `INTERNAL`, a failed read included, leave that finding out of the
 issues, keep it in the report, and ask Dan before publishing it, with metadata `needs`
 `cannot-be-undone`. Every other finding is filed without asking.
+
+An issue filed there names no other repository that is not public, and none of its paths, its code
+or its company. Where a finding or its fix rests on one, describe the pattern in general words in the
+issue, and keep the name and the path for the report.
 
 ## What is enforced, and how to override it
 

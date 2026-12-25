@@ -64,8 +64,6 @@ import {
   BEDTIME_HEADER,
   type Decision,
   decisionComment,
-  asSettled,
-  reopenSettled,
   settledComment,
   decisionsIn,
   GO_TO_SLEEP,
@@ -101,7 +99,7 @@ import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
-import { openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
+import { asSettled, openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
@@ -1058,10 +1056,6 @@ const postAnswer = async (
   return kept ? { posted: true, unkept: kept } : { posted: true }
 }
 
-// An answered question checked off in its issue's Open questions section (#1279): the body read and
-// written whole through gh, the item marked with the answer and its date, which is today's unless
-// the answer was read from a comment that carries its own (#5177). An item that records a decision
-// has no answer to add (`answer` null), and is checked off as it is written. Null once it is; else why.
 const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, given: string | null, date?: string, settled = false): Promise<string | null> => {
   const answer = given !== null && settled ? asSettled(given) : given
   const r = await ghAnyAccount($, ['issue', 'view', String(issue), '--repo', repo, '--json', 'body'])
@@ -1073,7 +1067,7 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
   } catch {
     return "GitHub's answer was not JSON"
   }
-  const next = answer === null ? withItemChecked(body, text) : withQuestion(settled ? body : reopenSettled(body, text), text, { answer, date: date ?? etDate(await $.clock.now()) })
+  const next = answer === null ? withItemChecked(body, text) : withQuestion(body, text, { answer, date: date ?? etDate(await $.clock.now()) })
   if (next === body) return null
   const w = await ghAnyAccount($, ['issue', 'edit', String(issue), '--repo', repo, '--body-file', '-'], notFoundOnGitHub, next)
   return 'stdout' in w ? null : ghSaid(w.failures.find(f => !notFoundOnGitHub(f)) ?? (w.failures[0] as GhRun))
@@ -2167,11 +2161,6 @@ const othersAtWake = async ($: EngineInterface, record: SleepRecord | null, self
   }
 }
 
-/**
- * The night a session's morning is about: its generation (null when not known), whether it worked,
- * and `offers`, whether it ended sleep and so also offers the lessons and what names no repository
- * (every session offers its own repository's proposals once claimed, #1286).
- */
 type Night = { generation: string | null; worker: boolean; offers: boolean; unread?: string }
 // The night as the session that ended it notes it, by a wake or its noon end alike: one naming no
 // generation is said as unread, never read as a night with nothing in it (lessons review).
@@ -2461,8 +2450,6 @@ const linkInto = async ($: EngineInterface, dir: string, name: string, text: str
   }
 }
 
-// ---- #1389: each overnight proposal offered once and filed once (hooks/proposals.ts decides) ----
-
 // A proposal's entries by number. An absent folder is no entries; one that cannot be listed throws.
 const proposalEntries = async ($: EngineInterface, dir: string): Promise<Record<string, string>> => {
   if (!(await $.fs.exists(dir))) return {}
@@ -2528,14 +2515,6 @@ const filedOnGitHub = async ($: EngineInterface, repo: string, title: string, si
 
 type SortedProposals = { offer: ProposedIssue[]; filed: FiledProposal[]; notFiled: NotFiled[]; elsewhere: number; unchecked?: string }
 
-// The proposed issues a session is about to offer, sorted before it offers any (#1389): those filed
-// already (recorded here, or found on GitHub by a close match) are said and never offered; those left
-// unfiled on an earlier morning are said with who left them; those another open session claimed are left
-// to it; each of the rest is claimed for this session, so no second session offers it. `since` is
-// when the oldest of their nights began. A check or claim that cannot be made still offers the
-// proposal (losing it is the worse failure), says a check that failed, and logs a claim that failed:
-// filing claims it again. What is offered is remembered by its number, so the session can name the
-// ones it leaves unfiled.
 const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[], since: number): Promise<SortedProposals> => {
   const out: SortedProposals = { offer: [], filed: [], notFiled: [], elsewhere: 0 }
   if (!issues.length) return out
@@ -2832,7 +2811,7 @@ const proposalFiling = async ($: EngineInterface, raw: string): Promise<{ dir: s
   if (s.state === 'filed')
     return { deny: `Not filed: this overnight proposal is already filed as ${s.url ?? `${repo}#${s.number ?? '?'}`}. Tell Dan in one line, and do not file it again.` }
   if (s.state === 'held')
-    return { deny: 'Not filed: another open session is offering this overnight proposal, so it is filed from there or left, never twice. Tell Dan in one line.' }
+    return { deny: 'Not filed: another open session has taken up this overnight proposal, so it is filed from there or left, never twice. Tell Dan in one line.' }
   return { dir }
 }
 

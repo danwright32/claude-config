@@ -7,7 +7,7 @@ findings, and four were filed: each was a twin of the issue the agent had been R
 minutes after the agents finished and closed as a duplicate within the hour. The harvest prompt
 deliberately covers agents whose job is finding problems, which is right, and it has no way to know
 the problem is already tracked. So every audit of the backlog refiles the backlog, across sessions,
-and the person answering the picker is not the one who dispatched the agents (claude-config#256,
+and the session filing the findings is not the one that dispatched the agents (claude-config#256,
 L333, L363).
 
 WHAT IT IS NOT. It does not decide anything. It puts the issue number beside the finding and lets

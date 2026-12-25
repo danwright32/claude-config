@@ -96,6 +96,7 @@ describe('morningPrompt: the summary and the morning pickers, on the session tha
     expect(fromReport).toContain('"check":"<the check line, word for word>"')
     expect(fromReport).not.toContain('"unfiled"')
     expect(fromReport).toContain('which you left')
+    expect(fromReport).toContain('before filing each one, run milestone-candidates.sh')
   })
   // claude-config#3320: the SHORT line is what the index carries into every session, so the picker
   // shows it and carries it too, or the lesson picker refuses a rule too long for the index line.
@@ -395,7 +396,7 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
   })
   test('those held by another open session are counted and left to it', () => {
     const p = morningPrompt({ worker: false, issues: [], lessons: [], elsewhere: 2, forRepo: 'acme/bidspoke' })
-    expect(p).toMatch(/2 proposed issues for acme\/bidspoke are being offered in another open session, so they are left to it\./)
+    expect(p).toMatch(/2 proposed issues for acme\/bidspoke are taken up by another open session, so they are left to it\./)
     expect(p).not.toMatch(/No issue or lesson was proposed/)
   })
   test('one whose filing could not be checked comes with the reason, and checked before filing', () => {

@@ -2657,8 +2657,8 @@ filing itself and says which it left (#5715).
   about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
   own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
   in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
-  by a wake or its noon end, also offers the lessons (`_lessons`) and what names no repository
-  (`_unattributed`). Each key is claimed for the night by linking a file at
+  by a wake or its noon end, also offers the lessons (`_lessons`) and takes up what names no repository
+  (`_unattributed`), filing its issues and asking its questions. Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
   takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
   claim that cannot be written takes up nothing and is logged. A repository with no session open when

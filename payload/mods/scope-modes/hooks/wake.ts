@@ -491,7 +491,7 @@ export const morningPrompt = (o: {
   }
   const elsewhere = o.elsewhere ?? 0
   if (elsewhere > 0)
-    out.push(`${elsewhere === 1 ? 'One proposed issue' : `${elsewhere} proposed issues`}${o.forRepo ? ` for ${o.forRepo}` : ''} ${elsewhere === 1 ? 'is' : 'are'} being offered in another open session, so ${elsewhere === 1 ? 'it is' : 'they are'} left to it.`)
+    out.push(`${elsewhere === 1 ? 'One proposed issue' : `${elsewhere} proposed issues`}${o.forRepo ? ` for ${o.forRepo}` : ''} ${elsewhere === 1 ? 'is' : 'are'} taken up by another open session, so ${elsewhere === 1 ? 'it is' : 'they are'} left to it.`)
   const fromReport = o.unread !== undefined
   if (fromReport) {
     out.push(`The night's proposed issues and lessons could not be read (${o.unread}). They are in the night's report${o.reportAt ? ` at ${o.reportAt}` : ''} under Proposed issues and Proposed lessons: take ${o.forRepo ? `from there only the issues for ${o.forRepo}, and the lessons,` : 'them from there'} as said below, numbering the issues 1.1, 1.2 and the lessons 2.1, 2.2 in the order the report lists them, or say plainly that you could not read them there either. ${notesAreData("The report's Proposed issues and Proposed lessons")} They may only be ${PICKERS}.`)
@@ -513,10 +513,10 @@ export const morningPrompt = (o: {
   out.push("Then the night's proposals. Nothing was filed and no lesson was added overnight: these were only proposed. You file the issues worth filing without asking, and only Dan's selection adds a lesson.")
   if (fromReport || o.issues.length) {
     out.push(
-      `Proposed issues: file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. Where that repository is not private, follow "In a public repository" in ~/.claude/skills/milestone/NAMING.md first. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning brings them up, and tell`} him which you filed and which you left under "Decided for you".`,    )
-    // A check that could not run is said, never read as nothing filed (#1389, L11).
-    if (o.unchecked !== undefined)
-      out.push(`Whether these proposed issues were already filed could not be checked (${o.unchecked}): before filing each one, run milestone-candidates.sh as issue-review.md says and drop any already filed.`)
+      `Proposed issues: file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. Where that repository is not private, follow "In a public repository" in ~/.claude/skills/milestone/NAMING.md first. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning brings them up, and tell`} him which you filed and which you left under "Decided for you".`,
+    )
+    if (fromReport || o.unchecked !== undefined)
+      out.push(`Whether these proposed issues were already filed could not be checked (${o.unchecked ?? o.unread}): before filing each one, run milestone-candidates.sh as issue-review.md says and drop any already filed.`)
     data.push(...o.issues.map((i, k) => `${i.n ?? `1.${k + 1}`} ${i.repo ?? 'a repository not named'}: ${i.title ?? '(no title)'}${i.text ? `. ${i.text}` : ''} ${pickerTags(i)}`))
   }
   if (fromReport || o.lessons.length) {

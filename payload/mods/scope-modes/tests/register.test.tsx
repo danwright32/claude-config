@@ -3821,7 +3821,7 @@ test('a proposal another open session holds is not offered here, and is not file
   expect(w.dupChecks).toEqual([])
   // Dan picking it here too is refused, so the two sessions file it once.
   const r = await call($ as never, FILE_BIDS)
-  expect(r).toMatch(/another open session is offering this overnight proposal/i)
+  expect(r).toMatch(/another open session has taken up this overnight proposal/i)
   expect(w.reached).not.toContain((FILE_BIDS as unknown as { command: string }).command)
 })
 

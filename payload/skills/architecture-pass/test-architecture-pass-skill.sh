@@ -110,6 +110,8 @@ check "growth and pure additions are read before a hot file is called a problem"
 
 check "it files what held up without asking, and lists it under Decided for you" \
   "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && grep -q 'In a public repository' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
+check "an issue the public can read names no other private repository" \
+  "$(grep -q 'cite it by repo and path in the report' "$SKILL" && grep -q 'names no other repository that is not public' "$DIR/../milestone/NAMING.md" && echo ok || echo "another private repository could be named in a public issue")"
 create_line="$(grep -m 1 -E '^gh issue create ' <<< "$CODE")"
 check "the filing command carries a milestone, a priority and a category" \
   "$(grep -q -- '--milestone' <<< "$create_line" && grep -q 'priority-p' <<< "$create_line" && grep -q 'architecture' <<< "$create_line" && echo ok || echo "the line is: $create_line")"

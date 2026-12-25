@@ -1,17 +1,3 @@
-// #1389: an overnight proposal is offered once and filed once. On 2026-10-20 an Overture session was
-// handed four proposed issues as never put to Dan that had been filed on 2026-10-09, and three of
-// them had been filed twice that day, by two sessions seconds apart. Nothing noticed a proposal had
-// been acted on, and nothing stopped two sessions filing the same one.
-//
-// Each proposal has a folder in the shared sleep state, named by its repository and its title, so
-// the same proposal from two nights or two sessions is one folder. It holds numbered entries, each
-// linked into place whole, the way sleep-queue.sh keeps its claims (#842), so of two sessions
-// writing the same number exactly one succeeds: a claim, taken before the proposal is offered and
-// checked again before it is filed, a filed entry once it is, with the issue's link, and an unfiled
-// entry when a session leaves it out (#5715). One GitHub already holds is found by
-// the duplicate check each morning it is proposed, and shown, never recorded. Only the decisions
-// live here; register.ts reads and writes the entries.
-
 import { keyFile, repoKey } from './wake.ts'
 
 export const CLAIM_MS = 24 * 60 * 60_000

@@ -398,16 +398,6 @@ export const decisionComment = (question: string, answer: string, date: string, 
     `Answer: ${answer}`,
   ].join('\n')
 
-const SETTLED_MARK = ', settled without asking Dan'
-export const asSettled = (answer: string): string => `${answer}${SETTLED_MARK}`
-export const reopenSettled = (body: string, question: string): string => {
-  const checked = `- [x] ${question.replace(/\s+/g, ' ').trim()}`
-  return body
-    .split('\n')
-    .map(line => (line.startsWith(`${checked} (answered `) && line.trimEnd().endsWith(`${SETTLED_MARK})`) ? `${checked.replace('[x]', '[ ]')}${line.endsWith('\r') ? '\r' : ''}` : line))
-    .join('\n')
-}
-
 export const settledComment = (question: string, answer: string, date: string) =>
   [`**Settled without asking Dan, ${date} (ET)**, on the recommendation of the session that put the morning to him, since it can be undone.`, '', ...question.split('\n').map(l => `> ${l}`), '', `Settled on: ${answer}`].join('\n')
 

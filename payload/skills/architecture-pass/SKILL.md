@@ -117,7 +117,7 @@ Note in each proposal what was checked, so the issue carries its own evidence.
 A good pattern in one repo can be the fix for another (one work repo's shared alert dispatcher
 answers the other's per monitor glue). For each finding that survived, search the other repos
 checked out on this Mac (listed under this Mac's heading in `~/.claude/CLAUDE.md`, Projects) for a
-mechanism that already solves the shape, and cite it by repo and path as the fix direction. The
+mechanism that already solves the shape, and cite it by repo and path in the report as the fix direction. The
 reverse counts too: a pattern found here that another repo lacks is a proposal for that repo.
 Read only, in every repo.
 
@@ -137,7 +137,7 @@ is not filed again; name that issue in the report instead.
 File each finding worth filing yourself, strongest first, without asking Dan (claude-config#5715).
 You found these, so you choose each one's priority and milestone by the rules in
 `~/.claude/skills/milestone/NAMING.md` (not restated here), and its "In a public repository" says
-which finding waits for Dan. In the report, list what you filed under
+which finding waits for Dan and what a public issue may not name. In the report, list what you filed under
 "Decided for you", each with its priority and milestone, so he can change any of them.
 
 For each one, resolve the milestone and labels, then file with the body written to a file first:
