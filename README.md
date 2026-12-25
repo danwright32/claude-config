@@ -18529,7 +18529,7 @@ then the answer, whichever mod sits outermost; it asks add-on notes where that l
 
 </td><td>
 
-Names an unnamed interactive session once: 10 minutes after it starts (a setting the mod holds, not
+Names an unnamed interactive session: 10 minutes after it starts (a setting the mod holds, not
 measured), or after its first exchange when nothing was asked by then, with one Haiku call over the
 opening request and the recent messages. An image's placeholder (`[Image #1]`, all that
 `$.session.messages()` keeps of a pasted image) is never handed to Haiku: an opening that is only an
@@ -18540,30 +18540,52 @@ his at `prompt.submit`, typed or from his phone through Remote Control, as mod-k
 slash command he types with arguments, read at `command.run`, since a typed command never reaches
 `prompt.submit` (measured on 2.1.296): a background task's notice, a peer session's message or
 another plugin's never opens the name, counts as one of his image only turns, or reaches Haiku as
-the person's (#1123). Never overwrites a name already there (a resumed session's, or one Dan set
-with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`; when that
-refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless that message
-shows it already took. Every name it sets starts with the session's repository in brackets,
-`(claude-config) Sleep mode phase 3`, read from `$.session.repo()` when the name is set and named by
-mod-kit's one reader (`$.modkit.repo`, #951): the origin's repository name in lower case, else the
-name of the project's main checkout folder (`$.session.repo()` gives the main working tree even for
-a session in a linked worktree, measured on Claude Code 2.1.295, #996), else no prefix. This
-repository's prefix already there is never doubled. Any other bracket at the start, `(v2)`, `(wip)`
-or another repository's name, is kept as part of the name, since no shape tells them apart, and the
-prompt asks Haiku to start with none. The name made is kept without a prefix and the repository is
-read when it is set, so a session that moved is named for where it is; the prefix counts toward the
-60 character cap and the name after it is what gets shortened, at a word. A repository that cannot
-be read still gets the session named, without the prefix, and one dim line says so (#945). Silent on
-success; a failure is one dim line and exactly one retry at the next idle point, which a failed
-write at the 10 minute mark does not lose. One Haiku call per session: an attempt keeps its claim
-while `/rename` waits out a long turn, and the name made is kept for an attempt that takes over from
-one a reload cut off. Skips `claude -p` runs and subagents. The built-in `/rename` route was
-confirmed on the live build on 2026-10-05: it named a real session on this Mac (#713). Replaces the
-retired `session-namer.sh` hook.
+the person's (#1123). This first name never overwrites one already there (a resumed session's, or
+one Dan set with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`;
+when that refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless
+that message shows it already took. Every name it sets starts with the session's repository in
+brackets, `(claude-config) Sleep mode phase 3`, read from `$.session.repo()` when the name is set
+and named by mod-kit's one reader (`$.modkit.repo`, #951): the origin's repository name in lower
+case, else the name of the project's main checkout folder (`$.session.repo()` gives the main
+working tree even for a session in a linked worktree, measured on Claude Code 2.1.295, #996), else
+no prefix. This repository's prefix already there is never doubled. Any other bracket at the start,
+`(v2)`, `(wip)` or another repository's name, is kept as part of the name, since no shape tells
+them apart, and the prompt asks Haiku to start with none. The name made is kept without a prefix
+and the repository is read when it is set, so a session that moved is named for where it is; the
+prefix counts toward the 60 character cap and the name after it is what gets shortened, at a word.
+A repository that cannot be read still gets the session named, without the prefix, and one dim line
+says so (#945). Silent on success; a failure is one dim line and exactly one retry at the next idle
+point, which a failed write at the 10 minute mark does not lose. One Haiku call for that name: an
+attempt keeps its claim while `/rename` waits out a long turn, and the name made is kept for an
+attempt that takes over from one a reload cut off. Skips `claude -p` runs and subagents. The
+built-in `/rename` route was confirmed on the live build on 2026-10-05: it named a real session on
+this Mac (#713). Replaces the retired `session-namer.sh` hook. It names a session again when the
+session gets a new Remote Control entry, the one its phone and claude.ai list shows (#5752). It
+reads the session's own record under `~/.claude/sessions` every 15 seconds and acts on an entry id
+(`bridgeSessionId`) once two looks in a row have seen it, so the entry is open before `/rename`
+runs. What it does depends on the account the session is on (`$.modkit.account`). Under another
+account, a name this mod or Claude Code made is replaced by a fresh one from the work, with one
+Haiku call and no retry; a name Dan typed is set again word for word, and so is the current name
+when a fresh one cannot be made. On the same account the name carries over by itself (measured on
+2.1.358), so nothing is done unless the record shows a placeholder where the session had a name
+(`nameSource` is `derived`), and then the known name is set again. A running turn holds all of this
+back as it does the first name. The same look is what records the session's name and account, so a
+rename from the phone is picked up within 15 seconds, and stops a first name still to come. The
+session after a `/clear`, or one resumed inside a running session, is followed from its first
+event; it is still not named by itself, only at its next new entry under another account. The entry
+and account last handled are kept in the session's state, and the account and the name this mod
+made in its store for the newest 2,000 sessions, so a session resumed under another account counts
+as switched; until Dan writes in it there are no words of his to name it from, so it shows its
+current name. Where the record cannot be read, or has never named an entry, it names the session 45
+seconds after `modkit.login` instead and says so once. A name it gave before #5752 reads as Dan's
+own. On 2.1.358 the built in `/rename` gives a mod no answer text, so the record is also what
+confirms a new name took. The same words set again cannot be confirmed that way (the record's
+`nameSince` does not move, measured), so Dan's next message carries them once more. Checks that
+keep failing are said once.
 
 </td><td>
 
-#635, #1067, #1085, #1123
+#635, #1067, #1085, #1123, #5752
 
 </td></tr>
 <tr><td>
