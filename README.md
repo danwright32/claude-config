@@ -20035,7 +20035,8 @@ decisions and the noun other mods call), and the shell reads the same from
 reading, and what belongs to the Mac (the keep awake hold, the night's report, ending the night)
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
-and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+and what the session held taken up once, asking Dan only what needs him (`hereDelivered` keeps it
+out of that night's morning).
 Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
 change anything under `awake/` is refused in every session, judged by where its changes land
 (`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own

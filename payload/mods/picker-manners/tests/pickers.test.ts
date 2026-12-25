@@ -71,6 +71,8 @@ describe('needsFault', () => {
       'Should I delete that old branch?',
       'Should I delete the branch protection rule now that the rename shipped?',
       'Remove the branch ruleset? Its pull request is merged.',
+      'Should I remove the protection from the branch now the rename is merged?',
+      'Delete the webhook for the branch? Its work is merged.',
       'Delete the unmerged branch?',
       'Delete the branch? It was never merged.',
       'The change is merged. Delete the Supabase preview branch now?',

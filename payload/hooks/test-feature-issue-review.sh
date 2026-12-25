@@ -99,6 +99,7 @@ needs=(
   "Decided for you"
   "Already filed, or already turned down"
   "that failed to file, or waits on me"
+  "Exit 6: file nothing, keep it (5)"
   "issue-spool.sh note . \"<it>\" \"<you>\" \"\" kept"
   "claude-suggested"                # the forbidden attribution label
   "EVERY area label that genuinely applies"  # labels are many per issue, not one
