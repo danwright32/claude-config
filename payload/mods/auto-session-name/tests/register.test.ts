@@ -1636,3 +1636,17 @@ test('a record left by a killed run gives way once the live one names the sessio
   await looks(w)
   expect(args(w)).toEqual(['Kept'])
 })
+
+test('a switch where the conversation cannot be read sets the current name again (#5752)', withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Mod made this', nameSource: 'user' },
+    account: OTHER,
+    messagesThrow: true,
+    store: { 'session:s1': { account: 'work:org', made: 'Mod made this' } },
+  })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Mod made this' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Mod made this'])
+  expect(w.prompts.length).toBe(0)
+})

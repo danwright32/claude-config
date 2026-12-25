@@ -58,11 +58,6 @@ export const repoLabel = (name: string | null): string | null => {
   return label || null
 }
 
-/**
- * The name as this mod sets it: `(label) name`. This repository's prefix already there is never
- * doubled, any other bracket is the name's own, and with no label the name goes alone. The prefix
- * counts toward the 60 character cap, and the name is what is shortened, at a word where one fits.
- */
 export const withRepo = (label: string | null, name: string): string => {
   if (!label) return name.trim()
   const rest = unprefixed(name, label)

@@ -249,7 +249,13 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
     ? 'none'
     : planFor({ live, seen: rec.seen, account: now.account, known, made: [made, unconfirmed].filter(n => !!n) as string[], isWaiting: rec.outcome === 'waiting', isByHand: rec.isRenamedByHand })
   const at = await $.clock.now()
-  if (plan === 'fresh' && !hasExchange(await $.session.messages(), rec.dans ?? NO_DANS)) plan = shown ? 'again' : 'none'
+  if (plan === 'fresh') {
+    const messages = await $.session.messages().catch(err => {
+      debug($, `the conversation could not be read, so the current name is set again (${errText(err)})`)
+      return []
+    })
+    if (!hasExchange(messages, rec.dans ?? NO_DANS)) plan = shown ? 'again' : 'none'
+  }
   let isTaken = false
   await update($, cur => {
     isTaken = false
@@ -343,7 +349,7 @@ const nameAtSwitch = async ($: EngineInterface): Promise<boolean> => {
   if (live && (live.entry || rec.seen.entry)) return true
   if (!toldNoEntry) {
     toldNoEntry = true
-    $.ui.log(`${WHO} could not see this session's Remote Control entry, so it sets the name at the account switch instead. If the new account's list shows no name, /rename sets it.`)
+    $.ui.log(`${WHO} could not see this session's Remote Control entry, so it cannot check the name there. If the new account's list shows no name, /rename sets it.`)
   }
   return take($, rec, live, { entry: rec.seen.entry, account })
 }

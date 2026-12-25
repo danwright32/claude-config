@@ -1205,7 +1205,8 @@ and open to his correction.
   configuration" at 9:39:43 AM ET, ten minutes after the session started at 9:29:42, at the mark.
 - The fallback route checks before it sets: when `/rename` refuses or answers with nothing
   recognisable, Dan's next message carries the name as `sessionTitle` only if that message shows
-  the session still has no name. A different name on it, or a `/rename` of Dan's first, wins.
+  the session still has no name, or still has the one being replaced after an account switch (#5752).
+  Any other name on it, or a `/rename` of Dan's first, wins.
 - After a `/clear` (a new session id with no fresh start event) the new conversation is not named by
   itself, only at its next new Remote Control entry under another account (#5752).
 - A new Remote Control entry gets the name again (#5752, Dan's pick on 2026-12-25: every new entry,
@@ -1214,7 +1215,7 @@ and open to his correction.
   same account the name is set only where the session's record shows it was lost, since a reconnect
   was measured to keep it. Its lines are: "Auto session name couldn't make a fresh name after the
   account switch: Haiku's reply was empty. It keeps the current name."; "... could not see this
-  session's Remote Control entry, so it sets the name at the account switch instead. ..."; and,
+  session's Remote Control entry, so it cannot check the name there. ..."; and,
   after two checks in a row fail, "... could not check whether this session needs its name set again
   (the reason). It keeps checking. ...", the last two once each.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
