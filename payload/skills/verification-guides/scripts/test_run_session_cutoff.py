@@ -3390,7 +3390,8 @@ class CompareTests(unittest.TestCase):
 
     section = ScreenshotsSectionTests.section
 
-    def fake_start(self, repo, sha, areas_csv, scripts_of=None):
+    def fake_start(self, repo, sha, areas_csv, scripts_of=None, base=None):
+        self.judged_against = base
         self.steps.append(("start", repo, sha, areas_csv, scripts_of))
         self.start_does()
         return self.ts.RID_B
@@ -3428,6 +3429,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.steps, [("start", self.repo, self.base, "invoices", self.ts.RID_H),
                                       ("shoot", self.ts.RID_B, "base"), ("stop", self.ts.RID_B)])
+        self.assertEqual(self.judged_against, self.base)
         said = json.loads(out.strip().splitlines()[-1])
         self.assertEqual((said["written"], said["pr"]), (True, 7))
         self.assertEqual((self.section()["written"], self.section()["base_receipt"]), (True, self.ts.RID_B))

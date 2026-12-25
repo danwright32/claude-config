@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The RUN harness of the verification-guides skill (claude-config#1528).
 
-    run_session.py start --repo <checkout> --sha <40 hex head> --areas <a,b> [--scripts-of <head receipt id>]
+    run_session.py start --repo <checkout> --sha <40 hex head> --base <40 hex base> --areas <a,b>
+                         [--scripts-of <head receipt id>]
     run_session.py drive <receipt id> --area <name> -- <drive helper arguments>
     run_session.py stop <receipt id>
     run_session.py status <receipt id>
@@ -2713,9 +2714,51 @@ def end_unready(rdir, t, attempts, last):
     raise v.VerificationError(ready_timeout())
 
 
-def start(repo, sha, areas_csv, scripts_of=None):
+def fetched(repo, sha, what):
+    if git(repo, "cat-file", "-e", sha + "^{commit}", check=False).returncode == 0:
+        return
+    got = git(repo, "fetch", "origin", sha, check=False)
+    if got.returncode != 0:
+        v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so %s"
+               % (sha, repo, got.stderr.strip()[:300], what))
+
+
+def text_at(repo, sha, path):
+    if not git(repo, "ls-tree", sha, "--", path).stdout.strip():
+        return None
+    return git(repo, "show", "%s:%s" % (sha, path)).stdout
+
+
+def guides_from_base(repo, base, sha, doc, wanted):
+    held = text_at(repo, base, v.AREAS_PATH)
+    on_base = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+    out = {}
+    for area in doc["areas"]:
+        name = area["name"]
+        if name not in wanted:
+            continue
+        own = text_at(repo, sha, area["guide"])
+        if own is None:
+            v.fail("guide-missing", "%s does not exist at %s" % (area["guide"], sha))
+        mine = v.parse_guide_of_either_kind(own)
+        text = text_at(repo, base, on_base[name]) if name in on_base else None
+        if text is None:
+            out[name] = {"from": None, "judge": own, "proposed": None}
+            continue
+        try:
+            checks = v.parse_guide_of_either_kind(text)["checks"]
+        except v.VerificationError as e:
+            v.fail("base-guide-invalid", "the guide of %s at the base commit %s, %s, is malformed: %s"
+                   % (name, base[:7], on_base[name], "; ".join(m for _, m in e.problems[:3])))
+        out[name] = {"from": base, "judge": text, "proposed": own if mine["checks"] != checks else None}
+    return out
+
+
+def start(repo, sha, areas_csv, scripts_of=None, base=None):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
+    if not v.SHA_RE.match(base or ""):
+        v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base)
     shared = None if scripts_of is None else running_copy_of(scripts_of)
     repo = os.path.realpath(repo)
     top = git(repo, "rev-parse", "--show-toplevel", check=False)
@@ -2725,6 +2768,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
     if git(repo, "cat-file", "-e", sha + "^{commit}", check=False).returncode != 0:
         v.fail("commit-missing", "commit %s is not in %s; fetch it first: git -C %s fetch origin pull/<number>/head"
                % (sha, repo, repo))
+    fetched(repo, base, "the guide it is judged by could not be read and no run was started")
     shown = git(repo, "show", "%s:%s" % (sha, v.AREAS_PATH), check=False)
     if shown.returncode != 0:
         v.fail("areas-missing", "%s has no %s: this project has not opted in to verification guides"
@@ -2799,11 +2843,14 @@ def start(repo, sha, areas_csv, scripts_of=None):
         doc = v.load_areas(os.path.join(wt, v.AREAS_PATH), root=wt)
         # With timeouts filled, so the supervisor reads one shape.
         write_whole(kept(rdir, AREAS), json.dumps(doc, indent=2), 0o600)
-        guides = {area["name"] + ".md": os.path.join(wt, area["guide"]) for area in doc["areas"] if area["name"] in wanted}
-        for guide in guides.values():
-            v.load_guide(guide)
-        egress.keep_guides(rdir, guides)
-        egress.leave_guides(rdir, guides)
+        guides = guides_from_base(repo, base, sha, doc, wanted)
+        proposed = {name: g["proposed"] for name, g in guides.items() if g["proposed"] is not None}
+        egress.keep_guides(rdir, {**{egress.kept_guide(name + ".md"): g["judge"] for name, g in guides.items()},
+                                  **{egress.kept_proposal(name): text for name, text in proposed.items()}})
+        egress.leave_guides(rdir, {**{name + ".md": g["judge"] for name, g in guides.items()},
+                                   **{name + ".proposed.md": text for name, text in proposed.items()}})
+        update_receipt(rdir, guides_from={name: g["from"] for name, g in guides.items()},
+                       guides_proposed=sorted(proposed))
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
         log = os.fdopen(egress.open_shown(rdir, "supervisor.log"), "ab")
@@ -3221,7 +3268,7 @@ def run_base(rid, head, base_sha, wanted, areas):
 
     was = {s: signal.signal(s, on_signal) for s in STOP_SIGNALS}
     try:
-        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid, base=base_sha)
         try:
             shoot_and_stop(phase["base"], areas, phase)
         except StopRequested:
@@ -3255,11 +3302,7 @@ def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
         v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base_sha)
     not_the_head(head, base_sha, "--base")
     repo = head["repo"]
-    if git(repo, "cat-file", "-e", base_sha + "^{commit}", check=False).returncode != 0:
-        fetched = git(repo, "fetch", "origin", base_sha, check=False)
-        if fetched.returncode != 0:
-            v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so no base"
-                   " run was started" % (base_sha, repo, fetched.stderr.strip()[:300]))
+    fetched(repo, base_sha, "no base run was started")
     base_rid = run_base(rid, head, base_sha, wanted, areas)
     try:
         return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
@@ -3300,6 +3343,7 @@ def main(argv):
     s = sub.add_parser("start")
     s.add_argument("--repo", required=True)
     s.add_argument("--sha", required=True)
+    s.add_argument("--base", required=True)
     s.add_argument("--areas", required=True)
     s.add_argument("--scripts-of")
     for name in ("stop", "status"):
@@ -3324,7 +3368,7 @@ def main(argv):
         if argv_drive is not None:
             return drive(argv_drive[1], argv_drive[3], argv_drive[5:])
         if a.cmd == "start":
-            start(a.repo, a.sha, a.areas, a.scripts_of)
+            start(a.repo, a.sha, a.areas, a.scripts_of, a.base)
             return 0
         if a.cmd == "stop":
             return stop(a.receipt_id)

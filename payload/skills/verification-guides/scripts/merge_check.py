@@ -52,14 +52,17 @@ The bundle is a folder the hook writes:
   allow-no-screenshots         present when the merge command carries ALLOW_NO_SCREENSHOTS=1
 
 CLI: merge_check.py verdict <bundle> [--final]
-  Prints {"need": {"guides": [{area, path}], "compares": [sha], "diffs": [{from, to}], "modes":
+  Prints {"need": {"guides": [{area, path}], "head_guides" (only when a run at an older commit tried
+  wording the pull request proposes, read at the head into head-guides/<area>.md), "compares": [sha], "diffs": [{from, to}], "modes":
   null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
   bundle lacks something a verdict needs; the hook fetches those (diffs into
   compare/<from>...<to>.json, the modes by the reads modes-calls below prints, their answers joined
   by modes-join into modes.json, listings into shots/<commit>.json, the repository into repo.json)
   and asks again,
   since one answer can call for another, and the last time
-  with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
+  with --final, where anything still missing is GitHub unreadable. {"approval": {"edits": [{area, id,
+  old, new}]}} asks for Dan's word on checks the pull request rewrites (#5686): the hook writes
+  approval.json, {"verdict": covered, refuse or unasked, "reason"}, and asks again. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "ownership" {unowned, ambiguous,
   added_owners (path: area, the files the pull request adds and owns itself), head_not_used (why
@@ -67,7 +70,7 @@ CLI: merge_check.py verdict <bundle> [--final]
   adds, which owns nothing)}, "screenshots" {mode,
   problems, note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
   appended to the warn tally, and the decision is allow for a run that was attempted, whatever it
-  found, and refuse for a pull request that needs a run (as `need` below judges it) with none
+  found but for check-edit-unapproved and check-edit-untried, and refuse for a pull request that needs a run (as `need` below judges it) with none
   attempted at its head, one of which that cannot be told, and a merge that does not pin the head
   judged where a run verifies an area it touches, since a later push could then merge with no run
   attempted (claude-config#5284). A run is
@@ -115,6 +118,9 @@ base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a 
 on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
 files-incomplete, unowned-file,
 ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
+base-guide-changed (the run was judged by an older copy of the base branch's guide),
+check-edit-unapproved (the app fails a check this pull request rewrites and meets the new wording,
+and Dan has not approved that wording), check-edit-untried (that wording changed after the run),
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
 receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
@@ -598,6 +604,7 @@ class _Verdict:
         # `record` False is need() asking before a merge: the same judgment, with nothing tallied.
         self.bundle, self.home, self.record = bundle, home, record
         self.problems = []
+        self.edits, self.approved = {}, []
         self.need = {"guides": [], "compares": [], "diffs": [], "modes": None, "listings": [], "repo": False}
         # Every (commit, path) whose mode some area asked about in this pass, and whether one of them
         # is not in the bundle yet. They are asked for together, in one read (asking).
@@ -620,6 +627,7 @@ class _Verdict:
         self.head = str(self.view.get("headRefOid") or "").lower()
         self.number = self.view.get("number")
         base_sha = str(self.view.get("baseRefOid") or "")
+        self.base = base_sha.lower()
         self.where = "%s at %s" % (self.view.get("baseRefName") or "the base branch", base_sha[:7] or "an unknown commit")
 
     def add(self, kind, area, message):
@@ -686,8 +694,10 @@ class _Verdict:
                     sha = rec["record"]["head_sha"]
                     if not final and sha not in self.need["compares"]:
                         self.need["compares"].append(sha)
+                if how == "older" and rewritten(rec["record"])[0] and not final and not self.have(("head-guides", name)):
+                    self.need.setdefault("head_guides", []).append({"area": name, "path": adef["guide"]})
         self.judge_screenshots(areas, touched, pr_files, final)
-        if not final and any(self.need[k] for k in ("guides", "compares", "listings", "repo")):
+        if not final and any(self.need.get(k) for k in ("guides", "head_guides", "compares", "listings", "repo")):
             # What every judgment starts from. An area is judged only once these are in.
             self.asking()
             return {"need": self.need}
@@ -700,7 +710,56 @@ class _Verdict:
             # whose change it was. The pictures and every area ask in this one pass, so a round of
             # reads answers them all and neither waits on the other (#3838).
             return {"need": self.need}
-        return self.finish(mode, touched)
+        asked = self.hold(mode, touched)
+        return asked or self.finish(mode, touched)
+
+    def hold(self, mode, touched):
+        """What the hook must ask before the answer, or None: Dan's word on the checks this pull request
+        rewrites where they are all that is wrong (#5686). His answer comes back in approval.json."""
+        held = []
+        for name, edits in self.edits.items():
+            mine = [p for p in self.problems if p["area"] == name]
+            if [p["kind"] for p in mine] == ["failing-record"]:
+                mine[0]["kind"] = "check-edit-unapproved"
+                held.append((mine[0], edits))
+        if not held:
+            return None
+        rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
+        if (rest and mode == "block") or any(self.run_owed(touched)):
+            for p, _ in held:
+                p["message"] += ". Dan is asked to approve that wording once nothing else holds this merge"
+            return None
+        edits = [e for _, es in held for e in es]
+        raw = _read(self.path("approval.json"))
+        if raw is None:
+            return {"approval": {"edits": edits}}
+        try:
+            said = json.loads(raw)
+            answer, reason = said["verdict"], str(said.get("reason") or "")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            answer, reason = "unreadable", "Whether he has approved it could not be read"
+        if answer == "covered":
+            self.problems = rest
+            self.approved = edits
+            return None
+        for p, _ in held:
+            p["message"] += ", so this merge waits for him to approve that wording"
+        if reason:
+            held[-1][0]["message"] += ". " + reason
+        return None
+
+    def head_wording(self, name, gpath, edits):
+        """For a run at an older commit: whether the head still holds the wording that run tried."""
+        head, _ = self.head_areas()
+        moved = head is not None and gpath not in [a["guide"] for a in head["areas"] if a["name"] == name]
+        text = _read(self.path("head-guides", name + ".md"))
+        if text is None and not os.path.exists(self.path("head-guides", name + ".absent")):
+            return None
+        try:
+            now = {c["id"]: c["text"] for c in v.parse_guide_of_either_kind(text or "")["checks"]}
+        except v.VerificationError:
+            now = {}
+        return not moved and all(now.get(e["id"]) == e["new"] for e in edits)
 
     def asking(self):
         """Whether this pass leaves something for the hook to fetch. The modes are asked for here,
@@ -861,14 +920,38 @@ class _Verdict:
             return
         self.attempted.add(name)
         if not rec["passed"]:
+            edits, why = rewritten(rec)
+            if edits and how == "older":
+                gpath = next(a["guide"] for a in areas["areas"] if a["name"] == name)
+                same = self.head_wording(name, gpath, edits)
+                if same is None:
+                    self.add("github-unreadable", None, "GitHub could not be read for the guide of %s at the head, so"
+                             " whether it still words %s as the run tried cannot be told. %s" % (
+                                 name, ", ".join(e["id"] for e in edits), self.retry()))
+                    return
+                if not same:
+                    self.attempted.discard(name)
+                    self.add("check-edit-untried", name, "%s tried this pull request's wording of %s, and the head words it"
+                             " another way. Run %s again at %s" % (
+                                 at, ", ".join(e["id"] for e in edits), name, self.head[:7]))
+                    return
             bad = [c for c in rec["checks"] + rec["done_when"] if c["result"] == "fail"]
-            self.add("failing-record", name, "%s fails %s: %s" % (
-                at, ", ".join(c["id"] for c in bad), "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3])))
+            self.add("failing-record", name, "%s fails %s: %s%s" % (
+                at, ", ".join(c["id"] for c in bad), "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), why))
+            if edits:
+                self.edits[name] = [dict(e, area=name) for e in edits]
         if guide is not None:
             mine = {c["id"]: c["text"] for c in rec["checks"]}
             missing = [c["id"] for c in guide["checks"] if c["id"] not in mine]
             differ = [c["id"] for c in guide["checks"] if c["id"] in mine and mine[c["id"]] != c["text"]]
-            if missing or differ:
+            theirs = {c["id"]: c["text"] for c in guide["checks"]}
+            if (missing or differ) and rec.get("guide_from") not in (None, self.base):
+                self.add("base-guide-changed", name, "%s was judged by the guide of %s as the base branch held it at %s,"
+                         " and that guide has changed since: %s. Run %s again; no other area needs it for this" % (
+                             at, name, rec["guide_from"][:7], "; ".join(
+                                 "%s is new and reads %r" % (c, theirs[c]) if c in missing else
+                                 "%s read %r and now reads %r" % (c, mine[c], theirs[c]) for c in missing + differ), name))
+            elif missing or differ:
                 what = []
                 if missing:
                     what.append("it has no %s" % ", ".join(missing))
@@ -1275,17 +1358,19 @@ class _Verdict:
         scope = "every area it touches (%s)" % ", ".join(touched) if touched else "no area (it changes only exempt files)"
         if mode == "block":
             if passed:
-                text = "%s: %s has a passing verification run at its head." % (pr, scope[0].upper() + scope[1:])
+                text = "%s: %s has a passing verification run at its head.%s" % (
+                    pr, scope[0].upper() + scope[1:], self.approved_said())
                 return self.answer(mode, True, "allow", text, touched)
             text = "Refusing to merge %s until every area it touches has a passing verification run there. Judged" \
                    " against %s and its guides on %s, which this pull request cannot change:\n%s\nDeliberate" \
                    " override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." % (pr, v.AREAS_PATH, self.where, "\n".join(lines))
             return self.answer(mode, False, "refuse", text, touched)
-        # warn: a run that was attempted merges whatever it found, said in full; a pull request that
+        held = [p for p in self.problems if p["kind"] in ("check-edit-unapproved", "check-edit-untried")]
+        # warn: a run that was attempted merges whatever else it found, said in full; a pull request that
         # needs a run and has none attempted at its head does not (claude-config#5284). Either way
         # the verdict is tallied by pull request.
         if passed:
-            body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
+            body = "%s would pass: %s has a passing verification run at its head.%s" % (pr, scope, self.approved_said())
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
         untold, owed, unpinned, left_out = self.run_owed(touched)
@@ -1319,8 +1404,19 @@ class _Verdict:
                    " could merge with no run attempted. Warn mode (%s) merges on a run attempted at the head being" \
                    " merged, whatever that run found. %s\n%s\n%s" % (pr, says_warn, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
+        if held:
+            text = "Refusing to merge %s: it rewrites a check the app no longer meets, and that wording is Dan's to approve in either mode" \
+                   " (claude-config#5686).\n%s\n%s\n%s" % (
+                       pr, "\n".join("- %s: %s" % (p["area"], p["message"]) for p in held), tally, override)
+            return self.answer(mode, passed, "refuse", text, touched)
         text = "Verification merge check, warn mode (%s), so this merge is allowed. %s\n%s" % (says_warn, body, tally)
         return self.answer(mode, passed, "allow", text, touched)
+
+    def approved_said(self):
+        if not self.approved:
+            return ""
+        return " Dan approved the new wording of %s, which the app meets." % _named(
+            ["%s %s" % (e["area"], e["id"]) for e in self.approved])
 
     def run_owed(self, touched):
         """What keeps a warn mode merge from going ahead: the problems that leave it unknown whether
@@ -1342,7 +1438,8 @@ class _Verdict:
         # A run speaks for the head it was judged at. A merge that does not pin that head can land a
         # later push no run was attempted at, so where a run verifies an area it touches it is held
         # for the pin whatever its run found.
-        unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] if sorted_["passing"] or sorted_["run"] else []
+        unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] \
+            if sorted_["passing"] or sorted_["run"] or sorted_["held"] else []
         return untold, owed, unpinned, left_out if owed else []
 
     def tally(self, passed):
@@ -1538,11 +1635,32 @@ SHA_PAIR = re.compile(r"^[0-9a-f]{40}\Z")
 SHOTS_FOLDER = re.compile(r"^pr-[1-9][0-9]*/[0-9a-f]{40}\Z")
 
 
+def rewritten(rec):
+    """(edits, a clause for the refusal) for a record that fails. The edits are given, as [{id, old,
+    new}], only when every failure is a check the pull request rewrites and the app meets the new
+    wording of each: nothing else is Dan's to approve (#5686)."""
+    fails = [c for c in rec["checks"] if c["result"] == "fail"]
+    tried = {p["id"]: p for p in rec.get("proposed") or []}
+    ours = [(c, tried[c["id"]]) for c in fails if c["id"] in tried and tried[c["id"]]["old"] == c["text"]]
+    why = ""
+    for c, p in ours:
+        if p["new"] is None:
+            why += ". This pull request takes %s out, which Dan is not asked about: take it out in a pull request of its" \
+                   " own first" % c["id"]
+        elif p["result"] == "fail":
+            why += ". The app fails the new wording of %s too: %s" % (c["id"], p["note"])
+        else:
+            why += ". The app meets this pull request's new wording of %s" % c["id"]
+    met = [{"id": c["id"], "old": p["old"], "new": p["new"]} for c, p in ours if p["result"] == "pass"]
+    whole = len(met) == len(fails) and not any(d["result"] == "fail" for d in rec["done_when"])
+    return met if whole else [], why
+
+
 def sort_areas(problems, touched):
     """Each touched area by what its faults call for, read by need() and by the warn mode merge
     check so the two never ask a run for different areas: {faults (area: [kinds]), passing, run
-    (a run can mend every fault), model_check, not_by_a_run [(area, kinds)]}."""
-    out = {"faults": {}, "passing": [], "run": [], "model_check": [], "not_by_a_run": []}
+    (a run can mend every fault), held (Dan's answer mends it), model_check, not_by_a_run [(area, kinds)]}."""
+    out = {"faults": {}, "passing": [], "run": [], "held": [], "model_check": [], "not_by_a_run": []}
     for p in problems:
         if p["area"] is not None and p["kind"] not in out["faults"].setdefault(p["area"], []):
             out["faults"][p["area"]].append(p["kind"])
@@ -1552,6 +1670,8 @@ def sort_areas(problems, touched):
             out["passing"].append(name)
         elif "model-check-area" in kinds:
             out["model_check"].append(name)
+        elif "check-edit-unapproved" in kinds:
+            out["held"].append(name)
         elif any(k in NOT_BY_A_RUN for k in kinds):
             out["not_by_a_run"].append((name, kinds))
         else:
@@ -1744,7 +1864,7 @@ def need(slug, number, gh=_gh, home=None):
     (an exemption or an area it adds), `head_areas_not_used`, `refused_owners`, each hint's
     `not_counted` and `say` state it, so a session is never told only to add what is already there.
 
-    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, faults
+    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, held_areas (Dan is asked at the merge), faults
     (area: [kinds]), model_check_areas, unowned, ambiguous, added_owners (path: area, the files the
     pull request adds and owns itself), head_areas_not_used (why, or None), refused_owners (path: the
     bucket its own areas.json gave it, which owns nothing), owner_hints, unverified (problems no run
@@ -1773,7 +1893,7 @@ def need(slug, number, gh=_gh, home=None):
     if not (isinstance(base, str) and v.SHA_RE.match(base) and isinstance(head, str) and v.SHA_RE.match(head)):
         v.fail("github-unreadable", "GitHub did not report the base and head commits of pull request %s" % pr)
     out = {"repo": slug, "pr": int(pr), "opted_in": False, "mode": None, "base": base, "head": head,
-           "touched_areas": [], "passing_at_head": [], "run_areas": [], "faults": {}, "model_check_areas": [],
+           "touched_areas": [], "passing_at_head": [], "run_areas": [], "held_areas": [], "faults": {}, "model_check_areas": [],
            "unowned": [], "ambiguous": [], "added_owners": {}, "head_areas_not_used": None, "refused_owners": {},
            "owner_hints": [], "unverified": [], "screenshots": [], "decision": "merge"}
     areas_text = read("%s at the base commit %s" % (v.AREAS_PATH, base),
@@ -1832,10 +1952,11 @@ def need(slug, number, gh=_gh, home=None):
         while "need" in answer:
             rounds += 1
             ask = answer["need"]
-            for g in ask.get("guides") or []:
-                enc = "/".join(urllib.parse.quote(p, safe="") for p in g["path"].split("/"))
-                fetch(os.path.join("guides", g["area"] + ".md"), "the guide %s at the base commit %s" % (g["path"], base),
-                      raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, base)], absent=".absent")
+            for key, folder, what, sha in (("guides", "guides", "base", base), ("head_guides", "head-guides", "head", head)):
+                for g in ask.get(key) or []:
+                    enc = "/".join(urllib.parse.quote(p, safe="") for p in g["path"].split("/"))
+                    fetch(os.path.join(folder, g["area"] + ".md"), "the guide %s at the %s commit %s" % (g["path"], what, sha),
+                          raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, sha)], absent=".absent")
             for sha in ask.get("compares") or []:
                 if SHA_PAIR.match(sha):
                     fetch(os.path.join("compare", sha + ".json"), "the changes from %s to the head %s" % (sha, head),
@@ -1862,6 +1983,9 @@ def need(slug, number, gh=_gh, home=None):
                     fetch(os.path.join("shots", lst["commit"] + ".json"), "the pictures in %s at %s" % (lst["folder"], lst["commit"]),
                           ["api", "repos/%s/contents/%s?ref=%s" % (slug, lst["folder"], lst["commit"])])
             answer, judged = judge(final=rounds >= NEED_ROUNDS)
+        if "approval" in answer:
+            put("approval.json", json.dumps({"verdict": "unasked"}))
+            answer, judged = judge(final=True)
 
     problems = answer["problems"]
     stops = [(p["kind"], p["message"]) for p in problems if p["kind"] in NEED_STOPS]
@@ -1882,7 +2006,8 @@ def need(slug, number, gh=_gh, home=None):
     out["unverified"] = [p["message"] for p in problems
                          if p["area"] is None and p["kind"] not in ("unowned-file", "ambiguous-file")]
     s = sort_areas(problems, answer["touched_areas"])
-    out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"])
+    out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"],
+               held_areas=s["held"])
     out["unverified"] += ["%s: %s, which a run cannot mend" % (name, ", ".join(kinds)) for name, kinds in s["not_by_a_run"]]
     owed = [_hint_said(h, added, own["refused"]) for h in out["owner_hints"]]
     if out["ambiguous"]:
@@ -1898,13 +2023,17 @@ def need(slug, number, gh=_gh, home=None):
             "; ".join(owed),
             "In mode block the merge check refuses this merge until they are." if out["mode"] == "block" else
             "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
+    if out["held_areas"]:
+        then += (" The app fails a check this pull request rewrites in %s and meets the new wording, so the merge check"
+                 " holds the merge in either mode until Dan approves that wording: send the merge, and ask him the"
+                 " question its refusal gives." % _named(out["held_areas"]))
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
                       " verification-guides RUN step for %s, and merge once its record is posted. In either mode the"
                       " merge check refuses the merge while no run was attempted there.%s" % (
                           pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"]), then))
-    elif owed:
+    elif owed or out["held_areas"]:
         out["decision"] = "unverified"
         out["say"] = "Pull request %s needs no run, but is not verified.%s" % (pr, then)
     elif answer["touched_areas"]:

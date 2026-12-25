@@ -144,7 +144,7 @@ class RunSessionTests(RunFixture):
             cases.append((plain.fileno(), "not the read end of a pipe"))
             for fd, said in cases:
                 env = dict(self.env(), VERIFICATION_LIFELINE_FD=str(fd))
-                r = subprocess.run(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                r = subprocess.run(self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
                                    capture_output=True, text=True, env=env,
                                    pass_fds=(fd,) if isinstance(fd, int) and fd != 999 else ())
                 self.assertEqual(r.returncode, 4, (fd, r.stderr))
@@ -186,7 +186,7 @@ class RunSessionTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
                        pass_fds=self.tie[:1])
         self.assertTrue(wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120),
@@ -502,7 +502,7 @@ class RunKeepsItsOwnScriptsTests(RunFixture):
         self.assertIn(own + " _supervise", out.stdout)
 
     def start_base(self, sha, head):
-        r = self.installed_cli("run_session.py", "start", "--repo", self.repo, "--sha", sha, "--areas", "invoices",
+        r = self.installed_cli("run_session.py", "start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices",
                                "--scripts-of", head)
         if r.returncode == 0:
             self.started.append(json.loads(r.stdout)["receipt_id"])

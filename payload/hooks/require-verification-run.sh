@@ -34,7 +34,8 @@
 # only gathers what GitHub says into a bundle folder and turns the verdict into a hook answer.
 #
 # MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows a merge
-# whose run was attempted, whatever the run found, and hands the full verdict to the session through
+# whose run was attempted, whatever the run found but for a check the pull request rewrites that waits
+# for Dan's word (lib/check-edit-merge.py, #5686), and hands the full verdict to the session through
 # additionalContext; it refuses a merge that needs a run (as `merge_check.py need` judges it) and has
 # none attempted at its head, or of which that cannot be told, naming the RUN step
 # (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run
@@ -111,6 +112,8 @@ mfw_may_merge "$payload" || exit 0
 
 SCRIPTS="${VR_SCRIPTS:-$HOOK_DIR/../skills/verification-guides/scripts}"
 AREAS_PATH=".claude/verification/areas.json"
+RECORD_DIR="${CLAUDE_HOME:-$HOME/.claude}/state/lesson-merges"
+[ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${LM_MERGE_RECORD_DIR:-}" ] && RECORD_DIR="$LM_MERGE_RECORD_DIR"
 OVERRIDE="Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
 
 # On stderr with exit 2 rather than through deny(), which builds its JSON with jq, one of the tools
@@ -352,6 +355,47 @@ judge_failed(){
   deny "Cannot judge this merge's verification runs: merge_check.py gave no verdict ($(awk 'NF { last = $0 } END { print last }' "$WORK/judge.err" 2>/dev/null | cut -c1-300)). That is the judge failing, not the runs passing. $OVERRIDE"
 }
 
+read_guides(){  # $1 = the key under need, $2 = the bundle folder, $3 = base or head, $4 = that commit
+  local input line area gpath enc
+  input="$(printf '%s' "$verdict" | jq -r --arg k "$1" '.need[$k][]? | "\(.area)\t\(.path)"')" || true
+  mkdir -p "$WORK/$2"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    area="${line%%$'\t'*}"; gpath="${line#*$'\t'}"
+    enc=$(jq -rn --arg p "$gpath" '$p | split("/") | map(@uri) | join("/")')
+    vr_get "$WORK/$2/$area.md" "the guide $gpath at the $3 commit $4" -H "$RAW" "repos/$api_slug/contents/$enc?ref=$4"
+    case "$?" in
+      0) ;;
+      3) rm -f "$WORK/$2/$area.md"; : > "$WORK/$2/$area.absent" ;;
+      *) rm -f "$WORK/$2/$area.md"; printf '%s' "$VR_FAIL" > "$WORK/$2/$area.err" ;;
+    esac
+  done <<LOOP_INPUT
+$input
+LOOP_INPUT
+}
+
+ask_dan(){
+  local why session transcript args
+  session="$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null)"
+  transcript="$(printf '%s' "$payload" | jq -r '.transcript_path // empty' 2>/dev/null)"
+  args=(judge --repo "$api_slug" --pr "$number" --edits "$WORK/edits.json" --record-dir "$RECORD_DIR"
+        --transcript "$transcript" --session "$session")
+  [ -n "$(printf '%s' "$payload" | jq -r '.agent_id // empty' 2>/dev/null)" ] && args+=(--agent)
+  if ! { . "$HOOK_DIR/lib/sleep.sh" 2>/dev/null && declare -F sleep_active >/dev/null; }; then
+    why="lib/sleep.sh, which says whether Dan is asleep, could not be loaded"
+  else
+    sleep_active --session "$session" && args+=(--asleep)
+    if printf '%s' "$verdict" | jq -c '.approval.edits' > "$WORK/edits.json" 2>"$WORK/rule.err" \
+       && python3 "$HOOK_DIR/lib/check-edit-merge.py" "${args[@]}" > "$WORK/approval.json" 2>"$WORK/rule.err" \
+       && jq -e 'has("verdict")' "$WORK/approval.json" >/dev/null 2>&1; then
+      return 0
+    fi
+    why="$(awk 'NF { last = $0 } END { print last }' "$WORK/rule.err" 2>/dev/null | cut -c1-300)"
+  fi
+  jq -nc --arg why "Whether he has approved it could not be read (${why:-check-edit-merge.py gave no answer}). Reinstall the hooks with claude-sync pull" \
+    '{verdict: "refuse", reason: $why}' > "$WORK/approval.json"
+}
+
 judge || judge_failed
 # The judge asks for what it lacks and is asked again once it is fetched. One round is the rule. An
 # older record whose area changed since, after a merge into the branch, takes up to three more
@@ -368,20 +412,8 @@ while [ "$(printf '%s' "$verdict" | jq -r 'has("need")' 2>/dev/null)" = "true" ]
   round=$((round + 1))
   mkdir -p "$WORK/guides" "$WORK/compare"
   # Split by parameter expansion, never `IFS=$'\t' read`, which collapses an empty field.
-  loop_input="$(printf '%s' "$verdict" | jq -r '.need.guides[]? | "\(.area)\t\(.path)"')" || true
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    area="${line%%$'\t'*}"; gpath="${line#*$'\t'}"
-    enc=$(jq -rn --arg p "$gpath" '$p | split("/") | map(@uri) | join("/")')
-    vr_get "$WORK/guides/$area.md" "the guide $gpath at the base commit $base_oid" -H "$RAW" "repos/$api_slug/contents/$enc?ref=$base_oid"
-    case "$?" in
-      0) ;;
-      3) rm -f "$WORK/guides/$area.md"; : > "$WORK/guides/$area.absent" ;;
-      *) rm -f "$WORK/guides/$area.md"; printf '%s' "$VR_FAIL" > "$WORK/guides/$area.err" ;;
-    esac
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
+  read_guides guides guides base "$base_oid"
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] && read_guides head_guides head-guides head "$head"
   loop_input="$(printf '%s' "$verdict" | jq -r '.need.compares[]?')" || true
   while IFS= read -r sha; do
     [ -n "$sha" ] || continue
@@ -458,6 +490,11 @@ LOOP_INPUT
   fi
   judge || judge_failed
 done
+
+if [ "$(printf '%s' "$verdict" | jq -r 'has("approval")' 2>/dev/null)" = "true" ]; then
+  ask_dan
+  judge --final || judge_failed
+fi
 
 decision=$(printf '%s' "$verdict" | jq -r '.decision // ""' 2>/dev/null)
 text=$(printf '%s' "$verdict" | jq -r '.text // ""' 2>/dev/null)

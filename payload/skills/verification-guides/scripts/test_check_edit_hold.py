@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import children  # noqa: E402
+import test_merge_check as tm  # noqa: E402
+
+tearDownModule = children.end_of_suite
+
+CID, OLD = tm.CHECKS[0]
+NEW = "The list shows every sent invoice, newest first."
+EDIT = {"area": "invoices", "id": CID, "old": OLD, "new": NEW}
+GUIDE_PATH = ".claude/verification/guides/invoices.md"
+
+
+def failing(sha=tm.HEAD, result="pass", new=NEW):
+    return dict(tm.record(sha=sha, rid=tm.RID if sha == tm.HEAD else tm.RID_OLD, fail=[CID]), guide_from=tm.BASE,
+                proposed=[{"id": CID, "old": OLD, "new": new, "result": result if new else None,
+                           "note": "newest is on top" if new else None}])
+
+
+class AnEditedCheckTheAppNowFails(unittest.TestCase):
+    """What a merge does when main's check fails and the pull request rewrites that check (#5686)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = tm.Fixture(self.tmp.name)
+        self.said()
+
+    def said(self, sha=tm.HEAD, result="pass", new=NEW):
+        self.f.comments = [tm.comment(failing(sha, result, new))]
+        if sha != tm.HEAD:
+            self.f.receipt(tm.RID_OLD, sha)
+            self.f.areas["exempt"] = [{"glob": ".claude/**", "why": "the verification rules themselves"}]
+            self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": GUIDE_PATH}]
+            self.f.view["changedFiles"] = 2
+            self.f.compares[sha] = {"status": "ahead", "files": [{"filename": GUIDE_PATH}]}
+
+    def put(self, name, text):
+        tm.write(os.path.join(self.f.dir, name), text)
+
+    def answered(self, verdict, reason=""):
+        self.put("approval.json", json.dumps({"verdict": verdict, "reason": reason}))
+
+    def test_the_judge_asks_for_dans_answer_to_exactly_the_wording_that_failed(self):
+        self.assertEqual(self.f.judge(), {"approval": {"edits": [EDIT]}})
+
+    def test_until_he_approves_the_merge_is_held_in_either_mode_with_the_question_to_ask(self):
+        self.answered("refuse", "Ask him this.")
+        for mode in ("block", "warn"):
+            with self.subTest(mode):
+                self.f.areas["mode"] = mode
+                out = self.f.judge(final=True)
+                self.assertEqual((out["decision"], tm.kinds(out)), ("refuse", ["check-edit-unapproved"]))
+                self.assertIn("Ask him this.", out["text"])
+
+    def test_once_he_approves_the_merge_passes_and_says_he_did(self):
+        self.answered("covered")
+        for mode in ("block", "warn"):
+            with self.subTest(mode):
+                self.f.areas["mode"] = mode
+                out = self.f.judge(final=True)
+                self.assertEqual((out["decision"], out["passed"], tm.kinds(out)), ("allow", True, []))
+                self.assertIn("Dan approved the new wording of invoices C1", out["text"])
+
+    def test_he_is_never_asked_about_wording_the_app_fails_too(self):
+        self.said(result="fail")
+        out = self.f.judge()
+        self.assertEqual(tm.kinds(out), ["failing-record"])
+        self.assertIn("fails the new wording", out["problems"][0]["message"])
+
+    def test_he_is_never_asked_about_a_check_taken_out(self):
+        self.said(new=None)
+        out = self.f.judge()
+        self.assertEqual(tm.kinds(out), ["failing-record"])
+        self.assertIn("takes C1 out", out["problems"][0]["message"])
+
+    def test_he_is_never_asked_while_another_check_fails(self):
+        rec = failing()
+        rec["checks"][1].update(result="fail", blame="code")
+        self.f.comments = [tm.comment(rec)]
+        self.assertEqual(tm.kinds(self.f.judge()), ["failing-record"])
+
+    def test_he_is_never_asked_on_a_run_that_proves_nothing(self):
+        self.f.receipt(tm.RID, tm.HEAD, egress={"verdict": "unmeasured", "why": "no monitor"})
+        self.assertEqual(sorted(tm.kinds(self.f.judge())), ["egress-unmeasured", "failing-record"])
+
+    def test_wording_changed_after_the_run_is_run_again_before_he_is_asked(self):
+        self.said(sha=tm.OLD)
+        self.assertEqual(self.f.judge()["need"]["head_guides"],
+                         [{"area": "invoices", "path": GUIDE_PATH}])
+        self.put("head-guides/invoices.md", tm.GUIDE.replace(OLD, "Anything at all."))
+        for mode in ("block", "warn"):
+            with self.subTest(mode):
+                self.f.areas["mode"] = mode
+                out = self.f.judge()
+                self.assertEqual((out["decision"], tm.kinds(out)), ("refuse", ["check-edit-untried"]))
+        self.put("head-guides/invoices.md", tm.GUIDE.replace(OLD, NEW))
+        self.assertEqual(self.f.judge(), {"approval": {"edits": [EDIT]}})
+
+    def test_a_head_guide_github_did_not_give_refuses_in_either_mode(self):
+        self.said(sha=tm.OLD)
+        self.put("head-guides/invoices.err", "HTTP 502")
+        for mode in ("block", "warn"):
+            with self.subTest(mode):
+                self.f.areas["mode"] = mode
+                out = self.f.judge()
+                self.assertEqual(out["decision"], "refuse")
+                self.assertIn("github-unreadable", tm.kinds(out))
+
+
+class WhatNeedSays(tm.Need):
+    def test_a_check_only_dan_can_settle_asks_for_no_run_and_says_he_is_asked_at_the_merge(self):
+        self.post(failing())
+        out = self.need()
+        self.assertEqual((out["decision"], out["run_areas"], out["passing_at_head"]), ("unverified", [], []))
+        self.assertIn("Dan", out["say"])
+        self.assertIn("in either mode", out["say"])
+
+    def test_wording_changed_since_the_run_needs_a_run(self):
+        self.f.receipt(tm.RID_OLD, tm.OLD)
+        self.post(failing(sha=tm.OLD))
+        self.areas["exempt"] = [{"glob": ".claude/**", "why": "the verification rules themselves"}]
+        self.files.append({"filename": GUIDE_PATH, "status": "modified"})
+        self.compares[tm.OLD] = {"status": "ahead", "files": [{"filename": GUIDE_PATH}]}
+        read = self.gh
+
+        def gh(args):
+            if any(a.endswith("%s?ref=%s" % (GUIDE_PATH, tm.HEAD)) for a in args):
+                return 0, tm.GUIDE.replace(OLD, "Anything at all."), ""
+            return read(args)
+        self.gh = gh
+        self.assertEqual(self.need()["run_areas"], ["invoices"])
+
+
+for name in [n for n in dir(tm.Need) if n.startswith("test_")]:
+    setattr(WhatNeedSays, name, None)
+
+
+if __name__ == "__main__":
+    unittest.main()

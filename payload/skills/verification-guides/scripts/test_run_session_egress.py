@@ -1570,7 +1570,7 @@ class SetupTests(RunFixture):
         run's record names it."""
         self.hold()
         sha = self.commit(**self.setting_up("held", **timeouts))
-        starting = children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+        starting = children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
                                   env=self.env(), pass_fds=self.tie[:1], stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True, errors="replace")
         said = wait_for_file(os.path.join(self.fake, "setup.pid"), 120)

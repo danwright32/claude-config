@@ -100,7 +100,9 @@ result, a note or a check's text, is refused as `record-edited` (claude-config#1
              {"id": "C2", "text": "...", "result": "fail", "note": "...", "blame": "code"}],
   "done_when": [{"id": "D1", "text": "<from the PR body>", "result": "pass", "note": "..."}],
   "screenshots": ["invoices-C1-list.png"],
-  "guide_edits": [{"check_id": "C3", "old": "<from the guide>", "new": "...", "why": "..."}]
+  "guide_edits": [{"check_id": "C3", "old": "<from the guide>", "new": "...", "why": "..."}],
+  "guide_from": "<the base commit whose guide judged it, 40 hex, or null>",
+  "proposed": [{"id": "C2", "old": "<the base's text>", "new": "<this branch's>", "result": "pass", "note": "..."}]
 }
 ```
 ````
@@ -860,16 +862,21 @@ The runner's brief:
 > with literal paths, and hand back a report rather than ending your turn to wait on anything. Do
 > not edit, commit or push anything in the checkout, and never edit the PR's description yourself.
 >
-> 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --areas <a,b>`.
+> 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --base <base sha> --areas <a,b>`.
 >    It serves the head in a detached worktree and prints the receipt id and receipt folder. If it
 >    refuses, report its line word for word and stop: nothing is running.
-> 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, and the PR's `## Done when`
+> 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, which is the base branch's
+>    copy and the one you judge by. Where `<receipt folder>/guides/<area>.proposed.md` is there too,
+>    the pull request edits that guide's checks: read it for what it proposes. Read the PR's `## Done when`
 >    (`gh pr view <n> --json body --jq .body > <scratchpad>/verify-<n>/body.md`).
 > 3. Drive only through `python3 ~/.claude/skills/verification-guides/scripts/run_session.py drive <receipt id> --area <area> -- <helper arguments>`.
 >    Set up the guide's state, reach the area, and judge each check yourself from what you see.
->    Name screenshots `<area>-C<n>-<word>.png`.
+>    Name screenshots `<area>-C<n>-<word>.png`. Then judge the app by the wording of each check the
+>    pull request adds or edits as well, from the same app, and put each under `proposed` in the
+>    draft of step 8. Those results decide nothing and never change how you judged the base's check.
 > 4. A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
->    For `guide`, write the new check and why. Judge every done when item too.
+>    For `guide`, write the new check and why; where the pull request already edits that check, its
+>    edit is filled in for you, so leave it out of `guide_edits`. Judge every done when item too.
 > 5. Pictures, when `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shots <scratch>/areas.json --areas <a,b>`
 >    lists any: shoot the head's before you stop it,
 >    `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`.
@@ -887,13 +894,13 @@ The runner's brief:
 >    kept without running it: run that once the refusal before it is dealt with, never a new base
 >    run. After a refusal the description is not known to hold this run's pictures: do not write
 >    them in any other way.
-> 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
+> 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "proposed": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
 >    to `<scratchpad>/verify-<n>/draft.json`, render it with
 >    `python3 ~/.claude/skills/verification-guides/scripts/verification.py record render --pr-body <scratchpad>/verify-<n>/body.md < <scratchpad>/verify-<n>/draft.json > <scratchpad>/verify-<n>/comment.md`,
 >    and post it: `gh pr comment <n> --repo <owner/repo> --body-file <scratchpad>/verify-<n>/comment.md`.
 >    Render refuses a running receipt, a check list that is not the guide's, done when items that
->    are not the PR's, a missing screenshot and a guide blame with no edit; fix the draft, never
->    the guide.
+>    are not the PR's, a proposed check with no result, a missing screenshot and a guide blame with
+>    no edit; fix the draft, never the guide.
 > 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, and
 >    for the pictures of step 7 what it printed or its refusal word for word.
 
@@ -1019,7 +1026,9 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
   names: an owner for a changed file no area owns, a model check area's Model check guides steps,
   or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
-  merge check records it; in `mode: block` the merge check refuses it until that is done.
+  merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
+  `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
+  wording of a check, so send the merge and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
@@ -1145,7 +1154,21 @@ pull request's BASE commit holds `.claude/verification/areas.json`, through
 [scripts/merge_check.py](scripts/merge_check.py), which reads everything through
 `verification.py`. It reads areas.json and the guides from the base commit, so a pull request
 cannot change what judges it: a file no bucket owns needs an owner merged first, and a guide the
-pull request edits counts only once it has merged. One narrow case reads the pull request's own
+pull request edits counts only once it has merged. A run judges by the same copy (#5686): `start`
+takes the base commit and keeps its guides, so a pull request that edits a guide passes when the app
+meets the base's checks. The record holds the commit those checks came from (`guide_from`, null for
+an area the base has no guide for) and, under `proposed`, each check the pull request edits, adds or
+takes out, with both wordings and how the app did by the new one, which passes nothing by itself.
+
+Where the app fails the base's wording of a check and meets the pull request's, and nothing else is
+wrong, the merge waits for Dan in either mode (`check-edit-unapproved`). The refusal gives the exact
+picker to ask him, with both wordings. His yes covers that wording in that pull request alone, is
+read from the session he gave it in (`hooks/lib/check-edit-merge.py`), and is asked for at the merge,
+never before. Wording changed after the run is `check-edit-untried`: run the area again. He is not
+asked while anything else holds the merge, about wording the app fails too, or about a check taken
+out, which merges in a pull request of its own first. When the
+base's guide changes after the run, the refusal is `base-guide-changed`: it names the checks that
+changed, and only that area is run again. One narrow case reads the pull request's own
 areas.json, and only when the pull request changes that file (claude-config#5263): a file the
 pull request itself adds (status `added` in its list of files), which the base gives no bucket,
 is owned by an area the base already has when the head's areas.json puts the file in that area and
@@ -1165,8 +1188,9 @@ exactly as `record render` wrote it from that receipt (its fingerprint in `rende
 it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
-In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
-full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
+In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found (but for a
+check this pull request rewrites that waits for Dan's word, above), and the full verdict reaches the
+session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
 or cut its list of files short (claude-config#5284). A merge that does not pin the head judged

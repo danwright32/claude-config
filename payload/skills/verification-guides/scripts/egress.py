@@ -961,9 +961,9 @@ def remove_shown(rdir, name):
 
 
 def leave_guides(rdir, guides):
-    """Make the folder of guides in the receipt folder and copy each guide of `guides`, {the name it
-    is left under: the file it is copied from}, into it, for a reader. Raises OSError when the
-    folder is already there or is not one."""
+    """Make the folder of guides in the receipt folder and write each guide of `guides`, {the name it
+    is left under: its text}, into it, for a reader. Raises OSError when the folder is already there
+    or is not one."""
     folder = receipt_folder(rdir)
     try:
         os.mkdir(SHOWN_GUIDES, dir_fd=folder)
@@ -971,10 +971,10 @@ def leave_guides(rdir, guides):
     finally:
         os.close(folder)
     try:
-        for name, source in guides.items():
-            with open(source, "rb") as f, os.fdopen(
-                    os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=inside), "wb") as out:
-                shutil.copyfileobj(f, out)
+        for name, text in guides.items():
+            with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=inside),
+                           "wb") as out:
+                out.write(text.encode("utf-8"))
     finally:
         os.close(inside)
 
@@ -985,14 +985,18 @@ def kept_guide(name):
     return "guide." + name
 
 
+def kept_proposal(area):
+    return "proposed." + area + ".md"
+
+
 def keep_guides(rdir, guides):
-    """Copy each guide of `guides`, as leave_guides takes them, into what the run keeps for itself.
+    """Write each guide of `guides`, {the name the run keeps it under: its text}, into what the run
+    keeps for itself.
     The checks a record is rendered with are read from these copies: the ones left in the receipt
     folder are the served app's to rewrite. Raises OSError when a copy is already there."""
-    for name, source in guides.items():
-        with open(source, "rb") as f, os.fdopen(
-                in_kept(rdir, kept_guide(name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as out:
-            shutil.copyfileobj(f, out)
+    for name, text in guides.items():
+        with os.fdopen(in_kept(rdir, name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as out:
+            out.write(text.encode("utf-8"))
 
 
 QUOTED_MOST = v.QUOTED_LOG_MOST

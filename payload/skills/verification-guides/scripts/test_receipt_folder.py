@@ -586,17 +586,14 @@ class RecordAndCopyTests(unittest.TestCase):
         self.assertNotIn("network", texts[-1], "the profile of project commands says something about connections")
 
     def test_the_guides_are_copied_for_a_reader_and_never_through_what_is_left_under_their_names(self):
-        guide = os.path.join(self.home, "a-guide.md")
-        with open(guide, "w") as f:
-            f.write("# Invoices\n")
         elsewhere = os.path.join(self.home, "elsewhere")
         os.makedirs(elsewhere)
         os.symlink(elsewhere, os.path.join(self.rdir, "guides"))
         with self.assertRaises(OSError):
-            egress.leave_guides(self.rdir, {"invoices.md": guide})
+            egress.leave_guides(self.rdir, {"invoices.md": "# Invoices\n"})
         self.assertEqual(os.listdir(elsewhere), [], "a guide was copied through a symlink left as the folder of guides")
         os.unlink(os.path.join(self.rdir, "guides"))
-        egress.leave_guides(self.rdir, {"invoices.md": guide})
+        egress.leave_guides(self.rdir, {"invoices.md": "# Invoices\n"})
         self.assertEqual(self.read(os.path.join(self.rdir, "guides", "invoices.md")), "# Invoices\n")
 
     def test_the_runs_own_folder_and_its_beat_program_are_found_whatever_the_ledger_is_named(self):
@@ -1264,7 +1261,7 @@ USES = {
 WT_USES = {
     ("start", "update_receipt"): "records where the worktree is",
     ("start", "git"): "makes the worktree and reads which commit it is at, before anything is served",
-    ("start", "os.path.join"): "the project's areas.json and guides, read before anything is served",
+    ("start", "os.path.join"): "the project's areas.json, read before anything is served",
     ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
     ("start", "json.dumps"): "tells the caller where the worktree is",
     ("run_project_command", "subprocess.Popen"): "the folder the project's own command is run in",
@@ -1299,7 +1296,6 @@ SIBLINGS = {"run_session.py": ("v", "shots", "kernel_readings", "os_clock"),
 ELSEWHERE = {
     "v.load_areas": "the project's areas.json: in the worktree as start makes it, before anything is served, or"
                     " the file the screenshots command is handed",
-    "v.load_guide": "a guide in the worktree as start makes it, before anything is served",
     "v.load_record": "the run's own record, kept where no served app can write, with the receipt beside the run"
                      " compared against it and refused by name when it differs",
     "v.runs_at": "the record of each run started at a commit, each read as load_record reads it, and each run"
@@ -1328,7 +1324,7 @@ ELSEWHERE = {
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
-           "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
+           "v.parse_guide", "v.parse_guide_of_either_kind", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
            "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "v.read_capped", "shots.parse_block",
            "shots.ui_areas", "shots.required_shots", "shots.label", "os_clock.Unread")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
