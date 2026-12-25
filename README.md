@@ -13009,7 +13009,7 @@ lines the reader fails on is not called a tree with no reading: it is named apar
 reader's exit status and what it printed, and is one of the 12 all the same. A tree read for this
 question alone downloads only its cost records, and only where its run lists one, which keeps the
 walk inside its step's 150 seconds (measured in the tool's header). A row with fewer than 9 readings
-in the 12 makes the answer unmeasured, and that push raises no cost trend alarm, only a
+in the 12 makes the answer unmeasured, which by itself raises no cost trend alarm, only a
 warning on the run's page; a red row is red whatever the others are. The one exception is a row
 printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
 the 79 newest saved main logs): its reading there was of another case, so it is named and not
