@@ -518,7 +518,7 @@ check "#3601 (control) a table that was read, and is empty, says nothing of the 
 # signals it, and sends nothing when that read fails. That is the safe side, and it leaves fswatch
 # up until its next write, so a restart that could not confirm has to say so. The stand in ps
 # fails only for that one question and passes every other to the real ps, so the case reaches the
-# restart exactly as #1569's own does (tests/test-claude-sync.sh).
+# restart exactly as #1569's own does (tests/test-claude-sync-holds-and-watcher.sh).
 mkdir -p "$WORK/ppidps"
 printf '#!/bin/sh\ncase "$*" in *ppid=*) echo "ps: operation not permitted" >&2; exit 1 ;; esac\nexec /bin/ps "$@"\n' > "$WORK/ppidps/ps"
 chmod +x "$WORK/ppidps/ps"
