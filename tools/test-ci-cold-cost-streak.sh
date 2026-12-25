@@ -567,8 +567,8 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
   || check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" "it downloaded the records of $n runs"
 
 # WARN ONLY (#4991, Dan's decisions of 2026-12-14). The rows above use a budget note for a stand-in
-# command, a row the rule judges as every row is judged, so they show the other rows fail main
-# exactly as before. A row on warn only is watched until nine runs of main carry a reading of it,
+# command, a row the rule judges as every row is judged, so they show the other rows still turn
+# the cost trend alarm red. A row on warn only is watched until nine runs of main carry a reading of it,
 # and the second check stays green on the other rows; with nine it is red, so it cannot stay warn
 # only for good. No row is on warn only now, so the tool is run from a folder whose reader puts
 # own-suite-folder back on it with no line of its own. The real budget row, bash
