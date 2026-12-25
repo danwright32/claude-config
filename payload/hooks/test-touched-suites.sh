@@ -133,6 +133,13 @@ zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 lib/merge-file-word-harness.sh|test-merge-file-word.sh test-merge-file-word-cost.sh test-merge-file-word-untried.sh test-merge-file-word-zsh.sh test-merge-file-word-gates.sh
 lib/gh-merge-gates-harness.sh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 bin/gh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
+lib/merge-selector.py|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
+work_names_publish_gate.py|test-gh-merge-gates.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
+block-red-merge.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh
+check-work-names-merge.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh
+pr-review-gate.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-script-route.sh
+require-changelog-tag.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh
+require-verification-run.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 PAIRS
 

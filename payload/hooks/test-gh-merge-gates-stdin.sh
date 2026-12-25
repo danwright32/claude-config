@@ -18,7 +18,7 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-mpr_tests_through "$HOOK_DIR/bin/gh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/lib/gh-stdin-words.txt"
+mpr_tests_through "$HOOK_DIR/bin/gh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/lib/gh-stdin-words.txt" "$HOOK_DIR/lib/merge-selector.py"
 gmg_world
 gmg_world_files
 gmg_doc_files
@@ -92,8 +92,7 @@ printf '%s\n' 'bycaps: api GRAPHQL --input -' 'byesc: api %67raphql -F query=@-'
 doc_row "an alias that sends what is on standard input to the address in capitals" "bycaps" "standard input" sh -c 'gh bycaps < body.json'
 doc_row "an alias that sends a document on standard input to the address spelled with an escape" "byesc" "standard input" sh -c 'gh byesc < land.graphql'
 doc_row "an alias for the address in capitals, handed a document file" "caps -F" "https://api.github.com/GRAPHQL" sh -c 'gh caps -F query=@land.graphql'
-printf '%s\n' 'byrepo: api {repo} --input -' 'byowner: api orgs/:owner -F query=@-' \
-  'cmt: api repos/{owner}/{repo}/issues/7/comments --input -' 'cmtf: api repos/:owner/:repo/issues/7/comments -F body=@-' >> "$ALIAS_FILE"
+gmg_copy_aliases
 doc_row "an alias that sends what is on standard input to an address that is a placeholder" "byrepo" "standard input" sh -c 'gh byrepo < body.json'
 doc_row "an alias that sends a document on standard input to an address that ends in a placeholder" "byowner" "standard input" sh -c 'gh byowner < land.graphql'
 for a in cmt cmtf; do

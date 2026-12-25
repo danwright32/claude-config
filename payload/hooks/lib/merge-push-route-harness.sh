@@ -82,10 +82,6 @@ export GIT_AUTHOR_NAME=suite GIT_AUTHOR_EMAIL=suite@example.invalid GIT_COMMITTE
 
 passed=0
 failed=0
-# Every line of the suite's own file on the call stack of a check, and every function of the
-# suite's own a check ran inside, each once between spaces. A row line is one of the suite's lines
-# that calls pass or a row helper; mpr_harness_result fails on each that is not here
-# (claude-config#5120). A check in a subshell is lost with its count, so its line reads as unrun.
 MPR_RAN=" "
 MPR_ROW_FUNCS=" "
 # The row helpers below, by name, kept here so no command line of this file names them as words.
@@ -96,6 +92,10 @@ mpr__note_row() {
     if [ "${BASH_SOURCE[$j]}" = "$MPR_SUITE_SRC" ]; then
       l="${BASH_LINENO[$((j - 1))]}"
       case "$MPR_RAN" in *" $l "*) ;; *) MPR_RAN="$MPR_RAN$l " ;; esac
+      case "${FUNCNAME[$((j - 1))]}" in
+        pass|fail) ;;
+        *) case "$MPR_ROW_FUNCS" in *" ${FUNCNAME[$((j - 1))]} "*) ;; *) MPR_ROW_FUNCS="$MPR_ROW_FUNCS${FUNCNAME[$((j - 1))]} " ;; esac ;;
+      esac
       if [ "${FUNCNAME[$j]}" != main ]; then
         case "$MPR_ROW_FUNCS" in *" ${FUNCNAME[$j]} "*) ;; *) MPR_ROW_FUNCS="$MPR_ROW_FUNCS${FUNCNAME[$j]} " ;; esac
       fi
@@ -522,9 +522,6 @@ else
 fi
 }
 
-# What the suites of a word only zsh reads in front of a command ask with, moved unchanged from
-# test-merge-push-route-zsh.sh, which calls each where its lines stood: the reader asked through
-# zsh-words.py and ZSH_MODIFIERS, the reader's own list of zsh's precommand modifiers.
 mpr_zsh_words() {
 cat > "$WORK/zsh-words.py" <<'PY'
 import importlib.util, sys

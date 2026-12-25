@@ -63,7 +63,7 @@ printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"P
 printf '%s\n' '{"query": "query { viewer { login } }"}' > "$FEAT/look.json"
 python3 -c 'import sys
 land = "{\"query\": \"mutation { mergePullRequest(input: {pullRequestId: \\\"PR_x\\\"}) { clientMutationId } }\", \"variables\": "
-open(sys.argv[1], "w").write(land + "[" * 400000 + "]" * 400000 + "}")' "$FEAT/deep.json"
+open(sys.argv[1], "w", encoding="utf-8", errors="strict").write(land + "[" * 400000 + "]" * 400000 + "}")' "$FEAT/deep.json"
 printf '%s\n' '{"query": "mutation {\nmergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "query": "query { viewer { login } }"}' > "$FEAT/after-newline.json"
 }
 

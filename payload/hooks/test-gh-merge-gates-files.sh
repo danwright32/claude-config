@@ -18,21 +18,13 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-mpr_tests_through "$HOOK_DIR/bin/gh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/lib/gh-stdin-words.txt"
+mpr_tests_through "$HOOK_DIR/bin/gh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/lib/gh-stdin-words.txt" "$HOOK_DIR/lib/merge-selector.py" "$HOOK_DIR/block-red-merge.sh" "$HOOK_DIR/check-work-names-merge.sh" "$HOOK_DIR/pr-review-gate.sh" "$HOOK_DIR/require-changelog-tag.sh" "$HOOK_DIR/require-verification-run.sh"
 gmg_world
 
 echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
 
-printf 'mutation { mergePullRequest(input: {pullRequestId: "PR_x"}) { clientMutationId } }\n' > "$FEAT/land.graphql"
-printf 'query { repository(owner: "acme", name: "widget") { pullRequest(number: 7) { mergeStateStatus mergeable } } }\n' > "$FEAT/look.graphql"
-printf '%s\n' '{"query": "mutation { mergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }"}' > "$FEAT/body.json"
-printf '%s\n' '{"query": "query { viewer { login } }"}' > "$FEAT/look.json"
-python3 -c 'import sys
-land = "{\"query\": \"mutation { mergePullRequest(input: {pullRequestId: \\\"PR_x\\\"}) { clientMutationId } }\", \"variables\": "
-open(sys.argv[1], "w").write(land + "[" * 400000 + "]" * 400000 + "}")' "$FEAT/deep.json"
+gmg_doc_files
 if [ "$(wc -c < "$FEAT/deep.json" | tr -d ' ')" -ge 800000 ] && grep -q mergePullRequest "$FEAT/deep.json"; then pass; else fail "control: the deeply nested request body was not written, so the rows that send it ask about another file"; fi
-
-printf '%s\n' '{"query": "mutation {\nmergePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }", "query": "query { viewer { login } }"}' > "$FEAT/after-newline.json"
 if grep -q -F '{\nmergePullRequest' "$FEAT/after-newline.json" && [ "$(grep -o '"query"' "$FEAT/after-newline.json" | grep -c .)" = 2 ]; then pass; else fail "control: the body with a newline escape and a key written twice was not written as meant, so the rows that send it ask about another file"; fi
 
 n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"

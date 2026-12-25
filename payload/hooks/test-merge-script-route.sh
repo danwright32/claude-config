@@ -15,7 +15,8 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 msr_tests_through "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/script-run-words.sh" \
-  "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh"
+  "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/pr-review-gate.sh" \
+  "$HOOK_DIR/require-changelog-tag.sh"
 
 echo "merge-script-route: a script that merges (#3772)"
 
