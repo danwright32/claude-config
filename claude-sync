@@ -13807,9 +13807,6 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
   fi
 }
 
-# One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
-# different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
-# and unreadable is about this Mac rather than about the commit.
 floor_keeping_gh(){
   local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
   FLOOR_GH=()
@@ -13817,6 +13814,9 @@ floor_keeping_gh(){
     || FLOOR_GH=(env GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib" call)
 }
 
+# One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
+# different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
+# and unreadable is about this Mac rather than about the commit.
 remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local gh slug out jq='.check_runs[] | (.conclusion // .status)'
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
@@ -13920,13 +13920,17 @@ refresh_trend_alarm(){
     *) [ -n "$known" ] || { since=""; seen=""; } ;;
   esac
   commits="$(git -C "$SYNC_REPO" rev-list --first-parent --max-count=5 "$held" 2>/dev/null)" || return 0
+  . "$SYNC_SELF_PAYLOAD/hooks/lib/bounded-run.sh" 2>/dev/null || true
   floor_keeping_gh
   [ "${#FLOOR_GH[@]}" -gt 0 ] || FLOOR_GH=("$(sync_gh)")
   while IFS= read -r c; do
     if [ -z "$c" ] || [ "$c" = "$seen" ]; then return 0; fi
-    if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
-          --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" \
-        || [ "${out%%$'\n'*}" != read ]; then
+    BOUNDED_OUT="" BOUNDED_RC=125
+    ! declare -F bounded_run >/dev/null \
+      || bounded_run "$SYNC_PR_TIMEOUT" bash -c '"$@" 2>/dev/null < /dev/null' cost-trend-read "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
+          --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))'
+    out="$BOUNDED_OUT"
+    if [ "$BOUNDED_RC" -ne 0 ] || [ "${out%%$'\n'*}" != read ]; then
       echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. The next sync asks again." >&2
       return 0
     fi

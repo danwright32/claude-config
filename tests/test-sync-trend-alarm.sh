@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
 done
 case "$want" in
   checks) [ -z "${TA_LOW:-}" ] || { . "$TA_LOW"; gha_fake_log core 100; }; [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
-  status) printf '%s\n' "$sha" >> "$TA_READS"; [ ! -e "$SYNC_REPO/.sync-lock" ] || printf '%s\n' "$sha" >> "$TA_READS.locked"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
+  status) [ -z "${TA_STALL:-}" ] || { printf '%s\n' "$$" > "$TA_STALL"; exec sleep 300; }; printf '%s\n' "$sha" >> "$TA_READS"; [ ! -e "$SYNC_REPO/.sync-lock" ] || printf '%s\n' "$sha" >> "$TA_READS.locked"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -91,7 +91,7 @@ publish(){
 applied(){ grep -qx "$1" "$HB/skills/base/SKILL.md" 2>/dev/null; }
 tick(){ run B sync SYNC_IN_WATCH=1; }
 RECORD="$RB/.trend-alarm"
-silent_now(){ ! run B stuck | grep -q 'trend-alarm'; }
+silent_now(){ case "$(run B stuck)" in *trend-alarm*) return 1 ;; esac; }
 head_of(){ git -C "$WB" rev-parse refs/heads/main; }
 
 mkdir -p "$HA/skills/base"
@@ -108,7 +108,7 @@ check "a green head beside a red cost trend alarm is applied" "applied one" "$o"
 check "and the run names the alarm" "case \"\$o\" in *'cost trend alarm'*\"\$WHY\"*) true ;; *) false ;; esac" "$o"
 s="$(run B stuck)"
 check "and the records the session notice reads carry it as a kind of its own, with the reason" \
-  "grep -qF 'trend-alarm' <<< \"\$s\" && grep -qF \"\$WHY\" <<< \"\$s\" && ! grep -q '^receiving' <<< \"\$s\"" "$s"
+  "grep -qF 'trend-alarm' <<< \"\$s\" && grep -qF \"\$WHY\" <<< \"\$s\" && [ \"\$(cut -f1 <<< \"\$s\")\" = trend-alarm ]" "$s"
 st="$(run B status)"
 check "and status says it" "grep -qF \"\$WHY\" <<< \"\$st\"" "$st"
 
@@ -226,6 +226,14 @@ o="$(run B sync SYNC_IN_WATCH=1 GH_ALLOWANCE_STATE_DIR="$FLOOR_DIR" GHA_RUN=alar
 check "(fixture) the run took the commit in on the last answer the allowance floor let through" "applied fifteen" "$o"
 check "a run stopped at the allowance floor does not ask about the alarm, and says it was not read" \
   "[ ! -s '$READS' ] && ! silent_now && case \"\$o\" in *'cost trend alarm'*'could not be read'*) true ;; *) false ;; esac" "$o$(cat "$READS")"
+
+publish sixteen
+STALLED="$WORK/stalled-gh"
+o="$(run B sync SYNC_IN_WATCH=1 SYNC_PR_TIMEOUT=8 TA_STALL="$STALLED")"
+gone_soon(){ local n=0; while kill -0 "$1" 2>/dev/null; do [ "$n" -lt 100 ] || return 1; sleep 0.1; n=$((n + 1)); done; }
+check "a read GitHub never answers is given up, said as not read, and leaves no gh running" \
+  "applied sixteen && [ -s '$STALLED' ] && gone_soon \"\$(cat '$STALLED')\" && case \"\$o\" in *'cost trend alarm'*'could not be read'*) true ;; *) false ;; esac" "$o"
+[ ! -s "$STALLED" ] || kill "$(cat "$STALLED")" 2>/dev/null
 
 printf 'not a record\n' > "$RECORD"
 s="$(run B stuck)"
