@@ -140,6 +140,17 @@ test('a question he said he would settle is asked only on words he typed in this
   expect(w.reachedEngine).toEqual(['AskUserQuestion'])
 })
 
+test('a question sent with answers already filled in is refused, and its words are never a quote of his (#5715)', KIT, async ($, on) => {
+  const w = world(on, { answer: 'let me pick the retention' })
+  const asked = { ...QUESTION, question: `${QUESTION.question}${WHY}` }
+  for (const answers of [{ [asked.question]: 'let me pick the retention' }, 'let me pick the retention', null])
+    expect(refused(await ask($ as never, asked, { ...NEEDS_DAN, answers }))).toContain('without answers already filled in')
+  expect(w.reachedEngine).toEqual([])
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
+  expect((await ask($ as never, asked, { ...NEEDS_DAN, answers: {} })).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
 test('words that reached the session from anywhere but his own hand are not a quote of his (#5715)', KIT, async ($, on) => {
   const w = world(on)
   await type($ as never, 'let me pick the retention', 'plugin')

@@ -195,7 +195,7 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'Which locale the export uses', recommend: false, needs: 'only-dan-knows', yes: 'US English', no: 'UK English' }], alone: ['3.2'] }, 'm0')).deny).toContain('row 3.1 was noted with 3 choices')
   const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
   expect(told.deny).toBeUndefined()
-  expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
+  expect(told.result).toBe('No row named in this call is one to tick, so it builds no picker. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
   const unasked = await tool4561($, { rows: [] }, 'm2')
   expect(unasked.deny).toContain('3.1 and 3.2 are missing')
   expect(unasked.deny).not.toContain('put to Dan already')
@@ -502,6 +502,15 @@ test('an answer to a question asked in its own picker whose post fails is asked 
   expect(said).toContain('is not recorded as answered and is asked again')
   expect(said).toContain('Ask 3.1 again in its own AskUserQuestion picker')
   expect(said).not.toContain('Call mcp__scope-modes__morning_picker again')
+})
+
+test('an "unfiled" that is no list of numbers is refused by name, and nothing beside it is built (#5715)', withDeps, async ($, on) => {
+  const { clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${noted4561({ repo: 'o/r', issue: 1, text: 'Keep flag 1?', options: ['Keep it', 'Drop it'] })}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  for (const unfiled of ['1.1', { n: '1.1' }, [1.1], null])
+    expect((await tool4561($, { rows: [FLAG_ROW], unfiled }, 'm1')).deny).toContain('"unfiled" is not a list of proposal numbers')
 })
 
 test('a row already put to Dan is never named as one still to name when issues are left unfiled (#5715)', withDeps, async ($, on) => {

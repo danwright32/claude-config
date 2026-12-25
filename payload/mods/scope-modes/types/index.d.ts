@@ -181,7 +181,7 @@ declare module 'claude-code' {
       markedHere: string | null
       /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
       markReported: string | null
-      /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
+      /** Whether this session's morning turn left a question unanswered, or ended before finishing what it was given, carried on Dan's next message (#1285). */
       morningUnanswered: boolean
       /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
       reportUnread: string | null

@@ -23,7 +23,10 @@
 #   issue-spool.sh path         <dir>          the pending spool file for <dir>
 #   issue-spool.sh archive-path <dir>          the archive file for <dir>
 #   issue-spool.sh append       <dir> <json>   append one record; non-zero if refused
-#   issue-spool.sh note <dir> <text> [who]     record a finding directly, no model call
+#   issue-spool.sh note <dir> <text> [who] [transcript] [kept]
+#                                              record a finding directly, no model call; the word
+#                                              `kept` marks one that failed to file or
+#                                              waits on Dan
 #                                              (agents pass `.` as <dir>, never "$PWD": see #1342)
 #   issue-spool.sh raw          <dir>          the pending records, verbatim
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
@@ -32,8 +35,8 @@
 #                                              read, for the clear that follows (#381). With a
 #                                              seen ledger, also skips what a clear marked there
 #   issue-spool.sh has-findings <dir> [transcript] [seen-ledger]
-#                                              exit 0 only if a finding this reader would be
-#                                              shown is pending
+#                                              exit 0 only if a finding not marked kept, which
+#                                              this reader would be shown, is pending
 #   issue-spool.sh seen-ledger <stamp>         where a clear given <stamp> records the seen marks
 #                                              it could not write into the spool (#1011)
 #   issue-spool.sh sweep-stamps <dir> <prefix> remove the review's stamps, seen ledgers and

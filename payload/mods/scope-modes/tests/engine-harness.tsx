@@ -455,7 +455,7 @@ export type Opts = {
   claimsGate?: Promise<void>
   /** Which writes of the driver's counter fail, counted from 1 (#844). */
   driverWriteFails?: number[]
-  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws. */
+  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws, '__failed' answers with an error result. */
   issueAnswers?: Record<string, string | null | Promise<string>>
   /** Dan's answer to each question of a picker of several, by the question's words; one not named is left without an answer (#4561). */
   pickerAnswers?: Record<string, unknown>

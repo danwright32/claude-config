@@ -13727,7 +13727,8 @@ names that answer by its label (Dan, 2026-12-25, of ten questions asked that mor
 solved automatically by just following the recommend choice"). The rest are plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere is no
 deletion, a guard that ran out of time, a check left as strict as it was and a command that only reads let nobody in, and "he asked to choose this himself" quotes three
 words or more he typed in that session. A "(Recommended)" label, or leaving it off,
-gets no other kind of question through. The
+gets no other kind of question through. A question sent with its answers already filled in is refused,
+since Dan never sees it and its words would be kept as his. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
 false in a way no rule names, and a question asked in prose.
 

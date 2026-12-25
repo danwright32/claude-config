@@ -266,8 +266,10 @@ const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
 export async function morningPickerTool($: EngineInterface, io: MorningIo, input: Record<string, unknown>, callId: unknown): Promise<{ deny: string } | { result: string }> {
   if (input.agentId !== undefined) return { deny: 'Only the main session asks Dan the morning picker. Hand what you have back to it in your report.' }
   const id = typeof callId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(callId) ? callId : `m${(await $.clock.now()).toString(36)}`
+  const unfiled = input.unfiled === undefined ? [] : input.unfiled
+  if (!Array.isArray(unfiled) || !unfiled.every(n => typeof n === 'string')) return { deny: 'Nothing was built or kept: "unfiled" is not a list of proposal numbers. Send it as a list, like ["1.1", "1.2"], or leave it out.' }
   const leftOut: string[] = []
-  for (const n of Array.isArray(input.unfiled) ? input.unfiled.map(String) : []) {
+  for (const n of unfiled) {
     leftOut.push(leftOutSaid(n, await io.leftUnfiled(n)))
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
@@ -334,7 +336,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if (!read.rows.length && beside === undefined && read.alone.length) {
     const several = read.alone.length > 1
     const settledFirst = await settle()
-    return { result: `${settledFirst ? `${settledFirst}\n` : ''}No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
+    return { result: `${settledFirst ? `${settledFirst}\n` : ''}No row named in this call is one to tick, so it builds no picker. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
   }
   const kept = morningCall(id, read.rows, beside)
   if (kept === undefined && read.settled.length) return { result: `No row named in this call needs Dan, so it builds no picker.\n${await settle()}` }

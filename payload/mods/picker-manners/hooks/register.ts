@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -282,6 +282,7 @@ export const register: Register = on => {
       morning,
     })
     if (why) return { deny: why }
+    if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
     // The guards that worded its questions judge and record them, each its own, so this mod writes
     // none of it onto an issue and adds none of it open for /sleep to ask again.
     if (morning) {
