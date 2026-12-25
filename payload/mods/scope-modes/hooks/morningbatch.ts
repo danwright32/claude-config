@@ -108,7 +108,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     if (!a.startsWith('3.') || !offered.required.has(a) || seen.has(a)) faults.push(`"alone" names ${a}, which is no question noted overnight still to ask`)
     else if (choices?.length === 2) faults.push(`row ${a} has two choices, so it is a row to tick, not one asked alone`)
   }
-  const missing = [...offered.required.keys()].filter(n => !seen.has(n) && !(alone ?? []).includes(n))
+  const missing = [...offered.required.keys()].filter(n => !seen.has(n) && !(alone ?? []).includes(n) && !offered.put?.has(n))
   if (missing.length) faults.push(`every row this morning offered is asked or settled: ${listOf(missing)} ${missing.length === 1 ? 'is' : 'are'} missing`)
   return faults.length ? { problem: `The morning picker was not built: ${[...new Set(faults)].join('; ')}.` } : { rows, alone: alone ?? [], settled }
 }

@@ -127,8 +127,10 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   ])
   // The same call sent again is refused: an answered picker is spent.
   expect((await askPicker($, built, 'q1b')).deny).toBeDefined()
-  // The morning turn ends with the page open. His paste is a message of its own, so the read back
-  // is asked in a later turn, and is counted with the morning all the same.
+  const onceMore = await tool4561($, { rows: rows.filter(r => ['3.7', '3.8'].includes(r.n)) }, 'm1b')
+  expect(onceMore.deny).toBeUndefined()
+  expect(inputIn(onceMore).questions).toHaveLength(1)
+  expect(onceMore.result).toMatch(/4\.1, 4\.2, 4\.3, 4\.4[^\n]* were put to Dan already/)
   await turnEnd($, 'morning')
   await clock.settle()
   await turnStart($, 'paste', 'Morning ticks m1: 4.3 | other: none')
@@ -183,7 +185,7 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
   expect(told.deny).toBeUndefined()
   expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
-  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('every row this morning offered is asked or settled: 3.1 and 3.2 are missing')
+  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('there is no row to ask and no question beside it. 3.1, 3.2 were put to Dan already')
   const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
   answers[own.questions[0]?.question as string] = 'UK English'
   expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
@@ -419,6 +421,22 @@ test('a question Dan ticked whose post fails is asked again, still with no recom
   expect(second.questions[0]?.options.map(o => o.label).join('\n')).not.toContain('(Recommended)')
   expect((await askPicker($, second, 'q2')).context?.join('\n')).toContain('is posted on o/r#7 as his dated decision')
   expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('a row whose post failed is named again by itself, while another already put to Dan waits for his answer (#5715)', withDeps, async ($, on) => {
+  const second = noted4561({ repo: 'o/r', issue: 8, text: 'Keep the old name?', options: ['Keep it', 'Drop it'] })
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY, 8: FLAG_BODY.replace('flag', 'name') }, commentFails: { 8: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n${second}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const name = { ...FLAG_ROW, n: '3.2', says: 'Whether to keep the old name' }
+  const first = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }, name] }, 'm1')
+  expect(first.result).toContain('name row 3.2 to this tool again.')
+  w.o.commentFails = {}
+  const again = await tool4561($, { rows: [name] }, 'm2')
+  expect(again.deny).toBeUndefined()
+  expect(again.result).toContain('3.1 was put to Dan already')
+  expect(w.comments.map(c => c.issue)).toEqual(['8'])
 })
 
 test('an answer to a question asked in its own picker whose post fails is asked again in its own picker (#5715)', withDeps, async ($, on) => {

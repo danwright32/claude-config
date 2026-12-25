@@ -30,13 +30,13 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:[^\s.?!]+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
 const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?|supabase|snowflake|neon|planetscale)\b/i
-const RAN_OUT = /\btimed out\b|\bran out of time\b/i
+const RAN_OUT = /\btimed out\b|\bran out of time\b|\bdid(?: not|n['\u2019]t) answer (?:with)?in\b/i
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
 const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|disabl|loosen|remov|exempt|allowlist)\w*\b|\b(?:without|around|past)\b/i
 const SENDS_IT = /\b(?:sends?|sent|post|publish|share|email)\b/i
-const NOTHING_SENT = /\b(?:nothing|not|never)\b[^.?!\n]*\b(?:sends?|sent)\b/gi
+const NOTHING_SENT = /\b(?:nothing|not|never)\b[^.?!:;,\n]*\b(?:sends?|sent)\b/gi
 const SAVES_A_DRAFT = /\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i
 const CHOOSES_WORDING = /^\W*which\b/i
 
@@ -51,7 +51,7 @@ const ON_STANDING = new RegExp(
   ].join('|'),
   'i',
 )
-const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
+const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*|overwr\w*|irreversibl\w*|unrecoverabl\w*|permanent\w*)\b|\b(?:cannot|can['\u2019]t|not|never|no way to)\b[^.?!,\n]{0,30}\b(?:put back|undone|undo|reversed?|recover(?:ed)?|kept)\b|\breplac\w*\b[^.?!]*\b(?:values?|rows?|records?|leads?|customers?|emails?|phones?|numbers?|names?|address(?:es)?)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
 
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
 

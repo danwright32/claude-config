@@ -75,7 +75,7 @@ finding. Two kinds need reading before they count:
 **A hot file is not a finding.** In `hotspots.json`, a file is a candidate only when a recurring
 kind lands in it or one of the four shapes below is found in it. When its `pure_addition_share` is
 0.5 or more, or its `net_growth_share` is near 1.0 (it was born or doubled in the window), its
-change count is growth, and no proposal may cite that count as breakage.
+change count is growth, and no issue may cite that count as breakage.
 
 ## 4. Look for the four shapes directly
 
@@ -110,7 +110,7 @@ because an agent re-derived it. For every claim, before it can be filed:
 2. Re-run each count with the command given, and use your number, not the agent's.
 3. Drop a claim that does not hold, and say how many were dropped in the report.
 
-Note in each proposal what was checked, so the issue carries its own evidence.
+Note in each issue what was checked, so the issue carries its own evidence.
 
 ## 6. Look across repos
 
@@ -118,7 +118,7 @@ A good pattern in one repo can be the fix for another (one work repo's shared al
 answers the other's per monitor glue). For each finding that survived, search the other repos
 checked out on this Mac (listed under this Mac's heading in `~/.claude/CLAUDE.md`, Projects) for a
 mechanism that already solves the shape, and cite it by repo and path in the report as the fix direction. The
-reverse counts too: a pattern found here that another repo lacks is a proposal for that repo.
+reverse counts too: a pattern found here that another repo lacks is a finding to file in that repo, as step 8 says.
 Read only, in every repo.
 
 ## 7. Drop what is already filed

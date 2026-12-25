@@ -52,6 +52,11 @@ const nowPut = (rows: readonly string[], facts: readonly string[]) => {
 const onlyStillOpen = (open: (n: string) => boolean) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
 }
+const alreadyPutSaid = (named: readonly string[] = []): string => {
+  const put = [...(morningRows?.required.keys() ?? [])].filter(n => morningRows?.put?.has(n) && !named.includes(n))
+  const one = put.length === 1
+  return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where that answer did not reach you or could not be posted.` : ''
+}
 export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
@@ -280,14 +285,12 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     return { result: withLeftOut(`The read back of the page is built. ${handed(kept)}`) }
   }
   if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
-    const open = [...(morningRows?.required.keys() ?? [])]
-    const waiting = open.filter(n => !morningRows?.put?.has(n))
-    const put = open.filter(n => !waiting.includes(n))
+    const waiting = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n))
     return {
       result: withLeftOut(
         [
           waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '',
-          put.length ? `${put.join(', ')} ${put.length === 1 ? 'was' : 'were'} put to Dan already: go by his answer, and name ${put.length === 1 ? 'it' : 'one'} again only where that answer did not reach you or could not be posted.` : '',
+          alreadyPutSaid(),
         ]
           .filter(Boolean)
           .join('\n'),
@@ -297,6 +300,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if (morningRows === undefined) return { deny: withLeftOut('There is no morning to ask about in this session: sleep mode handed it no rows.') }
   const read = rowsOf(input, morningRows, await io.his())
   if ('problem' in read) return { deny: withLeftOut(read.problem) }
+  const putSaid = alreadyPutSaid([...read.rows.map(r => r.n), ...read.settled.map(r => r.n), ...read.alone])
   const settle = async (): Promise<string> => {
     const said: string[] = []
     const done = new Set(read.settled.map(s => s.n))
@@ -310,7 +314,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     }
     onlyStillOpen(n => !done.has(n))
     nowPut([...read.rows.map(r => r.n), ...read.alone], read.rows.filter(r => r.fact).map(r => r.n))
-    return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said].filter(Boolean).join('\n'))
+    return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
   }
   // A night whose every row is a question asked alone has no call to build, and the morning sent
   // the session here all the same: it is answered with what to ask, never refused.
@@ -321,12 +325,15 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   }
   const kept = morningCall(id, read.rows, beside)
   if (kept === undefined && read.settled.length) return { result: `No row of this morning needs Dan, so there is no picker to ask.\n${await settle()}` }
-  if (kept === undefined) return { deny: withLeftOut('The morning picker was not built: there is no row to ask and no question beside it.') }
+  if (kept === undefined) return { deny: withLeftOut(`The morning picker was not built: there is no row to ask and no question beside it.${putSaid ? ` ${putSaid}` : ''}`) }
   const fault = unread(kept)
   if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
   let page = ''
-  morningPage = undefined
-  morningPageId = undefined
+  const pageStands = morningPage !== undefined && !morningPage.page.some(n => read.rows.some(r => r.n === n)) && !(beside !== undefined && morningPage.besideRows?.length)
+  if (!pageStands) {
+    morningPage = undefined
+    morningPageId = undefined
+  }
   if (kept.page.length || kept.besideRows?.length) {
     const path = morningPagePath(dir, id)
     const failed = await io.writeWhole(path, pageOf(kept))

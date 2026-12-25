@@ -32,8 +32,8 @@
 #
 # What this holds the files to:
 #   1. the home exists exactly once and states all four parts: what no verdict looks like, in the
-#      words a session is shown; the one identical resend; what a second refusal means and where it
-#      is recorded; and that every other refusal stays final. It carries Dan's decision and date.
+#      words a session is shown; the one identical resend where the check gave no verdict, and
+#      the five sends for a guard that ran out of time; where each stops and where that is recorded; and that every other refusal stays final. It carries Dan's decision and date.
 #      The five sentences that decide which refusals get a resend and how many sends there are
 #      are held whole, since a phrase check passes a sentence that keeps the phrase and turns its
 #      meaning round.

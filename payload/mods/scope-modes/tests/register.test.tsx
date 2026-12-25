@@ -3817,7 +3817,6 @@ test('a proposal another open session holds is not offered here, and is not file
   await clock.settle()
   expect(offeredBids(w)).toEqual([])
   expect(w.dupChecks).toEqual([])
-  // Dan picking it here too is refused, so the two sessions file it once.
   const r = await call($ as never, FILE_BIDS)
   expect(r).toMatch(/another open session has taken up this overnight proposal/i)
   expect(w.reached).not.toContain((FILE_BIDS as unknown as { command: string }).command)
@@ -3833,7 +3832,6 @@ test('two sessions taking up one proposal file it once: the first records it fil
   expect(entriesOf(w)).toEqual([{ kind: 'claim', by: 's1', at: T0 + MIN }])
   expect(await call($ as never, FILE_BIDS)).toBe('https://github.com/acme/bidspoke/issues/4650\n')
   expect(entriesOf(w)).toContainEqual(expect.objectContaining({ kind: 'filed', by: 's1', url: 'https://github.com/acme/bidspoke/issues/4650', number: 4650 }))
-  // Picked again, here or in another session, it is refused with where it already is.
   const again = await call($ as never, bash(`gh issue create -R acme/bidspoke -t "${BIDS_TITLE}" --body x`, 'c2'))
   expect(again).toContain('https://github.com/acme/bidspoke/issues/4650')
   expect(w.reached.filter(c => c.includes('issue create')).length).toBe(1)
