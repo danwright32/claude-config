@@ -133,7 +133,9 @@ EGRESS_VERDICTS = ("clean", "not-clean", "unmeasured")
 EGRESS_MEASURE, EGRESS_REFUSE = "measure", "refuse"
 EGRESS_METHODS = (EGRESS_MEASURE, EGRESS_REFUSE)
 MODES = ("warn", "block")
-RESULTS = ("pass", "fail")
+UNREACHED = "unreached"
+RESULTS = ("pass", "fail", UNREACHED)
+RESULTS_SAID = "pass, fail or unreached"
 BLAMES = ("code", "guide")
 
 EXIT_BY_KIND = {
@@ -977,7 +979,7 @@ def _check_items(p, rec, key, id_re, need_blame):
             p.append(("record-bad-field", "%s text must be one non empty line" % where))
         result = it.get("result")
         if result not in RESULTS:
-            p.append(("record-bad-result", "%s result %r is not pass or fail" % (where, result)))
+            p.append(("record-bad-result", "%s result %r is not %s" % (where, result, RESULTS_SAID)))
         note = it.get("note")
         if not one_line(note) or len(note) > NOTE_MAX:
             p.append(("record-bad-note", "%s note must be one non empty line of at most %d characters" % (where, NOTE_MAX)))
@@ -988,6 +990,9 @@ def _check_items(p, rec, key, id_re, need_blame):
                           " (blame: code or guide), not %r" % (where, blame)))
             if result == "pass" and blame is not None:
                 p.append(("record-blame-on-pass", "%s passed, so it carries no blame" % where))
+            if result == UNREACHED and blame is not None:
+                p.append(("record-blame-on-unreached", "%s was not reached, so nothing was learned of the code or the"
+                          " guide and it carries no blame" % where))
     return [it for it in items if isinstance(it, dict)]
 
 
@@ -1015,8 +1020,8 @@ def _proposed_problems(items):
         said = (it.get("result"), it.get("note"))
         if said != (None, None) if new is None else (
                 said[0] not in RESULTS or not one_line(said[1]) or len(said[1]) > NOTE_MAX):
-            p.append(("record-bad-proposed", "%s needs a result of pass or fail and a note of one line of at most %d"
-                      " characters, and neither for a check the branch takes out" % (where, NOTE_MAX)))
+            p.append(("record-bad-proposed", "%s needs a result of %s and a note of one line of at most %d"
+                      " characters, and neither for a check the branch takes out" % (where, RESULTS_SAID, NOTE_MAX)))
     return p
 
 
@@ -1071,7 +1076,7 @@ def validate_record(rec):
             continue
         edited.add(e["check_id"])
     for c in checks:
-        if c.get("blame") == "guide" and isinstance(c.get("id"), str) and c["id"] not in edited:
+        if c.get("blame") == "guide" and c.get("result") != UNREACHED and isinstance(c.get("id"), str) and c["id"] not in edited:
             p.append(("record-guide-blame-without-edit", "check %s is blamed on the guide, so the record must carry"
                       " the guide edit (old check, new check, why)" % c.get("id")))
     if rec.get("guide_from") is not None and not (isinstance(rec["guide_from"], str) and SHA_RE.match(rec["guide_from"])):
@@ -1168,12 +1173,16 @@ def _cell(s):
     return s.replace("|", "\\|")
 
 
+def _said(result):
+    return "not reached" if result == UNREACHED else result or ""
+
+
 def _render_area(rec):
     n_pass = sum(1 for c in rec["checks"] if c["result"] == "pass")
     lines = ["### %s: %d of %d checks pass" % (rec["area"], n_pass, len(rec["checks"])), "",
              "| Check | Result | Note |", "|---|---|---|"]
     for c in rec["checks"]:
-        res = c["result"] + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
+        res = _said(c["result"]) + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
         lines.append("| %s %s | %s | %s |" % (c["id"], _cell(c["text"]), res, _cell(c["note"])))
     if rec.get("proposed"):
         lines += ["", "This pull request edits these checks. The results above are by the base branch's wording; the"
@@ -1181,12 +1190,12 @@ def _render_area(rec):
                   "| Check | Base branch | This pull request | Result by the new wording | Note |", "|---|---|---|---|---|"]
         for c in rec["proposed"]:
             lines.append("| %s | %s | %s | %s | %s |" % (
-                c["id"], _cell(c["old"] or "(not there)"), _cell(c["new"] or "(taken out)"), c["result"] or "",
+                c["id"], _cell(c["old"] or "(not there)"), _cell(c["new"] or "(taken out)"), _said(c["result"]),
                 _cell(c["note"] or "")))
     if rec["done_when"]:
         lines += ["", "| Done when | Result | Note |", "|---|---|---|"]
         for d in rec["done_when"]:
-            lines.append("| %s %s | %s | %s |" % (d["id"], _cell(d["text"]), d["result"], _cell(d["note"])))
+            lines.append("| %s %s | %s | %s |" % (d["id"], _cell(d["text"]), _said(d["result"]), _cell(d["note"])))
     if rec["guide_edits"]:
         lines += ["", "Guide edits, decided by the runner:", "",
                   "| Check | Old check | New check | Why |", "|---|---|---|---|"]

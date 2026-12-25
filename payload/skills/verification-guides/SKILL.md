@@ -795,6 +795,17 @@ decides whether the code is wrong or the guide is, and records that as the check
   check, new check and why in the PR body, and runs again at the new head. The failing record stays
   failing; only a new run at the new head can pass.
 
+A check the run never got to see is neither. Its result is `unreached`, with no blame, and its note
+says what stopped the run (a control the drive helper cannot press, a state nothing could set up).
+It says nothing about the app and is never a pass. The builder gives the run a way to reach it, or
+rewords the check, and runs again. What the run did see and found wrong is a `fail`, however little
+of the check was left to see.
+
+The merge check refuses all three and the tally counts them apart (claude-config#5697): a check or a
+done when item the app fails is `failing-record`, a check blamed on the guide is `guide-fault`, and
+one the run could not reach is `check-unreached`. Each refusal names its own checks and the step that
+mends it.
+
 A check keeps its number when it is edited, a new check takes the next free number, and retiring a
 check is a pull request of its own saying why. When code moves, its area's `owns` patterns move
 with it in the same pull request, proved again with `bucket`. When a runner is fooled, the trap
@@ -848,7 +859,7 @@ The main session:
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
 4. Brief it with the text below, filled in. Read its hand back; for each failing check, act on its
-   blame as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
+   blame, and for each unreached one on what stopped the run, as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
    pull request's description is not known to hold this run's pictures: act on the refusal's own
    words, as Screenshots below says.
 
@@ -874,7 +885,10 @@ The runner's brief:
 >    Name screenshots `<area>-C<n>-<word>.png`. Then judge the app by the wording of each check the
 >    pull request adds or edits as well, from the same app, and put each under `proposed` in the
 >    draft of step 8. Those results decide nothing and never change how you judged the base's check.
-> 4. A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
+> 4. Each result is `pass`, `fail` or `unreached`. `unreached` is for a check or a done when item you
+>    could not get to see at all; it carries no blame, and its note says what stopped you. Never call
+>    that a `fail`, and never call something you saw go wrong `unreached`.
+>    A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
 >    For `guide`, write the new check and why; where the pull request already edits that check, its
 >    edit is filled in for you, so leave it out of `guide_edits`. Judge every done when item too.
 > 5. Pictures, when `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shots <scratch>/areas.json --areas <a,b>`
@@ -901,7 +915,8 @@ The runner's brief:
 >    Render refuses a running receipt, a check list that is not the guide's, done when items that
 >    are not the PR's, a proposed check with no result, a missing screenshot and a guide blame with
 >    no edit; fix the draft, never the guide.
-> 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, and
+> 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, each
+>    unreached one with what stopped you, and
 >    for the pictures of step 7 what it printed or its refusal word for word.
 
 ### Screenshots, when a touched area declares screens

@@ -117,10 +117,12 @@ Every problem has its own kind, so distinct causes never share a message (L11): 
 base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
 on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
 files-incomplete, unowned-file,
-ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
+ambiguous-file, no-record, malformed-record, failing-record (the app fails a check or a done when
+item), guide-fault (the runner blames the guide for a failing check), check-unreached (the run never
+got to see it), each counted apart in the tally and none a pass (#5697), record-not-base-guide,
 base-guide-changed (the run was judged by an older copy of the base branch's guide),
-check-edit-unapproved (the app fails a check this pull request rewrites and meets the new wording,
-and Dan has not approved that wording), check-edit-untried (that wording changed after the run),
+check-edit-unapproved (a check this pull request rewrites did not pass, the app meets the new
+wording, and Dan has not approved that wording), check-edit-untried (that wording changed after the run),
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
 receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
@@ -719,9 +721,12 @@ class _Verdict:
         held = []
         for name, edits in self.edits.items():
             mine = [p for p in self.problems if p["area"] == name]
-            if [p["kind"] for p in mine] == ["failing-record"]:
-                mine[0]["kind"] = "check-edit-unapproved"
-                held.append((mine[0], edits))
+            if mine and all(p["kind"] in [kind for kind, _, _ in CAUSES] for p in mine):
+                first, others = mine[0], mine[1:]
+                first["kind"] = "check-edit-unapproved"
+                first["message"] = ". ".join(p["message"] for p in mine)
+                self.problems = [p for p in self.problems if not any(p is o for o in others)]
+                held.append((first, edits))
         if not held:
             return None
         rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
@@ -935,9 +940,13 @@ class _Verdict:
                              " another way. Run %s again at %s" % (
                                  at, ", ".join(e["id"] for e in edits), name, self.head[:7]))
                     return
-            bad = [c for c in rec["checks"] + rec["done_when"] if c["result"] == "fail"]
-            self.add("failing-record", name, "%s fails %s: %s%s" % (
-                at, ", ".join(c["id"] for c in bad), "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), why))
+            for kind, says, step in CAUSES:
+                bad = [c for c in rec["checks"] + rec["done_when"] if cause(c) == kind]
+                if bad:
+                    told = "".join(why.get(c["id"], "") for c in bad)
+                    self.add(kind, name, "%s %s %s: %s%s" % (
+                        at, says, ", ".join(c["id"] for c in bad),
+                        "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), told or ". " + step))
             if edits:
                 self.edits[name] = [dict(e, area=name) for e in edits]
         if guide is not None:
@@ -1635,24 +1644,40 @@ SHA_PAIR = re.compile(r"^[0-9a-f]{40}\Z")
 SHOTS_FOLDER = re.compile(r"^pr-[1-9][0-9]*/[0-9a-f]{40}\Z")
 
 
+CAUSES = (
+    ("failing-record", "fails", "Fix the app, then run it again at the new head"),
+    ("guide-fault", "says the guide, and not the app, is wrong about",
+     "Fix the guide with the wording the record gives, then run it again at the new head"),
+    ("check-unreached", "could not reach",
+     "That says nothing about the app: give the run a way to reach it, or reword the check, then run it again"),
+)
+
+
+def cause(item):
+    if item["result"] == "pass":
+        return None
+    if item["result"] == v.UNREACHED:
+        return "check-unreached"
+    return "guide-fault" if item.get("blame") == "guide" else "failing-record"
+
+
 def rewritten(rec):
-    """(edits, a clause for the refusal) for a record that fails. The edits are given, as [{id, old,
-    new}], only when every failure is a check the pull request rewrites and the app meets the new
-    wording of each: nothing else is Dan's to approve (#5686)."""
-    fails = [c for c in rec["checks"] if c["result"] == "fail"]
+    fails = [c for c in rec["checks"] if c["result"] != "pass"]
     tried = {p["id"]: p for p in rec.get("proposed") or []}
     ours = [(c, tried[c["id"]]) for c in fails if c["id"] in tried and tried[c["id"]]["old"] == c["text"]]
-    why = ""
+    why = {}
     for c, p in ours:
         if p["new"] is None:
-            why += ". This pull request takes %s out, which Dan is not asked about: take it out in a pull request of its" \
-                   " own first" % c["id"]
+            why[c["id"]] = ". This pull request takes %s out, which Dan is not asked about: take it out in a pull" \
+                           " request of its own first" % c["id"]
         elif p["result"] == "fail":
-            why += ". The app fails the new wording of %s too: %s" % (c["id"], p["note"])
+            why[c["id"]] = ". The app fails the new wording of %s too: %s" % (c["id"], p["note"])
+        elif p["result"] == v.UNREACHED:
+            why[c["id"]] = ". The run could not reach the new wording of %s either: %s" % (c["id"], p["note"])
         else:
-            why += ". The app meets this pull request's new wording of %s" % c["id"]
+            why[c["id"]] = ". The app meets this pull request's new wording of %s" % c["id"]
     met = [{"id": c["id"], "old": p["old"], "new": p["new"]} for c, p in ours if p["result"] == "pass"]
-    whole = len(met) == len(fails) and not any(d["result"] == "fail" for d in rec["done_when"])
+    whole = len(met) == len(fails) and all(d["result"] == "pass" for d in rec["done_when"])
     return met if whole else [], why
 
 
