@@ -42,3 +42,4 @@
 4	2	verification-guides/scripts/test_screenshots.py
 4	3	verification-guides/scripts/test_permissions.py
 4	1	nudge/test_nudge.py
+4	3	verification-guides/scripts/test_run_session_named.py

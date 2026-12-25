@@ -3035,10 +3035,14 @@ class DriveCallTests(unittest.TestCase):
                    egress_drive_sandbox=self.wrap, run_folder=os.path.join(self.ledgers, self.RID + ".run"))
         rec.update(over)
 
-        def helper(argv, **kwargs):
+        popen = subprocess.Popen
+
+        def helper(argv, *a, **kwargs):
+            if run_session.HELD_START not in argv:
+                return popen(argv, *a, **kwargs)
             self.order.append("the helper")
             self.ran.append(list(argv))
-            return subprocess.CompletedProcess(argv, 0)
+            return popen(argv[argv.index("/bin/sh"):], *a, **kwargs)
 
         def beat(receipt_id, ledger, sandbox, call, side):
             self.order.append((side, call, receipt_id, ledger, sandbox))
@@ -3050,7 +3054,7 @@ class DriveCallTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name), \
                 mock.patch.object(run_session, "supervisor_alive", return_value=True), \
-                mock.patch.object(run_session.subprocess, "run", helper), \
+                mock.patch.object(run_session.subprocess, "Popen", helper), \
                 mock.patch.object(run_session.egress, "drive_beat", beat), \
                 mock.patch.object(run_session.egress, "drive_harness", harness):
             run_session.update_receipt(self.rdir, first=True, **rec)
