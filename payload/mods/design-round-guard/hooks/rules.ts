@@ -1944,7 +1944,7 @@ export const MODULES_MAX = 32
 export const SHELL_DEPTH = 2
 
 const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
-const SHELL_WORD = /^(?:\/bin\/)?bash$/
+const SHELL_WORD = /^\/bin\/bash$/
 export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
   const at = words.indexOf(script, 1)
   const flags = at < 0 ? [] : words.slice(1, at)
@@ -1974,7 +1974,7 @@ const definesOrReadsIn = (c: RunCommand): boolean => /\(\)$/.test(c.words[0] ?? 
 
 const REAIMS = new Set([
   ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate'],
-  ...['hash', 'rehash', 'unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
+  ...['unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
   ...['export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
   ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history'],
   ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],

@@ -4238,13 +4238,21 @@ helper function only where that file exists or is tracked." Both halves were bui
 he decided to ship only the first: "Ship only the bash -n half and drop the helper half". What
 follows is the half that shipped, then what was dropped and why.
 
+**Dan's decision: only /bin/bash -n is read as a check (2026-12-25).** The fourth review measured
+that a file named bash, copied into a folder of PATH ahead of /bin, stands in for the shell when
+the line says `bash -n x.sh`, and 8 of the 11 such folders on the personal MacBook are writable.
+Asked which should ship, Dan picked "Only /bin/bash". So the shell word must be exactly
+`/bin/bash`. A plain `bash -n x.sh`, any other path to a bash and every name looked up on PATH
+keep the design round question, as on main. Where the paragraphs below say `bash -n x.sh` for a
+check that is read as running nothing, read `/bin/bash -n x.sh`.
+
 The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
 checking a suite's syntax was held for every file the suite's text writes or hands on. The script
 is no longer read where the shell only checks it (rules.ts `onlyChecksSyntax`, asked by
-`scriptOf`): the shell is bash, named `bash` or `/bin/bash` and by no other word (`/usr/bin/bash`,
-`./bash`, `tools/bash`, `/opt/homebrew/bin/bash`), with at least one option word before the
-script, every one of them a cluster of the letters e, n, u and x after one `-`, and an n among
-them. A `-n` check by `sh`, `zsh`, `dash` or `ksh` is read as a run, as on main (decided
+`scriptOf`): the shell word is exactly `/bin/bash` and no other (`bash`, `/usr/bin/bash`,
+`./bash`, `tools/bash`, `/opt/homebrew/bin/bash`, `//bin/bash`), with at least one option word
+before the script, every one of them a cluster of the letters e, n, u and x after one `-`, and an
+n among them. A `-n` check by `sh`, `zsh`, `dash` or `ksh` is read as a run, as on main (decided
 2026-12-25 after the third review): each reads startup files of its own, and one shell is one set
 of rules to get right. Every word of the check
 is plain (letters, digits and `_@.,:=+%/-`) or a redirect: a word holding a variable, a space, a
@@ -4288,7 +4296,7 @@ so), which is every one of these:
   since the shell that runs run-checks.sh starts from files and settings the line does not show;
 - nothing on the line that the shell itself does can change what the word naming the shell runs
   (`reaims`, below). A program on the line that writes a file named bash into a folder of PATH
-  can, which is among the things taken as given, further down.
+  cannot, since `/bin/bash` is never looked up on PATH (measured, further down).
 
 So `bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running nothing
 (the `2>&1` is on a plain command of its own, and the suite run after it is judged as any run
@@ -4320,6 +4328,26 @@ made `bash -n x.sh` run x.sh or a stand in for the shell:
   checked only by handing each builtin an assignment, and `jobs -x` sets nothing itself, it runs
   the builtin that does.
 
+What the narrowing to `/bin/bash` changed in that list, measured on 2026-12-25 on the same Mac
+with the same two shells. With the shell word spelled `/bin/bash`, none of these ran anything:
+PATH set before the check, on it or exported, zsh's `path=(...)`, `hash -p stub bash`,
+`hash -p stub /bin/bash`, `hash bash=stub`, `hash /bin/bash=stub`, `hash -r`, `hash -f`,
+`hash -d`, `rehash`, `unhash bash`, `setopt pathdirs` with PATH, a hash inside a loop, a relative
+PATH after `cd`, and a stand in copied into a folder of PATH. A shell asks PATH and its table of
+looked up names only for a word with no slash. The controls ran: the same lines with a plain
+`bash` ran the stand in. These still made `/bin/bash -n x.sh` run x.sh: a function named
+`/bin/bash` defined on the line, by `eval` or in a file read in (both shells), zsh's
+`functions[/bin/bash]=...` as an assignment, through `typeset`, through `print -v` and through
+`read`, zsh's `galiases[-n]=` before an `eval` of the check, and aliases on earlier lines of a
+script. So the function, alias, file, setting and builtin clauses all stay. Only `hash` and
+`rehash` came off the list of names: they change nothing but that table. Off the list, the two got
+the sweep every builtin off it got: each in both shells with no option and with each of the 56
+option words by the seven argument shapes, and 15 forms of their own (`hash -p file name`,
+`hash name=file`, `hash -d name=value`, `rehash -f`), 4,020 runs with the controls. Neither set
+the variable or ran the program, and the controls did (`jobs -x`, `printf -v`, `command`, zsh's
+`test -t`). `unhash` stays, since zsh's `unhash -f` and `unhash -a` are `unfunction` and
+`unalias`, which are on it.
+
 zsh also assigns a variable where no assignment is written: in a count (`shift PATH++`,
 `exit PATH=5`), in `test -t PATH=5`, in a subscript (`$argv[PATH=5]`), in `${PATH::=v}` wherever a
 word is expanded (a `case` pattern, a loop's list, a redirect's target, a here document whose word
@@ -4342,7 +4370,7 @@ or after it:
   `{`, `(`, a redirect) or that starts with `=`, which zsh replaces with a program's path;
 - starts with a builtin or reserved word that defines, reads in, sets or looks up a name, or runs
   its own words as a command (`REAIMS`): alias, unalias, source, `.`, eval, trap, autoload,
-  function, functions, unfunction, zcompile, enable, disable, zmodload, emulate, hash, rehash,
+  function, functions, unfunction, zcompile, enable, disable, zmodload, emulate,
   unhash, set, setopt, unsetopt, shopt, export, declare, typeset, local, private, readonly, float,
   integer, read, readarray, mapfile, getopts, getln, let, unset, vared, print, printf, wait,
   zparseopts, zformat, zregexparse, zstyle, select, foreach, case, sched, fc, r, history, builtin,
@@ -4377,8 +4405,9 @@ three ways, which is why `test` is in the list. That pass tried no option, so it
   is in the list. bash's were already there but for `jobs -x`: `.`, source, eval, exec, command,
   builtin, trap, enable (`-f` loads a file), fc (`-e`, `-s`), mapfile and readarray (`-C`), read
   (`-e`, `-a`), complete and compgen (`-C`, `-F`, `-W`), bind (`-x`), hash (`-p`), wait, coproc,
-  printf (`-v`). `time` is looked past by mod-kit, so the command after it is the one judged
-  (`time -p hash -p ...` is held as `hash`). zsh's line editor and completion builtins were added
+  printf (`-v`). `hash` came off the list with the narrowing to `/bin/bash`, above. `time` is
+  looked past by mod-kit, so the command after it is the one judged (`time -p jobs -x ...` is held
+  as `jobs`). zsh's line editor and completion builtins were added
   (zle, bindkey, pushln and the twelve named above), and so were the builtins of its modules,
   listed by loading each of the 37 installed modules in a fresh zsh and reading what it added
   (zsh/zftp does not load here, so `zftp` is from the manual). A fresh zsh answers to none of the
@@ -4404,39 +4433,42 @@ Not covered: an option spelled as a word of more than one letter, a builtin of a
 installed here beyond the two named, and anything a loaded file adds that is not a builtin. The
 list names what is known to re-aim, so a builtin nobody knows of that does it is not held (L96).
 
-What that costs. These would be harmless and are held as on main: a test before the check
-(`[ -f x.sh ] && bash -n x.sh`, `test -f`, `[[ ]]`), a `{ }` group, a `case`, a `printf`, a loop
-variable longer than one letter, any word with a round bracket or a brace
+What that costs. These would be harmless and are held as on main: a check spelled with a plain
+`bash` (`bash -n x.sh`, which is the spelling of every check in the recorded holds, so a session
+has to write `/bin/bash -n x.sh` to run one unasked), a test before the check
+(`[ -f x.sh ] && /bin/bash -n x.sh`, `test -f`, `[[ ]]`), a `{ }` group, a `case`, a `printf`, a
+loop variable longer than one letter, any word with a round bracket or a brace
 (`echo "SYNTAX (x)"`), a script path holding a space or a tilde, a `stat` or a `jobs` on the
 line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`).
 
-What still runs unasked, each measured through the whole guard: a check alone, with `-e`, `-u` or
-`-x` beside the `-n`, by bash named `bash` or `/bin/bash`, with the script
-and any further plain words after it; several checks on one line; a check with `!` before it or
-`&` after it; a check after or before plain commands joined by `&&`, `||`, `;` or a new line
-(`cd payload/hooks && bash -n test-x.sh && echo syntax ok`, `git status --short; bash -n x.sh`,
-`bash -n x.sh || exit 1`, `bash -n x.sh; echo "rc=$?"`); a check inside `if`, `while` or `until`;
-a check inside a `for` loop over written out words with a one letter variable
-(`for f in a.sh b.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done`); and a check after a
-here document whose word is quoted (`python3 - <<'EOF' ... EOF` then `bash -n x.sh`), where the
-command the here document feeds is judged as it always was. Every other command on such a line is
-still judged by the rest of the guard as if the check were not there.
+What still runs unasked, each measured through the whole guard, and only where the shell word is
+`/bin/bash`: a check alone, with `-e`, `-u` or `-x` beside the `-n`, with the script and any
+further plain words after it; several checks on one line; a check with `!` before it or `&` after
+it; a check after or before plain commands joined by `&&`, `||`, `;` or a new line
+(`cd payload/hooks && /bin/bash -n test-x.sh && echo syntax ok`,
+`git status --short; /bin/bash -n x.sh`, `/bin/bash -n x.sh || exit 1`,
+`/bin/bash -n x.sh; echo "rc=$?"`); a check inside `if`, `while` or `until`; a check inside a
+`for` loop over written out words with a one letter variable
+(`for f in a.sh b.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done`); a check after a
+here document whose word is quoted (`python3 - <<'EOF' ... EOF` then `/bin/bash -n x.sh`), where
+the command the here document feeds is judged as it always was; and a check beside `hash` or
+`rehash` (`hash -r; /bin/bash -n x.sh`), which the build before this one held. Every other command
+on such a line is still judged by the rest of the guard as if the check were not there.
 
 What the rule takes as given, said so it is never claimed otherwise (L460):
 
-- the shell that runs the line starts with `bash` meaning the real shell: its startup files and
-  snapshot define no function or alias named like a shell, and its PATH holds no relative folder
-  (`cd stubs && bash -n x.sh` ran a stand in only with `.` on PATH; this session's PATH had none,
-  and BASH_ENV, ENV and ZDOTDIR were unset);
-- no function the session already has changes PATH when it is called by its plain name on the
-  line (`nvm use`, `conda activate`): to the reader such a call is a plain command, and the folder
-  it puts first could hold a file named bash;
-- no command, earlier or on the line, put a file named bash in a folder of PATH ahead of the real
-  one (`cp fake <PATH folder>/bash; bash -n x.sh`: the fourth review measured the stand in running
-  in both shells, and `cp`, `ln` and `install` are plain commands to `reaims`). The guard reads no
-  command for that, here or on main, and the same holds for every program name it lets run.
-  Reading only `/bin/bash` as a check would close it, at the cost of holding a bare `bash -n x.sh`
-  again, which is the spelling in every recorded hold;
+- the file at `/bin/bash` is the system's shell. The guard does not read it. On the personal
+  MacBook it is owned by root, carries the `restricted` flag, and System Integrity Protection is
+  on (read 2026-12-25), so no command a session runs can replace it;
+- the shell that runs the line starts with no function named `/bin/bash`, no alias for that word
+  and no global alias for `-n`: its startup files and snapshot define none (BASH_ENV, ENV and
+  ZDOTDIR were unset in this session), and no function the session already has defines one when it
+  is called by its plain name on the line. PATH and the shell's table of looked up names are not
+  among the givens any more, since `/bin/bash` asks neither;
+- a file named bash put in a folder of PATH ahead of the real one (the fourth review's
+  `cp fake <PATH folder>/bash; bash -n x.sh`, which ran the stand in in both shells) is no longer
+  taken as given: that line is held, since its `bash` is a plain name, and the same line with
+  `/bin/bash -n x.sh` runs unasked and ran nothing in the review's measurement and in this one;
 - the list of names is a list (L96). A builtin that sets a variable and is not in it, from a newer
   shell or from a zsh module the session's own setup loaded, is not held.
 
@@ -4449,7 +4481,8 @@ option words read as a check are clusters of e, n, u and x. The fourth review me
 more runs of bash 3.2.57: of 32 option forms before the script only `-n +n` and `-n +o noexec` ran
 it, and both are held; 20 tails after the script (`+n`, `+o noexec`, `-c text`, `-i`, `-s`,
 `--rcfile lib.sh -i`, `--`) by 8 flag sets by 2 spellings of the shell ran nothing, since every
-word after the script is the script's own argument, and those run unasked; 27 settings the check
+word after the script is the script's own argument, and those run unasked where the shell word is
+`/bin/bash`; 27 settings the check
 could inherit (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, PS4 and more) ran nothing, and a setting on the
 line is held anyway. Its 69 rows are in the guard's suite.
 
@@ -4491,7 +4524,11 @@ recorded command, 59 of them dated 2026-12-24 or earlier, or undated): 4 of the 
 syntax, 28 checks between them (two are a loop over 10 and over 14 written out files, two are a
 quoted here document that edits a suite followed by 3 checks and by 1), and all 28 stay by
 `syntaxChecksStay` run over the recorded commands with both readings. Run again once the rule read
-only bash and held the wider list of names: the same 28 of 28 stay.
+only bash and held the wider list of names: the same 28 of 28 stay. Run again once the rule read
+only `/bin/bash` (Dan's decision of 2026-12-25): every one of the 28 recorded checks is spelled
+with a plain `bash`, so 0 of the 28 stay and the 4 commands are held as recorded. Respelled with
+`/bin/bash` and nothing else changed, all 28 stay, so the 4 commands run unasked once a session
+writes the check that way.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
