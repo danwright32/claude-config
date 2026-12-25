@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Tests for the architecture pass skill's instructions (claude-config#1504).
-#
-# measure.py's counting rules are tested in test_measure.py. This suite holds SKILL.md to what the
-# issue settled and what the manual passes of 2026-10-22 taught: it runs only when Dan starts it,
-# it never counts fixes with git log --grep, it looks for the four shapes directly with no more
-# agents at once than the session's agent cap, it spot checks every agent claim, it looks across repos, and it files what
-# held up without asking (claude-config#5715), with a milestone, a priority and a category. Every
-# measure.py command in a block is RUN as written against a fixture repository (L442), with a state
-# directory of the suite's own, so this Mac's record of past passes is never touched.
-# ARCH_PASS_SKILL points the suite at another copy, which is how a broken copy is shown to fail.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -112,10 +102,16 @@ check "it files what held up without asking, and lists it under Decided for you"
   "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && grep -q 'In a public repository' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
 check "an issue the public can read names no other private repository" \
   "$(grep -q 'cite it by repo and path in the report' "$SKILL" && grep -q 'names no other repository that is not public' "$DIR/../milestone/NAMING.md" && echo ok || echo "another private repository could be named in a public issue")"
-check "it reads the closed architecture issues too, so one Dan turned down is not filed again" \
-  "$(grep -E '^gh issue list .*--state closed' <<< "$CODE" | grep -F -- '--label "architecture"' | grep -q stateReason && grep -q 'NOT_PLANNED' "$SKILL" && echo ok || echo "no block reads the closed issues, or the skill does not say what one closed as not planned means")"
-check "and reads them in every repository it files in" \
-  "$(grep -q 'every repository you are about to file in' "$SKILL" && echo ok || echo "only the pass's own repository is read before filing")"
+NAMING="$DIR/../milestone/NAMING.md"
+turned_down="$(sed -n '/^## Already filed, or already turned down/,/^## /p' "$NAMING")"
+check "the filing rules say to read the closed issues by label from the list, never the search index" \
+  "$(grep -F 'state=closed&labels=' <<< "$turned_down" | grep -q 'gh api --paginate' && grep -q 'state_reason' <<< "$turned_down" && grep -q 'not_planned' <<< "$turned_down" && echo ok || echo "no such read, or no word on not_planned")"
+for sweep in architecture-pass production-ready bug-bash; do
+  file="$DIR/../$sweep/SKILL.md"
+  [ "$sweep" = architecture-pass ] && file="$SKILL"
+  check "$sweep, which files without asking, drops what was filed or turned down first" \
+    "$(grep -q 'Already filed, or already turned down' "$file" && echo ok || echo "it does not point at that section of NAMING.md")"
+done
 create_line="$(grep -m 1 -E '^gh issue create ' <<< "$CODE")"
 check "the filing command carries a milestone, a priority and a category" \
   "$(grep -q -- '--milestone' <<< "$create_line" && grep -q 'priority-p' <<< "$create_line" && grep -q 'architecture' <<< "$create_line" && echo ok || echo "the line is: $create_line")"

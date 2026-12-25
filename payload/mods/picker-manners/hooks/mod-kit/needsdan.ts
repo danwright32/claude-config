@@ -69,13 +69,14 @@ const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
 
-const withReason = (c: Checked, text = c.whole): string => `${c.reason ?? ''}\n${text}`
+const KINDS_OWN_WORDS = /\bpast a check\b|\b(?:is|are) sent\b/gi
+const withReason = (c: Checked, text = c.whole): string => `${(c.reason ?? '').replace(KINDS_OWN_WORDS, '')}\n${text}`
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.labels.some(l => /\(recommended\)/i.test(l)) ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
-    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(c.whole) && !WORK_MAY_BE_LOST.test(withReason(c))
+    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
@@ -83,11 +84,11 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>
-    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole) || GETS_PAST_GUARD.test(withReason(c))
+    !GUARD.test(withReason(c)) || !SENT_AGAIN.test(withReason(c)) || GETS_PAST_GUARD.test(withReason(c))
       ? undefined
-      : NO_VERDICT.test(c.whole)
+      : NO_VERDICT.test(withReason(c))
         ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
-        : RAN_OUT.test(c.whole)
+        : RAN_OUT.test(withReason(c))
           ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
           : undefined,
   'message-to-people': c =>

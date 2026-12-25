@@ -298,6 +298,27 @@ Do not apply them to new issues. Do not delete the existing ones without asking:
 removing a label strips it from every issue that carries it, so that is Dan's call.
 `ensure-priority-labels.sh` reports any it finds.
 
+## Already filed, or already turned down
+
+A sweep that files what it finds without asking (an audit, a bug bash, an architecture pass) finds the
+same thing again on its next run, and Dan no longer sees it first to say no. So before it files, in
+every repository it is about to file in, it reads the open issues whole, and the closed ones carrying
+the label it files under:
+
+    gh issue list --repo "<owner/name>" --state open --limit 5000 --json number,title,body
+    gh api --paginate "repos/<owner/name>/issues?state=closed&labels=<that label>&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body, state_reason}'
+
+The second is `gh api` because `gh issue list` answers a `--label` or a `--search` from the search
+index, which can lack an issue closed or labeled lately. If the first returns exactly 5000 the list is
+cut short: say so. Then, for each finding:
+
+- An open issue covers it, or one closed as `not_planned` does: do not file it. Name that issue in the
+  report. `not_planned` means Dan turned it down.
+- One closed as `completed` covers it: file it only where the code shows the problem is back, with the
+  closed issue's number in the body.
+
+A read that fails is not an empty list: file nothing in that repository and say so.
+
 ## In a public repository
 
 A session files its own issues without asking (Dan, 2026-12-24, claude-config#5715), and an issue in

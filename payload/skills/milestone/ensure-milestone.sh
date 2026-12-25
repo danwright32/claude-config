@@ -1,53 +1,10 @@
 #!/usr/bin/env bash
-# ensure-milestone.sh: resolve a milestone title to a real GitHub milestone,
-# reusing an existing one wherever possible and refusing to invent a twin.
-#
-# Every path that files an issue funnels through here, so "an issue always belongs
-# to a milestone" is one implementation rather than a rule each caller remembers.
-#
-# Usage:
-#   ensure-milestone.sh <owner/name> <title> [options]
-#
-# Options:
-#   --create-approved        permit creating the milestone when nothing matches.
-#                            Without it this script NEVER creates, so the decision
-#                            to open a new milestone cannot happen by momentum.
-#   --for-issues <n>         how many issues will go into it. REQUIRED to create
-#                            anything but the catch-all, and refused below 2. The
-#                            count is stated by the caller, not verified here.
-#   --description <text>     milestone description (only used when creating)
-#   --due <iso8601>          milestone due date (only used when creating)
-#
-# Env:
-#   DRY_RUN=1                read and classify, but write nothing: no create and
-#                            no reopen. Its only gh calls are the read below.
-#
-# Output (first token is the verdict, so callers can branch on it):
-#   MILESTONE-EXISTS  <number> <title> <url>     reused an open milestone
-#   MILESTONE-CREATED <number> <title> <url>     created it
-#   WOULD-CREATE-MILESTONE repo=<r> title=<t>    dry run
-#   WOULD-REOPEN-MILESTONE <number> <title> <url>  dry run, the catch-all is closed
-#   CLOSED-MATCH / NEAR-DUPLICATE                needs a human decision
-#   NO-MATCH                                     no --create-approved; NAMING.md says who may give it
-#
-# Exit codes:
-#   0  reused or created
-#   2  usage error
-#   3  a milestone with this title exists but is CLOSED
-#   4  a near duplicate open milestone exists
-#   5  nothing matched and --create-approved was not given
-#   6  the milestone list could not be read (fails loud, never creates blind)
-#   8  a new title is not shaped like a feature name
-#  10  a new milestone was asked for without a count, or for fewer than 2 issues
-#  75  the milestone list stopped at the GitHub allowance floor kept for merges
-#      (hooks/lib/gh-allowance.sh); nothing was created, run it after the reset
-
 set -uo pipefail
 
 repo="${1:-}"
 title="${2:-}"
 if [[ -z "$repo" || -z "$title" || "$repo" == --* ]]; then
-  echo "Usage: ensure-milestone.sh <owner/name> <title> [--create-approved] [--description <text>] [--due <iso8601>]" >&2
+  echo "Usage: ensure-milestone.sh <owner/name> <title> [--create-approved --for-issues <n>] [--description <text>] [--due <iso8601>]" >&2
   exit 2
 fi
 shift 2

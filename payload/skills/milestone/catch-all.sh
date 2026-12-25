@@ -20,10 +20,6 @@ CATCH_ALL="Ungrouped"
 # so every repo's holding pen reads the same.
 CATCH_ALL_DESCRIPTION="Standalone bugs and chores that belong to no feature. Not a feature milestone: it is the home for work that still needs a milestone but has nothing to ship alongside, so it never completes."
 
-# Matched on the normalised title, so a case variant resolves to the same pen and
-# never creates a twin. Deliberately an EXACT match: "Ungrouped work and other
-# things" is an ordinary title and still needs --create-approved, or the exemption becomes a
-# way to create anything without asking.
 is_catch_all() {
   local norm_want norm_catch
   norm_want="$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')"

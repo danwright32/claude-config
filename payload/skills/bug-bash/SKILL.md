@@ -134,7 +134,9 @@ number of agent runs dispatched (explorers, merge, verifiers), then:
 It refuses a confirmed finding missing any of its three pieces of evidence, and prints confirmed
 bugs, then unverifiable risks, then rejections grouped by reason, then the cost. File the
 confirmed bugs as issues yourself (each naming its quarantined test) by the rules in
-`~/.claude/skills/milestone/NAMING.md`, then give Dan that report with what you filed listed under
+`~/.claude/skills/milestone/NAMING.md`, each with the label `bug-bash` (create it when the repository
+lacks it), after dropping what "Already filed, or already turned down" in that file says to drop for
+that label. Then give Dan that report with what you filed listed under
 "Decided for you". "In a public repository" in that file says which bug waits for him instead.
 
 ## Rationalizations

@@ -151,6 +151,11 @@ describe('needsFault', () => {
     ] as const)
       expect(needsFault(because(reason, question), { needs })).toBeUndefined()
     expect(needsFault(because('it changes 40 real leads.', 'Run the Supabase update on 40 leads?'), { needs: 'customer-record' })).toContain('/db-apply')
+    expect(needsFault(because('it lets the call past a check.', 'The hook timed out. Run it again?'), { needs: 'loosens-access' })).toContain('up to five times')
+    expect(needsFault(because('a guard ran out of time.', 'The push was stopped. Send it again?'), { needs: 'loosens-access' })).toContain('up to five times')
+    for (const reason of ['it decides what the client is sent.', 'it decides what other people are sent or shown.'])
+      expect(needsFault(because(reason, 'Save the reply above as a draft?'), { needs: 'message-to-people' })).toContain('sends nothing')
+    expect(needsFault(because('deleting is final, although its work was merged.', 'Should I delete that old branch?'), { needs: 'cannot-be-undone' })).toContain('restore')
     expect(needsFault(because('the guard has not let it through.', 'The hook timed out. Run it again?'), { needs: 'loosens-access' })).toContain('up to five times')
   })
   test('a guard that ran out of time is sent again, not asked about as access', () => {

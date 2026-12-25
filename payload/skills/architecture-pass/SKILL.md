@@ -123,21 +123,8 @@ Read only, in every repo.
 
 ## 7. Drop what is already filed
 
-In every repository you are about to file in, this one or another, read the open issues whole (no
-`--search`, which reads a stale index), and the closed ones an earlier pass filed:
-
-```bash
-gh issue list --repo "<owner/name>" --state open --limit 1000 --json number,title,body > <scratch>/open-issues.json
-```
-
-```bash
-gh issue list --repo "<owner/name>" --state closed --label "architecture" --limit 1000 --json number,title,body,stateReason > <scratch>/closed-issues.json
-```
-
-If either returns exactly 1000, that list is truncated: say so. A finding an open issue already covers
-is not filed again; name that issue in the report instead. One closed as `NOT_PLANNED` was turned
-down: do not file it again either, and name it in the report. One closed as `COMPLETED` is filed
-again only where the code shows the problem is back, with the closed issue's number in the body.
+Follow "Already filed, or already turned down" in `~/.claude/skills/milestone/NAMING.md`, with the
+label `architecture`, in every repository you are about to file in, this one or another.
 
 ## 8. File what held up
 

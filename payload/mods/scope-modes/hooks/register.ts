@@ -2203,13 +2203,6 @@ const morningIo = ($: EngineInterface): MorningIo => ({
   },
 })
 
-// Phase 9 (#837), every session since #1285: a session's own morning, from the night's notes: its
-// summary if it worked, what it held, the questions it noted and the merges the night held in it,
-// each a row the morning tool asks or settles (#5715) unless a fact settled it since, which is only
-// said, and its own repository's proposed issues once claimed (#1286), with the lessons
-// and what names no repository in the session that ended sleep. A read that
-// fails is said in the prompt, never read as a night with nothing proposed (L215). `anything` is
-// whether there is anything to put to Dan at all, so a session with nothing of its own starts no turn.
 const morningOf = async ($: EngineInterface, night: Night, self: string, held: readonly HeldItem[]): Promise<{ prompt: string; anything: boolean }> => {
   const deliveries = held.filter(h => h.why === undefined && !h.banned)
   // A held or refused call is checked before it is asked (#4561): one a fact settled is said with the fact, never asked.
@@ -2676,7 +2669,7 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
 
 const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
   const a = askedByNumber.get(n)
-  if (!a) return { said: [`${n} is recorded for no question: this session's mods were reloaded since it gave that number. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
+  if (!a) return { said: [`${n} is recorded for no question: this session's mods were reloaded since it gave that number. "${answer}" stands here only, so a later morning may offer that question again.`], kept: true }
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
   const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }

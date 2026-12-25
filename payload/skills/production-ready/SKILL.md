@@ -54,7 +54,7 @@ Render a markdown report from the return value (executive summary, what's solid,
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
 ## 5. File issues
-File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you". "In a public repository" in `~/.claude/skills/milestone/NAMING.md` says which findings wait for the user instead: follow it before the first one is filed.
+File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you". "In a public repository" in `~/.claude/skills/milestone/NAMING.md` says which findings wait for the user instead: follow it before the first one is filed. So does "Already filed, or already turned down" in the same file, with the label `production-readiness`: drop what it says to drop, and name those issues in the report.
 1. Ensure labels exist (create missing ones), one per domain key, plus the shared priority labels:
 
        bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"

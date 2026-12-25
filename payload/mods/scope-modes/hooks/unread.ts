@@ -1,17 +1,6 @@
-// A morning picker Dan could not read as written (#3321). Sleep mode records his answer to a
-// picker naming a question this session offered (3.n), kept answered so no later morning asks it
-// again. His answer covers the picker because he read it, so such a picker is first judged as the
-// dialog will get it by the one check of text a person approves in a picker (mod-kit's
-// hooks/shown.ts), and one that fails is refused before he is asked. Pure: the numbers offered are
-// handed in.
 import { askFault } from './mod-kit/shown.ts'
 import { answeredIn } from './settled.ts'
 
-/**
- * Whether Dan's answer to a picker would be recorded: it names a number this session offered.
- * Asked of the reader that records (answeredIn), with a stand in answer to every question, so a
- * picker is read here exactly as it will be once he has answered.
- */
 export const recordsAnswer = (questions: unknown, asked: ReadonlySet<string>): boolean => {
   if (!Array.isArray(questions) || !asked.size) return false
   const standIn = Object.fromEntries((questions as { question?: unknown }[]).map(q => [String(q?.question ?? ''), 'x']))
