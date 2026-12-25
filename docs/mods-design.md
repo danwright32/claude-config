@@ -1741,7 +1741,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   failed keeps nothing, so the next minute asks again. A minute's check that finds nothing left
   reads afresh before winding down ends, so a kept reading (a push since Dan chose to leave a PR
   open, say) never finishes it. For three open PRs with two issues each that
-  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register.test.tsx` counts them),
+  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register-winddown.test.tsx` counts them),
   and nothing at all once each is merged with its issues closed.
 - Held while away: opening anything (`open`, BBEdit), AppleScript that types, clicks or brings an app
   forward, cliclick and Peekaboo. Since the milestone audit (#702) also an AppleScript dialog

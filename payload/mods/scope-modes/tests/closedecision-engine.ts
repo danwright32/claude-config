@@ -7,8 +7,8 @@
 // dialog's own result, which no session writes, and settles that PR while it stays closed. The
 // picker is his, word for word (close-decision-fixtures.ts); the repository is the tests' own.
 //
-// These run in the engine's fake world, which register.test.tsx builds and does not export, so that
-// file hands its harness to closeDecisionEngine below and the tests are registered there. Each
+// These run in the engine's fake world: register-winddown.test.tsx hands its harness to
+// closeDecisionEngine below, and the tests are registered there. Each
 // helper is typed only as far as these tests use it, and called with the casts that file's own
 // tests use.
 import { expect, type TestOptions } from 'claude-code/testing'
