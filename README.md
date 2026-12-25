@@ -13006,7 +13006,7 @@ lines the reader fails on is not called a tree with no reading: it is named apar
 reader's exit status and what it printed, and is one of the 12 all the same. A tree read for this
 question alone downloads only its cost records, and only where its run lists one, which keeps the
 walk inside its step's 150 seconds (measured in the tool's header). A row with fewer than 9 readings
-in the 12 makes the answer unmeasured, and on that push main's `suite` check stays green with a
+in the 12 makes the answer unmeasured, and that push raises no cost trend alarm, only a
 warning on the run's page; a red row is red whatever the others are. The one exception is a row
 printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
 the 79 newest saved main logs): its reading there was of another case, so it is named and not
@@ -13074,7 +13074,7 @@ minutes later (10 of the 109). Twenty is twice the longest fill measured, the ro
 that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
 to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
 not hold: if the cache step fails on every push while the check is also unanswered, each push
-counts as the first and main stays green. The warning says each time that nothing was kept.
+counts as the first and the cost trend alarm never turns red for it. The warning says each time that nothing was kept.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,

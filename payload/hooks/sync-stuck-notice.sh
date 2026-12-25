@@ -319,11 +319,6 @@ while IFS= read -r clone; do
     esac
   done <<< "$recs"
 
-  # Every stretch this session was told about that the clone no longer reports has ENDED. Only the
-  # two stuck directions, a stuck watcher, a refused send, unverified config (#3396), a blocked send,
-  # and a sync pull request that failed or waited too long (send-blocked, sync-pr-failed and
-  # sync-pr-waiting, #4675) have an end worth saying; an unreadable record that
-  # became readable is followed by whatever it now says, which is its own notice if anything is wrong.
   while IFS= read -r t; do
     case "$t" in "$clone$T"*) ;; *) continue ;; esac
     in_list "$keep" "$t" && continue

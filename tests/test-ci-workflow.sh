@@ -185,8 +185,6 @@ printf 'concurrency:\n  group: g\n  cancel-in-progress: false\npermissions:\n  c
 [ -z "$bad" ] \
   && check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" ok \
   || check "#4523 a canceling workflow that may write through its token, a secret, a push or gh is refused, and one that never cancels is not" "${bad# }"
-# The one write that is decided, and everything a hair off it. Each fixture is a canceling workflow
-# of one or two jobs, written from the grant and the step's command.
 status_fixture(){ # status_fixture <file> <permission lines of job a, | between them> <command of job a> [permission lines of job b]
   { printf 'concurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  a:\n'
     [ -z "$2" ] || { printf '    permissions:\n'; tr '|' '\n' <<< "$2" | sed 's/^/      /'; }
@@ -1638,7 +1636,7 @@ case "$(grep -c 'fetch-depth: 50' "$TMPROOT/depth-50.yml")/$(whole_history "$TMP
   *) check "#4054 a parts job whose checkout takes 50 commits is refused" "it answered: $(whole_history "$TMPROOT/depth-50.yml")" ;;
 esac
 
-# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured second answer leaves main green, so
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863):
 # the deal job counts the pushes to main in a row that had one, in a file the cache carries from
 # push to push, and the tool's settle mode answers red at its DRIFT_UNANSWERED setting. Held here:
 # the three steps are wired to one folder, in order, and the step's own script, run push after push

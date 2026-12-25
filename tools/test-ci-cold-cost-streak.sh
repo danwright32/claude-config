@@ -781,8 +781,7 @@ case "$got" in
 esac
 waited_answer "#4523 main's commits that cannot be listed leave the runner wait unmeasured too" unmeasured "could not list main's commits*" no-commits
 
-# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured answer leaves main green, so a check
-# that stopped answering would look healthy for ever. `settle` is run after every walk: it counts
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). `settle` is run after every walk: it counts
 # the pushes to main in a row on which the second check gave no green or red answer, from the count
 # the push before kept (STREAK_RECORD, which the workflow carries from run to run), and at
 # DRIFT_UNANSWERED of them the answer is red.

@@ -1676,7 +1676,10 @@ with_lock(){   # $@ = the command to run while holding the lock
   # line are paid, and #181 measured what paying them under the lock does to the watch daemon.
   # Only on success, because a run that failed installed nothing to report and left through die()
   # anyway; `if` rather than `&&`, which under set -e would abort the run when rc is non-zero.
-  if [ "$rc" -eq 0 ]; then flush_pending_report; fi
+  if [ "$rc" -eq 0 ]; then
+    if [ "$TREND_ALARM_OWED" = 1 ]; then refresh_trend_alarm; fi
+    flush_pending_report
+  fi
   # A sync whose send the secret scan refused went on to receive, and its closing line says what it
   # did, but the run FAILED: a job that cannot send must not exit as if it had (claude-config#947).
   # Decided after the flush, so what it received is still checked and reported first.
@@ -13661,8 +13664,10 @@ do_pull(){
 # The applied log outlives the lock: it is removed by the EXIT trap, not by release_lock, so the
 # decision about whether a hook landed can still be taken here from the same record.
 REPORT_PENDING=""
+TREND_ALARM_OWED=0
 report_when_lock_released(){   # $1 = the closing sentence, without its verdict clause or full stop
   REPORT_PENDING="$1"
+  TREND_ALARM_OWED=1
   return 0
 }
 flush_pending_report(){
@@ -13670,7 +13675,6 @@ flush_pending_report(){
   # Cleared FIRST, so a second flush cannot print the same line twice however this is reached.
   REPORT_PENDING=""
   [ -n "$stem" ] || return 0
-  refresh_trend_alarm
   # A failed read of the suite clock ends the verdict's run having said so (claude-config#2778), and
   # this run with it: the closing line would otherwise report a verdict that was never reached.
   verdict="$(hook_suite_verdict)" || { hook_rerun_release; exit 1; }
@@ -14588,7 +14592,7 @@ do_sync(){
     # untaken, and this Mac's own commits still go up on top of it, as above.
     local target=""
     if ci_gate_blocks_pull "$up"; then
-      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch" "$up"; refresh_trend_alarm; return 0; fi
+      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch" "$up"; TREND_ALARM_OWED=1; return 0; fi
       target="$CI_GATE_TESTED"
     fi
     # integrate the other Mac's changes (only if the remote branch exists yet)

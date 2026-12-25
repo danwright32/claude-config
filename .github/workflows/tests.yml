@@ -221,9 +221,7 @@ jobs:
       # main red for, and unmeasured when fewer than nine kept one. It
       # downloads nothing more than the walk did: the record rides in the same download.
       #
-      # AND UNANSWERED TOO LONG (claude-config#3863, Dan's decision of 2026-11-29). An unmeasured
-      # second answer leaves main green, so readings that stopped being kept, a reader that broke
-      # or a walk that never finishes would look healthy for ever. The tool's settle mode counts the
+      # AND UNANSWERED TOO LONG (claude-config#3863, Dan's decision of 2026-11-29). The tool's settle mode counts the
       # pushes to main in a row with no green or red second answer and answers red in its place at
       # the DRIFT_UNANSWERED setting in the tool. The count is one small file carried from push to
       # push in the cache, as the suite job carries what main did not test: the newest one main
@@ -1342,11 +1340,6 @@ jobs:
       # A canceled run's failure lands on the head that run was for, which a new push has already
       # replaced; on a head that is still the newest it holds the merge until a run finishes, as
       # the red `suite` of that run already did.
-      #
-      # A superseded run of this workflow is canceled, and this is the one write that survives that
-      # decision: it is a single request, so a cancel lands before it or after it and never part
-      # way, and a head left with no status is held by the rule. The step's own condition keeps it
-      # from starting once this job itself is being canceled.
       - name: Say on the head whether every suite part passed
         if: ${{ !cancelled() }}
         env:

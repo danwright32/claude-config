@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
 done
 case "$want" in
   checks) [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
-  status) printf '%s\n' "$sha" >> "$TA_READS"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
+  status) printf '%s\n' "$sha" >> "$TA_READS"; [ ! -e "$SYNC_REPO/.sync-lock" ] || printf '%s\n' "$sha" >> "$TA_READS.locked"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -208,6 +208,8 @@ o="$(tick)"
 check "an answer still owed is read on a run that takes nothing in because the newest commit failed" \
   "applied twelve && ! applied thirteen && silent_now" "$o"
 CHECKS=success
+
+check "no run holds the lock while it asks GitHub about the alarm" "[ -s '$READS' ] && [ ! -e '$READS.locked' ]" "$(cat "$READS.locked" 2>/dev/null)"
 
 printf 'not a record\n' > "$RECORD"
 s="$(run B stuck)"

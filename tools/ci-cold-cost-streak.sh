@@ -59,8 +59,7 @@
 #               with none, or with one that is not a whole number of seconds, is passed over and
 #               named, never counted as a run that did not wait
 #
-# AND A COUNT OF THE SECOND QUESTION GOING UNANSWERED (claude-config#3863). Unmeasured leaves main
-# green, so a second question that stopped being answered would look healthy for ever. After the
+# AND A COUNT OF THE SECOND QUESTION GOING UNANSWERED (claude-config#3863). After the
 # walk, whatever became of it, the workflow runs
 #
 #   STREAK_RECORD=<file> bash tools/ci-cold-cost-streak.sh settle <the walk's stdout, in a file> <the walk's exit status>
