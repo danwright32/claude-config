@@ -1247,12 +1247,6 @@ bash ./wrap{p..p}er.sh
 source ./wrap{p..p}er.sh
 eval "$X" {a..b}
 STRINGS
-# The time to read braces grows with their count, behind a word whose end cannot be told and
-# in one word alike: looked for from each brace in turn, it grew with the square, and each of
-# these took over twenty seconds where the limit is five. Both are one word of braces, since
-# the cut of the line into commands has a cost of its own for each word that begins with one.
-# The program is set to a name first, since bash 3.2 expands braces in a program handed to a
-# command inside a substitution.
 cost5178="$(python3 -B -c '
 import importlib.util, sys, time
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)

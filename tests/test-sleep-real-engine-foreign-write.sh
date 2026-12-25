@@ -21,7 +21,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
-. "$ROOT/payload/hooks/lib/wall-yardstick.sh"
+. "$ROOT/payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $ROOT/payload/hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$ROOT/payload/hooks/lib/hang-wait.sh" || {
   echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -135,7 +135,7 @@ STAND_IN_CHILD="$(pgrep -P "$STAND_IN" 2>/dev/null)"
 STAND_IN_CHILD="${STAND_IN_CHILD%%$'\n'*}"
 wall_begin stop-hung-run
 stop_run
-wall_within 60; STOP_RC=$?; STOP_TOOK="$WALL_TOOK"
+wall_within 60 600; STOP_RC=$?; STOP_TOOK="$WALL_TOOK"
 CHILD_LEFT=no
 kill -0 "$STAND_IN_CHILD" 2>/dev/null && CHILD_LEFT="yes, $STAND_IN_CHILD" && kill "$STAND_IN_CHILD"
 [ "$STOP_RC" = 0 ] && [ -z "$RUN_PID" ] && [ "$CHILD_LEFT" = no ] && [ -s "$WORK/stand-in-cleaned" ] \

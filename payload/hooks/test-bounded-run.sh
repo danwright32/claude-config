@@ -18,7 +18,7 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/bounded-run.sh" || { echo "FAIL: lib/bounded-run.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0

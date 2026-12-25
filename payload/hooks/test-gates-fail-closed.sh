@@ -61,7 +61,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 RUN_KILL="$(wall_deadline 60)"
 . "$DIR/lib/test_bad_byte_locale.sh" || {
   echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so its cases with a byte that is not UTF-8 have no locale to run under."
@@ -1237,7 +1237,7 @@ while IFS=$'\t' read -r g tool inp extra unread; do
   esc="$(cat "$R/esc/decision" 2>/dev/null)"; plain="$(cat "$R/plain/decision" 2>/dev/null)"
   if [ -n "$esc" ] && [ "$esc" = "$plain" ]; then ok
   else bad "$g decides differently on a call holding a lone surrogate escape ($esc) than on the same call with a letter in its place ($plain); it said: $(head -c 300 "$R/esc/said" 2>/dev/null)"; fi
-  case "$esc" in "exit 124"*) bad "$g ran past its 60 second bound on the judged call, so the decisions above compare two timeouts" ;; esac
+  case "$esc" in "exit 124"*) bad "$g ran past its ${RUN_KILL} s bound (60 s of a quiet Mac's work) on the judged call, so the decisions above compare two timeouts" ;; esac
   cut="$(cat "$R/cut/said" 2>/dev/null)"; cutd="$(cat "$R/cut/decision" 2>/dev/null)"
   case "$unread" in
     refuse)

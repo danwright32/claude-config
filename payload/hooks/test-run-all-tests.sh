@@ -17,7 +17,7 @@
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 RUNNER="$DIR/run-all-tests.sh"
 
 # Its own wall clock, however it was started (claude-config#444). Agents run this file directly, with

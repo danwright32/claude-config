@@ -17654,7 +17654,7 @@ pi_arrive three
 wall_begin pi-runner-ceiling
 out_pih="$(CLAUDE_HOME="$PIH" SYNC_REPO="$PIR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 \
   SYNC_POLL_INTERVAL=0.1 SYNC_HOOK_TESTS_TIMEOUT=2 bash "$SCRIPT" pull 2>&1)"
-wall_within 8; pi_held_rc=$?; pi_held_said="$WALL_SAID"; wall_at_least 1; pi_held_least_rc=$?; pi_held="$WALL_TOOK"
+wall_at_least 1; pi_held_least_rc=$?; pi_held="$WALL_TOOK"; wall_within 8; pi_held_rc=$?; pi_held_said="$WALL_SAID"
 dbg "#205 a runner that never ends, with a 2s ceiling and a 0.1s poll, was stopped after ${pi_held}s"
 # There WAS no test anywhere that this deadline fires. It is the error path of a wait that holds
 # nothing and reports an unverified config, and an error path with no test is the half that ships
@@ -17674,7 +17674,7 @@ printf '%s\n' "$(hostname)" > "$PILOCK/host"
 wall_begin pi-lock-ceiling
 CLAUDE_HOME="$PIH" SYNC_REPO="$PIR" SYNC_LOCK="$PILOCK" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 \
   SYNC_POLL_INTERVAL=0.1 SYNC_LOCK_WAIT=2 bash "$SCRIPT" sync >/dev/null 2>&1
-wall_within 8 120; pi_lwait_rc=$?; pi_lwait_said="$WALL_SAID"; wall_at_least 1; pi_lwait_least_rc=$?; pi_lwait="$WALL_TOOK"
+wall_at_least 1; pi_lwait_least_rc=$?; pi_lwait="$WALL_TOOK"; wall_within 8 120; pi_lwait_rc=$?; pi_lwait_said="$WALL_SAID"
 kill "$PI_LIVE" 2>/dev/null || true
 wait "$PI_LIVE" 2>/dev/null || true
 rm -rf "$PILOCK"
@@ -20618,8 +20618,7 @@ section "== a suite past its deadline is stopped with everything it started, wit
 #
 # The fixture is that exact shape: an EXIT trap, blocked in a command substitution whose child has a
 # child of its own, each writing its pid down so the check can ask whether it is still running. The
-# child sleeps 40s, so the defect this guards against costs the send 40s and the bound below is
-# less than half of that.
+# child sleeps 40s, so the defect this guards against costs the send 40s.
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 DLB="$WORK/deadline-bare.git"; git init -q --bare "$DLB"

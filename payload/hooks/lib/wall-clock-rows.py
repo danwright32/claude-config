@@ -7,7 +7,7 @@ yardstick, lib/wall_yardstick.py (lib/wall-yardstick.sh from a shell suite), whi
 ceiling by how slow this run is, or judges a count of the work, or the ratio of two spans timed
 turn about in the same run. This finds the next one written by hand.
 
-WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts, *.test.js), the stand ins and scripts it
+WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts, *.test.tsx, *.test.js, *.test.mjs), the stand ins and scripts it
 writes included, on any line that is not a comment:
   - shell: an elapsed time, `$((SECONDS - t0))`, `$(( $(date +%s) - t0 ))` or `$((t1 - t0))` of two
     clock readings, compared with -lt, -le, -gt or -ge, or held in a name that is compared so, or
@@ -24,7 +24,7 @@ writes included, on any line that is not a comment:
     imported under another name too), one of them imported from time by name, aliased or not, or
     `datetime.now()` or `utcnow()`, less a reading, compared with < <= > >= or handed to
     assertLess, assertGreater and their kin, or held in a name compared so;
-  - typescript, in a *.test.ts or *.test.js: `performance.now()` or `Date.now()` less a reading, compared with
+  - typescript, in a *.test.ts, *.test.tsx, *.test.js or *.test.mjs: `performance.now()` or `Date.now()` less a reading, compared with
     < <= > >= or handed to toBeLessThan or toBeGreaterThan, or held in a name expected so. A ratio
     of two spans is a same run yardstick and is not reported. A mod test a shell suite writes as a
     fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
@@ -101,7 +101,7 @@ SHARED_FROM = re.compile(r"\s*\"?\$\{?(?:HANG_S\b|SUITE_HANG_SECONDS)"
 
 def is_test(path):
     base = os.path.basename(path)
-    return (base.startswith("test-") and base.endswith(".sh")) or (base.startswith("test_") and base.endswith(".py")) or base.endswith((".test.ts", ".test.js"))
+    return (base.startswith("test-") and base.endswith(".sh")) or (base.startswith("test_") and base.endswith(".py")) or base.endswith((".test.ts", ".test.tsx", ".test.js", ".test.mjs"))
 
 
 def comment(line):
@@ -374,7 +374,7 @@ def judge_lines(path, lines, outer=False):
     sh_clock = SH_BASE_CLOCK + "".join(r"|\$\(\s*" + re.escape(f) + r"\s*\)|`\s*" + re.escape(f) + r"\s*`" for f in sorted(funcs))
     py = py_clock(lines)
     names = clock_names(lines, sh_clock, py)
-    elapsed = elapsed_pattern(names, path.endswith((".ts", ".js")), sh_clock, py)
+    elapsed = elapsed_pattern(names, path.endswith((".ts", ".tsx", ".js", ".mjs")), sh_clock, py)
     ref = re.compile(r"\$\{?\b(?:" + alt(names) + r")\b\}?|" + sh_clock)
     spans = set()
     moments = set()

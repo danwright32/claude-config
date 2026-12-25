@@ -23,7 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 
 pass=0; fail=0
@@ -79,24 +79,23 @@ LISTS="git ls-files '*.sh' >/dev/null"
 commit_all(){ git -C "$1" add -A >/dev/null 2>&1; git -C "$1" commit -q -m "fixture" >/dev/null 2>&1; }
 floor(){ local r="$1"; shift; printf '%s\n' "# the suites this fixture expects the gate to select" "$@" > "$r/.claude/scanners-floor.txt"; }
 
-# Each gate call runs in a process group of its own and is stopped, with whatever it started, at
-# CALL_DEADLINE seconds, so a gate that hangs fails its row by name (exit 124) and leaves nothing.
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so the gate calls cannot be bounded. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
+CALL_KILL="$(wall_deadline "$CALL_DEADLINE")"
 push(){              # $1 = repo -> OUT, everything the gate printed, and RC, its exit code
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$CALL_KILL" bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 listing(){           # $1 = repo -> LIST, what the gate would run
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_LIST=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$CALL_KILL" env SCANNERS_LIST=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   LIST="$BOUNDED_OUT"
 }
 floor_listing(){     # $1 = repo -> LIST, the listing asked for the floor too, and FLOOR, its FLOOR- lines
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
+  bounded_run "$CALL_KILL" env SCANNERS_LIST=1 SCANNERS_FLOOR=1 bash "$H" <<< "$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$1")"
   LIST="$BOUNDED_OUT"; FLOOR="$(grep '^FLOOR-' <<< "$LIST" || true)"
 }
 

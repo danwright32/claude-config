@@ -18,7 +18,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/payload-write-gate.sh"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: $DIR/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so a gate run past its bound could not be stopped."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -123,10 +124,10 @@ answer(){
 # dirname takes is judged from the folder the gate runs in, so the cut of what lies below that folder
 # meets the long word only there.
 cd "$FIX/dev" || exit 2
-slow_yard="$( wall_deadline(){ sleep 3; printf '30\n'; }; answer "$FIX/growth-echo-25000.json"; printf '%s' "$SECS" )"
+slow_yard="$( wall_deadline(){ window_wait 4 false; slow_window=$?; [ "$slow_window" = 1 ] || echo "the slow reading's window ended $slow_window" >&2; printf '30\n'; }; answer "$FIX/growth-echo-25000.json"; printf '%s' "$SECS" )"
 awk -v s="$slow_yard" 'BEGIN { exit !(s + 0 < 3) }' \
   && check "#5677 an answer's seconds hold the gate's work alone, never the yardstick's reading of the kill deadline" ok \
-  || check "#5677 an answer's seconds hold the gate's work alone, never the yardstick's reading of the kill deadline" "with a reading that takes 3 s, the answer took $slow_yard s"
+  || check "#5677 an answer's seconds hold the gate's work alone, never the yardstick's reading of the kill deadline" "with a reading that takes at least 3 s, the answer took $slow_yard s"
 echo "payload write gate: a command holding one very long word is answered in time (claude-config#5301)"
 cases=0
 kill_case="$(wall_deadline "$((BOUND * 2))")"

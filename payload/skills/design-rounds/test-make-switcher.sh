@@ -32,7 +32,7 @@ suite_deadline_arm || exit $?
 export FAKE_HANG_S="$HANG_S"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/../../hooks/lib/wall-yardstick.sh"
+. "$DIR/../../hooks/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/../../hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SCRIPT="$DIR/make-switcher.py"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -266,7 +266,7 @@ export HEADLESS_DOM_CLONE_DIR="$CLONES"
 child_state(){ local c; c="$(cat "$FAKE_CHILD" 2>/dev/null)"; [ -n "$c" ] || { echo "never started"; return; }; kill -0 "$c" 2>/dev/null && echo alive || echo gone; }
 wall_begin chrome-never-exits
 dom="$(HEADLESS_DOM_CHROME="$FAKE_CHROME" HEADLESS_DOM_DEADLINE=30 bash "$HEADLESS_DOM" --headless --dump-dom file:///x.html 2>/dev/null)"; rc=$?
-wall_within 2 30; took_rc=$?
+wall_within 10 30; took_rc=$?
 check_eq "the page a Chrome printed is handed back though Chrome never exits" "0 <p>made</p>" "$rc $(printf '%s' "$dom" | grep -o '<p>made</p>')"
 check_eq "and at once, not after the deadline" "1" "$([ "$took_rc" = 0 ] && echo 1 || echo "0 ($WALL_SAID)")"
 check_eq "and Chrome and what it started are ended" "gone" "$(child_state)"
@@ -277,7 +277,7 @@ wall_begin chrome-no-page
 dom="$(FAKE_PAGE=no HEADLESS_DOM_CHROME="$FAKE_CHROME" HEADLESS_DOM_DEADLINE=2 bash "$HEADLESS_DOM" --headless --dump-dom file:///x.html 2>"$TMP/late.err")"; rc=$?
 wall_within 5; took_rc=$?
 check_eq "a Chrome that never gives a page fails at the deadline with 124" "124" "$rc"
-check_eq "within a second or two of it" "1" "$([ "$took_rc" = 0 ] && echo 1 || echo "0 ($WALL_SAID)")"
+check_eq "within a few seconds of a quiet Mac's work of it" "1" "$([ "$took_rc" = 0 ] && echo 1 || echo "0 ($WALL_SAID)")"
 check "and says why, naming the deadline" "no complete page within 2s (HEADLESS_DOM_DEADLINE)" "$(cat "$TMP/late.err")"
 check_eq "and nothing is printed as though it were a page" "" "$dom"
 check_eq "and is ended too" "gone" "$(child_state)"

@@ -32,7 +32,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK_KILL="$(wall_deadline 20)"
 # The checkout this copy is the payload of, found by the one shared test (lib/checkout-root.sh,
 # claude-config#1567): a repository above that is not this one (a home folder kept in git) is no

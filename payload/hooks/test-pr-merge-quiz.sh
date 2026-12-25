@@ -23,7 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/pr-merge-quiz.sh"
 
 pass=0
@@ -842,7 +842,7 @@ slow_payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"co
 wall_begin quiz-label-deadline
 # On the real clock, without the suite's fixed one, since the deadline is what this row is about.
 slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
-wall_within 4 30; took_rc=$?
+wall_within 4 15; took_rc=$?
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: a label read past its deadline still fires the quiz (got: ${slow_out:0:200})"; fi
 if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout ($WALL_SAID)"; fi
 if holds "$slow_out" 'could not be read in time'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the quiz says the label could not be read in time"; fi

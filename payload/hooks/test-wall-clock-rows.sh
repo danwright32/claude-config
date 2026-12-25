@@ -29,7 +29,8 @@ REF="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wall_y
 case "$REF" in ''|*[!0-9.]*) check "the yardstick's quiet Mac reading is readable" "it read '$REF'"; REF=0.04 ;; esac
 FOUR="$(awk -v r="$REF" 'BEGIN { printf "%.4f", 4 * r }')"
 
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: $DIR/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 run_row(){
   WALL_YARDSTICK_UNIT="$1" WALL_YARDSTICK_PLANT="row=$2" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; shift; wall_within "$@"; echo "$?|$WALL_SAID"' _ "$DIR" "${@:3}" 2> "$TMPROOT/err"
 }
@@ -95,7 +96,8 @@ for py in python3 /usr/bin/python3; do
   command -v "$py" > /dev/null 2>&1 || continue
   cross_seen=$((cross_seen + 1))
   start="$(WALL_YARDSTICK_UNIT="$REF" "$py" -B "$YARD" begin cross)"
-  sleep 1
+  window_wait 2 false; cross_window=$?
+  [ "$cross_window" = 1 ] || cross_bad="$cross_bad [the window between the two processes ended $cross_window]"
   got="$(WALL_YARDSTICK_UNIT="$REF" "$py" -B "$YARD" within "${start%% *}" "${start#* }" 30)"
   took="$(printf '%s' "$got" | awk '{ print $2 }')"
   awk -v t="$took" 'BEGIN { exit !(t + 0 >= 0.9 && t + 0 < 10) }' || cross_bad="$cross_bad [$py $("$py" --version 2>&1): began '$start', judged '$got']"
@@ -146,8 +148,10 @@ with mock.patch.object(subprocess, "run", side_effect=AssertionError("the test s
     s = w.begin("row")
     ok, said = w.within(s, 1)
 print("%s|%s" % (ok, said))' "$DIR/lib")"
-case "$r" in *"|took 1."*) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" ok ;;
-  *) check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" "$r" ;; esac
+took_py="${r#*|took }"; took_py="${took_py%% *}"
+awk -v t="$took_py" 'BEGIN { exit !(t + 0 >= 1.5) }' \
+  && check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" ok \
+  || check "a python row inside a test that stands in for subprocess and the clock still spawns and times for real" "$r"
 
 _SEC='SECO''NDS'; _D='date +''%s'; _M='time.mono''tonic()'; _P='perfor''mance.now()'; _N='Date.n''ow()'
 mkdir -p "$TMPROOT/payload/hooks" "$TMPROOT/payload/mods/m/tests"
@@ -364,6 +368,14 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
   && check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" ok \
   || check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted:
 $probe"
+for ext in tsx mjs; do
+  cp "$TMPROOT/payload/mods/m/tests/probe.test.ts" "$TMPROOT/payload/mods/m/tests/probe.test.$ext"
+  probe="$(printf 'payload/mods/m/tests/probe.test.%s\n' "$ext" | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+  probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+  [ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 4 6 " ] \
+    && check "#5677 a .test.$ext test is read as a typescript one is" ok \
+    || check "#5677 a .test.$ext test is read as a typescript one is" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted"
+done
 cp "$TMPROOT/payload/mods/m/tests/probe.test.ts" "$TMPROOT/payload/mods/m/tests/probe.test.js"
 probe="$(printf 'payload/mods/m/tests/probe.test.js\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
@@ -446,7 +458,7 @@ if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the repository's own tests, because $DIR/.. is not the payload of a claude-config checkout"
 else
   FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
-  tests_n="$(printf '%s\n' "$FILES" | grep -c -E '(^|/)(test-[^/]*\.sh|test_[^/]*\.py|[^/]*\.test\.[tj]s)$')"
+  tests_n="$(printf '%s\n' "$FILES" | grep -c -E '(^|/)(test-[^/]*\.sh|test_[^/]*\.py|[^/]*\.test\.(ts|tsx|js|mjs))$')"
   [ "$tests_n" -gt 0 ] && check "the tests to judge were listed ($tests_n)" ok \
     || check "the tests to judge were listed" "lib/repo-files.sh gave no test for $ROOT, so nothing below was read"
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; found_rc=$?

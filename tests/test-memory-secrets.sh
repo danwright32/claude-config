@@ -11,7 +11,7 @@
 # values are made when the suite runs, so no key shaped text is in the file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/../payload/hooks/lib/wall-yardstick.sh"
+. "$HERE/../payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/../payload/hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$HERE/../tools/memory_secrets.py"
 PAY="$HERE/../payload/hooks"
 . "$PAY/lib/suite-deadline.sh" || {
@@ -405,13 +405,13 @@ python3 -I -c 'print("blob " + "a" * 200000 + " end\nKEY=" + "a" * 5000 + "1\n" 
 wall_begin scan-long-blob
 python3 -I "$TOOL" scan "$L" >/dev/null 2>&1; rc=$?
 wall_within 5; sp=$?
-check "speed: long runs, runs full of secret words and a 5,000 character named value scan in under 5 seconds ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 1 ]
+check "speed: long runs, runs full of secret words and a 5,000 character named value scan in under 5 seconds of a quiet Mac's work ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 1 ]
 # The same with values remembered, so every run of the blob is hashed against them.
 check "speed: the fingerprint file used holds a digest (control)" [ "$(grep -c . "$FP/removed" 2>/dev/null)" -ge 1 ]
 wall_begin scan-long-blob-removed
 python3 -I "$TOOL" scan "$L" --removed "$FP/removed" >/dev/null 2>&1; rc=$?
 wall_within 5; sp=$?
-check "speed: and in under 5 seconds with removed values remembered ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 1 ]
+check "speed: and in under 5 seconds of a quiet Mac's work with removed values remembered ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 1 ]
 # Many copies on one line are read, and replaced, in one pass over the line.
 M="$WORK/many"; mkdir -p "$M/-p/memory"
 PW4="$(mixed 12 c4)"
@@ -421,18 +421,18 @@ python3 -I "$TOOL" report "$M" > "$WORK/many.out" 2>&1; rc=$?
 wall_within 5; sp=$?
 n="$(grep -c 'a.md:2: copy of setting DB_PASSWORD' "$WORK/many.out")"
 check "speed: 40,000 copies on one line are each listed ($n, rc $rc)" [ "$n" -eq 40000 -a "$rc" -eq 1 ]
-check "speed: in under 5 seconds ($WALL_SAID)" [ "$sp" -eq 0 ]
+check "speed: in under 5 seconds of a quiet Mac's work ($WALL_SAID)" [ "$sp" -eq 0 ]
 wall_begin strip-40000-copies
 python3 -I "$TOOL" strip "$M" 2026-12-08 --removed "$FP/removed" >/dev/null 2>&1; rc=$?
 wall_within 5; sp=$?
-check "speed: and all replaced by a strip in under 5 seconds ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 0 -a "$(grep -c -F -- "$PW4" "$M/-p/memory/a.md")" -eq 0 ]
+check "speed: and all replaced by a strip in under 5 seconds of a quiet Mac's work ($WALL_SAID, rc $rc)" [ "$sp" -eq 0 -a "$rc" -eq 0 -a "$(grep -c -F -- "$PW4" "$M/-p/memory/a.md")" -eq 0 ]
 python3 -I -c 'import sys; print(" ".join([sys.argv[1]] * 40000))' "$PW4" > "$M/-p/memory/a.md"
 wall_begin report-40000-removed
 python3 -I "$TOOL" report "$M" --removed "$FP/removed" > "$WORK/many.out" 2>&1; rc=$?
 wall_within 5; sp=$?
 n="$(grep -c 'a.md:1: copy of a removed key' "$WORK/many.out")"
 check "speed: 40,000 copies of a removed value on one line are each listed ($n, rc $rc)" [ "$n" -eq 40000 -a "$rc" -eq 1 ]
-check "speed: in under 5 seconds too ($WALL_SAID)" [ "$sp" -eq 0 ]
+check "speed: in under 5 seconds of a quiet Mac's work too ($WALL_SAID)" [ "$sp" -eq 0 ]
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

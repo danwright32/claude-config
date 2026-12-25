@@ -209,7 +209,7 @@ MT_SHELL_WORDS="$saved_sw"; PS_SHELL_WORDS="$saved_ps"; rm -f "$BROKEN_SW"
 # rtk in front is the same merge, and its number and repository are read (lessons review of #795).
 eq "$(mt_pr_number 'rtk gh pr merge 7 --repo a/b')" "7" "an rtk merge names its pull request"
 eq "$(mt_repo_flag 'rtk gh pr merge 7 --repo a/b')" "a/b" "and its repository"
-. "$HOOK_DIR/lib/wall-yardstick.sh" || { echo "FAIL: $(basename "$0"): lib/wall-yardstick.sh is missing"; exit 1; }
+. "$HOOK_DIR/lib/wall-yardstick.sh" || { echo "FAIL: $(basename "$0"): lib/wall-yardstick.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 half="$(python3 -c 'q = chr(92) + chr(34); print(("we should merge the " + q + "branch" + q + " after review; ") * 300)')"
 big="$half$half"
 [ "${#big}" -gt 25000 ] && pass || fail "the 26 KB fixture was not built (${#big} bytes)"

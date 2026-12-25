@@ -9,7 +9,7 @@ suite_deadline_arm || exit $?
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$HOOK_DIR/lib/shared-turn.sh"
-. "$HOOK_DIR/lib/wall-yardstick.sh"
+. "$HOOK_DIR/lib/wall-yardstick.sh" || { echo "FAIL: $HOOK_DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/shared-turn-test.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT

@@ -19,7 +19,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 # The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
 # machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
 # deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.

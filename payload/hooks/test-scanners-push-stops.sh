@@ -10,7 +10,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 . "$DIR/lib/scanners-suite-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/scanners-suite-harness.sh is missing, so there are no fixtures or gate calls to run the cases with. Refusing to run."
@@ -41,7 +41,7 @@ chmod +x "$HANGHOOKS/scanners-before-push.sh"
 wall_begin hung-gate-deadline
 oHang="$(H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
          fire "$R1889" "git push")"; cHang=$?
-wall_within 15; _took_rc=$?
+wall_within 15 30; _took_rc=$?
 [ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took_rc" = 0 ] \
   && check "#1889 a gate call that hangs is stopped at its own deadline and says so" ok \
   || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang $WALL_SAID out=$oHang"

@@ -30,7 +30,7 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SPOOL_LIB="$DIR/lib/issue-spool.sh"
 HARVEST="$DIR/subagent-issue-harvest.sh"
 REVIEW="$DIR/feature-issue-review.sh"

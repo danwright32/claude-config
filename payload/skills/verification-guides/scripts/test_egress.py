@@ -1811,10 +1811,10 @@ class BeatProgram(unittest.TestCase):
                 b["t"] = time.monotonic()
         with mock.patch.object(egress, "SETTLE_S", 0.3):
             self.m._settle()
+            waited, waited_said = wy.at_least(started, 0.3)
             ok, said = wy.within(started, 5, what="settling to its limit with a beat never reported")
             self.assertTrue(ok, said)
-        waited, said = wy.at_least(started, 0.3)
-        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + said)
+        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + waited_said)
         # A second test connection whose report comes a fifth of a second late, with the stream
         # still open: the wait must last until it comes, and end then, not at its limit of 8 s.
         self.m._beat_reported(egress.BEAT_PORT + 1, 1)
@@ -4924,10 +4924,10 @@ class KernelStarting(unittest.TestCase):
         self.m.beats.append(fired_again)
         with mock.patch.object(egress, "SETTLE_S", 0.2):
             self.k.settle()
+        waited, waited_said = wy.at_least(started, 0.2)
         ok, said = wy.within(started, 5, what="settling for a kernel line to its limit")
         self.assertTrue(ok, said)
-        waited, said = wy.at_least(started, 0.2)
-        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + said)
+        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + waited_said)
         self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
 
 

@@ -30,7 +30,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB="$DIR/lib/push-scope.sh"
 GATE="$DIR/require-tests-before-push.sh"
 
@@ -290,8 +290,8 @@ for big_path in "$PATH" "$SCOPE_TOOLS/jq-only" "$SCOPE_TOOLS/py-only"; do
   big_out="$(PATH="$big_path" ps_parse_payload "$big" raw 2>/dev/null)"
   wall_within 5; big_rc=$?
   [ "${big_out%%$'\x1f'*}" = "echo x" ] && [ "$big_rc" = 0 ] \
-    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" ok \
-    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" "$WALL_SAID, got [${big_out:0:80}]"
+    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" ok \
+    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" "$WALL_SAID, got [${big_out:0:80}]"
 done
 rm -rf "$SCOPE_TOOLS"
 
@@ -465,9 +465,9 @@ EOF
   bounded_run "$(wall_deadline "$LONG_BOUND_READ_ADDS" "$LONG_FAULT_READ_ADDS" "#3125 a $size command's adds")" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
     long "$LIB" "$BR/long-cmd.txt"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "PATHS|a.txt" ]; then
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s" ok
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS} s of a quiet Mac's work" ok
   else
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s" "exit $BOUNDED_RC over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS} s of a quiet Mac's work" "exit $BOUNDED_RC over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
   fi
   # What a push gate asks of a commit and a push in one command (claude-config#3111, #3112, #3113),
   # each with something to say, so a question that came back early with nothing does not pass.

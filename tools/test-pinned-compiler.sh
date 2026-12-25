@@ -29,7 +29,7 @@ suite_deadline_arm || exit $?
 export FAKE_HANG_S="$HANG_S"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/../payload/hooks/lib/wall-yardstick.sh"
+. "$DIR/../payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/../payload/hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB="$DIR/lib/pinned-compiler.sh"
 REAL_TS="$DIR/typescript"
 

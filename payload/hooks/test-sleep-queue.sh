@@ -23,7 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 # The one pipe here (the far HEAD of the fetch that hangs) is made by lib/fifo-gate.sh, whose keeper
 # ends any wait left at it by the hang ceiling lib/hang-wait.sh gives.
 . "$DIR/lib/hang-wait.sh" || {
@@ -69,7 +69,7 @@ cat > "$WORK/source.sh" <<EOF
 #!/bin/sh
 echo "\$*" >> "$WORK/source.log"
 [ -f "$FX/fail-\$1" ] && { cat "$FX/fail-\$1" >&2; exit 1; }
-[ -f "$FX/hang-\$1" ] && { date +%s > "$FX/hang.started"; echo \$\$ > "$FX/hang.pid"; exec sleep 30; }
+[ -f "$FX/hang-\$1" ] && { echo \$\$ > "$FX/hang.pid"; exec sleep 30; }
 case "\$1" in
   accounts) cat "$FX/accounts" ;;
   issues) cat "$FX/issues.json" ;;
@@ -232,14 +232,8 @@ check_has "with what the source said" "HTTP 502 from api.github.com" "$out"
 rm -f "$FX/fail-prs"
 
 # ---- deadlines ----
-# A hang check gives its stand-in a 2s deadline (a setting, not measured), and on a busy machine the
-# stand-in may not even have started by then: it is stopped before it can say it ran, and the check
-# reads that as never ran (#950). So each hang check names the file its stand-in writes on starting,
-# SLEEP_DEADLINE_FROM, and the deadline counts from that file appearing: the check measures the
-# deadline, not the scheduler (L290). Each stand-in records when it started, then its pid, then
-# only waits.
-hang_stub(){ # path prefix: a stand-in writing prefix.started and prefix.pid, then hanging
-  printf '#!/bin/sh\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' "$2" "$2" > "$1"
+hang_stub(){
+  printf '#!/bin/sh\necho $$ > "%s.pid"\nexec sleep 30\n' "$2" > "$1"
   chmod +x "$1"
 }
 ran_and_stopped(){ # prefix: whether its stand-in wrote its pid, and whether that process is gone
@@ -247,9 +241,7 @@ ran_and_stopped(){ # prefix: whether its stand-in wrote its pid, and whether tha
   hp="$(cat "$1.pid" 2>/dev/null)"
   printf '%s %s\n' "$([ -n "$hp" ] && echo ran || echo never)" "$([ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && echo running || echo stopped)"
 }
-# A stand-in that takes 2s to say it started (its own sleep, not measured), as one on a loaded
-# machine does.
-printf '#!/bin/sh\nsleep 2\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' "$WORK/slow" "$WORK/slow" > "$WORK/bin/slow-start"
+printf '#!/bin/sh\nsleep 2\necho $$ > "%s.pid"\nexec sleep 30\n' "$WORK/slow" > "$WORK/bin/slow-start"
 chmod +x "$WORK/bin/slow-start"
 # The control (L1): counted from launch, a 1s deadline (set here, not measured) stops it before it
 # can say it ran, which is the flake. And the seam is off unless a test sets it.
@@ -257,7 +249,7 @@ out="$(_sq_deadline 1 "$WORK/bin/slow-start" 2>&1)"; rc=$?
 check_eq "counted from launch, a deadline shorter than the start stops the stand-in" 142 "$rc"
 check_eq "before it ever says it ran" "never stopped" "$(ran_and_stopped "$WORK/slow")"
 # Counted from the start it reports, the same deadline lets it run, then stops it.
-rm -f "$WORK/slow.pid" "$WORK/slow.started"
+rm -f "$WORK/slow.pid"
 wall_begin slow-start-from-reported-start
 out="$(SLEEP_DEADLINE_FROM="$WORK/slow.pid" _sq_deadline 1 "$WORK/bin/slow-start" 2>&1)"; rc=$?
 wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
@@ -268,7 +260,7 @@ check_eq "well inside its hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "n
 # A command that finishes without ever writing the file is not held for it.
 wall_begin deadline-file-never-written
 out="$(SLEEP_DEADLINE_FROM="$WORK/never-written" _sq_deadline 30 sh -c 'exit 5' 2>&1)"; rc=$?
-wall_within 1 30; held_rc=$?
+wall_within 1 20; held_rc=$?
 check_eq "a command ending before it writes the file keeps its own exit" 5 "$rc"
 check_eq "and is not held for the file" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 # One that hangs and never writes it still meets a deadline, armed once the wait for the start ends

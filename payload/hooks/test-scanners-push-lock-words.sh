@@ -22,7 +22,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 
 pass=0; fail=0
@@ -81,8 +81,6 @@ chmod +x "$REPO/payload/hooks/run-all-tests.sh" "$REPO/payload/hooks/test-kappa.
 git -C "$REPO" add -A >/dev/null 2>&1; git -C "$REPO" commit -q -m "fixture" >/dev/null 2>&1
 runs(){ grep -c . "$RAN" 2>/dev/null || true; }
 
-# Each gate call runs in a process group of its own and is stopped, with whatever it started, at
-# CALL_DEADLINE seconds, so a gate that hangs fails its row by name (exit 124) and leaves nothing.
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so the gate calls cannot be bounded. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'

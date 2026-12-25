@@ -418,7 +418,7 @@ esac
 # The time: both caches warm, 600 other projects, and a gh stand in about as slow as the real call.
 # The hard checks are the counts: no spool file parsed and no gh call while nothing changed.
 # ---------------------------------------------------------------------------
-. "$DIR/lib/wall-yardstick.sh"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export GH_DELAY=1.5
 review >/dev/null
 : > "$GH_CALLS"

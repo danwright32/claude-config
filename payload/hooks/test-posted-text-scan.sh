@@ -22,7 +22,7 @@
 # file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/lib/wall-yardstick.sh"
+. "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SCAN="$HERE/lib/posted-text-scan.py"
 LIB="$HERE/lib/work-names.py"
 . "$HERE/lib/suite-deadline.sh" || {

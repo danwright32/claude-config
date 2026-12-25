@@ -52,10 +52,11 @@ unmeasured() { echo "SUITE-PART-UNMEASURED $1"; printf 'SUITE-RESULT passed=0 fa
 
 [ "$(uname)" = Darwin ] || unmeasured "the look reads a process's environment through the macOS kernel, so it is run against real processes on macOS only"
 command -v python3 >/dev/null 2>&1 || unmeasured "the look is run with python3, which this machine lacks"
+. "$ROOT/payload/hooks/lib/hang-wait.sh" || { echo "FAIL: $ROOT/payload/hooks/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 # The driver: reads the look out of close.ts, places the helpers, runs each case, judges it, stops
 # the helpers and prints one line per check and the suite's result. Its exit code is the suite's.
-FAKE_HANG_S="${SUITE_HANG_SECONDS:-300}" python3 -I - "$ROOT/payload/mods/goal-box/hooks/close.ts" <<'PY'
+FAKE_HANG_S="$HANG_S" python3 -I - "$ROOT/payload/mods/goal-box/hooks/close.ts" <<'PY'
 import json, os, re, signal, subprocess, sys, time
 
 passed = failed = 0
