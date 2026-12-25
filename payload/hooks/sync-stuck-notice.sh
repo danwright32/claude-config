@@ -18,9 +18,7 @@
 # nothing here to change.
 #
 # CHEAP, because it runs on every prompt in every project. No network and no CI query: `stuck` reads
-# the small records the sync already keeps (.behind-skips, .ci-red-since, .watch-stale, since
-# #2530 .send-refused, since #3396 the hook suite record .hook-tests, and since #4675 .sync-pr and
-# .send-push-refused), and since #4675 the clone's own range of commits not yet sent, read through
+# the small records the sync already keeps, and since #4675 the clone's own range of commits not yet sent, read through
 # git. It takes no lock, so it never waits on a watcher that is busy (L110). Measured 2026-09-17 on this Mac over 20 prompts
 # each: 70ms per prompt with one clone to ask (75ms while a stuck stretch is on record), and 16ms on
 # a Mac with no automatic sync installed, which never starts claude-sync at all. Most of the 70 is
@@ -295,6 +293,11 @@ while IFS= read -r clone; do
         if in_list "$told" "$entry"; then remember "$entry"; continue; fi
         say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when it clears."
         remember "$entry" ;;
+      trend-alarm)
+        entry="$clone$T$kind$T$first"
+        if in_list "$told" "$entry"; then remember "$entry"; continue; fi
+        say "claude-sync: in the automatic sync at $clone, ${sentence} This is said once in this session, and again here when it clears."
+        remember "$entry" ;;
       unverified)
         # A receive whose hook suite was stopped at its limit, or never got the suite slot, so the
         # hooks it installed are live and unchecked (claude-config#3396). Said AT ONCE: the session
@@ -316,11 +319,6 @@ while IFS= read -r clone; do
     esac
   done <<< "$recs"
 
-  # Every stretch this session was told about that the clone no longer reports has ENDED. Only the
-  # two stuck directions, a stuck watcher, a refused send, unverified config (#3396), a blocked send,
-  # and a sync pull request that failed or waited too long (send-blocked, sync-pr-failed and
-  # sync-pr-waiting, #4675) have an end worth saying; an unreadable record that
-  # became readable is followed by whatever it now says, which is its own notice if anything is wrong.
   while IFS= read -r t; do
     case "$t" in "$clone$T"*) ;; *) continue ;; esac
     in_list "$keep" "$t" && continue
@@ -337,6 +335,12 @@ while IFS= read -r clone; do
 $keep" in *"
 $clone${T}sync-pr-"*) continue ;; esac
         say "claude-sync: the sync pull request reported earlier in this session, from the automatic sync at $clone, has merged, been closed, or had new commits sent to it since, so it is no longer reported as stuck." ;;
+      trend-alarm)
+        case "
+$keep" in *"
+$clone${T}trend-alarm-unreadable$T"*) remember "$t"; continue ;; *"
+$clone${T}trend-alarm$T"*) continue ;; esac
+        say "claude-sync: the cost trend alarm reported earlier in this session is no longer red on the shared commit the automatic sync at $clone holds." ;;
       # Only when nothing unverified is reported at all: a new chain (a later hook whose own run was
       # stopped too) replaces the old record without any run having completed in between.
       unverified)
