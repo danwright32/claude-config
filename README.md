@@ -12933,7 +12933,7 @@ has one, looking back at most 5 commits, by whichever route they arrived, and a 
 and once in each session through `claude-sync stuck`, until a shared commit with a green answer
 arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
 an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
-run that did not measure both posts nothing, so an alarm already said stands, and a Mac holding a
+run that found neither red but did not measure both posts nothing, so an alarm already said stands, and a Mac holding a
 commit with no answer goes by the newest one under it and asks again on its next sync.
 
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the

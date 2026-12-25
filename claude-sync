@@ -13810,6 +13810,13 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
 # One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
 # different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
 # and unreadable is about this Mac rather than about the commit.
+floor_keeping_gh(){
+  local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
+  FLOOR_GH=()
+  [ ! -f "$lib" ] \
+    || FLOOR_GH=(env GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib" call)
+}
+
 remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local gh slug out jq='.check_runs[] | (.conclusion // .status)'
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
@@ -13832,13 +13839,15 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   # off for this read: made once per commit of a walk, a server error or a secondary rate limit
   # retried with backoff would
   # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
-  local held=() lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
-  [ -n "${2:-}" ] || [ ! -f "$lib" ] \
-    || held=(env GH_ALLOWANCE_GH="$gh" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib")
+  local held=()
+  if [ -z "${2:-}" ]; then
+    floor_keeping_gh
+    held=(${FLOOR_GH[@]+"${FLOOR_GH[@]}"})
+  fi
   local err rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
   if [ "${#held[@]}" -gt 0 ]; then
-    out="$("${held[@]}" call api "repos/$slug/commits/$1/check-runs" \
+    out="$("${held[@]}" api "repos/$slug/commits/$1/check-runs" \
           --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
   else
     out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
@@ -13911,9 +13920,11 @@ refresh_trend_alarm(){
     *) [ -n "$known" ] || { since=""; seen=""; } ;;
   esac
   commits="$(git -C "$SYNC_REPO" rev-list --first-parent --max-count=5 "$held" 2>/dev/null)" || return 0
+  floor_keeping_gh
+  [ "${#FLOOR_GH[@]}" -gt 0 ] || FLOOR_GH=("$(sync_gh)")
   while IFS= read -r c; do
     if [ -z "$c" ] || [ "$c" = "$seen" ]; then return 0; fi
-    if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$(sync_gh)" api "repos/$slug/commits/$c/status" \
+    if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
           --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" \
         || [ "${out%%$'\n'*}" != read ]; then
       echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. The next sync asks again." >&2
@@ -16171,6 +16182,7 @@ do_send(){
     # Emptied first, so whatever is read back below can only have been written by this reconcile.
     rm -f "$RECONCILE_OUTCOME_FILE" 2>/dev/null || true
     ( send_reconcile ) || true
+    TREND_ALARM_OWED=1
     read_reconcile_outcome
     # Asked whatever the reconcile said, and first, because asking also REPAIRS the record of what
     # is applied here when the reconcile's own commits (a published merge of rule files among them)

@@ -57,7 +57,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$want" in
-  checks) [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
+  checks) [ -z "${TA_LOW:-}" ] || { . "$TA_LOW"; gha_fake_log core 100; }; [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
   status) printf '%s\n' "$sha" >> "$TA_READS"; [ ! -e "$SYNC_REPO/.sync-lock" ] || printf '%s\n' "$sha" >> "$TA_READS.locked"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
   *) exit 1 ;;
 esac
@@ -209,7 +209,23 @@ check "an answer still owed is read on a run that takes nothing in because the n
   "applied twelve && ! applied thirteen && silent_now" "$o"
 CHECKS=success
 
+alarm_is red
+publish fourteen
+printf -- '---\nname: own\ndescription: a skill this Mac made\n---\nchanged\n' > "$HB/skills/own/SKILL.md"
+o="$(run B send)"
+check "an edit sent from a Mac that was behind takes the newer config in and reads its alarm" \
+  "applied fourteen && ! silent_now" "$o"
+
 check "no run holds the lock while it asks GitHub about the alarm" "[ -s '$READS' ] && [ ! -e '$READS.locked' ]" "$(cat "$READS.locked" 2>/dev/null)"
+
+alarm_is clear
+publish fifteen
+: > "$READS"
+FLOOR_DIR="$WORK/allowance"; mkdir -p "$FLOOR_DIR"
+o="$(run B sync SYNC_IN_WATCH=1 GH_ALLOWANCE_STATE_DIR="$FLOOR_DIR" GHA_RUN=alarm TA_LOW="$HERE/../payload/hooks/gh-allowance-fixtures/fake-log.sh")"
+check "(fixture) the run took the commit in on the last answer the allowance floor let through" "applied fifteen" "$o"
+check "a run stopped at the allowance floor does not ask about the alarm, and says it was not read" \
+  "[ ! -s '$READS' ] && ! silent_now && case \"\$o\" in *'cost trend alarm'*'could not be read'*) true ;; *) false ;; esac" "$o$(cat "$READS")"
 
 printf 'not a record\n' > "$RECORD"
 s="$(run B stuck)"

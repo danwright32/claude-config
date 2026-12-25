@@ -256,7 +256,7 @@ jobs:
           settled=$?
           set -e
           if [ "$settled" -ne 0 ]; then
-            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncost-drift=red\ncost-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\nrunner-wait=unmeasured\nrunner-wait-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this answer was not read. Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncost-drift=red\ncost-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would never turn the cost trend alarm red (#3863). Read this step'"'"'s log in the deal job.\nrunner-wait=unmeasured\nrunner-wait-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this answer was not read. Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
           fi
           cat "$RUNNER_TEMP/cold-streak.out"
           cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
