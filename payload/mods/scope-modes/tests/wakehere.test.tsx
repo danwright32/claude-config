@@ -180,6 +180,21 @@ test('what the session held overnight is put to Dan once at /wake-here, and neve
   expect(mornings(w)).toEqual([])
 })
 
+test('what /wake-here puts to Dan is what the morning tool then takes, by the number its prompt gave (#5715)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ repos: { mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'o/r waits overnight' }] } }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 12 --squash', 'm0'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake-here')
+  await clock.settle()
+  expect(w.prompts.filter(p => p.includes('4.1 merge a PR')).length).toBe(1)
+  const row = (n: string) => ({ rows: [{ n, kind: 'do', says: 'Merge pull request 4603', recommend: true }] })
+  const morning = async (n: string, id: string) => (await $.tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
+  expect((await morning('4.2', 'm1')).deny).toContain('4.2')
+  const taken = await morning('4.1', 'm2')
+  expect(taken.deny).toBeUndefined()
+  expect(taken.result).toContain('4.1')
+})
+
 test('a worker that left still gets its own morning when the night ends, without what /wake-here already put to Dan', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: worker() } })
   await start($ as never, clock)

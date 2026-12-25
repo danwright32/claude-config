@@ -2651,9 +2651,9 @@ filing itself and says which it left (#5715).
   once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
-  (kept with its reason, 4.n), each asked of him (since #4561 as a row of the one morning picker,
-  below), and an unanswered picker kept for the
-  next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
+  (kept with its reason, 4.n), those that need him asked as rows of the one morning picker (#4561,
+  below) and the rest settled on the session's recommendation and told to him (#5715), and an
+  unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
   about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
   repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
   in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
@@ -2685,8 +2685,8 @@ filing itself and says which it left (#5715).
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
-  command keeps nothing. Every row and action is in the one data block, and since #4561 each is a row
-  of the one morning picker (below), where until then each was its own picker. A needs file
+  command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
+  the one morning picker (#4561, below), and the tool settles the others (#5715). A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.
   Every morning also says that anything a session kept for Dan outside the notes is delivered too.
 - One morning picker (#4561; Dan, 2026-12-06: "there are far too many prompts that I have to deal
@@ -2704,8 +2704,8 @@ filing itself and says which it left (#5715).
   (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
   a row and is still its own picker (on a night with no other row the tool builds no call and
   answers with which to ask),
-  as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
-  file cannot be read. Rows past the four questions go on a page the tool writes at
+  as are the proposed lessons (2.n) and the paths taken when the notes or the needs file cannot be
+  read. The session files the proposed issues (1.n) itself, with no picker (#5715). Rows past the four questions go on a page the tool writes at
   `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
   is: Dan ticks there, the page copies one line ("Morning ticks <id>: ..."), he pastes it, and a
   second picker reads the ticks back. Only his "Record these ticks" there acts on them. The call is

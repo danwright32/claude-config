@@ -185,7 +185,7 @@ import {
 } from './branchasked.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
-import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
+import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
 import { acknowledge, ackOff, ackOffSaid, ackOn, ackOnSaid, MODE_DEF } from './modes.ts'
 import { isNewer, placeFile, placeSaid, placeText, readPlace, type PlaceHow, type PlaceOutcome } from './place.ts'
@@ -2998,8 +2998,10 @@ const putHeldHere = async ($: EngineInterface, generation: string): Promise<numb
   if (!held.length) return 0
   const carried: PutHere = { generation, calls: held.map(h => h.call) }
   const prompt = herePrompt(held)
+  const { merges, banned } = hereRows(held)
   hereInFlight = carried
   $.clock.after(0, () => {
+    setMorningRows({ questions: [], merges: merges.length, look: [], parked: [], banned: banned.length })
     watchMorningPickers(prompt)
     void whileHeld(heldBy($, 'morning', 'the prompt putting to Dan what this session held overnight'), () => $.prompt.submit({ text: prompt }))
       .then(

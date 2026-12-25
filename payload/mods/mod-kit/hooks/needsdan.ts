@@ -74,7 +74,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'message-to-people': c => (/\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i.test(c.question) && !SENDS_IT.test([c.question, ...c.labels].join('\n')) ? 'Saving a draft sends nothing: save it, and tell him where it is.' : undefined),
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>
-    quotesHim(c.quote, c.said) ? undefined : `Put his own words in metadata "quote", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,
+    quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,
 }
 
 export const untrueReason = (needs: NeedsKind, c: Checked): string | undefined => UNTRUE[needs]?.(c)

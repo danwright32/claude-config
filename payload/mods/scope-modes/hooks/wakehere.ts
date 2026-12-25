@@ -240,6 +240,11 @@ type Held = HeldDelivery & { why?: string; banned?: true }
  * handed him, the merges the night's lists held and the actions refused as banned, in the morning's
  * own words for each, under an opening line that says the night goes on.
  */
+export const hereRows = (held: readonly Held[]) => ({
+  merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
+  banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),
+})
+
 export const herePrompt = (held: readonly Held[]): string =>
   morningPrompt({
     lead:
@@ -249,8 +254,7 @@ export const herePrompt = (held: readonly Held[]): string =>
     issues: [],
     lessons: [],
     held: held.filter(h => h.why === undefined && !h.banned),
-    merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
-    banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),
+    ...hereRows(held),
   })
 
 /** What /wake-here put to Dan from a session's held list, by the night it was held in. */

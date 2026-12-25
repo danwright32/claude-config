@@ -22629,13 +22629,13 @@ own morning to you, the one you woke it in at once and every other at its next m
 when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
 it held, and asks every question and held merge or deploy that needs you, settling the rest on its
 own recommendation, so nothing you have to answer, decide or approve exists only
-in the report. Each session offers only its own repository's proposed issues, and the questions of
-sessions that have since closed there (#1286); the session that ended sleep also offers the
+in the report. Each session files only its own repository's proposed issues, and takes up the questions
+of sessions that have since closed there (#1286); the session that ended sleep also offers the
 lessons and anything that names no repository. Each repository's proposals are claimed for the
-night (`~/.claude/state/sleep/offered/`), so no two sessions offer them.
+night (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and offers them once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
