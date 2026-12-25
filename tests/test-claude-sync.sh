@@ -10670,7 +10670,7 @@ _scr_status >/dev/null 2>&1; _scr_st_rc=$?
 check "#36 and status still exits cleanly beside one" "[ '$_scr_st_rc' -eq 0 ]"
 check "#36 and the live mark is still there"      "[ -f '$_SCR/claude-sync-suite-section.LIVE' ]"
 
-_scr_code(){ sed 's/#.*//' "$SCRIPT" "${SUITE_SOURCES[@]}" | grep -vF '""'; }
+_scr_code(){ sed -e 's/#.*//' -e 's/=""[[:space:]]*$/=/' "$SCRIPT" "${SUITE_SOURCES[@]}" | grep -vF '""'; }
 _scr_unnamed=""
 while IFS= read -r _ml; do
   [ -n "$_ml" ] || continue
@@ -10679,6 +10679,8 @@ done <<EOF
 $(_scr_code | grep -E '\bmktemp\b')
 EOF
 check "#36 every scratch path this tool creates is named" "[ -z \"\$_scr_unnamed\" ]"
+check "#5724 a scratch path made on a line that ends in an empty assignment is read too" \
+  "[ \"\$(_scr_code | grep -cE '\\bmktemp\\b.*\\|\\| (WORK|err)=')\" -ge 2 ]"
 check "#36 the derivation found mktemp calls to check" \
   "[ \"\$(_scr_code | grep -cE '\\bmktemp\\b')\" -ge 5 ]"
 # And every name it creates must be one the reaper actually sweeps, or the naming is decoration.
@@ -18744,17 +18746,31 @@ BEGIN {
   }
   if (FNR in opens) pend = opens[FNR]
   if ($0 ~ /^section "/) { nsec++; if (index(tolower($0), tolower(PRE)) > 0) pre = nsec }
-  if ($0 ~ /^[[:space:]]*export /) { if (nsec > 0 && pre > 0 && nsec > pre) printf "%d: %s\n", FNR, $0 }
+  if ($0 ~ /^[[:space:]]*export /) { if (nsec > 0 && (EVERY != "" || (pre > 0 && nsec > pre))) printf "%d: %s\n", FNR, $0 }
 }
 EXPORTSCAN
 _ns_export_scan(){
   local _nsx_m
   _nsx_m="$(_ns_markers "$1")" || { echo "export scan: lib/shell-words.py could not read the heredocs in $1"; return 1; }
-  awk -v PRE="$SUITE_PRELUDE_END" -v MARKERS="$_nsx_m" -f "$_NSXAWK" "$1" || echo "export scan: the scan of $1 failed"
+  awk -v PRE="$SUITE_PRELUDE_END" -v EVERY="${2:-}" -v MARKERS="$_nsx_m" -f "$_NSXAWK" "$1" || echo "export scan: the scan of $1 failed"
 }
 _ns_exports="$(_ns_export_scan "$SCRIPT_SELF")"
 check "#341 no section after the prelude exports anything to the ones after it" \
   "[ -z \"\$_ns_exports\" ] || { printf '%s\n' \"\$_ns_exports\" | awk 'NR <= 5' >&2; false; }"
+_ns_alone_exports=""
+for _nsx_f in ${SUITE_ALONE[@]+"${SUITE_ALONE[@]}"}; do
+  _nsx_found="$(_ns_export_scan "$_nsx_f" every)"
+  [ -z "$_nsx_found" ] || _ns_alone_exports="$_ns_alone_exports${_nsx_f##*/}: $_nsx_found
+"
+done
+check "#5724 no section of a claude-sync suite of its own exports anything to the ones after it (${#SUITE_ALONE[@]} read)" \
+  "[ \"\${#SUITE_ALONE[@]}\" -ge 2 ] && [ -z \"\$_ns_alone_exports\" ] || { printf '%s' \"\$_ns_alone_exports\" >&2; false; }"
+awk '{ print } /^section "/ && !ins { print "export ZZZ_ALONE_LEAK=1"; ins = 1 }' "${SUITE_ALONE[0]:-/dev/null}" > "$WORK/alone-export-plant.sh"
+_ns_alone_x="$(_ns_export_scan "$WORK/alone-export-plant.sh" every)"
+check "#5724 an export planted in one of those suites' sections is caught" \
+  "case \"\$_ns_alone_x\" in *ZZZ_ALONE_LEAK*) true ;; *) false ;; esac"
+check "#5724 and what such a suite exports before its first section is not reported" \
+  "case \"\$_ns_alone_x\" in *GIT_ALLOW_PROTOCOL*) false ;; *) true ;; esac"
 # Watched CATCHING one, on a copy, because a ceiling at zero stops being a measurement and starts
 # reading as proof the shape cannot occur (L182, L1). Planted after the prelude, where it matters,
 # and a second one planted INSIDE the prelude must not be reported, or the rule is just a ban on
