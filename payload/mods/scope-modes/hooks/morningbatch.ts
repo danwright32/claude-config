@@ -17,7 +17,7 @@ export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string> }
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; paged?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string> }
 /**
  * The picker as scope modes keeps it while it is asked: the call to the letter, its rows, which
  * rows each question holds (none for a question that is another guard's), the rows on the page,
@@ -73,7 +73,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     const noted = n.startsWith('3.')
-    const alreadyHis = offered.put?.has(n) === true || offered.built?.has(n) === true || (noted && his.interview)
+    const alreadyHis = offered.put?.has(n) === true || offered.paged?.has(n) === true || offered.built?.has(n) === true || (noted && his.interview)
     if (r.needs === undefined && !alreadyHis) {
       const choices = offered.required.get(n) ?? []
       const answer = r.answer ?? (r.recommend === true ? r.yes : r.no)
@@ -109,7 +109,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     else if (choices?.length === 2) faults.push(`row ${a} has two choices, so it is a row to tick, not one asked alone`)
   }
   const replacesBuilt = rows.length > 0 || input.beside !== undefined
-  const missing = [...offered.required.keys()].filter(n => !seen.has(n) && !(alone ?? []).includes(n) && !offered.put?.has(n) && (replacesBuilt || !offered.built?.has(n)))
+  const missing = [...offered.required.keys()].filter(n => !seen.has(n) && !(alone ?? []).includes(n) && !offered.put?.has(n) && !offered.paged?.has(n) && (replacesBuilt || !offered.built?.has(n)))
   if (missing.length) faults.push(`every row this morning offered is asked or settled: ${listOf(missing)} ${missing.length === 1 ? 'is' : 'are'} missing`)
   return faults.length ? { problem: `The morning picker was not built: ${[...new Set(faults)].join('; ')}.` } : { rows, alone: alone ?? [], settled }
 }

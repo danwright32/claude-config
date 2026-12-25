@@ -305,10 +305,11 @@ one twice. A sweep that files what it finds (an audit, a bug bash, an architectu
 turn review and the morning's filing of overnight proposals all find a thing again. So before any of
 them files, in every repository it is about to file in, it reads what he turned down there:
 
-    gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title
+    gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title > "<scratchpad>/turned-down.json"
     gh api "repos/<owner/name>/issues?state=closed&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.pull_request == null and .state_reason == "not_planned") | {number, title}'
 
-The second is for an issue closed just now, which GitHub's search can miss.
+The first goes to a file in the scratchpad, to be searched there, since a long list is cut short on
+screen. The second is for an issue closed just now, which GitHub's search can miss.
 
 An issue there covers the finding: do not file it, and name that issue where the filed ones are listed.
 
