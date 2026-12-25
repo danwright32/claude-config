@@ -56,7 +56,7 @@ state/
 .unloadable-notified*
 .ci-red-since
 .trend-alarm
-.trend-alarm.new
+.trend-alarm.new.*
 .watch-stale
 .watch-restarted
 .watch-starts

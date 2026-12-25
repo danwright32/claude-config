@@ -12928,13 +12928,13 @@ cold cost streak above, posts a commit status of its own, `cost trend`, as faile
 naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
 `tested` status say only whether the suites passed. The automatic sync reads the checks, never the
 statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
-red. Every sync or pull ends by reading the status of the newest shared commit this Mac holds, by
-whichever route it arrived, and a red one is said in the run's own lines, in `claude-sync status`,
+red. Every sync or pull that succeeds reads the status of the newest shared commit this Mac holds that
+has one, looking back at most 5 commits, by whichever route they arrived, and a red one is said in the run's own lines, in `claude-sync status`,
 and once in each session through `claude-sync stuck`, until a shared commit with a green answer
 arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
 an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
 run that did not measure both posts nothing, so an alarm already said stands, and a Mac holding a
-commit with no answer asks again on its next sync.
+commit with no answer goes by the newest one under it and asks again on its next sync.
 
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
@@ -23433,9 +23433,10 @@ could not be read, never as nothing
 
 </td><td>
 
-the end of every sync and pull that receives, once GitHub has answered whether a cost trend alarm is
-red on the newest shared commit this clone holds. Written beside itself as `.trend-alarm.new` and
-moved into place, so a reader never meets half of it
+every sync and pull that succeeds, one held back by a commit still being tested or failed included,
+once GitHub has answered whether a cost trend alarm is red on the newest shared commit here that has
+an answer. Written beside itself as `.trend-alarm.new.<pid>`, a file of each run's own, and moved into
+place, so a reader never meets half of it
 
 </td><td>
 

@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
 done
 case "$want" in
   checks) [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
-  status) printf '%s\n' "$sha" >> "$TA_READS"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
+  status) printf '%s\n' "$sha" >> "$TA_READS"; [ ! -f "$TA_STATUSES.$sha" ] || TA_STATUSES="$TA_STATUSES.$sha"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -181,6 +181,33 @@ o="$(tick)"
 check "an older commit taken in while the newest is still tested is the one whose alarm is read" \
   "applied nine && ! silent_now && grep -qx '$older' '$READS' && ! grep -qx '$PENDING' '$READS'" "$o$(cat "$READS")"
 PENDING=""
+
+alarm_is clear
+o="$(tick)"
+check "(fixture) the newest commit is taken in and its green answer ends the alarm" "applied ten && silent_now" "$o"
+
+publish eleven
+taken="$(head_of)"
+alarm_is red
+mv "$STATUSES" "$STATUSES.$taken"
+alarm_is absent
+mkdir -p "$HB/skills/own"
+printf -- '---\nname: own\ndescription: a skill this Mac made\n---\nmine\n' > "$HB/skills/own/SKILL.md"
+o="$(tick)"
+check "(fixture) that run sent this Mac's own commit on top of the one it took in" "applied eleven && [ \"\$(head_of)\" != '$taken' ]" "$o"
+check "a commit of this Mac's own with no answer yet does not hide the alarm on the one under it" \
+  "! silent_now && [ \"\$(awk 'NR==1{print \$2}' '$RECORD')\" = '$taken' ]" "$o"
+
+alarm_is unreadable
+publish twelve
+o="$(tick)"
+alarm_is clear
+publish thirteen
+CHECKS=failure
+o="$(tick)"
+check "an answer still owed is read on a run that takes nothing in because the newest commit failed" \
+  "applied twelve && ! applied thirteen && silent_now" "$o"
+CHECKS=success
 
 printf 'not a record\n' > "$RECORD"
 s="$(run B stuck)"

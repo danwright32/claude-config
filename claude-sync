@@ -13895,36 +13895,42 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 }
 
 refresh_trend_alarm(){
-  local branch held slug out state why since="" seen="" known=""
+  local branch held commits c slug out state why since="" seen="" known=""
   have_git || return 0
   branch="$(sync_branch)" || return 0
   held="$(git -C "$SYNC_REPO" merge-base HEAD "refs/remotes/origin/$branch" 2>/dev/null)" || return 0
   slug="$(repo_slug)" || return 0
   if [ -f "$TREND_ALARM_FILE" ]; then read -r since seen known < "$TREND_ALARM_FILE" 2>/dev/null || true; fi
   case "$since" in
-    clear) if [ "$seen" = "$held" ]; then return 0; fi; since="" ;;
-    ''|*[!0-9]*) since="" ;;
-    *) if [ "$seen" = "$held" ] && [ -n "$known" ]; then return 0; fi ;;
+    clear) since="" ;;
+    ''|*[!0-9]*) since=""; seen="" ;;
+    *) [ -n "$known" ] || { since=""; seen=""; } ;;
   esac
-  if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$(sync_gh)" api "repos/$slug/commits/$held/status" \
-        --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null)" \
-      || [ "${out%%$'\n'*}" != read ]; then
-    echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${held:0:8}) could not be read. The next sync asks again." >&2
-    return 0
-  fi
-  out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
-  state="${out%% *}"; why="${out#* }"
-  case "$state" in
-    success) write_trend_alarm "clear $held" ;;
-    failure|error)
-      write_trend_alarm "${since:-$(date +%s)} $held $why"
-      echo "claude-sync: a cost trend alarm is red on the shared commit this Mac holds (${held:0:8}): $why. Its tests decide whether config arrives, never this alarm." >&2 ;;
-  esac
+  commits="$(git -C "$SYNC_REPO" rev-list --first-parent --max-count=5 "$held" 2>/dev/null)" || return 0
+  while IFS= read -r c; do
+    if [ -z "$c" ] || [ "$c" = "$seen" ]; then return 0; fi
+    if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$(sync_gh)" api "repos/$slug/commits/$c/status" \
+          --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" \
+        || [ "${out%%$'\n'*}" != read ]; then
+      echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. The next sync asks again." >&2
+      return 0
+    fi
+    out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
+    state="${out%% *}"; why="${out#* }"
+    case "$state" in
+      success) write_trend_alarm "clear $c"; return 0 ;;
+      failure|error)
+        write_trend_alarm "${since:-$(date +%s)} $c $why"
+        echo "claude-sync: a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}): $why. Its tests decide whether config arrives, never this alarm." >&2
+        return 0 ;;
+    esac
+  done <<< "$commits"
   return 0
 }
 
 write_trend_alarm(){
-  { printf '%s\n' "$1" > "$TREND_ALARM_FILE.new" && mv -f "$TREND_ALARM_FILE.new" "$TREND_ALARM_FILE"; } 2>/dev/null \
+  local new="$TREND_ALARM_FILE.new.$$"
+  { printf '%s\n' "$1" > "$new" && mv -f "$new" "$TREND_ALARM_FILE"; } 2>/dev/null \
     || echo "claude-sync: whether a cost trend alarm is red could not be recorded at $TREND_ALARM_FILE. The next sync asks again." >&2
 }
 
@@ -14582,7 +14588,7 @@ do_sync(){
     # untaken, and this Mac's own commits still go up on top of it, as above.
     local target=""
     if ci_gate_blocks_pull "$up"; then
-      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch" "$up"; return 0; fi
+      if [ -z "$CI_GATE_TESTED" ]; then send_over_untested_tip "$branch" "$up"; refresh_trend_alarm; return 0; fi
       target="$CI_GATE_TESTED"
     fi
     # integrate the other Mac's changes (only if the remote branch exists yet)
@@ -21371,8 +21377,7 @@ case "$cmd" in
   # Read only, LOCK FREE, and silent when nothing is stuck: whether this clone's sync is stuck, as
   # the tab separated records sync_stuck_records describes (claude-config#391). What the per prompt
   # notice runs on every prompt, so it must never wait on the lock the watcher is holding (L110),
-  # and it reads the small records the sync keeps (.behind-skips, .ci-red-since, .watch-stale and
-  # .send-refused) rather than asking the network anything.
+  # and it reads the small records the sync keeps rather than asking the network anything.
   stuck) sync_stuck_records ;;
   # Exit 1 for a fault that holds the lessons file back (with any work name fault said beside it),
   # 3 when the only fault is a work organisation name, which refuses the whole send instead

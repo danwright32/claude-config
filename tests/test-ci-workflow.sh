@@ -1103,11 +1103,6 @@ steps_of(){ # steps_of <workflow> <job>
     seen && /^        if:/ { c = $0; sub(/^        if:[[:space:]]*/, "", c); cond = c }
     END { out() }' <<< "$block"
 }
-# Every step of the parts and suite jobs is skipped on a reuse, except those that must run on
-# both, the start recorder, the fan in's verdict and the status main's rule requires (#5018: a
-# head whose run stood on an earlier one needs it as any head does), and the notice naming the
-# reused run, which runs ONLY on a reuse. A step added later without the condition would run
-# against a tree never checked out, or redo the work, so it is refused by name.
 REUSED="needs.deal.outputs.reused-run"
 reuse_gated(){ # reuse_gated <workflow> -> ok, or each step that is wrong
   local job label cond js out="" n=0

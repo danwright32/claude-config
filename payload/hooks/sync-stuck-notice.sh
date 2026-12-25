@@ -343,7 +343,8 @@ $clone${T}sync-pr-"*) continue ;; esac
       trend-alarm)
         case "
 $keep" in *"
-$clone${T}trend-alarm"*) continue ;; esac
+$clone${T}trend-alarm-unreadable$T"*) remember "$t"; continue ;; *"
+$clone${T}trend-alarm$T"*) continue ;; esac
         say "claude-sync: the cost trend alarm reported earlier in this session is no longer red on the shared commit the automatic sync at $clone holds." ;;
       # Only when nothing unverified is reported at all: a new chain (a later hook whose own run was
       # stopped too) replaces the old record without any run having completed in between.
