@@ -284,12 +284,12 @@ const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
  */
 export const pageOf = (kept: KeptMorning): string => {
   const own = kept.rows.filter(r => kept.page.includes(r.n))
-  const group = (title: string, hint: string, items: { key: string; set: 'rows' | 'other'; label: string; does: string; recommended: boolean }[]) =>
+  const group = (title: string, hint: string, items: { key: string; set: 'rows' | 'other'; label: string; does: string; recommended: boolean; yours?: boolean }[]) =>
     items.length
       ? `<section><h2>${esc(title)}</h2><p class="hint">${esc(hint)}</p>${items
           .map(
             i =>
-              `<label class="row"><input type="checkbox" data-set="${i.set}" value="${esc(i.key)}"><span class="box" aria-hidden="true"></span><span class="text"><span class="name">${esc(i.label)}${i.recommended ? '<span class="rec">Recommended</span>' : ''}</span>${i.does ? `<span class="does">${esc(i.does)}</span>` : ''}</span></label>`,
+              `<label class="row"><input type="checkbox" data-set="${i.set}" value="${esc(i.key)}"><span class="box" aria-hidden="true"></span><span class="text"><span class="name">${esc(i.label)}${i.recommended ? '<span class="rec">Recommended</span>' : ''}${i.yours ? '<span class="yours">Yours to say</span>' : ''}</span>${i.does ? `<span class="does">${esc(i.does)}</span>` : ''}</span></label>`,
           )
           .join('')}</section>`
       : ''
@@ -297,7 +297,7 @@ export const pageOf = (kept: KeptMorning): string => {
   const of = (kind: RowKind) =>
     own
       .filter(r => r.kind === kind)
-      .map(r => ({ key: r.n, set: 'rows' as const, label: r.kind === 'merge' ? tickLabel(r) : `${r.n} ${r.says}`, does: r.kind === 'merge' ? tickDoes(r) : recordsOf(r).trim(), recommended: r.recommend }))
+      .map(r => ({ key: r.n, set: 'rows' as const, label: r.kind === 'merge' ? tickLabel(r) : `${r.n} ${r.says}`, does: r.kind === 'merge' ? tickDoes(r) : recordsOf(r).trim(), recommended: r.recommend, yours: r.fact === true }))
   const body = [
     group('Pull requests to merge', 'Tick each to merge once its checks are green. One left unticked is held for you to read.', of('merge')),
     group('Held actions', 'Tick each to run now. One left unticked is not run.', of('do')),
@@ -326,7 +326,9 @@ h2{font-size:17px;margin:32px 0 4px}
 .text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .name{font-weight:600;overflow-wrap:anywhere}
 .does{color:var(--soft);font-size:14px;overflow-wrap:anywhere}
-.rec{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;background:var(--rec-bg);color:var(--rec-ink);font-size:12px;font-weight:600;vertical-align:1px}
+.rec,.yours{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;vertical-align:1px}
+.rec{background:var(--rec-bg);color:var(--rec-ink)}
+.yours{color:var(--ink);box-shadow:inset 0 0 0 1px var(--soft)}
 footer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line)}
 .bar{max-width:720px;margin:0 auto;padding:14px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 button{font:inherit;font-weight:600;color:var(--on-accent);background:var(--accent);border:0;border-radius:8px;padding:10px 18px;cursor:pointer}

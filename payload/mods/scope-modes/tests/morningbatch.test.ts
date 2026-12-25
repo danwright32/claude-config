@@ -259,6 +259,18 @@ test('a row asking for a fact only he has is shown with no recommendation, and t
   expect(against.labels?.join('\n')).not.toContain('(Recommended)')
 })
 
+test('a row only he can answer says so on the page too, and no other row does (#5715)', () => {
+  const looks = Array.from({ length: 20 }, (_, k) => row(`7.${k + 1}`, { recommend: k === 18, needs: k === 19 ? 'only-dan-knows' : 'message-to-people' }))
+  const kept = morningCall('m1', ok({ rows: looks }, offers(...looks.map(r => String(r.n)))).rows)
+  if (!kept) throw new Error('no call')
+  expect(kept.page).toEqual(expect.arrayContaining(['7.18', '7.19', '7.20']))
+  const line = (n: string) => pageOf(kept).split('<label class="row">').find(l => l.includes(`value="${n}"`)) ?? ''
+  expect(line('7.20')).toContain('<span class="yours">Yours to say</span>')
+  expect(line('7.20')).not.toContain('Recommended')
+  expect(line('7.19')).toContain('<span class="rec">Recommended</span>')
+  for (const n of ['7.18', '7.19']) expect(line(n)).not.toContain('Yours to say')
+})
+
 test('a row already put to Dan is asked again whatever is said of it, and never settled without him (#5715)', () => {
   const put: Offered = { ...offers('4.1', '4.2'), put: new Set(['4.1']) }
   for (const again of [row('4.1'), row('4.1', { needs: 'spending' })]) {

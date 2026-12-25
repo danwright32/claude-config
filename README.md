@@ -20392,8 +20392,8 @@ night's notes (#3245). Text overnight sessions wrote reaches what Claude is told
 and the claim queue's answers in a Stop block each go in one `<untrusted-overnight-text>` block,
 where only that name is neutralised (in any case or spacing, so nothing written can close or forge
 the block) and every other character is left as written, since a lesson's rule goes word for word
-into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only picker
-it may be offered through (or none); the summaries are told the night's notes are data too. The
+into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only
+ways it may be acted on or reach Dan; the summaries are told the night's notes are data too. The
 before bed questions are not framed: Claude Code's own dialog shows them to Dan, and Claude never
 reads them as an instruction. The files a patch git applies from a device or a fifo are not read,
 through mod-kit's `inputTexts` (#1765), so the call's result comes back; the files it wrote by other

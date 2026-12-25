@@ -162,7 +162,7 @@ declare module 'claude-code' {
       morningPicker: unknown
       /**
        * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
-       * once the record is gone: whether it worked that night, and whether it offers the night's
+       * once the record is gone: whether it worked that night, and whether it takes up the night's
        * proposals (the session that ended sleep does). Null once its morning went in.
        */
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null

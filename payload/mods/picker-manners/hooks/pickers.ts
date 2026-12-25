@@ -71,16 +71,16 @@ export const unreadRefusal = (unread: { what: string; fault: string }, question:
   return `${unread.what} would not reach Dan as written: ${unread.fault}. His answer to a question naming an issue is written onto ${where} as settled by him, and it covers only words he could read whole, so nothing was asked and nothing is recorded. ${how}`
 }
 
-/**
- * Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal.
- * `morning` is whether the call is, to the letter, the morning picker scope modes built (#4561):
- * the one call that holds more than one question, up to what the dialog takes.
- */
 export const PREFILLED = 'Ask Dan without answers already filled in: only his choice in the dialog is his answer.'
 
 export const prefilled = (answers: unknown): boolean =>
   answers !== undefined && (typeof answers !== 'object' || answers === null || Object.keys(answers).length > 0)
 
+/**
+ * Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal.
+ * `morning` is whether the call is, to the letter, the morning picker scope modes built (#4561):
+ * the one call that holds more than one question, up to what the dialog takes.
+ */
 export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; source: string | undefined; morning?: boolean }): string | undefined => {
   if (questions.length < 1 || questions.length > (ctx.morning === true ? MORNING_QUESTIONS : 1)) return 'Ask one question per call: Dan answers pickers one at a time.'
   if (ctx.quiet && ctx.source === 'next-issue') return 'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.'
