@@ -16186,7 +16186,7 @@ table from the slowest suite that takes it, and overridden for one run by `SUITE
 which set to 0 turns the deadline off. `SUITE_WALL_SCALE`, a whole number above zero, multiplies
 whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` has a limit of
 its own, its `SUITE_TIMEOUT` plus a margin, because a healthy run of it on a loaded Mac outlasts the
-shared default. The seven suites split from it (#5724) arm at 2,400 seconds, since a loaded Mac
+shared default. The seven suites split from it (#5724) arm at twice the shared default, since a loaded Mac
 could take one of them past the default too. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
 the suites the runner runs, so the next suite added cannot quietly have no bound
 (claude-config#465). The push asks it too: `scanners-before-push.sh` refuses a push that adds or
