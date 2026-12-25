@@ -4114,7 +4114,7 @@ only where this Mac's dev update registry names an announcements channel for the
   time. The two questions share the 12 seconds one call has for reading sessions back: the first answer
   says what it spent (`spent`), the gate hands that to the second (`--spent`), and the second
   reads back only in what is left, saying what it left unread. The gate sets no time limit on its
-  GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 30 seconds the gate is
+  GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 180 seconds the gate is
   registered with hold the whole of it only while GitHub answers promptly.
 
 How his answer reaches the record is the path an approval takes (#3789, above). The picker is
@@ -4797,7 +4797,7 @@ The merge gates of one tool call read its script files once between them
 every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
 answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
 for as long as the claiming process lives and holds its claim, and until the waiting gate has
-itself run 25 seconds, five under the shortest time a merge gate is registered with (30, which a
+itself run 175 seconds, five under the shortest time a merge gate is registered with (180, which a
 row of the suite holds to the hooks block), and take it. The claiming process is known by its
 number and its start time together, both written in the claim, so a gate that died is seen as gone
 at the next look even when a later process has been given its number (#4506). The bound is late
@@ -5486,7 +5486,7 @@ review the pull request's own checkout started, held to the same read key. With 
 refused saying a checkout of that repository is needed, where the merge ran and what that folder is,
 and to run the same command from a checkout. A folder whose origin is not a GitHub owner/name cannot
 be compared and is judged where it is, as before. The gate never clones or fetches a checkout of its
-own: the merge gate runs under a 60 second hook timeout, and a second copy whose origin is spelled
+own: the merge gate runs under a 180 second hook timeout, and a second copy whose origin is spelled
 differently would key, and pay for, a second review. `mt_review_checkout` in `lib/merge-target.sh`.
 
 Which gh or git subcommand a command runs is read in one place, `lib/shell-words.py` (claude-config#1188),
@@ -6814,7 +6814,7 @@ still open at the same head goes round again `MWR_MERGE_RETRY_SECONDS` (120) lat
 is asked again and the merge is pinned to the head they allow, `MWR_MERGE_TRIES` (3) times in all,
 then stops naming the error (claude-config#2289; on 2026-11-05 that answer stopped one merge three
 times in three minutes, and a run five minutes later merged it). The gate's own reads are asked again the same way,
-three times within a budget well inside its 30 second hook timeout (a setting, not a measurement, claude-config#1081),
+three times within a budget well inside its 180 second hook timeout (a setting, not a measurement, claude-config#1081),
 and a gate whose read the network failed on every try refuses in those same words, never as GitHub
 refusing or not answering (claude-config#1728).
 A sign in GitHub refused for want of a token (HTTP 401 "Requires authentication", which a few runs
@@ -7226,7 +7226,7 @@ payload. And where gh answers and names no branch, the gate judges what it did a
 date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
 about `merge-line/` alone could not be checked. Under the override every call to gh is
 stopped at one deadline,
-25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
+25 seconds from the hook's start (a setting, not measured, inside the hook's 180 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
 

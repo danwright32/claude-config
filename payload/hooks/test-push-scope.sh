@@ -399,45 +399,57 @@ git init -q "$BR/empty" 2>/dev/null
 #
 # The CONTROL is the same command short: every answer must be yes there too, so a failure below is
 # the size and not a pattern that never matched (L159).
-#
-# INSIDE A BOUND (claude-config#3111). ps_add_scope came to walk the one reading of the command for
-# the paths a commit names, and ps__read took a trailing newline off three fields of every record
-# by pattern removal. Only the last field holds one. On the other two nothing matched, so bash 3.2
-# tried every position and measured the rest of the string at each, and the cost grew with the
-# square of the command: 2 seconds at 79 KB, 5 at 159 KB, 19 at 319 KB, and the 1.6 MB command here
-# held this suite until it was stopped. The words of a commit had the same fault where a message is
-# glued to its option (--message=...), in the trim that takes a closing bracket off a word. A
-# reading that never returns is a hook that times out, and what the gate would have said is never
-# said (L98).
-#
-# So what walks the reading is asked in a shell of its own, under the same pipefail and under a
-# bound, and a return of the fault fails here rather than holding the suite to its wall clock. The
-# bounds are settings, sized from what each question was measured to take on the personal MacBook
-# on 2026-11-16, with room for a loaded machine (L290). What a push sends and what a command writes
-# took 9 seconds on the 1.6 MB command and get 60, where the fault kept both past 60. What a commit
-# takes took 37 to 54 seconds, 28 of them the reading of the adds (ps__read_adds), which #3111
-# did not touch, and gets 240, where the fault kept it past 240. #3125 made that reading linear and
-# bounds it on its own, below; 240 is left as it was.
 # shellcheck source=lib/bounded-run.sh
 . "$DIR/lib/bounded-run.sh" || { echo "FAIL: cannot source $DIR/lib/bounded-run.sh"; exit 1; }
 LONG_BOUND=60
 LONG_BOUND_ADDS=240
-# The reading of the adds grew with the square of the command too (claude-config#3125): python's
-# shlex builds a word a character at a time, and a heredoc message is one word as long as itself.
-# Measured on the personal MacBook on 2026-11-16, one run each: 0.5, 1.1, 3.1, 8.2 and 34 seconds as
-# the command doubled from 99 KB to 1.6 MB, and 2.1 seconds at 1.6 MB once it read with
-# shell-words.py's splitter (4.2 at 3.3 MB). The bound is a setting with room for a loaded machine
-# (L290), and the fault, at 34 seconds, is past it.
 LONG_BOUND_READ_ADDS=15
-LONG_FAULT=475
-LONG_FAULT_READ_ADDS=34
+LONG_CLOCK="$(wall_deadline 300)"
+long_bounded() {
+  local limit="$1"; shift
+  rm -f "$BR/long-cpu"
+  bounded_run "$LONG_CLOCK" perl -e '
+    my ($limit, $into) = splice(@ARGV, 0, 2);
+    my $status = system("bash", "-c", "ulimit -t $limit; exec \"\$@\"", "limited", @ARGV);
+    my (undef, undef, $user, $system) = times;
+    open(my $file, ">", $into) or exit 126;
+    printf {$file} "%d", 1000 * ($user + $system);
+    close($file) or exit 126;
+    exit($status & 127 ? 128 + ($status & 127) : $status >> 8);' "$limit" "$BR/long-cpu" "$@"
+  LONG_CPU="$(cat "$BR/long-cpu" 2>/dev/null)"
+  if [ "$BOUNDED_RC" = 124 ]; then
+    LONG_SAID="still running after ${LONG_CLOCK}s by the clock"
+  elif [ -z "$LONG_CPU" ]; then
+    LONG_SAID="exit $BOUNDED_RC, and its processor time could not be read"
+    BOUNDED_RC=126
+  else
+    LONG_SAID="exit $BOUNDED_RC after ${LONG_CPU}ms of processor time, against a limit of ${limit}s"
+    [ "$LONG_CPU" -le $((limit * 1000)) ] || BOUNDED_RC=152
+  fi
+}
 # shellcheck disable=SC2016  # the child shell expands these, not this one
 LONG_ASK='set -uo pipefail; . "$1" || exit 9; cmd="$(cat "$2")"; "$3" "$cmd" "$4" | tr "\n" "|"'
-long_within() { # long_within <seconds> <function> <command> <expected answer, lines joined by |> <description>
+long_bounded 1 bash -c 'sleep 3; echo waited'
+[ "$BOUNDED_RC" = 0 ] && [ "$BOUNDED_OUT" = waited ] \
+  && check "#5738 a reading that waits longer than its limit on a busy machine is not failed for the wait" ok \
+  || check "#5738 a reading that waits longer than its limit on a busy machine is not failed for the wait" "$LONG_SAID"
+long_bounded 1 bash -c 'while :; do :; done'
+[ "$BOUNDED_RC" != 0 ] && case "$LONG_SAID" in *"of processor time, against a limit of 1s"*) true ;; *) false ;; esac \
+  && check "#5738 one process that works past its limit is failed, for the work it did" ok \
+  || check "#5738 one process that works past its limit is failed, for the work it did" "$LONG_SAID"
+long_bounded 1 bash -c 'for n in 1 2 3 4; do perl -e "1 while (times)[0] < 0.6"; done'
+[ "$BOUNDED_RC" != 0 ] && case "$LONG_SAID" in *"of processor time, against a limit of 1s"*) true ;; *) false ;; esac \
+  && check "#5738 several processes each inside the limit are failed when their work adds up past it" ok \
+  || check "#5738 several processes each inside the limit are failed when their work adds up past it" "$LONG_SAID"
+LONG_CLOCK=2 long_bounded 60 sleep 30
+[ "$BOUNDED_RC" = 124 ] && [ "$LONG_SAID" = "still running after 2s by the clock" ] \
+  && check "#5738 a reading that never returns is still ended by the clock" ok \
+  || check "#5738 a reading that never returns is still ended by the clock" "exit $BOUNDED_RC, $LONG_SAID"
+long_within() {
   printf '%s' "$3" > "$BR/long-cmd.txt"
-  bounded_run "$(wall_deadline "$1" "$LONG_FAULT" "$5")" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
+  long_bounded "$1" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "$4" ]; then check "$5" ok
-  else check "$5" "exit $BOUNDED_RC inside ${1}s of a quiet Mac's work over ${#3} bytes, answer [${BOUNDED_OUT:0:60}]"; fi
+  else check "$5" "$LONG_SAID, over ${#3} bytes, answer [${BOUNDED_OUT:0:60}]"; fi
 }
 LONG_TAIL="$(awk 'BEGIN{for(i=0;i<40000;i++) print "filler line of a long heredoc body " i}')"
 for size in short long; do
@@ -453,21 +465,16 @@ EOF
   ps_commit_in_chain "$long_cmd" \
     && check "a $size command still has its commit seen" ok \
     || check "a $size command still has its commit seen" "read as absent over ${#long_cmd} bytes"
-  # The whole answer, asked in a shell of its own under the same pipefail and inside a bound: see
-  # long_within, above.
   long_within "$LONG_BOUND_ADDS" ps_add_scope "$long_cmd" "TRACKED|a.txt" \
     "a $size command still has its add and its -a seen, inside the bound (#403, #3111)"
-  # The reading of the adds on its own, under a bound of its own (claude-config#3125): see
-  # LONG_BOUND_READ_ADDS, above. Asked in a shell of its own as long_within asks, with the question
-  # named, which long_within's last argument (a repository directory) is not.
   printf '%s' "$long_cmd" > "$BR/long-cmd.txt"
   # shellcheck disable=SC2016  # the child shell expands these, not this one
-  bounded_run "$(wall_deadline "$LONG_BOUND_READ_ADDS" "$LONG_FAULT_READ_ADDS" "#3125 a $size command's adds")" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
+  long_bounded "$LONG_BOUND_READ_ADDS" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
     long "$LIB" "$BR/long-cmd.txt"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "PATHS|a.txt" ]; then
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS} s of a quiet Mac's work" ok
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s of processor time" ok
   else
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS} s of a quiet Mac's work" "exit $BOUNDED_RC over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s of processor time" "$LONG_SAID, over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
   fi
   # What a push gate asks of a commit and a push in one command (claude-config#3111, #3112, #3113),
   # each with something to say, so a question that came back early with nothing does not pass.
@@ -502,10 +509,10 @@ ps__word_end "$w;tail)"; printf "%s|" "${#PS__WORD}"
 ps__word_end ");$w"; printf "%s|" "${#PS__WORD}"
 ps__word_end "$w"; printf "%s" "${#PS__WORD}"'
 printf '%s' "$LONG_TAIL" > "$BR/long-word.txt"
-bounded_run "$(wall_deadline "$LONG_BOUND" "$LONG_FAULT" "#3111 a long word's trim")" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
+long_bounded "$LONG_BOUND" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
 [ "$BOUNDED_RC" = 0 ] && [ "$BOUNDED_OUT" = "${#LONG_TAIL}|${#LONG_TAIL}|0|${#LONG_TAIL}" ] \
   && check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" ok \
-  || check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" "exit $BOUNDED_RC, lengths [${BOUNDED_OUT:0:60}]"
+  || check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" "$LONG_SAID, lengths [${BOUNDED_OUT:0:60}]"
 
 # ---------------------------------------------------------------------------
 # Every ps_ function is defined exactly once (claude-config#440). ps_base_ref was written twice and
