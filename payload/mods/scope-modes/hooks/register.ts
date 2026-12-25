@@ -2702,10 +2702,6 @@ const numberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]
   return [...numbered.values()]
 }
 
-// Each question Dan answered in a morning picker, kept in the answered folder, so no later morning
-// offers it. One that cannot be kept is logged: it is offered again, never lost. One naming its issue
-// is posted there as his dated decision and checked off, as a bedtime answer is (#4377). What each
-// came to is handed back, for the session's result.
 const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }): Promise<string[]> => {
   if (!askedByNumber.size) return []
   const answers = (result.result as { answers?: unknown } | undefined)?.answers

@@ -82,6 +82,7 @@ describe('needsFault', () => {
       'Delete all rows from the branches table that were merged?',
       'Delete the stored key?',
       'The branch is merged. Delete the backup table?',
+      'Delete the stored recordings? The branch is merged.',
       'Delete the branch? Its pull request is closed, and it cannot be restored.',
       "Delete the closed pull request's branch? GitHub can't restore it.",
       'Delete the branch? Its pull request is closed. Nothing in it was merged.',
@@ -190,6 +191,9 @@ describe('needsFault', () => {
   test('the reason is left out of what is written onto an issue', () => {
     expect(withoutNeeds(STATED[0]?.question ?? '')).toBe(RETENTION.question)
     expect(withoutNeeds(RETENTION.question)).toBe(RETENTION.question)
+    expect(withoutNeeds('Needs you: this deletes a stored file. Keep the old flag for issue #12?')).toBe('Keep the old flag for issue #12?')
+    expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Keep the old flag?')).toBe('It is off today.\n Keep the old flag?')
+    expect(withoutNeeds('Keep the old flag?\n\nNeeds you: this deletes a stored file. Nothing holds a copy.')).toBe('Keep the old flag?')
   })
 })
 

@@ -2654,17 +2654,17 @@ filing itself and says which it left (#5715).
   (kept with its reason, 4.n), those that need him asked as rows of the one morning picker (#4561,
   below) and the rest settled on the session's recommendation and told to him (#5715), and an
   unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
-  about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
-  repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
+  about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
+  own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
   in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
   by a wake or its noon end, also offers the lessons (`_lessons`) and what names no repository
   (`_unattributed`). Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
-  offers it, and a session's own earlier claim is still its own when its morning is asked again; a
-  claim that cannot be written offers nothing and is logged. A repository with no session open when
+  takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
+  claim that cannot be written takes up nothing and is logged. A repository with no session open when
   the night ends keeps its proposals: a session started there reads, once while awake, the notes of
-  the last 14 days' nights (by the time in their generation) and offers its repository's unclaimed
-  issues, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
+  the last 14 days' nights (by the time in their generation) and takes up its repository's
+  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
   only a fresh claim, so it never repeats what this session's own morning offered. The session that
   ended sleep says nothing was proposed only where nothing was, never where another session holds
   the claim. A session with nothing of

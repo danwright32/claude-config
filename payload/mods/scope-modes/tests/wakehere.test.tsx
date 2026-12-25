@@ -188,7 +188,7 @@ test('what /wake-here puts to Dan is what the morning tool then takes, by the nu
   await clock.settle()
   expect(w.prompts.filter(p => p.includes('4.1 merge a PR')).length).toBe(1)
   const row = (n: string) => ({ rows: [{ n, kind: 'do', says: 'Merge pull request 4603', recommend: true }] })
-  const morning = async (n: string, id: string) => (await $.tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
+  const morning = async (n: string, id: string) => (await ($ as unknown as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
   expect((await morning('4.2', 'm1')).deny).toContain('4.2')
   const taken = await morning('4.1', 'm2')
   expect(taken.deny).toBeUndefined()

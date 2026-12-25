@@ -7,7 +7,7 @@ export const NEEDS = {
   design: 'it settles how something looks or reads to the people who use it',
   'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
   plan: 'it approves the plan of a piece of work before its first change',
-  'he-asked': 'he asked in this session to choose this himself, with his own words in metadata "quote"',
+  'he-asked': 'he asked in this session to choose this himself, with his own words given as "quote" beside "needs"',
 } as const
 
 export type NeedsKind = keyof typeof NEEDS
@@ -27,7 +27,7 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
   return words.split(' ').length >= QUOTE_WORDS_MIN && said.some(message => ` ${plainWords(message)} `.includes(` ${words} `))
 }
 
-const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:\S+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
+const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:[^\s.?!]+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
 const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?|supabase|snowflake|neon|planetscale)\b/i
 const RAN_OUT = /\btimed out\b|\bran out of time\b/i

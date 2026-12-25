@@ -104,9 +104,13 @@ const NEEDS_LINE = /^Needs you: +(\S.*)$/m
 const REASON_SENTENCE = /^Needs you: +(?:.*?[.?!](?=\s)|.*$)/m
 const NEEDS_WORDS_MIN = 4
 
-export const withoutNeeds = (question: string): string => question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
+export const withoutNeeds = (question: string): string => {
+  const lineGone = question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
+  const besideReason = NEEDS_LINE.exec(question)?.[0].replace(REASON_SENTENCE, '') ?? ''
+  return lineGone === '' || besideReason.includes('?') ? question.replace(REASON_SENTENCE, '').trim() : lineGone
+}
 
-const GRILLS = /\bgrill/i
+const GRILLS = /\bgrill|\bstress[ -]?test/i
 const INTERVIEWS: Readonly<Record<string, RegExp>> = {
   'feature-discovery': /\bfeature[ -]discovery\b/i,
   'grill-me': GRILLS,

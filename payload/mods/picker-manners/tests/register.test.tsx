@@ -192,6 +192,13 @@ for (const skill of ['feature-discovery', 'grilling', 'plan-lite', 'plan-council
     expect(w.reachedEngine.filter(t => t === 'AskUserQuestion').length).toBe(2)
   })
 
+test('asking to have a plan stress tested asks for the interview that does it (#5715)', KIT, async ($, on) => {
+  world(on)
+  await type($ as never, 'Stress-test this plan before we build it.')
+  await loads($ as never, 'grilling')
+  expect((await ask($ as never, RECOMMENDS, {})).result?.answers).toEqual({ engine: 'picker' })
+})
+
 test('an interview the session starts unasked leaves every check on (#5715)', KIT, async ($, on) => {
   world(on)
   await type($ as never, 'Add a filter to the report.')
