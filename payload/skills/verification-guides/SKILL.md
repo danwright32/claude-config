@@ -162,17 +162,21 @@ run's mark instead: a random word the run keeps in its record and puts in the en
 everything it starts, as `VERIFICATION_RUN_MARK`. The mark ties only a process nothing else does,
 so a program started from outside the run is never ended, whatever its environment holds. Beside
 both, the supervisor keeps a record of which process started which, read with `ps` once a second,
-in `lineage.json` in the run's own folder: serve, setup and each project command go in it as they
-start, so does each process the monitor ties, and from then on so does everything whose parent is
-in it, each pinned by its number and start time. A process stays tied by that record once it has
+in `lineage.json` in the run's own folder: serve, setup, each project command and each drive
+helper go in it before they do anything, so does each process the monitor ties, and from then on so
+does everything whose parent is in it, each pinned by its number and start time. A process stays tied by that record once it has
 cleared its environment or lost its parent, and nothing is ever tied through launchd or through a
 process above the run's own. A process whose start time cannot be read is never in it and never
 signaled; it is named, as below, until it is seen gone or its number is seen to be another
 process's. When a listing fails, the last good record is kept and the failure is written beside
-it. The supervisor and the `start` that runs `ready` and `stamp` both write the record, so each
-write takes a lock, reads the record again and adds what the other wrote. Setup is held at its
-start until the run's record and this one name it, so a supervisor killed in between leaves
-setup's command never run. A project command (`ready`, `stamp`, or the `stop` a later process
+it, where it stands until a listing begun after it succeeds, whichever process made either. The
+supervisor, the `start` that runs `ready` and `stamp`, and each drive call all write the record, so
+each write takes a lock, reads the record again and adds what the others wrote. Everything of the
+project's is held at its start until this record names it, so a supervisor or a drive call killed
+in between leaves its command never run, and one the record could not name is not run and says so:
+setup and serve then end the run, `ready` never succeeds, and a drive call fails with
+`drive-failed`. The `stop` command alone runs all the same, since it ends what nothing else does. A
+project command (`ready`, `stamp`, or the `stop` a later process
 runs once the supervisor is gone) is walked at once, every `COMMAND_WALK_S` (0.2 s) while it runs,
 and once more after it ends, so what it starts is in the record and that stop or a later one ends
 it. A helper whose starter had already exited before a walk is in the record only if the monitor
@@ -206,9 +210,11 @@ appeared under launchd, 4 of them from the same app, so they are named rather th
 `egress` from reading `clean`. A process whose environment could not be read at all is named the
 same way, never taken for one with no mark. A process the run is known to have started but could
 not pin, because its start time could not be read, is never signaled: a stop with the supervisor's
-monitor names it in `left_running` with `why`, and the list the supervisor keeps carries it, so a
-`recovered` stop names it in `mark_unread`. A `recovered` stop names only the processes from that
-list that are still the ones it named. `mark_unread` is
+monitor names it in `left_running` with `why`. The list the supervisor keeps carries it too, and so
+does `lineage.json`, so a `recovered` stop names it in `mark_unread` from the first and in
+`left_running` from the second. It names only those still the process first seen under that number:
+one whose number has since gone to a process that started later is dropped, and never given that
+process's start time. `mark_unread` is
 `null` where no list was made, or where the stop's own listing failed (`left_running_unread` then
 says why), and an empty list where none was found.
 

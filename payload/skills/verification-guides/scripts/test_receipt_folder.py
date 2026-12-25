@@ -642,6 +642,10 @@ class ProjectCommandTests(unittest.TestCase):
         def communicate(self, timeout=None):
             return "out\n", ""
 
+    def held(self, kwargs):
+        return ["/bin/sh", "-c", run_session.HELD_START, "command", "/dev/fd/%d" % kwargs["pass_fds"][0],
+                ": > %s" % self.ran, "sh"]
+
     def run_it(self, rec, no_sandbox=None):
         calls = []
 
@@ -649,6 +653,7 @@ class ProjectCommandTests(unittest.TestCase):
             calls.append((argv, kwargs))
             return self.Ran()
         with mock.patch.object(egress, "no_sandbox_here", return_value=no_sandbox), \
+                mock.patch.object(run_session, "tie_root", return_value=True), \
                 mock.patch.object(subprocess, "Popen", side_effect=run):
             return run_session.run_project_command(self.rdir, rec, ": > %s" % self.ran, 5), calls
 
@@ -674,6 +679,7 @@ class ProjectCommandTests(unittest.TestCase):
                 killed.append(True)
 
         with mock.patch.object(egress, "no_sandbox_here", return_value=None), \
+                mock.patch.object(run_session, "tie_root", return_value=True), \
                 mock.patch.object(subprocess, "Popen", return_value=Interrupted()), \
                 self.assertRaises(KeyboardInterrupt):
             run_session.run_project_command(self.rdir, self.rec, ": > %s" % self.ran, 5)
@@ -688,7 +694,7 @@ class ProjectCommandTests(unittest.TestCase):
                                                               os.path.join(self.top, "home")))
         self.assertIn(os.path.join(self.top, "home", "kept"), argv[2])
         self.assertIn(os.path.join(self.top, "ledger"), argv[2])
-        self.assertEqual(argv[3:], ["/bin/sh", "-c", ": > %s" % self.ran])
+        self.assertEqual(argv[3:], self.held(kwargs))
         self.assertEqual(kwargs["cwd"], self.wt)
 
     def test_no_command_is_run_on_a_machine_with_the_sandbox_when_it_has_no_profile_to_run_under(self):
@@ -711,7 +717,7 @@ class ProjectCommandTests(unittest.TestCase):
     def test_a_machine_with_no_sandbox_runs_a_command_as_it_is(self):
         (code, out), calls = self.run_it(dict(self.rec, egress_sandbox=None), no_sandbox="this machine runs linux")
         self.assertEqual(code, 0)
-        self.assertEqual(calls[0][0], ["/bin/sh", "-c", ": > %s" % self.ran])
+        self.assertEqual(calls[0][0], self.held(calls[0][1]))
 
 
 class LeftUnderANameTests(unittest.TestCase):
@@ -1264,11 +1270,8 @@ WT_USES = {
     ("start", "os.path.join"): "the project's areas.json, read before anything is served",
     ("start", "v.load_areas"): "the folder a guide's path is held to, before anything is served",
     ("start", "json.dumps"): "tells the caller where the worktree is",
-    ("run_project_command", "subprocess.Popen"): "the folder the project's own command is run in",
-    ("run_setup", "subprocess.Popen"): "the folder setup is run in",
-    ("supervise", "subprocess.Popen"): "the folder serve is run in",
+    ("start_held", "subprocess.Popen"): "the folder each of the project's commands is run in",
     ("drive", "dict"): "tells the drive helper where the worktree is",
-    ("drive", "subprocess.run"): "the folder the drive helper is run in",
     ("led_away", "os.path.lexists"): "whether anything is at the path",
     ("led_away", "os.path.realpath"): "where the path leads now",
     ("remove_worktree", "os.path.exists"): "whether the worktree is still there",

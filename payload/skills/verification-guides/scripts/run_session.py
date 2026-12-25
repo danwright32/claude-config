@@ -72,23 +72,6 @@ signals of its own that do not go through signal_own (egress.py: two in stop_str
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
 
-What the run started outside those groups is ended with it (claude-config#5444). A program that
-serve, setup or a drive call starts in a session of its own, as a build daemon is, is in no group
-a supervisor leads, so ending the groups does not reach it. The monitor's reader of the process
-table sees each process as it appears and ties it to the run by the parent it had then
-(egress.Kernel.still_running). A stop, once serve's group is dealt with, asks each one still there
-to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
-a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
-what was still there after the kill (`left_running`, each with why). A cut off kills them without
-asking. `left_running_unread` says why wherever the list was not a whole one: it could not be made
-or made again, what was new in it could not be read, or the run was still starting processes at
-the last list. `left_running` then still names every process known to be running, and is null
-only where none is known. A run that left one running, or whose list was not whole, never records
-the monitor's "clean", and `stop` exits 8 as `left-running` whenever `left_running` names a
-process. Such a process is nobody's child here, so no handle pins its number:
-each of these signals goes to one process and never to a group, and only while the process under
-the number is the one that started when it did (signal_started).
-
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
 hold, so a number it signals from the run's record is pinned only by the start time the record
 keeps beside it: each group is signaled only while its leader is the process that started then
@@ -264,7 +247,7 @@ KILLED_WAIT_S = 30  # how long serve is waited for once it has been killed, befo
 # a cut off gives the rest of serve's group to go after its SIGKILL before it lists what is left.
 COLLECT_S = 5
 COLLECTING_WAIT_S = 1  # how long a signal waits for a Popen that something else is collecting right now
-CUT_OFF_ROOM_S = 60  # how long cutting a run off may take, besides the project's stop command
+CUT_OFF_ROOM_S = 60
 # How long a supervisor waits for one file operation where a wait with no limit would be a supervisor
 # that never ends: removing its file before it ends its children, and every read and log line between
 # a caller that is gone and the supervisor leaving (see within). A disk that hangs raises nothing.
@@ -635,25 +618,21 @@ def wait_for_supervisor(rdir, timeout_s):
         f.close()
 
 
+def listing_s(grace_s):
+    return grace_s + PS_MAX_S + (LIST_TURNS + 1) * GONE_POLL_S + LIST_TURNS * (COLLECT_S + PS_MAX_S * 3)
+
+
 def stop_wait_s(timeouts):
-    """How long `stop` and `start` wait for a supervisor's stop: the project's stop command and
-    serve's group, each up to stop_s, what the run started outside its groups, asked (stop_s) and
-    then each list of it killed (COLLECT_S a turn, see end_started), plus settling egress (the end
-    canary and the report stream), with room besides. It is not the longest a working stop can
-    take: one that has to kill serve and then its group takes longer (see stop_longest_s). `stop`
-    then says supervisor-hung while the supervisor goes on and finishes, a gap older than the cut
-    off and not closed by it."""
-    return (timeouts["stop_s"] * 3 + COLLECT_S * LIST_TURNS + 30
+    return (timeouts["stop_s"] * 2 + LAST_WALK_WAIT_S + listing_s(timeouts["stop_s"]) + 30
             + egress.finish_budget_s(timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])))
 
 
 def stop_longest_s(timeouts):
-    """The longest a stop that is still getting somewhere can take, every wait in it at its limit:
-    stop_wait_s, and the things that leaves out, a serve that has to be killed and then waited
-    for (KILLED_WAIT_S), its group, asked and then killed (stop_s each), and collecting serve at
-    the end (COLLECT_S). A stop still going after this is hung, not slow, which is what cutting a
-    run off is for."""
     return stop_wait_s(timeouts) + timeouts["stop_s"] * 2 + KILLED_WAIT_S + COLLECT_S
+
+
+def cut_off_longest_s(timeouts):
+    return timeouts["stop_s"] + LAST_WALK_WAIT_S + listing_s(0) + CUT_OFF_ROOM_S
 
 
 def record_stop_reason(rdir, reason):
@@ -761,7 +740,7 @@ def requested_reason(rdir, unrecorded="stop"):
 # this, that cut off left with the app running and the file gone, and nothing could ever end the
 # app. Whether an ending is then recorded is for the disk to say. cut_off reads the receipt before
 # it kills, so on a disk still hanging it gets no further than that read: the kill comes from the
-# limit's way out (`out` in cut_off_and_leave), stop_s and CUT_OFF_ROOM_S later, and nothing is
+# limit's way out (`out` in cut_off_and_leave), cut_off_longest_s later, and nothing is
 # written (the sixth #3807 review).
 
 
@@ -1312,18 +1291,22 @@ def still_unread(entries):
     return there
 
 
-def with_starts(entries):
+def with_starts(entries, listed_at=None):
     out = []
     for e in entries:
         if "started" not in e:
+            seen = e.get("seen", listed_at)
             try:
                 started = process_started(e["pid"])
-            except (OSError, ValueError):
+                if started is not None and seen is not None and \
+                        os_clock.on_wall_by(float(started), time.time) > seen + egress.TIE_EARLY_S:
+                    continue
+            except (OSError, ValueError, os_clock.Unread):
                 started = None
             if started is not None:
                 e = dict(e, started=started)
             elif "seen" not in e:
-                e = dict(e, seen=time.time())
+                e = dict(e, seen=time.time() if seen is None else seen)
         out.append(e)
     return out
 
@@ -1343,6 +1326,7 @@ class Lineage:
         self.clock = clock
         self.lock = threading.RLock()
         self.members, self.unread, self.why, self.later, self.at = {}, [], None, None, None
+        self.failed_at, self.walked = None, None
         self.dropped, self.written, self.write_failed = set(), None, False
         self._load()
 
@@ -1367,11 +1351,11 @@ class Lineage:
             self.why = LINEAGE_UNREAD % (self.path, "%s: %s" % (type(e).__name__, e))
             return
         self._merge(members, unread)
-        self.at, self.later = said.get("at"), said.get("later")
+        self._merge_walks(said)
 
     def _reread(self):
         try:
-            _, members, unread = self._on_disk()
+            said, members, unread = self._on_disk()
         except FileNotFoundError:
             self.why = None
             return True
@@ -1380,7 +1364,21 @@ class Lineage:
             return False
         self.why = None
         self._merge(members, unread)
+        self._merge_walks(said)
         return True
+
+    def _merge_walks(self, said):
+        walked, failed_at = (said.get(k) if isinstance(said.get(k), (int, float)) else 0.0
+                             for k in ("walked", "failed_at"))
+        if self.walked is None or walked > self.walked:
+            self.walked, self.at = walked, said.get("at")
+        if said.get("later") and (self.later is None or failed_at > self.failed_at):
+            self.later, self.failed_at = said["later"], failed_at
+        self._settle()
+
+    def _settle(self):
+        if self.later is not None and self.walked is not None and self.walked > self.failed_at:
+            self.later, self.failed_at = None, None
 
     def _merge(self, members, unread):
         for m in members:
@@ -1448,12 +1446,12 @@ class Lineage:
                 return
             judged = {pid: member["started"] for pid, member in self.members.items()}
             judged_unread = {(u["pid"], u.get("seen")) for u in self.unread}
-            at = self.clock()
+            at, began = self.clock(), time.monotonic()
         try:
             table = self.table()
         except Exception as e:
             with self.lock:
-                self.later = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e))
+                self.later, self.failed_at = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e)), time.monotonic()
                 self._write()
             return
         with self.lock:
@@ -1495,7 +1493,10 @@ class Lineage:
             kept_now = {(u["pid"], u.get("seen")) for u in unread}
             self.dropped.update(("unread", u["pid"], u.get("seen")) for u in self.unread
                                 if (u["pid"], u.get("seen")) not in kept_now)
-            self.unread, self.later, self.at = unread, None, v.utc_now()
+            self.unread = unread
+            if self.walked is None or began > self.walked:
+                self.walked, self.at = began, v.utc_now()
+            self._settle()
             self._write()
 
     def _unwritten(self, e):
@@ -1517,7 +1518,8 @@ class Lineage:
                     say("verification: %s, so it was left as it is and not written over" % self.why)
                 self.write_failed = True
                 return False
-            said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later}
+            said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later,
+                    "failed_at": self.failed_at, "walked": self.walked}
             if said != self.written:
                 write_whole(self.path, json.dumps(said) + "\n", 0o600)
                 self.written = said
@@ -1569,7 +1571,7 @@ def keep_list(rdir, monitor, done):
     last, good, failed, unkept = None, None, False, False
     lineage = lineage_of(rdir)
     while not done.wait(LIST_WRITE_S):
-        pinned, entries = None, None
+        pinned, entries, listed_at = None, None, time.time()
         try:
             pinned, entries, unread, why = pin_started(monitor)
             if pinned is None and good is not None:
@@ -1581,7 +1583,7 @@ def keep_list(rdir, monitor, done):
                 more = unread + [u for u in lineage.unread if u["pid"] not in {e["pid"] for e in unread}]
                 said, made = {"processes": [dict(entries[pid], started=pinned[pid]) for pid in sorted(pinned)],
                               "why": None, "mark_unread": None if marks is None and not more else
-                              with_starts(list(marks or []) + more)}, None
+                              with_starts(list(marks or []) + more, listed_at)}, None
             if said != last:
                 now = v.utc_now()
                 write_whole(kept(rdir, LAST_LIST), json.dumps(dict(said, at=made or now, later_at=made and now))
@@ -1714,24 +1716,26 @@ def command_wrap(rdir, rec):
         raise egress.Unavailable("its profile could not be written out (%s)" % (e.strerror or type(e).__name__))
 
 
-def run_project_command(rdir, rec, cmd, timeout_s):
-    """Run one of the project's own commands in the run's worktree, under the profile of project
-    commands (command_wrap); returns (exit code or a word, output tail). The command comes from
-    the commit under test and runs what serve can edit, so it is never run under no profile on a
-    machine where a profile can be had (claude-config#5369): it is not run, and the reason is
-    what comes back."""
+def run_project_command(rdir, rec, cmd, timeout_s, though_unnamed=False):
     try:
         wrap = command_wrap(rdir, rec)
     except egress.Unavailable as e:
         return "not-run", "it would have run under no profile, so it was not run: %s" % e
     try:
-        p = subprocess.Popen(wrap + ["/bin/sh", "-c", cmd], cwd=rec["worktree"], env=marked_env(rec, "command"),
+        p, gate = start_held(wrap, "command", cmd, cwd=rec["worktree"], env=marked_env(rec, "command"),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     except OSError as e:
         return "not-run", str(e)
     with p:
-        tell_command(rdir, rec, p.pid)
-        tie_root(rdir, p.pid, "command", "a project command")
+        try:
+            tell_command(rdir, rec, p.pid)
+            runs = tie_root(rdir, p.pid, "command", "a project command") or though_unnamed
+            gate.release(runs)
+        finally:
+            gate.release(go=False)
+        if not runs:
+            p.communicate()
+            return "not-run", UNNAMED % "it"
         done = threading.Event()
         walker = threading.Thread(target=keep_lineage, args=(rdir, done), daemon=True)
         walker.start()
@@ -1938,7 +1942,7 @@ def project_stop(rdir, rec, detail):
         STOP_COMMAND[rdir] = None
     elif doc and os.path.isdir(wt):
         STOP_COMMAND[rdir] = "running"
-        stop_exit, out = run_project_command(rdir, rec, doc["commands"]["stop"], stop_s)
+        stop_exit, out = run_project_command(rdir, rec, doc["commands"]["stop"], stop_s, though_unnamed=True)
         STOP_COMMAND[rdir] = stop_exit
         if stop_exit != 0:
             detail = (detail + "; " if detail else "") + "project stop exited %s: %s" % (stop_exit, out[-200:])
@@ -2196,7 +2200,7 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     try:
         if limit_s is None:
             read, timeouts = within(DISK_WAIT_S, run_timeouts, rdir)
-            limit_s = (timeouts if read else v.TIMEOUT_DEFAULTS)["stop_s"] + CUT_OFF_ROOM_S
+            limit_s = cut_off_longest_s(timeouts if read else v.TIMEOUT_DEFAULTS)
         timer = threading.Timer(limit_s, out)
         timer.daemon = True
         timer.start()
@@ -2281,22 +2285,72 @@ def watch_lifeline(rdir, fd, gone, finished, limit_s, holding, wake=wake_main, l
                       % (what, round(limit_s, 1)), proc=proc, monitor=monitor, leave=leave)
 
 
-HELD_START = 'IFS= read -r go || exit 125; [ "$go" = go ] || exit 125; exec /bin/sh -c "$1" </dev/null'
+HELD_START = 'IFS= read -r go < "$1" || exit 125; [ "$go" = go ] || exit 125; shift; exec /bin/sh -c "$@"'
+UNNAMED = "%s was not run: the record of which process started which could not name it"
 
 
-def release(child, go=True):
-    if child.stdin is None or child.stdin.closed:
-        return
-    try:
-        if go:
-            child.stdin.write(b"go\n")
-    except OSError:
-        pass
-    finally:
+class NotNamed(Exception):
+    pass
+
+
+class Gate:
+    def __init__(self, fd):
+        self.fd = fd
+
+    def release(self, go=True):
+        fd, self.fd = self.fd, None
+        if fd is None:
+            return
         try:
-            child.stdin.close()
+            if go:
+                os.write(fd, b"go\n")
         except OSError:
             pass
+        finally:
+            os.close(fd)
+
+
+def start_held(wrap, name, cmd, args=(), *, cwd=None, **popen):
+    r, w = os.pipe()
+    try:
+        child = subprocess.Popen(list(wrap) + ["/bin/sh", "-c", HELD_START, name, "/dev/fd/%d" % r, cmd, "sh"]
+                                 + list(args), pass_fds=(r,), cwd=cwd, **popen)
+    except BaseException:
+        os.close(w)
+        raise
+    finally:
+        os.close(r)
+    return child, Gate(w)
+
+
+def name_serve(rdir, proc, gate, monitor):
+    try:
+        if monitor is not None:
+            monitor.serve_started(proc.pid)
+        update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()),
+                       serve_pid=proc.pid, serve_pgid=proc.pid, serve_started=pinned_start(proc.pid))
+        if not tie_root(rdir, proc.pid, "run", "serve's command"):
+            raise NotNamed(UNNAMED % "serve")
+        gate.release()
+    finally:
+        gate.release(go=False)
+
+
+def run_drive_helper(rdir, wrap, cmd, args, *, cwd, env=None):
+    helper, gate = start_held(wrap, "drive", cmd, args, cwd=cwd, env=env)
+    with helper:
+        try:
+            named = tie_root(rdir, helper.pid, "run", "a drive helper")
+            gate.release(named)
+            code = helper.wait()
+        except BaseException:
+            helper.kill()
+            raise
+        finally:
+            gate.release(go=False)
+    if not named:
+        v.fail("drive-failed", UNNAMED % "the drive helper")
+    return code
 
 
 def run_setup(rdir, rec, doc, monitor, asked):
@@ -2326,18 +2380,18 @@ def run_setup(rdir, rec, doc, monitor, asked):
         if monitor is not None:
             # As around serve's start: setup's first connections could all fall between two beats.
             monitor.beat_now()
-        child = subprocess.Popen(wrap + ["/bin/sh", "-c", HELD_START, "setup", doc["commands"]["setup"]],
-                                 cwd=rec["worktree"], env=marked_env(rec, "setup"), start_new_session=True,
-                                 stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
+        child, gate = start_held(wrap, "setup", doc["commands"]["setup"], cwd=rec["worktree"],
+                                 env=marked_env(rec, "setup"), start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     why, gone = None, False
     try:
         if monitor is not None:
             monitor.setup_started(child.pid)
         update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid, setup_started=pinned_start(child.pid))
         if tie_root(rdir, child.pid, "setup", "setup's command"):
-            release(child)
+            gate.release()
         else:
-            why = "setup was not run: the record of which process started which could not name it"
+            why = UNNAMED % "setup"
         if monitor is not None:
             monitor.beat_now()
         deadline = time.monotonic() + limit_s
@@ -2356,7 +2410,7 @@ def run_setup(rdir, rec, doc, monitor, asked):
         # However the wait ended, an error on the way included: nothing of setup outlives it. The
         # number leaves the run's record first, since a killed group's number comes free and no
         # later `stop` may go by it.
-        release(child, go=False)
+        gate.release(go=False)
         try:
             update_receipt(rdir, setup_pgid=None)
         finally:
@@ -2498,16 +2552,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 # two of them (claude-config#3576). The second waits until serve is in the receipt.
                 if not unavailable:
                     monitor.beat_now()
-                proc = subprocess.Popen((wrap or []) + ["/bin/sh", "-c", doc["commands"]["serve"]],
-                                        cwd=rec["worktree"], env=marked_env(rec, "run"), start_new_session=True,
+                proc, hold = start_held(wrap or [], "serve", doc["commands"]["serve"], cwd=rec["worktree"],
+                                        env=marked_env(rec, "run"), start_new_session=True,
                                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-                if not unavailable:
-                    # Which process serve is, for the reader of the kernel's connection log, which ties
-                    # a connection to the run by it: told before serve can have connected to anything.
-                    monitor.serve_started(proc.pid)
-                update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()),
-                               serve_pid=proc.pid, serve_pgid=proc.pid, serve_started=pinned_start(proc.pid))
-                tie_root(rdir, proc.pid, "run", "serve's command")
+                name_serve(rdir, proc, hold, None if unavailable else monitor)
                 if not unavailable:
                     monitor.beat_now()
             else:
@@ -2982,10 +3030,9 @@ def drive(rid, area, args):
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 
     test_connection("before")
-    r = subprocess.run(list(wrap) + ["/bin/sh", "-c", doc["commands"]["drive"] + ' "$@"', "sh"] + list(args),
-                       cwd=rec["worktree"], env=env)
+    code = run_drive_helper(rdir, wrap, doc["commands"]["drive"] + ' "$@"', args, cwd=rec["worktree"], env=env)
     test_connection("after")
-    line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": r.returncode}) + "\n"
+    line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": code}) + "\n"
     # First in the run's own log, which the monitor counts, then in the copy a reader of the receipt
     # folder sees. The helper that just ran can leave a symlink or a pipe under the copy's name,
     # so that one is opened as neither and never waited on, and a copy that cannot be added to is
@@ -2996,8 +3043,8 @@ def drive(rid, area, args):
     except OSError as e:
         say("verification: this drive call is in the run's own log, and the copy of that log beside the receipt,"
             " %s, could not be added to: %s" % (egress.shown(rdir, DRIVES), e.strerror or type(e).__name__))
-    if r.returncode != 0:
-        v.fail("drive-failed", "the drive helper exited %d" % r.returncode)
+    if code != 0:
+        v.fail("drive-failed", "the drive helper exited %d" % code)
     return 0
 
 
