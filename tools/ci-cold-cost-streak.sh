@@ -59,8 +59,7 @@
 #               with none, or with one that is not a whole number of seconds, is passed over and
 #               named, never counted as a run that did not wait
 #
-# AND A COUNT OF THE SECOND QUESTION GOING UNANSWERED (claude-config#3863). Unmeasured leaves main
-# green, so a second question that stopped being answered would look healthy for ever. After the
+# AND A COUNT OF THE SECOND QUESTION GOING UNANSWERED (claude-config#3863). After the
 # walk, whatever became of it, the workflow runs
 #
 #   STREAK_RECORD=<file> bash tools/ci-cold-cost-streak.sh settle <the walk's stdout, in a file> <the walk's exit status>
@@ -96,12 +95,12 @@
 set -uo pipefail
 
 # THE ONE SETTING (#3406). How many of main's trees in a row must have the case unmeasured before
-# main goes red. Measured on 2026-11-26 from about 50 pull request runs: a first judgement ran out
+# the cost trend alarm goes red. Measured on 2026-11-26 from about 50 pull request runs: a first judgement ran out
 # of the seconds on 11 of them (0.22), and every sample ran out on 2 of the 8 whose logs were read.
 # Taking 0.22 as the chance for any one tree, and the trees as independent, five in a row by bad
 # luck alone is 0.22^5 = 0.0005, about one main push in 1,900; four is 0.0023 and six 0.0001. Slow
 # runners come in spells, so the trees are not truly independent, which is why it is five and not
-# three. A real slowdown that makes every judgement run out turns main red within five trees.
+# three. A real slowdown that makes every judgement run out turns the alarm red within five trees.
 STREAK=5
 # How far back it looks for STREAK readable trees: a red run leaves no green record, and an
 # expired or incomplete one is skipped, never read as measured.
@@ -119,7 +118,7 @@ LOOKBACK=$((STREAK * 4))
 # on its cost rows, 45.3, 43.9 and 46.8 s; the walk as it was before, reading 9 trees with all their
 # records, 79.3, 88.7 and 82.9 s, which CI ran in 64 to 83 s on six pushes of 2026-12-09.
 # THE SECOND CHECK'S COUNT OF UNANSWERED PUSHES (#3863, Dan's decision of 2026-11-29). How many pushes to main
-# in a row may pass with no green or red second answer before main goes red. Two things bound it.
+# in a row may pass with no green or red second answer before the alarm goes red. Two things bound it.
 # It must be more than the fill: after the check arrives, each push is honestly unmeasured until
 # nine trees have a reading. Measured on 2026-12-01 by replaying this tool over the 109 pushes to
 # main whose records GitHub still held, the check arriving at each in turn: of the 101 starts far
@@ -259,9 +258,9 @@ settle(){
   fi
   if [ "$now" -ge "$DRIFT_UNANSWERED" ]; then
     drift=red
-    drift_why="this check has given no green or red answer on $now pushes to main in a row, and at $DRIFT_UNANSWERED main turns red: while it gives none, a steady rise in a drafts gate cost row is seen by nothing (#3863, #4370).$started On this push: $drift_why"
+    drift_why="this check has given no green or red answer on $now pushes to main in a row, and at $DRIFT_UNANSWERED the cost trend alarm turns red: while it gives none, a steady rise in a drafts gate cost row is seen by nothing (#3863, #4370).$started On this push: $drift_why"
   elif [ "$now" -gt 0 ]; then
-    drift_why="$drift_why That is $now push(es) to main in a row with no green or red answer from this check; main turns red at $DRIFT_UNANSWERED.$started"
+    drift_why="$drift_why That is $now push(es) to main in a row with no green or red answer from this check; the cost trend alarm turns red at $DRIFT_UNANSWERED.$started"
   fi
   finish
 }
@@ -511,7 +510,7 @@ if [ -z "$reader_missing" ] && [ "$with_rows" -gt 0 ]; then
     if [ "$roomed" -ne 0 ]; then
       echo "::warning title=Drafts gate cost rows short of room not read::tools/gate-cost-rows.py room exited $roomed, saying: $(tr '\n' ' ' < "$dl_root/room.err" | cut -c1-300), so whether a row is short of room over main's last runs is not known." >&2
     elif [ -n "$tight" ]; then
-      echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Move what the row costs away from its line (a control's up, any other row's down) before its middle crosses it and main turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
+      echo "::warning title=Drafts gate cost rows short of room::Over main's last runs: $(awk '{ printf "%s%s", (n++ ? "; " : ""), $0 }' <<< "$tight"). Move what the row costs away from its line (a control's up, any other row's down) before its middle crosses it and the cost trend alarm turns red; its line, in tools/gate-cost-rows.py, is one only Dan moves." >&2
     fi
   fi
   # A row on warn only past its line (#4991) is said here, a warning a line, and turns nothing red.
@@ -552,7 +551,7 @@ else
     # A row on warn only whose warn only ended (#4991) is red for its unfitted line, never for running
     # close to its limit, so it is counted and worded apart.
     ended=""
-    [ "$n_ended" -eq 0 ] || ended="$n_ended of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. $(words ended)."
+    [ "$n_ended" -eq 0 ] || ended="$n_ended of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before the cost trend alarm clears. $(words ended)."
     if [ "$n_red" -gt 0 ]; then
       drift_why="$n_red of the drafts gate's cost rows ran close to their limit over main's last runs. $(words red).$passed_over$advice${ended:+ $ended}"
     else
