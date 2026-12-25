@@ -132,14 +132,6 @@ says "carries the date of Dan's decision on a guard out of time" '2026-11-26'
 says "carries the issue of that decision" 'claude-config#3822'
 says "quotes Dan's answer on a guard out of time" '"2.2 Timed out gets one resend"'
 says "declares itself the one home" 'one home'
-# The four sentences that decide WHICH refusals get a resend and HOW MANY sends there are, each held
-# whole, from the full stop before its first word to its own full stop. A phrase check passes a
-# sentence that keeps the phrase and turns its meaning round: on 2026-11-27 the review of pull
-# request 3851 changed one sentence at a time on a scratch copy (a guard's time limit no longer said
-# to fall before the call ran, "send it a second and a third time, then stop there", "is not its
-# verdict; do not think this rule gives it no resend") and every phrase check above still passed.
-# The wording is Dan's, so a change to one of these sentences changes its copy here in the same
-# commit, on purpose. What this cannot hold: a whole new sentence added beside them.
 whole() { # whole <line> <sentence>   ok when the line holds the sentence between two sentence ends
   case " $1 " in
     *". $2 "*) echo ok ;;

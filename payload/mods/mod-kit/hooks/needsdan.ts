@@ -60,7 +60,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
-    ON_STANDING.test(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
+    ON_STANDING.test(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal|hubspot)\b/i.test(c.whole)
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>

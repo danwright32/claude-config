@@ -131,8 +131,10 @@ export const asksToBeInterviewed = (skill: unknown, said: readonly string[]): bo
   const named = interviewNamed(skill)
   return named !== undefined && said.slice(-ASKED_LATELY).some(words => named.test(words) || INTERVIEW_ME.test(words))
 }
-export const startsJob = (call: { tool?: unknown; reason?: unknown; asking?: unknown }): boolean =>
-  typeof call.tool === 'string' && JOB_STARTS.includes(call.tool) && call.reason !== DOCS_ONLY && call.asking === undefined
+export const startsJob = (call: { tool?: unknown; reason?: unknown; exempt?: unknown; asking?: unknown }): boolean => {
+  const nested = (call.exempt as { reason?: unknown } | null | undefined)?.reason
+  return typeof call.tool === 'string' && JOB_STARTS.includes(call.tool) && ![call.reason, nested].includes(DOCS_ONLY) && call.asking === undefined
+}
 
 const SAID_KEPT = 200
 const SAID_LONGEST = 4000
