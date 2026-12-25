@@ -271,6 +271,7 @@ export const morningPrompt = (o: {
   merges?: readonly HeldMerge[]
   forRepo?: string
   lead?: string
+  uncheckedHeld?: boolean
   /** This session's report's name without .md (#1287), which a page of the night's results is titled. */
   reportName?: string
   filed?: readonly FiledProposal[]
@@ -346,7 +347,7 @@ export const morningPrompt = (o: {
     data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
-    out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.")
+    out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. " + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   if (o.needsUnread !== undefined)
@@ -367,7 +368,7 @@ export const morningPrompt = (o: {
     data.push(...sameRows(parked).map((g, k) => `8.${k + 1} ${g.count > 1 ? `${g.count} rows in the same words: ` : ''}${g.text}`))
   }
   if (banned.length) {
-    out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: each is a row of this morning\'s one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.')
+    out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: each is a row of this morning\'s one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ' + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.'))
     data.push(...banned.map((b, k) => `9.${k + 1} ${b.label}. The call refused: ${b.call}`))
   }
   // Rows a fact settled are said with the fact, never asked (#4561).
@@ -511,6 +512,7 @@ export const morningPrompt = (o: {
 const READ_REPORT = (path: string) => `read the whole night's report at ${path} with the Read tool`
 
 const PROPOSED_OPENING = 'Proposed issues:'
+const HELD_UNCHECKED = 'Nothing has checked whether each is still needed, so check that yourself before doing one.'
 const JUDGE_OPENING = "Dan does not read the night's report, so this session judges it for him"
 
 export const asksOwn = (prompt: string): boolean =>

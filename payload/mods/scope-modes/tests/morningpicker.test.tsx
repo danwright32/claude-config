@@ -170,6 +170,17 @@ test("the guard's own question noted by a session that has closed is counted lik
   expect(m).not.toContain('build it as well?')
 })
 
+test('two questions of the same words, noted in two folders no repository is read for, each keep a number of their own (#5715)', withDeps, async ($, on) => {
+  const notes = ['/one', '/two'].map(cwd => noted4561({ cwd, text: 'What should the archive be called?' }))
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${notes.join('\n')}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(m).toContain('3.1 /one: What should the archive be called?')
+  expect(m).toContain('3.2 /two: What should the archive be called?')
+})
+
 test('a night whose only rows are questions asked alone gets an answer from the tool, never a refusal: no one picker is built and each question is asked in its own picker (#4561)', withDeps, async ($, on) => {
   const answers: Record<string, unknown> = {}
   const notes = [noted4561({ cwd: '/repo', text: 'Which locale does the export use?', options: ['US English', 'UK English', 'Decide later'] }), noted4561({ cwd: '/repo', text: 'What should the archive be called?' })]

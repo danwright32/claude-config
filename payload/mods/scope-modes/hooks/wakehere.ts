@@ -240,6 +240,7 @@ export const herePrompt = (held: readonly Held[]): string =>
       "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Put to him only what this session held overnight, as set out below. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
     worker: false,
     offers: false,
+    uncheckedHeld: true,
     issues: [],
     lessons: [],
     held: held.filter(h => h.why === undefined && !h.banned),

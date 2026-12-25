@@ -22603,7 +22603,7 @@ question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is asked again in the morning. A question you skip is not asked again when you wake,
+and is taken up in the morning, asked only where it needs you (#5715). A question you skip is not asked again when you wake,
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.

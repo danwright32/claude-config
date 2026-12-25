@@ -2640,11 +2640,12 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settl
 }
 
 const askedByNumber = new Map<string, { q: NightQuestion; repo: string | null }>()
+const askedKey = (repo: string | null, q: NightQuestion) => (repo === null ? `${q.cwd ?? ''}\n${settledKey(repo, q)}` : settledKey(repo, q))
 const numberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]): NightQuestion[] => {
   const numbered = new Map<string, NightQuestion>()
   for (const a of asked) {
-    const key = settledKey(a.repo, a.q)
-    const had = [...askedByNumber].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
+    const key = askedKey(a.repo, a.q)
+    const had = [...askedByNumber].find(([, b]) => askedKey(b.repo, b.q) === key)?.[0]
     const n = had ?? `3.${askedByNumber.size + 1}`
     const q = { ...a.q, n }
     askedByNumber.set(n, { q, repo: a.repo })
@@ -2926,11 +2927,6 @@ const heldForMorning = async ($: EngineInterface, generation: string | null): Pr
     await changeHeld($, h => notPutHere(put, generation, h)).catch(err => $.ui.log(`scope-modes: what /wake-here already put to Dan could not be cleared from this session's held list (${msg(err)})`, { to: 'debug' }))
   return notPutHere(hereInFlight, generation, left)
 }
-// What a session that left the night held goes to Dan in a turn of its own (#4437), started once
-// /wake-here has answered: from inside the command the prompt would wait on the turn the command
-// holds. Recorded as put by a write of its own before the list is cleared, so a clearing that fails
-// never has a reload put it again. One that does not go in is said, and stays held: /wake-here
-// again, or this session's morning, puts it to him.
 const putHeldHere = async ($: EngineInterface, generation: string): Promise<number> => {
   const held = await heldForMorning($, generation)
   if (!held.length) return 0
@@ -6630,8 +6626,6 @@ export const register: Register = on => {
     // The main conversation's turn is over: a night /sleep owed this session starts now (#3136).
     if (e.agentId === undefined) await startOwed($)
     const r = await next(e)
-    // This session's morning turn (#1285): a picker unanswered, or a turn ended other than by
-    // answering while it had pickers to ask, leaves them to be asked again with his next message.
     const mp = morningPickers
     if (mp && e.agentId === undefined && mp.turnId === e.turnId) {
       morningPickers = undefined

@@ -1269,10 +1269,6 @@ check_eq "the wake check's priority level is the gate's (#3273)" \
   "$(sed -n 's/^LEVEL = re.compile(r"\(.*\)", re.IGNORECASE)$/\1/p' "$GATE")" "$(sed -n 's|^const LEVEL = /\(.*\)/i$|\1|p' "$WC")"
 check_eq "the wake check's Open questions heading is the gate's (#3273)" \
   "$(sed -n 's/^HEADING_LINE = re.compile(r"(?im)\(.*\)")$/\1/p' "$GATE")" "$(sed -n 's|^const OPEN_QUESTIONS = /\(.*\)/im$|\1|p' "$WC")"
-# Every row the wake check puts to Dan leads with a kind ROW_KINDS holds, each one decided on (#3273):
-# read from the source, so a kind added later without a decision fails here, which a test of the rows
-# a fixture produces cannot see. The count of rows written is pinned first, so a read finding none
-# cannot pass as all of them decided.
 rows_written="$(grep -c -E '(hits|lessonHits|deployHits)\.push\(' "$WC")"
 check_eq "the wake check's rows are read from its source (#3273)" 5 "$rows_written"
 check_eq "every row the wake check writes leads with a kind it decided on (#3273)" "$rows_written" \
@@ -1407,8 +1403,7 @@ check_eq "a save refused overnight is handed to the morning as a row of its own 
 # Sleep mode keeps one folder a night of the merges it let through where a merge deploys
 # (mods/scope-modes/hooks/deploynight.ts). The rows are that file's nightReport, asked through
 # lib/sleep-deploys.mjs: at wake each deploy still open is read from GitHub, before wake nothing is.
-# A deploy that failed or is unconfirmed, and a record that cannot be read, are also the first rows
-# the morning puts to Dan. The pull requests and checks here are invented, in the shapes GitHub's
+# The pull requests and checks here are invented, in the shapes GitHub's
 # REST API gives.
 DN_SHA5=5555555555555555555555555555555555555555; DN_SHA6=6666666666666666666666666666666666666666; DN_SHA9=9999999999999999999999999999999999999999
 deploy_night(){   # $1 = generation: an ended, quiet night with a sleep folder of its own, not yet rendered
@@ -1438,7 +1433,7 @@ deploy_render(){   # $1 = generation, $2 = --final or nothing: the whole night's
   HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$WORK/$1/.claude/state/sleep/ended/$1.json" ${2:+"$2"} >/dev/null 2>&1
   cat "$WORK/$1/.claude/state/sleep/notes/$1.report.md" 2>/dev/null
 }
-deploy_needs(){ needs_rows "$WORK/$1/.claude/state/sleep/notes/$1.needs.json" | tr '\n' '|' | sed 's/|$//'; }   # $1 = generation: what the morning puts to Dan
+deploy_needs(){ needs_rows "$WORK/$1/.claude/state/sleep/notes/$1.needs.json" | tr '\n' '|' | sed 's/|$//'; }
 deploy_api_calls(){ grep -c '^gh \[api\]' "$FAKE/calls"; }
 
 # A night with a failed deploy, a merge held after it and one let past it as a fix, a live deploy,
@@ -1455,31 +1450,28 @@ check_eq "the night's deploys lead the report, before what needs a look (#4920)"
 check_eq "each merge that deploys is a row saying how its deploy ended, the failed one first with what was held after it and let past it (#4920)" \
   "$DN_FAILED|acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12}).|acme/widget: the deploy of PR #9, let through at 1:22 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12}). It was let past the deploy of PR #5 as a fix.|acme/widget: PR #8 was let through at 1:12 AM ET on Thu Oct 8 and GitHub shows it unmerged, so it deployed nothing." \
   "$(section_rows "$r" "Overnight deploys" | tr '\n' '|' | sed 's/|$//')"
-check_eq "a failed overnight deploy is the row the morning puts to Dan, and a live or unmerged one is none (#4920)" "look|||$DN_FAILED" "$(deploy_needs g80)"
+check_eq "a failed overnight deploy is the one row handed to the morning, and a live or unmerged one is none (#4920)" "look|||$DN_FAILED" "$(deploy_needs g80)"
 has "and the page does not then say nothing needs a look (#4920)" "Nothing else needs a look." "$r"
 lacks "nor say it the way a clean night does (#4920)" "Nothing needs a look." "$r"
 
-# A failed deploy goes ahead of every other row the morning puts to Dan.
 deploy_night g84; deploy_let g84 5 60; deploy_gh 5 "$DN_SHA5" failure
 echo '{"v":1,"kind":"save","at":'"$((SINCE + 900000))"',"by":"aaaa1111","files":["~/.claude/CLAUDE.md"],"rule":"Always ask first.","generation":"g84"}' >> "$WORK/g84/.claude/state/sleep/notes/g84.jsonl"
 r="$(deploy_render g84 --final)"
-check_eq "a failed overnight deploy is put to Dan ahead of the other rows (#4920)" "2 look|||acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
+check_eq "a failed overnight deploy is handed to the morning ahead of the other rows (#4920)" "2 look|||acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, failed (its check Deploy app is failure on its merge commit ${DN_SHA5:0:12})." \
   "$(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | wc -l | tr -d ' ') $(needs_rows "$WORK/g84/.claude/state/sleep/notes/g84.needs.json" | sed -n '1p')"
 
-# Before wake nothing is asked of GitHub: each row says its deploy is read at wake, and none is put to Dan.
 deploy_night g81; deploy_let g81 5 60; before="$(deploy_api_calls)"
 r="$(deploy_render g81)"
 check_eq "before wake a merge that deploys is said as let through, its deploy read at wake (#4920)" \
   "acme/widget: PR #5 was let through at 12:42 AM ET on Thu Oct 8; how its deploy ended is read from GitHub at wake." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and GitHub is asked nothing for it before wake (#4920)" "$before" "$(deploy_api_calls)"
-check_eq "and a deploy not yet read is no row put to Dan (#4920)" "" "$(deploy_needs g81)"
+check_eq "and a deploy not yet read is no row handed to the morning (#4920)" "" "$(deploy_needs g81)"
 
-# A deploy still running at wake is said as unconfirmed, with what GitHub showed, and put to Dan.
 deploy_gh 5 "$DN_SHA5"
 r="$(deploy_render g81 --final)"
 DN_RUNNING="acme/widget: the deploy of PR #5, let through at 12:42 AM ET on Thu Oct 8, is unconfirmed (its check Deploy app is in_progress on its merge commit ${DN_SHA5:0:12})."
 check_eq "a deploy still running at wake is said as unconfirmed (#4920)" "$DN_RUNNING" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_RUNNING" "$(deploy_needs g81)"
+check_eq "and is a row handed to the morning (#4920)" "look|||$DN_RUNNING" "$(deploy_needs g81)"
 
 # A night with no such merge has no such section, is never said as one that could not be read, and
 # hands the morning no row. Nor does a night whose every deploy is live.
@@ -1493,23 +1485,18 @@ r="$(deploy_render g85 --final)"
 check_eq "a night whose every deploy is live says each one (#4920)" "acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA6:0:12})." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g85)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
-# A listed deploy check GitHub shows skipped, in a workflow run where another check failed, is read
-# as a failed deploy, said as skipped, and put to Dan.
 deploy_night g86; deploy_let g86 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_run failure
 r="$(deploy_render g86 --final)"
 DN_SKIPPED="acme/widget: the deploy of PR #6, let through at 12:12 AM ET on Thu Oct 8, did not run (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12}, in a run where the check Build failed), which is read as a failed deploy."
 check_eq "a deploy whose listed check was skipped beside a failed check is said as one that did not run (#4920)" "$DN_SKIPPED" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
+check_eq "and is a row handed to the morning (#4920)" "look|||$DN_SKIPPED" "$(deploy_needs g86)"
 
-# Skipped in a run where no check failed, the merge deployed nothing: said so, and no row put to Dan.
 deploy_night g87; deploy_let g87 6 30; deploy_gh 6 "$DN_SHA6" skipped; deploy_run success
 r="$(deploy_render g87 --final)"
 check_eq "a merge whose every listed check was skipped where no check failed is said as one that did not deploy (#4920)" \
   "acme/widget: PR #6, let through at 12:12 AM ET on Thu Oct 8, merged and did not deploy (its check Deploy app was skipped on its merge commit ${DN_SHA6:0:12} in a run where no check failed)." "$(section_rows "$r" "Overnight deploys")"
 check_eq "and hands the morning no row, saying nothing needs a look (#4920)" "|1" "$(deploy_needs g87)|$(printf '%s\n' "$r" | grep -c '^Nothing needs a look\.$')"
 
-# A record that cannot be read is said, loudly, in the same place, and put to Dan: never an empty night (L10).
-# It is that repository's alone: another repository's deploy beside it is still read and reported.
 deploy_night g83; deploy_let g83 5 60; printf 'not a record' > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@widget@6.entry.json"
 printf '{"v":1,"repo":"acme/gadget","pr":9,"at":%s,"session":"aaaa1111","checks":["Deploy app"]}' "$((SINCE + 60000 * 30))" > "$WORK/g83/.claude/state/sleep/deploys/g83/acme@gadget@9.entry.json"
 printf '{"number":9,"merged":true,"merge_commit_sha":"%s","body":""}' "$DN_SHA9" > "$FAKE/gh-api-repos_acme_gadget_pulls_9"
@@ -1518,14 +1505,14 @@ r="$(deploy_render g83 --final)"
 DN_UNREAD="The record of tonight's deploys in acme/widget could not be read (acme@widget@6.entry.json is not JSON), so which merges deployed there overnight and how each ended is not known."
 DN_BESIDE="acme/gadget: the deploy of PR #9, let through at 12:12 AM ET on Thu Oct 8, is live (its check Deploy app passed on its merge commit ${DN_SHA9:0:12})."
 check_eq "one repository's record of the night's deploys that cannot be read is said where the deploys would be, and another repository's deploy is still reported (#4920)" "$(printf '%s\n%s' "$DN_UNREAD" "$DN_BESIDE")" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_UNREAD" "$(deploy_needs g83)"
+check_eq "and is a row handed to the morning (#4920)" "look|||$DN_UNREAD" "$(deploy_needs g83)"
 
 # Nor is a reading that could not be run: node missing or too old to run the mod's files.
 mkdir -p "$WORK/no-node"; printf '#!/bin/bash\necho "TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts" >&2\nexit 1\n' > "$WORK/no-node/node"; chmod +x "$WORK/no-node/node"
 r="$(PATH="$WORK/no-node:$PATH" deploy_render g81 --final)"
 DN_NORUN="The record of tonight's deploys could not be read (node exited 1: TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension .ts), so which merges deployed overnight and how each ended is not known."
 check_eq "a reading of the night's deploys that could not be run is said, with why (#4920)" "$DN_NORUN" "$(section_rows "$r" "Overnight deploys")"
-check_eq "and is a row the morning puts to Dan (#4920)" "look|||$DN_NORUN" "$(deploy_needs g81)"
+check_eq "and is a row handed to the morning (#4920)" "look|||$DN_NORUN" "$(deploy_needs g81)"
 
 # ---- where the writes landed ----
 # The stamp is proved present in what this suite wrote before its absence from the real Downloads is

@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { asksOwn, MORNING_UNANSWERED, morningPrompt, needsIn, othersSaid, pickerTags, proposalsIn, reportUnreadNote, type ProposedIssue } from '../hooks/wake.ts'
+import { herePrompt } from '../hooks/wakehere.ts'
 import { notesAreData } from '../hooks/overnightdata.ts'
 
 test('a morning picker left unanswered is asked again through the tool that built it, and a question asked alone in its own picker (#4561)', () => {
@@ -227,6 +228,11 @@ describe("morningPrompt's judge: the session that ends the night reads the whole
   test("the judgment's own pickers do not make a morning one that asks: only what it may find does", () => {
     expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], judge: { path: NIGHT } }))).toBe(false)
     expect(asksOwn(p)).toBe(true)
+    const here = herePrompt([{ label: 'Merge pull request #7', call: 'gh pr merge 7 --squash', why: 'the night is over' }, { label: 'Send', call: 'x', banned: 'messages' }] as never)
+    expect(here).toContain('numbered 4.n in the block below')
+    expect(here).toContain('numbered 9.n in the block below')
+    expect(here).not.toContain('Sleep mode checked first')
+    expect(here.match(/Nothing has checked whether each is still needed, so check that yourself before doing one\./g)?.length).toBe(2)
     expect(asksOwn(morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] }))).toBe(true)
     expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], look: ['Session s2 ended unexpectedly: it never wrote a note.'] }))).toBe(true)
   })
