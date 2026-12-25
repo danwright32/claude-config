@@ -4719,9 +4719,9 @@ test('#5709: syntaxChecksStay says for each command whether what a syntax check 
 
 test("#5709: scriptOf, told the check's output stays, reads a shell's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
-  for (const command of ['bash -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
+  for (const command of ['bash -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh', 'bash -n x.sh +n', 'bash -n x.sh +o noexec', 'bash -n x.sh -i'])
     expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
-  for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash -nv x.sh', 'bash -n -v x.sh', 'bash -vn x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
+  for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash -nv x.sh', 'bash -n -v x.sh', 'bash -vn x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -n +o noexec x.sh', 'bash -n +x x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
     expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
   expect(of('python3 -n x.py')).toEqual([{ word: 'x.py' }])
   expect(of('bash -n x.sh && bash x.sh').filter(r => r !== undefined)).toEqual([{ word: 'x.sh', shell: true }])

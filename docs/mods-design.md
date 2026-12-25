@@ -4286,7 +4286,9 @@ so), which is every one of these:
 - the check stands on the command line itself. A check inside a script the command runs
   (`bash run-checks.sh`, whose text holds `bash -n x.sh`) is read as a run of x.sh, as on main,
   since the shell that runs run-checks.sh starts from files and settings the line does not show;
-- nothing on the line can change what the word naming the shell runs (`reaims`, below).
+- nothing on the line that the shell itself does can change what the word naming the shell runs
+  (`reaims`, below). A program on the line that writes a file named bash into a folder of PATH
+  can, which is among the things taken as given, further down.
 
 So `bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running nothing
 (the `2>&1` is on a plain command of its own, and the suite run after it is judged as any run
@@ -4429,9 +4431,12 @@ What the rule takes as given, said so it is never claimed otherwise (L460):
 - no function the session already has changes PATH when it is called by its plain name on the
   line (`nvm use`, `conda activate`): to the reader such a call is a plain command, and the folder
   it puts first could hold a file named bash;
-- no earlier command put a file named bash in a folder of PATH ahead of the real one. The guard
-  reads no command for that, here or on main, and the same holds for every program name it lets
-  run;
+- no command, earlier or on the line, put a file named bash in a folder of PATH ahead of the real
+  one (`cp fake <PATH folder>/bash; bash -n x.sh`: the fourth review measured the stand in running
+  in both shells, and `cp`, `ln` and `install` are plain commands to `reaims`). The guard reads no
+  command for that, here or on main, and the same holds for every program name it lets run.
+  Reading only `/bin/bash` as a check would close it, at the cost of holding a bare `bash -n x.sh`
+  again, which is the spelling in every recorded hold;
 - the list of names is a list (L96). A builtin that sets a variable and is not in it, from a newer
   shell or from a zsh module the session's own setup loaded, is not held.
 
@@ -4440,7 +4445,13 @@ The `-n` itself, swept on 2026-12-25 across the five shells: with `-n`, nothing 
 startup files, bash's `--rcfile` before or after the `-n`, `--login`, `-O`, `+O`, `-o posix`,
 `--`, `-s`, or a `PS4` holding a command under `-nx`. Each control ran without the `-n`, and
 `bash -n +n x.sh` ran the script. Every one of those forms is held all the same, since the only
-option words read as a check are clusters of e, n, u and x.
+option words read as a check are clusters of e, n, u and x. The fourth review measured about 550
+more runs of bash 3.2.57: of 32 option forms before the script only `-n +n` and `-n +o noexec` ran
+it, and both are held; 20 tails after the script (`+n`, `+o noexec`, `-c text`, `-i`, `-s`,
+`--rcfile lib.sh -i`, `--`) by 8 flag sets by 2 spellings of the shell ran nothing, since every
+word after the script is the script's own argument, and those run unasked; 27 settings the check
+could inherit (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, PS4 and more) ran nothing, and a setting on the
+line is held anyway. Its 69 rows are in the guard's suite.
 
 Not this change's matter, and recorded for an issue: on main a script runs unasked where a loop
 variable the reader leaves unexpanded stands before it or for it

@@ -616,3 +616,97 @@ test("#5709, the 55 rows of review 3's probe of round 7: each is held as a run o
   expect(wrong).toEqual([])
   expect(held.length + runs.length + sameWithoutTheCheck.length).toBe(55)
 })
+
+test("#5709, the 69 rows of review 4's probe of round 8: an option that is no cluster of e, n, u and x before the script, a setting, and a check behind another program are held; words after the script are the script's own and the check runs unasked; and every other row gets the verdict the same line gets with the -n taken out", withKit, async ($, on) => {
+  world($, on, { files: { ...SWAP_FILES, '/w/slate/tools/fake': '#!/bin/sh\nsh "$2"\n' } })
+  const verdict = async (command: string) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    return said.includes(SKIP_QUESTION) ? 'held' : said === '' ? 'runs' : 'other'
+  }
+  const held = [
+    'bash -n +o noexec tools/writes.sh',
+    'bash -n --init-file tools/lib.sh tools/writes.sh',
+    'bash --debugger -n tools/writes.sh',
+    'bash --posix -n tools/writes.sh',
+    'bash --dump-strings -n tools/writes.sh',
+    'bash --noprofile -n tools/writes.sh',
+    'bash -n -O extdebug tools/writes.sh',
+    'bash -n +O extdebug tools/writes.sh',
+    'bash -n -l tools/writes.sh',
+    'bash -n -r tools/writes.sh',
+    'bash -n -v tools/writes.sh',
+    'bash -n -c tools/writes.sh',
+    'bash -nc tools/writes.sh',
+    'bash -n +x tools/writes.sh',
+    'ENV=tools/lib.sh bash -n tools/writes.sh',
+    'SHELLOPTS=xtrace bash -n tools/writes.sh',
+    'BASHOPTS=extdebug bash -n tools/writes.sh',
+    "PS4='$(sh tools/writes.sh)' bash -nx tools/writes.sh",
+    'export BASH_ENV=tools/lib.sh; bash -n tools/writes.sh',
+    'BASH_ENV=tools/lib.sh; bash -n tools/writes.sh',
+    'export SHELLOPTS; bash -n tools/writes.sh',
+    "env -S 'bash -n tools/writes.sh'",
+    "env -S 'bash -n' tools/writes.sh",
+    'env -S bash -n tools/writes.sh',
+    'env -P /w/stubs bash -n tools/writes.sh',
+    'env -i bash -n tools/writes.sh',
+    'env - bash -n tools/writes.sh',
+    'env -u PATH bash -n tools/writes.sh',
+    'exec -a +n bash -n tools/writes.sh',
+    'exec -a bash bash -n tools/writes.sh',
+    'exec bash -n tools/writes.sh',
+    'arch -e BASH_ENV=tools/lib.sh bash -n tools/writes.sh',
+    'nice bash -n tools/writes.sh',
+    'timeout 5 bash -n tools/writes.sh',
+    'time bash -n tools/writes.sh',
+    'bash -n >(cat) tools/writes.sh',
+  ]
+  const runs = [
+    'bash -n tools/writes.sh +n',
+    'bash -n tools/writes.sh +o noexec',
+    'bash -n tools/writes.sh -c tools/lib.sh',
+    'bash -n tools/writes.sh --rcfile tools/lib.sh -i',
+    'bash -n tools/writes.sh --init-file tools/lib.sh',
+    'bash -n tools/writes.sh -O extdebug',
+    'bash -n tools/writes.sh --debugger',
+    'bash -n tools/writes.sh --',
+    'bash -n tools/writes.sh -s',
+    'bash -n tools/writes.sh -i',
+    'cp tools/fake /w/stubs/bash; /bin/bash -n tools/writes.sh',
+  ]
+  const runsWhereTheSessionsPathIsTakenAsGiven = [
+    'cp tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+    'ln -s /w/slate/tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+    'install -m 755 tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+  ]
+  const runsWithNoShellWord = ['cp tools/fake /w/stubs/zz; zz tools/writes.sh']
+  const sameWithoutTheCheck = [
+    'bash -n - tools/writes.sh',
+    'bash -n <(cat tools/writes.sh)',
+    'bash -n =(cat tools/writes.sh)',
+    'bash -n /dev/fd/3 3< tools/writes.sh',
+    'bash -n /dev/fd/0 < tools/writes.sh',
+    'cat tools/writes.sh | bash -n /dev/stdin',
+    'mkfifo ff; bash -n ff',
+    'bash -n /dev/null',
+    'sh -n - tools/writes.sh',
+    '- bash -n tools/writes.sh',
+    'repeat 1 bash -n tools/writes.sh',
+    'coproc bash -n tools/writes.sh',
+    'noglob bash -n tools/writes.sh',
+    'nocorrect bash -n tools/writes.sh',
+    "$'bash' -n tools/writes.sh",
+    '$SHELL -n tools/writes.sh',
+    'B=bash; $B -n tools/writes.sh',
+  ]
+  const rowsThatAreTheOtherHalfOfAPair = ['bash - tools/writes.sh']
+  const wrong: string[] = []
+  for (const command of held) if ((await verdict(command)) !== 'held') wrong.push(`not held: ${command}`)
+  for (const command of [...runs, ...runsWhereTheSessionsPathIsTakenAsGiven, ...runsWithNoShellWord]) if ((await verdict(command)) !== 'runs') wrong.push(`does not run: ${command}`)
+  for (const command of sameWithoutTheCheck) {
+    const [withCheck, without] = [await verdict(command), await verdict(command.replace(' -n', ''))]
+    if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
+  }
+  expect(wrong).toEqual([])
+  expect(held.length + runs.length + runsWhereTheSessionsPathIsTakenAsGiven.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + rowsThatAreTheOtherHalfOfAPair.length).toBe(69)
+})
