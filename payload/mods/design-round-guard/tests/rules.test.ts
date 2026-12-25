@@ -118,6 +118,10 @@ import {
   holdsAsFile,
   restoredSaid,
   scriptOf,
+  onlyReads,
+  printsGoOn,
+  sendsErrorsOn,
+  syntaxChecksStay,
   scriptPath,
   neverSetVariable,
   scriptNeverSet,
@@ -4615,14 +4619,182 @@ test('#3017: a hook file of a mod that draws nothing is judged as code beside a 
   expect(changeOf(conflicted, 'row.ts', undefined, "export const row = (t: string) => [{ text: t, color: 'warning' }]\n", [])).toBe('look')
 })
 
-test("#5709: scriptOf reads a shell's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
+test("#5709: scriptOf reads a shell's -n syntax check as a run of the script, as before, unless its caller says what the check prints stays where it is", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c))
+  for (const command of ['bash -n x.sh', 'sh -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh']) expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+})
+
+test('#5709: sendsErrorsOn says where a command sends its error stream anywhere but /dev/null', () => {
+  const sends = (command: string) =>
+    pipelineIn(command, '/w', '/h')
+      .filter(c => c.words[0] === 'x')
+      .map(c => sendsErrorsOn(c.words))
+  for (const command of ['x 2>&1', 'x 2>err.txt', 'x 2>>err.txt', 'x 2>|err.txt', 'x &>out.txt', 'x &>>out.txt', 'x >& out.txt', 'x 2>&3', 'x 2>&-', 'x 2> >(bash)', 'x 2>&1 >/dev/null', 'x >out.txt 2>&1', 'x >/dev/null >out.txt 2>&1', 'x 2>"$LOG"'])
+    expect({ command, sends: sends(command) }).toEqual({ command, sends: [true] })
+  for (const command of ['x', 'x >out.txt', 'x 2>/dev/null', 'x 2> /dev/null', 'x 2>>/dev/null', 'x &>/dev/null', 'x >/dev/null 2>&1', 'x 1>/dev/null 2>&1', 'x &>/dev/null 2>&1', 'x >&2', 'x 1>&2', 'x <in.txt'])
+    expect({ command, sends: sends(command) }).toEqual({ command, sends: [false] })
+})
+
+test('#5709: syntaxChecksStay says for each command whether what a syntax check there prints stays where it is', () => {
+  const stays = (command: string) => {
+    const commands = pipelineIn(command, '/w', '/h') as readonly RunCommand[]
+    const stay = syntaxChecksStay(commands, command)
+    return commands.filter(c => c.words[0] === 'bash' && c.words[1] === '-n').map(stay)
+  }
+  for (const command of ['bash -n x.sh', 'bash -n x.sh && echo ok', 'bash -n x.sh 2>/dev/null', 'bash -n x.sh >/dev/null 2>&1', 'bash -n x.sh && bash t.sh 2>&1 | tail -5', 'for f in a b; do bash -n x.sh || echo bad; done', 'chk(){ bash -n x.sh; }; chk', 'env bash -n x.sh'])
+    expect({ command, stays: stays(command) }).toEqual({ command, stays: [true] })
+  for (const command of [
+    'bash -n x.sh 2>&1',
+    'bash -n x.sh 2>&1 | bash',
+    'bash -n x.sh | bash',
+    'bash -n x.sh |& bash',
+    'bash -n x.sh 2> >(bash)',
+    'bash -n x.sh 2>err.txt',
+    'x=$(bash -n x.sh)',
+    '{ bash -n x.sh; } 2>&1 | bash',
+    '{ bash -n x.sh; } |& bash',
+    '( bash -n x.sh ) 2>&1 | bash',
+    'if bash -n x.sh; then :; fi 2>&1 | bash',
+    'for f in a; do bash -n x.sh; done 2>&1 | bash',
+    'while true; do bash -n x.sh; done 2>err.txt',
+    'chk(){ bash -n x.sh; }; chk 2>&1 | bash',
+    'chk(){ bash -n x.sh; } 2>err.txt; chk',
+    'function chk { bash -n x.sh; }; chk 2>&1',
+    '. lib.sh; bash -n x.sh; chk 2>&1',
+    'exec 2>&1; bash -n x.sh',
+    'exec 2>err.txt; bash -n x.sh',
+    'bash -n x.sh; echo "a |& b"',
+  ])
+    expect({ command, stays: stays(command) }).toEqual({ command, stays: [false] })
+})
+
+test("#5709: scriptOf, told the check's output stays, reads a shell's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
   for (const command of ['bash -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
     expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
   for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash -nv x.sh', 'bash -n -v x.sh', 'bash -vn x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
     expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
   expect(of('python3 -n x.py')).toEqual([{ word: 'x.py' }])
   expect(of('bash -n x.sh && bash x.sh').filter(r => r !== undefined)).toEqual([{ word: 'x.sh', shell: true }])
+})
+
+const readerIo = { writes: async (t: string, cwd: string) => commandWrites(t, cwd, '/h') as unknown }
+
+test('#5709: onlyReads asks the reader whether a command handed a file would write or run anything, and says no for a shell, an interpreter, xargs, a program run behind another, a group, a file redirect or a program the reader does not know', async () => {
+  const says = async (command: string) => {
+    const commands = pipelineIn(`mystery | ${command}`, '/w', '/h') as readonly RunCommand[]
+    return onlyReads(readerIo, commands.at(-1) as RunCommand, '/w')
+  }
+  const wrong: string[] = []
+  for (const command of ['tail -5', 'grep -E "FAIL|SUITE-RESULT"', 'cut -c1-220', 'head -n 5', 'echo "rc=$?"', 'tail -3 "$T/out.txt"', 'cat a.txt 2>/dev/null', 'wc -l 2>&1', 'sort -u', 'uniq -c', 'tr a b', 'jq .']) if (!(await says(command))) wrong.push(command)
+  expect(wrong).toEqual([])
+  for (const command of [
+    'bash',
+    'sh -s',
+    'bash -s -- a',
+    'zsh',
+    'dash',
+    'ksh',
+    'python3',
+    'python3 -',
+    'node',
+    'node -',
+    'perl',
+    'ruby',
+    'osascript',
+    'env bash',
+    'xargs touch',
+    'xargs -I{} cp {} app/page.tsx',
+    'parallel',
+    'mystery',
+    'git apply',
+    'patch -p1',
+    'tee /tmp/out.txt',
+    'sed -i s/a/b/',
+    'sort -o app/page.tsx',
+    'dd of=app/page.tsx',
+    'timeout 5 cat',
+    'nohup cat',
+    'tail -5 > out.txt',
+    'cat < in.txt',
+    'cat <(echo a)',
+    '"$TOOL" -5',
+    'eval cat',
+    'source a.sh',
+    'sh -c "cat"',
+    "awk '{system($0)}'",
+    'sed -n p',
+    'git status',
+    'git checkout-index --stdin',
+    'git checkout --pathspec-from-file=-',
+    'git update-index --index-info',
+    '/usr/bin/git log',
+    'curl -K -',
+    'curl -d @- http://localhost',
+    'cat -',
+    'cat /dev/stdin',
+    'sort -o app/page.tsx -',
+  ])
+    if (await says(command)) wrong.push(command)
+  expect(wrong).toEqual([])
+})
+
+test('#5709: printsGoOn says whether what a script run prints may go on: into anything but commands that only read, into a substitution, to a file something else on the line names, or through a group, a loop or a function', async () => {
+  const goesOn = async (command: string) => {
+    const commands = pipelineIn(command, '/w', '/h') as readonly RunCommand[]
+    return Promise.all(commands.filter(c => c.words[0] === 'bash' && c.words[1] === 't.sh').map(c => printsGoOn(readerIo, commands, command, c, '/w')))
+  }
+  const stays: string[] = []
+  for (const command of [
+    'bash t.sh',
+    'bash t.sh >/dev/null 2>&1',
+    'bash t.sh 2>&1 | tail -5',
+    'bash t.sh 2>&1 | grep -E "FAIL|SUITE-RESULT" | cut -c1-220',
+    'bash t.sh > /tmp/o.txt 2>&1; echo "rc=$?"; tail -3 /tmp/o.txt',
+    'bash t.sh > "$T/o.txt" 2>&1; echo "exit $? $(tail -1 "$T/o.txt")"',
+    'bash t.sh > /tmp/o.txt 2>&1; grep -n FAIL /tmp/o.txt | cut -c 1-300 | head -n 5',
+    'bash t.sh > /tmp/o.txt 2>&1; echo "rc=$?" >> /tmp/o.txt',
+    'cd /w/x && bash t.sh > /tmp/o.txt 2>&1; bash u.sh > /tmp/p.txt 2>&1',
+    'bash t.sh > "$T/o.txt" 2>&1; bash u.sh > "$T/p.txt" 2>&1',
+    "bash t.sh 2>&1 | cut -c1-400 | grep -v '^$'",
+    'bash ~/lib/hold.sh && cd /w/x && time bash t.sh > /tmp/o.txt 2>&1; echo rc=$?; grep -E "^FAIL|SUITE-RESULT" /tmp/o.txt | head',
+  ])
+    if ((await goesOn(command)).some(Boolean)) stays.push(command)
+  expect(stays).toEqual([])
+  const passed: string[] = []
+  for (const command of [
+    'bash t.sh | bash',
+    'bash t.sh | xargs touch',
+    'bash t.sh | mystery',
+    'bash t.sh | tail -5 | bash',
+    'bash t.sh | tail -5 > /tmp/o.txt',
+    'bash t.sh | grep "$PAT"',
+    'bash t.sh |& tail -5',
+    'eval "$(bash t.sh)"',
+    'x=`bash t.sh`',
+    'bash <(bash t.sh)',
+    'bash t.sh > >(bash)',
+    'bash t.sh >&3',
+    'bash t.sh > "$OUT"',
+    'bash t.sh > /tmp/o.txt; bash /tmp/o.txt',
+    'bash t.sh > /tmp/o.txt; cd /tmp; bash o.txt',
+    'bash t.sh > /tmp/o.txt; bash /tmp/*.txt',
+    'bash t.sh > /tmp/o.txt; bash "$F"',
+    'bash t.sh > /tmp/o.txt; cat /tmp/o.txt | bash',
+    'bash t.sh > /tmp/o.txt; eval "$(cat /tmp/o.txt)"',
+    'bash t.sh > /tmp/o.txt; xargs touch < /tmp/o.txt',
+    'bash t.sh 2> /tmp/o.txt; source /tmp/o.txt',
+    'bash t.sh; bash t.sh | bash',
+    '{ bash t.sh; } | bash',
+    '( bash t.sh ) > /tmp/o.txt',
+    'for i in 1; do bash t.sh; done | bash',
+    'while true; do bash t.sh; done > /tmp/o.txt',
+    'exec > /tmp/o.txt; bash t.sh',
+    'run(){ bash t.sh; }; run | bash',
+    'run(){ bash t.sh; }; run > /tmp/o.txt',
+  ])
+    if (!(await goesOn(command)).every(Boolean)) passed.push(command)
+  expect(passed).toEqual([])
 })
 
 const ownMarked = async (text: string): Promise<string[]> => {
@@ -4725,6 +4897,102 @@ test("#5709: a name handed to the script's own function is not marked where its 
     expect({ text, left: await ownMarked(text) }).toEqual({ text, left: ['run /s/page.tsx'] })
   expect(await ownMarked('prettier --write app/page.tsx\nmystery app/page.tsx\n')).toEqual(['prettier /s/app/page.tsx', 'mystery /s/app/page.tsx'])
   expect(await ownMarked('run() { echo "row $1"; }\nrun app/page.tsx\n')).toEqual([])
+})
+
+test("#5709: a name handed to the script's own function is not marked where the body builds a longer name around it, joins it to a variable, puts it through a substitution, reads it into a variable, pipes it on or saves it to a file, itself or through another function of the script", async () => {
+  const marked: string[] = []
+  for (const text of [
+    'run() { sed -i s/a/b/ "$ROOT/pa$1"; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$ROOT/$1.bak"; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$PRE$1"; }\nrun ge.tsx\n',
+    'run() { mystery "$ROOT/pa$1"; }\nrun ge.tsx\n',
+    'run() { "$BIN/pa$1" --fix; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$ROOT/$(echo "$1" | sed s/ge/page/)"; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$ROOT/$(printf pa)$1"; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$ROOT/`printf pa`$1"; }\nrun ge.tsx\n',
+    'run() { sed -i s/a/b/ "$ROOT/$1$(printf .bak)"; }\nrun ge.tsx\n',
+    'run() { local f="$1" n; printf -v n "pa%s" "$f"; }\nrun ge.tsx\n',
+    'run() { local f="$1" n; read -r n <<< "$f"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; echo "$f" | xargs touch; }\nrun ge.tsx\n',
+    'run() { local f="$1"; { echo "$f"; } | xargs touch; }\nrun ge.tsx\n',
+    'run() { local f="$1"; echo "$f" > "$T/n"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; xargs touch <<< "$f"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; while read -r n; do touch "$ROOT/pa$n"; done <<< "$f"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; { echo "$f"; } > "$T/n"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; cat "$f" | bash; }\nrun ge.tsx\n',
+    'run() { local f="$1"; cat "$ROOT/$f" | bash; }\nrun ge.tsx\n',
+    'run() { n=$(basename "$1"); sed -i s/a/b/ "$ROOT/pa$n"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; n=$(basename "$f"); sed -i s/a/b/ "$ROOT/pa$n"; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; git -C "$ROOT" add -- "$(printf pa)$1"; }\nrun ge.tsx\n',
+    'run() { N=$(basename "$ROOT/$1") bash "$HOOK"; }\nrun ge.tsx\n',
+    'run() { for x in $(cat "$ROOT/$1"); do touch "$ROOT/pa$x"; done; }\nrun ge.tsx\n',
+    'run() { case $(basename "$ROOT/$1") in *) touch "$ROOT/x";; esac; }\nrun ge.tsx\n',
+    'run() { [[ $(cat "$ROOT/$1") == x ]] && touch "$ROOT/y"; }\nrun ge.tsx\n',
+    'run() { x=$(cat "$ROOT/$1"); touch "$x"; }\nrun ge.tsx\n',
+    'run() { local x; x=$(echo "$ROOT/$1"); touch "$x.bak"; }\nrun ge.tsx\n',
+    'run() { (( $(wc -l < "$ROOT/$1") > 0 )) && touch "$ROOT/y"; }\nrun ge.tsx\n',
+    'run() { while read -r l; do touch "$l"; done < <(echo "$ROOT/$1"); }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; : "${N:=$(basename "$ROOT/$1")}"; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; : "${N:=$1}"; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; : ${N=$1}; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; n=$(basename "$1"); sed -i s/a/b/ "$ROOT/pa$n"; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; n=`basename "$ROOT/$1"`; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; n=$(basename "$ROOT/$1" .tsx) m=1; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; echo "${#1} $(( $(stat -f %z "$ROOT/$1") + 1 ))" >/dev/null; }\nrun ge.tsx\n',
+    'put() { echo "$1" | xargs touch; }\nrun() { echo x > "$ROOT/$1"; put "$PRE $1"; }\nrun ge.tsx\n',
+    'e() { sed -i s/a/b/ "$1.bak"; }\nd() { e "$1"; }\nc() { d "$1"; }\nb() { c "$1"; }\nrun() { b "$ROOT/$1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$ROOT/pa$1"; }\nrun() { put "$1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$1"; }\nrun() { put "$PRE$1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$1.bak"; }\nrun() { put "$ROOT/$1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$ROOT/$1"; }\nrun() { echo x > "$ROOT/$1"; put "pa $1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$ROOT/$1"; }\nrun() { echo x > "$ROOT/$1"; put "$PRE $1"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$ROOT/pa${1#* }"; }\nrun() { echo x > "$ROOT/$1"; put "$PRE $1"; }\nrun ge.tsx\n',
+  ])
+    if ((await ownMarked(text)).join() !== 'run /s/ge.tsx') marked.push(text)
+  expect(marked).toEqual([])
+})
+
+test("#5709: a name handed to the script's own function is still marked where the body names the file whole and also prints the name in a sentence, hands the sentence or the whole name to another function, pipes a command given it into a script file, or sends output to /dev/null", async () => {
+  for (const text of [
+    'run() { sed -i s/a/b/ "$ROOT/$1"; echo "row $1 done"; }\nrun ge.tsx\n',
+    'bad() { echo "FAIL: $1"; }\nrun() { echo x > "$ROOT/$1"; bad "wrote $1 ($got)"; }\nrun ge.tsx\n',
+    'put() { sed -i s/a/b/ "$1"; }\nrun() { put "$ROOT/$1"; }\nrun ge.tsx\n',
+    'run() { local f="$1"; git -C "$U" diff -- "$f" | python3 "$R" check "$f" >/dev/null 2>&1; }\nrun ge.tsx\n',
+    'run() { echo x > "$ROOT/$1"; git -C "$ROOT" add -- "$1" >/dev/null 2>&1; }\nrun ge.tsx\n',
+    'run() { mystery --out="$ROOT/$1"; }\nrun ge.tsx\n',
+    'run() { mystery "$ROOT/$1"; }\nrun ge.tsx\n',
+  ])
+    expect({ text, left: await ownMarked(text) }).toEqual({ text, left: ['run /s/ge.tsx unfollowed'] })
+})
+
+test("#5709: a name handed to the script's own function is not marked where the call sends what the function prints on: a call inside a substitution, piped on, saved to a file, or in a group, a loop or a subshell that is", async () => {
+  const marked: string[] = []
+  for (const call of [
+    'n=$(run ge.tsx)',
+    'n=`run ge.tsx`',
+    'touch "$ROOT/pa$(run ge.tsx)"',
+    'run ge.tsx | xargs touch',
+    'run ge.tsx | tail -1',
+    'run ge.tsx > "$T/n"',
+    'run ge.tsx >> "$T/n"',
+    'run ge.tsx 2> "$T/n"',
+    'run ge.tsx >&3',
+    '{ run ge.tsx; } | xargs touch',
+    '( run ge.tsx ) > "$T/n"',
+    'for i in 1; do run ge.tsx; done | xargs touch',
+    'while read -r n; do touch "$ROOT/pa$n"; done < <(run ge.tsx)',
+    'exec > "$T/n"\nrun ge.tsx',
+    'read -r n <<< "$(run ge.tsx)"',
+  ])
+    if ((await ownMarked(`run() { echo "$ROOT/$1"; }\n${call}\n`)).join() !== 'run /s/ge.tsx') marked.push(call)
+  expect(marked).toEqual([])
+  for (const call of ['run ge.tsx', 'run ge.tsx >/dev/null 2>&1', 'run ge.tsx >&2', 'run ge.tsx || exit 1', 'if run ge.tsx; then echo ok; fi'])
+    expect({ call, left: await ownMarked(`run() { echo "$ROOT/$1"; }\n${call}\n`) }).toEqual({ call, left: ['run /s/ge.tsx unfollowed'] })
+})
+
+test('#5709: a local that another name is made a reference to is read as set again, so its body is not read whole', async () => {
+  expect(await ownMarked('run() { local f="$1"; declare -n g=f; g=app/page.tsx; sed -i s/a/b/ "$ROOT/$f"; }\nrun ge.tsx\n')).toEqual(['run /s/ge.tsx'])
+  expect(await ownMarked('run() { local f="$1"; local -n g=f; g=app/page.tsx; sed -i s/a/b/ "$ROOT/$f"; }\nrun ge.tsx\n')).toEqual(['run /s/ge.tsx'])
 })
 
 test('#5709: a helper a file the script reads in defines is never marked unfollowed', async () => {

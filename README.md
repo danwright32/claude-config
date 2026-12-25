@@ -19374,15 +19374,21 @@ tool: `mystery "x \$(a | b) y"` runs), unless it names a look changing file anyw
 where it is judged as before and held, as is a word with no mark or with anything but the reader's
 own `true` for one,
 and since #5709 a shell's syntax check of a script (`bash -n x.sh`, with only `-e`, `-u` or
-`-x` beside the `-n`) read as running nothing, and in a suite (a script named `test-*.sh`) a screen
-file name handed to a function of the script's own, whose body is read whole and followed to no
-write of that name and no program the reader does not know, left out where no file on disk or
-tracked by git anywhere in the checkout has a path ending with that name (a suite's fixture name,
+`-x` beside the `-n`) read as running nothing where what the check prints stays where it is (its
+errors sent nowhere but /dev/null, the check not piped on and inside no substitution), and in a
+suite the command itself runs (a script named `test-*.sh` that git tracks in the checkout) a screen
+file name handed to a function of the script's own, whose body is read whole and names a file with
+it only as the whole last part of that file's path, left out where no file on disk or tracked by
+git anywhere in the checkout has a path ending with that name (a suite's fixture name,
 `removal no "jsx row" a.jsx`), a `local` at the top of the body that only names what it was handed
-read through for it, while any other script, a name some file's path ends with (`page.tsx` beside
-any `app/page.tsx`), a helper followed to a write of the name or to a program handed it, a body
-not read whole, a helper from a file read in, and a name that may run a program are judged as
-before (what this leaves open is in docs/mods-design.md under #5709),
+read through for it, while any other script, a suite git does not track, a name some file's path
+ends with (`page.tsx` beside any `app/page.tsx`), a helper that builds a longer name around the
+word, joins it, puts it through a substitution, reads it into a variable, pipes it on or saves it,
+a helper followed to a write of the name or to a program handed it, a call whose printed output is
+piped, substituted or saved, a run of the suite whose printed output is piped into anything but
+commands that only read, taken into a substitution or saved to a file something else on the line
+may run, a body not read whole, a helper from a file read in, and a name that may run a program
+are judged as before (what this leaves open is in docs/mods-design.md under #5709),
 while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
 caught), a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and

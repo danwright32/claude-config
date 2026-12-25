@@ -237,7 +237,8 @@ const saidOf = async ($: Parameters<typeof call>[0], command: string) => ({ comm
 const heldOf = async ($: Parameters<typeof call>[0], command: string) => ({ command, held: refusalOf(await call($, { tool: 'Bash', command })).includes(SKIP_QUESTION) })
 
 test("#5709: a shell's -n syntax check of a script, which runs nothing, runs unasked", withKit, async ($, on) => {
-  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", ...REMOVAL_SUITES } })
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/tools/run-checks.sh': 'bash -n tools/writes.sh\n', ...REMOVAL_SUITES } })
+  w.ctl.untracked = FIXTURE_NAMES.map(n => `/w/slate/${n}`)
   const commands = [
     'bash -n tools/writes.sh',
     'sh -n tools/writes.sh',
@@ -245,6 +246,12 @@ test("#5709: a shell's -n syntax check of a script, which runs nothing, runs una
     'bash -nx tools/writes.sh',
     'bash -n payload/hooks/test-whole.sh',
     'cd payload/hooks && bash -n test-whole.sh && echo syntax ok',
+    'bash -n tools/writes.sh 2>/dev/null',
+    'bash -n tools/writes.sh >/dev/null 2>&1',
+    'bash -n tools/writes.sh &>/dev/null',
+    'bash -n tools/writes.sh || echo "SYNTAX tools/writes.sh"; echo done; git status --short',
+    'bash -n tools/writes.sh && bash payload/hooks/test-whole.sh 2>&1 | tail -5',
+    'bash tools/run-checks.sh',
   ]
   for (const command of commands) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(commands.length)
@@ -269,8 +276,47 @@ test('#5709: a shell that runs the script is held as before, and so is -n beside
   expect(w.ran).toEqual([])
 })
 
+test("#5709: a -n syntax check is held as a run of the script, as before, where what it prints may go on: its error stream sent anywhere but /dev/null, the check piped on or inside a substitution, or a group, a subshell, a loop, a function, an exec or a script around it sending its errors on", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/tools/run-checks.sh': 'bash -n tools/writes.sh\n' } })
+  const unheld: string[] = []
+  for (const command of [
+    'bash -n tools/writes.sh 2>&1 | bash',
+    'sh -n tools/writes.sh 2>&1 | sh',
+    'bash -n tools/writes.sh |& bash',
+    'bash -n tools/writes.sh 2> >(bash)',
+    'eval "$(bash -n tools/writes.sh 2>&1)"',
+    'bash -c "$(bash -n tools/writes.sh 2>&1)"',
+    'bash <(bash -n tools/writes.sh 2>&1)',
+    'bash -n tools/writes.sh 2>err.txt; bash err.txt',
+    'bash -n tools/writes.sh 2>>err.txt',
+    'bash -n tools/writes.sh > out.txt 2>&1',
+    'bash -n tools/writes.sh &> out.txt',
+    'bash -n tools/writes.sh >& out.txt',
+    'bash -n tools/writes.sh 2>&1 >/dev/null | bash',
+    'bash -n tools/writes.sh 2>&3',
+    'bash -n tools/writes.sh 2>&1',
+    'bash -n tools/writes.sh 2>&1 | tail -3',
+    'bash -n tools/writes.sh | tail -3',
+    'x=$(bash -n tools/writes.sh); echo "$x"',
+    '{ bash -n tools/writes.sh; } 2>&1 | bash',
+    '{ bash -n tools/writes.sh; } |& bash',
+    '( bash -n tools/writes.sh ) 2>&1 | bash',
+    'if bash -n tools/writes.sh; then :; fi 2>&1 | bash',
+    'for f in a; do bash -n tools/writes.sh; done 2>&1 | bash',
+    'chk(){ bash -n tools/writes.sh; }; chk 2>&1 | bash',
+    'exec 2>&1; bash -n tools/writes.sh',
+    'bash tools/run-checks.sh 2>&1 | tail -3',
+    'bash tools/run-checks.sh 2>err.txt',
+  ])
+    if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
 const heldAll = async ($: Parameters<typeof call>[0], scripts: Record<string, string>) => {
-  for (const path of Object.keys(scripts)) expect({ path, held: (await run($, path)).includes(SKIP_QUESTION) }).toEqual({ path, held: true })
+  const unheld: string[] = []
+  for (const path of Object.keys(scripts)) if (!(await run($, path)).includes(SKIP_QUESTION)) unheld.push(path)
+  expect(unheld).toEqual([])
 }
 
 test("#5709: a suite's own helper, read whole and followed to no write of a screen file name it is handed, runs unasked where no file on disk or tracked in the checkout ends with that name", withKit, async ($, on) => {
@@ -459,4 +505,183 @@ test("#5709: a new file among a mod's hooks, handed to a suite helper that is fo
   w.ctl.shell = { [hook]: 'export const New = () => <Text>new</Text>\n' }
   const said = await run($, 'tools/test-joined-hook.sh')
   expect({ asked: said.includes(SKIP_QUESTION), names: said.includes('payload/mods/demo/hooks/new.tsx'), ran: w.ran.length }).toEqual({ asked: true, names: true, ran: 1 })
+})
+
+const BUILT_NAMES = ['ge.tsx', 'zz.tsx', 'new.tsx'].map(n => `/w/slate/${n}`)
+const BUILT: Record<string, Record<string, string>> = {
+  'puts text before or after the name, or a variable straight against it': {
+    'tools/test-built-before.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/pa$1"; }\nsave ge.tsx',
+    'tools/test-built-before-local.sh': 'save(){ local f="$1"; sed -i "" s/x/y/ "$ROOT/pa$f"; }\nsave ge.tsx',
+    'tools/test-built-redirect.sh': 'save(){ printf x > "$ROOT/app/pa$1"; }\nsave ge.tsx',
+    'tools/test-built-braces.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/pa${1}"; }\nsave ge.tsx',
+    'tools/test-built-prettier.sh': 'save(){ prettier --write "$ROOT/pa$1"; }\nsave ge.tsx',
+    'tools/test-built-rm.sh': 'drop(){ rm -f "$ROOT/pa$1"; }\ndrop ge.tsx',
+    'tools/test-built-tee.sh': 'save(){ echo x | tee "$ROOT/pa$1" >/dev/null; }\nsave ge.tsx',
+    'tools/test-built-cp.sh': 'save(){ cp "$TPL" "$ROOT/pa$1"; }\nsave ge.tsx',
+    'tools/test-built-mystery.sh': 'run(){ mystery "$ROOT/pa$1"; }\nrun ge.tsx',
+    'tools/test-built-node.sh': 'gen(){ node scripts/gen.mjs "pa$1"; }\ngen ge.tsx',
+    'tools/test-built-after.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/$1.bak"; }\nsave ge.tsx',
+    'tools/test-built-variable.sh': 'save(){ sed -i "" s/x/y/ "$PRE$1"; }\nsave ge.tsx',
+    'tools/test-built-program.sh': 'run(){ "$BIN/pa$1" --fix; }\nrun ge.tsx',
+  },
+  'joins two words it was handed': {
+    'tools/test-two-words.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/$1$2"; }\nsave pa ge.tsx',
+    'tools/test-two-words-local.sh': 'save(){ local a="$1" b="$2"; sed -i "" s/x/y/ "$ROOT/$a$b"; }\nsave pa ge.tsx',
+    'tools/test-two-words-turned.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/app/$2$1"; }\nsave ge.tsx pa',
+  },
+  'puts the name through a substitution': {
+    'tools/test-renames.sh': 'save(){ local f="$1"; sed -i "" s/x/y/ "$ROOT/$(echo "$f" | sed s/zz/page/)"; }\nsave zz.tsx',
+    'tools/test-renames-bare.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/$(echo "$1" | sed s/zz/page/)"; }\nsave zz.tsx',
+    'tools/test-renames-backticks.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/`echo "$1" | sed s/zz/page/`"; }\nsave zz.tsx',
+    'tools/test-built-by-output.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/$(printf pa)$1"; }\nsave ge.tsx',
+    'tools/test-built-by-backticks.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/`printf pa`$1"; }\nsave ge.tsx',
+    'tools/test-built-by-output-after.sh': 'save(){ sed -i "" s/x/y/ "$ROOT/$1$(printf .bak)"; }\nsave ge.tsx',
+    'tools/test-renames-process.sh': 'save(){ printf x > "$ROOT/$1"; xargs touch < <(echo "$1" | sed s/zz/page/); }\nsave zz.tsx',
+  },
+  'reads the name into another variable, pipes it on or saves it to a file': {
+    'tools/test-printf-v.sh': 'save(){ local f="$1" n; printf -v n "pa%s" "$f"; sed -i "" s/x/y/ "$ROOT/$n"; }\nsave ge.tsx',
+    'tools/test-read-here.sh': 'save(){ local f="$1" n; read -r n <<< "pa$f"; sed -i "" s/x/y/ "$ROOT/$n"; }\nsave ge.tsx',
+    'tools/test-read-loop.sh': 'say(){ local f="$1"; echo "$f" | while read -r n; do sed -i "" s/x/y/ "$ROOT/pa$n"; done; }\nsay ge.tsx',
+    'tools/test-piped-on.sh': 'say(){ local f="$1"; echo "$f" | sed s/zz/page/ | xargs touch; }\nsay zz.tsx',
+    'tools/test-group-piped.sh': 'say(){ local f="$1"; { echo "$f"; } | xargs touch; }\nsay zz.tsx',
+    'tools/test-piped-to-stdin-shell.sh': 'say(){ local f="$1"; echo "touch pa$f" | bash; }\nsay ge.tsx',
+    'tools/test-saved.sh': 'say(){ local f="$1"; echo "$f" > "$T/n"; touch "$ROOT/pa$(cat "$T/n")"; }\nsay ge.tsx',
+    'tools/test-here-string.sh': 'say(){ local f="$1"; xargs touch <<< "$f"; }\nsay zz.tsx',
+    'tools/test-here-string-loop.sh': 'say(){ local f="$1"; while read -r n; do touch "$ROOT/pa$n"; done <<< "$f"; }\nsay ge.tsx',
+    'tools/test-group-saved.sh': 'say(){ local f="$1"; { echo "$f"; } > "$T/n"; touch "$ROOT/pa$(cat "$T/n")"; }\nsay ge.tsx',
+    'tools/test-piped-in-as-script.sh': 'say(){ local f="$1"; cat "$ROOT/$f" | bash; }\nsay ge.tsx',
+    'tools/test-assigned-output.sh': 'say(){ n=$(basename "$1"); sed -i "" s/x/y/ "$ROOT/pa$n"; }\nsay ge.tsx',
+    'tools/test-assigned-output-local.sh': 'say(){ local f="$1"; n=$(basename "$f"); sed -i "" s/x/y/ "$ROOT/pa$n"; }\nsay ge.tsx',
+    'tools/test-substituted-into-a-setting.sh': 'say(){ N=$(basename "$ROOT/$1") bash "$HOOK"; }\nsay ge.tsx',
+    'tools/test-assigned-in-expansion.sh': 'say(){ printf x > "$ROOT/$1"; : "${N:=$1}"; sed -i "" s/x/y/ "$ROOT/pa$N"; }\nsay ge.tsx',
+    'tools/test-substituted-in-expansion.sh': 'say(){ printf x > "$ROOT/$1"; : "${N:=$(basename "$ROOT/$1")}"; }\nsay ge.tsx',
+    'tools/test-assigned-output-beside-a-write.sh': 'say(){ printf x > "$ROOT/$1"; n=$(basename "$1"); sed -i "" s/x/y/ "$ROOT/pa$n"; }\nsay ge.tsx',
+    'tools/test-substituted-to-git.sh': 'say(){ printf x > "$ROOT/$1"; git -C "$ROOT" add -- "$(printf pa)$1"; }\nsay ge.tsx',
+    'tools/test-piped-as-script.sh': 'say(){ local f="$1"; cat "$f" | bash; }\nsay ge.tsx',
+    'tools/test-nameref.sh': 'save(){ local f="$1"; declare -n g=f; g=app/page.tsx; sed -i "" s/x/y/ "$ROOT/$f"; }\nsave new.tsx',
+  },
+  'hands another function of the suite a built name, or one that function builds on': {
+    'tools/test-built-inner.sh': 'put(){ sed -i "" s/x/y/ "$ROOT/pa$1"; }\nsave(){ put "$1"; }\nsave ge.tsx',
+    'tools/test-built-outer.sh': 'put(){ sed -i "" s/x/y/ "$1"; }\nsave(){ put "$PRE$1"; }\nsave ge.tsx',
+    'tools/test-built-inner-cuts.sh': 'put(){ sed -i "" s/x/y/ "$(dirname "$1")/page.tsx"; }\nsave(){ put "$ROOT/$1"; }\nsave ge.tsx',
+    'tools/test-built-inner-sentence.sh': 'put(){ sed -i "" s/x/y/ "$ROOT/$1"; }\nsave(){ printf x > "$ROOT/$1"; put "pa $1"; }\nsave ge.tsx',
+    'tools/test-built-inner-live-sentence.sh': 'put(){ sed -i "" s/x/y/ "$ROOT/$1"; }\nsave(){ printf x > "$ROOT/$1"; put "$PRE $1"; }\nsave ge.tsx',
+    'tools/test-built-inner-sentence-cut.sh': 'put(){ sed -i "" s/x/y/ "$ROOT/pa${1#* }"; }\nsave(){ printf x > "$ROOT/$1"; put "$PRE $1"; }\nsave ge.tsx',
+    'tools/test-inner-pipes-a-sentence.sh': 'put(){ echo "$1" | xargs touch; }\nsave(){ printf x > "$ROOT/$1"; put "$PRE $1"; }\nsave ge.tsx',
+    'tools/test-built-deep.sh': 'e(){ sed -i "" s/x/y/ "$1.bak"; }\nd(){ e "$1"; }\nc(){ d "$1"; }\nb(){ c "$1"; }\nsave(){ b "$ROOT/$1"; }\nsave ge.tsx',
+    'tools/test-built-inner-held.sh': 'put(){ sed -i "" s/x/y/ "$1.bak"; }\nsave(){ put "$ROOT/$1"; }\nsave ge.tsx',
+  },
+  'prints the name where the call that runs it sends what it prints on: a call inside a substitution, piped on, saved to a file, or in a group or loop that is': {
+    'tools/test-call-substituted.sh': 'say(){ echo "$ROOT/$1"; }\nn=$(say ge.tsx)\nsed -i "" s/x/y/ "$ROOT/pa${n##*/}"',
+    'tools/test-call-backticks.sh': 'say(){ echo "$ROOT/$1"; }\nn=`say ge.tsx`\nsed -i "" s/x/y/ "$ROOT/pa${n##*/}"',
+    'tools/test-call-in-a-word.sh': 'say(){ echo "$ROOT/$1"; }\nsed -i "" s/x/y/ "$ROOT/pa$(say ge.tsx)"',
+    'tools/test-call-piped.sh': 'say(){ echo "$ROOT/$1"; }\nsay ge.tsx | sed s/ge/page/ | xargs touch',
+    'tools/test-call-saved.sh': 'say(){ echo "$ROOT/$1"; }\nsay ge.tsx > "$T/n"\ntouch "$ROOT/pa$(cat "$T/n")"',
+    'tools/test-call-appended.sh': 'say(){ echo "$ROOT/$1"; }\nsay ge.tsx >> "$T/n"',
+    'tools/test-call-group-piped.sh': 'say(){ echo "$ROOT/$1"; }\n{ say ge.tsx; } | xargs touch',
+    'tools/test-call-subshell-saved.sh': 'say(){ echo "$ROOT/$1"; }\n( say ge.tsx ) > "$T/n"',
+    'tools/test-call-loop-piped.sh': 'say(){ echo "$ROOT/$1"; }\nfor i in 1; do say ge.tsx; done | xargs touch',
+    'tools/test-call-process.sh': 'say(){ echo "$ROOT/$1"; }\nwhile read -r n; do touch "$ROOT/pa$n"; done < <(say ge.tsx)',
+    'tools/test-call-definition-saved.sh': 'say(){ echo "$ROOT/$1"; } > "$T/n"\nsay ge.tsx',
+    'tools/test-call-here-string.sh': 'say(){ echo "$ROOT/$1"; }\nread -r n <<< "$(say ge.tsx)"',
+  },
+}
+test('#5709: a suite helper that prints the name is held as before where the command that runs the suite sends what the suite prints on: into anything but commands the reader reads as only reading, inside a substitution, to a file something else on the line may run or read in, or through a group, a loop or a function', withKit, async ($, on) => {
+  const w = world($, on, { files: files({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' }) })
+  w.ctl.untracked = BUILT_NAMES
+  const unheld: string[] = []
+  for (const command of [
+    'bash tools/test-says.sh | bash',
+    'bash tools/test-says.sh | xargs touch',
+    'bash tools/test-says.sh | mystery',
+    'bash tools/test-says.sh | tail -5 | bash',
+    'bash tools/test-says.sh | tee /tmp/says.txt | tail -2',
+    'bash tools/test-says.sh | tail -5 > /tmp/says.txt',
+    'bash tools/test-says.sh | grep "$PAT"',
+    'bash tools/test-says.sh |& tail -5',
+    'eval "$(bash tools/test-says.sh)"',
+    'x=`bash tools/test-says.sh`; eval "$x"',
+    'bash <(bash tools/test-says.sh)',
+    'bash tools/test-says.sh > >(bash)',
+    'bash tools/test-says.sh > /tmp/says.txt; bash /tmp/says.txt',
+    'bash tools/test-says.sh > /tmp/says.txt; cd /tmp; bash says.txt',
+    'bash tools/test-says.sh > /tmp/says.txt; bash /tmp/s*.txt',
+    'bash tools/test-says.sh > /tmp/says.txt; cat /tmp/says.txt | bash',
+    'bash tools/test-says.sh > /tmp/says.txt; eval "$(cat /tmp/says.txt)"',
+    'bash tools/test-says.sh > /tmp/says.txt; xargs touch < /tmp/says.txt',
+    'bash tools/test-says.sh 2> /tmp/says.txt; source /tmp/says.txt',
+    'bash tools/test-says.sh &>> /tmp/says.txt; mystery /tmp/says.txt',
+    'bash tools/test-says.sh > "$OUT"',
+    'bash tools/test-says.sh >&3',
+    'bash tools/test-says.sh; bash tools/test-says.sh | bash',
+    '{ bash tools/test-says.sh; } | bash',
+    '( bash tools/test-says.sh ) > /tmp/says.txt',
+    'for i in 1; do bash tools/test-says.sh; done | bash',
+    'exec > /tmp/says.txt; bash tools/test-says.sh',
+    'run(){ bash tools/test-says.sh; }; run | bash',
+  ])
+    if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+test('#5709: the same suite still runs unasked where what it prints stays on the screen, goes to /dev/null, is piped only into commands the reader reads as only reading, or is saved to a file that nothing else on the line but such commands names', withKit, async ($, on) => {
+  const w = world($, on, { files: files({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' }) })
+  w.ctl.untracked = BUILT_NAMES
+  const commands = [
+    'bash tools/test-says.sh',
+    'bash tools/test-says.sh >/dev/null 2>&1',
+    'bash tools/test-says.sh && echo done',
+    'bash tools/test-says.sh 2>&1 | tail -5',
+    'bash tools/test-says.sh 2>&1 | grep -E "FAIL|SUITE-RESULT" | cut -c1-220 | head -8',
+    'bash tools/test-says.sh > /tmp/says.txt 2>&1; echo "exit $?"; tail -5 /tmp/says.txt; grep -c "^FAIL" /tmp/says.txt',
+    'bash tools/test-says.sh > /tmp/says.txt 2>&1; grep -n "FAIL" /tmp/says.txt | cut -c 1-300 | head -n 5',
+    'cd /w/slate && bash tools/test-says.sh > /tmp/says.txt 2>&1; echo "rc=$?" >> /tmp/says.txt',
+    'bash -n tools/test-says.sh && bash tools/test-says.sh; git status --short | tail -5',
+  ]
+  const held: string[] = []
+  for (const command of commands) if ((await heldOf($, command)).held) held.push(command)
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(commands.length)
+})
+
+for (const [how, scripts] of Object.entries(BUILT))
+  test(`#5709: a suite helper that ${how} is held as before, though no file on disk or in git ends with the name it was handed`, withKit, async ($, on) => {
+    const w = world($, on, { files: files(scripts) })
+    w.ctl.untracked = BUILT_NAMES
+    await heldAll($, scripts)
+    expect(w.ran).toEqual([])
+  })
+
+test('#5709: a suite helper that names the new file whole still runs unasked where it also prints the name in a sentence, hands the sentence or the whole name to another function of the suite, pipes a command given the name into a script file, or sends output to /dev/null', withKit, async ($, on) => {
+  const scripts: Record<string, string> = {
+    'tools/test-whole-inner.sh': 'put(){ sed -i "" s/x/y/ "$ROOT/$1"; }\nsave(){ put "$1"; }\nsave app/new.css',
+    'tools/test-whole-inner-held.sh': 'put(){ sed -i "" s/x/y/ "$1"; }\nsave(){ put "$ROOT/$1"; }\nsave app/new.css',
+    'tools/test-sentence.sh': 'bad(){ echo "FAIL: $1"; }\nsave(){ printf x > "$ROOT/$1"; bad "wrote $1 ($got)"; echo "row $1 done"; }\nsave app/new.css',
+    'tools/test-piped-to-script.sh': 'check(){ local f="$1"; git -C "$UNIT" diff -- "$f" | python3 "$READER" check "$f" >/dev/null 2>&1; }\ncheck app/new.tsx',
+    'tools/test-null.sh': 'save(){ printf x > "$ROOT/$1"; git -C "$ROOT" add -- "$1" >/dev/null 2>&1; }\nsave app/new.css',
+    'tools/test-flag-folder.sh': 'save(){ mystery --out="$ROOT/$1"; }\nsave app/new.css',
+    'tools/test-unknown-folder.sh': 'save(){ mystery "$ROOT/$1"; }\nsave app/new.css',
+  }
+  const w = world($, on, { files: files(scripts) })
+  w.ctl.untracked = NEW_NAMES
+  for (const path of Object.keys(scripts)) expect({ path, said: await run($, path) }).toEqual({ path, said: '' })
+  expect(w.ran.length).toBe(Object.keys(scripts).length)
+})
+
+test('#5709: only a suite git tracks in the checkout is read this way: one never added, one in another checkout, one the same command wrote, one another script runs, and one git cannot answer for are held as before', withKit, async ($, on) => {
+  const body = 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css'
+  const w = world($, on, { files: { ...files({ 'tools/test-joined-new.sh': body, 'tools/test-made.sh': 'echo old', 'tools/run-some.sh': 'bash tools/test-joined-new.sh' }), '/w/other/tools/test-joined-new.sh': `${body}\n` } })
+  const held = async (command: string) => refusalOf(await call($, { tool: 'Bash', command })).includes(SKIP_QUESTION)
+  w.ctl.untracked = NEW_NAMES
+  const tracked = await held('bash tools/test-joined-new.sh')
+  const inAnotherCheckout = await held('bash /w/other/tools/test-joined-new.sh')
+  const writtenByTheCommand = await held(`cat > tools/test-made.sh <<'EOF'\n${body}\nEOF\nbash tools/test-made.sh`)
+  const runByAnotherScript = await held('bash tools/run-some.sh')
+  w.ctl.untracked = [...NEW_NAMES, '/w/slate/tools/test-joined-new.sh']
+  const neverAdded = await held('bash tools/test-joined-new.sh')
+  w.ctl.untracked = NEW_NAMES
+  w.ctl.suiteTrackFails = true
+  const gitCannotSay = await held('bash tools/test-joined-new.sh')
+  expect({ tracked, inAnotherCheckout, writtenByTheCommand, runByAnotherScript, neverAdded, gitCannotSay, ran: w.ran.length }).toEqual({ tracked: false, inAnotherCheckout: true, writtenByTheCommand: true, runByAnotherScript: true, neverAdded: true, gitCannotSay: true, ran: 1 })
 })

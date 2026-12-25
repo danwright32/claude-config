@@ -1846,6 +1846,7 @@ export type RunCommand = {
   behind?: readonly string[]
   xargs?: boolean
   found?: readonly string[]
+  substitution?: true
 }
 
 // The words the shell reads as its own grammar where a command begins, which no expansion ever is,
@@ -1949,6 +1950,112 @@ export const onlyChecksSyntax = (words: readonly string[], script: string): bool
   return flags.length > 0 && flags.every(f => SYNTAX_CHECK_FLAGS.test(f)) && flags.some(f => f.includes('n'))
 }
 
+const OUT_TO = /^1?>[>|]?$/
+const ERRORS_TO = /^(?:2>[>|]?|&>>?|>&)$/
+export const sendsErrorsOn = (words: readonly string[]): boolean => {
+  let outToNull = false
+  for (const [i, w] of words.entries()) {
+    const toNull = words[i + 1] === '/dev/null'
+    if (OUT_TO.test(w)) outToNull = toNull
+    else if (ERRORS_TO.test(w)) {
+      if (!toNull) return true
+      if (!w.startsWith('2')) outToNull = true
+    } else if (w === '2>&1') {
+      if (!outToNull) return true
+    } else if (/^2>&/.test(w)) return true
+  }
+  return false
+}
+
+const CARRIES_OTHERS = new Set([...RESERVED, '(', ')', 'exec', 'eval', 'source', '.', 'trap', 'command', 'builtin'])
+const carriesOthers = (c: RunCommand): boolean => {
+  const first = c.words[0] ?? ''
+  return CARRIES_OTHERS.has(first) || /^[0-9]*[<>&]/.test(first) || /\(\)$/.test(first) || (c.behind?.length ?? 0) > 0
+}
+const definesOrReadsIn = (c: RunCommand): boolean => /\(\)$/.test(c.words[0] ?? '') || ['function', 'source', '.'].includes(c.words[0] ?? '')
+
+export const syntaxChecksStay = (commands: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
+  const senders = commands.filter(c => sendsErrorsOn(c.words))
+  const wide = text.includes('|&') || senders.some(carriesOthers) || (senders.length > 0 && commands.some(definesOrReadsIn))
+  return c => !wide && !c.substitution && !sendsErrorsOn(c.words) && !commands.some(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
+}
+
+const SAVES_TO = /^(?:[0-9]*>[>|]?|&>>?|>&)$/
+const SAVES_ELSEWHERE = /^[0-9]*>&(?:[3-9]|[1-9][0-9]+)$/
+const STAYS_OPEN = /^[0-9]*[<>]&[0-2-]$/
+const SENDS_WORD = /^(?:[0-9]*(?:>>?|>\||<<?<?|<>)|&>>?|>&|[0-9]*[<>]&[0-9-]+)$/
+const NOT_READ_AHEAD = /[$`*?[\]{}()<>|&;]/
+const READ_PROBE = '/zz5709/probe.txt'
+const TAKES_STANDARD_INPUT = /^(?:-|-[A-Za-z]-|--stdin|.*[=@]-|\/dev\/stdin|\/dev\/fd\/0)$/
+const savedIn = (c: RunCommand): number[] => c.words.flatMap((w, i) => (SAVES_ELSEWHERE.test(w) ? [i] : SAVES_TO.test(w) && c.words[i + 1] !== '/dev/null' ? [i + 1] : []))
+const holdsOthers = (c: RunCommand): boolean => {
+  const first = c.words[0] ?? ''
+  return CARRIES_OTHERS.has(first) || /^[0-9]*[<>&]/.test(first) || /\(\)$/.test(first)
+}
+const pipedOnFrom = (commands: readonly RunCommand[], c: RunCommand): RunCommand[] =>
+  commands.filter(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
+
+export type ReadsOnlyIo = { writes: (command: string, cwd: string) => Promise<unknown> }
+
+export const onlyReads = async (io: ReadsOnlyIo, c: RunCommand, at: string): Promise<boolean> => {
+  if (c.script || c.language || c.program !== undefined || c.xargs || c.found?.length || c.behind?.length || c.unread || holdsOthers(c)) return false
+  const plain: string[] = []
+  for (let i = 0; i < c.words.length; i++) {
+    const w = c.words[i] as string
+    if (STAYS_OPEN.test(w)) continue
+    if (/[<>]\(/.test(w)) return false
+    if (SENDS_WORD.test(w)) {
+      if (!SAVES_TO.test(w) || c.words[i + 1] !== '/dev/null') return false
+      i++
+      continue
+    }
+    plain.push(w)
+  }
+  if (!plain.length) return false
+  if ((plain[0] as string).split('/').pop() === 'git' || plain.some(w => TAKES_STANDARD_INPUT.test(w))) return false
+  const read = await io.writes(`${plain.map(w => `'${w.replace(/'/g, `'\\''`)}'`).join(' ')} ${READ_PROBE}`, at)
+  return typeof read === 'object' && read !== null && Object.values(read).every(v => v === undefined || (Array.isArray(v) && v.length === 0))
+}
+
+export const printsGoOn = async (io: ReadsOnlyIo, commands: readonly RunCommand[], text: string, c: RunCommand, at: string): Promise<boolean> => {
+  if (c.substitution || text.includes('|&')) return true
+  const sends = (d: RunCommand): boolean => pipedOnFrom(commands, d).length > 0 || savedIn(d).length > 0
+  if (commands.some(d => d !== c && holdsOthers(d) && sends(d))) return true
+  if (commands.some(definesOrReadsIn) && commands.some(sends)) return true
+  const asked = new Map<RunCommand, Promise<boolean>>()
+  const reads = (d: RunCommand): Promise<boolean> => {
+    let said = asked.get(d)
+    if (!said) {
+      said = onlyReads(io, d, at)
+      asked.set(d, said)
+    }
+    return said
+  }
+  const readDownThePipe = async (start: RunCommand): Promise<boolean> => {
+    const seen = new Set<RunCommand>([start])
+    for (let from = [start]; from.length; ) {
+      const next = commands.filter(d => !seen.has(d) && from.some(f => pipedOnFrom(commands, f).includes(d)))
+      for (const d of next) {
+        seen.add(d)
+        if (d.words.some((_, i) => liveWord(d, i)) || !(await reads(d))) return false
+      }
+      from = next
+    }
+    return true
+  }
+  if (!(await readDownThePipe(c))) return true
+  const saved = savedIn(c).map(i => (c.words[i] as string).split('/').pop() ?? '')
+  if (!saved.length) return false
+  if (saved.some(n => n === '' || NOT_READ_AHEAD.test(n))) return true
+  for (const d of commands) {
+    if (d === c) continue
+    const own = new Set(savedIn(d))
+    const names = d.words.some((w, i) => !own.has(i) && !SENDS_WORD.test(w) && (NOT_READ_AHEAD.test(w.replace(/\$\?/g, '')) || saved.some(n => w.includes(n))))
+    if (names && (!(await reads(d)) || !(await readDownThePipe(d)))) return true
+  }
+  return false
+}
+
 /**
  * The script file a command runs whose own text is read for what it writes (#2847, #2855), or
  * undefined: an interpreter's script operand (python's, node's, and a shell's, `bash x.sh`, which
@@ -1958,12 +2065,12 @@ export const onlyChecksSyntax = (words: readonly string[], script: string): bool
  * the file's extension (scriptLanguage). Inline code and a script on standard input are programs,
  * read already as such.
  */
-export const scriptOf = (c: RunCommand): { word: string; shell?: true } | undefined => {
+export const scriptOf = (c: RunCommand, checkStays = false): { word: string; shell?: true } | undefined => {
   if (c.program !== undefined) return undefined
   if (c.script) {
     const word = c.script.stdin ? undefined : c.script.files[0]
     if (word === undefined) return undefined
-    if (c.language === undefined) return onlyChecksSyntax(c.words, word) ? undefined : { word, shell: true }
+    if (c.language === undefined) return checkStays && onlyChecksSyntax(c.words, word) ? undefined : { word, shell: true }
     return c.language === 'python' || c.language === 'node' ? { word } : undefined
   }
   const [first, second] = c.words
@@ -2119,7 +2226,7 @@ export type ScriptIo = {
 }
 
 /** A script file read for what its own code writes, or why one that is there could not be read. */
-export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }
+export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string; written?: true; sentOn?: true } | { word: string; unread: string }
 
 /**
  * Each script file a command runs whose own text is read for what it writes (#2847, #2855), with its
@@ -2143,6 +2250,7 @@ export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: 
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
+  const sent = new Set<string>()
   let modules = 0
   const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
   // The text of a file there to read, null for one not there or too large, or why it cannot be read.
@@ -2180,12 +2288,14 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
   }
   // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, quiet: boolean) => {
     // The text each file an earlier command in the line wrote from a heredoc now holds.
     const written = new Map<string, string>()
     let files: readonly { word: string; path?: string }[] | undefined
-    for (const c of await io.pipeline(line, at)) {
-      const run = scriptOf(c)
+    const cmds = await io.pipeline(line, at)
+    const stays = syntaxChecksStay(cmds, line)
+    for (const c of cmds) {
+      const run = scriptOf(c, quiet && stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
       const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
@@ -2199,6 +2309,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         seen.add(`${unset}\n${run.word}`)
         out.push({ word: run.word, unread: scriptNeverSet(run.word, unset) })
       }
+      if (run && path !== undefined && depth === 1 && (await printsGoOn(io, cmds, line, c, at))) sent.add(path)
       if (run && path !== undefined && !seen.has(path)) {
         seen.add(path)
         const word = via ? `${run.word}, which ${via} runs,` : run.word
@@ -2207,9 +2318,9 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         const lang: ScriptLang | undefined = run.shell ? 'shell' : (scriptLanguage(path, c.language) ?? (/\.(?:sh|bash|zsh)$/i.test(path) ? 'shell' : undefined))
         if (text !== null && typeof text !== 'string') out.push({ word, unread: scriptUnreadable(word, text.unread) })
         else if (text !== null && lang) {
-          out.push({ word, path, lang, folder, text })
+          out.push({ word, path, lang, folder, text, ...(made === undefined ? {} : { written: true as const }) })
           if (lang === 'shell') {
-            if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path)
+            if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path, quiet && stays(c))
           } else await imports(lang, { path, text, word, folder })
         }
       }
@@ -2219,8 +2330,8 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
     }
   }
-  await visit(command, cwd, 1, undefined, undefined)
-  return out
+  await visit(command, cwd, 1, undefined, undefined, true)
+  return out.map(s => ('path' in s && sent.has(s.path) ? { ...s, sentOn: true as const } : s))
 }
 
 /**
@@ -2492,6 +2603,27 @@ const OWN_SETS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', '
 const sameWords = (a: readonly string[] | undefined, b: readonly string[]): boolean => a !== undefined && a.length === b.length && a.every((w, i) => w === b[i])
 const liveWord = (c: RunCommand, i: number): boolean => /[$`]/.test(c.words[i] ?? '') && !c.unexpanded?.[i]
 const safeWord = (word: string): string => word.replace(/[^A-Za-z0-9_@%+=:,./-]/g, '_')
+const OWN_FOLDER = `/${OWN_MARK}/v`
+const OWN_VALUE = String.raw`\$(?:\{[^{}]*\}|[A-Za-z_][A-Za-z0-9_]*|[?!$#-])`
+const OWN_VALUES = new RegExp(OWN_VALUE, 'g')
+const OWN_VALUE_AT = new RegExp(OWN_VALUE, 'y')
+const OWN_PASSED = /^(?:[A-Za-z0-9_@%+=:,./-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/
+const OWN_READS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'mapfile', 'readarray', 'let'])
+const wholeLast = (word: string, mark: string): boolean => {
+  const at = word.indexOf(mark)
+  return at === word.length - mark.length && (at === 0 || word[at - 1] === '/')
+}
+const touchedWords = (reading: unknown): string[] => {
+  const out: string[] = []
+  const walk = (v: unknown, key: string): void => {
+    if (typeof v === 'string') {
+      if (key === 'word' || key === 'script') out.push(v)
+    } else if (Array.isArray(v)) for (const x of v) walk(x, key)
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k)
+  }
+  walk(reading, '')
+  return out
+}
 // A trap whose text the shell fills in (#3460): `trap "$LATER" DEBUG`, a substitution, typed text
 // joined to a value, or every word from one value (`trap "$@"`, `trap $SPEC`). What it runs later
 // is text nobody can read before then, as an eval's is. So it is one with a value in the word
@@ -2615,7 +2747,7 @@ const setsName = (body: readonly RunCommand[], name: string): boolean => {
   return body.some(
     c =>
       [...c.words, ...(c.env ?? [])].some(w => assigns.test(w)) ||
-      ((OWN_SETS.has(c.words[0] ?? '') || OWN_SETS.has(ranBy(c))) && c.words.includes(name)) ||
+      ((OWN_SETS.has(c.words[0] ?? '') || OWN_SETS.has(ranBy(c))) && c.words.some(w => w === name || w.endsWith(`=${name}`))) ||
       (ranBy(c) === 'let' && c.words.some(w => namedAlone(name).test(w))),
   )
 }
@@ -3127,7 +3259,36 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     unread: undefined,
     runs,
   })
-  const kept = async (fn: Own, values: readonly string[], marks: readonly string[], call: number, depth: number): Promise<Kept> => {
+  const builtIn = async (written: string, cmds: readonly RunCommand[], marks: readonly string[]): Promise<Set<string>> => {
+    const out = new Set<string>()
+    const runsFile = (c: RunCommand): boolean => c.script !== undefined && !c.script.stdin
+    const feeds = (c: RunCommand): RunCommand[] => cmds.filter(d => sameWords(d.pipedFrom, c.words))
+    const groupFeeds = (d: RunCommand): boolean => !cmds.some(c => sameWords(d.pipedFrom, c.words) && !carriesOthers(c))
+    if (cmds.some(d => (d.pipedFrom !== undefined && !runsFile(d) && groupFeeds(d)) || (carriesOthers(d) && savedIn(d).length > 0))) return new Set(marks)
+    for (const c of cmds) {
+      const first = c.words[0] ?? ''
+      const reads = OWN_READS.has(first) || OWN_READS.has(ranBy(c)) || (first === 'printf' && c.words.some(w => /^-v/.test(w)))
+      const goesOn = reads || c.substitution === true || feeds(c).some(d => !runsFile(d))
+      const toFile = savedIn(c)
+      for (const [i, w] of c.words.entries()) {
+        const held = within(w, marks)
+        if (!held.length) continue
+        const typed = w.replace(OWN_VALUES, OWN_FOLDER)
+        const expanded = (w.match(OWN_VALUES) ?? []).some(v => within(v, held).length > 0)
+        const joined = expanded || /[$`]|[<>]\(/.test(typed) || (i === 0 && held.some(t => !wholeLast(typed, t)))
+        const saved = (toFile.length > 0 && !toFile.includes(i)) || (c.words[i - 1] === '<<<' && !runsFile(c))
+        if (goesOn || joined || saved) for (const t of held) out.add(t)
+      }
+    }
+    const typed = liveRewritten(written, OWN_VALUE_AT, () => OWN_FOLDER)
+    if (typed === undefined) return new Set(marks)
+    const touched = await io.writes(typed)
+    const runs: HandedRun[] = []
+    for (const r of touched.runs ?? []) if (!(r.unknown && OWN_NAME.test(r.script) && (await own(r.script)))) runs.push(r)
+    for (const w of touchedWords({ ...touched, runs })) for (const t of within(w, marks)) if (!wholeLast(w, t)) out.add(t)
+    return out
+  }
+  const kept = async (fn: Own, values: readonly string[], marks: readonly string[], call: number, depth: number, strict = false): Promise<Kept> => {
     const all: Kept = { kept: new Set(marks), firm: new Set(marks) }
     const written = calledWith(fn.body, values)
     if (written === undefined) return all
@@ -3189,9 +3350,39 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       }
     }
     if (fn.through) for (const t of marks) if (values.includes(t)) out.add(t)
-    return { kept: out, firm: fn.mine ? firm : new Set(out) }
+    if (!fn.mine && !strict) return { kept: out, firm: new Set(out) }
+    if (!fn.mine) for (const t of out) firm.add(t)
+    if (strict || [...out].some(t => !firm.has(t))) {
+      for (const t of await builtIn(written, cmds, marks)) firm.add(t)
+      for (const c of cmds) {
+        const name = c.words[0] ?? ''
+        const args = c.words.slice(1)
+        if (!args.some(w => within(w, marks).some(t => t !== w))) continue
+        const next = OWN_NAME.test(name) ? await own(name) : undefined
+        if (!next) continue
+        if (depth >= OWN_DEPTH || next.end >= call || !plainCall(c)) {
+          for (const t of within(args.join(' '), marks)) firm.add(t)
+          continue
+        }
+        const passed = args.map((w, i) => {
+          const live = liveWord(c, i + 1)
+          if (!within(w, marks).length) return live ? OWN_NONE : safeWord(w)
+          if (!live) return safeWord(w)
+          if (OWN_PASSED.test(w)) return w
+          const typed = w.replace(OWN_VALUES, OWN_FOLDER)
+          return /[$`]/.test(typed) ? OWN_NONE : safeWord(typed)
+        })
+        for (const t of (await kept(next, passed, marks, call, depth + 1, true)).firm) firm.add(t)
+      }
+    }
+    return { kept: out, firm }
   }
   const keptWords = new Map<string, Promise<{ kept: string[]; firm: string[] }>>()
+  const printedOn = (k: number): boolean => {
+    const c = commands[k] as RunCommand
+    const sends = (d: RunCommand): boolean => savedIn(d).length > 0 || pipedOnFrom(commands, d).length > 0
+    return c.substitution === true || sends(c) || commands.some((d, i) => (i > k || /^[0-9]*[<>&]/.test(d.words[0] ?? '')) && holdsOthers(d) && sends(d))
+  }
   // What is left of one run: itself where its program is no function of the script, or where one
   // of the commands it may be stands before the definition or is a program of that name.
   const leftOf = async (r: HandedRun): Promise<HandedRun | undefined> => {
@@ -3220,7 +3411,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
             return mark
           })
           const got = await kept(fn, values, marks, k, 0)
-          return { kept: [...got.kept].map(t => of.get(t) as string), firm: [...got.firm].map(t => of.get(t) as string) }
+          return { kept: [...got.kept].map(t => of.get(t) as string), firm: [...(printedOn(k) ? got.kept : got.firm)].map(t => of.get(t) as string) }
         })()
         keptWords.set(key, words)
       }

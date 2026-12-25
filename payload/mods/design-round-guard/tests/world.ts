@@ -192,6 +192,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     lsFilesFails?: boolean
     tracked?: string[]
     endingFails?: boolean
+    suiteTrackFails?: boolean
     readFailsAfterRun?: string
     unreadable?: string
     branchFails?: boolean
@@ -390,6 +391,12 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       const under = `${args[1]}/`
       const there = [...new Set([...Object.keys(files), ...(ctl.tracked ?? [])])].filter(f => f.startsWith(under)).map(f => f.slice(under.length))
       return ok(there.filter(f => endings.some(ending => `/${f.toLowerCase()}/`.includes(`/${ending}/`))).map(f => `${f}\0`).join(''))
+    }
+    if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args[3] === '-z' && args[4] === '--cached' && args[5] === '--' && args.length >= 7) {
+      gitRuns.push(e.argv.join(' '))
+      if (ctl.suiteTrackFails) throw new Error('spawn git ENOENT')
+      const rels = args.slice(6).map(spec => String(spec).replace(/^:\(top,literal\)/, ''))
+      return ok(rels.filter(rel => !(ctl.untracked ?? []).includes(`${args[1]}/${rel}`)).map(rel => `${rel}\0`).join(''))
     }
     if (cmd === 'git' && args[0] === '-C' && args[2] === 'ls-files' && args.length === 9 && args[4] === '--cached') {
       gitRuns.push(e.argv.join(' '))
