@@ -202,7 +202,7 @@ OUT="$(cd "$REPO" && python3 "$SCAN" --root payload 2>&1)"; RC=$?
 check "the real tree scanned as payload/ alone agrees with the baseline" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 # The entry for tests/, which that scan never read, is said to be not judged rather than stale.
 case "$OUT" in
-  *"not judged: tests/test-claude-sync.sh"*) check "and it names the entry it did not judge" ok ;;
+  *"not judged: "*"tests/test-claude-sync.sh"*) check "and it names the entry it did not judge" ok ;;
   *) check "and it names the entry it did not judge" "did not say it: $OUT" ;;
 esac
 

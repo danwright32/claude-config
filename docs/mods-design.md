@@ -9102,12 +9102,74 @@ facts and the bar are unchanged.
   python or node program's write named by an argument with no word of which argument names it, so
   reading the script cannot show the checkout is only read. One that only reads and prints, its
   output sent to a file by the command, is read as writing nothing and runs (#2920).
+- **A reader decides its own held command, and an agent with no decide tool is told what to do
+  (#5706).** Measured on the personal MacBook over the 14 days to 2026-12-24: 1,527 held Bash
+  commands, 61 of them on 51 agents of the reader type, which had no decide tool. After 37 of the
+  61 the reader's next call was a search for the tool, none handed back at once, and the median
+  reader made 31 more calls. The rule that an agent without the tool reports the hold had been in
+  the agent rules since 2026-12-05 and was not followed. Two changes. First, the reader type now
+  lists `mcp__area-check`, which reverses the choice #4412 tested (a reader had no tool of the
+  area check's, since it changes nothing in a repository). What a reader may decide is narrower
+  than what a builder may, and the tool enforces it (`readerProblem` in `rules.ts`, asked before
+  `decideProblem`): on a held command its only decision is `proceed` with a reason, so a `fold`
+  or a `restructure` is refused, and on a held Edit or Write no decision of a reader's is taken,
+  because a held edit always changes a file in a repository. The rule is asked on every route a
+  decision takes, the one for a call the check could not judge included
+  (`unjudgedReaderProblem` in `unjudged.ts`): there a reader may proceed on a command and on
+  nothing else, and its pass is kept with the key of that command (`command` on the entry and
+  on its `proceed`), so only that command failing again spends it. A failure of the check on a
+  command is counted under the key of the file it names, which an Edit or Write of that file
+  shares (review 2 found the reader's pass spent by its own later Edit), so any other failure
+  under that key, an Edit, a Write or another command, is counted and held and ends the pass
+  unspent. A builder's pass is not tied and is spent as before. A reader's `proceed` lets that
+  one command through once and claims nothing for good (review 1 of this change found that
+  claiming the named file, as a builder's decision does, left the reader's later Write to that
+  file unheld and unrecorded). The hold keeps the key of its command (`command` on the held
+  entry, written by `gateShell`), and the decision stores a one time pass in the list of
+  claims for that command and each file the hold listed. The next send of that command is
+  judged with those files counted as claimed for that one call (`coveredOnce`, by the call's
+  id), so any other held file the command writes holds it again under a new id, with its own
+  decision and record (review 3 found one decision running a command over every held file it
+  named). Once nothing holds the command its passes are spent in one write and it runs, and where that
+  write does not land the command is judged again with no pass, so nothing runs unspent; a send
+  after that is held again, and so is any Edit or Write to the file. Its record carries
+  `once: true`, and
+  `readDecisions` and `escalations` leave out a `once` record whose `agentType` is `reader`, so
+  a reader's decision asks for no line in a pull request and does not move a file toward
+  escalation: a reader that kept its rule changed nothing the branch carries. A `once` record
+  of an agent whose type was unread is kept by both, since that agent may be a builder whose
+  command wrote the file. The weekly line's count of proceeds still counts every record. Dan's
+  restructure question, which the main session may ask about any hold, offers no Fold in on
+  the hold of a reader or of an agent whose type is unread, since their fold is refused. The
+  agent's type is read from `$.agent.list()` by its id (`agentTypeOf` in
+  `register.ts`), once for each decision and before anything is released. An agent whose type
+  cannot be read is held to the reader's rule and told why, with the reason the list gave: the
+  building session's choice of 2026-12-24, not a decision of Dan's, made so that a failed read
+  never widens what an agent may decide. Its cost is that a Workflow's agents, which Claude
+  Code's type file says no list names, get the reader's rule whatever they are, and so would
+  every builder if the live list gave no type. A reader the live list named under any other
+  type would get the builder's whole rule, which only the log would show. The other option is that an unread type gets the
+  builder's rule. Second, every hold on a subagent's call, a command or an edit, now ends with
+  `noDecideTool`: an agent with no decide tool, once one search finds none, treats the hold as
+  final for that one call, does not send it again or reach the same end another way, goes on
+  with the work that does not need it, and reports the call's id, the call and the reason in
+  its hand back. The hold on a call the check could not judge twice says the same in its own
+  words, where waiting and sending again is the one way on. That a hold ends only the one
+  call, and not the agent's whole run, is the building session's choice of 2026-12-24, not a
+  decision of Dan's: the other option is that such an agent stops and hands back at once. The
+  main session's own hold is unchanged, since it always has the tool. Every `decided` record of
+  a subagent's call now carries `agentType` (still version 3: `readDecisions` reads the fields
+  it names and ignores the rest), and so does the `unjudged` record of a pass that was spent,
+  from the type kept with the decision. Where the type cannot be read, the record carries
+  `agentType: null` and `agentTypeUnread` with the reason. Which calls are held did not change.
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline
   script's own targets. The area check calls the shared reader itself, so no write reading lives in
   the mod. Each existing named file goes through the same judgement as an edit, the first held one
-  refusing the command, and a decision claims the file, so a later Edit to it is not judged again. A
+  refusing the command, and a decision claims the file, so a later Edit to it is not judged again
+  (a `proceed` by a reader, or by an agent whose type cannot be read, claims nothing for good:
+  the #5706 entry above). A
   named path the reader marks `tree`, a write that may reach everything under it (a `find -exec` over
   a folder, git putting a path back), is also judged by each tracked file under it the area check
   could hold (`heldUnder`: fast growing, named by a structural issue, or in a folder one names), each
@@ -9117,7 +9179,8 @@ facts and the bar are unchanged.
   say it cannot be read, only `proceed` is taken (fold and restructure need a file to name), and the
   claim is keyed on the command (`shellKey`, a full SHA-256 of its whole text, since a short hash
   let another command sharing it through), so its unchanged resend runs and any other command is
-  judged. It passes where its folder is in no checkout, or where `couldHold` is false (no fast
+  judged (for a reader, or an agent whose type cannot be read, that resend runs once and a later
+  send is held again). It passes where its folder is in no checkout, or where `couldHold` is false (no fast
   growing file and no structural issue at a held priority naming a file the session does not work
   on), since nothing there could hold it. Removals, `touch`, `mkdir`, mode changes and a folder
   handed to a script add no lines and are not judged. Measured blind spot: a program that builds
@@ -9133,7 +9196,9 @@ facts and the bar are unchanged.
   and only from the session or subagent it was held for, so no file can be cleared ahead of its
   edit. `proceed` needs a reason that says something (`reasonProblem` refuses a placeholder, a
   template slot, a fragment), `fold` one of the issues the hold showed; either claims the file for
-  that actor, logs a `decided` record and tells Claude to send the edit again, unchanged.
+  that actor, logs a `decided` record and tells Claude to send the edit again, unchanged. The
+  `proceed` of a reader, or of an agent whose type cannot be read, is the exception (#5706): it
+  claims no file and lets its one command through for the files the hold listed.
 - **Restructure asks Dan.** `restructure` stores a pending question in `$.store` under the
   repository and file, so every session reads it (L636). In the main session, awake and at home,
   Claude is told to ask with AskUserQuestion under the source `area-check:<call id>`; the hook
@@ -9166,7 +9231,9 @@ facts and the bar are unchanged.
     resend is judged like any first edit.
   - A second failure in a row for the same call inside ten minutes is still refused, and offers two
     ways on: wait a minute and send it again, or call `decide` with `proceed` and a reason under the
-    held call's id. A decided call is let through once, and only if the check fails yet again; the
+    held call's id. A reader, or an agent whose type cannot be read, may decide this only for a
+    command, never an Edit or Write, and its pass is spent only by that same command failing
+    again (#5706). A decided call is let through once, and only if the check fails yet again; the
     log then holds an `unjudged` record with the decision, the reason and how many times the check
     failed. If the check answers on the resend, the call is judged and the decision is dropped
     unused. `fold` and `restructure` are refused for such a hold, since there are no issues to act
@@ -9222,13 +9289,14 @@ facts and the bar are unchanged.
 Phase 5.2 makes every decision visible where the change is reviewed: each file decided on a branch
 carries one line in the pull request made from it, `Area check: <file>: <decision>, <reason>` (a
 fold line names `Refs #N` or `Closes #N` for the issue folded in; a standing answer of Dan's reads
-`Dan chose Proceed anyway` or `Dan chose Restructure first`). The rules and the words are in
+`Dan chose Proceed anyway` or `Dan chose Restructure first`). The one decision that asks for no
+line is a reader's one time `proceed` on a held command (#5706). The rules and the words are in
 `hooks/prline.ts`, which is pure; `hooks/register.ts` reads the facts.
 
 - **Which commands.** A `tool.call` hook on Bash, for the main session and subagents alike, reads
   each command through mod-kit's readers. `gh pr create`, `gh pr edit` given a description, and
   `gh pr merge` are refused while the description lacks a line for a decided file, with every line
-  to paste. A merge counts whether it is run by itself, with `--auto`, or through the merge helper;
+  to paste (a file with only a reader's one time decision needs none). A merge counts whether it is run by itself, with `--auto`, or through the merge helper;
   `--disable-auto` is not a merge and passes. A merge reads the description from GitHub.
 - **The record it matches.** `decided` records are now version 3, carrying the branch and merge
   base the edit was held on; version 2 is left as it was (L1010), and its records, which carry no
@@ -9318,7 +9386,8 @@ fold line names `Refs #N` or `Closes #N` for the issue folded in; a standing ans
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
   payload does not restart the week (L98).
 - **Escalation.** For the review's own repository only (read from `origin`), a file is escalated
-  when five distinct sessions decided `proceed` on it in 30 days and the newest judgement of it in
+  when five distinct sessions decided `proceed` on it in 30 days (a reader's one time `proceed`
+  is not counted, #5706) and the newest judgement of it in
   that window read the issue list in full (`issues.state` read) and matched no issue. With no
   judgement in the window there is no escalation: an unread list cannot say no issue exists. Each
   escalation is one spool note (`escalationNote`, the path capped at 200 characters) asking for one
