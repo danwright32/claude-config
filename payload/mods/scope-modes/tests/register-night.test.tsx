@@ -6,7 +6,7 @@ import { adminEndpoints } from '../hooks/adminmerge.ts'
 import { checkEndpoint, fileOf } from '../hooks/deploynight.ts'
 import { REST_RESUME } from '../hooks/driver.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, deps, edit, isItLive, keptJob, lastModes, MIN, night, type Opts, say, SLEEP, start, stop, T0, type $T, UNTIL, withDeps, withJobs, withOldKit, world } from './engine-harness.tsx'
-import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, noted, stopWith, turnStart } from './register-shared.ts'
+import { merged, leave, openPr, recordOf, LISTS_PATH, listsFile, stateWrites, reloadedWith, asRegExp, marker, worker, asleepWorker, kinds, stopFailure, BREAKER, stopWith, turnStart } from './register-shared.ts'
 
 const CHROME = 'mcp__claude-in-chrome__'
 

@@ -212,7 +212,7 @@ check_eq "the report after them carries every finding (#909)" "" "$missing"
 note '{"kind":"question","by":"aaaa1111","repo":"o/r","issue":14,"text":"Keep the old flag?","why":"not asked: the 10 minutes for bedtime questions ran out"}' >/dev/null 2>&1
 has "#1279 a question left before bed says why" "o/r#14: Keep the old flag? (left before bed: not asked: the 10 minutes for bedtime questions ran out)" "$(report_of g5)"
 
-# #3056: the report lists what the morning pickers offer. On 2026-11-15 a note that said itself it
+# #3056: the report lists what the morning is handed. On 2026-11-15 a note that said itself it
 # asked nothing, noted once by repository and once by folder, was put to Dan as two questions, and a
 # real question noted the same two ways was put twice. The pickers stopped that (#3018); the report
 # still listed every row. A note that asks nothing is left out of the report, as Dan chose on

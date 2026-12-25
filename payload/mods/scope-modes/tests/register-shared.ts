@@ -52,7 +52,6 @@ export const readResult = async ($: $T, id: string, isError = false) => {
   } as never)
 }
 export const REPORT_UNREAD = "The night's report was not read at wake"
-// #1285: ending sleep is the night's review in every live session, each putting its own to Dan.
 export const myQuestion = proposal({ kind: 'question', by: 's1', cwd: '/repo', questions: ['Keep the old export flag?'] })
 // The writes of $.state, each by its key, and the keys refused while `refusing` holds any.
 export const stateWrites = (on: On) => {

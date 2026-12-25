@@ -98,8 +98,14 @@ check "the pass looks across repos for a pattern that fixes another" \
 check "growth and pure additions are read before a hot file is called a problem" \
   "$(grep -q 'pure_addition_share' "$SKILL" && grep -q 'net_growth_share' "$SKILL" && echo ok || echo "the growth fields are not named")"
 
+ASKS_FIRST='AskUserQuestion|Dan picks|before his answer'
+missed=""
+for asking in 'Offer them as an AskUserQuestion picker.' 'Dan picks which to file.' 'File nothing before his answer.'; do
+  grep -q -i -E "$ASKS_FIRST" <<< "$asking" || missed="$missed [$asking]"
+done
+check "the words that would ask him first are each found where they stand" "$([ -z "$missed" ] && echo ok || echo "not found:$missed")"
 check "it files what held up without asking, and lists it under Decided for you" \
-  "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && grep -q 'In a public repository' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
+  "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E "$ASKS_FIRST" "$SKILL" && grep -q 'In a public repository' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
 check "an issue the public can read names no other private repository" \
   "$(grep -q 'cite it by repo and path in the report' "$SKILL" && grep -q 'names no other repository that is not public' "$DIR/../milestone/NAMING.md" && echo ok || echo "another private repository could be named in a public issue")"
 NAMING="$DIR/../milestone/NAMING.md"

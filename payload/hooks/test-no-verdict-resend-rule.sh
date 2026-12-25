@@ -95,6 +95,19 @@ check "the rule's sentence on a second refusal stops there, with no further send
 check "the rule gives five sends to a guard out of time and to nothing else" "$(whole "$home_line" "$SENTENCE_FIVE")"
 check "the whole sentence check fails five sends given to auto mode's check too" \
   "$([ "$(whole "Sent. ${SENTENCE_FIVE/Only a guard/Only a check or a guard} Record it." "$SENTENCE_FIVE")" != ok ] && echo ok || echo "a sentence that widens the five sends passed")"
+MORE_SENDS='twice more|two more|(second|third|another|further) resend|(two|three|four|five|six|[2-9]) (sends|resends|times)|up to (two|three|four|five|[2-9]) (sends|resends|times)'
+sends_beside_the_five() {
+  local rest="${1//"$SENTENCE_FIVE"/}"
+  rest="${rest//five sends, 2026-12-24/}"
+  grep -o -i -E -m 1 "$MORE_SENDS" <<< "$rest"
+}
+more="$(sends_beside_the_five "$home_line")"
+check "nothing beside that sentence allows another resend" "$([ -z "$more" ] && echo ok || echo "the rule also says: $more")"
+missed=""
+for added in 'The check gets a second resend.' 'Send it up to 3 times.' 'Send it twice more.' 'It gets five sends too.'; do
+  [ -n "$(sends_beside_the_five "$home_line $added")" ] || missed="$missed [$added]"
+done
+check "a sentence added beside it that allows one is found" "$([ -z "$missed" ] && echo ok || echo "passed:$missed")"
 says "carries the date of the five sends" '2026-12-24'
 says "carries the issue of the five sends" 'claude-config#5715'
 check "the rule's sentence on a hook's or a guard's refusal in other words is whole, not turned round" \

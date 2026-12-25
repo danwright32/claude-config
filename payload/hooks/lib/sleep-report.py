@@ -1170,7 +1170,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         pct, by, at = peak[k]
         if pct >= 100:
             look.append("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
-    # A lasting save refused overnight waits on Dan's decision by definition, so it is a row too.
     for n in notes:
         if n["kind"] == "save":
             look.append("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"))

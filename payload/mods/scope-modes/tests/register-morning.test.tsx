@@ -578,7 +578,7 @@ test("notes that cannot be read at a session's morning are said, never read as n
   expect(morningOf(w)[0]).toMatch(/The night's notes could not be read \(.+\), so any question this session noted for Dan is not listed here/)
 })
 
-test('the session whose minute ends sleep at noon offers the night\'s proposals in its morning (#1285)', withDeps, async ($, on) => {
+test('the session whose minute ends sleep at noon takes up the night\'s proposals in its morning (#1285)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: PROPOSED } })
   const began = UNTIL - 5 * MIN + 40_000
   await startBefore($ as never, clock, began + MIN)
