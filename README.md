@@ -22545,7 +22545,12 @@ belongs to the whole Mac: each Mac has its own night.
 
 **Starting it.** Set each session's goal with Claude Code's own `/goal` (a milestone, some issues,
 or a task in your words), then type `/sleep` in any session. The sessions open at that moment with
-a person at their prompt (not background or `claude -p` runs) are enrolled to work overnight. Before
+a person at their prompt (not background or `claude -p` runs) are enrolled to work overnight. When
+you open `claude` and use `/resume` to pick a session already running in the background, the window
+shows that session, and the empty one it opened with stays alive behind it. `/sleep` leaves the empty
+one out and says how many it left out, and neither the wake reply nor an away or home switch counts it
+as open. The mark it goes by is `parkedJobId` in Claude Code's own `~/.claude/sessions/<pid>.json`; when
+those files cannot be read, every session counts and `/sleep` says so. Before
 it starts it may ask you a few questions, one at a time:
 
 - for each enrolled session with no `/goal` set, what it should work toward tonight: type the goal,
