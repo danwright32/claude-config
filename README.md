@@ -15145,8 +15145,8 @@ suite that refused to run or crashed at its top writes nothing without that prov
 could not be checked or was not measured. It is not run on every full run: doing so costs about
 one full run again, and the runner already hands every suite the list.
 
-The main suite on its own, which is twenty four suites, each a part of its sections
-(claude-config#3594, #3680, #5660):
+The main suite on its own, which is seventeen suites, each a part of its sections
+(claude-config#3594, #3680, #5660, #5724):
 
 ```bash
 for f in tests/test-claude-sync.sh tests/test-claude-sync-part*.sh; do bash "$f"; done
@@ -15154,21 +15154,36 @@ for f in tests/test-claude-sync.sh tests/test-claude-sync-part*.sh; do bash "$f"
 
 Each later part runs the same file with `SUITE_PART` set to its number, which deals the sections
 from the heading `SUITE_PARTS_FROM` names for that part up to the next part's; the first deals the
-ones before them all. The part files are one file under twenty three names, each reading its
+ones before them all. The part files are one file under sixteen names, each reading its
 number from its own name. One file keeps the harness, the prelude and every helper in one place, and separate
 suites let each be budgeted and dealt by its own cost: on 2026-11-25 the whole file had grown to
 its section time budget on CI (#3594), and then its first half read 453 seconds on a runner
 against the 600 second line every suite is held to there (#3680). On 2026-12-23 the five parts
 read 854 to 1656 seconds each on the 18 core Mac at a load average near 60, so they were cut into
-twenty four (#5660). Each holds at most about 260 seconds of its sections' median recorded times
+twenty four (#5660), of which #5724 made seventeen by moving the last seven parts out (below). Each
+holds at most about 260 seconds of its sections' median recorded times
 that day, but for the two whose one section, or one section and the section needing it, costs more alone.
 The cuts were put by measured section time, never by count, and adding a part is a heading in
 `SUITE_PARTS_FROM` and a copy of the part file. A cut never starts at a section another names in
 `# needs:`: the suite's own check removes every cut heading from a copy of the file, and that
 declaration would then name nothing. `SECTION_ONLY` and `SECTION_UNTIL` reach any section from any part.
 
-It fans its sections out across up to `SUITE_JOBS` processes, four when started by hand, and fewer
-when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82
+Seven more suites hold sections that were the main suite's last seven parts (claude-config#5724):
+`test-claude-sync-holds-and-watcher.sh`, `-derived-files-and-registrations.sh`,
+`-changed-registrations.sh`, `-clones-and-merges.sh`, `-lessons-and-mods.sh`,
+`-shared-settings.sh` and `-status-and-receives.sh`. Each runs its sections in order in one process
+on `tests/claude-sync-suite-alone.sh`, which makes the throwaway folder, and
+`tests/claude-sync-suite-helpers.sh`, which holds the checks and helpers the main suite uses too.
+They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections out of
+`test-claude-sync.sh`, does not see them, so CI is where they run on Linux.
+
+They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
+run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
+once they had left. A new suite starts as the seven do, and the main suite's checks of its own
+source find it by the line that reads `claude-sync-suite-alone.sh`.
+
+The main suite fans its sections out across up to `SUITE_JOBS` processes, four when started by
+hand, and fewer when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82
 seconds that way and 243 in a single process, with no single section dominating (the slowest five
 were 22s, 13s, 11s, 11s and 9s), so there was nothing to speed up, only work to spread. The parent holds the one run at a time lock and the
 shards run under it, so this is still one logical run.
@@ -16164,12 +16179,13 @@ moments before the suite went counts as the suite's own even when its command li
 since, as it does for a child seen while still starting (on Linux, an empty command line inside
 execve), by the rule `hooks/lib/recorded-pid.sh` holds for every check of a recorded process id
 (claude-config#1909). The limit is
-`SUITE_WALL_DEFAULT`, one number for every suite, derived and dated in DESIGN.md's measured numbers
+`SUITE_WALL_DEFAULT`, one number for every suite but the eight below, derived and dated in DESIGN.md's measured numbers
 table from the slowest suite that takes it, and overridden for one run by `SUITE_WALL_TIMEOUT`,
 which set to 0 turns the deadline off. `SUITE_WALL_SCALE`, a whole number above zero, multiplies
-whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` is the one suite with a limit of
+whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` has a limit of
 its own, its `SUITE_TIMEOUT` plus a margin, because a healthy run of it on a loaded Mac outlasts the
-shared default. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
+shared default. The seven suites split from it (#5724) arm at twice the shared default, since a loaded Mac
+could take one of them past the default too. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
 the suites the runner runs, so the next suite added cannot quietly have no bound
 (claude-config#465). The push asks it too: `scanners-before-push.sh` refuses a push that adds or
 changes a `test-*.sh` that does not arm, judged as the push delivers it, through
