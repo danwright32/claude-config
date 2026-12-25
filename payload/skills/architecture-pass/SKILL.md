@@ -118,19 +118,26 @@ A good pattern in one repo can be the fix for another (one work repo's shared al
 answers the other's per monitor glue). For each finding that survived, search the other repos
 checked out on this Mac (listed under this Mac's heading in `~/.claude/CLAUDE.md`, Projects) for a
 mechanism that already solves the shape, and cite it by repo and path in the report as the fix direction. The
-reverse counts too: a pattern found here that another repo lacks is a finding to file in that repo, as step 8 says.
+reverse counts too: a pattern found here that another repo lacks is a finding to file in that repo, as steps 7 and 8 say.
 Read only, in every repo.
 
 ## 7. Drop what is already filed
 
-Read the repo's open issues whole (no `--search`, which reads a stale index):
+In every repository you are about to file in, this one or another, read the open issues whole (no
+`--search`, which reads a stale index), and the closed ones an earlier pass filed:
 
 ```bash
 gh issue list --repo "<owner/name>" --state open --limit 1000 --json number,title,body > <scratch>/open-issues.json
 ```
 
-If it returns exactly 1000, the list is truncated: say so. A finding an open issue already covers
-is not filed again; name that issue in the report instead.
+```bash
+gh issue list --repo "<owner/name>" --state closed --label "architecture" --limit 1000 --json number,title,body,stateReason > <scratch>/closed-issues.json
+```
+
+If either returns exactly 1000, that list is truncated: say so. A finding an open issue already covers
+is not filed again; name that issue in the report instead. One closed as `NOT_PLANNED` was turned
+down: do not file it again either, and name it in the report. One closed as `COMPLETED` is filed
+again only where the code shows the problem is back, with the closed issue's number in the body.
 
 ## 8. File what held up
 

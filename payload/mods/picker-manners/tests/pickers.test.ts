@@ -108,7 +108,7 @@ describe('needsFault', () => {
   })
   test('what the standing answer for a database does not cover is still his, and what it covers runs the way that asks him where the answer is missing', () => {
     const needs = 'customer-record'
-    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?', 'Run the Supabase migration that adds a nullable column?', 'Run the Supabase migration that makes the email NOT NULL?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
+    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?', 'Run the Supabase migration that adds a nullable column?', 'Run the Supabase migration that makes the email NOT NULL?', 'Run the Supabase backfill on 40 rows once the pull request is merged?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
     for (const q of [
       'Run supabase db reset on production? It empties every customer record.',
       'Run the Supabase migration down on production?',
@@ -134,15 +134,29 @@ describe('needsFault', () => {
       'Run the Supabase statement that redacts 12 transcripts?',
       'Run the Supabase statement that anonymizes the closed leads?',
       'Run the Supabase statement that merges the two leads?',
+      'Run the Supabase update so the two duplicate leads are merged?',
+      'Run the Supabase update so their emails get replaced?',
       'Run the Supabase update on these rows? There is no undo.',
       'Run the Supabase update on these rows? There is no backup.',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })
+  test('what only the reason says still counts: a value lost, another system, a guard got past, a message sent', () => {
+    const because = (reason: string, question: string) => [{ ...(put('x')[0] as object), question: `${question}\nNeeds you: ${reason}` }]
+    for (const [needs, reason, question] of [
+      ['customer-record', 'it overwrites their emails for good.', 'Run the Supabase update on 40 leads?'],
+      ['customer-record', 'it copies their numbers into HubSpot too.', 'Run the Supabase update on 40 leads?'],
+      ['loosens-access', 'this would skip the guard.', 'The hook timed out. Run it again?'],
+      ['message-to-people', 'yes would send it to the client.', 'Save it as a draft, or go ahead?'],
+    ] as const)
+      expect(needsFault(because(reason, question), { needs })).toBeUndefined()
+    expect(needsFault(because('it changes 40 real leads.', 'Run the Supabase update on 40 leads?'), { needs: 'customer-record' })).toContain('/db-apply')
+    expect(needsFault(because('the guard has not let it through.', 'The hook timed out. Run it again?'), { needs: 'loosens-access' })).toContain('up to five times')
+  })
   test('a guard that ran out of time is sent again, not asked about as access', () => {
     const needs = 'loosens-access'
     for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?', 'The collision guard did not answer within 10000ms. Send it again?']) expect(needsFault(put(q), { needs })).toContain('up to five times')
-    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?', 'The hook timed out. Run it again with the override?', 'The hook timed out. Run it again with ALLOW_LARGE_PUSH=1?', 'The hook timed out. Send the push again with --no-verify?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?', 'The hook timed out. Run it again with the override?', 'The hook timed out. Run it again with ALLOW_LARGE_PUSH=1?', 'The hook timed out. Send the push again with --no-verify?', 'The hook timed out. Run it again with PUSH_GATE_OFF=1?', 'The guard timed out. Run it again with the guard off?']) expect(needsFault(put(q), { needs })).toBeUndefined()
   })
   test('a call the safety check gave no verdict on is told of its one resend, never of the five a guard out of time gets', () => {
     const said = needsFault(put('The check gave no verdict on the push. Send it again?'), { needs: 'loosens-access' })

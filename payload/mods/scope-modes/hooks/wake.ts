@@ -1,13 +1,3 @@
-// Sleep mode phase 9 (#837): waking. Dan's decisions of 2026-10-07: only /wake or "I'm up" ends
-// sleep, in every session, and each session summarises (decision 9); nothing is filed and no lesson
-// is added overnight (decision 10): the waking session files the issues worth filing itself (#5715),
-// and only Dan's selection in the durable lesson picker adds a lesson. Nothing opens the night's report or tells Dan
-// where it is (#4613, Dan, 2026-12-07: "I literally never need to read this"): the session that
-// ends the night reads the whole of it in its morning turn and puts to him only what needs him.
-//
-// Only the decisions live here; register.ts carries them out on the one session whose move of the
-// record succeeded, so the pickers are offered once.
-
 import { heldAtWake, type HeldDelivery, type HeldMerge } from './nightheld.ts'
 import { notesAreData, overnightData } from './overnightdata.ts'
 import { distinctQuestions, notAQuestion } from './settled.ts'

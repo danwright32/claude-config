@@ -34,7 +34,7 @@ const RAN_OUT = /\btimed out\b|\bran out of time\b|\bdid(?: not|n['\u2019]t) ans
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
-const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|overrid|disabl|loosen|remov|exempt|allowlist)\w*\b|\bALLOW_\w+|--no-verify\b|\b(?:without|around|past)\b/i
+const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|overrid|disabl|loosen|remov|exempt|allowlist)\w*\b|\bALLOW_\w+|\w_OFF\b|--no-verify\b|\b(?:guard|check|hook|gate)s? off\b|\b(?:without|around|past)\b/i
 const SENDS_IT = /\b(?:sends?|sent|post|publish|share|email)\b/i
 const NOTHING_SENT = /\b(?:nothing|not|never)\b[^.?!:;,\n]*\b(?:sends?|sent)\b/gi
 const SAVES_A_DRAFT = /\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i
@@ -51,23 +51,39 @@ const ON_STANDING = new RegExp(
   ].join('|'),
   'i',
 )
-const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*|overwr\w*|blank(?:s|ed|ing)?|redact\w*|anonymi[sz]\w*|(?<!\bnot )null(?:s|ed|ing)?|irreversibl\w*|unrecoverabl\w*|permanent\w*)\b|\b(?:cannot|can['\u2019]t|not|never|no way to)\b[^.?!,\n]{0,30}\b(?:put back|undone|undo|reversed?|recover(?:ed)?|kept)\b|\b(?:no|without(?: an?| any)?) (?:undo|backups?|cop(?:y|ies))\b|\b(?:replac|merg)\w*\b[^.?!]*\b(?:values?|accounts?|contacts?|duplicates?|rows?|records?|leads?|customers?|emails?|phones?|numbers?|names?|address(?:es)?)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
+const RECORDS = String.raw`(?:values?|accounts?|contacts?|duplicates?|rows?|records?|leads?|customers?|emails?|phones?|numbers?|names?|address(?:es)?)`
+const PAST_STANDING = new RegExp(
+  [
+    String.raw`\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*)\b`,
+    String.raw`\b(?:overwr\w*|blank(?:s|ed|ing)?|redact\w*|anonymi[sz]\w*|(?<!\bnot )null(?:s|ed|ing)?|irreversibl\w*|unrecoverabl\w*|permanent\w*|for good)\b`,
+    String.raw`\b(?:cannot|can['\u2019]t|not|never|no way to)\b[^.?!,\n]{0,30}\b(?:put back|undone|undo|reversed?|recover(?:ed)?|kept)\b`,
+    String.raw`\b(?:no|without(?: an?| any)?) (?:undo|backups?|cop(?:y|ies))\b`,
+    String.raw`\b(?:replac|merg)\w*\b[^.?!]*\b${RECORDS}\b`,
+    String.raw`\b${RECORDS}\s+(?:are|is|gets?|(?:will |to )?be|being)\s+(?:merged|replaced)\b`,
+    String.raw`\broll\w* back\b|--db-url`,
+    String.raw`\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b`,
+  ].join('|'),
+  'i',
+)
+const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
+
+const withReason = (c: Checked, text = c.whole): string => `${c.reason ?? ''}\n${text}`
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.labels.some(l => /\(recommended\)/i.test(l)) ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
-    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(c.whole) && !WORK_MAY_BE_LOST.test(`${c.reason ?? ''}\n${c.whole}`)
+    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(c.whole) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
-    ON_STANDING.test(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal|hubspot)\b/i.test(c.whole)
+    ON_STANDING.test(c.whole) && !PAST_STANDING.test(withReason(c)) && !OTHER_SYSTEM.test(withReason(c))
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>
-    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole) || GETS_PAST_GUARD.test(c.whole)
+    !GUARD.test(c.whole) || !SENT_AGAIN.test(c.whole) || GETS_PAST_GUARD.test(withReason(c))
       ? undefined
       : NO_VERDICT.test(c.whole)
         ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
@@ -75,7 +91,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
           ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
           : undefined,
   'message-to-people': c =>
-    SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test([c.question, ...c.labels].join('\n').replace(NOTHING_SENT, ''))
+    SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test(withReason(c, [c.question, ...c.labels].join('\n')).replace(NOTHING_SENT, ''))
       ? 'Saving a draft sends nothing: save it, and tell him where it is.'
       : undefined,
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
