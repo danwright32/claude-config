@@ -7,7 +7,7 @@ allowed-tools: Read, Glob, Grep, Bash, WebFetch, AskUserQuestion, Workflow, Agen
 
 # production-ready
 
-A heavyweight, user-invoked production-readiness auditor. A panel of independent specialist agents each grade one domain against the real codebase; serious gaps are adversarially verified; the result is a severity-ranked **advisory** report (no ship/no-ship gate) that, on your approval, becomes GitHub issues in the audited repo.
+A heavyweight, user-invoked production-readiness auditor. A panel of independent specialist agents each grade one domain against the real codebase; serious gaps are adversarially verified; the result is a severity-ranked **advisory** report (no ship/no-ship gate), filed as GitHub issues in the audited repo and listed under "Decided for you".
 
 Gates marked (user) require the user before continuing.
 
@@ -53,7 +53,7 @@ Render a markdown report from the return value (executive summary, what's solid,
 ## 4. Present  (user)
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
-## 5. File issues  (user)
+## 5. File issues
 File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you":
 1. Ensure labels exist (create missing ones), one per domain key, plus the shared priority labels:
 

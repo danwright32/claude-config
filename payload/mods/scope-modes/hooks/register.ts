@@ -2203,7 +2203,7 @@ const morningIo = ($: EngineInterface): MorningIo => ({
     if (!there || !here || 'unreadable' in there || 'unreadable' in here) return null
     return { issues: there.issues, own: there.main === here.main }
   },
-  questionAnswered: (dir, n, answer) => questionAnswered($, dir, n, answer),
+  questionAnswered: (dir, n, answer) => recordQuestion($, dir, n, answer),
   questionSettled: (dir, n, answer) => recordQuestion($, dir, n, answer, true),
   leftUnfiled: n => leaveUnfiled($, n),
   his: async () => {
@@ -2740,8 +2740,6 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
   return said
 }
 
-const questionAnswered = async ($: EngineInterface, dir: string, n: string, answer: string): Promise<string[]> => (await recordQuestion($, dir, n, answer)).said
-
 const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
   const a = askedByNumber.get(n)
   if (!a) return { said: [`${n} is recorded for no question: this session gave that number to two, or its mods were reloaded since. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
@@ -2755,9 +2753,6 @@ const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer
   return { said: [], kept: false }
 }
 
-// A morning answer on its issue (#4377), posted under a claim linked into place first, so of every
-// session that asks the question and is answered exactly one posts it, and never twice: the claim
-// stays once posted, and is taken away only when the post failed, so it can be posted when asked again.
 const hisAnswerLanded = async ($: EngineInterface, path: string): Promise<boolean> => {
   try {
     return (JSON.parse(await $.fs.read(path)) as { how?: unknown }).how !== 'settled'
@@ -2780,20 +2775,20 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
   if (settled) {
     const begun = await $.fs.exists(`${claims}/${hisClaim}`).catch((err: unknown) => ({ unread: msg(err) }))
     if (typeof begun !== 'boolean') return failed(`whether Dan answered it himself could not be read: ${begun.unread}`)
-    if (begun && (await hisAnswerLanded($, answeredQuestionPath(dir, repo, q)))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true }
+    if (begun && (await hisAnswerLanded($, answeredQuestionPath(dir, repo, q)))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true, overruled: true }
     if (begun) return { said: [`Another session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}, then name row ${n} to this tool again.`], kept: false }
   }
   const linked = await linkInto($, claims, name, by)
-  // A claim proves only that a post began; the answered record, written once the post landed, is
-  // what says it is on the issue.
   if (linked === 'taken') {
     const holder = await $.fs.read(`${claims}/${name}`).catch((err: unknown) => ({ unread: msg(err) }))
     const who = typeof holder !== 'string' ? `a session that could not be read (${holder.unread})` : holder === by ? 'this session' : 'another session'
-    const landed = await $.fs.exists(answeredQuestionPath(dir, repo, q)).catch(() => false)
+    const record = answeredQuestionPath(dir, repo, q)
+    const landed = settled ? await $.fs.exists(record).catch(() => false) : await hisAnswerLanded($, record)
+    const others = settled && holder !== by
     const said = landed
-      ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.`
+      ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.${others ? ' Go by what is posted there.' : ''}`
       : `${his} ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`
-    return { said: [said], kept: true }
+    return { said: [said], kept: true, ...(others ? { overruled: true as const } : {}) }
   }
   if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
   const p = await postAnswer($, dir, repo, issue, q.text, answer, { by, settled })

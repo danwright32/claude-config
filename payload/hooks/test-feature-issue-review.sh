@@ -315,7 +315,7 @@ grep -qF "$MARKER" "$named" 2>/dev/null \
 
 # The finding must SURVIVE the review. Reading does not consume the spool: a review
 # that is read and then interrupted has to leave the finding for the next one, and
-# only `clear` (after the picker is answered) files it away.
+# only `clear` (after the findings are filed) files it away.
 bash "$DIR/lib/issue-spool.sh" has-findings "$FIND_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 \
   && check "the finding is still pending after the review carried it" ok \
   || check "the finding is still pending after the review carried it" "the spool no longer holds it"
@@ -680,7 +680,7 @@ if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; the
   [ "$cap_shown" -gt 0 ] && [ "$cap_shown" -lt 150 ] \
     && check "#4323 the capped review shows some of the 150 and not all" ok \
     || check "#4323 the capped review shows some of the 150 and not all" "shown=$cap_shown"
-  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the picker was open" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the review was filing" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
   cap_line="$(clear_line_of "$cap_file")"
   cap_said="$(eval "$cap_line" 2>&1)"
   cap_raw="$(bash "$DIR/lib/issue-spool.sh" raw "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)"
@@ -688,9 +688,9 @@ if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; the
   [ "$cap_left" = "$(( 150 - cap_shown ))" ] \
     && check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" ok \
     || check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" "pending=$cap_left said=${cap_said:0:500}"
-  holds "$cap_raw" "arrived while the picker was open" \
-    && check "#4323 and a finding that arrived while the picker was open survives it" ok \
-    || check "#4323 and a finding that arrived while the picker was open survives it" "said=${cap_said:0:400}"
+  holds "$cap_raw" "arrived while the review was filing" \
+    && check "#4323 and a finding that arrived while the review was filing survives it" ok \
+    || check "#4323 and a finding that arrived while the review was filing survives it" "said=${cap_said:0:400}"
 fi
 
 # A record written before records carried their project key is attributed by its `cwd`, which the

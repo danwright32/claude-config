@@ -1082,7 +1082,7 @@ grep -q '"decision"' <<< "$out_cold" \
 # review an hour later, and the underlying fault (a nested agent leaves no
 # transcript anywhere) recurs and cannot be fixed at the source. There is no
 # action a person can take on one, so it is filed as soon as it has been
-# delivered. A real finding keeps the old rule and waits for the picker.
+# delivered. A real finding keeps the old rule and waits until it is filed.
 # ---------------------------------------------------------------------------
 REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 reset_spool
@@ -1101,8 +1101,8 @@ contains "HARVEST FAILED" "$carried_settle" \
   || check "the review that settles a failure really carried it" "out=${carried_settle:0:200}"
 
 # The instruction riding with it has to match what the code then does. It tells
-# Claude to run `clear` after the picker is answered, and a failure is never in a
-# picker, so without this line the reader is told to expect back a record that has
+# Claude to run `clear` once the findings are filed, and a failure is never filed
+# as an issue, so without this line the reader is told to expect back a record that has
 # already been filed (L32: a doc states a testable claim, and this one is delivered
 # to the reader inside the same message).
 contains "it will not come back" "$(cat "$(dirname "$REVIEW")/review/issue-review.md" 2>/dev/null)" \

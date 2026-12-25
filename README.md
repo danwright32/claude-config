@@ -22847,7 +22847,8 @@ The morning after, every row that needs Dan is asked in one picker (#4561): tick
 merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
 a second picker that reads the page back before anything is done. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
-is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715):
+is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
+or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
 was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
 asked, and lists it under Needs a look when one session asked more than two.

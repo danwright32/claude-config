@@ -45,7 +45,7 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
       return s === undefined ? { state: 'unchecked', why: 'GitHub did not answer' } : { state: s }
     },
     repo: async () => ({ root: ROOT, slug: c.slug === undefined ? 'o/r' : c.slug }),
-    questionAnswered: async () => [],
+    questionAnswered: async () => ({ said: [], kept: true }),
     questionSettled: async () => ({ said: [], kept: true }),
     leftUnfiled: async () => null,
     his: async () => ({ said: [], interview: false }),

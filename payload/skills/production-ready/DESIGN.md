@@ -175,8 +175,8 @@ claude-config#1753); the rest queue and still complete. Heavy by design (decisio
    cannot call `Date.now()`). **Not auto-committed**: the user reviews it first.
 2. Plain-language summary in chat (PM-friendly): counts by severity, what's solid, top
    risks, any grounding caveats.
-3. On approval via **AskUserQuestion**, file one GitHub issue per finding (grouping tightly
-   related ones), in the **audited repo**, labeled `production-readiness`, the **domain**, the
+3. File one GitHub issue per finding without asking (#5715), grouping tightly related ones,
+   and list them under "Decided for you": in the **audited repo**, labeled `production-readiness`, the **domain**, the
    `priority-pN` the audit severity maps to (critical p0, high p1, medium p2, low p3), and
    `legal-risk` when the item carries a `law`. Create missing labels first. Never apply any
    Claude/AI-attribution label. The report also carries `notInspected`, `unauditedDomains` and

@@ -294,7 +294,7 @@ issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.s
 # records, three more subagents finished while its picker was open and the harvest appended their
 # findings to the same file, and the clear line the review had written filed 179 records. The later
 # findings were never shown to anybody. The clear line named FILES, and a file is somewhere records
-# go on arriving for the whole time a picker is open; rename then drain only protects the instant
+# go on arriving for the whole time the review is filing; rename then drain only protects the instant
 # of the clear itself (L285).
 #
 # So the render records every record it read, per key, and the clear files only those. A byte offset
@@ -1728,7 +1728,7 @@ PY_MUTED
 # copy into the archive. Copying and then truncating is two steps with no lock,
 # and anything a finishing agent appends between them is destroyed: not
 # archived, not shown, gone. Filing runs exactly when background agents are most
-# likely to be finishing (right after the picker is answered), so that window is
+# likely to be finishing (right after the review files its issues), so that window is
 # the normal case rather than a corner. After the rename an appender writes to a
 # fresh file and cannot be caught by the drain at all.
 # It SAYS what it did (claude-config#260). Exiting 0 in silence made "it filed 49 records" and "it
@@ -1759,7 +1759,7 @@ PY_MUTED
 # beside the stamp instead, which the next render for this session reads.
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
   local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
-  # The clear follows the picker's filing, so the open issue lists the reviews keep are out of date
+  # The clear follows the review's filing, so the open issue lists the reviews keep are out of date
   # whatever this clear goes on to do (#4478). Its own failure is said and changes nothing else here.
   issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
@@ -2162,18 +2162,18 @@ issue_spool_cap_archive() { # cap-archive <archive-file>
 # REPORTED (claude-config#85).
 #
 # A HARVEST FAILED record used to be unsettleable. The spool is emptied only by
-# `clear`, and the review tells Claude to run that AFTER the picker is answered;
-# a spool holding nothing but failures gives the review nothing to put in a
-# picker, so no picker appears and nothing ever runs clear. The record then rode
+# `clear`, and the review tells Claude to run that AFTER the findings are filed;
+# a spool holding nothing but failures gives the review nothing to file, so
+# nothing ever runs clear. The record then rode
 # along on every review for that project until somebody cleared the spool by
 # hand (measured 2026-08-18: one from 18:18 UTC still being reported at 19:13).
 # The fault underneath is real and recurring and cannot be fixed at the source: a
 # nested subagent leaves no transcript anywhere to read.
 #
 # There is nothing to do about one, so being told once is the whole of its value.
-# FINDINGS ARE NOT TOUCHED: those keep the old rule and survive until the picker
-# is answered, because a finding a person has not decided about is exactly what
-# this spool exists to protect. Neither is an UNREADABLE line: nothing classified
+# FINDINGS ARE NOT TOUCHED: those keep the old rule and survive until the review
+# has filed or dropped them, because a finding nobody has decided about is exactly
+# what this spool exists to protect. Neither is an UNREADABLE line: nothing classified
 # it, so filing it would settle something nobody has read (L11).
 #
 # The known cost, worth stating: a review that is interrupted before it is read

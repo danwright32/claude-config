@@ -35,19 +35,19 @@ export type MorningIo = {
   commands: (raw: string) => Promise<readonly Cmd[]>
   /** Where a folder stands: the issues its branch names, and whether it is a checkout of the session's repository. Null when it cannot be read. */
   branchOf: (dir: string) => Promise<{ issues: number[]; own: boolean } | null>
-  questionAnswered: (dir: string, n: string, answer: string) => Promise<string[]>
+  questionAnswered: (dir: string, n: string, answer: string) => Promise<Recorded>
   questionSettled: (dir: string, n: string, answer: string) => Promise<Recorded>
   leftUnfiled: (n: string) => Promise<string | null>
   his: () => Promise<HisWords>
 }
 
-export type Recorded = { said: string[]; kept: boolean }
+export type Recorded = { said: string[]; kept: boolean; overruled?: true }
 
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
 
 let morningRows: Offered | undefined
-const nowPut = (rows: readonly string[]) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]) }
+const nowPut = (rows: readonly string[], facts: readonly string[]) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]), facts: new Set([...(morningRows.facts ?? []), ...facts]) }
 }
 const onlyStillOpen = (open: (n: string) => boolean) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
@@ -65,8 +65,12 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
 export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
   const added = questions.map((q, k) => [`3.${k + 1}`, q.options ?? []] as const)
   const put = new Set(morningRows?.put)
-  for (const [n] of added) put.delete(n)
-  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put }
+  const facts = new Set(morningRows?.facts)
+  for (const [n] of added) {
+    put.delete(n)
+    facts.delete(n)
+  }
+  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -278,15 +282,17 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   const settle = async (): Promise<string> => {
     const said: string[] = []
     const done = new Set(read.settled.map(s => s.n))
+    const stands = new Set(done)
     for (const s of read.settled) {
       if (s.answer === undefined) continue
       const recorded = await io.questionSettled(dir, s.n, s.answer)
       said.push(...recorded.said)
       if (!recorded.kept) done.delete(s.n)
+      if (!recorded.kept || recorded.overruled) stands.delete(s.n)
     }
     onlyStillOpen(n => !done.has(n))
-    nowPut([...read.rows.map(r => r.n), ...read.alone])
-    return withLeftOut([settledSaid(read.settled), ...said].filter(Boolean).join('\n'))
+    nowPut([...read.rows.map(r => r.n), ...read.alone], read.rows.filter(r => r.fact).map(r => r.n))
+    return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said].filter(Boolean).join('\n'))
   }
   // A night whose every row is a question asked alone has no call to build, and the morning sent
   // the session here all the same: it is answered with what to ask, never refused.
@@ -326,6 +332,7 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   const answers = (result.result as { answers?: unknown } | undefined)?.answers
   const t = tickedIn(kept, answers)
   const said: string[] = []
+  const unkept = new Set<string>()
   const dir = await io.sleepDir()
   const rowOf = (n: string) => kept.rows.find(r => r.n === n)
   for (const [ns, chose] of [[t.ticked, 'yes'], [t.left, 'no']] as const) {
@@ -333,12 +340,16 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
       const row = rowOf(n)
       const answer = row?.[chose]
       if (!n.startsWith('3.') || answer === undefined) continue
-      said.push(...(await io.questionAnswered(dir, n, answer)))
+      const recorded = await io.questionAnswered(dir, n, answer)
+      said.push(...recorded.said)
+      if (!recorded.kept) unkept.add(n)
     }
   }
   const names = (ns: readonly string[]) => ns.map(n => `${n} (${rowOf(n)?.says ?? ''})`).join('; ')
-  if (t.ticked.length) said.push(`Dan ticked ${names(t.ticked)}. Do each now, checking first that it is still needed.`)
-  if (t.left.length) said.push(`Dan left ${t.left.join(', ')} unticked: do none of them.`)
+  const ticked = t.ticked.filter(n => !unkept.has(n))
+  const left = t.left.filter(n => !unkept.has(n))
+  if (ticked.length) said.push(`Dan ticked ${names(ticked)}. Do each now, checking first that it is still needed.`)
+  if (left.length) said.push(`Dan left ${left.join(', ')} unticked: do none of them.`)
   for (const o of t.open) {
     const why = o.why === 'typed' ? `he typed "${(o.words ?? '').slice(0, 80)}" in place of ticking, so answer what he said` : o.why === 'mixed' ? 'he ticked a row beside the answer that ticks none, so tell him the two cannot both stand' : o.why === 'change' ? 'he asked to change his ticks, so he ticks again on the page and pastes the new line' : 'he gave that question no answer'
     said.push(`Nothing is recorded for ${o.rows.join(', ')}: ${why}. ${o.why === 'change' ? `Then call ${MORNING_TOOL} again with "pasted".` : `Then ask ${o.rows.length === 1 ? 'it' : 'them'} again: call ${MORNING_TOOL} with those rows and ask with the input it hands back.`}`)
@@ -350,7 +361,7 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
     morningPageId = undefined
   }
   const still = new Set(t.open.flatMap(o => o.rows))
-  onlyStillOpen(n => !(t.ticked.includes(n) || t.left.includes(n)) || still.has(n))
+  onlyStillOpen(n => !(ticked.includes(n) || left.includes(n)) || still.has(n))
   return said
 }
 

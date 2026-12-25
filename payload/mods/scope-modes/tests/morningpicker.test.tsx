@@ -336,6 +336,7 @@ test('a question settled whose post fails is still to settle, and posts when it 
   const failed = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
   expect(failed.result).toContain('could not be posted (HTTP 502: Bad Gateway), so it is not recorded: name row 3.1 to this tool again.')
   expect(failed.result).not.toContain('is asked again')
+  expect(failed.result).not.toContain('Do now')
   expect(flagRecords(w)).toEqual([])
   w.o.commentFails = {}
   const again = await tool4561($, { rows: [FLAG_ROW] }, 'm2')
@@ -355,12 +356,67 @@ test('a question another session has begun posting for Dan stays to be settled u
   const begun = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
   expect(begun.result).toContain('no record says his answer landed')
   expect(begun.result).toContain('name row 3.1 to this tool again')
+  expect(begun.result).not.toContain('Do now')
   expect(w.comments).toEqual([])
   w.files[`${SLEEP}/answered/${key}.json`] = JSON.stringify({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', answer: 'Drop it', at: T0, by: 's2' })
   const landed = await tool4561($, { rows: [FLAG_ROW] }, 'm2')
   expect(landed.result).toContain('Dan answered 3.1 himself')
+  expect(landed.result).not.toContain('Do now')
   expect(w.comments).toEqual([])
   expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('a question another session settled first is said to stand as posted, never beside this session\'s own choice (#5715)', withDeps, async ($, on) => {
+  const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  w.files[`${SLEEP}/morning-posts/${key}-settled`] = 's2'
+  w.files[`${SLEEP}/answered/${key}.json`] = JSON.stringify({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', answer: 'Drop it', at: T0, by: 's2', how: 'settled' })
+  const r = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+  expect(r.result).toContain('is posted on o/r#7 already, by another session')
+  expect(r.result).toContain('Go by what is posted there.')
+  expect(r.result).not.toContain('Do now')
+  expect(w.comments).toEqual([])
+})
+
+test('a question Dan ticked whose post fails is asked again, still with no recommendation where only he has the fact (#5715)', withDeps, async ($, on) => {
+  const answers: Record<string, unknown> = {}
+  const { w, clock } = world(on, { pickerAnswers: answers, issueBodies: { 7: FLAG_BODY }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const built = inputIn(await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }] }, 'm1'))
+  const [question] = built.questions
+  answers[String(question?.question)] = question?.options.find(o => o.label.startsWith('3.1'))?.label
+  const answered = (await askPicker($, built, 'q1')).context?.join('\n')
+  expect(answered).toContain('could not be posted (HTTP 502: Bad Gateway), so it is not recorded as answered and is asked again')
+  expect(answered).not.toContain('Do each now')
+  w.o.commentFails = {}
+  const again = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false }] }, 'm2')
+  expect(again.deny).toBeUndefined()
+  const second = inputIn(again)
+  expect(second.questions[0]?.question).toMatch(/3\.1 is yours to say\.$/)
+  expect(second.questions[0]?.options.map(o => o.label).join('\n')).not.toContain('(Recommended)')
+  expect((await askPicker($, second, 'q2')).context?.join('\n')).toContain('is posted on o/r#7 as his dated decision')
+  expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('his answer is never called posted on the strength of what a session settled (#5715)', withDeps, async ($, on) => {
+  const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
+  const asked = '3.1 Keep the old flag?'
+  const { w, clock } = world(on, { pickerAnswers: { [asked]: 'Drop it' }, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  w.files[`${SLEEP}/morning-posts/${key}`] = 's2'
+  w.files[`${SLEEP}/answered/${key}.json`] = JSON.stringify({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', answer: 'Keep it', at: T0, by: 's3', how: 'settled' })
+  const question = { question: asked, header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }
+  const said = (await askPicker($, { questions: [question], metadata: { needs: 'only-dan-knows' } } as never, 'q1')).context?.join('\n')
+  expect(said).toContain('no record says the post landed')
+  expect(said).not.toContain('is posted on o/r#7 already')
+  expect(w.comments).toEqual([])
 })
 
 test('an answer Dan gives after a session settled the same question is posted as his decision and replaces what was settled (#5715)', withDeps, async ($, on) => {

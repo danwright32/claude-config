@@ -27,7 +27,7 @@ export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean }
 /** A question another guard worded, with the rows it offers on the page where it has more than it can list. */
 export type Beside = { source: string; question: MorningQuestion; rows?: { key: string; label: string; description: string }[] }
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; put?: ReadonlySet<string> }
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; put?: ReadonlySet<string>; facts?: ReadonlySet<string> }
 /**
  * The picker as scope modes keeps it while it is asked: the call to the letter, its rows, which
  * rows each question holds (none for a question that is another guard's), the rows on the page,
@@ -109,7 +109,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       recommend: r.recommend === true,
       ...(merge ? { pr: r.pr as number, control: String(r.control ?? '').trim(), workCount: r.workCount === true } : {}),
       ...(n.startsWith('3.') ? { yes: String(r.yes ?? ''), no: String(r.no ?? '') } : {}),
-      ...(r.needs === 'only-dan-knows' ? { fact: true } : {}),
+      ...(r.needs === 'only-dan-knows' || (r.needs === undefined && offered.facts?.has(n)) ? { fact: true } : {}),
     })
   }
   for (const a of alone ?? []) {
