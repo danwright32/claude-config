@@ -881,6 +881,12 @@ except Exception:
 # carried different HEADs, and two different chains from one commit carried the same one. The tree
 # is the same content either way (pc_push_tree).
 PC_OUTCOMES="override nosource empty docsonly untested pass block cantjudge failopen"
+PC_TIME_CUTS=(
+  "ran out of time while"
+  "The gate ran out of time before its first reading"
+  "The first reading was cut short at the gate's deadline"
+  "The first reading ran to the gate's deadline"
+)
 PC_LEDGER_NAME="push-gates.tsv"
 
 pc_ledger_path() {
@@ -910,20 +916,21 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   repo="$(git rev-parse --show-toplevel 2>/dev/null)"
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   now="$(date +%s)"
-  # A range that started at a stacked branch's base says so on its line (claude-config#3444), ahead
-  # of the gate's own detail, so the cut below takes from that detail first: the record of a gate
-  # that read less must say what it read. It says where the range STARTED, never that it was
-  # judged, since an override, a fail open or an empty push records the same prefix and judged
-  # nothing. pc_base_judged reads the outcome and the tree columns, never this text.
-  # So is a range that started after a commit the gate passed on an earlier push (claude-config#4555).
+  local why="" cut room
+  if [ "$outcome" = cantjudge ]; then
+    for cut in "${PC_TIME_CUTS[@]}"; do
+      case "$detail" in "$cut"*) why="$detail"; detail="" ;; esac
+    done
+  fi
   [ -n "${PC_PASSED:-}" ] && detail="range started after ${PC_PASSED:0:9}, passed on an earlier push of this branch${detail:+; $detail}"
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
-  # A judge that read the commit subjects with no note is said the same way, and for the same
-  # reason: the record of a gate that showed the judge less must say so (claude-config#3901). It
-  # goes in front of the stacked start, so of the two it is the one the cut never reaches: behind
-  # it a stacked start with a very long branch name loses its end, and the gate's own detail
-  # loses as many characters more.
   [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
+  if [ -n "$why" ] && [ -n "$detail" ]; then
+    room=$(( 398 - ${#detail} )); [ "$room" -ge 100 ] || room=100
+    detail="$(printf '%s' "$why" | tr '\t\n\r' '   ' | cut -c "1-$room"); $detail"
+  elif [ -n "$why" ]; then
+    detail="$why"
+  fi
   detail="$(printf '%s' "$detail" | tr '\t\n\r' '   ' | cut -c 1-400)"
   local model="" wall="" ms="" cost="" bytes="" start="$now"
   if [ "$judged" = judged ]; then

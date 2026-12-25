@@ -70,6 +70,15 @@ out="$(python3 "$REPORT" --ledger "$TMPROOT/none.tsv" 2>&1)"; rc=$?
 [ "$rc" = 0 ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: a missing ledger exits $rc"; }
 want "No push gate record on" "a missing ledger is said"
 
+of_report="$(python3 -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("report", sys.argv[1])
+report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(report)
+print("\n".join(report.TIME_CUTS))' "$REPORT" 2>&1)"
+of_writer="$( . "$DIR/lib/push-changes.sh" >/dev/null 2>&1; printf '%s\n' ${PC_TIME_CUTS[@]+"${PC_TIME_CUTS[@]}"} )"
+if [ -n "$of_report" ] && [ "$of_report" = "$of_writer" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the wordings of a refusal for time the report reads and the ones the writer of the record keeps first (PC_TIME_CUTS in lib/push-changes.sh) differ: [$of_report] against [$of_writer]"; fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

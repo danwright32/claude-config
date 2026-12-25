@@ -865,6 +865,27 @@ want_err "the gate makes at most 2 beside one part of the code" "#5703 the limit
 want_no_err "at most 2 for one push" "#5703 the limit on readings of the tests beside a part is not said as one for the whole push"
 want_no_err "pushed earlier are read with every push" "#5703 (control) a push that carries its own tests is not told about tests pushed earlier"
 
+{ printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'FIRST_CODE_MARKER\t-\t%s\n' "$(block_json "the first field")"; printf 'LATE_CODE_MARKER\t-\t%s\n' "$(block_json "the late field")"; } > "$RULES"
+W="$(mk_repo)"; seed_big_code "$W" 80 0
+(
+  cd "$W" || exit 1
+  python3 -c '
+for n in range(1, 21):
+    with open("tests/t%02d.test.js" % n, "w") as f:
+        for i in range(16 * 1024 // 64):
+            f.write("test(\"file %02d case %05d\", () => { expect(pad(%05d)).toBe(%05d); });\n" % (n, i, i, i))'
+  git add tests && git commit -qm "twenty more test files"
+) >/dev/null 2>&1
+REQUIRE_TESTS_MAX_PARTS=1 STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) two parts of code that both stop at the limit on readings of the tests are refused"
+want_err "part 1 of " "#5703 (control) the first part is named as stopped"
+want_err "part 3 of 3" "#5703 (control) the last part is named as stopped"
+said="$(printf '%s\n' "$ERR" | grep -c "not shown in full to a reading")"
+if [ "$said" = 1 ]; then ok; else bad "#5703 the test files no reading showed in full are listed $said times in one refusal, where once says it"; fi
+want_err "tests/t" "#5703 (control) the refusal names test files no reading showed in full"
+want_no_err "tests/t20.test.js" "#5703 the refusal names every test file no reading showed in full, however many"
+case "$(printf '%s\n' "$ERR" | grep "not shown in full to a reading")" in *" more"*) ok ;; *) bad "#5703 the refusal does not count the test files it leaves unnamed" ;; esac
+
 W="$(mk_repo)"; seed_big_code "$W" 80 300
 (
   cd "$W" || exit 1
@@ -929,6 +950,18 @@ PUSH_GATE_LEDGER_DIR="$TIME_LEDGER" REQUIRE_TESTS_PARTS_AT_ONCE=2 REQUIRE_TESTS_
 want_code 2 "#5703 (control) a push whose later wave of code ran out of time is refused"
 report="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$TIME_LEDGER/push-gates.tsv" 2>&1)"
 case "$report" in *"ran out of time before a verdict 1 times"*) ok ;; *) bad "#5703 the report of the record counts a push whose code parts ran out of time as a block, not as refused for time: [${report:0:600}]" ;; esac
+NOTE_LEDGER="$TMPROOT/ledger.time-note"
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf '# why the limit\nLIMIT = 3\n' > lib/limit.py && git add lib/limit.py && git commit -qm "base" && git push -q origin HEAD ) >/dev/null 2>&1
+( cd "$W" && printf 'LIMIT = 3\n' > lib/limit.py && git add lib/limit.py && git commit -qm "the limit file change" ) >/dev/null 2>&1
+seed_big_code "$W" 280 0
+PUSH_GATE_LEDGER_DIR="$NOTE_LEDGER" REQUIRE_TESTS_PARTS_AT_ONCE=2 REQUIRE_TESTS_CLOCK_FILE="$TMPROOT/clock.f14" STUB_RULES="$RULES" STUB_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#5703 (control) a push with a comment file left out, whose later wave of code ran out of time, is refused"
+note_detail="$(tail -n 1 "$NOTE_LEDGER/push-gates.tsv" 2>/dev/null | cut -f 14)"
+case "$note_detail" in *"no note on the commit subjects ("*) ok ;; *) bad "#5703 (control) the record of that push does not say the judge was shown no note: [$note_detail]" ;; esac
+case "$note_detail" in "ran out of time while"*) ok ;; *) bad "#5703 the record of a refusal for time starts with something other than why, where the judge was shown no note: [$note_detail]" ;; esac
+report="$(python3 "$DIR/lib/push-gate-report.py" --ledger "$NOTE_LEDGER/push-gates.tsv" 2>&1)"
+case "$report" in *"ran out of time before a verdict 1 times"*) ok ;; *) bad "#5703 the report counts a refusal for time as a block where the judge was shown no note: [${report:0:600}]" ;; esac
 FAIL_LEDGER="$TMPROOT/ledger.failed"
 printf 'LATE_CODE_MARKER\t-\tFAIL\n' > "$RULES"
 W="$(mk_repo)"; seed_big_code "$W" 80 0

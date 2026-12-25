@@ -10737,7 +10737,9 @@ is refused as could not judge before any reading is made. In the gate's record o
 passes were over cut code; at 45,000 bytes a part (an estimate, their size over the part size, so
 a little low), 192 of them need 26 parts or fewer and 6 need 80 to 333 (3.6 MB to 15 MB of changes
 that are not tests), so those 6 would be refused. A refusal for size, for a wave that never
-started or for a part that stopped names the first 12 files and counts the rest. It says that
+started or for a part that stopped names the first 12 files and counts the rest, and the test
+files no reading showed in full beside a stopped part are listed once for the refusal, by the same
+rule, not once for each part. It says that
 judging the parts it names did not finish, or, where the gate made no reading at all (the cap on
 parts, or its own split failing), that nothing in the push was judged. The 41 readings of the
 tests are a limit for each part of the code, and a refusal at that limit says so, and says that
@@ -10844,7 +10846,7 @@ something (`unshown` in the harness, `in_no_call` in the merged suite) search ev
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
 suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
-the lessons merge gate (543 lines naming push on 2026-12-24), and fails its control if they ever
+the lessons merge gate (550 lines naming push on 2026-12-24), and fails its control if they ever
 come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one
@@ -11101,9 +11103,10 @@ in one line on the push it follows, which is still allowed. Deleting the file co
 judging it saved. A commit let through by an override is not recorded, so the next push of the
 branch judges it again.
 
-Two things keep a recorded pass from letting more through than the gate did before it. A pass
-over code that was cut (above) is not recorded at all. And a pass rests on the tests as they
-stood, so it is not relied on once anything after the passed commit changes or removes a line of
+One thing keeps a recorded pass from letting more through than the gate did before it. (Until
+#5703 there was a second: a pass over code that was cut was not recorded at all. Code is no longer
+cut, every part of it is read before a pass, and that pass is recorded like any other.) A pass
+rests on the tests as they stood, so it is not relied on once anything after the passed commit changes or removes a line of
 a test file, or deletes one: a commit that only loosens a test is, alone, a push with no source,
 which the gate lets through without a judge, and with the earlier commits skipped nothing would
 read the source beside its weaker tests. Such a push is judged over the whole branch, as it was
@@ -11125,7 +11128,19 @@ test at all, refused with no judge asked), `pass` and `block` (the judge's verdi
 (refused as could not judge: a gate ran out of time, or the test gate could not show every test
 change beside a change called untested, could not read every part of the code, whether for the
 cap on parts, its own split failing or a part's reading failing or timing out, or could not have
-a comment push with no test read). Read it with:
+a comment push with no test read). In front of the gate's own detail the line says what the gate
+read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
+`range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
+the no note words first of all: behind them a stacked start with a very long branch name loses
+its end before they do. They say where the range started, never that it was judged, since an
+override, a fail open or an empty push records the same words and judged nothing, and
+`pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
+written the other way round since #5703: a refusal for running out of time keeps its why first,
+shortened to leave those facts whole behind it, because the report counts a refusal as time by
+the start of its detail. Until then such a refusal on a push with any of the three in front was
+counted as a block, and the lines written before 2026-12-24 still are. Read it with:
 
 ```bash
 python3 ~/.claude/hooks/lib/push-gate-report.py [--days 30]
@@ -11139,7 +11154,8 @@ sonnet), the judge's time and cost, and on how many pushes both judges were call
 two calls ran at the same time (#1077). A refusal because a gate ran out of time has a line of its
 own and counts neither as a block nor toward the false positive rate (#4969): it is read from the
 start of the record's detail, so a new wording for such a refusal is added to `TIME_CUTS` in the
-report. A push whose code is read in parts, and every stopped part of which stopped for time,
+report and to `PC_TIME_CUTS` in `lib/push-changes.sh`, which the writer of the record reads to
+keep that wording first (a row in `test-push-gate-report.sh` holds the two lists equal). A push whose code is read in parts, and every stopped part of which stopped for time,
 starts its detail with one of those wordings (#5703); with any part stopped for another reason it
 does not, and counts with the blocks. A rate over fewer than five pushes prints as UNMEASURED. The
 suites point the gates at a throwaway ledger (`PUSH_GATE_LEDGER_DIR`, which `run-all-tests.sh` and

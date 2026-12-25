@@ -4081,9 +4081,12 @@ follows its path with nothing between them, so a new file named `lib/zed.js (del
 as `lib/zed.js` removed; a fifth review made that line, and a seventh showed it must also hold for
 a name that goes on past those words only with what a reader of the line cannot tell from its end,
 blanks or the closing quote git puts round a name it prints in quotes; a name that holds a mark's
-words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in two more cases. One is a push holding a copy the test gate counted as
+words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in three more cases. One is a push holding a copy the test gate counted as
 tested (#2258): such a copy is never
-named to the judge, and a list without it is not every path. The other is a push the gates read as
+named to the judge, and a list without it is not every path. Another, since claude-config#5703
+(2026-12-24), is a push holding a Python file the test gate left out because its only change is
+to comment or blank lines: it is not named to the judge either, and this one is no fault, so a
+pass says nothing of it. The third is a push the gates read as
 other paths than it delivers. The code is read in parts (the committed range, then the working tree
 against HEAD), so a file one commit adds and the command's own commit removes is shown as added and
 then removed while the push does nothing to it, and a working tree change the command's commit does

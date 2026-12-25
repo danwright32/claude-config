@@ -1544,8 +1544,12 @@ if ! [ "$code_parts" -ge 1 ] 2>/dev/null; then
 needs to change: send the same push again." "" "" none
 fi
 files_of_parts() {
-  local i="$1" names count shown
-  names="$(while [ "$i" -le "$2" ]; do cat "$CP_DIR/part.$i.files"; i=$((i + 1)); done | awk 'NF && !seen[$0]++')"
+  local i="$1"
+  while [ "$i" -le "$2" ]; do cat "$CP_DIR/part.$i.files"; i=$((i + 1)); done | names_capped
+}
+names_capped() {
+  local names count shown
+  names="$(awk 'NF && !seen[$0]++')"
   count="$(printf '%s\n' "$names" | awk 'NF { n++ } END { print n + 0 }')"
   shown="$(printf '%s\n' "$names" | head -n "$FILES_NAMED_MAX" | tr '\n' ' ')"
   shown="${shown% }"
@@ -1576,7 +1580,7 @@ done
 parts_started=$(( i - 1 ))
 
 J_BYTES=0; J_MS=""; J_COST=""; J_START=""; J_END=""
-parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""; parts_cause="ran out of time while reading the code in parts: "
+parts_readings=0; parts_judged=""; parts_failopen=0; parts_stopped=""; parts_missing=""; parts_first_why=""; parts_unseen=""; parts_cause="ran out of time while reading the code in parts: "
 if [ "$parts_started" -lt "$code_parts" ]; then
   parts_stopped="  - parts $((parts_started + 1)) to $code_parts of $code_parts ($(files_of_parts "$((parts_started + 1))" "$code_parts")): the gate ran out of time before their wave started, $(gate_clock) seconds having gone and the hook having to finish inside 120"$'\n'
   parts_first_why="the gate ran out of time before a wave of the code was read"
@@ -1604,15 +1608,17 @@ META_EOF
       [ -e "$CP_DIR/time.$i" ] || parts_cause=""
       [ -n "$part_state$part_why" ] || part_why="its reading left no result behind"
       part_unseen="$(cat "$CP_DIR/unseen.$i" 2>/dev/null)"
+      [ -z "$part_unseen" ] || parts_unseen="${parts_unseen}${part_unseen}"$'\n'
       part_open=""
       [ -z "$part_missing" ] || part_open="$(printf '%s\n' "$part_missing" | sed 's/^  - //' | paste -sd '|' -)"
-      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(files_of_parts "$i" "$i")): ${part_why}${part_unseen:+; test files not shown in full to a reading that answered beside it: $part_unseen}${part_open:+; its first reading found no test for these in the tests it was shown, and they were not judged beside every test change: $part_open}"$'\n'
+      parts_stopped="${parts_stopped}  - part $i of $code_parts ($(files_of_parts "$i" "$i")): ${part_why}${part_open:+; its first reading found no test for these in the tests it was shown, and they were not judged beside every test change: $part_open}"$'\n'
       [ -n "$parts_first_why" ] || parts_first_why="$part_why" ;;
   esac
   i=$((i + 1))
 done
 rm -rf "$CP_DIR"
 use_call_costs
+[ -z "$parts_unseen" ] || parts_stopped="${parts_stopped}  - test files not shown in full to a reading that answered, beside one or more of those parts: $(printf '%s' "$parts_unseen" | awk '/^\(/ { print; next } { for (i = 1; i <= NF; i++) print $i }' | names_capped)"$'\n'
 parts_missing="$(printf '%s' "$parts_missing" | awk 'NF && !seen[$0]++')"
 
 if [ "$parts_failopen" -eq "$code_parts" ]; then
