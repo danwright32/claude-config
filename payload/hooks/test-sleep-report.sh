@@ -801,8 +801,6 @@ r="$(report_of g7)"
 has "no reading at all is not measurable, said only then" "Paid usage: not measurable, since no session reported a cost reading" "$r"
 has "a night with nothing wrong says so" "Nothing needs a look." "$r"
 check_eq "and hands the morning no row, never the words that say so as one (#1665)" "" "$(needs_rows "$SLEEPDIR/notes/g7.needs.json")"
-# #2766: silence must still mean healthy, so the count of what the check read and left out is said
-# under Needs a look, as a sentence, never a row the morning puts to Dan.
 look="$(printf '%s\n' "$r" | sed -n '/^## Needs a look/,/^## /p')"
 has "a healthy night still says what the overnight check read and left out (#2766)" "The overnight check read 3 repositories on GitHub; left out as healthy: 27 scheduled runs passed, 4 scheduled runs skipped." "$look"
 lacks "and never as a row (#2766)" "- The overnight check read" "$r"
@@ -1229,7 +1227,7 @@ check_eq "the morning is handed the same two rows and no finished issue (#3276)"
   "$(needs_rows "$SLEEPDIR/notes/g35.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 has "how many finished issues took longer than their time is said in one line, by claim to done (#3276)" \
   "2 issues took longer than the 2 hours an issue gets, from claim to done, and were still finished: o/r#31 and #33." "$r"
-lacks "and none of it is put to Dan as a row (#3276)" "took longer than" "$(needs_rows "$SLEEPDIR/notes/g35.needs.json")"
+lacks "and none of it is handed to the morning as a row (#3276)" "took longer than" "$(needs_rows "$SLEEPDIR/notes/g35.needs.json")"
 # The report's 2 hours are the driver's own (driver.ts LIMITS.stuckMs, a limit the code sets, not
 # measured), so the two cannot drift apart.
 check_eq "the driver's limit is read (#3276)" 2 "$(sed -n 's/^ *stuckMs: \([0-9]*\) \* 60 \* MIN,.*/\1/p' "$DIR/../mods/scope-modes/hooks/driver.ts")"
@@ -1258,7 +1256,7 @@ has "the issues filed overnight are one line under Done, with their numbers (#32
 look="$(section_rows "$r" 'Needs a look')"
 lacks "and none of them is a Needs a look row (#3273)" "o/r#70" "$look"
 has "one that needs Dan is still a row (#3273)" "Done overnight, check it: Issue created overnight: o/q#5 \"Elsewhere\" (in a repository no session worked tonight)" "$look"
-lacks "nor reaches the morning pickers (#3273)" "o/r#70" "$(needs_rows "$SLEEPDIR/notes/g36.needs.json")"
+lacks "nor is handed to the morning (#3273)" "o/r#70" "$(needs_rows "$SLEEPDIR/notes/g36.needs.json")"
 lacks "a filed note is a kind the report knows, never Other notes (#3273)" "## Other notes" "$r"
 # The wake check judges a filed issue by the issue field gate's own rules, so the two cannot drift.
 WC="$DIR/../mods/scope-modes/hooks/wakecheck.ts"; GATE="$DIR/issue_field_gate.py"
@@ -1325,7 +1323,7 @@ night_after g61 2
 r="$(report_of g61)"
 has "the report says how many pickers the morning before asked, and the most by one session (#4561)" \
   "The morning before this night asked 3 pickers across 2 sessions, 2 at most in one session." "$r"
-has "a morning within two a session is a sentence, never a row put to Dan (#4561)" "Nothing needs a look." "$r"
+has "a morning within two a session is a sentence, never a row handed to the morning (#4561)" "Nothing needs a look." "$r"
 check_eq "and hands the morning no row (#4561)" "" "$(needs_rows "$SLEEPDIR/notes/g61.needs.json")"
 lacks "the night that morning followed says nothing of its own morning, which had not happened (#4561)" "The morning before this night" "$(report_of g60)"
 # Night g62 follows a morning shaped like 2026-12-06: one session asked 35.

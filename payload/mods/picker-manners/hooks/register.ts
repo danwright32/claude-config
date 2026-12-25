@@ -427,10 +427,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Claude reads this for as long as next issue pickers are off, so an offer it would make from
-  // CLAUDE.md's issue loop rule, which carries no next-issue tag for the refusal to see, is a plain
-  // list too (spec #615 point 4: this overrides the loop rule for that session only). The section is
-  // assembled afresh for every request, so a compaction keeps it.
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
     const notes = [(await $.state.get(quietRef)).value ? QUIET_NOTE : '', (await interviewNow($)) === 'running' ? INTERVIEW_NOTE : ''].filter(Boolean)

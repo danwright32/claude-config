@@ -13,12 +13,12 @@ of every token read in Slate interactive sessions, Oct 1 to 15.
 
 ## The three ways to act
 Listing worries without acting on them left Dan to do the checking. So a point Claude can settle with
-read only tools is settled before printing, and only a real problem is reported; a quick choice
-becomes a picker so it is settled this turn; anything only Dan can do comes with concrete steps.
+read only tools is settled before printing, and only a real problem is reported; a choice that
+can be undone takes the recommendation and is listed under "Decided for you"; anything only Dan can do comes with concrete steps.
 
-## Always a picker
+## Always a picker, where it needs him
 Dan answers by selecting. Open questions left in prose went unanswered, including ones asked earlier
-in the same reply, so any open choice ends the turn as a picker.
+in the same reply, so any open choice that needs him ends the turn as a picker.
 
 ## Side effects need a go ahead
 The reflection may run read only checks on its own, and file an issue for new work it thought of:

@@ -572,7 +572,12 @@ test('a row on the page is still to answer once the picker beside it reached him
   const page = await tool4561($, { pasted: `Morning ticks m1: ${onPage[0]} | other: none` }, 'm3')
   expect(page.deny).toBeUndefined()
   await askPicker($, inputIn(page), 'q2')
-  const last = await tool4561($, { rows: inPicker.slice(0, 1) }, 'm4')
+  const unconfirmed = await tool4561($, { rows: inPicker.slice(0, 1) }, 'm4')
+  expect(unconfirmed.result).toContain(`${onPage.join(', ')} wait on this morning's page`)
+  const secondRead = inputIn(await tool4561($, { pasted: `Morning ticks m1: ${onPage[0]} | other: none` }, 'm5'))
+  w.o.pickerAnswers = { [String(secondRead.questions[0]?.question)]: 'Record these ticks' }
+  await askPicker($, secondRead, 'q3')
+  const last = await tool4561($, { rows: inPicker.slice(0, 1) }, 'm6')
   expect(last.result).not.toContain("wait on this morning's page")
   expect(last.result).toContain('put to Dan already')
 })

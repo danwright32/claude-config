@@ -55,9 +55,10 @@ const nowPut = (rows: readonly string[]) => {
 const nowPaged = (rows: readonly string[]) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, paged: new Set([...(morningRows.paged ?? []), ...rows]), built: new Set([...(morningRows.built ?? [])].filter(n => !rows.includes(n))) }
 }
-export const morningAsked = (kept: { rows: readonly { n: string }[]; page: readonly string[] }) => {
-  nowPut(kept.rows.map(r => r.n).filter(n => !kept.page.includes(n)))
-  nowPaged(kept.page)
+export const morningAsked = (kept: { rows: readonly { n: string }[]; page: readonly string[]; readback?: readonly string[] }) => {
+  const onPage = kept.readback === undefined ? kept.page : kept.rows.map(r => r.n)
+  nowPut(kept.rows.map(r => r.n).filter(n => !onPage.includes(n)))
+  nowPaged(onPage)
 }
 const onlyStillOpen = (open: (n: string) => boolean) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
@@ -398,6 +399,7 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   // An answered picker is spent: the same call is built again before it is asked again.
   await $.state.set(morningPickerRef, null as never)
   if (kept.readback !== undefined && !t.open.length) {
+    nowPut(kept.rows.map(r => r.n))
     morningPage = undefined
     morningPageId = undefined
   }
