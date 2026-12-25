@@ -3960,9 +3960,7 @@ own (after `&&`, `||` or a pipe it is defined only sometimes, or in a subshell);
 unsets, an alias, or text run as commands anywhere in the script; a call before the definition, or
 behind `timeout`, `env`, `command`, `xargs`, `find` or a new shell, which run the program of that
 name and never the function; a body followed on its line by a redirect, `&` or `|`; a body that
-keeps what it was handed in a variable (since #5709 a `local` at the top of the body that only
-names what it was handed is read through, see that section below), shifts it, loops over it or
-names it as `${1:-x}`; and a
+keeps what it was handed in a variable, shifts it, loops over it or names it as `${1:-x}`; and a
 word joining what was handed to another value where the joined name has a held file's shape. A
 command whose name is itself a variable is not followed, so one whose value is `unset` or `eval`
 could change a function unseen. The built in list of the shell's own words was not widened (a
@@ -4234,22 +4232,11 @@ the reader does not know (`files=( notes.txt app/page.tsx ); mystery "${files[@]
 gives the array's own line as its reason for both, as it does for an array nothing uses. A fix
 has to go on holding the two, and `tests/suite-text.test.ts` holds a test for them.
 
-**A shell's syntax check, and a fixture name handed to a suite's own helper (#5709), built
-2026-12-24 for the design round guard.** Built under Dan's pick of that day, the version as he asked
-for it: "Read bash -n as running nothing, and count a screen file name handed to a suite's own
-helper function only where that file exists or is tracked." Two readings changed, and both loosen
-the guard. Four earlier builds were wider than that sentence and were narrowed after review before
-anything shipped: the first read any script and any helper it could not read, and asked the disk
-only about the name as spelled; the second let a helper build a file's name around what it was
-handed, let a syntax check's output go on into a shell, and took a suite by its name alone; the
-third let a helper whose own lines name a screen file run, took any folder held in a variable,
-followed a check's and a suite's output only along the routes it knew, and read a suite as it
-stood before the line changed it; the fourth took a folder variable that could be empty, set again
-or set by a line that never runs, read a helper's local though another function or a trap could
-change it, read a suite's function named like a program as that program, and let a suite's output
-reach `read`. What is written here is the rule as narrowed four times. Dan
-approved relief for a name handed to the helper and for nothing else, so wherever the reading is
-not certain the call is held as it was.
+**A shell's syntax check (#5709), built 2026-12-24 for the design round guard.** Dan picked, that
+day, "Read bash -n as running nothing, and count a screen file name handed to a suite's own
+helper function only where that file exists or is tracked." Both halves were built. On 2026-12-25
+he decided to ship only the first: "Ship only the bash -n half and drop the helper half". What
+follows is the half that shipped, then what was dropped and why.
 
 The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
 checking a suite's syntax was held for every file the suite's text writes or hands on. The script
@@ -4292,7 +4279,8 @@ so), which is every one of these:
   by a command that is piped on or redirects.
 
 So `bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running nothing
-(the `2>&1` is on a plain command of its own), and `bash -n a.sh 2>&1`, `bash -n a.sh | tail`,
+(the `2>&1` is on a plain command of its own, and the suite run after it is judged as any run
+is), and `bash -n a.sh 2>&1`, `bash -n a.sh | tail`,
 `{ bash -n a.sh; } 2>&1 | bash`, `{ bash -n a.sh >/dev/null >&3 2>&1; } 3>&1 | bash`,
 `bash -n a.sh 2<>/tmp/x.sh` and `exec 2>&1; bash -n a.sh` are read as runs, as before. A check
 inside a `-c` text stands behind the shell that reads the text, so it is read as a run. A check
@@ -4300,361 +4288,44 @@ inside a script that is handed a file is read as a run where the guard asks whet
 can write what it was handed (`argumentUnreached`), as before. This applies to every script, suite
 or not.
 
-The handed name. Every name a call hands a function of the script's own, where the helper reading
-above kept it, was judged as a write of a file of that name in the folder the script runs in. A
-suite handing its helper a fixture name (`removal no "jsx row" a.jsx before after`, the helper
-writing it under a `mktemp -d` folder) was held for a file that was never there. Now a screen file
-name handed that way is left out, and the call runs unasked, only where every one of these holds:
+What the syntax check leaves open, said so it is never claimed otherwise (L460). The reading
+takes the word `bash` for the real shell. Where it is not, the "check" runs whatever stands in
+for it, and x.sh is no longer read. Measured through the whole guard on 2026-12-25, each of these
+runs unasked now and was held on main, which read x.sh as a run: a function named like the shell
+defined on the same line (`bash(){ sh "$2"; }; bash -n x.sh`, `function bash { ... }`,
+`sh(){ ... }; sh -n x.sh`), a `PATH` set on the check or before it on the line
+(`PATH=/w/stubs:$PATH bash -n x.sh`, `export PATH=...; bash -n x.sh`), and the shell named by a
+path (`./bash -n x.sh`, `/w/stubs/bash -n x.sh`). Review 2 listed these as not measured, and no
+review asked for them to be held. A function whose own lines name the script
+(`bash(){ sh x.sh; }; bash -n x.sh`) is still held, through the function's lines. Not open: a
+`BASH_ENV` file, `ENV`, a `.zshenv` and a `PS4` holding a command, which the reviews measured
+(105 runs) and none ran anything under `-n`.
 
-1. The script is a suite the command itself runs: a file named `test-*.sh` (rules.ts
-   `isSuiteScript`, asked of the word the command names where the guard reads the script,
-   register.ts) that git tracks in the checkout the name would land in (register.ts
-   `trackedAmong`: `git ls-files --cached` with one `:(top,literal)` path each, so a file added
-   to the index counts and a file never added does not). Held as before: any other script, a suite
-   git does not track or cannot answer for, a suite in another checkout, a suite the same command
-   wrote from a heredoc, and a suite another script runs (`bash tools/run-some.sh`, which runs
-   `tests/test-a.sh`), since the name is asked of the word the command names. A mod's `.test.ts`
-   files are no shell scripts and never came through this reading.
-2. The function is surely the script's own, by the checks that were there: defined exactly once at
-   the top of the script's own text as a command of its own, before every call, every call plain,
-   no eval, alias, unset of it or unread trap in the script. A helper from a file the script reads
-   in is judged as before.
-3. The body is read whole with the call's words in place. A body the reading refuses is judged as
-   before: one that shifts, loops over what it was handed, names it as `${1:-x}` or `${1%x}`, keeps
-   it in a variable by a plain assignment, or holds a heredoc. One form of keeping is now read
-   through (rules.ts `localsThrough`): `local` commands at the very top of the body whose values
-   are what was handed as it stands (`local want="$1" name="$3" got=no`). The name is written in
-   place of `$name` and `${name}`, and the body is refused, as before, where anything in it may
-   give the local another value or names it another way: an assignment, `read`, `for`, `printf
-   -v`, `local` again, an option written straight against the name (`printf -vname`,
-   `read -aname`), `${name%x}`, `${#name}`, arithmetic naming it. A reference made to anything,
-   anywhere in the script (`declare -n`, `typeset -n` or `local -n`, in one step or in two,
-   `declare -n g; g=name`), refuses every read through in it. And the rewritten body is read once
-   more: where a live word of it still names the local, the first reading stopped short of that
-   use (quotes inside a substitution can end it early, `echo "$(echo "didn't match")"` before the
-   use), and the body is refused.
-4. Wherever the body names a file with what it was handed, the handed word is the whole last part
-   of that file's path (`withoutOwnCalls` marks the name `ownUnfollowed`; rules.ts `builtIn` and
-   `wholeLast` decide what is not marked). The body is read twice: once as before, and once with
-   every variable in it standing for a folder, so the reader says what each command touches. Not
-   marked, so judged as before:
-   - a write, a removal or a change of the name as typed or joined to typed text (`> "$1"`,
-     `> "app/$1"`, `prettier --write "src/components/$f"`), and a program the reader does not know
-     handed it that way;
-   - a name built around the handed word in anything the reader says a command touches, looks for
-     or is handed: text before it (`"$ROOT/pa$1"`), text after it (`"$ROOT/$1.bak"`), a variable
-     straight against it (`"$PRE$1"`), two handed words joined (`"$ROOT/$1$2"`), the same in a
-     pattern `find` is given (`find "$ROOT" -name "pa$1" -delete`), and the same in the word that
-     names the program to run. A built name handed to a command the reader reads as only reading
-     (`cat "$ROOT/pa$1"`, `grep -q x "$ROOT/pa$1"`, `[ -f "$ROOT/pa$1" ]`) is not held: nothing is
-     written;
-   - a word holding the name together with a substitution, backticks or a process substitution
-     (`"$ROOT/$(echo "$1" | sed s/ge/page/)"`), and any command inside a substitution that names it;
-   - a command that can read it into another variable: `read`, `mapfile`, `readarray`,
-     `printf -v`, `let`, `export`, `declare`, `typeset`, `local`, `readonly`, and a word holding
-     it inside a `${ }` expansion, which can set a variable to it (`: "${N:=$1}"`). That last one
-     holds a call that was marked for naming the word whole somewhere else in the body. A body
-     whose only use of the word is `${N:=$1}` hands the reader no name at all, so nothing is
-     judged, on main as here: that gap is #3498's and this change neither opens nor closes it;
-   - a command naming it that is piped on into anything but a script file being run, a group, loop
-     or subshell that is piped on or sends its output to a file (every name the body was handed is
-     then unmarked), a command naming it whose output goes to a file other than /dev/null, and a
-     here string holding it. A script file is a file of the disk: `-`, `/dev/stdin`, `/dev/fd/0`
-     and anything else under /dev or /proc is the pipe itself, so text piped into
-     `bash /dev/stdin` holds;
-   - any name at all, where the helper's own lines name a screen file or a mod hook file
-     themselves (`builtIn` asks `namesAFile` first):
-     `save(){ cp "$FIX/$1" "$ROOT/app/page.tsx"; }`. Every word of the body is read with the
-     handed names cut out and each variable standing for a folder, and a piece of it that is such
-     a file's name counts, in a path, an option's value, a setting (`OUT=app/page.tsx`, alone or
-     on a command) or a sentence. A function of the suite the body calls is read the same way,
-     three deep, and deeper holds; so does one that calls itself, one whose body is not read, one
-     named like a program the reader lists, and a command run behind a word the suite defines as
-     a function (`timeout 5 touch ...` where the suite has its own `timeout`). Every write,
-     removal or change in a called function that the reader cannot place is asked as the
-     helper's own are (`unplaced`): one not under a folder the suite made holds
-     (`fix(){ rm -rf "$OTHER"; }`). Where the word names what the function was handed
-     (`> "$1"`, `> "$1/out.txt"`), the word the call hands it is put in its place and asked;
-     handed on through a second function's own argument, it holds. The guard has never judged a
-     name under a folder it cannot place, in any script, so on main such a call was held only by
-     the name it was handed; Dan's relief is for the handed name, and a name the helper writes
-     itself gets none;
-   - a name put under a folder the suite did not surely make itself before the call (`elsewhere`,
-     `underTemp`, `tempFrom`, and the text half of the rule, `tempSetBy` and `tempRooted`). A
-     folder counts as made only where every one of these holds, and anything else holds the call:
-     - the suite's text names the variable exactly once other than to read it (`$UNIT`,
-       `${UNIT}`, `${UNIT:?}`), and that once is a line of its own, from its first character to
-       its end, of one of two forms: `NAME="$(mktemp ...)" || exit` (with or without a number
-       after `exit`), or `NAME="$OTHER/typed/path"` where `OTHER` is such a variable set on a
-       line above it. Nothing is left out of that count: a comment, a sentence or a piece of
-       data that spells the name holds, and so does a second value, an empty one (`T=""`,
-       `|| T=""`), `unset`, `read`, `export`, a default (`${T:=x}`) and an option written
-       straight against the name (`printf -vT`). So there is one assignment, on every path;
-     - the suite stops where `mktemp` fails, by `|| exit` on that same line. `set -e` is not
-       taken as a stop, since the shell ignores it in more places than the text shows (inside
-       `if`, `&&`, `||` and a function called from one), and `|| true`, `|| T=""`,
-       `|| { ...; exit 1; }` and `|| exit "$X"` are not taken either. `exit` must be the
-       shell's: a suite or a file it reads in that defines a function named `exit` holds;
-     - the `mktemp` forms taken are `$(mktemp)` or `$(mktemp -d)`, with `-t name` or one
-       template that ends in six X or more and holds no substitution
-       (`"${TMPDIR:-/tmp}/name.XXXXXXXX"`). The `$(cd "..." && pwd -P)` form around it is no
-       longer taken. Whatever folder the template names, what `mktemp` makes there did not exist
-       before;
-     - `mktemp` is the real one as far as the text can show: with quotes and backslashes taken
-       out, every place the suite spells `mktemp` stands straight after `$(` (so a function or
-       alias of that name, a stub written to `"$BIN/mktemp"`, a list of programs to stub and a
-       sentence that says `mktemp failed` all hold). Two suites of this repository do put a stub
-       `mktemp` on the path, and the rule about `PATH` below holds any suite that names it;
-     - the line is read as the shell reads it, at the suite's top level (`tempFrom` asks
-       mod-kit's reading, with `probe` and `endsCommand`): it starts a command of its own that
-       is in no function, branch, loop, `case`, subshell, quote or heredoc and is not carried on
-       from the line above, and that reading gives exactly the `mktemp` call inside the
-       substitution, the assignment and the `exit`. A line that starts with `#` inside a quoted
-       word that began on the line above is no comment and is read as what it is;
-     - the line runs before the call: the outermost call that reaches the helper stands after
-       it in the suite's top level commands. A helper typed above the line is fine, and a call
-       above it holds;
-     - nothing else in the suite can set a variable whose name the text does not spell: `read`,
-       `mapfile`, `readarray`, `getopts`, `unset`, `let`, `declare`, `typeset`, `local`,
-       `export` or `readonly` handed a name that holds a `$` or backticks, `printf -v` with
-       such a name, and a reference (`declare -n r="$n"`) to one (`buildsAName`). And no `ln`
-       runs anywhere in the suite or in a file it reads in, the helper's own lines included,
-       since a link inside the folder carries a write out of it;
-     - every file the suite reads in (`source`, `.`) was read by the guard, reads in nothing
-       more, and neither sets or names the variable nor spells `mktemp`, nor defines `exit`.
+The handed name, built and dropped. The second half left out a screen file name a suite hands a
+function of its own (`removal no "jsx row" a.jsx before after`, the helper writing it under a
+`mktemp -d` folder), where no file on disk or tracked in the checkout has a path ending with that
+name. Five builds and four reviews narrowed it, each review finding more ways a helper that passed
+could change a screen file that is there: a folder variable that is empty or set again, a trap or
+another function changing the helper's local, a suite function named like a real program, a stub
+put first on the path, a harness file read in that the guard cannot read. Held to all of them, the
+relief reached none of the 45 suite files behind the recorded holds as those suites stand
+(counted in their text, 2026-12-25): 39 set a trap, the other 6 have no stop after `mktemp`, and
+every one reads in a harness file by a line the guard does not read. So Dan dropped it, and the
+code, the rows and the doc of that half are gone from this change: the guard reads a name handed
+to a suite's helper exactly as main does. The five builds are commits `213ae61f2` to `2c884f38e` on
+the branch of #5709, for whoever takes the question up again; the way on that the count points
+to is suites written so that they need no relief (a fixture name that is no screen file's), not a
+wider reading.
 
-     This is a second reading of "made with mktemp" beside mod-kit's `madeTemp`
-     (`hooks/scriptvars.ts`, #2171, #2991), and the two differ on purpose. `madeTemp` answers
-     whether a write lands outside every screen path, so it takes bare `$(mktemp -d)` only and
-     refuses a script that mentions `TMPDIR`, sets `PATH`, or holds `$'`, `alias` or `hash`
-     anywhere. Measured over the same 45 suites, it takes a folder in none of them. The question here is narrower, whether a file that
-     is already there can be under the folder, and a template or `TMPDIR` moves where the new
-     folder is made without making it old. A suite that passes this reading may still create a
-     new screen file inside the checkout, which is the loosening Dan accepted for the handed
-     name. `scriptvars.ts` is not changed: the area check keeps a copy of it, and the area
-     check's files are #5706's.
-     Held as before: a typed folder in a variable (`ROOT=/w/other/app`, a file in another
-     checkout), a variable the suite never sets or takes from a file it reads in, one set from
-     `$HOME`, `$(pwd)` or anything else, a `..` in the path, a folder handed in as an
-     argument (`"$1/$2"`), and a second folder that a copy, a move or a find goes to
-     (`cp "$T/$1" "$OTHER/app/"`, `find "$OTHER" -name "$1" -delete`). Every write, removal or
-     change in the body that the reader cannot place is asked the same way, whether or not it
-     names what was handed (`echo done > "$LOG"`, `git -C "$OTHER" checkout HEAD~1 -- app`): one
-     that is not under a folder the suite made holds every name the call hands. This also holds
-     a fixture only read from a folder the suite did not make (`cat "$FIX/$1"`), which is more
-     than is needed and is the price of not guessing. Counted in the text of the 45 suites of
-     this repository the recorded holds ran (2026-12-25): 12 set a folder on a line of its own
-     that ends `|| exit`, and 33 do not, so the text half of this rule alone holds 33. None
-     uses `set -e`;
-   - any name at all, where anything outside the helper may change what it works on (`quiet`,
-     asked by `leftOf`; `stirs`, asked by `kept`; `namesAFile`, asked by `builtIn`):
-     - the suite, or a file it reads in, sets a trap, of any kind and for any signal. A trap's
-       lines run between the suite's own, and can set a variable or the words the script was
-       handed;
-     - the suite, or a file it reads in, spells `PATH` anywhere or runs `hash`. Either can put
-       another program in place of one the helper runs (`PATH="$T/bin:$PATH"` over a stub the
-       suite wrote as `"$T/bin/sed"`), and the reader's knowledge of `sed` is of the real one.
-       25 of the 45 recorded suites spell `PATH`;
-     - the suite reads a file in that the guard did not read, or that reads in another;
-     - the helper, or a function it calls, runs a command whose name the suite or a file it
-       reads in also defines as a function, where the reader knows that name as a program
-       (`sed(){ ...; }`, `touch`, `cp`, `printf`, `cat`), or where that function's body is not
-       read. A function of the suite is the suite's own, and what the reader knows of the
-       program of that name says nothing about it. A function the reader has no program for is
-       followed as before;
-     - the helper keeps the name in a `local` (item 3) and runs anything but a plain command of
-       a program the reader lists: a function of the suite, a program the reader does not list
-       (which here includes `return`, `true`, `sleep`, `date` and `basename`, since the reader
-       keeps no list of harmless programs and none is made here), a command whose name holds a
-       `$`, or `local` itself where the suite defines a function of that name. The shell lets a
-       called function set its caller's local. A local whose name holds no lowercase letter is
-       not read through at all, since the shell fills in `REPLY`, `OPTARG`, `_` and others
-       itself;
-   - another function of the script handed a word that holds the name with anything else: that
-     function is read the same way with the word in place, three functions deep, and holds where
-     it builds on it, is not read whole, is defined after the call or is not called plainly. A
-     typed word holding the name handed to another function holds outright, as in the first
-     narrowing.
-
-   What is left, and marked, is a name the body only puts whole at the end of a path under a
-   folder the suite made with `mktemp` (`> "$UNIT/$3"`, `rm -f "$ROOT/$1"`), hands whole to a
-   command the reader knows and does not read as changing that file (`git -C "$UNIT" add -- "$3"`), to a script file,
-   an interpreter's script or an npx tool, to a command held in a variable, runs whole as the
-   command itself, names in a command mod-kit marks unread, or prints in a sentence that goes
-   nowhere but the screen (`echo "row $1 done"`). A name a body read through a `local` never names
-   at all is marked too and never left out, so reading a local through cannot pass a call that was
-   held for a file that is there.
-5. What the helper prints goes nowhere that could act on it. A helper may print the name it was
-   handed, and what is printed can be taken up one level out, so both levels are read.
-   - The call, inside the suite (`withoutOwnCalls`, `printedOn`). The name is not marked where the
-     call stands inside a substitution (`n=$(say ge.tsx)`), is piped on, or sends its output or
-     its errors to a file or to another open file (`> "$T/n"`, `2> "$T/n"`, `>&3`, `>&3-`, any
-     `>&` word but one that names 0, 1, 2 or `-` alone); where a group,
-     a loop or a subshell that closes after the call is piped on or saved to a file; or where an
-     `exec` anywhere in the suite sends output to a file.
-   - The command that runs the suite (rules.ts `printsGoOn`, asked by `scriptsRunIn`, which marks
-     the run `sentOn`; register.ts then judges the suite as before). That is where the run stands
-     inside a substitution or a process substitution; where the line holds `|&` or sends the run's
-     output to another open file (`>&3`, `>&3-`, `>&"$FD"`) or to anything under /dev or /proc
-     (`>/dev/tcp/host/9`); where the run carries an output redirect that is none of the forms read
-     here (zsh's `&>|`, which Claude Code's own shell takes); where the line has a pipe whose sending side mod-kit does not show as a command of its
-     own (`bash -c 'bash tests/test-a.sh' | bash`); where the run stands behind another program
-     (`timeout`, `env`, a shell's `-c` text) and any other command on the line is piped on or
-     redirects, since mod-kit gives the outer program's redirect as a command of its own
-     (`bash -c 'bash tests/test-a.sh' > /tmp/o.sh; bash /tmp/o.sh`); where a group, a loop, a subshell, an `exec` or an `eval`
-     on the line is piped on or saved to a file; where the line defines a function or reads a file
-     in and anything on it is piped or saved; where the run is piped into anything but commands
-     that only read, all the way down the pipe; and where the run is saved to a file that
-     something else on the line may take up.
-   - A command only reads (`onlyReads`) where mod-kit's pipeline gives it no script, program,
-     language, xargs or find action and no program it runs behind; it is no group and no word of
-     the shell's grammar; it redirects nothing but to /dev/null; its program is a plain typed word;
-     it is not git, which takes names and orders on standard input in forms the reader does not
-     read (`git checkout-index --stdin`, `git checkout --pathspec-from-file=-`); it is none of
-     `read`, `mapfile`, `readarray` (which put what they are piped into a variable something
-     later can run), `xargs` (which runs `echo` where it is handed nothing else), `export`,
-     `declare`, `typeset` or `readonly` (which set what a later run reads); it is not `sort`
-     with `--compress-program`, nor `curl` with `-K` or `--config`, which take a program or a
-     file of options; none of its words
-     tells it to read standard input (`-`, `--stdin`, a value ending `=-` or `@-`, `/dev/stdin`);
-     and the write reader, asked about the command with one more file added to its words, says it
-     writes nothing, changes nothing and runs nothing. That last question is the reader's own
-     (#3323: a program on none of its lists handed a path is read as a writer), so no list of
-     harmless programs is kept here. Down a pipe such a command may hold no `$` or backtick that
-     the shell fills in. `tail`, `grep`, `cut`, `head`, `wc`, `sort`, `uniq`, `tr` and `jq` pass;
-     a shell, an interpreter, xargs, tee, awk, sed, a program the reader does not know, and
-     anything behind `timeout` or `env` do not.
-   - A file the run is saved to (`> /tmp/out.txt 2>&1`) keeps the reading where its last path part
-     is typed plainly and every other command on the line that names that last part, or holds a
-     word that cannot be read ahead (a `$` other than `$?`, a pattern, a substitution), only reads
-     and is piped only into commands that only read. `tail -5 /tmp/out.txt`,
-     `grep -c "^FAIL" /tmp/out.txt | head` and `echo "rc=$?"` are such; `bash /tmp/out.txt`,
-     `cat /tmp/out.txt | bash`, `eval "$(cat /tmp/out.txt)"`, `bash /tmp/*.txt` and
-     `xargs touch < /tmp/out.txt` are not. A run saved to a file of the script's own last name
-     (`bash tests/test-a.sh >> tests/test-a.sh`) is held. The file another run on the line saves
-     to is not counted against that run. Only a command that names the file is caught: a file something
-     takes up without being named, such as a git hook the output is saved as
-     (`bash tests/test-a.sh > .git/hooks/post-checkout; git checkout -q .`), is not seen.
-6. Nothing earlier in the same command can have changed the suite or what it reads (`scriptsRunIn`
-   marks the run `stale`; register.ts then judges the suite as before). The guard reads the suite
-   from the disk before the command runs, so every command on the line before the run has to be
-   one that only reads (`onlyReads`, as in item 5), a `cd`, or a syntax check that stays. A
-   setting counts as a change: a run that carries one (`ROOT=/w/other/app bash tests/test-a.sh`,
-   `PATH=/w/stubs:$PATH bash ...`, `env PATH=... bash ...`), a run after a bare one
-   (`ROOT=/w/other/app; bash ...`), and a run after `export`, `declare`, `typeset`, `readonly` or
-   `read`. A run put in the background (`bash tests/test-a.sh & ...`) is held where anything
-   after it on the line is not a command that only reads. Held as
-   before: a suite run after `sed -i`, `cp`, `mv`, `tee`, `curl -o`, a redirect or a heredoc into
-   any file, any git command (`git checkout other -- x`, `git restore -s`, `git stash pop`,
-   `git pull`), an interpreter, a link, a program the reader does not know, and another script. So
-   a second suite run on one line is held, and so is a run after `mac-hold.sh &&` or `mkdir -p`:
-   one suite to a command, with nothing but reading before it. A suite the command wrote from a
-   heredoc was already held (item 1).
-
-   Measured with these rules themselves over the recorded commands below (2026-12-24): 45 of the
-   48 run a suite and 3 only check a suite's syntax. Of the 45, 35 keep the reading as far as the
-   command line decides it, and 10 are held by it: 5 run more than one suite on the line, 3 run
-   the suite after a writer (a python heredoc, `mkdir -p`, `mac-hold.sh`), and 2 send what the
-   suite prints on (one saves a group holding two suite runs to a file, one runs the suite inside
-   a `case`). Before this narrowing the same count was 46 kept and 2 held. Counted again with
-   `scriptsRunIn` itself after the fourth narrowing (2026-12-25): the same 35 and 10, so the
-   rules for settings, a background run and `read` hold none of the recorded commands.
-
-   What counts as running a suite, so that its text is judged, is mod-kit's reading, unchanged:
-   `bash`, `sh` or `zsh` handed the file, `source` and `.`, the file run by its own path
-   (`./tests/test-a.sh`), and those behind `exec`, `time`, `nice`, `nohup` or `caffeinate`
-   (measured by the fourth review). What may still stand before a suite on the line, because the
-   reader reads it as only reading: `ls`, `cat`, `grep`, `rg`, `head`, `tail`, `cut`, `wc`,
-   `diff`, `jq`, `echo`, `printf`, `test`, `[`, `cd`, `pushd`, a syntax check that stays, and
-   `curl` with no option that names a file. What holds the run though it changes nothing, the
-   price of keeping no list of harmless programs: `true`, `sleep 1`, `set -e`, `pwd`, `date`,
-   `command -v`, `time` and `[[ ]]` before a suite.
-7. The file is not there. At the place the reader puts the name, the disk holds no such file and
-   git has never tracked one (#1933's `neverTracked`). And nowhere in the checkout does a file's
-   path end with the name, whole folder names compared, in any case of letters: asked of git once a
-   checkout (register.ts `endsNoFile`: `git ls-files --cached --others` with one
-   `:(top,glob,icase)**/<name>` each), which lists tracked files, on disk or not, and untracked
-   ones, ignored ones included. So `page.tsx` handed to a helper is held wherever any
-   `app/page.tsx` exists, and `a.jsx` is not. A name that is not plain (anything but letters,
-   digits and `._@%+=,-` between its slashes, a `..`, a full path) is held.
-8. Whatever cannot be told holds: the disk failing to answer, git failing or cut short on any of
-   its three questions, a folder the reader cannot place, a folder variable that may be empty,
-   set again or set by a line that may not have run, a file read in that the guard did not read,
-   a trap, and a function whose body is not read. A mod hook file is judged as before.
-
-Measured on a throwaway repository (git 2.51.1 on the personal MacBook, 2026-12-24): the pathspec
-finds a file at the top folder and in any folder below, a tracked file deleted from the disk, an
-untracked file, an ignored file, and a name in another case of letters; it does not list files
-inside a folder of that name, and does not list files inside a nested repository. It answered in
-0.01 to 0.05 seconds in this repository and in Ovation's checkout, three readings each.
-
-What this leaves open, said so it is never claimed otherwise (L460). The helper's own text is read,
-and what it hands the name to is not. A suite helper that passes all eight can still:
-
-- create a new screen file by the name it was handed: under a folder the suite made with `mktemp`
-  (outside the checkout, unless the template or `TMPDIR` puts the new folder inside it), or through the
-  script file, interpreter's script, npx tool or variable held command it hands the name to, which
-  may write it into the checkout. Nothing asks first, and a file written into the checkout shows
-  in the diff. This is the loosening Dan accepted;
-- change a screen file that is there, only where that file's path does not end with the name it
-  was handed, by one of these. They are the ways found by four reviews and this build, and no
-  claim is made that there is no other:
-  - a script file, an interpreter's script, an npx tool, a variable held command, or a program
-    the reader does not list handed the name under the `mktemp` folder, which itself builds
-    another name from it or writes a file it names itself. The helper is read, and what the
-    helper runs is not;
-  - a link inside the suite's `mktemp` folder made by anything but `ln`: `cp -R` or `mv` of a
-    link, `tar x`, `git worktree add`, an interpreter, or a program the reader does not list
-    handed both folders. Any `ln` in the suite or in a file it reads in holds, in the helper's
-    own lines or outside them;
-  - a `mktemp` or another program that is not the real one, a `BASH_ENV` file, a shell startup
-    file or an exported function, where the session set it up before the command, so that the
-    command's text does not show it;
-  - the folder variable set by a name the text does not spell through `wait -p` or `coproc`,
-    which give it a process number or file numbers and no path;
-  - a file inside a nested repository or another worktree that the script or tool the name is
-    handed to reaches. Git does not list those, so a name some file there ends with is not held;
-  - what the suite prints, saved to a file and run by a later command. That command is judged
-    by what the file then holds, as any script file is;
-  - what the suite prints, saved as a file something takes up without naming it, such as a git
-    hook (item 5);
-  - what the suite prints, piped into a command the reader reads as only reading that still
-    writes or runs by what it is piped. Of 73 commands tried on 2026-12-24 the ones that did
-    (git's `--stdin` and `--pathspec-from-file=-` forms) are now held by the rule for git and for
-    a command told to read standard input, and none of the rest does;
-- and, as on main, a helper whose only use of the word is inside `${N:=$1}` is not judged at all
-  (#3498), and a line of the suite outside the helper and the functions it calls that writes
-  under a folder the guard cannot place is not judged either.
-
-  The same helper handed a word that is no screen file's name ran unasked before this change and
-  still does, so the hold this removes was on the fixture's name and never a reading of what the
-  script does.
-
-The count. The guard's own record keeps the answers Dan gave and the calls it passed itself, and
-no held call, so nothing could be replayed from it. From the session records the investigation
-listed (38 files on the personal MacBook, read 2026-12-24): 52 refused calls carry the guard's
-sentence for this rule with their command recorded, dated 2026-12-04 to 2026-12-24. 48 are a suite
-of this repository handing its own function a fixture name (18 suites), 2 are Ovation's
-`scripts/check-whole-target.sh`, and 2 are a `gh api` address ending in a screen file's name,
-another kind this change leaves held. Of the 144 distinct names those calls were held for, 1 is
-tracked or on disk at the spelled place today, the one Ovation's script names, so those 2 calls
-stay held as they should, and that script is no suite by name either. Not measured: how many of
-the 48 the changed reading passes, and how many of the 144 names some file in a checkout ends
-with. That takes the suites read again by the changed reader (a helper whose body is not read
-whole, such as one that shifts and loops, stays held), and that replay was not run. By the form
-of the command alone, 3 of the 48 only check a suite's syntax and 10 of the other 45 are held by
-items 5 and 6, so 35 suite runs and 3 checks, 38 of the 48, is a ceiling. The narrowings of item 4
-(a folder the suite did not make, a screen file named in the helper's own lines) hold more of the
-35, and after the fourth narrowing they hold every one of the 45 suite files those commands name,
-by two rules counted in the suites' text (2026-12-25): 39 of the 45 set a trap, which holds every
-helper call in them, and the other 6 have no `mktemp` line that ends `|| exit`, so no folder of
-theirs is taken. Every one of the 45 also reads in at least one file by a line that holds a
-substitution or a variable (`. "$(cd "$(dirname ...)" && pwd)/lib/suite-deadline.sh"`), and the
-substitution form is one the guard does not read. So the handed name relief reaches none of the
-recorded suites as they stand: it reaches a suite that reads in nothing the guard cannot read,
-sets no trap and stops where `mktemp` fails. The same count taken with the guard's own reading of
-each suite was not run: the live design round guard refused the command that would have run it,
-and that refusal was left as final. The syntax check relief is not touched by any of this.
+The count. From the session records the investigation listed (38 files on the personal MacBook,
+read 2026-12-24): 52 refused calls carry the guard's sentence for this rule with their command
+recorded, dated 2026-12-04 to 2026-12-24. 48 are a suite of this repository handing its own
+function a fixture name, 2 are Ovation's `scripts/check-whole-target.sh`, and 2 are a `gh api`
+address ending in a screen file's name. 3 of the 48 only check suites' syntax, 14 checks between
+them, and every one of the 14 stays where it is by `syntaxChecksStay` run over the recorded
+commands, so those 3 calls now run unasked. The other 45 run a suite and stay held, as do the 4
+that are no suite. The guard's own record keeps no held call, so nothing was replayed through the
+whole guard.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

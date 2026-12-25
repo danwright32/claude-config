@@ -45,7 +45,6 @@ import {
   inSessionNotes,
   isModHook,
   isModHookTs,
-  isSuiteScript,
   drawnParts,
   drawsNothing,
   modHookTsChange,
@@ -589,7 +588,7 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // it also carries what to do instead where there is something.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string }; ownUnfollowed?: true; suite?: string }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string } }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -1635,7 +1634,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
           continue
         }
         // #3602: with the reader's mark on a word whose every $ the shell hands on as written.
-        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed && isSuiteScript(s.word) && !s.written && !s.sentOn && !s.stale ? { ownUnfollowed: true as const, suite: s.path } : {}) })
+        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}) })
       }
     }
     // #3036: a command in the script that mod-kit marks `unread` runs what its words do not say, so
@@ -1809,7 +1808,7 @@ const programGuesses = async ($: EngineInterface, read: string, folder: string |
 const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<ScriptRun[]> =>
   scriptsRunIn(
     {
-      pipeline: (line, cwd, assignments) => kitPipeline($, at.asks, { command: line, cwd, home: at.home, ...(assignments ? { assignments: true } : {}) }),
+      pipeline: (line, cwd) => kitPipeline($, at.asks, { command: line, cwd, home: at.home }),
       writes: (line, cwd) => kitWrites($, at.asks, { command: line, cwd, home: at.home }),
       stat: async path => (await $.fs.stat(path, { resolve: true })) as { kind: string; size?: number },
       read: async path => {
@@ -2047,54 +2046,6 @@ const neverTracked = async ($: EngineInterface, paths: readonly string[], tree: 
       continue
     }
     for (const k of batch) if (!tracked.has((rels[k] as string).toLowerCase())) out.add(paths[k] as string)
-  }
-  return out
-}
-
-const trackedAmong = async ($: EngineInterface, paths: readonly string[], tree: string): Promise<Set<string>> => {
-  const out = new Set<string>()
-  const inside = paths.filter(p => p.startsWith(`${tree}/`))
-  if (!inside.length) return out
-  try {
-    const r = await $.process.run(['git', '-C', tree, 'ls-files', '-z', '--cached', '--', ...inside.map(p => `:(top,literal)${relTo(p, tree)}`)], { timeoutMs: 5000 })
-    if (r.exitCode !== 0 || r.isStdoutTruncated) return out
-    const named = new Set(r.stdout.split('\0'))
-    for (const p of inside) if (named.has(relTo(p, tree))) out.add(p)
-  } catch {
-    return out
-  }
-  return out
-}
-
-const endingOf = (name: string): string | undefined => {
-  const parts = name.split('/').filter(p => p !== '' && p !== '.')
-  return !name.startsWith('/') && parts.length > 0 && parts.every(p => p !== '..' && /^[A-Za-z0-9_@%+=,.-]+$/.test(p)) ? parts.join('/').toLowerCase() : undefined
-}
-
-const endsNoFile = async ($: EngineInterface, names: readonly string[], tree: string): Promise<Set<string>> => {
-  const out = new Set<string>()
-  const asked = names.flatMap(name => {
-    const ending = endingOf(name)
-    return ending === undefined ? [] : [{ name, ending }]
-  })
-  for (let i = 0; i < asked.length; ) {
-    const batch: typeof asked = []
-    for (let size = 0; i < asked.length && size < ARGS_CHARS; i++) {
-      const a = asked[i] as (typeof asked)[number]
-      batch.push(a)
-      size += a.ending.length + 24
-    }
-    try {
-      const r = await $.process.run(['git', '-C', tree, 'ls-files', '-z', '--cached', '--others', '--', ...batch.map(a => `:(top,glob,icase)**/${a.ending}`)], { timeoutMs: 5000 })
-      if (r.exitCode !== 0 || r.isStdoutTruncated) continue
-      const found = r.stdout
-        .split('\0')
-        .filter(Boolean)
-        .map(f => `/${f.toLowerCase()}/`)
-      for (const a of batch) if (!found.some(f => f.includes(`/${a.ending}/`))) out.add(a.name)
-    } catch {
-      continue
-    }
   }
   return out
 }
@@ -2742,33 +2693,13 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
   }
   // Which files taken away git has never tracked (#1933, #2991), asked once per checkout for every
   // file the call takes away there (#3022), the first time a removal in it needs the answer.
-  const removed = [...new Set(targets.flatMap(t => ((t.removes || t.ownUnfollowed) && t.path !== undefined ? [t.path] : [])))]
+  const removed = [...new Set(targets.flatMap(t => (t.removes && t.path !== undefined ? [t.path] : [])))]
   const untrackedAsked = new Map<string, Promise<Set<string>>>()
   const untrackedIn = (tree: string): Promise<Set<string>> => {
     let got = untrackedAsked.get(tree)
     if (!got) {
       got = neverTracked($, removed.filter(p => p.startsWith(`${tree}/`)), tree)
       untrackedAsked.set(tree, got)
-    }
-    return got
-  }
-  const suites = [...new Set(targets.flatMap(t => (t.suite === undefined ? [] : [t.suite])))]
-  const suitesAsked = new Map<string, Promise<Set<string>>>()
-  const trackedSuitesIn = (tree: string): Promise<Set<string>> => {
-    let got = suitesAsked.get(tree)
-    if (!got) {
-      got = trackedAmong($, suites, tree)
-      suitesAsked.set(tree, got)
-    }
-    return got
-  }
-  const handedNames = [...new Set(targets.flatMap(t => (t.ownUnfollowed ? [t.word] : [])))]
-  const endingAsked = new Map<string, Promise<Set<string>>>()
-  const endsNoFileIn = (tree: string): Promise<Set<string>> => {
-    let got = endingAsked.get(tree)
-    if (!got) {
-      got = endsNoFile($, handedNames, tree)
-      endingAsked.set(tree, got)
     }
     return got
   }
@@ -2929,17 +2860,6 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     // of the product, so taking it away (rm, or the source mv moves) passes. What the same command
     // writes, the destination of that mv included, is a target of its own, judged as ever.
     if (t.removes && (await untrackedIn(tree)).has(t.path)) continue
-    if (
-      t.ownUnfollowed &&
-      t.suite !== undefined &&
-      (await trackedSuitesIn(tree)).has(t.suite) &&
-      !modTs &&
-      !isModHook(relTo(t.path, tree)) &&
-      !(await $.fs.exists(t.path).catch(() => true)) &&
-      (await untrackedIn(tree)).has(t.path) &&
-      (await endsNoFileIn(tree)).has(t.word)
-    )
-      continue
     // #3280 (Dan, 2026-11-21, "Allow exact restore (Recommended)"): a file a git checkout or restore
     // puts back byte for byte as the default branch holds it changes no look that has not shipped,
     // and is not asked about, whatever kind of look changing file it is; the guard decides that
