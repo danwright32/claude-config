@@ -367,7 +367,7 @@ const allHeldAsRuns = async ($: Parameters<typeof world>[0], on: Parameters<type
   expect(w.ran).toEqual([])
 }
 
-test('#5709: a -n syntax check is held as a run of the script, as before, where the line defines a function or an alias, reads a file in, or runs text handed to it, before the check or after it, since any of them can make the word that names the shell run something else', withKit, async ($, on) => {
+test('#5709: a -n syntax check is held as a run of the script, as before, where the line defines a function or an alias, reads a file in, or runs text handed to it, before the check or after it, since any of them can make the word that names the shell run something else, a function named /bin/bash included, which bash 3.2 and zsh 5.9 both call for that word; and a function with two names, which the guard cannot follow, is refused outright with or without the -n, as on main', withKit, async ($, on) => {
   await allHeldAsRuns($, on, [
     'bash(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
     'bash(){ command bash "$2"; }; /bin/bash -n tools/writes.sh',
@@ -379,6 +379,20 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
     '"bash"(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
     'n=bash; $n(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
     'function /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function /bin/bash { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    'function /bin/bash() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function /bin/bash() { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    '/bin/bash() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash () { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash() { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    '/bin/bash() ( sh "$2" ); /bin/bash -n tools/writes.sh',
+    '/bin/bash() sh "$2"; /bin/bash -n tools/writes.sh',
+    '"/bin/bash"() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh; /bin/bash() { sh "$2"; }',
+    "functions[/bin/bash]='sh $2'; /bin/bash -n tools/writes.sh",
+    "typeset 'functions[/bin/bash]=sh $2'; /bin/bash -n tools/writes.sh",
+    "print -v 'functions[/bin/bash]' 'sh $2'; /bin/bash -n tools/writes.sh",
+    "read 'functions[/bin/bash]' <<< 'sh $2'; /bin/bash -n tools/writes.sh",
     'run(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
     '/bin/bash -n tools/writes.sh; later(){ :; }',
     "functions[bash]='sh $2'; /bin/bash -n tools/writes.sh",
@@ -393,6 +407,9 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
     'eval "$DEFS"; /bin/bash -n tools/writes.sh',
     "trap '/bin/bash -n tools/writes.sh' EXIT; hash -p /w/stubs/bash bash",
   ])
+  const twoNames = 'function other /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh'
+  for (const command of [twoNames, plainBash(twoNames), twoNames.replace(' -n', '')])
+    expect({ command, refused: (await saidOf($, command)).said.includes('could not check where this call writes') }).toEqual({ command, refused: true })
 })
 
 test('#5709: a -n syntax check is held as a run of the script, as before, where the line sets any variable, on the check, before it or after it, or runs a builtin or an expansion that can set one or change how a name is found, since any of them can change which program the word runs', withKit, async ($, on) => {
