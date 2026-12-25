@@ -1635,7 +1635,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
           continue
         }
         // #3602: with the reader's mark on a word whose every $ the shell hands on as written.
-        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed && isSuiteScript(s.word) && !s.written && !s.sentOn ? { ownUnfollowed: true as const, suite: s.path } : {}) })
+        targets.push({ path: h.path, word: h.word, inScript: s.word, run: h.program, unknown: { why: h.why, remedy: h.remedy }, ...(h.unexpanded ? { unexpanded: true as const } : {}), ...(h.ownUnfollowed && isSuiteScript(s.word) && !s.written && !s.sentOn && !s.stale ? { ownUnfollowed: true as const, suite: s.path } : {}) })
       }
     }
     // #3036: a command in the script that mod-kit marks `unread` runs what its words do not say, so

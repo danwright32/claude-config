@@ -307,6 +307,18 @@ test("#5709: a -n syntax check is held as a run of the script, as before, where 
     'exec 2>&1; bash -n tools/writes.sh',
     'bash tools/run-checks.sh 2>&1 | tail -3',
     'bash tools/run-checks.sh 2>err.txt',
+    'sh -c "bash -n tools/writes.sh" 2>&1 | bash',
+    'bash -c "bash -n tools/writes.sh" 2>&1 | bash',
+    'sh -c "bash -n tools/writes.sh" > /tmp/x.sh 2>&1; bash /tmp/x.sh',
+    '{ bash -n tools/writes.sh >/dev/null >&3 2>&1; } 3>&1 | bash',
+    'bash -n tools/writes.sh 3>/tmp/x.sh >/dev/null >&3 2>&1; bash /tmp/x.sh',
+    'bash -n tools/writes.sh >/dev/null 1>&3 2>&1',
+    'bash -n tools/writes.sh 2<>/tmp/x.sh; bash /tmp/x.sh',
+    'exec 2<>/tmp/x.sh; bash -n tools/writes.sh; bash /tmp/x.sh',
+    'timeout 5 bash -n tools/writes.sh',
+    'env bash -n tools/writes.sh',
+    'bash -n tools/writes.sh > out.txt',
+    'bash -n tools/writes.sh < in.txt',
   ])
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
@@ -384,6 +396,8 @@ for (const [what, set] of Object.entries(CANNOT_SAY))
     expect(w.ran).toEqual([])
   })
 
+const MADE = 'ROOT="$(mktemp -d)"\nT="$(mktemp -d)"'
+const made = (scripts: Record<string, string>) => Object.fromEntries(Object.entries(scripts).map(([path, text]) => [path, `${MADE}\n${text}`]))
 const NEW_NAMES = ['app/new.css', 'app/new.tsx', 'new.css', 'new.tsx'].map(n => `/w/slate/${n}`)
 
 test('#5709: a helper that would change a screen file that is there, under a folder it types or holds in a variable, is held whatever name it is handed it by', withKit, async ($, on) => {
@@ -402,7 +416,7 @@ test('#5709: a helper that would change a screen file that is there, under a fol
     'tools/test-generates.sh': 'gen(){ node scripts/gen.mjs "$1"; }\ngen Button.tsx',
     'tools/test-prints-existing.sh': 'say(){ local f="$1"; echo "row $f"; }\nsay app/page.tsx',
   }
-  const w = world($, on, { files: { ...files(scripts), '/w/slate/src/components/Button.tsx': 'x\n' } })
+  const w = world($, on, { files: { ...files(made(scripts)), '/w/slate/src/components/Button.tsx': 'x\n' } })
   w.ctl.untracked = ['Button.tsx', 'page.tsx', 'components/Button.tsx'].map(n => `/w/slate/${n}`)
   await heldAll($, scripts)
   expect(w.ran).toEqual([])
@@ -418,7 +432,7 @@ test('#5709: only a suite is read this way: the same helper in a script not name
     'tools/test-x.bash': body,
     'payload/hooks/removal.sh': suiteOf(REMOVAL_BODIES.whole as string[], REMOVAL_ROWS),
   }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = [...NEW_NAMES, ...FIXTURE_NAMES.map(n => `/w/slate/${n}`)]
   await heldAll($, scripts)
   expect(w.ran).toEqual([])
@@ -438,7 +452,7 @@ test('#5709: a helper whose body is not read whole is held as before, whatever t
     'tools/test-local-late.sh': 'save(){ echo start; local f="$1"; printf x > "$ROOT/$f"; }\nsave app/new.css',
     'tools/test-unread-inner.sh': 'put(){ for f in "$@"; do printf x > "$ROOT/$f"; done; }\nsave(){ put "$1"; }\nsave app/new.css',
   }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = NEW_NAMES
   await heldAll($, scripts)
   expect(w.ran).toEqual([])
@@ -451,7 +465,7 @@ test('#5709, the accepted loosening: a suite helper that writes a new screen fil
     'tools/test-script-new.sh': 'check(){ local f="$1"; python3 "$READER" check "$f"; }\ncheck app/new.tsx',
     'tools/test-prints-new.sh': 'say(){ local f="$1"; echo "row $f"; }\nsay app/new.tsx',
   }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = NEW_NAMES
   for (const path of Object.keys(scripts)) expect({ path, said: await run($, path) }).toEqual({ path, said: '' })
   expect(w.ran.length).toBe(Object.keys(scripts).length)
@@ -477,7 +491,7 @@ test('#5709: a new screen file name is held as before where the helper is follow
     'tools/test-subshell-new.sh': `${soft} | cat\nsave app/new.css`,
     'tools/test-eval-new.sh': `${soft}\neval "$LATER"\nsave app/new.css`,
   }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = NEW_NAMES
   await heldAll($, scripts)
   expect(w.ran).toEqual([])
@@ -485,14 +499,14 @@ test('#5709: a new screen file name is held as before where the helper is follow
 
 test('#5709: a helper from a file the suite reads in is held as before', withKit, async ($, on) => {
   const scripts: Record<string, string> = { 'tools/test-read-in-new.sh': '. tools/lib-save.sh\nsave app/new.css', 'tools/lib-save.sh': 'save(){ printf x > "$ROOT/$1"; }' }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = NEW_NAMES
   expect({ held: (await run($, 'tools/test-read-in-new.sh')).includes(SKIP_QUESTION) }).toEqual({ held: true })
   expect(w.ran).toEqual([])
 })
 
 test('#5709: a suite helper is held as before where the folder its script runs in cannot be followed', withKit, async ($, on) => {
-  const w = world($, on, { files: files({ 'tools/test-joined-new.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css' }) })
+  const w = world($, on, { files: files(made({ 'tools/test-joined-new.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css' })) })
   w.ctl.untracked = NEW_NAMES
   expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$SOMEWHERE" && bash /w/slate/tools/test-joined-new.sh' }))).not.toBe('')
   expect(w.ran).toEqual([])
@@ -500,7 +514,7 @@ test('#5709: a suite helper is held as before where the folder its script runs i
 
 test("#5709: a new file among a mod's hooks, handed to a suite helper that is followed to no write of it, is judged as before, once the command ran", withKit, async ($, on) => {
   const hook = '/w/slate/payload/mods/demo/hooks/new.tsx'
-  const w = world($, on, { files: { ...files({ 'tools/test-joined-hook.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave payload/mods/demo/hooks/new.tsx' }), '/w/slate/payload/mods/demo/.claude-plugin/plugin.json': '{ "name": "demo" }\n' } })
+  const w = world($, on, { files: { ...files(made({ 'tools/test-joined-hook.sh': 'save(){ printf x > "$ROOT/$1"; }\nsave payload/mods/demo/hooks/new.tsx' })), '/w/slate/payload/mods/demo/.claude-plugin/plugin.json': '{ "name": "demo" }\n' } })
   w.ctl.untracked = [hook]
   w.ctl.shell = { [hook]: 'export const New = () => <Text>new</Text>\n' }
   const said = await run($, 'tools/test-joined-hook.sh')
@@ -571,6 +585,33 @@ const BUILT: Record<string, Record<string, string>> = {
     'tools/test-built-deep.sh': 'e(){ sed -i "" s/x/y/ "$1.bak"; }\nd(){ e "$1"; }\nc(){ d "$1"; }\nb(){ c "$1"; }\nsave(){ b "$ROOT/$1"; }\nsave ge.tsx',
     'tools/test-built-inner-held.sh': 'put(){ sed -i "" s/x/y/ "$1.bak"; }\nsave(){ put "$ROOT/$1"; }\nsave ge.tsx',
   },
+  "names a screen file in its own lines, or in those of another function of the suite it calls, under a folder held in a variable": {
+    'tools/test-body-copies.sh': 'save(){ cp "$T/$1" "$ROOT/app/page.tsx"; }\nsave new.tsx',
+    'tools/test-body-local.sh': 'save(){ local f="$1" d=app/page.tsx; sed -i "" s/x/y/ "$ROOT/$d"; echo "$f"; }\nsave new.tsx',
+    'tools/test-body-moves.sh': 'save(){ mv "$ROOT/$1" "$ROOT/app/page.tsx"; }\nsave new.tsx',
+    'tools/test-body-inner.sh': 'put(){ cp "$T/x" "$ROOT/app/page.tsx"; }\nsave(){ put; printf x > "$ROOT/$1"; }\nsave new.tsx',
+    'tools/test-body-sentence.sh': 'save(){ printf x > "$ROOT/$1"; echo "wrote app/page.tsx"; }\nsave new.tsx',
+  },
+  'builds the name into a pattern find looks for, or into text a shell reads from standard input under a file name': {
+    'tools/test-find-built.sh': 'drop(){ find "$ROOT" -name "pa$1" -delete; }\ndrop ge.tsx',
+    'tools/test-find-built-iname.sh': 'drop(){ find "$ROOT" -iname "pa$1" -delete; }\ndrop ge.tsx',
+    'tools/test-find-built-local.sh': 'drop(){ local f="$1"; find "$ROOT" -type f -name "*$f" -delete; }\ndrop ge.tsx',
+    'tools/test-stdin-file.sh': 'say(){ echo "sed -i \'\' s/x/y/ $ROOT/pa$1" | bash /dev/stdin; }\nsay ge.tsx',
+    'tools/test-stdin-fd.sh': 'say(){ echo "sed -i \'\' s/x/y/ $ROOT/pa$1" | bash /dev/fd/0; }\nsay ge.tsx',
+    'tools/test-stdin-sh.sh': 'say(){ printf "rm -f %s\\n" "$ROOT/pa$1" | sh /dev/stdin; }\nsay ge.tsx',
+    'tools/test-stdin-here.sh': 'say(){ bash /dev/stdin <<< "sed -i \'\' s/x/y/ $ROOT/pa$1"; }\nsay ge.tsx',
+  },
+  'reads the name through a local where that reading is not certain: an option written against the name, a reference made in two steps, or quotes inside a substitution before the use': {
+    'tools/test-printf-glued.sh': 'save(){ local f="$1"; printf -vf %s page.tsx; sed -i "" s/x/y/ "$ROOT/app/$f"; }\nsave new.tsx',
+    'tools/test-read-glued.sh': 'save(){ local f="$1"; read -af <<< page.tsx; sed -i "" s/x/y/ "$ROOT/app/$f"; }\nsave new.tsx',
+    'tools/test-nameref-two-steps.sh': 'save(){ local f="$1"; declare -n g; g=f; g=page.tsx; sed -i "" s/x/y/ "$ROOT/app/$f"; }\nsave new.tsx',
+    'tools/test-apostrophe-built.sh': 'check(){ local f="$1"; fail "$(echo "didn\'t match")"; sed -i "" s/x/y/ "$ROOT/pa$f"; echo \'row done\'; }\nfail(){ echo "FAIL $1"; }\ncheck ge.tsx',
+    'tools/test-hash-built.sh': 'save(){ local f="$1"; echo "$(printf "%s # " hi)"; sed -i "" s/x/y/ "$ROOT/pa$f"; }\nsave ge.tsx',
+    'tools/test-apostrophe-built-plain.sh': 'save(){ local f="$1"; echo "$(echo "it\'s")"; sed -i "" s/x/y/ "$ROOT/pa$f"; echo \'done\'; }\nsave ge.tsx',
+    'tools/test-apostrophe-alone.sh': 'check(){ local f="$1"; echo "$(echo "didn\'t match")"; printf x > "$f"; echo \'row done\'; }\ncheck new.tsx',
+    'tools/test-apostrophe-typed.sh': 'check(){ local f="$1"; echo "$(echo "didn\'t match")"; printf x > "app/$f"; echo \'row done\'; }\ncheck new.tsx',
+    'tools/test-hash-unknown.sh': 'check(){ local f="$1"; echo "$(printf "%s # " hi)"; mystery "$f"; }\ncheck new.tsx',
+  },
   'prints the name where the call that runs it sends what it prints on: a call inside a substitution, piped on, saved to a file, or in a group or loop that is': {
     'tools/test-call-substituted.sh': 'say(){ echo "$ROOT/$1"; }\nn=$(say ge.tsx)\nsed -i "" s/x/y/ "$ROOT/pa${n##*/}"',
     'tools/test-call-backticks.sh': 'say(){ echo "$ROOT/$1"; }\nn=`say ge.tsx`\nsed -i "" s/x/y/ "$ROOT/pa${n##*/}"',
@@ -587,7 +628,7 @@ const BUILT: Record<string, Record<string, string>> = {
   },
 }
 test('#5709: a suite helper that prints the name is held as before where the command that runs the suite sends what the suite prints on: into anything but commands the reader reads as only reading, inside a substitution, to a file something else on the line may run or read in, or through a group, a loop or a function', withKit, async ($, on) => {
-  const w = world($, on, { files: files({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' }) })
+  const w = world($, on, { files: files(made({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' })) })
   w.ctl.untracked = BUILT_NAMES
   const unheld: string[] = []
   for (const command of [
@@ -619,6 +660,13 @@ test('#5709: a suite helper that prints the name is held as before where the com
     'for i in 1; do bash tools/test-says.sh; done | bash',
     'exec > /tmp/says.txt; bash tools/test-says.sh',
     'run(){ bash tools/test-says.sh; }; run | bash',
+    "bash -c 'bash tools/test-says.sh' | bash",
+    'sh -c "bash tools/test-says.sh" | bash',
+    "bash -c 'bash tools/test-says.sh' > /tmp/says.txt; bash /tmp/says.txt",
+    'bash tools/test-says.sh >/dev/tcp/127.0.0.1/9',
+    'bash tools/test-says.sh 2<>/tmp/x.sh; bash /tmp/x.sh',
+    'bash tools/test-says.sh >&"$FD"',
+    'timeout 60 bash tools/test-says.sh; ls > /tmp/o.txt',
   ])
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
@@ -626,7 +674,7 @@ test('#5709: a suite helper that prints the name is held as before where the com
 })
 
 test('#5709: the same suite still runs unasked where what it prints stays on the screen, goes to /dev/null, is piped only into commands the reader reads as only reading, or is saved to a file that nothing else on the line but such commands names', withKit, async ($, on) => {
-  const w = world($, on, { files: files({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' }) })
+  const w = world($, on, { files: files(made({ 'tools/test-says.sh': 'say(){ echo "touch $ROOT/pa$1"; }\nsay ge.tsx' })) })
   w.ctl.untracked = BUILT_NAMES
   const commands = [
     'bash tools/test-says.sh',
@@ -647,7 +695,7 @@ test('#5709: the same suite still runs unasked where what it prints stays on the
 
 for (const [how, scripts] of Object.entries(BUILT))
   test(`#5709: a suite helper that ${how} is held as before, though no file on disk or in git ends with the name it was handed`, withKit, async ($, on) => {
-    const w = world($, on, { files: files(scripts) })
+    const w = world($, on, { files: files(made(scripts)) })
     w.ctl.untracked = BUILT_NAMES
     await heldAll($, scripts)
     expect(w.ran).toEqual([])
@@ -663,14 +711,85 @@ test('#5709: a suite helper that names the new file whole still runs unasked whe
     'tools/test-flag-folder.sh': 'save(){ mystery --out="$ROOT/$1"; }\nsave app/new.css',
     'tools/test-unknown-folder.sh': 'save(){ mystery "$ROOT/$1"; }\nsave app/new.css',
   }
-  const w = world($, on, { files: files(scripts) })
+  const w = world($, on, { files: files(made(scripts)) })
   w.ctl.untracked = NEW_NAMES
   for (const path of Object.keys(scripts)) expect({ path, said: await run($, path) }).toEqual({ path, said: '' })
   expect(w.ran.length).toBe(Object.keys(scripts).length)
 })
 
+test('#5709: a suite helper is held as before where a folder the name is put under is not one the suite made itself with mktemp -d: a typed folder in another checkout, a variable never set, set from the home folder or the folder the suite runs in, set twice, handed in as an argument, or a second folder a copy, a move or a find goes to', withKit, async ($, on) => {
+  const save = 'save(){ printf x > "$ROOT/$1"; }\nsave new.tsx'
+  const scripts: Record<string, string> = {
+    'tools/test-other-checkout.sh': `ROOT=/w/other/app\n${save}`,
+    'tools/test-folder-unset.sh': save,
+    'tools/test-folder-home.sh': `ROOT="$HOME/other"\n${save}`,
+    'tools/test-folder-pwd.sh': `ROOT="$(pwd)"\n${save}`,
+    'tools/test-folder-twice.sh': `ROOT="$(mktemp -d)"\nROOT=/w/other\n${save}`,
+    'tools/test-folder-default.sh': 'ROOT="$(mktemp -d)"\nsave(){ : "${ROOT:=/w/other}"; printf x > "$ROOT/$1"; }\nsave new.tsx',
+    'tools/test-folder-up.sh': 'ROOT="$(mktemp -d)"\nsave(){ printf x > "$ROOT/../$1"; }\nsave new.tsx',
+    'tools/test-folder-handed.sh': 'ROOT="$(mktemp -d)"\nsave(){ printf x > "$1/$2"; }\nsave "$ROOT" new.tsx',
+    'tools/test-folder-copied-to.sh': 'ROOT="$(mktemp -d)"\nsave(){ cp "$ROOT/$1" "$OTHER/app/"; }\nsave new.tsx',
+    'tools/test-folder-moved-to.sh': 'ROOT="$(mktemp -d)"\nsave(){ mv "$ROOT/$1" "$OTHER/"; }\nsave new.tsx',
+    'tools/test-folder-found-in.sh': 'ROOT="$(mktemp -d)"\nsave(){ find "$OTHER" -name "$1" -delete; }\nsave new.tsx',
+    'tools/test-folder-own-mktemp.sh': `mktemp(){ echo /w/other/app; }\nROOT="$(mktemp -d)"\n${save}`,
+    'tools/test-folder-stub-mktemp.sh': `BIN="$(mktemp -d)"\nprintf x > "$BIN/mktemp"\nROOT="$(mktemp -d)"\n${save}`,
+    'tools/test-folder-named-in-data.sh': `ROOT="$(mktemp -d)"\necho "ROOT is ready"\n${save}`,
+  }
+  const w = world($, on, { files: files(scripts) })
+  w.ctl.untracked = NEW_NAMES
+  await heldAll($, scripts)
+  expect(w.ran).toEqual([])
+})
+
+test('#5709: the same helper runs unasked where every folder the name is put under is one the suite made with mktemp -d, or a folder under one', withKit, async ($, on) => {
+  const under = { 'tools/test-folder-under.sh': 'T="$(mktemp -d)"; trap \'rm -rf "$T"\' EXIT\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/sub/$1"; git -C "$UNIT" add -- "$1"; cp "$UNIT/sub/$1" "$T/app/"; }\nsave new.tsx' }
+  const asHere = {
+    'tools/test-folder-as-here.sh':
+      'T="$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXXXXXX")" || exit 1\ntrap \'rm -rf "${T:?}"\' EXIT\nT="$(cd "$T" && pwd -P)"\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/$1"; }\nsave new.tsx',
+  }
+  const v = world($, on, { files: files({ ...under, ...asHere }) })
+  v.ctl.untracked = NEW_NAMES
+  expect({ said: await run($, 'tools/test-folder-under.sh'), ran: v.ran.length }).toEqual({ said: '', ran: 1 })
+  expect({ said: await run($, 'tools/test-folder-as-here.sh'), ran: v.ran.length }).toEqual({ said: '', ran: 2 })
+})
+
+test('#5709: a suite is held as before where anything earlier in the same command may have changed it or what it works on: any command the reader does not read as only reading', withKit, async ($, on) => {
+  const body = `${MADE}\nsave(){ printf x > "$ROOT/$1"; }\nsave app/new.css`
+  const w = world($, on, { files: files({ 'tools/test-joined-new.sh': body, 'tools/prepare.sh': 'echo ready' }) })
+  w.ctl.untracked = NEW_NAMES
+  const unheld: string[] = []
+  const suite = 'tools/test-joined-new.sh'
+  for (const command of [
+    `sed -i '' s/new/page/ ${suite}; bash ${suite}`,
+    `cp /tmp/other.sh ${suite} && bash ${suite}`,
+    `mv /tmp/other.sh ${suite}; bash ${suite}`,
+    `echo "save app/page.tsx" | tee -a ${suite}; bash ${suite}`,
+    `curl -s -o ${suite} https://example.com/x; bash ${suite}`,
+    `cat /tmp/other.sh > ${suite}; bash ${suite}`,
+    `printf 'save page.tsx' > ${suite}; bash ${suite}`,
+    `cat >> ${suite} <<'EOF'\nsave page.tsx\nEOF\nbash ${suite}`,
+    `git checkout other -- ${suite}; bash ${suite}`,
+    `git restore -s other ${suite}; bash ${suite}`,
+    `python3 -c 'open("${suite}","a").write("save page.tsx")'; bash ${suite}`,
+    `ln -sf /tmp/other.sh ${suite}; bash ${suite}`,
+    `mystery; bash ${suite}`,
+    `bash tools/prepare.sh && bash ${suite}`,
+    `bash ${suite}; bash ${suite}`,
+    `cd tools && mystery && bash test-joined-new.sh`,
+  ])
+    if (!(await heldOf($, command)).held) unheld.push(command)
+  for (const command of [`git stash pop; bash ${suite}`, `git pull; bash ${suite}`]) if (refusalOf(await call($, { tool: 'Bash', command })) === '') unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+  const commands = [`cd /w/slate && bash ${suite} 2>&1 | tail -5`, `bash -n ${suite} && bash ${suite}`, `ls tools; grep -c save ${suite}; bash ${suite}`, `bash ${suite}; mystery`]
+  const held: string[] = []
+  for (const command of commands) if ((await heldOf($, command)).held) held.push(command)
+  expect(held).toEqual([])
+  expect(w.ran.length).toBe(commands.length)
+})
+
 test('#5709: only a suite git tracks in the checkout is read this way: one never added, one in another checkout, one the same command wrote, one another script runs, and one git cannot answer for are held as before', withKit, async ($, on) => {
-  const body = 'save(){ printf x > "$ROOT/$1"; }\nsave app/new.css'
+  const body = `${MADE}\nsave(){ printf x > "$ROOT/$1"; }\nsave app/new.css`
   const w = world($, on, { files: { ...files({ 'tools/test-joined-new.sh': body, 'tools/test-made.sh': 'echo old', 'tools/run-some.sh': 'bash tools/test-joined-new.sh' }), '/w/other/tools/test-joined-new.sh': `${body}\n` } })
   const held = async (command: string) => refusalOf(await call($, { tool: 'Bash', command })).includes(SKIP_QUESTION)
   w.ctl.untracked = NEW_NAMES
@@ -683,5 +802,13 @@ test('#5709: only a suite git tracks in the checkout is read this way: one never
   w.ctl.untracked = NEW_NAMES
   w.ctl.suiteTrackFails = true
   const gitCannotSay = await held('bash tools/test-joined-new.sh')
-  expect({ tracked, inAnotherCheckout, writtenByTheCommand, runByAnotherScript, neverAdded, gitCannotSay, ran: w.ran.length }).toEqual({ tracked: false, inAnotherCheckout: true, writtenByTheCommand: true, runByAnotherScript: true, neverAdded: true, gitCannotSay: true, ran: 1 })
+  expect({ tracked, inAnotherCheckout, writtenByTheCommand, runByAnotherScript, neverAdded, gitCannotSay, ran: w.ran.length }).toEqual({
+    tracked: false,
+    inAnotherCheckout: true,
+    writtenByTheCommand: true,
+    runByAnotherScript: true,
+    neverAdded: true,
+    gitCannotSay: true,
+    ran: 1,
+  })
 })
