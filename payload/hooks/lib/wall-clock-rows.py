@@ -30,6 +30,10 @@ writes included, on any line that is not a comment:
     verdict of wall_within or wall_within_reference (the judgement itself after if or before && or
     ||, or a line reading the name its $? was kept in, before the next wall_begin or judgement),
     with the lines that continue it, carrying neither $WALL_SAID nor a name copied from it;
+  - shell: a nested run pinned to a quiet Mac's yardstick (`WALL_YARDSTICK_UNIT=quiet`), which
+    scales nothing itself, handed a deadline, timeout, stall, ceiling, limit, grace or wait in its
+    environment that is not 0, not `$(wall_scaled N)` and not a name set from wall_scaled or
+    wall_deadline (or a copy of one): its parent is the only place left to scale it;
   - python: a fixed `timeout=N` between a `begin(` of the yardstick and the `within(` or
     `at_least(` that ends that span (`timeout=wy.scaled(started, N)` scales it from the span's own
     reading), and a `within(` whose words are thrown away: `[0]` of it, `ok, _ =`, or a second
@@ -429,6 +433,47 @@ def unscaled_margins(lines):
             if not comment(ln) and "wall_deadline" not in ln and "wall_scaled" not in ln and unquoted(margin, ln)]
 
 
+QUIET_PIN = re.compile(r"\bWALL_YARDSTICK_UNIT=[\"']?quiet\b")
+CHILD_FIGURE = re.compile(r"(?:^|[\s(;&|])([A-Za-z_]\w*(?:TIMEOUT|DEADLINE|STALL|CEILING|LIMIT|GRACE|WAIT)\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|)]*)")
+
+
+def scaled_with_copies(lines):
+    scaled = scaled_names(lines)
+    pairs = [m.groups() for ln in lines if not comment(ln) for m in PLAIN_COPY.finditer(ln)]
+    while True:
+        more = set(a for a, b in pairs if b in scaled and a not in scaled)
+        if not more:
+            return scaled
+        scaled |= more
+
+
+def quiet_pins(lines):
+    if "quiet" not in "".join(lines):
+        return []
+    scaled = scaled_with_copies(lines)
+    found = []
+    for i, ln in enumerate(lines):
+        if comment(ln) or not unquoted(QUIET_PIN, ln):
+            continue
+        start = i
+        while start > 0 and lines[start - 1].rstrip().endswith("\\"):
+            start -= 1
+        end = i
+        while end + 1 < len(lines) and lines[end].rstrip().endswith("\\"):
+            end += 1
+        for k in range(start, end + 1):
+            for m in CHILD_FIGURE.finditer(lines[k]):
+                if quoted_at(lines[k], m.start(1)):
+                    continue
+                v = m.group(2).strip("\"'")
+                named = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", v)
+                if v == "0" or "wall_scaled" in v or "wall_deadline" in v or (named and named.group(1) in scaled):
+                    continue
+                found.append(k + 1)
+                break
+    return found
+
+
 def unsaid_failures(lines):
     found = []
     if "wall_within" not in "".join(lines):
@@ -597,7 +642,7 @@ def judge_lines(path, lines, outer=False):
                     hit = ln
         if hit is not None:
             found.append((i, ln.strip()))
-    armed = unscaled_margins(lines) + unsaid_failures(lines) + python_spans(lines)
+    armed = unscaled_margins(lines) + unsaid_failures(lines) + python_spans(lines) + quiet_pins(lines)
     if outer:
         armed += deadline_kills(lines)
     have = set(i for i, _ in found)

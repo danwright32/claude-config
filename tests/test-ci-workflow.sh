@@ -760,7 +760,7 @@ mkdir -p "$CG/t" "$CG/hooks" "$CG/store"
 cp "$RUNNER" "$CG/hooks/run-all-tests.sh"
 cp -R "$DIR/../payload/hooks/lib" "$CG/hooks/lib"
 sed 's/^SUITE_WALL_DEFAULT=[0-9][0-9]*$/SUITE_WALL_DEFAULT=4/' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"
-printf '#!/usr/bin/env bash\nsleep 3\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
+printf '#!/usr/bin/env bash\nsleep "${COST_SLEEP:-3}"\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-quick.sh"
 # Slow too, but it leaves no result line, so the runner records no time for it: its cost is not
 # known, and it is named as unmeasured rather than failed or passed as zero (L90, L411).
@@ -775,19 +775,20 @@ cost_run(){ # cost_run <runner> <store, or empty> [deal file] -> output in cost_
   fi
 }
 HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal.tsv" 2>/dev/null
-export WALL_YARDSTICK_UNIT=0.07 SUITE_WALL_TIMEOUT=5
+mkdir -p "$CG/seconds" && printf '3\n' > "$CG/seconds/t%2Ftest-slow.sh"
+export WALL_YARDSTICK_UNIT=0.07 SUITE_WALL_TIMEOUT=5 HOOK_TESTS_SUITE_SECONDS="$CG/seconds" COST_SLEEP=0
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
-{ [ "$cost_rc" -eq 0 ] && grep -qE 'over the 2s ceiling but inside the 4s it scales to on this run, which was 1\.75 times slower .* t/test-slow\.sh \([3-4]s\)' <<< "$cost_out" \
+{ [ "$cost_rc" -eq 0 ] && grep -qE 'over the 2s ceiling but inside the 4s it scales to on this run, which was 1\.75 times slower .* t/test-slow\.sh \(3s\)' <<< "$cost_out" \
     && ! grep -qE '^  t/test-slow\.sh took' <<< "$cost_out"; } \
   && check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" ok \
   || check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick' <<< "$cost_out" | tr '\n' ' ')"
 export WALL_YARDSTICK_UNIT=0.1
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { [ "$cost_rc" -eq 0 ] && grep -qF 'cost NOT MEASURED this run for the suites over the 2s ceiling: this run was 2.50 times slower' <<< "$cost_out" \
-    && grep -qE '^  t/test-slow\.sh took [3-9]s$' <<< "$cost_out"; } \
+    && grep -qE '^  t/test-slow\.sh took 3s$' <<< "$cost_out"; } \
   && check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" ok \
   || check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick|MEASURED' <<< "$cost_out" | tr '\n' ' ')"
-unset SUITE_WALL_TIMEOUT
+unset SUITE_WALL_TIMEOUT HOOK_TESTS_SUITE_SECONDS COST_SLEEP
 export WALL_YARDSTICK_UNIT=0.040
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { [ "$cost_rc" -ne 0 ] \

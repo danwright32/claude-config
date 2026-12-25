@@ -8980,8 +8980,9 @@ wall_begin healthy-run
 _okrun="$(SUITE_DEPTH=$SUITE_CHILD_DEPTH SECTION_UNTIL=push SUITE_TIMEOUT=300 SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _okrun_rc=$?
 wall_took; _ok_took="$WALL_TOOK"
 wall_begin hung-run
-_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_DEPTH=$SUITE_CHILD_DEPTH SUITE_TIMEOUT=$_hang_deadline SUITE_HANG_IN=push SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _hang_rc=$?
-wall_within_reference "$_ok_took" "$(( 3 * _hang_deadline ))"; _hang_in_rc=$?; _hang_said="$WALL_SAID"
+_hang_kill="$(wall_scaled "$_hang_deadline")"
+_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_DEPTH=$SUITE_CHILD_DEPTH SUITE_TIMEOUT=$_hang_kill SUITE_HANG_IN=push SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _hang_rc=$?
+wall_within_reference "$_ok_took" "$(( 3 * _hang_kill ))"; _hang_in_rc=$?; _hang_said="$WALL_SAID"
 check "#31 a hung run ends instead of waiting for ever" "[ '$_hang_rc' -ne 0 ]"
 check "#31 it says plainly that it timed out"   "grep -q 'TIMED OUT' <<< \"\$_hang\""
 check "#31 it names the section it died in"     "grep -q 'still inside section: == push ==' <<< \"\$_hang\""
@@ -9085,8 +9086,11 @@ _st_poll=0.1
 # times the gap, so a healthy run is never called stopped, and a third of the total, so a run that
 # keeps moving genuinely outlasts it.
 _st_fx_poll=1
-_st_fx_stall=$(( _st_fx_poll * 4 ))
+wall_begin st-fixture
+_st_fx_stall="$(wall_scaled "$(( _st_fx_poll * 4 ))")"
 _st_fx=$(( _st_fx_stall * 3 ))
+_st_far="$(wall_scaled 600)"
+_st_ceil_s="$(wall_scaled 3)"
 # Which fixture section the two hanging runs stall in. Not the first, so a run that never reached
 # any section at all cannot be mistaken for one that stopped in this one.
 _st_fx_hang='deadline fixture section 2'
@@ -9095,7 +9099,7 @@ _st_fx_hang='deadline fixture section 2'
 # on it. A seam that silently produced none would leave every one of those runs reaching no section
 # at all, which is the state the watchdog kills, so the two hanging runs would still be killed and
 # still say what they are asserted to say (L159, L98).
-_st_fxout="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_fxout="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_st_far SUITE_STALL_TIMEOUT=$_st_far SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_fx_rc=$?
 _st_fx_n="$(printf '%s\n' "$_st_fxout" | grep -c '^== deadline fixture section ' || true)"
 check "#334 the fixture runs the sections it was asked for ($_st_fx_n of $_st_fx)" \
@@ -9119,10 +9123,10 @@ check "#334 and it says the two knobs ask for different runs" \
 # reaches any section at all: measured 2026-09-07 over three runs, under half a second. The bound
 # is several times that, leaving room for a runner much slower than this Mac.
 wall_begin st-hang
-_st_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_fx_stall SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_st_far SUITE_STALL_TIMEOUT=$_st_fx_stall SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_HANG_IN="$_st_fx_hang" SUITE_POLL_INTERVAL=$_st_poll \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_hang_rc=$?
-wall_within 120 600; _st_hang_in_rc=$?; _st_hang_said="$WALL_SAID"
+wall_within 120 "$_st_far"; _st_hang_in_rc=$?; _st_hang_said="$WALL_SAID"
 check "#152 a run that stopped making progress is killed" "[ '$_st_hang_rc' -ne 0 ]"
 check "#152 and it says plainly that there was no progress" \
   "case \"\$_st_hang\" in *'no progress'*) true ;; *) false ;; esac"
@@ -9146,7 +9150,7 @@ wall_begin st-slow
 # red. That reading is about the fixture this replaced. It is kept because it says WHY the two
 # poll intervals differ, which the derived numbers above do not.
 _st_slow_stall=$_st_fx_stall
-_st_slow="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_slow_stall SUITE_SLOW_IN='==' SUITE_POLL_INTERVAL=$_st_fx_poll \
+_st_slow="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_st_far SUITE_STALL_TIMEOUT=$_st_slow_stall SUITE_SLOW_IN='==' SUITE_POLL_INTERVAL=$_st_fx_poll \
   SUITE_FIXTURE_SECTIONS=$_st_fx SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_slow_rc=$?
 wall_at_least "$_st_slow_stall"; _st_slow_out_rc=$?; _st_slow_took="$WALL_TOOK"
 check "#152 the fixture really did outlast its own stall timeout (${_st_slow_took}s against ${_st_slow_stall}s)" "[ $_st_slow_out_rc = 0 ]"
@@ -9160,7 +9164,7 @@ check "#152 and it still reports its own result" "[ '$_st_slow_rc' -eq 0 ]"
 # The ceiling is measured from the START of the run and not from the last section, so unlike the
 # two above it has nothing to clear: whatever this run is doing when it fires, a ceiling that
 # fires is what these three checks are about, and none of them names a section.
-_st_ceil="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=3 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_ceil="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_st_ceil_s SUITE_STALL_TIMEOUT=$_st_far SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_HANG_IN="$_st_fx_hang" SUITE_POLL_INTERVAL=$_st_poll \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_ceil_rc=$?
 check "#152 the absolute ceiling still kills a run that reaches it" "[ '$_st_ceil_rc' -ne 0 ]"

@@ -445,6 +445,23 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
   && check "#5677 a fixed timeout= inside a span the yardstick judges, and a judgement whose words are thrown away, are reported in python; one scaled from the span's own reading, and one outside any span, are not" ok \
   || check "#5677 a fixed timeout= inside a span the yardstick judges, and a judgement whose words are thrown away, are reported in python; one scaled from the span's own reading, and one outside any span, are not" "exit $probe_rc, lines '$probe_lines' where 2 9 were wanted:
 $probe"
+{
+  printf '%s\n' 'wall_begin hung'
+  printf '%s\n' '_k="$(wall_scaled 4)"; _far="$(wall_scaled 600)"'
+  printf '%s\n' '_k2=$_k'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_k SUITE_STALL_TIMEOUT=0 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_far \'
+  printf '%s\n' '  SUITE_STALL_TIMEOUT=$_raw SUITE_POLL_INTERVAL=1 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_k2 bash run 2>&1)"'
+  printf '%s\n' 'out="$(SUITE_TIMEOUT=4 bash run 2>&1)"'
+} > "$TMPROOT/tests/test-quiet.sh"
+probe="$(printf 'tests/test-quiet.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "5 7 " ] \
+  && check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" ok \
+  || check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" "exit $probe_rc, lines '$probe_lines' where 5 7 were wanted:
+$probe"
 _HR='Time::Hi''Res'
 {
   printf "now(){ perl -M%s=time -e 'printf \"%%.3f\", time'; }\n" "$_HR"
