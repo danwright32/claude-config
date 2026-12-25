@@ -139,7 +139,7 @@ WINDOW = 12
 # The line, as #4619 asked: a margin of 20 percent, on either side of the limit.
 LINE = {"within": 0.800, "past": 1.200}
 # A row whose middle leaves less room than this many percent of its line is named by room, before
-# it passes the line and turns main red (#4970). Shares and lines are printed to three places, so
+# it passes the line (#4970). Shares and lines are printed to three places, so
 # the room is counted in thousandths and a row at this share exactly is not named.
 ROOM_PERCENT = 5
 # A row's own line, where its middle share on a healthy main passes 0.800 by chance more often than
@@ -240,7 +240,7 @@ ROW_LINES = {
 # which the walk over main's runs prints as a warning, and otherwise "watched". Each waits for RUNS
 # runs carrying what its line is to be fitted from, given beside it with the mark a share must carry
 # to count, None where every reading counts. Once RUNS of the runs read carry it the row is "ended",
-# which turns main red like a red row, until its line is fitted and it is taken out of here, so no
+# which is red like a red row, until its line is fitted and it is taken out of here, so no
 # row stays warn only for good. That verdict names the fit those RUNS runs can give, the cold row's:
 # their middle plus 3.29 times 1.25 of one run's standard deviation over 3 (the scatter of a middle
 # of nine). The mean of several windows' middles, as the older rows were fitted, needs runs that

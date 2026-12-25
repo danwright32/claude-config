@@ -892,6 +892,14 @@ _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
 { . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
+PS_GIT_PINNED=(-c core.quotePath=false -c color.ui=false -c color.diff=false -c color.grep=false
+  -c diff.relative=false -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.srcPrefix=a/ -c diff.dstPrefix=b/
+  -c diff.suppressBlankEmpty=false -c diff.renames=true -c diff.algorithm=myers -c diff.indentHeuristic=true
+  -c diff.context=3 -c diff.interHunkContext=0 -c diff.submodule=short -c diff.ignoreSubmodules=untracked
+  -c diff.autoRefreshIndex=true -c diff.orderFile=/dev/null -c submodule.recurse=false
+  -c grep.fullName=false -c grep.patternType=default -c grep.extendedRegexp=false -c grep.lineNumber=false -c grep.column=false
+  -c log.showSignature=false)
+ps_git_read() { git "${PS_GIT_PINNED[@]}" "$@"; }
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
@@ -2701,15 +2709,15 @@ LOOP_INPUT
   printf '%s\n' "$verdict"
   {
     if [ "$verdict" = WIDENED ] || [ "$kind" = ALL ]; then
-      git diff --name-only 2>/dev/null
-      git ls-files --others --exclude-standard --full-name -- ':/' 2>/dev/null
+      ps_git_read diff --name-only 2>/dev/null
+      ps_git_read ls-files --others --exclude-standard --full-name -- ':/' 2>/dev/null
     else
       case "$kind" in
         TRACKED)
-          git diff --name-only 2>/dev/null
+          ps_git_read diff --name-only 2>/dev/null
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            ps_git_read ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
@@ -2717,8 +2725,8 @@ LOOP_INPUT
         PATHS)
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git diff --name-only -- "$pth" 2>/dev/null
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            ps_git_read diff --name-only -- "$pth" 2>/dev/null
+            ps_git_read ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
