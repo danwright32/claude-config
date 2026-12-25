@@ -1123,7 +1123,7 @@ reuse_gated(){ # reuse_gated <workflow> -> ok, or each step that is wrong
       [ -n "$label$cond" ] || continue
       n=$((n + 1))
       case "$label" in
-        "Record when the job started"|"The deal and every part passed"|"$STATUS_STEP")
+        "Record when the job started"|"The deal and every part passed"|"$STATUS_STEP"|"$ALARM_STEP")
           case "$cond" in *"$REUSED"*) out="$out $job/$label is conditional on the reuse, but must run on both;" ;; esac ;;
         "Reused a green run of this exact tree")
           case "$cond" in *"$REUSED != ''"*) ;; *) out="$out $job/$label does not run only on a reuse ($cond);" ;; esac ;;
@@ -1171,8 +1171,8 @@ r="$(reuse_gated "$TMPROOT/ungated.yml")"
   || check "#2690 a part step left running on a reuse is refused, by name, and only it" "got: $r"
 r="$(reuse_gated "$REAL")"
 [ "$r" = ok ] \
-  && check "#2690 on a reuse every part and suite step is skipped but the start, the verdict and the notice naming the run" ok \
-  || check "#2690 on a reuse every part and suite step is skipped but the start, the verdict and the notice naming the run" "$r"
+  && check "#2690 on a reuse every part and suite step is skipped but the start, the verdict, the two statuses and the notice naming the run" ok \
+  || check "#2690 on a reuse every part and suite step is skipped but the start, the verdict, the two statuses and the notice naming the run" "$r"
 
 # The deal job asks the helper, with what it needs to judge, and may read the Actions API for it:
 # the workflow's own token is contents: read only, so actions: read is granted to the deal job alone.
