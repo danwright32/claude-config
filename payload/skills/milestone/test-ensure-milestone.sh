@@ -415,8 +415,6 @@ check "the catch-all says what it is for" "standalone" "$(printf '%s' "$out" | t
 out="$(ensure acme/widgets "ungrouped")"; rc=$?
 check_eq "a case variant of the catch-all also needs no approval" "0" "$rc"
 
-# The exemption is for that ONE title. Any other unmatched title still needs the
-# user to approve it, or the approval rule is worthless.
 out="$(ensure acme/widgets "Ungrouped work and other things")"; rc=$?
 check_eq "a title merely containing the word still needs approval" "5" "$rc"
 check_eq "it creates nothing" "0" "$(created_count)"
@@ -424,10 +422,6 @@ check_eq "it creates nothing" "0" "$(created_count)"
 out="$(ensure acme/widgets "Saved views")"; rc=$?
 check_eq "an ordinary feature title still needs approval" "5" "$rc"
 
-# Creating a milestone is a PLANNING decision, so the refusal has to say where
-# creation belongs and offer the two answers that are always available. Otherwise a
-# session filing one ad hoc issue reads "needs approval" as "ask to create one",
-# which is how a one-off bug ended up with a milestone of its own.
 check "the refusal names the catch-all" "Ungrouped" "$out"
 check "the refusal says creation belongs to a planning flow" "plan-council" "$out"
 check "the refusal names the other planning flow" "plan-lite" "$out"

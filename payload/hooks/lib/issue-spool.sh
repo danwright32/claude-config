@@ -1732,8 +1732,8 @@ PY_MUTED
 # the normal case rather than a corner. After the rename an appender writes to a
 # fresh file and cannot be caught by the drain at all.
 # It SAYS what it did (claude-config#260). Exiting 0 in silence made "it filed 49 records" and "it
-# matched nothing" the same event at the call site, and CLAUDE.md tells Claude to run this by hand
-# after a picker, so the call site is a person reading a terminal. When the same findings then
+# matched nothing" the same event at the call site, and the review tells Claude to run this by hand
+# once its issues are filed, so the call site is a person reading a terminal. When the same findings then
 # came back at the next review there was no way to tell a clear that had missed them from a
 # harvest that had written them again.
 #

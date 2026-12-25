@@ -102,14 +102,15 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       if (choices.length !== 2) faults.push(`row ${n} was noted with ${choices.length || 'no'} choices, so it is no row to tick: name it in "alone" and ask it in its own picker`)
       else if (!fits) faults.push(`row ${n}, a question noted overnight, needs "yes" and "no": the choice a tick records and the one no tick records, word for word from its two (${choices.join(' / ')})`)
     }
+    const fact = r.needs === 'only-dan-knows' || offered.facts?.has(n) === true
     rows.push({
       n,
       kind: r.kind as RowKind,
       says: String(r.says ?? '').trim(),
-      recommend: r.recommend === true,
+      recommend: r.recommend === true && !fact,
       ...(merge ? { pr: r.pr as number, control: String(r.control ?? '').trim(), workCount: r.workCount === true } : {}),
       ...(n.startsWith('3.') ? { yes: String(r.yes ?? ''), no: String(r.no ?? '') } : {}),
-      ...(r.needs === 'only-dan-knows' || (r.needs === undefined && offered.facts?.has(n)) ? { fact: true } : {}),
+      ...(fact ? { fact: true } : {}),
     })
   }
   for (const a of alone ?? []) {

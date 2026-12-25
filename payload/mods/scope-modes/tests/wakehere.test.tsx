@@ -433,7 +433,7 @@ const MARK_WORDS = "change a session's awake mark in the sleep state folder, whi
 const UNNAMED_WORDS = 'run a command that names the sleep state folder and changes files this reader cannot name'
 const UNNAMED_WAY =
   'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
-const ASLEEP_REFUSED = `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${MARK_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.`
+const ASLEEP_REFUSED = `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${MARK_WORDS}. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.`
 const HERE_REFUSED = `Refused: sleep mode is still on for the rest of this Mac, so this did not ${MARK_WORDS}. Do it no other way: Dan takes a session out of the night by typing /wake-here in it, and every mark stops counting when the night ends.`
 const PATHLIB = `python3 - <<'PY'\nfrom pathlib import Path\np = Path.home() / '.claude' / 'state' / 'sleep' / 'awake' / 'g0' / 's1.json'\np.write_text('{}')\nPY`
 const findings = (w: { appended: { line: string }[] }) => notes(w).filter(n => n.kind === 'finding')
@@ -450,7 +450,7 @@ test('asleep, a session cannot write its own awake mark, by the Write tool or by
   expect(await call($ as never, bash(`G=$(jq -r .generation ~/.claude/state/sleep/current.json); echo '{}' | tee ~/.claude/state/sleep/awake/$G/$CLAUDE_SESSION_ID.json`, 'b3'))).toBe(ASLEEP_REFUSED)
   // Code that builds the path as it runs names no file the reader can judge, and is refused as that.
   expect(await call($ as never, bash(PATHLIB, 'b4'))).toBe(
-    `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${UNNAMED_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. ${UNNAMED_WAY} Carry on with work that does not need it, or skip this issue.`,
+    `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${UNNAMED_WORDS}. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else. ${UNNAMED_WAY} Carry on with work that does not need it, or skip this issue.`,
   )
   expect(lastModes(w)).toEqual(['ASLEEP'])
   expect(w.files[MARK]).toBeUndefined()

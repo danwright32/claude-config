@@ -263,6 +263,17 @@ test('a row already put to Dan is asked again whatever is said of it, and never 
   }
 })
 
+test('a fact only he has stays his when its row is asked again, whatever reason or recommendation comes with it (#5715)', () => {
+  const put: Offered = { ...offers('7.1'), put: new Set(['7.1']), facts: new Set(['7.1']) }
+  for (const again of [row('7.1', { recommend: true }), row('7.1', { recommend: true, needs: 'spending' }), row('7.1', { recommend: false, needs: 'design' })]) {
+    const asked = ok({ rows: [again] }, put)
+    expect(asked.rows).toMatchObject([{ n: '7.1', fact: true, recommend: false }])
+    const q = morningCall('m1', asked.rows)?.questions[0]
+    expect(q?.question.split('\n').at(-1)).toBe('7.1 is yours to say.')
+    expect(q?.options.map(o => o.label).join('\n')).not.toContain('(Recommended)')
+  }
+})
+
 test('a question put to him during an interview with no reason given can be asked a second time, during it or after (#5715)', () => {
   const put: Offered = { ...offers('3.1'), put: new Set(['3.1']) }
   for (const interview of [true, false]) expect(ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' })] }, put, { said: [], interview }).rows.map(r => r.n)).toEqual(['3.1'])

@@ -50,7 +50,7 @@ The workflow runs no more agents at once than `agentCap`, the session's agent ca
 ## 3. Save the report
 Render a markdown report from the return value (executive summary, what's solid, top risks, severity counts, the N/A domains with reasons, then the full backlog grouped by domain with status/severity/evidence/remediation/effort, and a **Lawsuit risk: <law>** line on every item with a `law`). Then three sections that are never left out, each saying "none" when empty: **Not inspected** (`notInspected`: each system or setting nobody could look at, with why; an outside sender listed here was not checked for CAN-SPAM or TCPA at all), **Not audited** (`unauditedDomains`: a domain whose auditor died, so it was not checked, which is not the same as clean), and **Law tags lost** (`lawTagsLost`: laws a finding named that no backlog item carries, so add them back by hand from the domain's findings). Save it to `docs/production-readiness/<date>-report.md` in the **target** repo. Do NOT commit it: tell the user it's there for review.
 
-## 4. Present  (user)
+## 4. Present
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
 ## 5. File issues

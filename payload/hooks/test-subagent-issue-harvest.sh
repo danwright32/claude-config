@@ -1075,9 +1075,9 @@ grep -q '"decision"' <<< "$out_cold" \
 # A harvest failure settles itself once it has actually been REPORTED (#85).
 #
 # A HARVEST FAILED record could never be settled. The spool is emptied only by
-# `clear`, and the review's own instruction says to run that AFTER the picker is
-# answered; a spool holding nothing but failures gives the review nothing to put
-# in a picker, so no picker appears, so nothing ever runs clear. Measured
+# `clear`, and the review's own instruction says to run that AFTER the findings
+# are filed; a spool holding nothing but failures gives the review nothing to
+# file, so nothing ever runs clear. Measured
 # 2026-08-18: a record written at 18:18 UTC was still riding along on every
 # review an hour later, and the underlying fault (a nested agent leaves no
 # transcript anywhere) recurs and cannot be fixed at the source. There is no

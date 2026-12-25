@@ -1659,9 +1659,8 @@ const overnightWhy = async ($: EngineInterface, tool: string, input: Record<stri
     lookOf($),
   )
 }
-// `kept`: the call is kept in this session's state and put to Dan when sleep mode ends (#1665).
 const overnightDeny = (what: string, kept = false) =>
-  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
+  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
 
 // Puts every session back where Dan was before sleep (#840: wake restores placeBefore). Waking, and
 // the limit ending the /sleep Dan himself started, record it for the others (#2099).
@@ -2220,8 +2219,8 @@ const morningIo = ($: EngineInterface): MorningIo => ({
 
 // Phase 9 (#837), every session since #1285: a session's own morning, from the night's notes: its
 // summary if it worked, what it held, the questions it noted and the merges the night held in it,
-// each a row of the one morning picker (#4561) unless a fact settled it since, which is only said
-// and never asked, and its own repository's proposed issues once claimed (#1286), with the lessons
+// each a row the morning tool asks or settles (#5715) unless a fact settled it since, which is only
+// said, and its own repository's proposed issues once claimed (#1286), with the lessons
 // and what names no repository in the session that ended sleep. A read that
 // fails is said in the prompt, never read as a night with nothing proposed (L215). `anything` is
 // whether there is anything to put to Dan at all, so a session with nothing of its own starts no turn.
@@ -2303,8 +2302,6 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // A parked row the report itself marked settled is said, never asked (#4561).
   const parkedAll = needs !== null && !('unread' in needs) ? needs.parked : []
   const parkedRows = parkedAll.filter(r => r.settled === undefined)
-  // The rows this morning asks, kept for the morning picker tool, with what a fact settled and the
-  // other guard's questions this session's morning carries.
   const rowsSaid = (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
     setMorningRows({ questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
     return { ...(settled.length ? { settled } : {}), ...(guard.owed ? { guardOwed: guard.owed } : {}), ...(guard.waits.length ? { guardWaits: guard.waits } : {}) }
@@ -2746,20 +2743,27 @@ const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
   const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
-  const failed = await writeWhole($, answeredQuestionPath(dir, a.repo, a.q), `${JSON.stringify(record)}\n`)
+  const path = answeredQuestionPath(dir, a.repo, a.q)
+  if (settled) {
+    const had = await whoAnswered($, path)
+    if (had === 'dan') return { said: [`Dan answered ${n} himself, so what this session settled is not recorded: go by his answer, kept at ${path}.`], kept: true, overruled: true }
+    if (typeof had === 'object') return { said: [`Whether Dan answered ${n} himself could not be read (${had.unread}), so what this session settled is not recorded: read ${path}, then name row ${n} to this tool again.`], kept: false }
+  }
+  const failed = await writeWhole($, path, `${JSON.stringify(record)}\n`)
   if (!failed) return { said: [], kept: true }
   if (settled) return { said: [`What this session settled for ${n} could not be recorded (${failed}): name row ${n} to this tool again.`], kept: false }
-  $.ui.log(`scope-modes: Dan's answer to "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
-  return { said: [], kept: false }
+  return { said: [`Dan's answer to ${n}, "${answer}", could not be recorded (${failed}). Go by it now; a later morning may offer the question again.`], kept: true }
 }
 
-const hisAnswerLanded = async ($: EngineInterface, path: string): Promise<boolean> => {
+const whoAnswered = async ($: EngineInterface, path: string): Promise<'dan' | 'session' | 'nobody' | { unread: string }> => {
   try {
-    return (JSON.parse(await $.fs.read(path)) as { how?: unknown }).how !== 'settled'
-  } catch {
-    return false
+    if (!(await $.fs.exists(path))) return 'nobody'
+    return (JSON.parse(await $.fs.read(path)) as { how?: unknown }).how === 'settled' ? 'session' : 'dan'
+  } catch (err) {
+    return { unread: msg(err) }
   }
 }
+const hisAnswerLanded = async ($: EngineInterface, path: string): Promise<boolean> => (await whoAnswered($, path)) === 'dan'
 const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<Recorded> => {
   const his = settled ? 'What this session settled for' : "Dan's answer to"
   const yours = settled ? 'What the session settled for you on' : 'Your answer on'

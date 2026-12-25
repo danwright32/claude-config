@@ -103,6 +103,22 @@ describe('needsFault', () => {
     for (const q of ['Apply this Supabase migration?', 'Run the Snowflake update?']) expect(needsFault(put(q), { needs })).toContain('standing answer')
     for (const q of ['Opt this lead out in Salesforce?', 'The Supabase row is right. Change the lead in Salesforce to match?', 'Run the migration that merges these two customers in the billing system?']) expect(needsFault(put(q), { needs })).toBeUndefined()
   })
+  test('what the standing answer for a database does not cover is still his, and what it covers runs the way that asks him where the answer is missing', () => {
+    const needs = 'customer-record'
+    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
+    for (const q of [
+      'Run supabase db reset on production? It empties every customer record.',
+      'Run the Supabase migration down on production?',
+      'Truncate the Supabase leads table with this statement?',
+      'Delete the Supabase branch that holds the migration?',
+      'Pause the Supabase project while the migration runs?',
+      'Run the Snowflake statement that removes the old customer rows?',
+      'Run the Supabase query against another database with --db-url?',
+      'Restore the Supabase backup from before the update?',
+      'Which Supabase customer is the real one?',
+    ])
+      expect(needsFault(put(q), { needs })).toBeUndefined()
+  })
   test('a guard that ran out of time is sent again, not asked about as access', () => {
     const needs = 'loosens-access'
     for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?']) expect(needsFault(put(q), { needs })).toContain('up to five times')

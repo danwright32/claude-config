@@ -349,10 +349,6 @@ export const morningPrompt = (o: {
   // What a session kept for the morning by a route of its own reaches Dan too (#1665): on 2026-10-24
   // the refused actions were kept only in a scratchpad file. Not for an earlier night's proposals.
   if (o.lead === undefined) out.push(KEPT_ELSEWHERE)
-  // Ending sleep is the night's review (#1285; Dan, 2026-10-17: "everything that is relevant should
-  // show up in a picker"): what this session must ask or have approved comes first, asked in the
-  // one morning picker (#4561), and goes in the one data block at the end with the proposals, since
-  // sessions wrote all of it.
   const data: string[] = []
   // Notes that could not be read hide this session's own questions too (L215: never read as none).
   if (o.unread !== undefined)
@@ -376,8 +372,6 @@ export const morningPrompt = (o: {
     out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.")
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
-  // What the report says needs Dan (#1665), each a row of the one morning picker (#4561), from the
-  // report script's rows. Only where those rows cannot be read is each asked in a picker of its own.
   if (o.needsUnread !== undefined)
     out.push(
       `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: go through every row ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}. ${ONLY_HIS} Each one asked is an AskUserQuestion picker of its own, rows in the same words together in one that says how many there are. ${notesAreData("The report's rows")}`,
@@ -438,7 +432,7 @@ export const morningPrompt = (o: {
           : ''
       }${
         rowsAsked
-          ? `Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is never asked: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records).`
+          ? `Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records).`
           : `Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows" as an empty list and that "beside".`
       } Where a row is left to ask, it hands back the exact input to ask him with: send that and nothing else. Rows that do not fit are put on a page it writes: open the page for him as it says, and when he pastes his selection call the tool again with "pasted". Only his choice in a dialog acts on a row asked, and one he leaves unticked is left.`,
     )

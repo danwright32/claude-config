@@ -27,7 +27,8 @@
 #   MILESTONE-CREATED <number> <title> <url>     created it
 #   WOULD-CREATE-MILESTONE repo=<r> title=<t>    dry run
 #   WOULD-REOPEN-MILESTONE <number> <title> <url>  dry run, the catch-all is closed
-#   CLOSED-MATCH / NEAR-DUPLICATE / NO-MATCH     needs a human decision
+#   CLOSED-MATCH / NEAR-DUPLICATE                needs a human decision
+#   NO-MATCH                                     no --create-approved; NAMING.md says who may give it
 #
 # Exit codes:
 #   0  reused or created
@@ -348,12 +349,12 @@ except Exception:
     elif [[ -z "$create_approved" ]]; then
       echo "NO-MATCH \"$title\" matches no open milestone in $repo."
       echo "Open milestones: $f2"
-      echo "You almost certainly do not want to create one. A new milestone is for a feature planned through /plan-council, /plan-lite or /milestone, or for two or more issues you are filing now that belong together. It never makes sense to open a milestone for a one-off issue."
+      echo "You almost certainly do not want to create one. A new milestone is for a feature planned through /plan-council, /plan-lite or /milestone, or for two or more issues going into it at once, counting any you would move from \"$CATCH_ALL\", that belong together. It never makes sense to open a milestone for a one-off issue."
       echo "For anything else, pick one of these two instead:"
       echo "  1. An existing open milestone from the list above, if the work ships with that feature."
       echo "  2. The catch-all milestone \"$CATCH_ALL\", which needs no approval. This is a REAL milestone that holds the standalone issues, not the absence of one:"
       echo "     bash ~/.claude/skills/milestone/ensure-milestone.sh \"$repo\" \"$CATCH_ALL\""
-      echo "For two or more issues you are filing now, or a feature the user approved being planned right now, re-run with --create-approved --for-issues <n>. The rule is in ~/.claude/skills/milestone/NAMING.md."
+      echo "For two or more issues going into it at once, counting any you would move from \"$CATCH_ALL\", or a feature the user approved being planned right now, re-run with --create-approved --for-issues <n>. The rule is in ~/.claude/skills/milestone/NAMING.md."
       exit 5
     fi
     ;;

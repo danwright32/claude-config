@@ -160,7 +160,7 @@ declare module 'claude-code' {
       /**
        * What this session would have handed Dan while asleep (#1284): each call held, delivered when
        * sleep mode ends, its row and the call as made. Cleared once the session is asked to deliver them.
-       * One with `why` is a merge, deploy or push the night's lists refused (#1285), put to Dan as a picker.
+       * One with `why` is a merge, deploy or push the night's lists refused (#1285).
        */
       wakeHeld: { label: string; call: string; why?: string }[]
       // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.

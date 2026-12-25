@@ -3209,7 +3209,7 @@ test('a report whose wake render did not finish has its earlier rows handed over
 test('an action Dan bans while he sleeps, refused overnight, is a row of that session\'s morning, once each (#1665)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
-  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix, and whether its work is merged could not be told\. This session keeps it and asks Dan about it when sleep mode ends/)
+  expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix, and whether its work is merged could not be told\. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him/)
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b2'))).toMatch(/^Refused: sleep mode is on/)
   expect(await call($ as never, bash('gh issue delete 44 --yes', 'b3'))).toMatch(/^Refused: sleep mode is on/)
   await clock.advance(MIN)
@@ -3654,6 +3654,54 @@ test("Dan's answer to a question in this session's morning picker is recorded, s
   const kept = w.files[answeredAt('o/r', null, 'Keep the old export flag?')]
   expect(kept).toBeDefined()
   expect(JSON.parse(kept as string)).toMatchObject({ repo: 'o/r', issue: null, text: 'Keep the old export flag?', answer: 'Keep it', by: 's1' })
+})
+
+const flagAlone = { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old export flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] }
+const flagSettled = { tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.1', kind: 'look', says: 'Whether to keep the old export flag', recommend: true, answer: 'Drop it' }] }
+const FLAG_ALONE_AT = () => answeredAt('o/r', null, 'Keep the old export flag?')
+const flagMorning = async ($: unknown, on: On, o: Opts = {}) => {
+  const { w, clock } = world(on, { ask: 'Keep it', files: { [CURRENT]: asleepRecord({ workers: ['s1'] }), [PROPOSED_AT]: `${myQuestion}\n` }, ...o })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  return w
+}
+const settleFlag = async ($: unknown) => String(((await ($ as $T).tool.call(flagSettled as never)) as { result?: string }).result)
+
+test("Dan's answer to a question naming no issue still reaches the session when its record cannot be written, saying so (#5715)", withDeps, async ($, on) => {
+  const w = await flagMorning($, on, { mvFailsTo: { path: '/answered/', error: 'No space left on device' } })
+  const said = ctxOf((await ($ as unknown as $T).tool.call(flagAlone as never)) as { context?: string[] })
+  expect(said).toContain('Dan\'s answer to 3.1, "Keep it", could not be recorded')
+  expect(said).toContain('No space left on device')
+  expect(said).toContain('Go by it now')
+  expect(w.files[FLAG_ALONE_AT()]).toBeUndefined()
+})
+
+test("what a session settles for a question naming no issue never replaces Dan's own answer to it (#5715)", withDeps, async ($, on) => {
+  const w = await flagMorning($, on)
+  const his = `${JSON.stringify({ repo: 'o/r', issue: null, text: 'Keep the old export flag?', answer: 'Keep it', at: 1, by: 's2' })}\n`
+  w.files[FLAG_ALONE_AT()] = his
+  const said = await settleFlag($)
+  expect(said).toContain('Dan answered 3.1 himself')
+  expect(said).not.toContain('Do now')
+  expect(w.files[FLAG_ALONE_AT()]).toBe(his)
+})
+
+test('what a session settles is not recorded over an answer it cannot read, and the row stays open (#5715)', withDeps, async ($, on) => {
+  const w = await flagMorning($, on)
+  w.files[FLAG_ALONE_AT()] = 'half a rec'
+  const said = await settleFlag($)
+  expect(said).toContain('Whether Dan answered 3.1 himself could not be read')
+  expect(said).toContain('name row 3.1 to this tool again')
+  expect(said).not.toContain('Do now')
+  expect(w.files[FLAG_ALONE_AT()]).toBe('half a rec')
+})
+
+test('what a session settled for a question naming no issue is recorded as settled, and a second settling replaces it (#5715)', withDeps, async ($, on) => {
+  const w = await flagMorning($, on)
+  w.files[FLAG_ALONE_AT()] = `${JSON.stringify({ answer: 'Keep it', by: 's2', how: 'settled' })}\n`
+  expect(await settleFlag($)).toContain('Do now')
+  expect(JSON.parse(w.files[FLAG_ALONE_AT()] as string)).toMatchObject({ answer: 'Drop it', by: 's1', how: 'settled' })
 })
 
 // #3321: an answer is recorded because Dan read the question, so a morning picker this session
@@ -4877,7 +4925,7 @@ test('asleep, inline code the reader cannot read runs, and a ban keeps its words
   const python = `python3 -I -c '\nimport json,re,glob,os,runpy,sys\nsrc=open("measure.py").read().split("total = before")[0]\nexec(src)\nns=runpy.run_path("/tmp/wt/payload/hooks/no-ai-tells-detect.py",run_name="m")\n' 2>&1 | tail -3`
   expect(await call($ as never, bash(python, 'p1'))).toBe('ran')
   expect(await call($ as never, bash('git push --force origin fix-1', 'p4'))).toBe(
-    'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not force push. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
+    'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not force push. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
   )
   expect(await call($ as never, bash(`python3 -c "import subprocess; subprocess.run(['gh', 'pr', 'close', '5'])"`, 'p5'))).toBe('ran')
   expect(await call($ as never, bash(`python3 -c "import subprocess; subprocess.run(['gh', 'issue', 'delete', '5'])"`, 'p6'))).toMatch(/so this did not run gh issue delete\. This session keeps it .* Do not look for another way to do it; it waits for the morning\./)
