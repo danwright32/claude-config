@@ -3003,7 +3003,7 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
       else
         _cl_n=$((_cl_n + 1))
         if [ "$_cl_sec" -gt "$_cl_top" ]; then _cl_top="$_cl_sec"; _cl_topname="$_rel"; fi
-        [ "$_cl_sec" -le "$_cl_ceil" ] || _cl_raw="$_cl_raw$_rel $_cl_sec
+        [ "$_cl_sec" -le "$_cl_ceil" ] || _cl_raw="$_cl_raw$_rel	$_cl_sec
 "
       fi
       _ci=$((_ci + 1))
@@ -3020,12 +3020,12 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
     fi
     if [ -n "$_cl_raw" ] && [ "$_cl_bound" -ge "$_cl_limit" ]; then
       echo "run-all-tests: cost NOT MEASURED this run for the suites over the ${_cl_ceil}s ceiling: this run was $_cl_f times slower than a quiet Mac by its yardstick, so the ceiling scaled to it reaches the ${_cl_limit}s wall limit, and a slow suite cannot be told from a slow run (claude-config#5677):"
-      printf '%s' "$_cl_raw" | awk 'NF { printf "  %s took %ss\n", $1, $2 }'
+      printf '%s' "$_cl_raw" | awk -F'\t' 'NF { printf "  %s took %ss\n", $1, $2 }'
     elif [ -n "$_cl_raw" ]; then
-      _cl_over="$(printf '%s' "$_cl_raw" | awk -v b="$_cl_bound" -v said="$_cl_said" 'NF && $2 > b { printf "  %s took %ss, over the %ss ceiling%s\n", $1, $2, b, said }')"
+      _cl_over="$(printf '%s' "$_cl_raw" | awk -F'\t' -v b="$_cl_bound" -v said="$_cl_said" 'NF && $2 > b { printf "  %s took %ss, over the %ss ceiling%s\n", $1, $2, b, said }')"
       [ -z "$_cl_over" ] || _cl_over="$_cl_over
 "
-      _cl_within="$(printf '%s' "$_cl_raw" | awk -v b="$_cl_bound" 'NF && $2 <= b { printf " %s (%ss)", $1, $2 }')"
+      _cl_within="$(printf '%s' "$_cl_raw" | awk -F'\t' -v b="$_cl_bound" 'NF && $2 <= b { printf " %s (%ss)", $1, $2 }')"
       [ -z "$_cl_within" ] || echo "run-all-tests: over the ${_cl_ceil}s ceiling but inside the ${_cl_bound}s it scales to on this run, which was $_cl_f times slower than a quiet Mac by its yardstick, so not failed:$_cl_within"
     fi
     if [ "$_cl_n" -gt 0 ]; then

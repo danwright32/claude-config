@@ -594,8 +594,7 @@ wall_begin status-under-held-lock
 out_63l="$(h63_a SYNC_HOLD_LOCK_WAIT=60 bash "$SCRIPT" status 2>&1 || true)"
 wall_within 30 60; t63_rc=$?
 rm -f "$H63_HOLD.lock"
-dbg "#1863 status under a held lock $WALL_SAID"
-check "#1863 status under a held hold lock does not wait out the lock's minute" "[ $t63_rc = 0 ]"
+check "#1863 status under a held hold lock does not wait out the lock's minute ($WALL_SAID)" "[ $t63_rc = 0 ]"
 check "#1863 and still lists the live hold" "line_has \"\$out_63l\" 'watcher hold' 'B holds on'"
 check "#1863 and leaves the expired line for a later reading to clear" "grep -q 'A ran out again' '$H63_HOLD'"
 h63_b bash "$SCRIPT" release >/dev/null 2>&1 || true

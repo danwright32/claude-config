@@ -211,10 +211,10 @@ grep -q -- '--offline' "$NPM_LOG" && ! grep -q -- '--prefer-offline' "$NPM_LOG" 
   || check "and a package missing from the cache says the registry was not asked, and why" "exit=$code out=$out"
 wall_begin npm-hang-deadline
 out="$(FAKE_NPM_MODE=hang FAKE_NPM_CHILD="$T/hang-child" FAKE_NPM_LOG="$NPM_LOG" PINNED_TS_NPM="$NPM" PINNED_TS_INSTALL_DEADLINE=1 bash "$LIB" "$R5/tools/typescript" 2>&1)"; code=$?
-wall_within 15; took_rc=$?; took="$WALL_TOOK"
+wall_within 15; took_rc=$?
 [ "$code" -eq 1 ] && [ "$took_rc" = 0 ] && printf '%s\n' "$out" | grep -q 'did not finish within 1 s' \
   && check "an npm that does not answer is stopped at the deadline and said as that" ok \
-  || check "an npm that does not answer is stopped at the deadline and said as that" "exit=$code took=${took}s out=$out"
+  || check "an npm that does not answer is stopped at the deadline and said as that" "exit=$code, $WALL_SAID, out=$out"
 child="$(cat "$T/hang-child" 2>/dev/null)"
 [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null && check "and what npm started is stopped with it" ok \
   || { [ -n "$child" ] && kill "$child" 2>/dev/null; check "and what npm started is stopped with it" "pid ${child:-unrecorded} still running"; }

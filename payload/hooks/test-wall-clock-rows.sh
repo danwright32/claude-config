@@ -89,6 +89,22 @@ r="$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; printf "
 r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; wall_deadline 15 34 kill-row' _ "$DIR" 2> "$TMPROOT/err")"
 [ "$r" = 15 ] && [ ! -s "$TMPROOT/err" ] && check "and on a quiet Mac the same kill comes at its own seconds and says nothing" ok \
   || check "and on a quiet Mac the same kill comes at its own seconds and says nothing" "$r / $(cat "$TMPROOT/err")"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; export WALL_YARDSTICK_UNIT="$2"; printf "%s|%s|%s|%s|%s" "$(wall_scaled 30)" "$(wall_scaled 2.5)" "$(wall_scaled 30 100)" "$(wall_scaled 30 10)" "$(wall_deadline 30)"' _ "$DIR" "$REF" 2> "$TMPROOT/err")"
+[ "$r" = "120|10|100|30|30" ] && [ ! -s "$TMPROOT/err" ] \
+  && check "#5677 wall_scaled scales every figure around a row from the one reading its wall_begin took, rounded up, never past the most it is given and never under its own seconds" ok \
+  || check "#5677 wall_scaled scales every figure around a row from the one reading its wall_begin took, rounded up, never past the most it is given and never under its own seconds" "it said '$r' where 120|10|100|30|30 was wanted / $(cat "$TMPROOT/err")"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; wall_scaled 30' _ "$DIR" 2> "$TMPROOT/err")"
+[ "$r" = 120 ] && grep -q 'no wall_begin reading' "$TMPROOT/err" \
+  && check "and with no wall_begin reading it says so and scales by a reading taken now" ok \
+  || check "and with no wall_begin reading it says so and scales by a reading taken now" "$r / $(cat "$TMPROOT/err")"
+r="$(WALL_YARDSTICK_UNIT=quiet bash -c '. "$1/lib/wall-yardstick.sh"; printf "%s|" "$(wall_deadline 30)"; python3 "$1/lib/wall_yardstick.py" unit' _ "$DIR")"
+[ "$r" = "30|$(printf '%.4f' "$REF")" ] && check "#5677 a yardstick set to quiet reads as a quiet Mac, so a nested run applies the figures its parent scaled without scaling them again" ok \
+  || check "#5677 a yardstick set to quiet reads as a quiet Mac, so a nested run applies the figures its parent scaled without scaling them again" "it said '$r'"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" python3 -B -c 'import os, sys; sys.path.insert(0, sys.argv[1]); import wall_yardstick as wy
+s = wy.begin("row"); os.environ["WALL_YARDSTICK_UNIT"] = sys.argv[2]
+print("%s|%s|%s" % (wy.scaled(s, 20), wy.scaled(s, 20, most=50), wy.scaled(s, 0)))' "$DIR/lib" "$REF" 2>&1)"
+[ "$r" = "80|50|0" ] && check "#5677 wy.scaled does the same from python, from the reading wy.begin took, and 0 stays 0" ok \
+  || check "#5677 wy.scaled does the same from python, from the reading wy.begin took, and 0 stays 0" "it said '$r' where 80|50|0 was wanted"
 python3 "$YARD" within x 1 2 > /dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && check "the yardstick refuses a clock it cannot read" ok || check "the yardstick refuses a clock it cannot read" "exit $rc"
 cross_seen=0; cross_bad=""
@@ -170,7 +186,7 @@ mkdir -p "$TMPROOT/payload/hooks" "$TMPROOT/payload/mods/m/tests"
   printf 'deadline=$((%s + 30)); [ "$%s" -ge "$deadline" ] && break\n' "$_SEC" "$_SEC"
   printf 'old=$(( $(%s) - 3600 ))\n' "$_D"
   printf '# [ $((%s - t0)) -lt 12 ] a comment\n' "$_SEC"
-  printf 'wall_begin row; run; wall_within 12 30 || fail\n'
+  printf 'wall_begin row; run; wall_within 12 30 || fail "$WALL_SAID"\n'
 } > "$TMPROOT/payload/hooks/test-probe.sh"
 probe="$(printf 'payload/hooks/test-probe.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
@@ -382,6 +398,52 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
 [ "$probe_rc" = 1 ] && [ "$probe_lines" = "5 6 " ] \
   && check "#5677 a span held to a bound the yardstick scaled (a name set from wall_deadline) is not reported, and one held to a flat number, named or not, is, in the sync suite as anywhere" ok \
   || check "#5677 a span held to a bound the yardstick scaled (a name set from wall_deadline) is not reported, and one held to a flat number, named or not, is, in the sync suite as anywhere" "exit $probe_rc, lines '$probe_lines' where 5 6 were wanted:
+$probe"
+{
+  printf '_given="$SUITE_TIMEOUT"\n'
+  printf 'CEIL="$(wall_deadline "$SUITE_TIMEOUT")"\n'
+  printf 'suite_deadline_arm "$(( _given + 60 ))"\n'
+  printf 'suite_deadline_arm "$(( $(wall_scaled "$_given") + 60 ))"\n'
+  printf 'wall_begin row; out="$(run_it)"\n'
+  printf 'wall_within 8 15; rc=$?; took="$WALL_TOOK"\n'
+  printf 'check "row" "$([ "$rc" = 0 ] && echo ok || echo "took=${took}s")"\n'
+  printf 'wall_begin row2; out="$(run_it)"\n'
+  printf 'wall_within 8 15; rc=$?; said="$WALL_SAID"\n'
+  printf 'check "row2 ($said)" \\\n'
+  printf '  "[ $rc = 0 ]"\n'
+  printf 'wall_begin row3; run_it\n'
+  printf 'if wall_within 5; then pass; else\n'
+  printf '  fail "row3 took $WALL_TOOK s"; fi\n'
+  printf 'wall_begin row4; run_it\n'
+  printf 'if wall_within 5; then pass; else\n'
+  printf '  fail "row4 $WALL_SAID"; fi\n'
+  printf 'wall_begin row5; run_it; wall_within 5 && n=$((n + 1)); words="$words; $WALL_SAID"\n'
+  printf 'wall_begin row6; out="$(run_it)"; wall_took; t="$WALL_TOOK"\n'
+  printf 'check "row6" "took ${t}s"\n'
+} > "$TMPROOT/tests/test-armed.sh"
+probe="$(printf 'tests/test-armed.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "3 7 13 " ] \
+  && check "#5677 a fixed margin added to a figure the yardstick scales elsewhere, and a timed row's failure that drops the ceiling it was judged by, are reported; one scaled from the same reading, and a message carrying WALL_SAID, are not" ok \
+  || check "#5677 a fixed margin added to a figure the yardstick scales elsewhere, and a timed row's failure that drops the ceiling it was judged by, are reported; one scaled from the same reading, and a message carrying WALL_SAID, are not" "exit $probe_rc, lines '$probe_lines' where 3 7 13 were wanted:
+$probe"
+{
+  printf 'started = wy.begin("x")\n'
+  printf 'done = subprocess.run(cmd, timeout=20)\n'
+  printf 'quick, said = wy.within(started, 10, 20)\n'
+  printf 'row(quick, "x", said)\n'
+  printf 'started = wy.begin("y")\n'
+  printf 'done = subprocess.run(cmd, timeout=wy.scaled(started, 20))\n'
+  printf 'quick, said = wy.within(started, 10, 20)\n'
+  printf 'row(quick, "y", said)\n'
+  printf 'quick, _ = wy.within(started, 10)\n'
+  printf 'done = subprocess.run(cmd, timeout=20)\n'
+} > "$TMPROOT/tests/test_armed.py"
+probe="$(printf 'tests/test_armed.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 9 " ] \
+  && check "#5677 a fixed timeout= inside a span the yardstick judges, and a judgement whose words are thrown away, are reported in python; one scaled from the span's own reading, and one outside any span, are not" ok \
+  || check "#5677 a fixed timeout= inside a span the yardstick judges, and a judgement whose words are thrown away, are reported in python; one scaled from the span's own reading, and one outside any span, are not" "exit $probe_rc, lines '$probe_lines' where 2 9 were wanted:
 $probe"
 _HR='Time::Hi''Res'
 {

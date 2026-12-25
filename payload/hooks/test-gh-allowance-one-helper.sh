@@ -241,6 +241,11 @@ import wall_yardstick as wy
 HELPER = os.path.join(lib, "gh-allowance.sh")
 
 
+def judged(verdict):
+    print("judged:", verdict[1])
+    return verdict[0]
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)
@@ -314,7 +319,7 @@ elif mode in ("helper-ends-whole", "helper-refuses"):
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed as e:
-        print("HelperFailed within bound:", wy.within(start, 5, 30, "a call after the helper ended whole")[0], str(e)[:400])
+        print("HelperFailed within bound:", judged(wy.within(start, 5, 30, "a call after the helper ended whole")), str(e)[:400])
 elif mode == "folder-gone":
     # What a call starting while the helper ends whole meets: its folder already removed.
     import shutil
@@ -325,7 +330,7 @@ elif mode == "folder-gone":
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed as e:
-        print("HelperFailed within bound:", wy.within(start, 5, 30, "a call after the helper's folder was removed")[0], str(e)[:400])
+        print("HelperFailed within bound:", judged(wy.within(start, 5, 30, "a call after the helper's folder was removed")), str(e)[:400])
     except OSError as e:
         print("raised", type(e).__name__, e)
 elif mode == "stdin":
@@ -376,7 +381,7 @@ elif mode == "timeout":
         end = time.monotonic() + 10
         while alive(pid) and time.monotonic() < end:
             time.sleep(0.02)
-        print("gh killed:", not alive(pid), "within bound:", wy.within(kill_from, 15, None, "gh killed after its call timed out")[0])
+        print("gh killed:", not alive(pid), "within bound:", judged(wy.within(kill_from, 15, None, "gh killed after its call timed out")))
         print("next call", g.run(["api", "x"]).returncode)
 elif mode == "killgroup":
     own = subprocess.run(["bash", HELPER, "call", "api", "killgroup/x"], capture_output=True, start_new_session=True)
@@ -393,7 +398,7 @@ elif mode == "helper-killed":
             r = g.run(["api", "x"])
             print("call", n, "answered", r.returncode)
         except g.HelperFailed as e:
-            print("call", n, "HelperFailed", isinstance(e, OSError), wy.within(start, 10)[0], str(e)[:120])
+            print("call", n, "HelperFailed", isinstance(e, OSError), judged(wy.within(start, 10)), str(e)[:120])
     print("asked", sum(1 for _ in open(os.environ["FAKE_LOG"])))
 elif mode == "helper-killed-mid-call":
     said = []
@@ -423,7 +428,7 @@ elif mode == "helper-stuck":
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed as e:
-        print("HelperFailed within bound:", wy.within(start, 10)[0], str(e)[:400])
+        print("HelperFailed within bound:", judged(wy.within(start, 10)), str(e)[:400])
     h.proc.wait(10)
     print("helper ended:", h.proc.poll() is not None)
 elif mode == "end-between-check-and-pipes":

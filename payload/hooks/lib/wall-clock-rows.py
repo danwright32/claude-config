@@ -19,8 +19,21 @@ writes included, on any line that is not a comment:
     $SECONDS is itself a span, compared with a bound as above;
   - shell: a deadline kill, `timeout N`, `gtimeout N` or `bounded_run N`, run as a command (after
     if, while, a separator or variable settings too, with a signal or kill-after option, N with a
-    unit or not), whose N the yardstick did not scale (`$(wall_deadline N)` from
-    lib/wall-yardstick.sh scales it);
+    unit or not), whose N the yardstick did not scale (`$(wall_deadline N)` or `$(wall_scaled N)`
+    from lib/wall-yardstick.sh scales it);
+  - shell: a fixed number of seconds added to a figure the yardstick scales elsewhere in the file
+    (`wall_deadline "$X"` or `wall_scaled "$X"`), or to a name copied from or into one,
+    `$(( X + 60 ))`: a kill, deadline or slack around a scaled ceiling that is not scaled with it
+    fires inside the ceiling on a slow run. A figure scaled with it,
+    `$(( $(wall_scaled "$X") + 60 ))`, or a name set from wall_scaled, is not reported;
+  - shell: a timed row whose failure drops the ceiling it was judged by: the row that reads the
+    verdict of wall_within or wall_within_reference (the judgement itself after if or before && or
+    ||, or a line reading the name its $? was kept in, before the next wall_begin or judgement),
+    with the lines that continue it, carrying neither $WALL_SAID nor a name copied from it;
+  - python: a fixed `timeout=N` between a `begin(` of the yardstick and the `within(` or
+    `at_least(` that ends that span (`timeout=wy.scaled(started, N)` scales it from the span's own
+    reading), and a `within(` whose words are thrown away: `[0]` of it, `ok, _ =`, or a second
+    name never read;
   - python: `time.monotonic()`, `time.time()`, `time.perf_counter()` (or their _ns twins, with time
     imported under another name too), one of them imported from time by name, aliased or not, or
     `datetime.now()` or `utcnow()`, less a reading, compared with < <= > >= or handed to
@@ -31,7 +44,9 @@ writes included, on any line that is not a comment:
     fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
 It does not see a span returned from a function and compared where it is called, a span carried
 through arithmetic into another name, a start time handed to a separate program and compared there,
-a span compared in a file named other than above, python's subprocess timeout=, a sleep counted in
+a span compared in a file named other than above, python's subprocess timeout= outside a judged
+span, a typescript kill or failure message, a nested run of a suite handed a deadline in its
+environment that it scales again by a reading of its own, a sleep counted in
 a poll loop, or the output of `time` or TIMEFORMAT compared afterwards.
 A comparison against the one shared hang ceiling, lib/hang-wait.sh's HANG_S (300 s, a number only
 a hang reaches, claude-config#1620), or a stand in's copy of it, FAKE_HANG_S defaulting to the same
@@ -40,7 +55,7 @@ reported; in a file that sets either to a number of its own it is, however it is
 readonly, declare, local, :=, for, in front of a command for FAKE_HANG_S, or python's environment).
 HANG_S handed to one command of the lib under test is that command's, not the suite's. A bound
 merely named HANG is not that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
-A span compared with a name set from `$(wall_deadline N)` is held to a bound the yardstick scaled,
+A span compared with a name set from `$(wall_deadline N)` or `$(wall_scaled N)` is held to a bound the yardstick scaled,
 as a deadline kill of one is, and is not reported.
 A reading compared with a moment rather than a span (`$SECONDS -ge $deadline`, the deadline set
 from $SECONDS) is not reported.
@@ -342,7 +357,7 @@ def positive(text):
 def scaled_names(lines):
     names = set()
     for ln in lines:
-        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?\$\(\s*wall_deadline\b", ln):
+        for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?\$\(\s*wall_(?:deadline|scaled)\b", ln):
             names.add(m.group(1))
     return names
 
@@ -357,7 +372,7 @@ def deadline_kills(lines):
             if quoted_at(ln, m.start(1)):
                 continue
             arg = m.group(2)
-            if "wall_deadline" in arg or any(re.fullmatch(r"\"?\$\{?" + re.escape(n) + r"\}?\"?", arg) for n in scaled):
+            if "wall_deadline" in arg or "wall_scaled" in arg or any(re.fullmatch(r"\"?\$\{?" + re.escape(n) + r"\}?\"?", arg) for n in scaled):
                 continue
             bare = arg.strip("\"'")
             named = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", bare)
@@ -369,6 +384,121 @@ def deadline_kills(lines):
                     continue
             found.append(i)
             break
+    return found
+
+
+SH_BEGIN = re.compile(r"(?:^|[;&|({]\s*|\s)wall_begin\b")
+SH_JUDGE = re.compile(r"(?:^|[;&|({]\s*|\s)wall_within(?:_reference)?\b")
+PLAIN_COPY = re.compile(r"(?:^|[;&]\s*|\b(?:local|export|readonly)\s+)\s*([A-Za-z_]\w*)=\"?\$\{?([A-Za-z_]\w*)\}?\"?\s*(?=$|;|&&|\|\||#)")
+
+
+SAID_COPY = re.compile(r"\b([A-Za-z_]\w*)=(?:\"[^\"]*)?\$\{?WALL_SAID\b")
+
+
+def unquoted(pattern, line):
+    return next((m for m in pattern.finditer(line) if not quoted_at(line, m.end() - 1)), None)
+
+
+def unscaled_margins(lines):
+    if "wall_" not in "".join(lines):
+        return []
+    scaled = scaled_names(lines)
+    fam = set()
+    for ln in lines:
+        if not comment(ln):
+            for m in re.finditer(r"\bwall_(?:deadline|scaled)\s+\"?\$\{?([A-Za-z_]\w*)\}?\"?", ln):
+                if not quoted_at(ln, m.start()):
+                    fam.add(m.group(1))
+    fam -= scaled
+    pairs = [m.groups() for ln in lines if not comment(ln) for m in PLAIN_COPY.finditer(ln) if not quoted_at(ln, m.start(1))]
+    while True:
+        more = set()
+        for a, b in pairs:
+            if a in fam and b not in fam | scaled:
+                more.add(b)
+            if b in fam and a not in fam | scaled:
+                more.add(a)
+        if not more:
+            break
+        fam |= more
+    if not fam:
+        return []
+    f = r"\$?\{?\b(?:" + alt(fam) + r")\b\}?"
+    margin = re.compile(r"\$\(\(\s*" + f + r"\s*\+\s*\d|\$\(\(\s*\d+(?:\.\d+)?\s*\+\s*" + f + r"\s*\)\)")
+    return [i for i, ln in enumerate(lines, 1)
+            if not comment(ln) and "wall_deadline" not in ln and "wall_scaled" not in ln and unquoted(margin, ln)]
+
+
+def unsaid_failures(lines):
+    found = []
+    if "wall_within" not in "".join(lines):
+        return found
+    for i, ln in enumerate(lines):
+        if comment(ln):
+            continue
+        j = unquoted(SH_JUDGE, ln)
+        if not j:
+            continue
+        window = [i]
+        k = i + 1
+        while k < len(lines) and not unquoted(SH_BEGIN, lines[k]) and not unquoted(SH_JUDGE, lines[k]):
+            window.append(k)
+            k += 1
+        said = set(m.group(1) for k2 in window for m in SAID_COPY.finditer(lines[k2]))
+        said_ref = re.compile(r"\$\{?\b(?:WALL_SAID|" + alt(said) + r")\b")
+        rows = []
+        if re.search(r"\b(?:if|elif|while|until)\s+(?:!\s*)?wall_within", ln) or re.search(r"wall_within(?:_reference)?\b[^;|&]*(?:&&|\|\|)", ln):
+            if not any(said_ref.search(lines[k2]) for k2 in window):
+                rows.append(i)
+        rc = re.search(r";\s*(?:local\s+)?([A-Za-z_]\w*)=\$\?", ln[j.end():])
+        if rc:
+            ref = re.compile(r"\$\{?" + re.escape(rc.group(1)) + r"\b")
+            rows += [k2 for k2 in window if k2 != i and not comment(lines[k2]) and ref.search(lines[k2])]
+        for r in rows:
+            row = [r]
+            while row[0] > 0 and lines[row[0] - 1].rstrip().endswith("\\"):
+                row.insert(0, row[0] - 1)
+            while (row[-1] + 1 < len(lines) and len(row) < 8
+                   and (lines[row[-1]].rstrip().endswith(("\\", "&&", "||", "then", "else", "do"))
+                        or re.match(r"\s*(?:&&|\|\||then\b|else\b|elif\b|fi\b)", lines[row[-1] + 1])
+                        or (re.search(r"\bif\b", lines[row[0]]) and not any(re.search(r"\bfi\b", lines[x]) for x in row)))):
+                row.append(row[-1] + 1)
+            if not any(said_ref.search(lines[x]) for x in row):
+                found.append(r + 1)
+    return found
+
+
+def python_spans(lines):
+    names = {"wy", "wall_yardstick"}
+    for ln in lines:
+        for m in re.finditer(r"\bimport\s+wall_yardstick\s+as\s+(\w+)", ln):
+            names.add(m.group(1))
+    py_begin = re.compile(r"\b(?:" + alt(names) + r")\.begin\(")
+    py_end = re.compile(r"\b(?:" + alt(names) + r")\.(?:within|at_least)\(")
+    py_judge = re.compile(r"\b(?:" + alt(names) + r")\.within\(")
+    found = []
+    text = "".join(lines)
+    if ".begin(" not in text and ".within(" not in text:
+        return found
+    inside = False
+    for i, ln in enumerate(lines, 1):
+        if comment(ln):
+            continue
+        if unquoted(py_begin, ln):
+            inside = True
+        if inside and unquoted(re.compile(r"\btimeout\s*=\s*\d"), ln):
+            found.append(i)
+        if unquoted(py_end, ln):
+            inside = False
+        j = unquoted(py_judge, ln)
+        if not j:
+            continue
+        head, tail = ln[:j.start()], ln[j.end():]
+        pair = re.search(r"\b\w+\s*,\s*(\w+)\s*=\s*$", head)
+        if re.match(r"(?:[^()]|\([^()]*\))*\)\s*\[\s*0\s*\]", tail):
+            found.append(i)
+        elif pair and (pair.group(1) == "_" or not any(re.search(r"\b" + re.escape(pair.group(1)) + r"\b", later) for later in lines[i:])):
+            found.append(i)
     return found
 
 
@@ -467,10 +597,14 @@ def judge_lines(path, lines, outer=False):
                     hit = ln
         if hit is not None:
             found.append((i, ln.strip()))
+    armed = unscaled_margins(lines) + unsaid_failures(lines) + python_spans(lines)
     if outer:
-        have = set(i for i, _ in found)
-        found += [(i, lines[i - 1].strip()) for i in deadline_kills(lines) if i not in have]
-        found.sort()
+        armed += deadline_kills(lines)
+    have = set(i for i, _ in found)
+    for i in sorted(set(armed)):
+        if i not in have:
+            found.append((i, lines[i - 1].strip()))
+    found.sort()
     return found
 
 

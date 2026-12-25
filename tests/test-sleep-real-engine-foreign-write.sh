@@ -135,12 +135,12 @@ STAND_IN_CHILD="$(pgrep -P "$STAND_IN" 2>/dev/null)"
 STAND_IN_CHILD="${STAND_IN_CHILD%%$'\n'*}"
 wall_begin stop-hung-run
 stop_run
-wall_within 60 600; STOP_RC=$?; STOP_TOOK="$WALL_TOOK"
+wall_within 60 600; STOP_RC=$?; STOP_SAID="$WALL_SAID"
 CHILD_LEFT=no
 kill -0 "$STAND_IN_CHILD" 2>/dev/null && CHILD_LEFT="yes, $STAND_IN_CHILD" && kill "$STAND_IN_CHILD"
 [ "$STOP_RC" = 0 ] && [ -z "$RUN_PID" ] && [ "$CHILD_LEFT" = no ] && [ -s "$WORK/stand-in-cleaned" ] \
   && check "giving up on a hung run stops it and its children, lets its own cleanup run, and reaps it" ok \
-  || check "giving up on a hung run stops it and its children, lets its own cleanup run, and reaps it" "took ${STOP_TOOK}s; its child left running: $CHILD_LEFT; its cleanup ran: $([ -s "$WORK/stand-in-cleaned" ] && echo yes || echo no)"
+  || check "giving up on a hung run stops it and its children, lets its own cleanup run, and reaps it" "$STOP_SAID; its child left running: $CHILD_LEFT; its cleanup ran: $([ -s "$WORK/stand-in-cleaned" ] && echo yes || echo no)"
 
 python3 -I "$LEAKS" >/dev/null 2>&1
 NOARGS_EXIT=$?

@@ -31,12 +31,18 @@ from the load.
         to a whole number: the deadline to hand timeout or bounded_run, so a kill comes at that
         many seconds of a quiet Mac's work. 0 stays 0. With the seconds the fault the kill guards
         takes, it exits 3 where the scaled deadline reaches them: a kill that late cannot catch it.
+    wall_yardstick.py scaled <unit>|now <seconds> [<most>]
+        prints <seconds> times the factor of that one reading (the one wall_begin took, or one taken
+        now), rounded up to a whole number, never above <most> and never under <seconds> itself. A
+        row's kills, deadlines and slack all come from the reading its span began with, so none of
+        them can fall inside the ceiling it is judged by. 0 stays 0.
     wall_yardstick.py unit
         prints one reading of the yardstick, in seconds.
     wall_yardstick.py factor <unit> [<unit> ...]
         prints how many times slower than a quiet Mac the slowest of those readings is, at least 1.
 
-WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it, and
+WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it (quiet for a
+quiet Mac's own, so a nested run applies the figures its parent already scaled as they are), and
 WALL_YARDSTICK_TOOK=<seconds> the seconds every judged span took rather than reading the clock, for
 a test of this helper's own verdicts that the load of the run cannot move.
 
@@ -71,6 +77,8 @@ def sample():
 
 def unit(samples=SAMPLES):
     seam = os.environ.get("WALL_YARDSTICK_UNIT", "")
+    if seam == "quiet":
+        return REF_UNIT
     if seam:
         return float(seam)
     readings = sorted(sample() for _ in range(samples))
@@ -154,8 +162,17 @@ def within(started, ceiling, fault=None, what="a timed row", err=None, took=None
     return v["verdict"] != "over", said(v)
 
 
+def scaled(started, seconds, most=None):
+    if seconds <= 0:
+        return 0
+    v = int(math.ceil(round(seconds * factor(started[1]), 6)))
+    if most is not None:
+        v = max(int(math.ceil(seconds)), min(v, int(most)))
+    return v
+
+
 def deadline(seconds):
-    return int(math.ceil(round(seconds * factor(unit()), 6))) if seconds > 0 else 0
+    return scaled((None, unit()), seconds)
 
 
 def at_least(started, seconds):
@@ -193,6 +210,10 @@ def main(argv):
             d = deadline(_num(argv[2]))
             print(d)
             return 3 if len(argv) == 4 and d > 0 and d >= _num(argv[3]) else 0
+        if cmd == "scaled" and len(argv) in (4, 5):
+            u = unit() if argv[2] == "now" else _num(argv[2])
+            print(scaled((None, u), _num(argv[3]), _num(argv[4]) if len(argv) == 5 else None))
+            return 0
         if cmd == "unit" and len(argv) == 2:
             print("%.4f" % unit())
             return 0

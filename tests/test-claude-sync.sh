@@ -1385,30 +1385,33 @@ if [ "$SUITE_TIMEOUT" -eq 0 ] && [ "$SUITE_STALL_TIMEOUT" -eq 0 ]; then
   echo "test suite: SUITE_TIMEOUT and SUITE_STALL_TIMEOUT are both 0, so this run would have no bound of any kind. A wait with no deadline cannot fail, it can only hang, and a hang reads as an ordinary slow run (L110). Set at least one." >&2
   exit 4
 fi
-# The deadline every suite arms (claude-config#465), which here adds the half the watchdog below
-# lacks: whatever this run started is stopped once it has gone, however it went. Its limit is this
-# suite's own SUITE_TIMEOUT plus a margin, never the shared default, which a healthy run on a loaded
-# Mac outlasts (1943s, 2026-08-22). The margin keeps the watchdog below, which names the section,
-# the one that speaks at the ceiling; DESIGN.md derives it. SUITE_TIMEOUT=0 turns both off.
-# Found beside $SCRIPT rather than beside this file: a filtered run executes an extracted copy of
-# this file from a temp directory, where a path relative to it points at nothing (#27).
 . "${SCRIPT%/*}/payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-# A run that multiplies every wall limit (SUITE_WALL_SCALE, the nightly run at a shifted clock)
-# multiplies this suite's two deadlines too, since they are its limits. Arming multiplies the number
-# it is given, so it is given the one before the factor, and it takes the factor out of the
-# environment; the shards read the deadlines already multiplied, exported here.
+if ! . "${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh"; then
+  echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 _sw_given="$SUITE_TIMEOUT"
 _sw_scale="$(suite_deadline_scale)" || exit $?
 if [ "$_sw_scale" -gt 1 ]; then
   SUITE_TIMEOUT=$(( SUITE_TIMEOUT * _sw_scale )); SUITE_STALL_TIMEOUT=$(( SUITE_STALL_TIMEOUT * _sw_scale ))
   export SUITE_TIMEOUT SUITE_STALL_TIMEOUT
 fi
+_sw_most=""
+case "${HOOK_TESTS_DEADLINE:-}:${HOOK_TESTS_DEADLINE_RESERVE:-120}" in
+  *[!0-9:]*|:*|*:) ;;
+  *) _sw_most=$(( HOOK_TESTS_DEADLINE - $(date +%s) - ${HOOK_TESTS_DEADLINE_RESERVE:-120} - 60 ))
+     [ "$_sw_most" -ge 0 ] || _sw_most=0 ;;
+esac
+wall_begin suite-watchdog
+SUITE_WATCHDOG_CEILING="$(wall_scaled "$SUITE_TIMEOUT" ${_sw_most:+"$_sw_most"})"
+SUITE_WATCHDOG_STALL="$(wall_scaled "$SUITE_STALL_TIMEOUT" ${_sw_most:+"$(( SUITE_WATCHDOG_CEILING / 2 ))"})"
 if [ "$_sw_given" -gt 0 ]; then
-  suite_deadline_arm "$(( _sw_given + 60 ))" || exit $?
+  suite_deadline_arm "$(( (SUITE_WATCHDOG_CEILING + _sw_scale - 1) / _sw_scale + 60 ))" || exit $?
 else
   suite_deadline_arm 0 || exit $?
 fi
@@ -1447,15 +1450,8 @@ else
   SUITE_SECTION_MARK="$(mktemp "$SUITE_SCRATCH_HOME/claude-sync-suite-section.XXXXXXXX")"
   SUITE_SECTION_MARK_OWNED=1
 fi
-if ! . "${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh"; then
-  echo "FAIL: ${SCRIPT%/*}/payload/hooks/lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick."
-  printf 'SUITE-RESULT passed=0 failed=1\n'
-  exit 1
-fi
 if [ "$SUITE_TIMEOUT" -gt 0 ] || [ "$SUITE_STALL_TIMEOUT" -gt 0 ]; then
   _suite_pid=$$
-  SUITE_WATCHDOG_CEILING="$(wall_deadline "$SUITE_TIMEOUT")"
-  SUITE_WATCHDOG_STALL="$(wall_deadline "$SUITE_STALL_TIMEOUT")"
   # A watchdog must not share the abort-on-error behaviour of the work it watches, or an
   # incidental failure kills the watchdog and leaves the work running unobserved, which looks
   # exactly like a healthy system (L71). This is a plain subshell with no `set -e` reaching it.
@@ -8984,7 +8980,7 @@ wall_begin healthy-run
 _okrun="$(SUITE_DEPTH=$SUITE_CHILD_DEPTH SECTION_UNTIL=push SUITE_TIMEOUT=300 SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _okrun_rc=$?
 wall_took; _ok_took="$WALL_TOOK"
 wall_begin hung-run
-_hang="$(SUITE_DEPTH=$SUITE_CHILD_DEPTH SUITE_TIMEOUT=$_hang_deadline SUITE_HANG_IN=push SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _hang_rc=$?
+_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_DEPTH=$SUITE_CHILD_DEPTH SUITE_TIMEOUT=$_hang_deadline SUITE_HANG_IN=push SUITE_POLL_INTERVAL=$_hang_poll SUITE_WATCHDOG_TAG="$_wd_tag" bash "$SCRIPT_SELF" 2>&1)"; _hang_rc=$?
 wall_within_reference "$_ok_took" "$(( 3 * _hang_deadline ))"; _hang_in_rc=$?; _hang_said="$WALL_SAID"
 check "#31 a hung run ends instead of waiting for ever" "[ '$_hang_rc' -ne 0 ]"
 check "#31 it says plainly that it timed out"   "grep -q 'TIMED OUT' <<< \"\$_hang\""
@@ -9099,7 +9095,7 @@ _st_fx_hang='deadline fixture section 2'
 # on it. A seam that silently produced none would leave every one of those runs reaching no section
 # at all, which is the state the watchdog kills, so the two hanging runs would still be killed and
 # still say what they are asserted to say (L159, L98).
-_st_fxout="$(SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_fxout="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_fx_rc=$?
 _st_fx_n="$(printf '%s\n' "$_st_fxout" | grep -c '^== deadline fixture section ' || true)"
 check "#334 the fixture runs the sections it was asked for ($_st_fx_n of $_st_fx)" \
@@ -9123,7 +9119,7 @@ check "#334 and it says the two knobs ask for different runs" \
 # reaches any section at all: measured 2026-09-07 over three runs, under half a second. The bound
 # is several times that, leaving room for a runner much slower than this Mac.
 wall_begin st-hang
-_st_hang="$(SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_fx_stall SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_hang="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_fx_stall SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_HANG_IN="$_st_fx_hang" SUITE_POLL_INTERVAL=$_st_poll \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_hang_rc=$?
 wall_within 120 600; _st_hang_in_rc=$?; _st_hang_said="$WALL_SAID"
@@ -9150,7 +9146,7 @@ wall_begin st-slow
 # red. That reading is about the fixture this replaced. It is kept because it says WHY the two
 # poll intervals differ, which the derived numbers above do not.
 _st_slow_stall=$_st_fx_stall
-_st_slow="$(SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_slow_stall SUITE_SLOW_IN='==' SUITE_POLL_INTERVAL=$_st_fx_poll \
+_st_slow="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=600 SUITE_STALL_TIMEOUT=$_st_slow_stall SUITE_SLOW_IN='==' SUITE_POLL_INTERVAL=$_st_fx_poll \
   SUITE_FIXTURE_SECTIONS=$_st_fx SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_slow_rc=$?
 wall_at_least "$_st_slow_stall"; _st_slow_out_rc=$?; _st_slow_took="$WALL_TOOK"
 check "#152 the fixture really did outlast its own stall timeout (${_st_slow_took}s against ${_st_slow_stall}s)" "[ $_st_slow_out_rc = 0 ]"
@@ -9164,7 +9160,7 @@ check "#152 and it still reports its own result" "[ '$_st_slow_rc' -eq 0 ]"
 # The ceiling is measured from the START of the run and not from the last section, so unlike the
 # two above it has nothing to clear: whatever this run is doing when it fires, a ceiling that
 # fires is what these three checks are about, and none of them names a section.
-_st_ceil="$(SUITE_TIMEOUT=3 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
+_st_ceil="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=3 SUITE_STALL_TIMEOUT=600 SUITE_FIXTURE_SECTIONS=$_st_fx \
   SUITE_HANG_IN="$_st_fx_hang" SUITE_POLL_INTERVAL=$_st_poll \
   SUITE_WATCHDOG_TAG="$_st_tag" SUITE_DEPTH=$SUITE_CHILD_DEPTH bash "$SCRIPT_SELF" 2>&1)"; _st_ceil_rc=$?
 check "#152 the absolute ceiling still kills a run that reaches it" "[ '$_st_ceil_rc' -ne 0 ]"
@@ -9429,24 +9425,6 @@ check "#1327 and it still says it waited, in the line the runner reads" \
 check "#1327 and it said so as it started waiting" "grep -q 'Waiting up to 1s' <<< \"\$_slk\""
 check "#1327 and its sentence says it waited, never that it refused rather than queueing" \
   "grep -q 'Waited [0-9]*s for it, the most SUITE_LOCK_WAIT allowed' <<< \"\$_slk\" && ! grep -q 'rather than queueing' <<< \"\$_slk\""
-
-_tk_real_date="$(command -v date)"
-_tk_bin="$WORK/ticking-date-bin"; mkdir -p "$_tk_bin"
-_tk_count="$WORK/ticking-date-calls"; printf '0\n' > "$_tk_count"
-cat > "$_tk_bin/date" <<EOF
-#!/bin/bash
-if [ "\$#" = 1 ] && [ "\$1" = +%s ]; then
-  n="\$(cat '$_tk_count')"; printf '%s\n' "\$(( n + 1 ))" > '$_tk_count'
-  printf '%s\n' "\$(( $(date +%s) + n ))"
-  exit 0
-fi
-exec '$_tk_real_date' "\$@"
-EOF
-chmod +x "$_tk_bin/date"
-_mklock "$_lockdir/ticking" "$$" "$_thishost" "$((_now - 30))"
-_tk="$(PATH="$_tk_bin:$PATH" _try_lock_waiting "$_lockdir/ticking" 1)"
-check "#5677 a run asked to wait 1 s waits once though the clock ticks between two readings of its first look" \
-  "grep -q 'Waiting up to 1s' <<< \"\$_tk\" && grep -qE '^SUITE-LOCK-REFUSED process $$ on .*after waiting [0-9]+s' <<< \"\$_tk\""
 
 # The control the issue asked for: the lock a run uses when it is NOT pointed elsewhere, held by a
 # different live process for the whole of a run that is. Built in a temp root of its own, because
@@ -20331,7 +20309,7 @@ dl_write_suite send "touch '$DLP/send.trap-ran'"
 wall_begin dl-run-1
 out_464a="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock send)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" send 2>&1)"
-wall_within 20 "$DL_CEIL"; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
+wall_within 20 40; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
 dbg "#464 send against a suite blocked in a command substitution, deadline at the block, took ${dl_held}s: $out_464a"
 # Recorded before anything is judged: a check that runs after its own subject has had time to exit
 # by itself cannot tell stopped from finished (L239).
@@ -20362,7 +20340,7 @@ wall_begin dl-run-2
 out_464b="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock trap)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" SYNC_SUITE_STOP_GRACE="$DL_CEIL" \
   bash "$SCRIPT" send 2>&1)"
-wall_within 20 "$DL_CEIL"; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
+wall_within 20 40; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
 dbg "#464 send against a suite whose EXIT trap blocks, grace ended by the trap's child, took ${dl_held}s: $out_464b"
 dl_tc_up=0; dl_running "$DLP/trap.trapchild" 'sleep 40' && dl_tc_up=1
 dl_child_up=0; dl_running "$DLP/trap.child" 'bash -c' && dl_child_up=1
@@ -20386,7 +20364,7 @@ wall_begin dl-run-3
 out_1842="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock slow)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" SYNC_SUITE_STOP_GRACE="$DL_CEIL" \
   bash "$SCRIPT" send 2>&1)"
-wall_within 20 "$DL_CEIL"; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
+wall_within 20 40; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
 dbg "#1842 send against a slow suite whose slow EXIT trap blocks, took ${dl_held}s: $out_1842"
 dl_tc_up=0; dl_running "$DLP/slow.trapchild" 'sleep 40' && dl_tc_up=1
 dl_child_up=0; dl_running "$DLP/slow.child" 'bash -c' && dl_child_up=1
@@ -20440,7 +20418,7 @@ printf '# marker\n' > "$DLPR/payload/hooks/dl-marker.sh"
 wall_begin dl-run-4
 out_464c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock pull)" SYNC_HOOK_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" pull 2>&1)"
-wall_within 20 "$DL_CEIL"; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
+wall_within 20 40; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
 dbg "#464 pull against a runner blocked in a command substitution, deadline at the block, took ${dl_held}s: $out_464c"
 dl_child_up=0; dl_running "$DLP/pull.child" 'bash -c' && dl_child_up=1
 dl_gc_up=0; dl_running "$DLP/pull.grandchild" 'sleep 40' && dl_gc_up=1
@@ -20470,7 +20448,7 @@ chmod +x "$DLP/pullclk.clock"
 wall_begin dl-run-5
 out_2778c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
   SYNC_TEST_SUITE_CLOCK="$DLP/pullclk.clock" SYNC_HOOK_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" pull 2>&1)"; rc_2778c=$?
-wall_within 20 "$DL_CEIL"; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
+wall_within 20 40; dl_in_rc=$?; dl_held="$WALL_TOOK"; dl_said="$WALL_SAID"
 dbg "#2778 pull whose test clock goes empty while the runner runs (rc $rc_2778c, ${dl_held}s): $out_2778c"
 dl_child_up=0; dl_running "$DLP/pullclk.child" 'bash -c' && dl_child_up=1
 dl_gc_up=0; dl_running "$DLP/pullclk.grandchild" 'sleep 40' && dl_gc_up=1

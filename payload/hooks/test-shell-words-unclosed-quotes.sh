@@ -361,14 +361,15 @@ for unit, count in (('"$( ', 20000), ('"${', 30000)):
     code = ("import importlib.util,sys,time\n"
             "spec=importlib.util.spec_from_file_location('sw',sys.argv[1]);sw=importlib.util.module_from_spec(spec);spec.loader.exec_module(sw)\n"
             "t=time.perf_counter();sw._quoting_off_all(%r*%d);print('%%.3f'%%(time.perf_counter()-t))\n" % (unit, count))
+    started = wy.begin("quoting-%d" % count)
+    kill = wy.scaled(started, 20)
     try:
-        started = wy.begin("quoting-%d" % count)
-        done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=20)
-        quick, quick_said = wy.within(started, 10, 20, what="R1 %d repeats of %r" % (count, unit))
+        done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=kill)
+        quick, quick_said = wy.within(started, 10, kill, what="R1 %d repeats of %r" % (count, unit))
         ok = quick and bool(done.stdout.strip())
         why = "the reading took %s s; the whole run %s" % (done.stdout.strip(), quick_said) if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
     except subprocess.TimeoutExpired:
-        ok, why = False, "still reading after 20 s"
+        ok, why = False, "still reading after %d s, 20 s of a quiet Mac's work scaled by this run's yardstick" % kill
     row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read, the whole run within 10 s of a quiet Mac's work" % (count, unit, count * len(unit)), why)
 PY
 rc=$?

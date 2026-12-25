@@ -532,7 +532,7 @@ printf '{"repos":[{"owner":"Globex-Corp","name":"halcyon"}]}\n' > "$LIST"
 wall_begin work-repos-hung-gh
 text_out="$( printf 'commit 1a2b3c4\0clean\n' | PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" FAKE_GH_HANG=1 HOME="$EMPTY_HOME" WORK_NAMES_PROJECT_LIST="$PROJECTS" \
   WORK_NAMES_REPOS_BUDGET_SECONDS=3 python3 "$SCAN" --texts0-from - --work-repos 2>&1 )"; text_rc=$?
-wall_within 15 30; hung_rc=$?
+wall_within 8 15; hung_rc=$?
 check "a list that does not answer inside the budget is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
 check "and the scan stops at its budget, not at gh's own wait ($WALL_SAID)" [ "$hung_rc" -eq 0 ]
 file_out="$( cd "$T" && PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" python3 "$SCAN" --root "$T" --work-repos clean.md 2>&1 )"; file_rc=$?

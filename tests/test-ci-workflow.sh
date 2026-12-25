@@ -798,6 +798,13 @@ cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { grep -qE 'cost NOT MEASURED.*t/test-prose\.sh' <<< "$cost_out" && ! grep -qE '^  t/test-prose\.sh took' <<< "$cost_out"; } \
   && check "#3575 a suite this run measured no time for is named as unmeasured, never failed for its cost" ok \
   || check "#3575 a suite this run measured no time for is named as unmeasured, never failed for its cost" "$(grep -iE 'prose|NOT MEASURED' <<< "$cost_out" | tr '\n' ' ')"
+git -C "$CG" mv t/test-slow.sh "t/test-slow two.sh"
+HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal-spaced.tsv" 2>/dev/null
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal-spaced.tsv"
+{ [ "$cost_rc" -ne 0 ] && grep -qE '^  t/test-slow two\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out"; } \
+  && check "#5677 a suite over the ceiling whose path holds a space is named whole, with its own time" ok \
+  || check "#5677 a suite over the ceiling whose path holds a space is named whole, with its own time" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|test-slow' <<< "$cost_out" | tr '\n' ' ')"
+git -C "$CG" mv "t/test-slow two.sh" t/test-slow.sh
 # A run on a Mac deals nothing, and its figures move with the machine's load, so it is never failed
 # for a suite's cost: the same slow tree passes there.
 cost_run "$CG/hooks/run-all-tests.sh" ""

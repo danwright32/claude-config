@@ -893,7 +893,7 @@ with lar.Lookups(0.2) as look:
     first, second = look("/a"), look("/b")
 with open(sys.argv[3], "a") as note:
     quick, said = wy.within(began, 1, fault=8, what="#4608 a hung lookup broken off at its limit", err=note)
-print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, quick))
+print("first=%s second=%s gave_up=%s quick=%s" % (first, second, look.gave_up, quick) + ("" if quick else ": " + said))
 PY
 OUT="$(python3 -B -c "$prog" "$LIB" "$DIR/lib" "$W/hung-lookup.note" </dev/null 2>&1)"
 cat "$W/hung-lookup.note" >&2 2>/dev/null

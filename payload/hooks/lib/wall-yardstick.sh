@@ -69,6 +69,21 @@ wall_deadline(){
   printf '%s\n' "$1"
 }
 
+wall_scaled(){
+  local got rc from="$WALL_U0"
+  if [ -z "$from" ]; then
+    echo "wall_scaled: no wall_begin reading to scale $1 s from, so it is scaled by a reading taken now" >&2
+    from=now
+  fi
+  got="$(python3 "$_WY_LIB/wall_yardstick.py" scaled "$from" "$1" ${2:+"$2"})"; rc=$?
+  case "$rc:$got" in
+    0:|0:*[!0-9]*) ;;
+    0:*) printf '%s\n' "$got"; return 0 ;;
+  esac
+  echo "wall_scaled: the yardstick could not scale $1 s (exit $rc, said '$got'), so it stays $1 s unscaled" >&2
+  printf '%s\n' "$1"
+}
+
 wall_took(){
   wall_at_least 0
 }
