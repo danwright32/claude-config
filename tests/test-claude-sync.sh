@@ -26,11 +26,10 @@ export SCRIPT
 SCRIPT_SELF="${SCRIPT_SELF:-$(cd "$(dirname "$0")" && pwd)/$(basename "$0")}"
 
 # A change watcher started a fourth time on one copy of claude-sync inside five minutes stops there
-# and waits, for as long as it takes, for a different copy on disk (claude-config#1594). Sections in
-# this file start watchers on one copy in one clone far more often than that, each expecting it to
-# run and end, so with the bound in force they would hang rather than fail. It is lifted for the whole
-# file here, where every section and shard inherits it. The section about the bound is in
-# tests/test-claude-sync-holds-and-watcher.sh.
+# and waits, for as long as it takes, for a different copy on disk (claude-config#1594). A section
+# here that starts watchers on one clone expects each to run and end, so one that reached the bound
+# would hang rather than fail. It is lifted for the whole file, where every section and shard inherits
+# it. The section about the bound is in tests/test-claude-sync-holds-and-watcher.sh.
 export SYNC_WATCH_LOOP_MAX=1000000
 
 # Where this suite keeps its OWN scratch, which is the same directory the tool keeps its own in
