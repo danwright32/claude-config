@@ -11,7 +11,7 @@ FORMAT: open with a 3 line heavy box (┏┓┗┛ ┃ ━) labeled ISSUE REVIEW
 
 4 SECOND PASS. If the reflection also fired, fold its points in after section 1 by its own rule.
 
-5 CLEAR, once they are filed. The findings file ends with TO FILE THESE. Run that line, verbatim: no retyping, no $PWD, do NOT drop any of its arguments. No file, or THESE cannot be filed from this review: run nothing. LEFT records (other sessions, or harvested after the review was rendered): one line. Did NOT finish: quote why, no retry. Silent: report it.
+5 CLEAR, once each is filed or dropped, even with none filed. The findings file ends with TO FILE THESE. Run that line, verbatim: no retyping, no $PWD, do NOT drop any of its arguments. No file, or THESE cannot be filed from this review: run nothing. LEFT records (other sessions, or harvested after the review was rendered): one line. Did NOT finish: quote why, no retry. Silent: report it.
 
 6 GOAL BOX, last (no /goal set, goal_accomplished offered): your part of my request done, call it; else say once, and on change, what it waits on.
 

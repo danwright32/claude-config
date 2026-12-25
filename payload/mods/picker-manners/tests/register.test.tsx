@@ -232,6 +232,9 @@ test('writing down what an interview settled, or asking about a pairing, does no
   await loads($ as never, 'grill-with-docs')
   await calls('pairing', { kindOfWork: 'upkeep', path: '/repo/a.ts' })
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+  await loads($ as never, 'grill-with-docs')
+  await calls('cover', { offer: 'o1', issues: [7], path: '/repo' })
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
 })
 
 test('what he types after a command counts as his words, and what a plugin passes to one does not (#5715)', KIT, async ($, on) => {

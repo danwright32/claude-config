@@ -135,7 +135,9 @@ It refuses a confirmed finding missing any of its three pieces of evidence, and 
 bugs, then unverifiable risks, then rejections grouped by reason, then the cost. File the
 confirmed bugs as issues yourself (each naming its quarantined test) by the rules in
 `~/.claude/skills/milestone/NAMING.md`, then give Dan that report with what you filed listed under
-"Decided for you".
+"Decided for you". The exception is a bug that opens a security hole or shows customer data, in a repo
+`gh repo view "<owner/name>" --json visibility --jq .visibility` does not say is private: publishing it
+cannot be taken back, so leave it in the report and ask him first, with metadata `needs` `cannot-be-undone`.
 
 ## Rationalizations
 

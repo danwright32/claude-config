@@ -3539,7 +3539,7 @@ test("an earlier night's question from a session now closed is asked by the next
   expect(settled.result).toContain('3.1 (Which way totals round): Up')
 })
 
-test('an answer settled for a number two offers of one session gave to different questions says it was recorded for neither (#5715)', withDeps, async ($, on) => {
+test('two offers of one session never give one number to two questions, so each answer is recorded for its own (#5715)', withDeps, async ($, on) => {
   const asked = JSON.stringify({ v: 1, generation: 'x', at: T0 - 2 * MIN, kind: 'question', by: 's5', repo: 'acme/bidspoke', questions: ['Round totals up or down?'] })
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${asked}\n` } })
   await start($ as never, clock)
@@ -3551,9 +3551,13 @@ test('an answer settled for a number two offers of one session gave to different
   delete w.files[CURRENT]
   await clock.advance(MIN)
   await clock.settle()
-  expect(morningOf(w)[0]).toContain('3.1 acme/bidspoke: Keep the old export?')
-  const settled = (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.1', kind: 'look', says: 'Whether to keep the old export', recommend: true, yes: 'Keep it', no: 'Drop it' }] } as never)) as { deny?: string; result?: string }
-  expect(settled.result).toContain('3.1 is recorded for no question: this session gave that number to two, or its mods were reloaded since.')
+  expect(w.prompts.join('\n')).toContain('3.1 acme/bidspoke: Round totals up or down?')
+  expect(morningOf(w)[0]).toContain('3.2 acme/bidspoke: Keep the old export?')
+  const settled = (await ($ as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: 'u1', rows: [{ n: '3.2', kind: 'look', says: 'Whether to keep the old export', recommend: true, answer: 'Keep it', yes: 'Keep it', no: 'Drop it' }] } as never)) as { deny?: string; result?: string }
+  expect(settled.deny).toBeUndefined()
+  expect(settled.result).not.toContain('is recorded for no question')
+  const kept = Object.entries(w.files).filter(([at]) => at.includes('/answered/')).map(([, body]) => JSON.parse(body as string) as { text: string; answer: string })
+  expect(kept.map(k => [k.text, k.answer])).toEqual([['Keep the old export?', 'Keep it']])
 })
 
 // #3018: on 2026-11-15 a session was told to put four leftover overnight questions to Dan. Two were
@@ -3680,7 +3684,7 @@ test("what a session settles for a question naming no issue never replaces Dan's
   w.files[FLAG_ALONE_AT()] = his
   const said = await settleFlag($)
   expect(said).toContain('Dan answered 3.1 himself')
-  expect(said).not.toContain('Do now')
+  expect(said).not.toContain('Go by each answer you settled on')
   expect(w.files[FLAG_ALONE_AT()]).toBe(his)
 })
 
@@ -3690,15 +3694,25 @@ test('what a session settles is not recorded over an answer it cannot read, and 
   const said = await settleFlag($)
   expect(said).toContain('Whether Dan answered 3.1 himself could not be read')
   expect(said).toContain('name row 3.1 to this tool again')
-  expect(said).not.toContain('Do now')
+  expect(said).not.toContain('Go by each answer you settled on')
   expect(w.files[FLAG_ALONE_AT()]).toBe('half a rec')
 })
 
-test('what a session settled for a question naming no issue is recorded as settled, and a second settling replaces it (#5715)', withDeps, async ($, on) => {
+test('what a session settles for a question naming no issue is recorded as settled, and its own second settling replaces it (#5715)', withDeps, async ($, on) => {
   const w = await flagMorning($, on)
-  w.files[FLAG_ALONE_AT()] = `${JSON.stringify({ answer: 'Keep it', by: 's2', how: 'settled' })}\n`
-  expect(await settleFlag($)).toContain('Do now')
+  w.files[FLAG_ALONE_AT()] = `${JSON.stringify({ answer: 'Keep it', by: 's1', how: 'settled' })}\n`
+  expect(await settleFlag($)).toContain('Go by each answer you settled on')
   expect(JSON.parse(w.files[FLAG_ALONE_AT()] as string)).toMatchObject({ answer: 'Drop it', by: 's1', how: 'settled' })
+})
+
+test('what another session settled first for a question naming no issue stands, and this session is told what it was (#5715)', withDeps, async ($, on) => {
+  const w = await flagMorning($, on)
+  const theirs = `${JSON.stringify({ answer: 'Keep it', by: 's2', how: 'settled' })}\n`
+  w.files[FLAG_ALONE_AT()] = theirs
+  const said = await settleFlag($)
+  expect(said).toContain('Another session settled 3.1 first, as "Keep it"')
+  expect(said).not.toContain('Go by each answer you settled on')
+  expect(w.files[FLAG_ALONE_AT()]).toBe(theirs)
 })
 
 // #3321: an answer is recorded because Dan read the question, so a morning picker this session

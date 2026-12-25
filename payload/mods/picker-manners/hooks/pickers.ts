@@ -119,7 +119,7 @@ const INTERVIEWS: Readonly<Record<string, RegExp>> = {
 }
 const INTERVIEW_ME = /\binterview me\b/i
 const ASKED_LATELY = 3
-const JOB_STARTS = ['claim', 'dispatch', 'exempt', 'pairing', 'release', 'urgent'].map(tool => `mcp__bigger-is-better__${tool}`)
+const JOB_STARTS = ['claim', 'cover', 'dispatch', 'exempt', 'pairing', 'release', 'urgent'].map(tool => `mcp__bigger-is-better__${tool}`)
 const DOCS_ONLY = 'notes or docs only'
 
 const interviewNamed = (skill: unknown): RegExp | undefined => {

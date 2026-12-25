@@ -13,7 +13,7 @@ import type { HeldDelivery } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
 import type { ItemState, Named } from './settled.ts'
-import { lookKinds, sameRows, type NightQuestion } from './wake.ts'
+import { lookKinds, questionRow, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
 
 
@@ -55,7 +55,7 @@ const onlyStillOpen = (open: (n: string) => boolean) => {
 export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
-  o.questions.forEach((q, k) => required.set(`3.${k + 1}`, q.options ?? []))
+  o.questions.forEach((q, k) => required.set(questionRow(q, k), q.options ?? []))
   for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
   lookKinds(o.look).forEach((_, k) => required.set(`7.${k + 1}`, undefined))
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
@@ -63,7 +63,7 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   morningRows = { required }
 }
 export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
-  const added = questions.map((q, k) => [`3.${k + 1}`, q.options ?? []] as const)
+  const added = questions.map((q, k) => [questionRow(q, k), q.options ?? []] as const)
   const put = new Set(morningRows?.put)
   const facts = new Set(morningRows?.facts)
   for (const [n] of added) {

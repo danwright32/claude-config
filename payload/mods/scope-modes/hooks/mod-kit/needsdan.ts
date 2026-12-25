@@ -38,7 +38,7 @@ const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|d
 const SENDS_IT = /\b(?:send|post|publish|share|email)\b/i
 
 const DATABASE = String.raw`(?:(?:the|our|live|production|staging)\s+){0,2}(?:supabase|snowflake)\b`
-const NEAR = String.raw`\s+(?:[^\s.?!]+\s+){0,4}?`
+const NEAR = String.raw`\s+(?:[^\s.?!]+\s+){0,4}?(?<!\b(?:based|depending|relying)\s)`
 const ON_STANDING = new RegExp(
   [
     String.raw`\b(?:supabase|snowflake)(?:'s)?\s+(?:sql|statements?|migrations?|quer(?:y|ies)|updates?|inserts?|backfills?)\b`,

@@ -2372,8 +2372,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const lessons = claimed.has(LESSONS_KEY) ? read.lessons : []
   // Only those still open (#3018): not answered on record, and not about closed or merged work.
   const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)], settled)
-  rememberAsked(asked)
-  const questions = asked.map(a => a.q)
+  const questions = numberAsked(asked)
   const rows = rowsSaid(questions, guard)
   // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
   // of its questions (#4377): his next /sleep asks it again.
@@ -2701,22 +2700,18 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settl
   return out
 }
 
-// The questions this session offered, by the number its prompt gave each (3.n), so the picker Dan
-// answers records each answer (#3018). As with the proposals' numbers (rememberOffered), a number two
-// offers in one session give to different questions is dropped, since an answer cannot say which was
-// meant: a missed record only offers it again, where a wrong one would hide a question for good.
 const askedByNumber = new Map<string, { q: NightQuestion; repo: string | null }>()
-const ambiguousAsked = new Set<string>()
-const rememberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]) => {
-  asked.forEach((a, k) => {
-    const n = `3.${k + 1}`
-    if (ambiguousAsked.has(n)) return
-    const had = askedByNumber.get(n)
-    if (had !== undefined && (had.q.text !== a.q.text || repoKey(had.repo) !== repoKey(a.repo) || had.q.issue !== a.q.issue)) {
-      ambiguousAsked.add(n)
-      askedByNumber.delete(n)
-    } else askedByNumber.set(n, a)
-  })
+const numberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]): NightQuestion[] => {
+  const numbered = new Map<string, NightQuestion>()
+  for (const a of asked) {
+    const key = settledKey(a.repo, a.q)
+    const had = [...askedByNumber].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
+    const n = had ?? `3.${askedByNumber.size + 1}`
+    const q = { ...a.q, n }
+    askedByNumber.set(n, { q, repo: a.repo })
+    numbered.set(n, q)
+  }
+  return [...numbered.values()]
 }
 
 // Each question Dan answered in a morning picker, kept in the answered folder, so no later morning
@@ -2740,7 +2735,7 @@ const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, 
 
 const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
   const a = askedByNumber.get(n)
-  if (!a) return { said: [`${n} is recorded for no question: this session gave that number to two, or its mods were reloaded since. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
+  if (!a) return { said: [`${n} is recorded for no question: this session's mods were reloaded since it gave that number. "${answer}" stands here only, so a later morning may offer either again.`], kept: true }
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
   const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
@@ -2748,7 +2743,9 @@ const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer
   if (settled) {
     const had = await whoAnswered($, path)
     if (had === 'dan') return { said: [`Dan answered ${n} himself, so what this session settled is not recorded: go by his answer, kept at ${path}.`], kept: true, overruled: true }
-    if (typeof had === 'object') return { said: [`Whether Dan answered ${n} himself could not be read (${had.unread}), so what this session settled is not recorded: read ${path}, then name row ${n} to this tool again.`], kept: false }
+    if (typeof had === 'object' && 'settledBy' in had) {
+      if (had.settledBy !== by) return { said: [`Another session settled ${n} first, as "${had.answer}", so what this session settled is not recorded: go by that.`], kept: true, overruled: true }
+    } else if (typeof had === 'object') return { said: [`Whether Dan answered ${n} himself could not be read (${had.unread}), so what this session settled is not recorded: read ${path}, then name row ${n} to this tool again.`], kept: false }
   }
   const failed = await writeWhole($, path, `${JSON.stringify(record)}\n`)
   if (!failed) return { said: [], kept: true }
@@ -2756,10 +2753,11 @@ const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer
   return { said: [`Dan's answer to ${n}, "${answer}", could not be recorded (${failed}). Go by it now; a later morning may offer the question again.`], kept: true }
 }
 
-const whoAnswered = async ($: EngineInterface, path: string): Promise<'dan' | 'session' | 'nobody' | { unread: string }> => {
+const whoAnswered = async ($: EngineInterface, path: string): Promise<'dan' | 'nobody' | { settledBy: string; answer: string } | { unread: string }> => {
   try {
     if (!(await $.fs.exists(path))) return 'nobody'
-    return (JSON.parse(await $.fs.read(path)) as { how?: unknown }).how === 'settled' ? 'session' : 'dan'
+    const had = JSON.parse(await $.fs.read(path)) as { how?: unknown; by?: unknown; answer?: unknown }
+    return had.how === 'settled' ? { settledBy: String(had.by), answer: String(had.answer) } : 'dan'
   } catch (err) {
     return { unread: msg(err) }
   }
@@ -2781,7 +2779,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     const begun = await $.fs.exists(`${claims}/${hisClaim}`).catch((err: unknown) => ({ unread: msg(err) }))
     if (typeof begun !== 'boolean') return failed(`whether Dan answered it himself could not be read: ${begun.unread}`)
     if (begun && (await hisAnswerLanded($, answeredQuestionPath(dir, repo, q)))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true, overruled: true }
-    if (begun) return { said: [`Another session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}, then name row ${n} to this tool again.`], kept: false }
+    if (begun) return { said: [`A session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}. Where his decision is there, go by it: nothing more is needed. Where it is not, the post may still be under way: name row ${n} to this tool again in a minute, and if this comes back with his decision still not there, remove ${claims}/${hisClaim} and name the row once more.`], kept: false }
   }
   const linked = await linkInto($, claims, name, by)
   if (linked === 'taken') {
@@ -2938,8 +2936,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   // The questions still open, each once across the nights (#3018: on 2026-11-15 four were offered
   // here, two a note that asked nothing written twice, two answered the morning after).
   const asked = await stillOpen($, withoutQuiet(questions, quiet))
-  rememberAsked(asked)
-  const stillAsked = asked.map(a => a.q)
+  const stillAsked = numberAsked(asked)
   if (stillAsked.length) addMorningQuestions(stillAsked)
   if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =

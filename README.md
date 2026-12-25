@@ -13731,8 +13731,8 @@ false in a way no rule names, and a question asked in prose.
 
 An interview he asks for is the exception ("I want to see every question and make intentional choices"):
 from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
-`/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, dispatch, exemption,
-exempt pairing, release or urgent patch), no question is refused for its reason, and the session is told
+`/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, cover, dispatch,
+exempt pairing, release, urgent patch, or an exemption for anything but notes or docs), no question is refused for its reason, and the session is told
 to settle none of them itself. One a session starts that he did not ask for follows the short list.
 
 ## Database writes ask Dan first

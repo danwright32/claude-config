@@ -134,7 +134,10 @@ export type NightQuestion = {
   unchecked?: string
   /** Dan skipped it at bedtime (#4377): when, exactly where `exact`, else when bedtime began; null where neither was noted. */
   skipped?: { at: number | null; exact: boolean }
+  n?: string
 }
+
+export const questionRow = (q: NightQuestion, k: number): string => q.n ?? `3.${k + 1}`
 
 export const pickerTags = (i: ProposedIssue): string => {
   const priority = i.priority ?? (i.priorityAsWritten ? `priority "${i.priorityAsWritten}" is off the p0 to p4 scale` : 'priority not proposed')
@@ -359,7 +362,7 @@ export const morningPrompt = (o: {
     )
     // One whose named issue or pull request could not be checked is asked, saying so (#3018, L11),
     // and each carries the choices its note gave, or says it had none (#4377).
-    data.push(...questions.map((q, k) => `3.${k + 1} ${placeOf(q)}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}${q.options?.length ? ` (choices: ${q.options.join(' / ')})` : ' (noted with no choices)'}`))
+    data.push(...questions.map((q, k) => `${questionRow(q, k)} ${placeOf(q)}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}${q.options?.length ? ` (choices: ${q.options.join(' / ')})` : ' (noted with no choices)'}`))
   }
   // A question skipped at bedtime waits for the next /sleep (#4377), and is named, never asked.
   if (skipped.length) {
