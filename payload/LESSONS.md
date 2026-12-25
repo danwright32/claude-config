@@ -4847,6 +4847,11 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L910. An all clear for a fault that hits only some cases needs a success of a case like the one that failed; any other success is no evidence.**
   (bidspoke#4893, 2026-12-09)
   NO CHECK: which cases a fault hits is domain knowledge no scan can read
+
+- **L944. A rate alert must divide only by members that could have reached the numerator, because a denominator holding ineligible members moves with the population mix, so a shift in who arrives pages as a fault that does not exist.**
+  (bidspoke#5797, 2026-12-21)
+  NO CHECK: eligibility of a denominator is a domain judgment no scan can read.
+  SHORT: A rate alert divides only by members that could reach the numerator, or a change in who arrives pages as a fault that does not exist.
 ## State and identity
 
 - **L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.**
@@ -6497,6 +6502,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#3603, 2026-11-12)
   SHORT: A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
 
+- **L945. Before refusing callers whose user agent names a bot, list the machine senders each covered route already serves and give each a way through it can actually send, because platform webhooks name themselves bots and cannot add your key.**
+  (bidspoke#5799, 2026-12-21)
+  NO CHECK: which senders a route really serves is a fact of live traffic, not of the code.
+  SHORT: A filter refusing self-named bots must first list each route's machine senders, since platform webhooks name themselves bots and cannot send your key.
+- **L947. Never run a job that holds secrets on a runner pull request jobs share: a branch rule limits who is given a secret, not who can read it there.**
+  (slate#6678, 2026-12-24)
+  NO CHECK: each repository needs its own workflow scan, and Slate's is being built under slate#3008
+
 ## UX completeness
 - **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
   (bidspoke#5069, 2026-12-11)
@@ -7833,6 +7846,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Join a time to its AM or PM, and a figure to its unit, with a non-breaking space, or a narrow column wraps the suffix alone.
 
 ## External systems
+- **L946. Ask a count as a GET of one row beside the exact count, never a HEAD request: a refused HEAD has no body, so the reason for the refusal is lost.**
+  (slate#6626, 2026-12-23)
+  NO CHECK: each repository needs its own scan; Slate's is planned in slate#6626 and is not built yet
 - **L940. A file only another system reads, such as a CI workflow, is dropped whole by that system on one syntax error while every test still passes, so the test suite must parse it the way that system does.**
   (slate#6456, 2026-12-19)
   NO CHECK: each project keeps its own workflow files, so each needs its own parse test; Slate's is built in slate#6456
