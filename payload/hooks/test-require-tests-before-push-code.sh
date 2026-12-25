@@ -685,7 +685,7 @@ if . "$DIR/lib/test_bad_byte_locale.sh" 2>/dev/null; then
 else
   bad "lib/test_bad_byte_locale.sh is missing, so the row for code counted in characters and cut in bytes has no locale to run under"
 fi
-if [ -n "$WIDE" ] && counts_characters "$WIDE"; then ok; else bad "UNMEASURED: under the locale lib/test_bad_byte_locale.sh names for this machine (${WIDE:-none}) bash does not count a character of three bytes as one, so the row for code counted in characters and cut in bytes cannot run"; WIDE=""; fi
+if [ -n "$WIDE" ] && counts_characters "$WIDE"; then ok; else echo "SUITE-PART-UNMEASURED #5703 code counted in characters and cut in bytes: under the locale lib/test_bad_byte_locale.sh names for this machine (${WIDE:-none}) bash does not count a character of three bytes as one, so the row cannot run"; WIDE=""; fi
 
 new_log d1
 W="$(mk_repo)"; on_feat "$W"
@@ -930,8 +930,8 @@ shape_n=0
 SHAPE_RULES="$TMPROOT/shape-rules"
 printf 'lib/limit.py\t-\t%s\n' "$(block_json "the limit file change")" > "$SHAPE_RULES"
 shape_case() {
-  local how="$1" key="$2" value="$3" from="${4:-}" push="git push" said shown
-  said="with $key set to $value in the repository and the change $how"
+  local how="$1" key="$2" value="$3" from="${4:-}" push="git push" said shown files="lib/calc.js lib/extra.js tests/calc.test.js"
+  said="with $key set to $value in the repository and the change $how${from:+, the push sent from $from/}"
   shape_n=$((shape_n + 1))
   new_log "h$shape_n"
   W="$(mk_repo)"; seed_base "$W"
@@ -939,15 +939,21 @@ shape_case() {
   if [ "$(git -C "$W" config --get "$key")" = "$value" ]; then ok; else bad "#5703 (control) $key could not be set in the scratch repository, so the rows after this one prove nothing"; fi
   change_calc "$W"
   ( cd "$W" && printf 'A = 1\n\nLIMIT = 3\n' > lib/limit.py && printf 'export const extra = () => 3;\n' > lib/extra.js ) >/dev/null 2>&1
-  if [ "$how" = committed ]; then
-    ( cd "$W" && git add lib/limit.py lib/extra.js && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1
-  else
-    push="git add . && git commit -m 'add two and drop a stale note' && git push"
-  fi
+  case "$how" in
+    committed) ( cd "$W" && git add lib/limit.py lib/extra.js && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1 ;;
+    "not yet committed") push="git add . && git commit -m 'add two and drop a stale note' && git push" ;;
+    "taken by commit -am") ( cd "$W" && git reset -q ) >/dev/null 2>&1
+      files="lib/calc.js tests/calc.test.js"; push="git commit -am 'add two and drop a stale note' && git push" ;;
+    "taken by add -A") ( cd "$W" && git reset -q ) >/dev/null 2>&1
+      push="git add -A && git commit -m 'add two and drop a stale note' && git push" ;;
+    "named to git add from its folder") ( cd "$W" && git reset -q ) >/dev/null 2>&1
+      push="git add calc.js limit.py extra.js ../tests/calc.test.js && git commit -m 'add two and drop a stale note' && git push" ;;
+    *) bad "#5703 the suite does not know the route [$how]" ;;
+  esac
   STUB_LOG="$JUDGE_LOG" STUB_RULES="$SHAPE_RULES" STUB_OUT="$PASS_JSON" run_hook "$W${from:+/$from}" "$push"
   want_code 0 "#5703 $said, a comment removal in a python file is left out like any other"
   case "$(ledger_last 14)" in *"lib/limit.py"*) ok ;; *) bad "#5703 $said, the record does not name the python file as left out: [$(ledger_last 14)]" ;; esac
-  for shown in lib/calc.js lib/extra.js tests/calc.test.js; do
+  for shown in $files; do
     if [ "$(calls_holding "$JUDGE_LOG" "+++ b/$shown")" -ge 1 ]; then ok; else bad "#5703 $said, no reviewer was shown $shown under the header git writes by default"; fi
   done
   if LC_ALL=C grep -q "$(printf '\033')" "$JUDGE_LOG"/call.* 2>/dev/null; then bad "#5703 $said, a reviewer was shown color codes in the diff"; else ok; fi
@@ -959,6 +965,11 @@ shape_case committed color.diff always
 shape_case committed color.ui always
 shape_case committed diff.suppressBlankEmpty true
 shape_case committed diff.relative true tests
+shape_case "taken by commit -am" diff.relative true tests
+shape_case "taken by add -A" diff.relative true tests
+shape_case "named to git add from its folder" diff.relative true lib
+shape_case "taken by commit -am" diff.relative false tests
+shape_case "named to git add from its folder" diff.relative false lib
 shape_case "not yet committed" diff.noprefix true
 shape_case "not yet committed" diff.mnemonicPrefix true
 shape_case "not yet committed" color.diff always

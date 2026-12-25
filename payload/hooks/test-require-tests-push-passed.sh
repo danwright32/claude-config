@@ -199,6 +199,32 @@ call="$(first_call "$JUDGE_LOG")"
 case "$call" in *lib/calc.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #4555 a commit changing test lines was not judged with the source commit before it" ;; esac
 want_stderr "changes or removes lines of a test" "#4555 the refusal says why the earlier pass was not relied on"
 want_stderr "tests/calc.test.js" "#4555 naming the test file"
+relative_after_pass() {
+  local value="$1" how="$2" push="git push" said
+  said="with diff.relative set to $value, pushed from lib/, the test change $how"
+  JUDGE_LOG="$TMPROOT/judge-log-5703rel-$value-${how// /-}"; mkdir -p "$JUDGE_LOG"
+  rm -f "$PASSED_REC"
+  W="$(mk_repo)"; mk_tracking_branch "$W"
+  STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"
+  case "$(cat "$PASSED_REC" 2>/dev/null)" in *$'\tfeat\t'*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #5703 (control) $said: the first push left no record of a pass, so the rows after this one prove nothing" ;; esac
+  (
+    cd "$W" || exit 1
+    git config diff.relative "$value"
+    printf 'test("add", () => {});\n' > tests/calc.test.js
+    [ "$how" = committed ] && { git add tests/calc.test.js; git commit -qm "loosen the calc test"; }
+  ) >/dev/null 2>&1
+  [ "$how" = committed ] || push="git commit -am 'loosen the calc test' && git push"
+  if [ "$(git -C "$W" config --get diff.relative)" = "$value" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 (control) diff.relative could not be set to $value in the scratch repository"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W/lib" "$push"
+  want_code 2 "#5703 $said: a change of test lines after a pass is judged, and refused on the judge's word"
+  case "$(first_call "$JUDGE_LOG")" in *lib/calc.js*) pass=$((pass+1)) ;; *) fail=$((fail+1)); echo "FAIL: #5703 $said: the change of test lines was not judged with the source commit before it" ;; esac
+  want_stderr "changes or removes lines of a test" "#5703 $said: the refusal says why the earlier pass was not relied on"
+  want_stderr "tests/calc.test.js" "#5703 $said: naming the test file"
+}
+relative_after_pass true committed
+relative_after_pass true "taken by commit -am"
+relative_after_pass false committed
+relative_after_pass false "taken by commit -am"
 rm -f "$PASSED_REC"
 W="$(mk_repo)"; mk_tracking_branch "$W"
 STUB_CLAUDE_OUT="$PASS_4555" run_hook "$W" "git push"

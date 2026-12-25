@@ -10796,23 +10796,46 @@ for its own failure and 1 for a no), or the search for such files fails (git on 
 or the reader), what could not be checked is judged as code and the refusal says so, naming what
 failed. A path that holds a space is read like any other: git ends such a path's header lines with
 a tab, which the reader and the gate's reading of file names drop, and a renamed file is named by
-its new path, so it is ordered with the source files and listed in its part. Every diff the gate
-judges, the ones this search reads included, is made with `--src-prefix=a/ --dst-prefix=b/
---no-color --text --no-ext-diff --no-textconv` (`PC_DIFF_AS_WRITTEN` in `lib/push-changes.sh`, so
-the simplify gate's diffs too), and every diff and file listing that library makes runs git with
-`-c diff.suppressBlankEmpty=false -c diff.relative=false` in front (`PC_GIT_AS_WRITTEN`: the first
-setting has no flag of its own). Without them the repository under review decided what the gate
-saw (L1045). Its settings for prefixes, color and
-blank lines changed the shape of the diff, so the search for comment only files found no file
-header it knew and every Python comment removal was judged as code: `diff.noprefix`,
-`diff.srcPrefix`, `diff.dstPrefix`, `color.diff=always`, `color.ui=always` and
-`diff.suppressBlankEmpty` with the change committed, `diff.mnemonicPrefix` with the change still
-to be committed by the push command, and `diff.relative` with the push sent from a folder under
-the top, where the push passed with no file recorded as left out and no reviewer shown a file
-under its path from the top (each measured with a row on 2026-12-24; with color the reviewer was
-also shown the color codes). Measured as changing nothing,
-with a row each: `diff.context`, `diff.interHunkContext`, `diff.algorithm`, `diff.renames`,
-`diff.submodule`, `diff.orderFile`, and `diff.mnemonicPrefix` between two commits. With a textconv program a code change
+its new path, so it is ordered with the source files and listed in its part.
+
+**Every git read the gate's verdict rests on has one pinned form.** A `git diff`, `log`, `show`,
+`ls-files`, `ls-tree` or `grep` on the path of the test gate or the simplify gate (the gate files,
+`lib/push-changes.sh`, `lib/push-scope.sh` and every library or reader they load or run) goes
+through `ps_git_read` in `lib/push-scope.sh`, which runs git with `PS_GIT_PINNED` in front: git's
+own defaults for every setting its documentation lists as changing what those reads print
+(`diff.relative`, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`, `diff.dstPrefix`,
+`diff.suppressBlankEmpty`, `diff.renames`, `diff.algorithm`, `diff.indentHeuristic`,
+`diff.context`, `diff.interHunkContext`, `diff.submodule`, `diff.orderFile`, `color.ui`,
+`color.diff`, `color.grep`, `core.quotePath`, `log.showSignature`). A read that prints a patch
+also carries `PC_DIFF_AS_WRITTEN` from `lib/push-changes.sh` (`--src-prefix=a/ --dst-prefix=b/
+--no-color --text --no-ext-diff --no-textconv`), because an external diff program and a textconv
+program have no setting that turns them off. `lib/push-changes.sh` asks for `ps_git_read` in
+`PC_PS_NEEDS`, so a gate beside an older `lib/push-scope.sh` says the library is stale and does
+not run a read unpinned. With `diff.relative=false` pinned a listing names every path from the top
+of the repository wherever the command runs, which is what running it from the top would print;
+the reads of the files a commit in the command takes stay in the command's folder, because the
+paths its `git add` names are relative to it. `test-push-gate-git-reads.sh` follows the two gates
+to every file they load or run and fails on a git read there that is not in this form, on a patch
+without the flags, and on a Python file there that starts any program. It reads a command git
+runs from words it can see, so a read whose subcommand is held in a variable is not seen.
+
+Without the pins the repository under review decided what the gate saw (L1045). Its settings for
+prefixes, color and blank lines changed the shape of the diff, so the search for comment only
+files found no file header it knew and every Python comment removal was judged as code:
+`diff.noprefix`, `diff.srcPrefix`, `diff.dstPrefix`, `color.diff=always`, `color.ui=always` and
+`diff.suppressBlankEmpty` with the change committed, and `diff.mnemonicPrefix` with the change
+still to be committed by the push command (each measured with a row on 2026-12-24; with color the
+reviewer was also shown the color codes). `diff.relative=true` with the push sent from a folder
+under the top did more, each measured with a row on 2026-12-25 and each with a control that the
+same push from the same folder is read in full with the setting off: a change of test lines after
+an earlier pass was let through unjudged (the test under `tests/`, the push from `lib/`,
+committed or taken by `git commit -am`); `git commit -am x && git push` from `tests/` passed with
+no reviewer shown its code or its test; and with `git add -A` or files named to `git add` the gate
+saw only the one new file and refused the push as code with no test. Measured as changing nothing, with a row each: `diff.context`,
+`diff.interHunkContext`, `diff.algorithm`, `diff.renames`, `diff.submodule`, `diff.orderFile`,
+and `diff.mnemonicPrefix` between two commits. `core.quotePath` is pinned to git's default, so a
+Mac that turns it off now reads names as every other Mac does; whether that suits a repository
+with names outside ASCII was not measured. With a textconv program a code change
 read as a comment removal and was left out unjudged, with an external diff program that prints
 nothing the push read as empty and passed, and a file its attributes call binary was shown to no
 reading (each measured with a row on 2026-12-24). The cost is that every binary file whose name
@@ -10871,7 +10894,7 @@ something (`unshown` in the harness, `in_no_call` in the merged suite) search ev
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
 suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
-the lessons merge gate (555 lines naming push on 2026-12-25), and fails its control if they ever
+the lessons merge gate (565 lines naming push on 2026-12-25), and fails its control if they ever
 come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one

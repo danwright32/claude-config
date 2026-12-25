@@ -265,9 +265,9 @@ cat > "$FAKE_GIT_2337/git" <<STUB
 #!/usr/bin/env bash
 case "\${STUB_GIT_FAIL:-}" in
   tree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'HEAD^{tree}'* ]] && exit 128 ;;
-  copy) [ "\${1:-}" = ls-tree ] && [[ "\$*" == *newmod* ]] && exit 128 ;;
-  src)  [ "\${1:-}" = ls-tree ] && [[ "\$*" == *mod-kit/hooks/hold.ts* ]] && [[ "\$*" != *newmod* ]] && exit 128 ;;
-  grep) [ "\${1:-}" = grep ] && exit 128 ;;
+  copy) [[ " \$* " == *" ls-tree "* ]] && [[ "\$*" == *newmod* ]] && exit 128 ;;
+  src)  [[ " \$* " == *" ls-tree "* ]] && [[ "\$*" == *mod-kit/hooks/hold.ts* ]] && [[ "\$*" != *newmod* ]] && exit 128 ;;
+  grep) [[ " \$* " == *" grep -l "* ]] && exit 128 ;;
   emptytree) [ "\${1:-}" = rev-parse ] && [[ "\$*" == *'HEAD^{tree}'* ]] && exit 0 ;;
 esac
 exec "$GIT_REAL" "\$@"

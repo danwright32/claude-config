@@ -460,13 +460,13 @@ modkit_copy_tested() {   # $1 = a path the push carries
   if [ "$modkit_tree_read" -eq 0 ]; then MODKIT_TREE="$(pc_push_tree)"; modkit_tree_read=1; fi
   [ -n "$MODKIT_TREE" ] || return 1
   # "<mode> <type> <blob>" of each, cut at the tab before the path.
-  copy_meta="$(git ls-tree "$MODKIT_TREE" -- "$f" 2>/dev/null)" || return 1
-  src_meta="$(git ls-tree "$MODKIT_TREE" -- "$src" 2>/dev/null)" || return 1
+  copy_meta="$(ps_git_read ls-tree "$MODKIT_TREE" -- "$f" 2>/dev/null)" || return 1
+  src_meta="$(ps_git_read ls-tree "$MODKIT_TREE" -- "$src" 2>/dev/null)" || return 1
   copy_meta="${copy_meta%%$'\t'*}"; src_meta="${src_meta%%$'\t'*}"
   case "$src_meta" in "100644 blob "*|"100755 blob "*) ;; *) return 1 ;; esac
   [ "$copy_meta" = "$src_meta" ] || return 1
   stem="${rel%.*}"
-  hits="$(git grep -l -F \
+  hits="$(ps_git_read grep -l -F \
       -e "../hooks/$rel'" -e "../hooks/$rel\"" \
       -e "../hooks/$stem'" -e "../hooks/$stem\"" \
       "$MODKIT_TREE" -- payload/mods/mod-kit/tests/ 2>/dev/null)" || return 1
@@ -677,7 +677,7 @@ NAMES_EOF
   # Read here, before the zero test floor, so an earlier test whose diff cannot be shown (git
   # failing, or every one of them generated content the judge is never shown) counts for nothing
   # rather than sending the judge a push with no test in front of it.
-  if ! EARLIER_DIFF="$(git ${PC_GIT_AS_WRITTEN[@]+"${PC_GIT_AS_WRITTEN[@]}"} diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
+  if ! EARLIER_DIFF="$(ps_git_read diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
      || [ -z "$EARLIER_DIFF" ]; then
     EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""
     BRANCH_NOTE="git could not show the diff of the tests this branch changed since it left $BRANCH_DEF"
