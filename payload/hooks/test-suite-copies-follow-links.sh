@@ -176,10 +176,12 @@ check_eq "#5173 a checkout test that ends other than yes or no is a failure to r
   "unread|checkout-root.sh exited 127" "$(wr_said "$TMPROOT/loose/payload" "$STUB/exit-127.sh" "$DIR/lib/repo-files.sh")"
 check_eq "#5173 a checkout git cannot read (claude-sync beside a broken .git) is a failure to read, never unmeasured" \
   "unread|checkout-root.sh said no" "$(wr_said "$TMPROOT/broken/payload" "$DIR/lib/checkout-root.sh" "$DIR/lib/repo-files.sh")"
+mkdir -p "$TMPROOT/checkout/payload"; : > "$TMPROOT/checkout/claude-sync"
+(git -C "$TMPROOT/checkout" init -q)
 check_eq "#5173 a file list that fails is a failure to read" \
-  "unread|repo-files.sh exited 1" "$(wr_said "$DIR/.." "$DIR/lib/checkout-root.sh" "$STUB/list-fails.sh")"
-check_eq "#5173 an empty file list from a checkout holding this suite is a failure to read" \
-  "unread|repo-files.sh listed no files" "$(wr_said "$DIR/.." "$DIR/lib/checkout-root.sh" "$STUB/list-empty.sh")"
+  "unread|repo-files.sh exited 1" "$(wr_said "$TMPROOT/checkout/payload" "$DIR/lib/checkout-root.sh" "$STUB/list-fails.sh")"
+check_eq "#5173 an empty file list from a checkout is a failure to read" \
+  "unread|repo-files.sh listed no files" "$(wr_said "$TMPROOT/checkout/payload" "$DIR/lib/checkout-root.sh" "$STUB/list-empty.sh")"
 check_eq "#5173 git missing from the path is a failure to read" \
   "unread|git is not on the path" "$(PATH="$TMPROOT/nogit" wr_said "$TMPROOT/loose/payload" "$STUB/not-checkout.sh" "$DIR/lib/repo-files.sh")"
 
