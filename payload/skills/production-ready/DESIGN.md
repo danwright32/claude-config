@@ -178,7 +178,8 @@ claude-config#1753); the rest queue and still complete. Heavy by design (decisio
 2. Plain-language summary in chat (PM-friendly): counts by severity, what's solid, top
    risks, any grounding caveats.
 3. File one GitHub issue per finding without asking (#5715), but for what NAMING.md's "In a
-   public repository" holds for the user, grouping tightly related ones,
+   public repository" holds for the user and what its "Already filed, or already turned down" says to
+   drop (named in the report instead), grouping tightly related ones,
    and list them under "Decided for you": in the **audited repo**, labeled `production-readiness`, the **domain**, the
    `priority-pN` the audit severity maps to (critical p0, high p1, medium p2, low p3), and
    `legal-risk` when the item carries a `law`. Create missing labels first. Never apply any

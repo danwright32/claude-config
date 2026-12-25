@@ -156,6 +156,7 @@ describe('needsFault', () => {
     for (const reason of ['it decides what the client is sent.', 'it decides what other people are sent or shown.'])
       expect(needsFault(because(reason, 'Save the reply above as a draft?'), { needs: 'message-to-people' })).toContain('sends nothing')
     expect(needsFault(because('deleting is final, although its work was merged.', 'Should I delete that old branch?'), { needs: 'cannot-be-undone' })).toContain('restore')
+    expect(needsFault(because('deleting the old branch is final.', 'Should I delete it? Its pull request is merged.'), { needs: 'cannot-be-undone' })).toContain('restore')
     expect(needsFault(because('the guard has not let it through.', 'The hook timed out. Run it again?'), { needs: 'loosens-access' })).toContain('up to five times')
   })
   test('a guard that ran out of time is sent again, not asked about as access', () => {

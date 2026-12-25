@@ -80,7 +80,7 @@ needs=(
   "priority-p0"                     # the scale is spelled out, not assumed
   "priority-p2"
   "priority-p4"
-  "[priority, categories, milestone]"  # each one filed is listed with where it went
+  "[priority, categories, milestone]"
   "Ungrouped"                       # the catch-all is still offered
   "milestone-candidates.sh"         # the backlog is READ before a milestone is chosen
   "READ THE TITLES"                 # the score ranks the shortlist, the reader decides (#265)
@@ -95,8 +95,11 @@ needs=(
   "ensure-priority-labels.sh"       # how to make the labels exist
   "severity:*"                      # the retired scale is named as retired
   "NAMING.md"                       # points at the shared rule
-  "FILE THEM YOURSELF, no picker"   # Dan is not asked which to file (#5715)
-  "Decided for you"                 # and is told what was filed
+  "FILE THEM YOURSELF, no picker"
+  "Decided for you"
+  "Already filed, or already turned down"
+  "that failed to file, or waits on me"
+  "issue-spool.sh note"
   "claude-suggested"                # the forbidden attribution label
   "EVERY area label that genuinely applies"  # labels are many per issue, not one
   "STARTING POINT, not a closed set"         # the vocabulary is guidance, not a cage
@@ -313,9 +316,6 @@ grep -qF "$MARKER" "$named" 2>/dev/null \
   && check "the findings file holds the finding that was spooled" ok \
   || check "the findings file holds the finding that was spooled" "[$named] does not contain it"
 
-# The finding must SURVIVE the review. Reading does not consume the spool: a review
-# that is read and then interrupted has to leave the finding for the next one, and
-# only `clear` (after the findings are filed) files it away.
 bash "$DIR/lib/issue-spool.sh" has-findings "$FIND_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 \
   && check "the finding is still pending after the review carried it" ok \
   || check "the finding is still pending after the review carried it" "the spool no longer holds it"

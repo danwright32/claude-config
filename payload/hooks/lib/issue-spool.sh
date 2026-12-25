@@ -288,24 +288,6 @@ COLLECT_KEYS
 # sidecar and four callers each listing the files by hand is how one of them keeps leaking it.
 issue_spool_collect_done() { rm -f "$1" "$1.sources" "$1.ranges" "$1.snap" "$1.seen"; }
 
-# WHAT A RENDER READ, written down so the clear that follows files exactly that (claude-config#381).
-#
-# Seen in an Ovation session on 2026-09-14: a review rendered 4 findings from a pending file of 326
-# records, three more subagents finished while its picker was open and the harvest appended their
-# findings to the same file, and the clear line the review had written filed 179 records. The later
-# findings were never shown to anybody. The clear line named FILES, and a file is somewhere records
-# go on arriving for the whole time the review is filing; rename then drain only protects the instant
-# of the clear itself (L285).
-#
-# So the render records every record it read, per key, and the clear files only those. A byte offset
-# or a line number would not survive: `file-errors` runs straight after every render and rewrites the
-# file without the failures it just reported, a clear rewrites other sessions' records to mark them
-# seen, and compaction rewrites the whole file. What survives all three is the record's CONTENT, so
-# that is what is recorded, as a digest of its canonical JSON with the one field those rewrites add
-# (`seen_by`) left out. A line that is not JSON is recorded as its text.
-#
-# Kept as ONE piece of Python that both halves run, because a render and a clear computing the
-# identity separately agree only for as long as nobody edits one of them (L70, L26).
 ISSUE_SPOOL_STAMP_HEADER="issue-spool stamp v1"
 ISSUE_SPOOL_IDENTITY_PY='
 import hashlib as _hashlib, json as _json
@@ -1227,17 +1209,6 @@ exec(os.environ["CLAUDE_SPOOL_IDENTITY_PY"])
 exec(os.environ["CLAUDE_SPOOL_SEEN_PY"])
 
 MAX_FINDINGS = 200
-# How many characters of FINDINGS one review may carry. Measured 2026-08-29: a real project's
-# pending list rendered to 50,030 characters, all of which would have gone into a single MESSAGE. A
-# count cap does not bound that, because one 500 character finding costs what twenty short ones do,
-# so the limit is on size.
-#
-# Raised from 8,000 to 40,000 by claude-config#241, because the reason for the small number went
-# away and the number stayed. Since claude-config#243 the findings go to a FILE the reader opens,
-# not into the reason, so the cost of showing one is a line in a file rather than a line on Dan's
-# screen. At 8,000 a spool holding 219 findings showed 4 and said "and 215 more not shown here",
-# and the clear that followed filed ALL of them, so everything past the first few was
-# archived unread. Showing them is what makes it possible to act on more than four (L526).
 FINDING_BUDGET = int(os.environ.get("CLAUDE_ISSUE_SPOOL_FINDING_BUDGET") or 40000)
 MUTED = {r for r in (os.environ.get("CLAUDE_SPOOL_MUTED") or "").split("\n") if r.strip()}
 # Whose review this is. Empty when it cannot be known, and then nothing is marked: marking every
@@ -1724,43 +1695,8 @@ PY_MUTED
   return $rc
 }
 
-# Filing RENAMES the pending file out of the way first, then drains the renamed
-# copy into the archive. Copying and then truncating is two steps with no lock,
-# and anything a finishing agent appends between them is destroyed: not
-# archived, not shown, gone. Filing runs exactly when background agents are most
-# likely to be finishing (right after the review files its issues), so that window is
-# the normal case rather than a corner. After the rename an appender writes to a
-# fresh file and cannot be caught by the drain at all.
-# It SAYS what it did (claude-config#260). Exiting 0 in silence made "it filed 49 records" and "it
-# matched nothing" the same event at the call site, and the review tells Claude to run this by hand
-# once its issues are filed, so the call site is a person reading a terminal. When the same findings then
-# came back at the next review there was no way to tell a clear that had missed them from a
-# harvest that had written them again.
-#
-# WITH A STAMP it files only the records the render that wrote the stamp had read and shown
-# (claude-config#381, #4323), and everything that arrived since, or was read but not shown, stays
-# pending for the next review. A stamp
-# that is named and cannot be read is a REFUSAL, and nothing at all is filed: falling back to filing
-# the whole key is precisely the defect the stamp exists to stop, so it must not be one of the ways
-# this can fail (L173, L320). The findings then come back at the next review, which is the safe
-# direction and writes a fresh stamp.
-#
-# Without a stamp it files every record of this session's under the keys, as it always has. That is
-# the form a hand run clear takes, and it is the form every clear line took before #381; a findings
-# file rendered by the older hook still carries one.
-#
-# EVERY EXIT SAYS WHAT IT DID (claude-config#1011). In a Slate session on 2026-10-09 the clear line
-# was run verbatim at three reviews in a row, printed nothing, and changed nothing, and the same two
-# findings from another session came back each time. A clear that could not move a pending file
-# aside returned 1 from clear_key without a word, and the summary below printed only for runs that
-# had NOT failed, so a run that failed and filed nothing said nothing at all (L98, L100). Now a key
-# that fails names what failed and why, a failed run ends with a sentence saying it did not finish,
-# and the other session's records it could not mark in the spool are marked in the SEEN LEDGER
-# beside the stamp instead, which the next render for this session reads.
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
   local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys
-  # The clear follows the review's filing, so the open issue lists the reviews keep are out of date
-  # whatever this clear goes on to do (#4478). Its own failure is said and changes nothing else here.
   issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
@@ -2158,38 +2094,6 @@ issue_spool_cap_archive() { # cap-archive <archive-file>
   return 0
 }
 
-# File away the records a person cannot act on, once they have actually been
-# REPORTED (claude-config#85).
-#
-# A HARVEST FAILED record used to be unsettleable. The spool is emptied only by
-# `clear`, and the review tells Claude to run that AFTER the findings are filed;
-# a spool holding nothing but failures gives the review nothing to file, so
-# nothing ever runs clear. The record then rode
-# along on every review for that project until somebody cleared the spool by
-# hand (measured 2026-08-18: one from 18:18 UTC still being reported at 19:13).
-# The fault underneath is real and recurring and cannot be fixed at the source: a
-# nested subagent leaves no transcript anywhere to read.
-#
-# There is nothing to do about one, so being told once is the whole of its value.
-# FINDINGS ARE NOT TOUCHED: those keep the old rule and survive until the review
-# has filed or dropped them, because a finding nobody has decided about is exactly
-# what this spool exists to protect. Neither is an UNREADABLE line: nothing classified
-# it, so filing it would settle something nobody has read (L11).
-#
-# The known cost, worth stating: a review that is interrupted before it is read
-# files that failure unseen. That is why the caller may only run this once the
-# report has actually gone out, and why nothing else is settled this way.
-#
-# Same rename-then-drain shape as issue_spool_clear, for the same reason: a
-# record appended by a finishing agent between a read and a rewrite would be
-# destroyed, and filing runs exactly when agents are finishing. After the rename
-# an appender is writing to a fresh file, and the records kept back are APPENDED
-# to whatever is there rather than written over it.
-# Both filing paths are ONE implementation with one predicate, because they are
-# the same delicate rename-then-drain and a second copy of it would drift in the
-# half nobody re-reads. `errors` files the failures a review actually carried;
-# `muted` files the held-back ones, and only once their periodic count has gone
-# out.
 issue_spool_file_errors() { # file-errors <dir> [session-transcript]
   issue_spool_file_subset "$1" errors "${2:-}"
 }

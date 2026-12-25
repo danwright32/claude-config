@@ -104,8 +104,8 @@ check "an issue the public can read names no other private repository" \
   "$(grep -q 'cite it by repo and path in the report' "$SKILL" && grep -q 'names no other repository that is not public' "$DIR/../milestone/NAMING.md" && echo ok || echo "another private repository could be named in a public issue")"
 NAMING="$DIR/../milestone/NAMING.md"
 turned_down="$(sed -n '/^## Already filed, or already turned down/,/^## /p' "$NAMING")"
-check "the filing rules say to read the closed issues by label from the list, never the search index" \
-  "$(grep -F 'state=closed&labels=' <<< "$turned_down" | grep -q 'gh api --paginate' && grep -q 'state_reason' <<< "$turned_down" && grep -q 'not_planned' <<< "$turned_down" && echo ok || echo "no such read, or no word on not_planned")"
+check "the filing rules say to read every issue Dan turned down, and that a failed read is not an empty one" \
+  "$(grep -qF 'reason:"not planned"' <<< "$turned_down" && grep -q 'A read that fails is not an empty list' <<< "$turned_down" && echo ok || echo "no such read, or no word on a failed one")"
 for sweep in architecture-pass production-ready bug-bash; do
   file="$DIR/../$sweep/SKILL.md"
   [ "$sweep" = architecture-pass ] && file="$SKILL"

@@ -22,7 +22,8 @@ in the same reply, so any open choice ends the turn as a picker.
 
 ## Side effects need a go ahead
 The reflection may run read only checks on its own, and file an issue for new work it thought of:
-an issue can be closed again, so it needs no approval (#5715). Installing, deploying or pushing from
+an issue can be closed again, so it needs no approval (#5715), except where "In a public repository"
+in NAMING.md holds it for him: closing an issue there takes back nothing a stranger has read. Installing, deploying or pushing from
 a reflection would act without the approval the main flow requires.
 
 ## Plain language, numbering, no dashes

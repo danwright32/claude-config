@@ -300,24 +300,28 @@ removing a label strips it from every issue that carries it, so that is Dan's ca
 
 ## Already filed, or already turned down
 
-A sweep that files what it finds without asking (an audit, a bug bash, an architecture pass) finds the
-same thing again on its next run, and Dan no longer sees it first to say no. So before it files, in
-every repository it is about to file in, it reads the open issues whole, and the closed ones carrying
-the label it files under:
+Dan no longer sees an issue before it is filed (claude-config#5715), so he cannot say no to the same
+one twice. A sweep that files what it finds (an audit, a bug bash, an architecture pass), the end of
+turn review and the morning's filing of overnight proposals all find a thing again. So before any of
+them files, in every repository it is about to file in, it reads what he turned down there:
+
+    gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title
+
+An issue there covers the finding: do not file it, and name that issue where the filed ones are listed.
+
+A sweep also reads every open issue, and the closed ones carrying the label it files under, because its
+whole last run may be there:
 
     gh issue list --repo "<owner/name>" --state open --limit 5000 --json number,title,body
     gh api --paginate "repos/<owner/name>/issues?state=closed&labels=<that label>&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body, state_reason}'
 
-The second is `gh api` because `gh issue list` answers a `--label` or a `--search` from the search
-index, which can lack an issue closed or labeled lately. If the first returns exactly 5000 the list is
-cut short: say so. Then, for each finding:
-
-- An open issue covers it, or one closed as `not_planned` does: do not file it. Name that issue in the
-  report. `not_planned` means Dan turned it down.
+- An open issue covers it: do not file it, and name that issue in the report.
 - One closed as `completed` covers it: file it only where the code shows the problem is back, with the
   closed issue's number in the body.
 
-A read that fails is not an empty list: file nothing in that repository and say so.
+A list that comes back at exactly its limit is cut short: say so.
+A read that fails is not an empty list: file nothing in that repository, say so, and keep the
+findings.
 
 ## In a public repository
 

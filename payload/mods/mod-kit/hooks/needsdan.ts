@@ -76,7 +76,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
     c.labels.some(l => /\(recommended\)/i.test(l)) ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
-    BRANCH_GOES.test(c.whole) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
+    BRANCH_GOES.test(withReason(c)) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>

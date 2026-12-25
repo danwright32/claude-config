@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
 """Annotate spooled findings with the open issue that already covers them.
 
-WHY. On 2026-09-01 eight read only agents audited every open issue in one repo against main. The
-SubagentStop harvest spooled their observations, another session's review offered them as fresh
-findings, and four were filed: each was a twin of the issue the agent had been READING, created
-minutes after the agents finished and closed as a duplicate within the hour. The harvest prompt
-deliberately covers agents whose job is finding problems, which is right, and it has no way to know
-the problem is already tracked. So every audit of the backlog refiles the backlog, across sessions,
-and the session filing the findings is not the one that dispatched the agents (claude-config#256,
-L333, L363).
-
 WHAT IT IS NOT. It does not decide anything. It puts the issue number beside the finding and lets
 the reader judge, which is the same refusal milestone-candidates.sh makes about relatedness: a
 matcher that ruled would be a word counter deciding what a reader can see for themselves

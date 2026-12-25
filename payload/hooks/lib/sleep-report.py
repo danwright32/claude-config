@@ -43,9 +43,7 @@ mods/scope-modes/hooks/sleep.ts; this script is handed a record and writes for i
 Every render also writes notes/<generation>.needs.json beside the notes (#1665): the rows of the
 whole night's Needs a look and Parked and failed, from the same build that wrote the report, each
 Parked and failed row with the `by`, `repo` and `cwd` of its note, and `final` true only from the
-wake render. The scope modes mod reads it when sleep ends, asks Dan the rows that need him and
-settles the rest on the session's recommendation (hooks/wake.ts, needsIn), since on 2026-10-24 those two sections reached him only if a session
-happened to read the report.
+wake render.
 
 Every other phase writes through sleep_note in lib/sleep.sh, never this file's notes directly.
 
@@ -83,8 +81,7 @@ report knows, and the fields each reads (every other field is kept, and shown no
   save       files, rule                    a save ask before saving held for Dan (#841)
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
-                                            p0 to p4, labels a list; the session that wakes files
-                                            it where it is worth filing (#837, #5715)
+                                            p0 to p4, labels a list (#837)
   lesson     text                           a proposed lesson, the rule word for word: offered
                                             at wake in the durable lesson picker (#837)
   finding    repo?, text                    anything else noticed

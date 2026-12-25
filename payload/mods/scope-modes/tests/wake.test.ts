@@ -408,6 +408,10 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
     const p = morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] })
     expect(p).toMatch(/File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again\./)
   })
+  test('each is checked against what Dan turned down at any time before it is filed, wherever it was read from', () => {
+    for (const o of [{ issues: [issue({ title: 'T' })] }, { issues: [issue({ title: 'T' })], unchecked: 'gh: HTTP 502' }, { issues: [], unread: 'EACCES' }])
+      expect(morningPrompt({ worker: false, lessons: [], ...o })).toMatch(/Before filing any, follow "Already filed, or already turned down" in ~\/\.claude\/skills\/milestone\/NAMING\.md for its repository, whatever its age, and name the issue that covers each one you drop\./)
+  })
   test('one not filed on an earlier morning says who left it, and is never an option', () => {
     const p = morningPrompt({ worker: false, issues: [], lessons: [], notFiled: [{ issue: issue({ repo: 'acme/bidspoke', title: 'Bid totals round twice' }), by: 'Dan' }, { issue: issue({ repo: 'acme/bidspoke', title: 'Export is slow' }), by: 'a session' }], forRepo: 'acme/bidspoke' })
     expect(p).toContain('6.1 acme/bidspoke: Bid totals round twice (declined by Dan)')

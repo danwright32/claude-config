@@ -6806,8 +6806,6 @@ export const register: Register = on => {
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       let picked: string[] = []
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
-        // Each overnight question he answered (3.n) is recorded answered (#3018), and posted on
-        // its issue (#4377), which the session is told with this result, below.
         const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
         // closed (#3779). What his answer recorded, withdrew or could not record is said at once: to
