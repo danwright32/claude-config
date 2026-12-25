@@ -14,7 +14,7 @@ type Rename = 'set' | 'refused' | 'refused-for-mod' | 'unknown' | 'throws'
 // The repository the session runs in, as $.session.repo() answers it: none by default, so the
 // tests about naming itself see the name alone; 'throws' is a repository that cannot be read.
 type Repo = { root: string; remote: string | null } | null | 'throws'
-type LiveRecord = { bridgeSessionId?: string; name?: string; nameSource?: string }
+type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string }
 type Account = { accountUuid: string; organizationUuid: string }
 type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number }
 
@@ -923,7 +923,6 @@ test('a session whose ten minute write failed is named at the next idle point on
   expect(w.logs.length).toBe(1)
 })
 
-// #945: every name this mod sets starts with the repository the session runs in, in brackets.
 const CONFIG_WORKTREE = { root: `${'/Users'}/x/Apps/claude-config/.claude/worktrees/agent-1`, remote: 'git@github.com:danwright32/claude-config.git' }
 const OVERTURE = { root: `${'/Users'}/x/Apps/Overture`, remote: 'https://github.com/danwright32/Overture.git' }
 
@@ -1625,4 +1624,15 @@ test('a rename from the phone replaces the same words still waiting to be set ag
   opens(w, 'e3', { name: 'repo-7f', nameSource: 'derived' })
   await looks(w)
   expect(args(w)).toEqual(['Kept', 'Named from the phone'])
+})
+
+test('a record left by a killed run gives way once the live one names the session (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { sessionId: 'not-yet' } })
+  w.leftBehind = { sessionId: 's1', bridgeSessionId: 'dead', name: 'Kept', nameSource: 'user' }
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Kept' } as never)
+  await start($, w)
+  await looks(w)
+  w.live = { bridgeSessionId: 'e2', name: 'repo-7f', nameSource: 'derived' }
+  await looks(w)
+  expect(args(w)).toEqual(['Kept'])
 })

@@ -226,23 +226,14 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   $.ui.log(`${MOD}: /rename answered ${outcome} (${detail}); ${outcome === 'set' ? 'named' : 'will set sessionTitle on the next message'}`, { to: 'debug' })
 }
 
-let recordPath: string | null = null
 const readLive = async ($: EngineInterface): Promise<Live | null> => {
   const [home, id] = await Promise.all([$.env.get('HOME'), $.session.id()])
   if (!home) return null
-  const at = async (path: string) => liveOf(await $.fs.read(path).catch(() => ''), id)
-  if (recordPath) {
-    const live = await at(recordPath)
-    if (live) return live
-    recordPath = null
-  }
   const dir = `${home}/.claude/sessions`
   const files = (await $.fs.list(dir).catch(() => [])).filter(file => /^\d+\.json$/.test(file.name)).sort((a, b) => b.mtimeMs - a.mtimeMs)
   for (const file of files) {
-    const live = await at(`${dir}/${file.name}`)
-    if (!live) continue
-    recordPath = `${dir}/${file.name}`
-    return live
+    const live = liveOf(await $.fs.read(`${dir}/${file.name}`).catch(() => ''), id)
+    if (live) return live
   }
   return null
 }
