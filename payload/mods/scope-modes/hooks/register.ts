@@ -2715,9 +2715,11 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
   const hisClaim = settledKey(repo, q)
   const name = settled ? `${hisClaim}-settled` : hisClaim
   const failed = (why: string): Recorded => {
-    const s = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), ${settled ? `so it is not recorded: name row ${n} to this tool again` : 'so it is not recorded as answered and is asked again'}.`
-    $.ui.toast(s)
-    return { said: [settled ? s : `${s} Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.`], kept: false }
+    const what = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded`
+    $.ui.toast(settled ? `${what}, and the session tries again.` : `${what} as answered and is asked again.`)
+    if (settled) return { said: [`${what}: name row ${n} to this tool again.`], kept: false }
+    const again = q.options?.length === 2 ? `Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.` : `Ask ${n} again in its own AskUserQuestion picker, with ${n} at the start of the question.`
+    return { said: [`${what} as answered and is asked again. ${again}`], kept: false }
   }
   if (settled) {
     const had = await whoAnswered($, answeredQuestionPath(dir, repo, q))
@@ -2877,7 +2879,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const lead =
     issues.length || stillAsked.length
       ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below.`
-      : `Proposals for ${mine} from an earlier night, which no session in it was open to offer, turn out to be filed, or left unfiled, already.`
+      : `Proposals for ${mine} from an earlier night, which no session in it was open to take up, turn out to be filed, or left unfiled, already.`
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({
       text: morningPrompt({

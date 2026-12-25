@@ -280,8 +280,19 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     return { result: withLeftOut(`The read back of the page is built. ${handed(kept)}`) }
   }
   if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
-    const waiting = [...(morningRows?.required.keys() ?? [])]
-    return { result: withLeftOut(waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '') }
+    const open = [...(morningRows?.required.keys() ?? [])]
+    const waiting = open.filter(n => !morningRows?.put?.has(n))
+    const put = open.filter(n => !waiting.includes(n))
+    return {
+      result: withLeftOut(
+        [
+          waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '',
+          put.length ? `${put.join(', ')} ${put.length === 1 ? 'was' : 'were'} put to Dan already: go by his answer, and name ${put.length === 1 ? 'it' : 'one'} again only where that answer did not reach you or could not be posted.` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      ),
+    }
   }
   if (morningRows === undefined) return { deny: withLeftOut('There is no morning to ask about in this session: sleep mode handed it no rows.') }
   const read = rowsOf(input, morningRows, await io.his())

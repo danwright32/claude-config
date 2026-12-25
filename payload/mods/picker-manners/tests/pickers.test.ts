@@ -144,6 +144,9 @@ describe('needsFault', () => {
     expect(needsFault(put('Save the reply above as a draft?'), { needs })).toContain('draft')
     expect(needsFault(put('Which reply should go to them?', ['Save the first as a draft', 'Save the second as a draft']), { needs })).toBeUndefined()
     expect(needsFault(put('Save the notice as a draft, or publish it to the team now?'), { needs })).toBeUndefined()
+    expect(needsFault(put('Which of these two replies should I save as the draft?', ['Short', 'Long']), { needs })).toBeUndefined()
+    expect(needsFault(put('Save it as a draft, or should it be sent now?'), { needs })).toBeUndefined()
+    expect(needsFault(put('Save it as a draft? Nothing is sent until you send it.'), { needs })).toContain('draft')
     const says = (label: string, description: string) => ({ label, description })
     const draft = [{ question: 'Save the reply above as a draft in the thread?\n\nNeeds you: it goes to a teammate', header: 'Reply', multiSelect: false, options: [says('Save as a draft (Recommended)', 'Nothing is sent until you send it.'), says('No draft', 'Nothing is saved.')] }]
     expect(needsFault(draft, { needs })).toContain('Saving a draft sends nothing')

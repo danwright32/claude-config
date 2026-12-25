@@ -35,7 +35,7 @@
 #   2  usage error
 #   3  a milestone with this title exists but is CLOSED
 #   4  a near duplicate open milestone exists
-#   5  nothing matched and creating was not approved
+#   5  nothing matched and --create-approved was not given
 #   6  the milestone list could not be read (fails loud, never creates blind)
 #   8  a new title is not shaped like a feature name
 #  10  a new milestone was asked for without a count, or for fewer than 2 issues

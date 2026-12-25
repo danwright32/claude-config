@@ -335,6 +335,7 @@ test('a question settled whose post fails is still to settle, and posts when it 
   await clock.settle()
   const failed = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
   expect(failed.result).toContain('could not be posted (HTTP 502: Bad Gateway), so it is not recorded: name row 3.1 to this tool again.')
+  expect(w.toasts.filter(t => t.includes('could not be posted'))).toEqual(['What the session settled for you on o/r#7, "Keep the old flag?" ("Keep it"), could not be posted (HTTP 502: Bad Gateway), so it is not recorded, and the session tries again.'])
   expect(failed.result).not.toContain('is asked again')
   expect(failed.result).not.toContain('Go by each answer you settled on')
   expect(flagRecords(w)).toEqual([])
@@ -418,6 +419,33 @@ test('a question Dan ticked whose post fails is asked again, still with no recom
   expect(second.questions[0]?.options.map(o => o.label).join('\n')).not.toContain('(Recommended)')
   expect((await askPicker($, second, 'q2')).context?.join('\n')).toContain('is posted on o/r#7 as his dated decision')
   expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
+})
+
+test('an answer to a question asked in its own picker whose post fails is asked again in its own picker (#5715)', withDeps, async ($, on) => {
+  const note = noted4561({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it', 'Rename it'] })
+  const asked = '3.1 Keep the old flag?'
+  const { clock } = world(on, { pickerAnswers: { [asked]: 'Drop it' }, issueBodies: { 7: FLAG_BODY }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${note}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const question = { question: asked, header: 'Flag', multiSelect: false, options: ['Keep it', 'Drop it', 'Rename it'].map(label => ({ label, description: 'x' })) }
+  const said = (await askPicker($, { questions: [question], metadata: { needs: 'only-dan-knows' } } as never, 'q1')).context?.join('\n')
+  expect(said).toContain('is not recorded as answered and is asked again')
+  expect(said).toContain('Ask 3.1 again in its own AskUserQuestion picker')
+  expect(said).not.toContain('Call mcp__scope-modes__morning_picker again')
+})
+
+test('a row already put to Dan is never named as one still to name when issues are left unfiled (#5715)', withDeps, async ($, on) => {
+  const issue = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'issue', by: 's1', repo: 'o/r', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen once.' })
+  const { clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n${issue}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect((await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }] }, 'm1')).deny).toBeUndefined()
+  const left = await tool4561($, { unfiled: ['1.1'] }, 'm2')
+  expect(left.result).toContain('1.1 is kept as left unfiled')
+  expect(left.result).toContain('3.1 was put to Dan already')
+  expect(left.result).not.toContain('still waits')
 })
 
 test('his answer is never called posted on the strength of what a session settled (#5715)', withDeps, async ($, on) => {

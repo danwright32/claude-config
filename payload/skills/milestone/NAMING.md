@@ -108,7 +108,8 @@ It is exempt from the approval rule: `ensure-milestone.sh` creates it without as
 because choosing it is not a decision anyone needs to make. Requiring approval there
 is what caused the original problem, a session inventing a milestone on the spot to
 satisfy the gate. The exemption is an exact title match, so `Ungrouped work and
-other things` is an ordinary title and still needs approval.
+other things` is an ordinary title, created only with `--create-approved`
+("Who creates a milestone" says who may give it).
 
 Its progress bar never completes. That is expected: it is a holding pen, not a
 feature. And because it never completes, closing it is easy to do by accident: anyone
@@ -196,7 +197,7 @@ means it could not read the repo, which is a different answer from finding nothi
 and it never prints a count in that case.
 
 Then resolve through the helper, which reuses a match, refuses to create a near
-duplicate, and never creates without approval (except the catch-all):
+duplicate, and never creates without `--create-approved` (except the catch-all):
 
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>"                    # reuse only
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>" --create-approved --for-issues <n>  # a real cluster, n >= 2

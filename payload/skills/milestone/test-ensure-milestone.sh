@@ -183,9 +183,8 @@ out="$(ensure acme/widgets "Saved view" --create-approved --for-issues 1 --disti
 check_eq "#255 and one issue is still too few with the flag" "10" "$rc"
 export GH_FIXTURE="$_saved_fixture"
 
-# --- 4. an unrelated title needs approval before it can be created ---
 out="$(ensure acme/widgets "Search relevance")"; rc=$?
-check_eq "no match without approval exits 5" "5" "$rc"
+check_eq "no match without --create-approved exits 5" "5" "$rc"
 check "no match is named as such" "NO-MATCH" "$out"
 check "no match lists the open milestones to choose from" "Onboarding revamp" "$out"
 check "no match lists the other open milestone" "Payments hardening" "$out"
@@ -416,11 +415,11 @@ out="$(ensure acme/widgets "ungrouped")"; rc=$?
 check_eq "a case variant of the catch-all also needs no approval" "0" "$rc"
 
 out="$(ensure acme/widgets "Ungrouped work and other things")"; rc=$?
-check_eq "a title merely containing the word still needs approval" "5" "$rc"
+check_eq "a title merely containing the word still needs --create-approved" "5" "$rc"
 check_eq "it creates nothing" "0" "$(created_count)"
 
 out="$(ensure acme/widgets "Saved views")"; rc=$?
-check_eq "an ordinary feature title still needs approval" "5" "$rc"
+check_eq "an ordinary feature title still needs --create-approved" "5" "$rc"
 
 check "the refusal names the catch-all" "Ungrouped" "$out"
 check "the refusal names a planning flow as one way to create one" "plan-council" "$out"

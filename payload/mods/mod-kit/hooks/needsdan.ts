@@ -35,7 +35,10 @@ const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
 const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|disabl|loosen|remov|exempt|allowlist)\w*\b|\b(?:without|around|past)\b/i
-const SENDS_IT = /\b(?:send|post|publish|share|email)\b/i
+const SENDS_IT = /\b(?:sends?|sent|post|publish|share|email)\b/i
+const NOTHING_SENT = /\b(?:nothing|not|never)\b[^.?!\n]*\b(?:sends?|sent)\b/gi
+const SAVES_A_DRAFT = /\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i
+const CHOOSES_WORDING = /^\W*which\b/i
 
 const DATABASE = String.raw`(?:(?:the|our|live|production|staging)\s+){0,2}(?:supabase|snowflake)\b`
 const NEAR = String.raw`\s+(?:(?!(?:with|from|using|by|as|match\w*|based|depending|relying)\b)[^\s.?!]+\s+){0,4}?`
@@ -71,7 +74,10 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
         : RAN_OUT.test(c.whole)
           ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
           : undefined,
-  'message-to-people': c => (/\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i.test(c.question) && !SENDS_IT.test([c.question, ...c.labels].join('\n')) ? 'Saving a draft sends nothing: save it, and tell him where it is.' : undefined),
+  'message-to-people': c =>
+    SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test([c.question, ...c.labels].join('\n').replace(NOTHING_SENT, ''))
+      ? 'Saving a draft sends nothing: save it, and tell him where it is.'
+      : undefined,
   plan: c => (/\bplans?\b/i.test(c.question) ? undefined : 'It names no plan he would be approving.'),
   'he-asked': c =>
     quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,

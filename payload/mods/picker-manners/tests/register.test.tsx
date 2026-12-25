@@ -271,7 +271,8 @@ test('an interview still asks one question at a time (#5715)', KIT, async ($, on
   world(on)
   await type($ as never, 'grill me on this')
   await loads($ as never, 'grilling')
-  expect(refused((await $.tool.call({ tool: 'AskUserQuestion', questions: [RECOMMENDS, RECOMMENDS] } as never)) as Answered)).toBe('Ask one question per call: Dan answers pickers one at a time.')
+  const two = await ask($ as never, RECOMMENDS, { questions: [RECOMMENDS, RECOMMENDS] })
+  expect(refused(two)).toBe('Ask one question per call: Dan answers pickers one at a time.')
 })
 
 test('more than one question in a call is refused, and so is none (one question per call)', KIT, async ($, on) => {

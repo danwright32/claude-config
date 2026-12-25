@@ -3460,11 +3460,10 @@ test("the session that ends sleep takes up only its own repository's proposed is
   expect(m).toContain('1.1 o/r: Date parse drops the zone')
   expect(m).toContain('2.1 Parse a date with its zone.')
   expect(m).not.toContain('Bid totals round twice')
-  // Claimed for this night by repository, so no other session offers them again; Bidspoke's is left.
   expect(Object.keys(w.files).filter(f => f.startsWith(`${OFFERED}/g0/`)).sort()).toEqual([`${OFFERED}/g0/_lessons`, `${OFFERED}/g0/o_r`])
 })
 
-test("a live session in the other repository offers that repository's proposals in its own morning, and none of the first's (#1286)", withDeps, async ($, on) => {
+test("a live session in the other repository takes up that repository's proposals in its own morning, and none of the first's (#1286)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [CURRENT]: asleepRecord(), [PROPOSED_AT]: `${PROPOSED}${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
