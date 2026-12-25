@@ -433,7 +433,7 @@ over_line(){ python3 -c 'import sys; print("%.3f" % (11 * (float(sys.argv[1]) + 
 # them well inside the 11 second budget (0.600 to 0.764), the middle at 7.5 s (0.682). Each later
 # push adds a run a little slower (0.009 to 0.082 of the budget past the row's line), as a change
 # that adds a little each time does, and once five runs have passed the line the middle one has
-# too and main is red, while every run alone passes.
+# too, while every run alone passes.
 make_case rise "$(rep M 18)"
 readings rise 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
 RISE=()

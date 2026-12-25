@@ -121,13 +121,6 @@ r="$(group_per_commit_on_main "$REAL")"
 # cancel, so a workflow that cancels may hold none of them, and adding one means deciding again.
 # Every workflow file is judged, since any of them may cancel. It reads the workflow file only: a
 # script a step runs is judged by whoever reviews that script.
-#
-# ONE WRITE IS DECIDED (#5018): a commit status on the head, sent as a single request. A cancel
-# lands before the request or after it and never part way, and a head left with no status is held
-# by main's rule, so a cancel leaves nothing half done. It is let through as a pair and once: one
-# job granted statuses: write, and one call that posts to the statuses of $SHA. One without the
-# other, a second of either, or any other write beside them, on the same line included, is
-# refused as before.
 STATUS_STEP="Say on the head whether every suite part passed"
 STATUS_POST='gh[[:space:]]+api[[:space:]]+-X[[:space:]]+POST[[:space:]]+"repos/\$REPO/statuses/\$SHA"'
 ALARM_STEP="Say on main whether a cost trend alarm is red"
@@ -232,8 +225,8 @@ sed -E "s|$STATUS_POST|gh api -X POST \"repos/\$REPO/issues\"|" "$REAL" > "$TMPR
 cmp -s "$TMPROOT/status-real-issue.yml" "$REAL" && bad="$bad the control could not point the real workflow's post somewhere else;"
 [ "$(cancel_writes_nothing "$TMPROOT/status-real-issue.yml")" != ok ] || bad="$bad the real workflow posting to issues in place of the status passed;"
 [ -z "$bad" ] \
-  && check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses, and anything beside or short of the pair is refused" ok \
-  || check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses, and anything beside or short of the pair is refused" "${bad# }"
+  && check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses and at most one cost trend alarm post, and anything else beside or short of the pair is refused" ok \
+  || check "#5018 the one write a canceling workflow may hold is one grant of statuses: write with one post to the head's statuses and at most one cost trend alarm post, and anything else beside or short of the pair is refused" "${bad# }"
 
 # ---------------------------------------------------------------------------
 # #597: every action is pinned to a commit, on a supported runtime.
@@ -2911,7 +2904,7 @@ alarmed(){
   done
 }
 COLD_WORDS="the cold cost case went unmeasured too long"
-DRIFT_WORDS="a drafts gate cost row is near its limit or unanswered too long"
+DRIFT_WORDS="the drafts gate cost check is red, and its run says why"
 if [ -z "$al_body" ] || [ -z "$al_ctx" ]; then
   check "#5725 the trend alarm step was found to run, under a fixed name" "no run body or no CONTEXT under '$ALARM_STEP'"
 else
@@ -2931,10 +2924,18 @@ else
     || check "#5725 either cost trend alarm is posted red on main's commit, naming each one that is red" "${bad# }"
   bad=""
   alarm_run green green; alarmed success || bad="$bad both green: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
-  alarm_run unmeasured green; { alarmed success && grep -q 'not measured' "$ST/calls"; } || bad="$bad one unmeasured: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
   [ -z "$bad" ] \
-    && check "#5725 a run with no red alarm posts a pass, which replaces a red one an earlier run of that commit left" ok \
-    || check "#5725 a run with no red alarm posts a pass, which replaces a red one an earlier run of that commit left" "${bad# }"
+    && check "#5725 a run with both trends green posts a pass, which replaces a red one an earlier run of that commit left" ok \
+    || check "#5725 a run with both trends green posts a pass, which replaces a red one an earlier run of that commit left" "${bad# }"
+  bad=""
+  for pair in "unmeasured|green" "green|unmeasured" "unmeasured|unmeasured" "|green" "green|"; do
+    IFS='|' read -r cs cd <<< "$pair"
+    alarm_run "$cs" "$cd"
+    { [ "$al_rc" -eq 0 ] && [ "$al_calls" -eq 0 ] && grep -q 'not measured' <<< "$al_out"; } || bad="$bad streak '$cs' drift '$cd': rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  done
+  [ -z "$bad" ] \
+    && check "#5725 a run that did not measure both trends posts nothing and says so, so it never reads as an alarm that ended" ok \
+    || check "#5725 a run that did not measure both trends posts nothing and says so, so it never reads as an alarm that ended" "${bad# }"
   FAKE_GH_FAIL=1 alarm_run green red
   { [ "$al_rc" -ne 0 ] && grep -q '::error title=' <<< "$al_out" && grep -q '403' <<< "$al_out" && grep -qF "$DRIFT_WORDS" <<< "$al_out"; } \
     && check "#5725 a red alarm GitHub refuses turns the fan in red, naming the alarm and what GitHub said" ok \

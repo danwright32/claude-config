@@ -13670,6 +13670,7 @@ flush_pending_report(){
   # Cleared FIRST, so a second flush cannot print the same line twice however this is reached.
   REPORT_PENDING=""
   [ -n "$stem" ] || return 0
+  refresh_trend_alarm
   # A failed read of the suite clock ends the verdict's run having said so (claude-config#2778), and
   # this run with it: the closing line would otherwise report a verdict that was never reached.
   verdict="$(hook_suite_verdict)" || { hook_rerun_release; exit 1; }
@@ -13893,35 +13894,48 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
   return 0
 }
 
-note_trend_alarm(){
-  local gh slug out why since=""
-  gh="$(sync_gh)"
+refresh_trend_alarm(){
+  local branch held slug out state why since="" seen="" known=""
+  have_git || return 0
+  branch="$(sync_branch)" || return 0
+  held="$(git -C "$SYNC_REPO" merge-base HEAD "refs/remotes/origin/$branch" 2>/dev/null)" || return 0
   slug="$(repo_slug)" || return 0
-  if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$gh" api "repos/$slug/commits/$1/status" \
-        --jq '"read", (.statuses[] | select(.context == "cost trend" and .state != "success") | .description // "it gave no reason")' 2>/dev/null)" \
+  if [ -f "$TREND_ALARM_FILE" ]; then read -r since seen known < "$TREND_ALARM_FILE" 2>/dev/null || true; fi
+  case "$since" in
+    clear) if [ "$seen" = "$held" ]; then return 0; fi; since="" ;;
+    ''|*[!0-9]*) since="" ;;
+    *) if [ "$seen" = "$held" ] && [ -n "$known" ]; then return 0; fi ;;
+  esac
+  if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$(sync_gh)" api "repos/$slug/commits/$held/status" \
+        --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null)" \
       || [ "${out%%$'\n'*}" != read ]; then
-    echo "claude-sync: whether a cost trend alarm is red on the shared repo's newest commit (${1:0:8}) could not be read. The commit is applied as usual." >&2
+    echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${held:0:8}) could not be read. The next sync asks again." >&2
     return 0
   fi
-  why="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
-  if [ -z "$why" ]; then
-    rm -f "$TREND_ALARM_FILE" 2>/dev/null || true
-    return 0
-  fi
-  since="$(awk 'NR==1{print $1}' "$TREND_ALARM_FILE" 2>/dev/null)"
-  case "$since" in ''|*[!0-9]*) since="$(date +%s)" ;; esac
-  printf '%s %s %s\n' "$since" "$1" "$why" > "$TREND_ALARM_FILE" 2>/dev/null || true
-  echo "claude-sync: a cost trend alarm is red on the shared repo's newest commit (${1:0:8}): $why. Its tests passed, so it is applied as usual." >&2
+  out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
+  state="${out%% *}"; why="${out#* }"
+  case "$state" in
+    success) write_trend_alarm "clear $held" ;;
+    failure|error)
+      write_trend_alarm "${since:-$(date +%s)} $held $why"
+      echo "claude-sync: a cost trend alarm is red on the shared commit this Mac holds (${held:0:8}): $why. Its tests decide whether config arrives, never this alarm." >&2 ;;
+  esac
   return 0
+}
+
+write_trend_alarm(){
+  { printf '%s\n' "$1" > "$TREND_ALARM_FILE.new" && mv -f "$TREND_ALARM_FILE.new" "$TREND_ALARM_FILE"; } 2>/dev/null \
+    || echo "claude-sync: whether a cost trend alarm is red could not be recorded at $TREND_ALARM_FILE. The next sync asks again." >&2
 }
 
 trend_alarm_record(){
   local since="" sha="" why="" slug
   [ -f "$TREND_ALARM_FILE" ] || return 0
   read -r since sha why < "$TREND_ALARM_FILE" 2>/dev/null || true
+  if [ "$since" = clear ] && is_object_id "$sha"; then return 0; fi
   case "$since" in ''|*[!0-9]*) since="" ;; esac
   if [ -z "$since" ] || ! is_object_id "$sha" || [ -z "$why" ]; then
-    printf 'trend-alarm-unreadable\t-\t-\t%s\n' "the record of a cost trend alarm at $TREND_ALARM_FILE could not be read, so whether one is red cannot be told from it. The next shared commit this Mac takes in by itself replaces it."
+    printf 'trend-alarm-unreadable\t-\t-\t%s\n' "the record of a cost trend alarm at $TREND_ALARM_FILE could not be read, so whether one is red cannot be told from it. The next sync that reads the alarm from GitHub replaces it."
     return 0
   fi
   slug="$(repo_slug)" || slug=""
@@ -14077,7 +14091,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
   rd_told="$(awk 'NR==1{print $3}' "$CI_RED_SINCE_FILE" 2>/dev/null)"
   rm -f "$CI_RED_SINCE_FILE" 2>/dev/null || true
   case "$state" in
-    green) note_trend_alarm "$sha"; return 1 ;;
+    green) return 1 ;;
     red)
       # HOW LONG this has been going on, not just that it is (claude-config#336). Refusing a red
       # head is right and stays right, but a refusal with no bound on it means a shared repo that
@@ -16895,20 +16909,6 @@ report_ci_unreadable(){
 # answers to one question, each reading as correct on its own (L41, L370).
 #
 # One line per condition, tab separated: kind, count, first, sentence.
-#   sending      sends are being skipped because this clone is behind (claude-config#323)
-#   receiving    the shared repo's newest commit keeps failing its tests (claude-config#336)
-#   watcher-stale  the change watcher runs an older claude-sync and cannot restart onto the one on
-#                disk, because that one fails its self test (claude-config#1569)
-#   watcher-looping  the change watcher kept ending as soon as it started, so it stopped restarting
-#                and sends nothing until a different claude-sync is on disk (claude-config#1594)
-#   send-refused the secret scan, the work names scan or the home path check refused the latest
-#                send, and every send since a send last got through (claude-config#2530, #3465); see
-#                send_refused_record
-#   sending-unreadable, receiving-unreadable, watcher-stale-unreadable, send-refused-unreadable
-#                the record is THERE and its count will not parse, so whether anything is stuck
-#                cannot be answered from it. Said rather than read as zero: a record nobody can
-#                read and a sync with nothing wrong must not arrive as the same silence (L98, L11).
-#                Count and first are `-`.
 # A stuck record whose START will not parse carries `-` as its first. Its sentence then says "just
 # now", which is what status has always said, and a reader applying a threshold to first has to
 # treat that as unmeasured rather than as young (L50).

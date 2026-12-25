@@ -195,8 +195,7 @@ jobs:
       # the runs that proved main's newest trees and answers red when the case was unmeasured on
       # each of the last few (the STREAK setting in the tool), green when one measured it, and
       # unmeasured when the history cannot be read. On pushes to main only, here because this job
-      # alone may read the Actions API; it never fails this job, and the fan in's verdict turns red
-      # on its answer. A walk that exits non zero or runs past its time is an unmeasured answer,
+      # alone may read the Actions API; it never fails this job. A walk that exits non zero or runs past its time is an unmeasured answer,
       # worded by the tool's settle mode, which is handed the walk's exit status.
       #
       # AND EVERY COST ROW CLOSE TO ITS LIMIT OVER MAIN'S LAST RUNS (claude-config#3863, #4370,
@@ -1256,13 +1255,14 @@ jobs:
         run: |
           red=""
           if [ "$COLD_STREAK" = red ]; then red="the cold cost case went unmeasured too long"; fi
-          if [ "$COST_DRIFT" = red ]; then red="${red:+$red; }a drafts gate cost row is near its limit or unanswered too long"; fi
+          if [ "$COST_DRIFT" = red ]; then red="${red:+$red; }the drafts gate cost check is red, and its run says why"; fi
           if [ -n "$red" ]; then
             state=failure; says="$red"
           elif [ "$COLD_STREAK" = green ] && [ "$COST_DRIFT" = green ]; then
             state=success; says="every cost trend is within its line"
           else
-            state=success; says="no cost trend alarm is red, and at least one trend was not measured"
+            echo "Nothing posted as '$CONTEXT': no trend is red and at least one was not measured (cold cost case '$COLD_STREAK', cost rows '$COST_DRIFT'), so an alarm already said stands."
+            exit 0
           fi
           if ! [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error title=Cost trend alarm not posted::'$MAIN_SHA' is not a whole commit id, so nothing was posted. The answer was: $says."
@@ -1274,7 +1274,7 @@ jobs:
             echo "::error title=Cost trend alarm not posted::GitHub refused it, so this job is red in its place. The alarm: $says. GitHub said: $(tr '\n' ' ' <<< "$answer")"
             exit 1
           else
-            echo "::warning title=Cost trend answer not posted::No alarm is red. GitHub said: $(tr '\n' ' ' <<< "$answer")"
+            echo "::warning title=Cost trend answer not posted::No alarm is red, but a Mac that was told of one goes on saying it until a later answer is posted. GitHub said: $(tr '\n' ' ' <<< "$answer")"
           fi
 
       # AFTER EVERY STEP BUT THE STATUS POST, so only a full run whose every other step passed

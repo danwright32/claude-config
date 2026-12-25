@@ -2337,7 +2337,8 @@ itself, and the session hears again when a send gets through. So are a push GitH
 or a sync pull request that could not be opened or read (`send-blocked`) and a sync pull request that failed or has waited past two hours (`sync-pr-failed`,
 `sync-pr-waiting`, #4675), each said once and again when it clears; commits that have not reached
 the shared repo for any other reason are `sending`, read from the clone itself, so they are reported
-however the run that left them ended. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
+however the run that left them ended. A red cost trend alarm on main (`trend-alarm`, #5725) stops
+nothing and is said the same way, once and again when it is no longer red. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
 too old to have the command are each said once in their own words, never read as a healthy sync.
 It asks nothing of the network and takes no lock: measured 2026-09-17, about 70ms per prompt with
 one clone to ask, and 16ms on a Mac with no automatic sync installed, where there is nothing that
@@ -12897,7 +12898,7 @@ within ...`, printed by the same `cost_case` as the cached checks' `#3170` lines
 seconds and unit of each sample that ran out and the step clock readings.
 
 So that a real slowdown cannot hide there, `tools/ci-cold-cost-streak.sh` runs in the deal job on
-every push to main and turns the run's `suite` check red when that line was printed on each of
+every push to main and turns the cost trend alarm (below) red when that line was printed on each of
 main's last 5 readable trees (its `STREAK` setting). It reads each tree's proving run through the
 `green-tree-<tree>` record a reuse stands on, so a main push that reused a pull request run is read
 through that run, and that run's `part-unmeasured-<n>` records, whose retention went from 1 day to
@@ -12927,15 +12928,17 @@ cold cost streak above, posts a commit status of its own, `cost trend`, as faile
 naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
 `tested` status say only whether the suites passed. The automatic sync reads the checks, never the
 statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
-red. A Mac that takes such a commit in says so: in the run's own lines, in `claude-sync status`, and
-once in each session through `claude-sync stuck`, until a commit with no red alarm arrives. A red
-alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so an alarm is
-never lost in silence. A run with no red alarm posts a pass, since GitHub reads the newest status of
-a name.
+red. Every sync or pull ends by reading the status of the newest shared commit this Mac holds, by
+whichever route it arrived, and a red one is said in the run's own lines, in `claude-sync status`,
+and once in each session through `claude-sync stuck`, until a shared commit with a green answer
+arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
+an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
+run that did not measure both posts nothing, so an alarm already said stands, and a Mac holding a
+commit with no answer asks again on its next sync.
 
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
-main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when the middle share is
+main's newest 9 trees with a reading of that row (`RUNS`), and the alarm red when the middle share is
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
@@ -13028,19 +13031,19 @@ on a window from earlier the same day. The suites of the rule and of the walk ho
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
 no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
-count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+count; on the 20th (`DRIFT_UNANSWERED`) the answer and the alarm are red, saying the count,
 what that push found and what to read. A green or red answer puts the count back to nothing. Each
 way the readings can stop is counted alike:
 
 - A part whose keep step finds no line, or whose upload fails. The newest trees then have no
-  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  reading; the fourth such tree at main's head makes the answer unmeasured, so the alarm is red 23
   pushes after the readings stop. The red names the trees and the steps to read.
 - A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
   that fails on every run's lines, old ones too, is red on the 20th push).
 - A row that stops being printed while the others go on: it alone is unmeasured from the fourth
   tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
   count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
-  unmeasured, never green, until it is read again. So main is red 23 pushes after it stops. A row
+  unmeasured, never green, until it is read again. So the alarm is red 23 pushes after it stops. A row
   taken out of the suites on purpose is let go by deleting the Actions caches named
   `claude-config-cold-drift-main-*`, which the answer says.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
@@ -13062,7 +13065,7 @@ The same count is the check that the first verdict arrives. After the check merg
 honestly unmeasured until nine of main's trees have a reading of every row. Trees from before #4370
 hand on the cold line alone, so every other row, the four controls among them, stays unmeasured
 until nine trees carry the new lines: the same fill as below. If it has still given no green or
-red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+red answer on the 20th push, the alarm turns red. Twenty was measured on 2026-12-01 over the 109
 pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
 the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
 (the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
@@ -23422,6 +23425,30 @@ act on an unreadable verdict, and anybody can act on a red one, so the escape he
 person rather than to lower the gate. Only the last field may be empty, because a blank middle
 column would be read as the one after it. A count that will not parse is reported as a record that
 could not be read, never as nothing
+
+</td></tr>
+<tr><td>
+
+`.trend-alarm`
+
+</td><td>
+
+the end of every sync and pull that receives, once GitHub has answered whether a cost trend alarm is
+red on the newest shared commit this clone holds. Written beside itself as `.trend-alarm.new` and
+moved into place, so a reader never meets half of it
+
+</td><td>
+
+`claude-sync status`, `claude-sync stuck` and so the per prompt notice, and the next sync, which asks
+GitHub again only when the commit it holds is not the one recorded
+
+</td><td>
+
+absent means GitHub has never answered here, and nothing is said. It holds `clear` and the commit
+that answered green, or when a red alarm was first seen, the last commit it was seen on and the
+reason main gave. A commit with no answer, or one GitHub could not be asked about, leaves the record
+as it was. A record that will not parse is reported as one that could not be read, and the next
+answer replaces it
 
 </td></tr>
 <tr><td>

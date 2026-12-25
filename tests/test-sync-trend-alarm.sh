@@ -44,20 +44,21 @@ HB="$WORK/homeB"; mkdir -p "$HB/skills"; echo '{"hooks":{}}' > "$HB/settings.jso
 
 GBIN="$WORK/bin"; mkdir -p "$GBIN"
 STATUSES="$WORK/statuses.json"
+READS="$WORK/status-reads"; : > "$READS"
 cat > "$GBIN/gh" <<'STUB'
 #!/usr/bin/env bash
-want="" jq=""
+want="" jq="" sha=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    repos/*/commits/*/check-runs) want=checks ;;
-    repos/*/commits/*/status) want=status ;;
+    repos/*/commits/*/check-runs) want=checks; sha="${1%/check-runs}"; sha="${sha##*/}" ;;
+    repos/*/commits/*/status) want=status; sha="${1%/status}"; sha="${sha##*/}" ;;
     --jq) jq="$2"; shift ;;
   esac
   shift
 done
 case "$want" in
-  checks) [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
-  status) [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
+  checks) [ "$sha" != "$TA_PENDING" ] || { echo in_progress; exit 0; }; [ "$TA_CHECKS" != unreadable ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; printf '%s\n' "$TA_CHECKS" ;;
+  status) printf '%s\n' "$sha" >> "$TA_READS"; [ -f "$TA_STATUSES" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; jq -r "$jq" "$TA_STATUSES" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -76,7 +77,7 @@ run(){
   local h="$HA" r="$RA" mac="$1" cmd="$2"
   shift 2
   [ "$mac" = B ] && { h="$HB"; r="$RB"; }
-  env TA_STATUSES="$STATUSES" TA_CHECKS="${CHECKS:-success}" SYNC_GH="$GBIN/gh" CLAUDE_HOME="$h" SYNC_REPO="$r" SYNC_HOSTNAME="mac-$mac" "$@" bash "$SCRIPT" "$cmd" 2>&1
+  env TA_READS="$READS" TA_PENDING="${PENDING:-none}" TA_STATUSES="$STATUSES" TA_CHECKS="${CHECKS:-success}" SYNC_GH="$GBIN/gh" CLAUDE_HOME="$h" SYNC_REPO="$r" SYNC_HOSTNAME="mac-$mac" "$@" bash "$SCRIPT" "$cmd" 2>&1
 }
 publish(){
   git -C "$RA" fetch -q origin 2>/dev/null
@@ -90,6 +91,8 @@ publish(){
 applied(){ grep -qx "$1" "$HB/skills/base/SKILL.md" 2>/dev/null; }
 tick(){ run B sync SYNC_IN_WATCH=1; }
 RECORD="$RB/.trend-alarm"
+silent_now(){ ! run B stuck | grep -q 'trend-alarm'; }
+head_of(){ git -C "$WB" rev-parse refs/heads/main; }
 
 mkdir -p "$HA/skills/base"
 printf -- '---\nname: base\ndescription: a fixture skill for the suite\n---\nstart\n' > "$HA/skills/base/SKILL.md"
@@ -127,7 +130,7 @@ alarm_is clear
 publish four
 o="$(tick)"
 check "a head whose alarm has cleared is applied and ends the notice" \
-  "applied four && [ ! -e '$RECORD' ] && ! run B stuck | grep -q 'trend-alarm'" "$o"
+  "applied four && silent_now" "$o"
 check "and nothing is said about an alarm then" "! grep -q 'cost trend' <<< \"\$o\"" "$o"
 
 alarm_is red
@@ -143,9 +146,48 @@ CHECKS=success
 o="$(tick)"
 check "(control) and the same head is applied once its verdict is a pass" "applied five" "$o"
 
+check "(fixture) and its red alarm is on record" "! silent_now"
+alarm_is absent
+publish six
+o="$(tick)"
+check "a head whose trends were not measured is applied and leaves the alarm standing" "applied six && ! silent_now" "$o"
+alarm_is clear
+o="$(tick)"
+check "and its answer is read on a later run with nothing new to take in" "silent_now" "$o"
+
+: > "$READS"
+o="$(tick)"
+check "a commit whose answer is on record is not asked about again" "[ ! -s '$READS' ]" "$(cat "$READS")"
+
+alarm_is unreadable
+publish seven
+o="$(tick)"
+alarm_is red
+o="$(tick)"
+check "an alarm GitHub could not be asked about is read on the next run" "applied seven && ! silent_now" "$o"
+
+alarm_is clear
+publish eight
+o="$(run B pull)"
+check "a pull by hand or by the timer reads the alarm too" "applied eight && silent_now" "$o"
+
+alarm_is red
+publish nine
+older="$(head_of)"
+publish ten
+PENDING="$(head_of)"
+: > "$READS"
+o="$(tick)"
+check "an older commit taken in while the newest is still tested is the one whose alarm is read" \
+  "applied nine && ! silent_now && grep -qx '$older' '$READS' && ! grep -qx '$PENDING' '$READS'" "$o$(cat "$READS")"
+PENDING=""
+
 printf 'not a record\n' > "$RECORD"
 s="$(run B stuck)"
 check "a record that cannot be read is said, never taken for no alarm" "grep -q '^trend-alarm-unreadable' <<< \"\$s\"" "$s"
+alarm_is clear
+o="$(tick)"
+check "and the next sync that reads an answer replaces it" "silent_now" "$o"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
