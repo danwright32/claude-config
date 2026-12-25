@@ -3446,8 +3446,6 @@ test('a record naming no generation whose morning turn fails is still said as un
   expect(morningOf(w)[0]).toMatch(/could not be read \(the sleep record names no generation\)/)
 })
 
-// #1286: each session offers only its own repository's overnight proposals; another repository's go
-// to a live session there, or wait for the next session started there.
 const BIDSPOKE = proposal({ kind: 'issue', repo: 'Acme/Bidspoke', title: 'Bid totals round twice', priority: 'p2', labels: ['bug'], milestone: 'Ungrouped', text: 'Seen in totals.ts.' })
 const OFFERED = `${SLEEP}/offered`
 const IN_BIDSPOKE: Opts = { remote: 'git@github.com:acme/bidspoke.git' }
@@ -3776,10 +3774,6 @@ test("a claim that cannot be written offers nothing rather than risk offering tw
   expect(w.logs.some(l => l.includes('could not be claimed') && l.includes('Operation not permitted'))).toBe(true)
 })
 
-// #1389: on 2026-10-20 an Overture session was handed four proposals as never put to Dan that had
-// been filed on 2026-10-09, and three of them had been filed twice, by two sessions seconds apart.
-// Each proposal is checked against GitHub before it is offered, claimed before it is filed, and
-// recorded as filed once it is, so it is offered and filed once.
 const BIDS_TITLE = 'Bid totals round twice'
 const BIDS_DIR = proposalPath(SLEEP, 'acme/bidspoke', BIDS_TITLE) as string
 const entriesOf = (w: { files: Record<string, string> }) =>

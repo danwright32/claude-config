@@ -178,7 +178,7 @@ describe('needsFault', () => {
   })
   test('a reason Dan would not read, or that says next to nothing, is refused', () => {
     expect(needsFault([RETENTION], { needs: 'only-dan-knows' })).toContain('"Needs you: "')
-    for (const line of ['Needs you:', 'Needs you: yes', 'Needs you: your call here', 'This needs you: only you know how long the team looks back.'])
+    for (const line of ['Needs you:', 'Needs you: yes', 'Needs you: yes. How long does the team look back?', 'Needs you: your call here', 'This needs you: only you know how long the team looks back.'])
       expect(needsFault(asks(line), { needs: 'only-dan-knows' })).toContain('"Needs you: "')
   })
   test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
@@ -192,8 +192,9 @@ describe('needsFault', () => {
     expect(withoutNeeds(STATED[0]?.question ?? '')).toBe(RETENTION.question)
     expect(withoutNeeds(RETENTION.question)).toBe(RETENTION.question)
     expect(withoutNeeds('Needs you: this deletes a stored file. Keep the old flag for issue #12?')).toBe('Keep the old flag for issue #12?')
-    expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Keep the old flag?')).toBe('It is off today.\n Keep the old flag?')
-    expect(withoutNeeds('Keep the old flag?\n\nNeeds you: this deletes a stored file. Nothing holds a copy.')).toBe('Keep the old flag?')
+    expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Keep the old flag?')).toBe('It is off today.\nKeep the old flag?')
+    expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Choose which flag to keep.')).toBe('It is off today.\nChoose which flag to keep.')
+    expect(withoutNeeds('Keep the old flag?\n\nNeeds you: this deletes a stored file. Nothing holds a copy.')).toBe('Keep the old flag?\n\nNothing holds a copy.')
   })
 })
 

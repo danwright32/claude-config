@@ -100,15 +100,10 @@ const WORDED_SOURCES = [
 
 const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
 
-const NEEDS_LINE = /^Needs you: +(\S.*)$/m
-const REASON_SENTENCE = /^Needs you: +(?:.*?[.?!](?=\s)|.*$)/m
+const REASON_SENTENCE = /^Needs you: +(\S.*?[.?!](?=\s)|\S.*$)[ \t]*/m
 const NEEDS_WORDS_MIN = 4
 
-export const withoutNeeds = (question: string): string => {
-  const lineGone = question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
-  const besideReason = NEEDS_LINE.exec(question)?.[0].replace(REASON_SENTENCE, '') ?? ''
-  return lineGone === '' || besideReason.includes('?') ? question.replace(REASON_SENTENCE, '').trim() : lineGone
-}
+export const withoutNeeds = (question: string): string => question.replace(REASON_SENTENCE, '').trim()
 
 const GRILLS = /\bgrill|\bstress[ -]?test/i
 const INTERVIEWS: Readonly<Record<string, RegExp>> = {
@@ -169,10 +164,10 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
   const { source, needs, quote } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown; quote?: unknown }
   if (typeof source === 'string' && wordedElsewhere(source)) return undefined
   const question = String((questions[0] as { question?: unknown } | undefined)?.question ?? '')
-  const reason = NEEDS_LINE.exec(question)?.[1]?.trim() ?? ''
+  const reason = REASON_SENTENCE.exec(question)?.[1]?.trim() ?? ''
   if (isNeedsKind(needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
     const options = optionsOf(questions[0])
-    const asked = question.replace(REASON_SENTENCE, '').trim()
+    const asked = withoutNeeds(question)
     const untrue = untrueReason(needs, { question: asked, labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said })
     if (untrue === undefined) return undefined
     return `Nothing was asked: "${needs}" is not true of this question. ${untrue} List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.`

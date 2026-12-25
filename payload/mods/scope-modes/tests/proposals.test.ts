@@ -2,10 +2,6 @@ import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CLAIM_MS, claimEntry, closeMatchIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, unfiledEntry } from '../hooks/proposals.ts'
 
-// #1389: an overnight proposal is offered and filed once. On 2026-10-20 an Overture session was
-// handed four proposals as never put to Dan that had been filed on 2026-10-09, and three of them had
-// been filed twice, by two sessions seconds apart.
-
 const SLEEP = `${'/Users'}/x/.claude/state/sleep`
 const NOW = 10 * CLAIM_MS
 const declinedByDan = (at: number) => JSON.stringify({ kind: 'declined', by: 's7', at })

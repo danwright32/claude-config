@@ -235,11 +235,6 @@ export const leaveNight = async (io: HereIo): Promise<HereOutcome> => {
 
 type Held = HeldDelivery & { why?: string; banned?: true }
 
-/**
- * The turn that puts to Dan what the session held overnight, and only that: what it would have
- * handed him, the merges the night's lists held and the actions refused as banned, in the morning's
- * own words for each, under an opening line that says the night goes on.
- */
 export const hereRows = (held: readonly Held[]) => ({
   merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
   banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),

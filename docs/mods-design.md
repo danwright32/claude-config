@@ -2754,7 +2754,7 @@ filing itself and says which it left (#5715).
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
   then the proposed issues, which the session files itself since #5715, and each proposed lesson in the durable lesson
-  picker. Notes that could not be read are said, and the proposals offered from the report instead.
+  picker. Notes that could not be read are said, and the issues filed and lessons offered from the report instead.
   Since #3245 each lesson is asked the rungs first, as steps 3 to 5 of
   `hooks/durable-lesson-check.sh` describe, and its picker carries the check line the morning
   session arrives at. That line is never read from the night's notes: the block of overnight text

@@ -13721,8 +13721,8 @@ Every other question has to say why it needs him: picker manners refuses one who
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
 questions like this and get it to just choose the recommend version without my input") the kinds are a
-short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes), and each reason is checked
-by plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore is no
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). New spending and a design are
+taken as given. Every other reason is checked by plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore is no
 deletion, a guard that ran out of time let nobody in, and "he asked to choose this himself" quotes three
 words or more he typed in that session. A "(Recommended)" label, or leaving it off,
 gets no other kind of question through. The
