@@ -475,7 +475,7 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
     'bindkey -s a b; /bin/bash -n tools/writes.sh',
     'strftime -s PATH %s 0; /bin/bash -n tools/writes.sh',
     'zstat -A path tools; /bin/bash -n tools/writes.sh',
-    'stat -f %z tools/p.txt; /bin/bash -n tools/writes.sh',
+    'stat -c %s tools/p.txt; /bin/bash -n tools/writes.sh',
     'zpty -r p PATH; /bin/bash -n tools/writes.sh',
     'sysread PATH < tools/p.txt; /bin/bash -n tools/writes.sh',
     'pcre_match -v PATH a; /bin/bash -n tools/writes.sh',
