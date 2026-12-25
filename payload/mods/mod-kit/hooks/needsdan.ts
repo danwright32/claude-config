@@ -29,7 +29,7 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:\S+\s+){0,4}branch(?:es)?\b|\bbranch(?:es)?\b[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
 const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
-const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?)\b/i
+const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?|supabase|snowflake|neon|planetscale)\b/i
 const RAN_OUT = /\btimed out\b|\bran out of time\b/i
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
@@ -37,11 +37,18 @@ const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|
 const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|disabl|loosen|remov|exempt|allowlist)\w*\b|\b(?:without|around|past)\b/i
 const SENDS_IT = /\b(?:send|post|publish|share|email)\b/i
 
-const STATEMENT = /\b(?:statements?|migrations?|quer(?:y|ies)|updates?|inserts?|sql|backfills?)\b/i
+const DATABASE = String.raw`(?:(?:the|our|live|production|staging)\s+){0,2}(?:supabase|snowflake)\b`
+const NEAR = String.raw`\s+(?:[^\s.?!]+\s+){0,4}?`
+const ON_STANDING = new RegExp(
+  [
+    String.raw`\b(?:supabase|snowflake)(?:'s)?\s+(?:sql|statements?|migrations?|quer(?:y|ies)|updates?|inserts?|backfills?)\b`,
+    String.raw`\b(?:sql|statements?|migrations?|quer(?:y|ies)|backfills?)${NEAR}(?:to|on|in|into|against|for)\s+${DATABASE}`,
+    String.raw`\b(?:updat|insert)\w*${NEAR}(?:in|into|on)\s+${DATABASE}`,
+    String.raw`\bbackfill\w*\s+${DATABASE}`,
+  ].join('|'),
+  'i',
+)
 const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
-
-const runsOnStanding = (whole: string): boolean =>
-  whole.split(/[.?!]\s|\n/).some(s => /\b(?:supabase|snowflake)\b/i.test(s) && STATEMENT.test(s))
 
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
 
@@ -53,7 +60,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
-    runsOnStanding(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
+    ON_STANDING.test(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>

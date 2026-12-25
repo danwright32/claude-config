@@ -232,6 +232,14 @@ export const MORNING_PICKER_SCHEMA = {
 export const MORNING_PICKER_DESCRIPTION =
   'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row.'
 
+export const FILED_ALREADY = 'it is filed already'
+export const leftOutSaid = (n: string, failed: string | null): string =>
+  failed === null
+    ? `${n} is kept as left unfiled, so no later morning offers it.`
+    : failed === FILED_ALREADY
+      ? `${n} is filed already, so no later morning offers it.`
+      : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`
+
 const HANDED_INPUT = 'exactly this input:'
 const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
 
@@ -242,8 +250,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   const id = typeof callId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(callId) ? callId : `m${(await $.clock.now()).toString(36)}`
   const leftOut: string[] = []
   for (const n of Array.isArray(input.unfiled) ? input.unfiled.map(String) : []) {
-    const failed = await io.leftUnfiled(n)
-    leftOut.push(failed === null ? `${n} is kept as left unfiled, so no later morning offers it.` : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`)
+    leftOut.push(leftOutSaid(n, await io.leftUnfiled(n)))
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
   const beside = input.beside === undefined ? undefined : besideOf(input.beside)

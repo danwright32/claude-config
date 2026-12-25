@@ -22894,8 +22894,8 @@ with no record, passed. The suites that are about where the record is found unse
 ## The architecture pass
 
 `/architecture-pass` (`payload/skills/architecture-pass/`, #1504) is a read only pass over one
-repository that finds structural problems no single pull request can see, and proposes issues for
-them to Dan one picker question at a time, filing only what he picks. It runs only when Dan types
+repository that finds structural problems no single pull request can see, and files issues for
+them without asking, listing them under "Decided for you" (#5715). It runs only when Dan types
 it, never on a schedule or overnight, and suggests monthly: each repo's last pass date is kept on
 this Mac in `~/.claude-architecture-pass/last-pass.json`, outside `~/.claude` so the sync never
 carries or deletes it (an unreadable file is an error, never read as no passes).

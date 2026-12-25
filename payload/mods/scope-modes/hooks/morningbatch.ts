@@ -1,13 +1,3 @@
-// The morning picker (claude-config#4561): after a night, every row that still needs Dan is asked in
-// one AskUserQuestion call of up to four questions, in place of one picker a row. Rows of one kind
-// are tick boxes, three to a question with an answer that ticks none; rows past the four questions
-// go onto one page he ticks, and what he ticked there is read back to him in a second picker, which
-// alone records it. A question another guard worded (`beside`) is carried under that guard's source
-// and read by that guard only.
-//
-// Pure: which rows the tool takes, the call it builds, the page, and what Dan's answer ticks. A row
-// is ticked or left only by an answer he gave: a question with no answer, words he typed, and a row
-// ticked beside the answer that ticks none leave every row of that question still to ask.
 import { MORNING_QUESTIONS, MORNING_SOURCE, TICK_ROWS, sameQuestion, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
 import { NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
 

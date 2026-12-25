@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { heldSettled, githubSettles, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
+import { FILED_ALREADY, heldSettled, githubSettles, leftOutSaid, noteMorningCount, type MorningIo } from '../hooks/morningwire.ts'
 import { readCommands } from './read.ts'
 
 const ROOT = '/w/apps/config'
@@ -62,6 +62,12 @@ const settledBy = (c: Case, label: string, call = 'the call as written') => {
   const $ = { fs: { exists: async (p: string) => (c.folders ?? [ROOT]).some(f => f === p) } }
   return heldSettled($ as never, io, { label, call })
 }
+
+test('a proposed issue left out is told what became of it, and one filed already is never said to come back (#5715)', () => {
+  expect(leftOutSaid('1.1', null)).toBe('1.1 is kept as left unfiled, so no later morning offers it.')
+  expect(leftOutSaid('1.1', FILED_ALREADY)).toBe('1.1 is filed already, so no later morning offers it.')
+  expect(leftOutSaid('1.1', 'the store could not be read')).toBe('1.1 could not be kept as left unfiled (the store could not be read), so a later morning may bring it up again.')
+})
 
 test('a merge behind a wrapper or in inline code is still asked about once the item beside it closed (review of #4583)', async () => {
   const states = { 'o/r#10': 'closed' as const, 'o/r#5': 'open' as const }

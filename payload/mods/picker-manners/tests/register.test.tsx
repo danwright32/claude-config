@@ -219,6 +219,31 @@ test('an interview ends once a job is started, and an agent neither starts nor e
   expect(await memory($ as never)).toBe('core memory')
 })
 
+test('writing down what an interview settled, or asking about a pairing, does not end it (#5715)', KIT, async ($, on) => {
+  world(on)
+  await type($ as never, 'grill me on this')
+  await loads($ as never, 'grill-with-docs')
+  const calls = (tool: string, input: object) => $.tool.call({ tool: `mcp__bigger-is-better__${tool}`, tool_use_id: 'c1', ...input } as never)
+  await calls('exempt', { reason: 'notes or docs only', path: '/repo/CONTEXT.md' })
+  await calls('pairing', { kindOfWork: 'upkeep', asking: 'exempt' })
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
+  await calls('exempt', { reason: 'small mechanical edit', path: '/repo/a.ts' })
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+  await loads($ as never, 'grill-with-docs')
+  await calls('pairing', { kindOfWork: 'upkeep', path: '/repo/a.ts' })
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
+})
+
+test('what he types after a command counts as his words, and what a plugin passes to one does not (#5715)', KIT, async ($, on) => {
+  world(on)
+  on('command.run', () => ({ text: '' }) as never)
+  const goal = (origin: object) => $.command.run({ command: 'goal', args: 'ship it, but let me pick the retention', origin } as never)
+  await goal({ kind: 'plugin', name: 'x' })
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
+  await goal({ kind: 'composer' })
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toBeUndefined()
+})
+
 test('an interview still asks one question at a time (#5715)', KIT, async ($, on) => {
   world(on)
   await type($ as never, 'grill me on this')

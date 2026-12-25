@@ -71,6 +71,8 @@ describe('needsFault', () => {
       'Should I delete that old branch?',
       'Delete the unmerged branch?',
       'Delete the branch? It was never merged.',
+      'The change is merged. Delete the Supabase preview branch now?',
+      'Remove the Neon branch? Its pull request is merged.',
       "Delete the branch? It hasn't been merged.",
       'Delete the branch? Its commits have not been pushed or merged.',
       'Delete the merged branch? It holds unpushed commits.',
@@ -105,7 +107,7 @@ describe('needsFault', () => {
   })
   test('what the standing answer for a database does not cover is still his, and what it covers runs the way that asks him where the answer is missing', () => {
     const needs = 'customer-record'
-    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
+    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
     for (const q of [
       'Run supabase db reset on production? It empties every customer record.',
       'Run the Supabase migration down on production?',
@@ -118,6 +120,8 @@ describe('needsFault', () => {
       'Which Supabase customer is the real one?',
       "Update this lead's phone number in HubSpot? The Supabase row already has the new one.",
       'Merge the two customers in the billing system with this statement? Supabase shows both.',
+      "Should I update this lead's phone in HubSpot to match the Supabase row?",
+      'Update HubSpot to match Supabase?',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })

@@ -4,8 +4,8 @@
 # measure.py's counting rules are tested in test_measure.py. This suite holds SKILL.md to what the
 # issue settled and what the manual passes of 2026-10-22 taught: it runs only when Dan starts it,
 # it never counts fixes with git log --grep, it looks for the four shapes directly with no more
-# agents at once than the session's agent cap, it spot checks every agent claim, it looks across repos, and it files only what
-# Dan picks, one question per picker, with a milestone, a priority and a category. Every
+# agents at once than the session's agent cap, it spot checks every agent claim, it looks across repos, and it files what
+# held up without asking (claude-config#5715), with a milestone, a priority and a category. Every
 # measure.py command in a block is RUN as written against a fixture repository (L442), with a state
 # directory of the suite's own, so this Mac's record of past passes is never touched.
 # ARCH_PASS_SKILL points the suite at another copy, which is how a broken copy is shown to fail.
@@ -108,10 +108,8 @@ check "the pass looks across repos for a pattern that fixes another" \
 check "growth and pure additions are read before a hot file is called a problem" \
   "$(grep -q 'pure_addition_share' "$SKILL" && grep -q 'net_growth_share' "$SKILL" && echo ok || echo "the growth fields are not named")"
 
-# ---- 4. proposes, never files on its own ----
-check "proposals go to Dan in AskUserQuestion, one question per call" \
-  "$(grep -q 'AskUserQuestion' "$SKILL" && grep -qi 'one question per call' "$SKILL" && echo ok || echo "no picker, or not one question per call")"
-check "it files only what Dan picks" "$(grep -qi 'only what Dan picks' "$SKILL" && echo ok || echo "missing")"
+check "it files what held up without asking, and lists it under Decided for you" \
+  "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
 create_line="$(grep -m 1 -E '^gh issue create ' <<< "$CODE")"
 check "the filing command carries a milestone, a priority and a category" \
   "$(grep -q -- '--milestone' <<< "$create_line" && grep -q 'priority-p' <<< "$create_line" && grep -q 'architecture' <<< "$create_line" && echo ok || echo "the line is: $create_line")"

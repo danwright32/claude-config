@@ -413,13 +413,15 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const r = await next(e)
-    if ((e as { agentId?: unknown }).agentId === undefined && r.deny === undefined && startsJob(e.tool)) await setInterview($, false)
+    if ((e as { agentId?: unknown }).agentId === undefined && r.deny === undefined && startsJob(e as Parameters<typeof startsJob>[0])) await setInterview($, false)
     return r
   }).catch(watchesOnly)
 
   on('command.run', async ($, e, next) => {
+    const his = await dansWords($, e.origin)
+    if (his) await keepSaid($, String(e.args ?? ''))
     const r = await next(e)
-    if (isInterview(e.command) && (await dansWords($, e.origin))) await setInterview($, true)
+    if (his && isInterview(e.command)) await setInterview($, true)
     return r
   })
 

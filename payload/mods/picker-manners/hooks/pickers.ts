@@ -120,6 +120,7 @@ const INTERVIEWS: Readonly<Record<string, RegExp>> = {
 const INTERVIEW_ME = /\binterview me\b/i
 const ASKED_LATELY = 3
 const JOB_STARTS = ['claim', 'dispatch', 'exempt', 'pairing', 'release', 'urgent'].map(tool => `mcp__bigger-is-better__${tool}`)
+const DOCS_ONLY = 'notes or docs only'
 
 const interviewNamed = (skill: unknown): RegExp | undefined => {
   const name = typeof skill === 'string' ? skill.replace(/^\/|^.*:/, '') : ''
@@ -130,7 +131,8 @@ export const asksToBeInterviewed = (skill: unknown, said: readonly string[]): bo
   const named = interviewNamed(skill)
   return named !== undefined && said.slice(-ASKED_LATELY).some(words => named.test(words) || INTERVIEW_ME.test(words))
 }
-export const startsJob = (tool: unknown): boolean => typeof tool === 'string' && JOB_STARTS.includes(tool)
+export const startsJob = (call: { tool?: unknown; reason?: unknown; asking?: unknown }): boolean =>
+  typeof call.tool === 'string' && JOB_STARTS.includes(call.tool) && call.reason !== DOCS_ONLY && call.asking === undefined
 
 const SAID_KEPT = 200
 const SAID_LONGEST = 4000

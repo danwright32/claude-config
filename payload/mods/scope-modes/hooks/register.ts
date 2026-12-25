@@ -123,6 +123,7 @@ import {
   setMorningRows,
   type MorningIo,
   type Recorded,
+  FILED_ALREADY,
 } from './morningwire.ts'
 import { patchedPaths } from './mod-kit/patch.ts'
 import { answerMidTurn, drivenStop, midTurn, midTurnToast, resetMidTurn, startNight, takeNotes, turnEnded } from './midturn.ts'
@@ -2622,7 +2623,7 @@ const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | nul
   if (dir === undefined) return ambiguousNumbers.has(n) ? 'two offers in this session gave that number to different issues' : 'it is no proposed issue this session offered'
   const r = await addEntry($, dir, null, (at, by) => unfiledEntry(by, at), s => s.state === 'filed' || s.state === 'declined' || s.state === 'unfiled')
   if ('error' in r) return r.error
-  return !r.added && r.state.state === 'filed' ? 'it is filed already' : null
+  return !r.added && r.state.state === 'filed' ? FILED_ALREADY : null
 }
 
 // ---- #3018: an overnight question is offered only while it is still open (decided in settled.ts) ----
