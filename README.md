@@ -20352,7 +20352,8 @@ with the Read tool and puts to Dan, as pickers after the one picker or as steps 
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
 where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
-him, are each also a Needs a look row, so they reach the one picker without any judgment. A
+him, are each also a Needs a look row: asked only where the session gives a reason that needs him,
+and otherwise settled by the session and told to him (#5715). A
 morning turn that ends without a successful Read of that exact file raises a toast and puts the
 unread report to Dan with his next message in that session (`reportUnreadNote` in
 `hooks/wake.ts`); a read through Bash is not seen and reads as unread, and a mod reload mid turn
@@ -22808,7 +22809,8 @@ why; another repository carries on from its own record. The morning report start
 each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
 wake), what is still held after a failure and what was let past it. A failed or unconfirmed
 deploy, one whose check was skipped beside a check that failed, and
-a record of deploys that could not be read, are also the first things the morning asks Dan about.
+a record of deploys that could not be read, are also the first rows of the morning, asked only where
+one needs him (#5715).
 A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that

@@ -90,8 +90,6 @@ const GIT_IN_WORKTREE = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick'
 const CALL_MERGES = /merge/i
 // gh's subcommands whose one number is a pull request or an issue: a run's or a release's number is neither.
 const NAMES_ITEM = new Set(['pr', 'issue'])
-// The gh actions a closed pull request or issue leaves nothing to do. Any other (a reopen, a
-// comment, an edit) still acts on a closed one, so its row is asked.
 const MOOT_WHEN_CLOSED: Readonly<Record<string, ReadonlySet<string>>> = { pr: new Set(['merge', 'close', 'ready', 'update-branch']), issue: new Set(['close']) }
 
 const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<boolean> => {
@@ -126,16 +124,6 @@ const ranOnlyIn = (cmds: readonly Cmd[], home: string, raw: string): string | nu
   return tree
 }
 
-// Whether a held or refused call is still needed (#4561), or the fact that settles it: the worktree
-// it ran in is gone, everything it names on GitHub is closed or merged and no command of it still
-// acts on a closed pull request or issue (MOOT_WHEN_CLOSED), or, for a call the reader
-// could not tell the effect of and whose words name no merge, the pull request it names is open with
-// every check green (a merge still waits on Dan however green its pull request is). What a call
-// names is read as the mod's other rules read it: the one pull request or issue each gh command or
-// merge helper run names, in the repository that command names, and, for a call that ran only in a
-// worktree of this repository (ranOnlyIn), the issues that worktree's branch names. A command whose
-// number or repository cannot be told, and a check that cannot be made, settle nothing, so the row
-// is asked.
 export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDelivery): Promise<string | null> {
   const text = `${h.label} ${h.call}`
   const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))

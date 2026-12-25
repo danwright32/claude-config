@@ -1373,11 +1373,6 @@ night_after g67 8
 has "a record that cannot be read and ended before the night before began is passed over (#4561)" \
   "The morning before this night asked 2 pickers across 1 session, 2 at most in one session." "$(report_of g67)"
 
-# ---- a limit reached, and a session gone quiet, are what the morning puts to Dan (#4613) ----
-# Dan no longer reads the report, so what in it needs him reaches him only as a row the morning asks.
-# A limit reached overnight is one (Dan's words in #4613: "a limit reached"); a session gone quiet
-# already was. A night with neither hands over no row at all. Each night has a sleep folder of its
-# own, so no other night here is the one before it.
 quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, $3 = whether a second worker went quiet (yes or no), $4 = "save" for a lasting save refused overnight
   local sd="$WORK/$1/.claude/state/sleep" workers='["aaaa1111"]'
   [ "$3" = yes ] && workers='["aaaa1111","bbbb2222"]'
@@ -1394,19 +1389,17 @@ quiet_night(){   # $1 = generation, $2 = the five hour limit's highest percent, 
   out="$(NOW=$WOKE HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$sd/ended/$1.json" --final 2>&1)" || echo "FAIL: the final render of $1 failed: $out"
 }
 quiet_night g70 100 yes
-check_eq "a night with a session gone quiet and a limit reached puts both to Dan, and nothing else (#4613)" \
+check_eq "a night with a session gone quiet and a limit reached hands both to the morning as rows, and nothing else (#4613)" \
   "look|||Session bbbb2222 ended unexpectedly: it never wrote a note.|look|||Limit reached overnight: 5 hour limit at 100% (aaaa1111 at 11:52 PM ET)." \
   "$(needs_rows "$WORK/g70/.claude/state/sleep/notes/g70.needs.json" | tr '\n' '|' | sed 's/|$//')"
 has "and the whole night's report lists the limit under Needs a look too" "- Limit reached overnight: 5 hour limit at 100%" \
   "$(cat "$WORK/g70/.claude/state/sleep/notes/g70.report.md" 2>/dev/null)"
 quiet_night g71 40 no
-check_eq "a night with neither puts nothing to Dan (#4613)" "" "$(needs_rows "$WORK/g71/.claude/state/sleep/notes/g71.needs.json")"
+check_eq "a night with neither hands over no row (#4613)" "" "$(needs_rows "$WORK/g71/.claude/state/sleep/notes/g71.needs.json")"
 has "a limit not reached is still said under Limits and usage, as its highest" "5 hour limit: highest 40%" \
   "$(cat "$WORK/g71/.claude/state/sleep/notes/g71.report.md" 2>/dev/null)"
-# A lasting save ask before saving refused overnight is Dan's decision by definition, so it is a row
-# the morning asks, never only a line under Saves waiting for you.
 quiet_night g72 40 no save
-check_eq "a save refused overnight is put to Dan as a row of its own (#4613)" \
+check_eq "a save refused overnight is handed to the morning as a row of its own (#4613)" \
   "look|||Save waiting for you: Always ask first., to ~/.claude/CLAUDE.md (aaaa1111 at 11:52 PM ET)." \
   "$(needs_rows "$WORK/g72/.claude/state/sleep/notes/g72.needs.json" | tr '\n' '|' | sed 's/|$//')"
 

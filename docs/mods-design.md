@@ -2487,8 +2487,8 @@ is still asked once at bedtime and closed if unanswered.
   GitHub at wake by the checks each entry was let through with, for each not already recorded as
   failed or ended, inside the one budget the report's reads of GitHub share, with what was held
   after a failure and what was let past it; before wake it asks GitHub nothing. A failed deploy, one
-  still unconfirmed at wake, and a record of deploys that could not be read are also rows of what
-  the morning puts to Dan (`needs.json`), ahead of every other row, since he reads the night there
+  still unconfirmed at wake, and a record of deploys that could not be read are also rows of
+  the morning (`needs.json`), asked only where one needs him (#5715), ahead of every other row, since he reads the night there
   and not in the report. A deploy check skipped beside a check that failed is a failed row. A
   repository's record that could not be read is a row naming that repository, ahead of the rest.
   A live deploy, a merge that deployed nothing and a merge GitHub shows unmerged are detail in the
@@ -2633,9 +2633,9 @@ filing itself and says which it left (#5715).
   put to Dan, in pickers after it or as steps card items, only what needs him and was not already
   put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
   not run, work that stopped partway. A limit at 100% and a lasting save held for Dan are each also
-  a Needs a look row, so they reach the one picker deterministically. A morning with no pickers of
-  its own counts as asking only once the judgment asks one (`asksOwn`), so an unanswered one is
-  asked again and an empty one says nothing.
+  a Needs a look row, asked only where a reason needs him and otherwise settled (#5715). A morning with no pickers of
+  its own and no proposed issue to file counts as having work left only once the judgment asks one
+  (`asksOwn`), so an unanswered one is asked again and an empty one says nothing.
   The mod watches that morning turn: a successful Read tool result on that exact path marks it
   judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
   keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
@@ -2684,7 +2684,7 @@ filing itself and says which it left (#5715).
   that names no session or whose session has closed is handed over by the session that ended sleep,
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
-  asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
+  taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
   command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
   the one morning picker (#4561, below), and the tool settles the others (#5715). A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.

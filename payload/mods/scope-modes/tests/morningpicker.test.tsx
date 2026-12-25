@@ -334,6 +334,8 @@ test('naming the proposed issues left unfiled needs no row, and is kept even whe
   expect(alone.deny).toBeUndefined()
   expect(alone.result).toContain('1.1 is kept as left unfiled')
   expect(alone.result).toContain('4.1 still waits')
+  const unheld = await tool4561($, { unfiled: ['1.9'] }, 'm1b')
+  expect(`${unheld.deny ?? ''}${unheld.result ?? ''}`).toContain('no proposed issue is held under that number')
   const refused = await tool4561($, { rows: [], unfiled: ['1.1'] }, 'm2')
   expect(refused.deny).toContain('4.1 is missing')
   expect(refused.deny).toContain('1.1 is kept as left unfiled')

@@ -64,12 +64,6 @@ export type ProposalState =
   | { state: 'held'; by: string; at: number; next: number }
   | { state: 'free'; next: number }
 
-/**
- * What a proposal's entries, by number, say of it now. Filed is for good. Otherwise the latest claim
- * decides: this session's own is its own; another's holds while its session is open (or the
- * registry cannot be read) and it is younger than CLAIM_MS; anything else is free. `next` is the
- * number the next entry takes: an entry that cannot be read decides nothing but keeps its number.
- */
 export const judgeProposal = (entries: Readonly<Record<string, string>>, self: string, open: ReadonlySet<string> | null, now: number): ProposalState => {
   const read = Object.entries(entries)
     .map(([n, text]) => ({ n: Number(n), e: entryOf(text) }))

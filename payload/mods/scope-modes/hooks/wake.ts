@@ -510,7 +510,6 @@ export const morningPrompt = (o: {
 /** How the session that ends the night is told to read its whole report with the Read tool (#4613). */
 const READ_REPORT = (path: string) => `read the whole night's report at ${path} with the Read tool`
 
-/** The opening of the morning's paragraph that has the session judge the night's report (#4613). */
 const PROPOSED_OPENING = 'Proposed issues:'
 const JUDGE_OPENING = "Dan does not read the night's report, so this session judges it for him"
 

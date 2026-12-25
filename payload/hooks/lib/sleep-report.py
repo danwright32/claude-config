@@ -1112,10 +1112,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         out.extend(tail)
         out.append("")
 
-    # A merge that deployed overnight is live for customers before anyone reads this, so how each
-    # deploy ended leads the report (#4920). A night with no such merge has no such section. The
-    # rows that ask something of Dan lead what the morning puts to him too, which is where he reads
-    # the night (#4613); they are rows of this section alone, so each is on the page once.
     deploy_look = [d["text"] for d in deploys or [] if d["look"]]
     if deploys:
         section("Overnight deploys", [d["text"] for d in deploys])
@@ -1169,8 +1165,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     # check that did not run, said as such, never read as a quiet night (L13).
     if final and not any(n["kind"] in CHECK_KINDS for n in notes):
         look.insert(0, "The overnight check left no record that it ran, so what was done on GitHub overnight was not read.")
-    # A limit reached overnight needs Dan (#4613): he no longer reads the report, so it is a row
-    # the morning puts to him, never only a line under Limits and usage.
     peak = limit_peaks(notes)
     for k in limit_order(peak):
         pct, by, at = peak[k]
@@ -1881,7 +1875,7 @@ def needs_path(notes_file):
 
 def _write_needs(path, record, rows, final, now):
     """The whole night's Needs a look and Parked and failed rows, as one JSON file the scope modes
-    mod reads when sleep ends, so each is put to Dan rather than left in the report. Written at
+    mod reads when sleep ends, so the session takes each up and asks only what needs Dan. Written at
     every render, whole, from the build that wrote the report; `final` says whether it was the wake
     render, before which Needs a look lacks what only the end of the night can show."""
     body = {"v": 1, "generation": record.get("generation"), "final": bool(final), "at": now, "rows": rows}

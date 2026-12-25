@@ -2558,7 +2558,7 @@ const numberOffered = (dir: string | null): string => {
 
 const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | null> => {
   const dir = offeredByNumber.get(n)
-  if (dir === undefined) return 'it is no proposed issue this session offered'
+  if (dir === undefined) return 'no proposed issue is held under that number (it may have been offered with no title, or before the mods were reloaded)'
   const r = await addEntry($, dir, null, (at, by) => unfiledEntry(by, at), s => s.state === 'filed' || s.state === 'declined' || s.state === 'unfiled')
   if ('error' in r) return r.error
   return !r.added && r.state.state === 'filed' ? FILED_ALREADY : null
@@ -2977,7 +2977,6 @@ const reportUnreadRef = { plugin: 'scope-modes', key: 'reportUnread' } as const
 // Kept in $.state too, so a reload between the morning turn and his next message still asks again
 // (lessons review); undefined until read from there.
 let morningLeftUnanswered: boolean | undefined
-// `prompt` is the morning's text: only one that asks something can leave a picker unanswered.
 const watchMorningPickers = (prompt: string) => {
   const reportToRead = morningJudge !== null && prompt.includes(morningJudge) ? morningJudge : undefined
   morningPickers = { answered: 0, unanswered: 0, asks: asksOwn(prompt), ...(reportToRead ? { judge: reportToRead, judged: false } : {}) }
@@ -6640,7 +6639,6 @@ export const register: Register = on => {
       const asked = mp.asks || mp.answered + mp.unanswered > 0
       // How many pickers this morning turn asked, for the next night's report (#4561).
       if (asked) await noteMorningCount($, morningIo($), morningGeneration, mp.answered + mp.unanswered)
-      // Only a morning that asked something can leave a picker unanswered (lessons review).
       if (asked && (mp.unanswered > 0 || e.reason !== 'answer')) await setLeftUnanswered($, true)
       // The night's report left unread (#4613) is said now and put to Dan with his next message here.
       if (mp.judge !== undefined && !mp.judged) {
