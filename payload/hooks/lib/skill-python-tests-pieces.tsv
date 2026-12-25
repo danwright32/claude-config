@@ -19,6 +19,7 @@
 2	14	verification-guides/scripts/test_run_session_method.py
 2	1	audit-sessions/test_extract_friction.py
 2	1	reel-plan/scripts/test_push_to_notes.py
+2	2	verification-guides/scripts/test_check_edit_hold.py
 3	78	verification-guides/scripts/test_run_session.py
 3	19	verification-guides/scripts/test_verification.py
 3	19	verification-guides/scripts/test_run_session_left.py
@@ -29,6 +30,7 @@
 3	2	slack-alerts/tests/test_check_alert.py
 3	2	verification-guides/scripts/test_kernel_readings.py
 3	1	coffee-profile/tests/test_analyze.py
+3	18	verification-guides/scripts/test_guide_from_base.py
 4	68	verification-guides/scripts/test_run_session_lifecycle.py
 4	44	verification-guides/scripts/test_run_session_cutoff.py
 4	1	verification-guides/scripts/test_run_session_lineage.py
