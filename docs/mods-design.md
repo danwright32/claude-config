@@ -4241,10 +4241,12 @@ follows is the half that shipped, then what was dropped and why.
 The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
 checking a suite's syntax was held for every file the suite's text writes or hands on. The script
 is no longer read where the shell only checks it (rules.ts `onlyChecksSyntax`, asked by
-`scriptOf`): `sh`, `bash`, `zsh`, `dash` or `ksh`, named by its bare name or by its path under /bin
-or /usr/bin (`/bin/bash`, `/usr/bin/zsh`) and by no other path (`./bash`, `tools/bash`,
-`/opt/homebrew/bin/bash`), with at least one option word before the script, every one of them a
-cluster of the letters e, n, u and x after one `-`, and an n among them. Every word of the check
+`scriptOf`): the shell is bash, named `bash` or `/bin/bash` and by no other word (`/usr/bin/bash`,
+`./bash`, `tools/bash`, `/opt/homebrew/bin/bash`), with at least one option word before the
+script, every one of them a cluster of the letters e, n, u and x after one `-`, and an n among
+them. A `-n` check by `sh`, `zsh`, `dash` or `ksh` is read as a run, as on main (decided
+2026-12-25 after the third review): each reads startup files of its own, and one shell is one set
+of rules to get right. Every word of the check
 is plain (letters, digits and `_@.,:=+%/-`) or a redirect: a word holding a variable, a space, a
 pattern character, a bracket, a brace or a tilde leaves the command read as a run, since what the
 shell makes of that word can undo the `-n`, name another script or run code (`bash -n $OPT x.sh`,
@@ -4309,7 +4311,12 @@ made `bash -n x.sh` run x.sh or a stand in for the shell:
   (`while bash -n x.sh; do PATH=...; done`);
 - a file read in before the outer shell starts: `BASH_ENV=defs.sh bash run-checks.sh`, and a
   `.zshenv` under `ZDOTDIR`, each defining a function named bash, made the `bash -n x.sh` inside
-  run-checks.sh run x.sh, which is why a check inside a script is read as a run again.
+  run-checks.sh run x.sh, which is why a check inside a script is read as a run again;
+- bash's `jobs -x`, which runs the words after it as a command in the shell itself, a builtin
+  included (`jobs -x . lib.sh`, `jobs -x export PATH=...`, `jobs -x hash -p stub bash`). The third
+  review found it on the build of earlier that day, which held no `jobs`: that build's list was
+  checked only by handing each builtin an assignment, and `jobs -x` sets nothing itself, it runs
+  the builtin that does.
 
 zsh also assigns a variable where no assignment is written: in a count (`shift PATH++`,
 `exit PATH=5`), in `test -t PATH=5`, in a subscript (`$argv[PATH=5]`), in `${PATH::=v}` wherever a
@@ -4330,14 +4337,22 @@ or after it:
   with `assignments`. Any variable holds, since a list of the ones that matter (PATH, BASH_ENV,
   ENV, ZDOTDIR, fpath) is a list that can miss one;
 - runs behind `command`, `builtin` or `exec`, or starts with a word that is not plain (`[`, `[[`,
-  `{`, `(`, a redirect);
-- starts with a builtin or reserved word that defines, reads in, sets or looks up a name
-  (`REAIMS`): alias, unalias, source, `.`, eval, trap, autoload, function, functions, unfunction,
-  zcompile, enable, disable, zmodload, emulate, hash, rehash, unhash, set, setopt, unsetopt, shopt,
-  export, declare, typeset, local, private, readonly, float, integer, read, readarray, mapfile,
-  getopts, getln, let, unset, vared, print, printf, wait, zparseopts, zformat, zregexparse, zstyle,
-  select, foreach, case, sched, fc, r, history, builtin, command, exec, noglob, nocorrect, repeat,
-  coproc, `-`, compgen, complete, compopt, bind and test;
+  `{`, `(`, a redirect) or that starts with `=`, which zsh replaces with a program's path;
+- starts with a builtin or reserved word that defines, reads in, sets or looks up a name, or runs
+  its own words as a command (`REAIMS`): alias, unalias, source, `.`, eval, trap, autoload,
+  function, functions, unfunction, zcompile, enable, disable, zmodload, emulate, hash, rehash,
+  unhash, set, setopt, unsetopt, shopt, export, declare, typeset, local, private, readonly, float,
+  integer, read, readarray, mapfile, getopts, getln, let, unset, vared, print, printf, wait,
+  zparseopts, zformat, zregexparse, zstyle, select, foreach, case, sched, fc, r, history, builtin,
+  command, exec, noglob, nocorrect, repeat, coproc, `-`, compgen, complete, compopt, bind, test,
+  jobs, zle, bindkey, pushln and nameref; the twelve completion builtins (compctl, compcall,
+  compadd, compset, comparguments, compdescribe, compfiles, compgroups, compquote, comptags,
+  comptry, compvalues); and the builtins zsh's modules add that take a variable's name or run a
+  command (zpty, zftp, ztcp, zsocket, zstat, stat, strftime, zselect, zsystem, sysopen, sysread,
+  sysseek, syswrite, syserror, zcurses, clone, getrandom, pcre_compile, pcre_study, pcre_match,
+  zgetattr, zsetattr, zdelattr, zlistattr, ztie, zuntie, zgdbmpath). A name holds whatever its
+  options (`jobs` alone is held, not only `jobs -x`), since an option letter can hide in a
+  cluster;
 - is `shift`, `break`, `continue`, `return`, `exit`, `bye` or `logout` with anything but digits
   after it;
 - is a `for` whose variable is anything but one lower case letter followed by `in` (`for PATH in`,
@@ -4347,20 +4362,54 @@ or after it:
   subscript after a `$`, or a backtick, outside single quotes;
 - carries a here document whose word is not quoted and whose body holds a `$` or a backtick.
 
-The names were checked against what each shell reports as its builtins (zsh 102, bash 58). Every
-one not in the list was run with an assignment in its arguments, and so were the plain expansions
-of a word, 136 runs between the two shells: 125 set nothing, 6 stopped on an error before the
-variable could be read back (a pattern with no match, a count bash refuses), and 5 set it, which
-were the two controls (`shift zzq++`, `return zzq=5`) and zsh's `test -t zzq=5` three ways. That
-is why `test` is in the list.
+How the list was checked, in two passes, and what neither covers. The first pass (the build of
+earlier on 2026-12-25) took what each shell reports as its builtins (zsh 102, bash 58) and ran
+every one not in the list with an assignment as its argument, and the plain expansions of a word
+too, 136 runs: 125 set nothing, 6 stopped on an error before the variable could be read back, and
+5 set it, which were the two controls (`shift zzq++`, `return zzq=5`) and zsh's `test -t zzq=5`
+three ways, which is why `test` is in the list. That pass tried no option, so it could not see
+`jobs -x`. The second pass, after the third review, went option by option:
+
+- every builtin in the two manuals installed here (bash 3.2.57, zsh 5.9) was read for an option or
+  an argument that runs a command, reads a file in, or takes a variable's name, and each one found
+  is in the list. bash's were already there but for `jobs -x`: `.`, source, eval, exec, command,
+  builtin, trap, enable (`-f` loads a file), fc (`-e`, `-s`), mapfile and readarray (`-C`), read
+  (`-e`, `-a`), complete and compgen (`-C`, `-F`, `-W`), bind (`-x`), hash (`-p`), wait, coproc,
+  printf (`-v`). `time` is looked past by mod-kit, so the command after it is the one judged
+  (`time -p hash -p ...` is held as `hash`). zsh's line editor and completion builtins were added
+  (zle, bindkey, pushln and the twelve named above), and so were the builtins of its modules,
+  listed by loading each of the 37 installed modules in a fresh zsh and reading what it added
+  (zsh/zftp does not load here, so `zftp` is from the manual). A fresh zsh answers to none of the
+  module builtins (`strftime`, `zpty`, `zstat` and the rest report as not found until `zmodload`,
+  itself held, and `stat` is the program), and they are held by name all the same. The module
+  builtins left out take no variable's name and run nothing: cap, getcap, setcap, zprof, example,
+  and the file commands of zsh/files (chgrp, chmod, chown, ln, mkdir, mv, rm, rmdir, sync and their
+  `zf_` names), read from the manual and not run. `nameref` and `getrandom` come from the manual of
+  zsh 5.10, which is not installed here;
+- every builtin still not in the list (bash: `:`, bg, caller, cd, dirs, disown, echo, false, fg,
+  help, kill, popd, pushd, pwd, times, true, type, ulimit, umask; zsh adds chdir, echotc, echoti,
+  limit, log, ttyctl, unlimit, whence, where, which) was run with no option and with each of 56
+  option words (`-a` to `-z`, `-A` to `-Z`, `+a`, `+n`, `+x`, `--`), each with seven argument
+  shapes: an assignment, a name and a value, a number then an assignment, `export` then an
+  assignment, a program's path, two assignments, and `.` then a file. `kill` was run in eleven
+  forms that send no signal. 20,770 runs with the controls: none of those builtins set the
+  variable or ran the program, and the controls did (bash's `jobs -x` in all three of its shapes,
+  `printf -v`, `let`, `command`, zsh's `test -t`). `ulimit -n 1` left the shell unable to answer,
+  which is a limit it set on itself. `suspend` was not run (it stops the shell) and takes only
+  `-f`.
+
+Not covered: an option spelled as a word of more than one letter, a builtin of a shell version not
+installed here beyond the two named, and anything a loaded file adds that is not a builtin. The
+list names what is known to re-aim, so a builtin nobody knows of that does it is not held (L96).
 
 What that costs. These would be harmless and are held as on main: a test before the check
 (`[ -f x.sh ] && bash -n x.sh`, `test -f`, `[[ ]]`), a `{ }` group, a `case`, a `printf`, a loop
 variable longer than one letter, any word with a round bracket or a brace
-(`echo "SYNTAX (x)"`), and a script path holding a space or a tilde.
+(`echo "SYNTAX (x)"`), a script path holding a space or a tilde, a `stat` or a `jobs` on the
+line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`).
 
 What still runs unasked, each measured through the whole guard: a check alone, with `-e`, `-u` or
-`-x` beside the `-n`, by any of the five shells under the three spellings above, with the script
+`-x` beside the `-n`, by bash named `bash` or `/bin/bash`, with the script
 and any further plain words after it; several checks on one line; a check with `!` before it or
 `&` after it; a check after or before plain commands joined by `&&`, `||`, `;` or a new line
 (`cd payload/hooks && bash -n test-x.sh && echo syntax ok`, `git status --short; bash -n x.sh`,
@@ -4396,7 +4445,11 @@ option words read as a check are clusters of e, n, u and x.
 Not this change's matter, and recorded for an issue: on main a script runs unasked where a loop
 variable the reader leaves unexpanded stands before it or for it
 (`for f in -x; do bash $f x.sh; done`, and a loop followed by an assignment to its variable). The
-same shape undoes a check (`for f in +n; do bash -n $f x.sh; done`), on main as here.
+same shape undoes a check (`for f in +n; do bash -n $f x.sh; done`), on main as here. The third
+review's rows showed five more shapes main lets run with no check in them, recorded for an issue
+the same way: a redirect before the command word (`>/dev/null bash x.sh`), `cd -; bash x.sh`,
+`bash /dev/stdin < x.sh`, `jobs -x bash x.sh` and zsh's `=bash x.sh`. Each gets the same verdict
+here with the `-n` as without it, which is what the guard suite's row for them asserts.
 
 The handed name, built and dropped. The second half left out a screen file name a suite hands a
 function of its own (`removal no "jsx row" a.jsx before after`, the helper writing it under a
@@ -4426,7 +4479,8 @@ whole guard. Read again on 2026-12-25 for the rule as it shipped (36 files, 61 h
 recorded command, 59 of them dated 2026-12-24 or earlier, or undated): 4 of the 59 only check
 syntax, 28 checks between them (two are a loop over 10 and over 14 written out files, two are a
 quoted here document that edits a suite followed by 3 checks and by 1), and all 28 stay by
-`syntaxChecksStay` run over the recorded commands with both readings.
+`syntaxChecksStay` run over the recorded commands with both readings. Run again once the rule read
+only bash and held the wider list of names: the same 28 of 28 stay.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

@@ -1944,7 +1944,7 @@ export const MODULES_MAX = 32
 export const SHELL_DEPTH = 2
 
 const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
-const SHELL_WORD = /^(?:\/(?:usr\/)?bin\/)?(?:bash|sh|zsh|dash|ksh)$/
+const SHELL_WORD = /^(?:\/bin\/)?bash$/
 export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
   const at = words.indexOf(script, 1)
   const flags = at < 0 ? [] : words.slice(1, at)
@@ -1977,7 +1977,10 @@ const REAIMS = new Set([
   ...['hash', 'rehash', 'unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
   ...['export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
   ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history'],
-  ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test'],
+  ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],
+  ...['compctl', 'compcall', 'compadd', 'compset', 'comparguments', 'compdescribe', 'compfiles', 'compgroups', 'compquote', 'comptags', 'comptry', 'compvalues'],
+  ...['zpty', 'zftp', 'ztcp', 'zsocket', 'zstat', 'stat', 'strftime', 'zselect', 'zsystem', 'sysopen', 'sysread', 'sysseek', 'syswrite', 'syserror', 'zcurses', 'clone', 'getrandom'],
+  ...['pcre_compile', 'pcre_study', 'pcre_match', 'zgetattr', 'zsetattr', 'zdelattr', 'zlistattr', 'ztie', 'zuntie', 'zgdbmpath'],
 ])
 const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
 const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
@@ -1990,6 +1993,7 @@ const reaims = (c: RunCommand): boolean => {
     (c.behind ?? []).some(b => RUNS_BUILTINS.has(b)) ||
     !PLAIN_ELEMENT.test(first) ||
     ASSIGNS.test(first) ||
+    first.startsWith('=') ||
     REAIMS.has(first) ||
     (COUNTS.has(first) && c.words.slice(1).some(w => !/^[0-9]+$/.test(w))) ||
     (first === 'for' && !(third === 'in' && /^[a-z]$/.test(name))) ||

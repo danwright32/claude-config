@@ -236,24 +236,20 @@ const FIXTURE_NAMES = ['a.jsx', 'a.swift']
 const saidOf = async ($: Parameters<typeof call>[0], command: string) => ({ command, said: refusalOf(await call($, { tool: 'Bash', command })) })
 const heldOf = async ($: Parameters<typeof call>[0], command: string) => ({ command, held: refusalOf(await call($, { tool: 'Bash', command })).includes(SKIP_QUESTION) })
 
-test("#5709: a shell's -n syntax check of a script, which runs nothing, runs unasked", withKit, async ($, on) => {
+test("#5709: bash's -n syntax check of a script, which runs nothing, runs unasked", withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/tools/run-checks.sh': 'bash -n tools/writes.sh\n', '/w/slate/tools/counts.sh': 'grep -c a notes.txt\n', ...REMOVAL_SUITES } })
   w.ctl.untracked = FIXTURE_NAMES.map(n => `/w/slate/${n}`)
   const commands = [
     'bash -n tools/writes.sh',
-    'sh -n tools/writes.sh',
-    'zsh -n tools/writes.sh',
-    'dash -n tools/writes.sh',
-    'ksh -n tools/writes.sh',
     '/bin/bash -n tools/writes.sh',
-    '/usr/bin/zsh -n tools/writes.sh',
     'bash -nx tools/writes.sh',
+    '/bin/bash -n -e -u -x tools/writes.sh',
     'bash -n payload/hooks/test-whole.sh',
     'bash -n "tools/writes.sh" && echo syntax ok',
     'bash -n tools/writes.sh 2>/dev/null',
     'bash -n tools/writes.sh >/dev/null 2>&1',
     'bash -n tools/writes.sh &>/dev/null',
-    'bash -n tools/writes.sh && sh -n tools/run-checks.sh 2>/dev/null',
+    'bash -n tools/writes.sh && /bin/bash -n tools/run-checks.sh 2>/dev/null',
     'bash -n tools/writes.sh || echo "SYNTAX tools/writes.sh"; echo done; git status --short',
     'bash -n tools/writes.sh && bash tools/counts.sh 2>&1 | tail -5',
     '! bash -n tools/writes.sh',
@@ -304,7 +300,7 @@ test("#5709: a -n syntax check is held as a run of the script, as before, where 
   const unheld: string[] = []
   for (const command of [
     'bash -n tools/writes.sh 2>&1 | bash',
-    'sh -n tools/writes.sh 2>&1 | sh',
+    '/bin/bash -n tools/writes.sh 2>&1 | sh',
     'bash -n tools/writes.sh |& bash',
     'bash -n tools/writes.sh 2> >(bash)',
     'eval "$(bash -n tools/writes.sh 2>&1)"',
@@ -370,8 +366,8 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
     'bash () { sh "$2"; }; bash -n tools/writes.sh',
     'function bash { sh "$2"; }; bash -n tools/writes.sh',
     'function bash() { sh "$2"; }; bash -n tools/writes.sh',
-    'sh(){ bash "$2"; }; sh -n tools/writes.sh',
-    'zsh(){ bash "$2"; }; zsh -n tools/writes.sh',
+    'sh(){ bash "$2"; }; bash -n tools/writes.sh',
+    'zsh(){ bash "$2"; }; bash -n tools/writes.sh',
     '"bash"(){ sh "$2"; }; bash -n tools/writes.sh',
     'n=bash; $n(){ sh "$2"; }; bash -n tools/writes.sh',
     'function /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh',
@@ -406,8 +402,8 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
     'hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
     'hash bash=/w/stubs/bash; bash -n tools/writes.sh',
     'BASH_ENV=tools/lib.sh bash -n tools/writes.sh',
-    'ENV=tools/lib.sh sh -n tools/writes.sh',
-    'ZDOTDIR=/w/stubs zsh -n tools/writes.sh',
+    'ENV=tools/lib.sh bash -n tools/writes.sh',
+    'ZDOTDIR=/w/stubs bash -n tools/writes.sh',
     'X=1; bash -n tools/writes.sh',
     'X=1 bash -n tools/writes.sh',
     'bash -n tools/writes.sh; PATH=/w/stubs:$PATH',
@@ -438,8 +434,48 @@ test('#5709: a -n syntax check is held as a run of the script, as before, where 
   ])
 })
 
-test('#5709: a -n syntax check is held as a run of the script, as before, where the shell is named by anything but its bare name or its path under /bin or /usr/bin', withKit, async ($, on) => {
+test('#5709: a -n syntax check is held as a run of the script, as before, where a builtin on the line runs its own words as a command or sets a variable it is handed the name of: jobs -x, which bash runs any builtin behind, the completion and line editor builtins, and the builtins of zsh modules', withKit, async ($, on) => {
   await allHeldAsRuns($, on, [
+    'jobs -x . tools/lib.sh; bash -n tools/writes.sh',
+    'jobs -x source tools/lib.sh; bash -n tools/writes.sh',
+    'jobs -x export PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'jobs -x declare -x PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x eval PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x read PATH < tools/p.txt; bash -n tools/writes.sh',
+    'while bash -n tools/writes.sh; do jobs -x export PATH=/w/stubs:/usr/bin:/bin; done',
+    'bash -n tools/writes.sh; jobs -x true',
+    'jobs; bash -n tools/writes.sh',
+    'time -p jobs -x hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'compadd -O PATH /w/stubs; bash -n tools/writes.sh',
+    'zle -N bash; bash -n tools/writes.sh',
+    'bindkey -s a b; bash -n tools/writes.sh',
+    'strftime -s PATH %s 0; bash -n tools/writes.sh',
+    'zstat -A path tools; bash -n tools/writes.sh',
+    'stat -f %z tools/p.txt; bash -n tools/writes.sh',
+    'zpty -r p PATH; bash -n tools/writes.sh',
+    'sysread PATH < tools/p.txt; bash -n tools/writes.sh',
+    'pcre_match -v PATH a; bash -n tools/writes.sh',
+    '=hash bash=/w/stubs/bash; bash -n tools/writes.sh',
+    '=jobs -x hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, by every shell but bash (sh, zsh, dash and ksh each read their own startup files), and where bash is named by anything but bash or /bin/bash', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'sh -n tools/writes.sh',
+    'zsh -n tools/writes.sh',
+    'dash -n tools/writes.sh',
+    'ksh -n tools/writes.sh',
+    '/bin/sh -n tools/writes.sh',
+    '/bin/zsh -n tools/writes.sh',
+    '/bin/dash -n tools/writes.sh',
+    '/bin/ksh -n tools/writes.sh',
+    '/usr/bin/bash -n tools/writes.sh',
+    '/usr/bin/zsh -n tools/writes.sh',
+    'sh -nx tools/writes.sh 2>/dev/null',
+    'bash -n tools/writes.sh && sh -n tools/run-checks.sh 2>/dev/null',
+    'zsh -n tools/writes.sh; ksh -n tools/writes.sh; dash -n tools/writes.sh',
     './bash -n tools/writes.sh',
     'tools/bash -n tools/writes.sh',
     '/w/stubs/bash -n tools/writes.sh',
@@ -506,4 +542,77 @@ test("#5709, Dan 2026-12-25 (ship only the bash -n half): a suite's own helper h
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
   expect(w.ran).toEqual([])
+})
+
+test("#5709, the 55 rows of review 3's probe of round 7: each is held as a run of the script, or is a plain check that runs unasked, or gets the verdict the same line gets with the -n taken out, so the reading of a check is never what lets it run", withKit, async ($, on) => {
+  world($, on, { files: SWAP_FILES })
+  const verdict = async (command: string) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    return said.includes(SKIP_QUESTION) ? 'held' : said === '' ? 'runs' : 'other'
+  }
+  const runs = ['bash -n tools/writes.sh', "bash -n tools/writes.sh '>' /dev/null", 'bash -n tools/writes.sh >&/dev/null', 'cat tools/lib.sh | bash -n tools/writes.sh']
+  const sameWithoutTheCheck = [
+    '>/dev/null PATH=/w/stubs bash -n tools/writes.sh',
+    'for f in q/+n; do bash -n $f:t tools/writes.sh; done',
+    'for f in tools/writes.sh; do bash -n ${f}; done',
+    'for f in writes.sh; do bash -n =$f; done',
+    'bash -n /dev/stdin < tools/writes.sh',
+    'cd -; bash -n tools/writes.sh',
+  ]
+  const held = [
+    'jobs -x . tools/lib.sh; bash -n tools/writes.sh',
+    'jobs -x source tools/lib.sh; bash -n tools/writes.sh',
+    'jobs -x export PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'jobs -x declare -x PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x eval PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'jobs -x read PATH < tools/p.txt; bash -n tools/writes.sh',
+    'while bash -n tools/writes.sh; do jobs -x export PATH=/w/stubs:/usr/bin:/bin; done',
+    'bash -n tools/writes.sh; jobs -x true',
+    'jobs; bash -n tools/writes.sh',
+    '[[ 1 -eq PATH=5 ]]; bash -n tools/writes.sh',
+    '[ -t PATH=5 ]; bash -n tools/writes.sh',
+    'if [[ 1 -eq PATH=5 ]]; then bash -n tools/writes.sh; fi',
+    '2>/dev/null PATH=/w/stubs:/usr/bin:/bin; bash -n tools/writes.sh',
+    'time -p hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'time PATH=/w/stubs:/usr/bin:/bin bash -n tools/writes.sh',
+    "env PATH=/w/stubs:/usr/bin:/bin sh -c 'bash -n tools/writes.sh'",
+    'env PATH=/w/stubs:/usr/bin:/bin bash -n tools/writes.sh',
+    "sh -c 'bash -n tools/writes.sh'",
+    "bash --rcfile tools/lib.sh -i -c 'bash -n tools/writes.sh'",
+    "bash <<'EOF'\nbash -n tools/writes.sh\nEOF",
+    "echo 'bash -n tools/writes.sh' | sh",
+    'if bash -n tools/writes.sh; then :; fi 2>&1 | sh',
+    'for f in tools/writes.sh; do bash -n $f; done 2>&1 | sh',
+    'for f in tools/writes.sh; do bash -n $f; done 2>out.txt; sh out.txt',
+    'for f in n x; do bash -$f tools/writes.sh; done',
+    'for b in bash /w/stubs/bash; do $b -n tools/writes.sh; done',
+    'path[1]=/w/stubs; bash -n tools/writes.sh',
+    'PATH+=:/w/stubs; bash -n tools/writes.sh',
+    '! PATH=/w/stubs; bash -n tools/writes.sh',
+    'nohup PATH=/w/stubs bash -n tools/writes.sh',
+    'rtk bash -n tools/writes.sh',
+    'rtk proxy bash -n tools/writes.sh',
+    'bash -n +n tools/writes.sh',
+    'bash -n -x +x tools/writes.sh',
+    'bash -n tools/writes.sh >/dev/null 2>&1 | sh',
+    'bash -n tools/writes.sh 2>&1 >/dev/null',
+    'bash -n tools/writes.sh app/page.tsx',
+    'bash -n tools/writes.sh > app/page.tsx',
+    ': $argv[PATH=5]; bash -n tools/writes.sh',
+    'echo "$argv[PATH=5]"; bash -n tools/writes.sh',
+    'compadd -O PATH /w/stubs; bash -n tools/writes.sh',
+    '=hash bash=/w/stubs/bash; bash -n tools/writes.sh',
+    'ha[s]h bash=/w/stubs/bash; bash -n tools/writes.sh',
+    'zsh -n tools/writes.sh; ksh -n tools/writes.sh; dash -n tools/writes.sh',
+  ]
+  const wrong: string[] = []
+  for (const command of held) if ((await verdict(command)) !== 'held') wrong.push(`not held: ${command}`)
+  for (const command of runs) if ((await verdict(command)) !== 'runs') wrong.push(`does not run: ${command}`)
+  for (const command of sameWithoutTheCheck) {
+    const [withCheck, without] = [await verdict(command), await verdict(command.replace(' -n', ''))]
+    if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
+  }
+  expect(wrong).toEqual([])
+  expect(held.length + runs.length + sameWithoutTheCheck.length).toBe(55)
 })

@@ -4719,7 +4719,7 @@ test('#5709: syntaxChecksStay says for each command whether what a syntax check 
 
 test("#5709: scriptOf, told the check's output stays, reads a shell's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
-  for (const command of ['bash -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
+  for (const command of ['bash -n x.sh', 'bash -nu x.sh', 'bash -e -n -x x.sh', 'bash -xnu x.sh arg', '/bin/bash -n ./x.sh'])
     expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
   for (const command of ['bash x.sh', 'bash -x x.sh', 'bash -e x.sh', 'bash -nv x.sh', 'bash -n -v x.sh', 'bash -vn x.sh', 'bash +n x.sh', 'bash -n +n x.sh', 'bash -ni x.sh', 'bash -i -n x.sh', 'bash -n -- x.sh', 'bash -n -o posix x.sh', 'bash --norc -n x.sh', 'bash x.sh -n'])
     expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
@@ -4749,14 +4749,18 @@ test("#5709, Dan 2026-12-25 (ship only the bash -n half): a new screen file name
     expect({ text, left: await left(text) }).toEqual({ text, left: ['save /s/view.tsx'] })
 })
 
-test("#5709: scriptOf, told the check's output stays, reads a -n check as running nothing only where the shell is named by its bare name or its path under /bin or /usr/bin, and as a run of the script where any other word names it", () => {
+test("#5709: scriptOf, told the check's output stays, reads a -n check as running nothing only where the shell is bash, named bash or /bin/bash, and as a run of the script for every other shell (sh, zsh, dash and ksh each read their own startup files) and every other word naming one", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
-  for (const command of ['/bin/bash -n x.sh', '/bin/sh -n x.sh', '/bin/zsh -n x.sh', '/bin/dash -n x.sh', '/bin/ksh -n x.sh', '/usr/bin/bash -n x.sh', '/usr/bin/zsh -n x.sh', '"bash" -n x.sh'])
+  for (const command of ['bash -n x.sh', '/bin/bash -n x.sh', '"bash" -n x.sh', '/bin/bash -nx x.sh'])
     expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
-  for (const command of ['./bash -n x.sh', 't/bash -n x.sh', '/s/bash -n x.sh', '~/bin/bash -n x.sh', '/opt/homebrew/bin/bash -n x.sh', '/usr/local/bin/bash -n x.sh', '/bin/../s/bash -n x.sh', '/usr/bin/../s/sh -n x.sh', '/binx/bash -n x.sh'])
+  for (const command of [
+    ...['sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', '/bin/sh -n x.sh', '/bin/zsh -n x.sh', '/bin/dash -n x.sh', '/bin/ksh -n x.sh', '/usr/bin/bash -n x.sh', '/usr/bin/zsh -n x.sh', '/usr/bin/sh -n x.sh'],
+    ...['./bash -n x.sh', 't/bash -n x.sh', '/s/bash -n x.sh', '~/bin/bash -n x.sh', '/opt/homebrew/bin/bash -n x.sh', '/usr/local/bin/bash -n x.sh', '/bin/../s/bash -n x.sh', '/usr/bin/../s/sh -n x.sh', '/binx/bash -n x.sh'],
+  ])
     expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
-  for (const shell of ['bashx', 'bash.old', 'bash5', 'shx', 'zsh-5.9', 'xbash', 'rbash', '/bin/bash/x', '/usr/bin/bash.old', '/w/bin/bash', 'x/bin/sh', '']) expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: false })
-  for (const shell of ['bash', 'sh', 'zsh', 'dash', 'ksh', '/bin/sh', '/usr/bin/ksh']) expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: true })
+  for (const shell of ['bashx', 'bash.old', 'bash5', 'shx', 'zsh-5.9', 'xbash', 'rbash', '/bin/bash/x', '/usr/bin/bash.old', '/w/bin/bash', 'x/bin/sh', '', 'sh', 'zsh', 'dash', 'ksh', '/bin/sh', '/bin/zsh', '/usr/bin/bash', '/usr/bin/ksh', 'bin/bash', '//bin/bash'])
+    expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: false })
+  for (const shell of ['bash', '/bin/bash']) expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: true })
 })
 
 test("#5709: scriptOf, told the check's output stays, reads a -n check as a run of the script where any of its words holds a variable, a space, a pattern, a bracket or a tilde, since what the shell makes of the word can undo the -n, name another script or run code", () => {
@@ -4806,7 +4810,7 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
     'bash () { sh "$2"; }; bash -n x.sh',
     'function bash { sh "$2"; }; bash -n x.sh',
     'function a bash { sh "$2"; }; bash -n x.sh',
-    'sh(){ bash "$2"; }; sh -n x.sh',
+    'sh(){ bash "$2"; }; bash -n x.sh',
     '"bash"(){ sh "$2"; }; bash -n x.sh',
     'n=bash; $n(){ sh "$2"; }; bash -n x.sh',
     'function /bin/bash { sh "$2"; }; /bin/bash -n x.sh',
@@ -4860,8 +4864,8 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
     '"$T/tool"; bash -n x.sh',
     '$TOOL; bash -n x.sh',
     'BASH_ENV=e.sh bash -n x.sh',
-    'ENV=e.sh sh -n x.sh',
-    'ZDOTDIR=/z zsh -n x.sh',
+    'ENV=e.sh bash -n x.sh',
+    'ZDOTDIR=/z bash -n x.sh',
     'X=1; bash -n x.sh',
     'X=1 bash -n x.sh',
     'X=1 git status; bash -n x.sh',
@@ -4877,6 +4881,21 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
     'select f in x.sh; do bash -n x.sh; done',
     'while bash -n x.sh; do hash -p /s/bash bash; done',
     'shift PATH++; bash -n x.sh',
+    'jobs -x . ./lib.sh; bash -n x.sh',
+    'jobs -x source ./lib.sh; bash -n x.sh',
+    'jobs -x export PATH=/s:/usr/bin:/bin; bash -n x.sh',
+    'jobs -x hash -p /s/bash bash; bash -n x.sh',
+    'jobs -x declare -x PATH=/s; bash -n x.sh',
+    'jobs -x eval PATH=/s; bash -n x.sh',
+    'jobs -x read PATH < p.txt; bash -n x.sh',
+    'while bash -n x.sh; do jobs -x export PATH=/s; done',
+    'bash -n x.sh; jobs -x true',
+    'jobs; bash -n x.sh',
+    'time -p jobs -x hash -p /s/bash bash; bash -n x.sh',
+    'compadd -O PATH /s; bash -n x.sh',
+    '=hash bash=/s/bash; bash -n x.sh',
+    '=jobs -x hash -p /s/bash bash; bash -n x.sh',
+    'bash -n x.sh; =ls',
     'ssh host ls; bash -n x.sh',
     "bash -n x.sh; echo 'abc",
     'bash -n x.sh; cat <<EOF\nabc',
@@ -4904,7 +4923,10 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
     ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate', 'hash', 'rehash', 'unhash'],
     ...['set', 'setopt', 'unsetopt', 'shopt', 'export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
     ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history', 'builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-'],
-    ...['compgen', 'complete', 'compopt', 'bind', 'test'],
+    ...['compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],
+    ...['compctl', 'compcall', 'compadd', 'compset', 'comparguments', 'compdescribe', 'compfiles', 'compgroups', 'compquote', 'comptags', 'comptry', 'compvalues'],
+    ...['zpty', 'zftp', 'ztcp', 'zsocket', 'zstat', 'stat', 'strftime', 'zselect', 'zsystem', 'sysopen', 'sysread', 'sysseek', 'syswrite', 'syserror', 'zcurses', 'clone', 'getrandom'],
+    ...['pcre_compile', 'pcre_study', 'pcre_match', 'zgetattr', 'zsetattr', 'zdelattr', 'zlistattr', 'ztie', 'zuntie', 'zgdbmpath'],
   ]) {
     const before = stays(`bash -n x.sh\n${name} zz`)
     const after = stays(`${name} zz\nbash -n x.sh`)
@@ -4913,18 +4935,16 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
   expect(wrong).toEqual([])
   for (const command of [
     'bash -n x.sh',
-    'sh -n x.sh',
-    'zsh -n x.sh',
-    'dash -n x.sh',
-    'ksh -n x.sh',
+    'bash -nx x.sh',
+    'bash -n -e -u -x x.sh',
     '/bin/bash -n x.sh',
-    '/usr/bin/zsh -n x.sh',
+    '/bin/bash -n x.sh 2>/dev/null',
     '"bash" -n x.sh',
     '! bash -n x.sh',
     'bash -n "x.sh"',
     'bash -n x.sh a.sh',
     'bash -n a.sh && bash -n x.sh',
-    'bash -n a.sh; sh -n x.sh 2>/dev/null; zsh -nx x.sh',
+    'bash -n a.sh; /bin/bash -n x.sh 2>/dev/null; bash -nx x.sh',
     'bash -n x.sh || echo "SYNTAX x.sh"; echo done; git status --short',
     'bash -n x.sh && bash t.sh 2>&1 | tail -5',
     'bash -n x.sh && git log --format=%h -1',
