@@ -229,6 +229,18 @@ out="$(prompt r1)"
 says "and its end is said" "$out" "moving again"
 says "naming which direction moved" "$out" "receiving"
 
+echo "sync stuck notice: a red cost trend alarm is said once, and is not a stuck sync (#5725)"
+
+printf '%s aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa a drafts gate cost row is near its limit\n' "$(( NOW - 120 ))" > "$CLONE/.trend-alarm"
+out="$(prompt ta1)"
+says "a red cost trend alarm is reported" "$out" "a cost trend alarm is red"
+says "with the reason main gave" "$out" "a drafts gate cost row is near its limit"
+says "and that config still arrives" "$out" "Config still arrives here"
+never_says "and it is not described as a stuck receive" "$out" "receiving is stuck"
+out="$(prompt ta1)"
+silent "the next prompt is quiet" "$out"
+rm -f "$CLONE/.trend-alarm"
+
 echo "sync stuck notice: a watcher stuck on an older claude-sync is said at once, and so is its end (#1569)"
 
 # Fields as the watcher writes them: first refused tick, count, the script it runs, the newer one on

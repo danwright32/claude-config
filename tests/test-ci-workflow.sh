@@ -130,15 +130,18 @@ r="$(group_per_commit_on_main "$REAL")"
 # refused as before.
 STATUS_STEP="Say on the head whether every suite part passed"
 STATUS_POST='gh[[:space:]]+api[[:space:]]+-X[[:space:]]+POST[[:space:]]+"repos/\$REPO/statuses/\$SHA"'
+ALARM_STEP="Say on main whether a cost trend alarm is red"
+ALARM_POST='gh[[:space:]]+api[[:space:]]+-X[[:space:]]+POST[[:space:]]+"repos/\$REPO/statuses/\$MAIN_SHA"'
 cancel_writes_nothing(){ # cancel_writes_nothing <workflow> -> ok, or what it could leave half done
-  local code v out="" grants posts
+  local code v out="" grants posts alarms
   code="$(code_of "$1")"
   v="$(sed -n 's/^[[:space:]]*cancel-in-progress:[[:space:]]*//p' <<< "$code")"
   case "$v" in ''|false) echo ok; return ;; esac
   grants="$(grep -cE '^[[:space:]]*statuses:[[:space:]]*write[[:space:]]*$' <<< "$code")"
   posts="$(grep -oE "$STATUS_POST" <<< "$code" | grep -c .)"
-  if [ "$grants" -eq 1 ] && [ "$posts" -eq 1 ]; then
-    code="$(sed -E "/^[[:space:]]*statuses:[[:space:]]*write[[:space:]]*\$/d; s|$STATUS_POST| |" <<< "$code")"
+  alarms="$(grep -oE "$ALARM_POST" <<< "$code" | grep -c .)"
+  if [ "$grants" -eq 1 ] && [ "$posts" -eq 1 ] && [ "$alarms" -le 1 ]; then
+    code="$(sed -E "/^[[:space:]]*statuses:[[:space:]]*write[[:space:]]*\$/d; s|$STATUS_POST| |; s|$ALARM_POST| |" <<< "$code")"
   fi
   grep -qE '^[[:space:]]*(permissions:[[:space:]]*write-all|[a-z-]+:[[:space:]]*write)[[:space:]]*$|[{,][[:space:]]*[a-z-]+:[[:space:]]*write[[:space:]]*[,}]|permissions:[[:space:]]*write-all' <<< "$code" && out="$out a job may write through its token;"
   grep -qE 'secrets\.' <<< "$code" && out="$out it reads a secret, which can write somewhere else;"
@@ -212,6 +215,13 @@ status_fixture "$TMPROOT/status-other-grant.yml" 'statuses: write|contents: writ
 [ "$(cancel_writes_nothing "$TMPROOT/status-other-grant.yml")" != ok ] || bad="$bad another write permission beside the status one passed;"
 status_fixture "$TMPROOT/status-two-posts.yml" 'statuses: write' "$SP && $SP"
 [ "$(cancel_writes_nothing "$TMPROOT/status-two-posts.yml")" != ok ] || bad="$bad a second post passed;"
+AP='gh api -X POST "repos/$REPO/statuses/$MAIN_SHA" -f state=failure -f context=trend'
+status_fixture "$TMPROOT/status-and-alarm.yml" 'statuses: write' "$SP && $AP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-and-alarm.yml")" = ok ] || bad="$bad the one trend alarm post beside the head's status was refused: $(cancel_writes_nothing "$TMPROOT/status-and-alarm.yml");"
+status_fixture "$TMPROOT/status-two-alarms.yml" 'statuses: write' "$SP && $AP && $AP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-two-alarms.yml")" != ok ] || bad="$bad a second trend alarm post passed;"
+status_fixture "$TMPROOT/status-alarm-only.yml" 'statuses: write' "$AP"
+[ "$(cancel_writes_nothing "$TMPROOT/status-alarm-only.yml")" != ok ] || bad="$bad a trend alarm post with no status on the head passed;"
 status_fixture "$TMPROOT/status-and-issue.yml" 'statuses: write' "$SP && gh api -X POST repos/o/r/issues"
 [ "$(cancel_writes_nothing "$TMPROOT/status-and-issue.yml")" != ok ] || bad="$bad another write on the status post's own line passed;"
 status_fixture "$TMPROOT/status-and-comment.yml" 'statuses: write' "$SP && gh pr comment 1 --body x"
@@ -952,33 +962,24 @@ else
   [ -z "$bad" ] \
     && check "#4777 the fan in red only because a part failed says so under the helper's title, and only then" ok \
     || check "#4777 the fan in red only because a part failed says so under the helper's title, and only then" "${bad# }"
-  # Main's cold cost case (#3406): the deal job's answer turns the fan in red only when it is red,
-  # and an unmeasured, green or absent answer (every pull request run) leaves the verdict as it was.
   bad=""
-  for cs in red; do
-    COLD_STREAK="$cs" COLD_STREAK_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad '$cs' passed;"
-  done
-  for cs in green unmeasured ""; do
-    COLD_STREAK="$cs" COLD_STREAK_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
+  for cs in red green unmeasured ""; do
+    COLD_STREAK="$cs" COLD_STREAK_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad streak '$cs' failed;"
+    COST_DRIFT="$cs" COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad drift '$cs' failed;"
+    COLD_STREAK="$cs" COST_DRIFT="$cs" DEAL=success PARTS=failure bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a failed part beside '$cs' passed;"
+    COLD_STREAK="$cs" COST_DRIFT="$cs" DEAL=failure PARTS=skipped bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a failed deal beside '$cs' passed;"
   done
   [ -z "$bad" ] \
-    && check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" ok \
-    || check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" "${bad# }"
-  # The second check over main's last runs (#3863): its red turns the fan in red as the streak's
-  # does, and where both are red both are said, so neither hides behind the other's exit.
+    && check "#5725 a cost trend alarm never turns the fan in red, and never hides a failed deal or part" ok \
+    || check "#5725 a cost trend alarm never turns the fan in red, and never hides a failed deal or part" "${bad# }"
   bad=""
-  COST_DRIFT=red COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
-  for cs in green unmeasured ""; do
-    COST_DRIFT="$cs" COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
-  done
-  COLD_STREAK=red COLD_STREAK_WHY=why COST_DRIFT=green COST_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a red streak passed beside a green second check;"
-  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COST_DRIFT=red COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
-  case "$both" in *the-streak-why*the-drift-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COST_DRIFT=red COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" || bad="$bad both red failed;"
+  case "$both" in *"::error"*the-streak-why*"::error"*the-drift-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
   said="$(COST_DRIFT=unmeasured COST_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-drift-why*) ;; *) bad="$bad an unmeasured second check is not a warning naming why;" ;; esac
   [ -z "$bad" ] \
-    && check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" ok \
-    || check "#3863 the fan in is red when a drafts gate cost row ran slow over main's last runs, and only then" "${bad# }"
+    && check "#3863 the fan in's log names each red cost trend, both where both are red, and warns of one not measured" ok \
+    || check "#3863 the fan in's log names each red cost trend, both where both are red, and warns of one not measured" "${bad# }"
   # The runner wait over main's last runs (#4523): slow is a warning in the log and a line on the
   # summary page and never turns the fan in red, unmeasured is a warning saying why, and beside a
   # red cost rows answer both are said.
@@ -990,7 +991,7 @@ else
   said="$(GITHUB_STEP_SUMMARY="$TMPROOT/wait-summary" RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning title=Runs waited too long for a runner"*the-wait-why*) ;; *) bad="$bad a slow runner wait is not a warning naming why: $(tr '\n' '|' <<< "$said" | cut -c1-300);" ;; esac
   grep -qF 'the-wait-why' "$TMPROOT/wait-summary" || bad="$bad a slow runner wait left no line on the summary page;"
-  both="$(COST_DRIFT=red COST_DRIFT_WHY=the-drift-why RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad a red cost rows answer beside a slow wait passed;"
+  both="$(COST_DRIFT=red COST_DRIFT_WHY=the-drift-why RUNNER_WAIT=slow RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" || bad="$bad a red cost rows answer beside a slow wait failed;"
   case "$both" in *the-drift-why*the-wait-why*) ;; *) bad="$bad beside a red cost rows answer it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
   said="$(RUNNER_WAIT=unmeasured RUNNER_WAIT_WHY=the-wait-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
   case "$said" in *"::warning"*the-wait-why*) ;; *) bad="$bad an unmeasured runner wait is not a warning naming why;" ;; esac
@@ -2866,6 +2867,90 @@ else
   [ -z "$bad" ] \
     && check "#5018 a head that is not a whole commit id is posted on nowhere, and the fan in is red" ok \
     || check "#5018 a head that is not a whole commit id is posted on nowhere, and the fan in is red" "${bad# }"
+fi
+
+alarm_wired(){
+  local out="" lines want cond
+  cond="$(steps_of "$1" suite | awk -F '\t' -v n="$ALARM_STEP" '$1 == n { print $2 }')"
+  for want in '!cancelled()' "github.event_name == 'push'" "github.ref == 'refs/heads/main'" \
+    "needs.deal.outputs.cold-streak != ''" "needs.deal.outputs.cost-drift != ''"; do
+    grep -qF -- "$want" <<< "$cond" || out="$out it does not run on [$want];"
+  done
+  lines="$(step_lines "$1" suite "$ALARM_STEP")"
+  grep -q 'continue-on-error' <<< "$lines" && out="$out an alarm that could not be posted would leave the fan in green;"
+  for want in 'MAIN_SHA: ${{ github.sha }}' 'GH_TOKEN: ${{ github.token }}' 'REPO: ${{ github.repository }}' \
+    'COLD_STREAK: ${{ needs.deal.outputs.cold-streak }}' 'COST_DRIFT: ${{ needs.deal.outputs.cost-drift }}' \
+    'RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'; do
+    grep -qF -- "$want" <<< "$lines" || out="$out no $want;"
+  done
+  [ "$(grep -oE "$ALARM_POST" <<< "$lines" | grep -c .)" = 1 ] || out="$out the step does not make the one alarm post;"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+check "#5725 a push to main posts its cost trend alarm on its own commit, and cannot fail quietly" "$(alarm_wired "$REAL")"
+wf_refuses "#5725 refused: a trend alarm that a run off main could post" alarm_wired \
+  "s/ && github\.ref == 'refs\/heads\/main'//" "it does not run on [github.ref"
+wf_refuses "#5725 refused: a trend alarm step that may fail and leave the fan in green" alarm_wired \
+  's/^(          )MAIN_SHA: (.*)$/\1MAIN_SHA: \2\
+        continue-on-error: true/' "would leave the fan in green"
+
+al_lines="$(step_lines "$REAL" suite "$ALARM_STEP")"
+al_body="$(step_run_body "$REAL" suite "$ALARM_STEP")"
+al_ctx="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<< "$al_lines" | sed 's/[[:space:]]*$//')"
+alarm_run(){
+  : > "$ST/calls"
+  al_out="$(cd "$ST" && PATH="$ST/bin:$PATH" COLD_STREAK="$1" COST_DRIFT="$2" MAIN_SHA="${3-$ST_SHA}" REPO=acme/widget GH_TOKEN=stand-in \
+    RUN_URL=https://github.com/acme/widget/actions/runs/4242 CONTEXT="$al_ctx" bash -e -c "$al_body" 2>&1)"; al_rc=$?
+  al_calls="$(grep -c . "$ST/calls")"
+}
+alarmed(){
+  local want="$1" w; shift
+  [ "$al_rc" -eq 0 ] && [ "$al_calls" -eq 1 ] || return 1
+  for w in "api -X POST repos/acme/widget/statuses/$ST_SHA " "-f state=$want " "-f context=$al_ctx " \
+    "-f target_url=https://github.com/acme/widget/actions/runs/4242" "$@"; do
+    grep -qF -- "$w" "$ST/calls" || return 1
+  done
+}
+COLD_WORDS="the cold cost case went unmeasured too long"
+DRIFT_WORDS="a drafts gate cost row is near its limit or unanswered too long"
+if [ -z "$al_body" ] || [ -z "$al_ctx" ]; then
+  check "#5725 the trend alarm step was found to run, under a fixed name" "no run body or no CONTEXT under '$ALARM_STEP'"
+else
+  [ "$al_ctx" != "$st_ctx" ] \
+    && check "#5725 the trend alarm has a name of its own, so it never replaces the status main's rule requires" ok \
+    || check "#5725 the trend alarm has a name of its own, so it never replaces the status main's rule requires" "both are '$al_ctx'"
+  bad=""
+  alarm_run red green; alarmed failure "$COLD_WORDS" || bad="$bad a red streak: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  grep -qF "$DRIFT_WORDS" "$ST/calls" && bad="$bad a red streak alone named the cost rows;"
+  alarm_run green red; alarmed failure "$DRIFT_WORDS" || bad="$bad a red drift: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  alarm_run red red; alarmed failure "$COLD_WORDS" "$DRIFT_WORDS" || bad="$bad both red: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  desc="$(sed -n 's/.*-f description=\(.*\) -f target_url=.*/\1/p' "$ST/calls")"
+  { [ -n "$desc" ] && [ "${#desc}" -le 140 ]; } || bad="$bad the longest description is ${#desc} characters, and GitHub takes 140;"
+  alarm_run unmeasured red; alarmed failure "$DRIFT_WORDS" || bad="$bad red beside unmeasured: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  [ -z "$bad" ] \
+    && check "#5725 either cost trend alarm is posted red on main's commit, naming each one that is red" ok \
+    || check "#5725 either cost trend alarm is posted red on main's commit, naming each one that is red" "${bad# }"
+  bad=""
+  alarm_run green green; alarmed success || bad="$bad both green: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  alarm_run unmeasured green; { alarmed success && grep -q 'not measured' "$ST/calls"; } || bad="$bad one unmeasured: rc=$al_rc calls=[$(cat "$ST/calls")] $al_out;"
+  [ -z "$bad" ] \
+    && check "#5725 a run with no red alarm posts a pass, which replaces a red one an earlier run of that commit left" ok \
+    || check "#5725 a run with no red alarm posts a pass, which replaces a red one an earlier run of that commit left" "${bad# }"
+  FAKE_GH_FAIL=1 alarm_run green red
+  { [ "$al_rc" -ne 0 ] && grep -q '::error title=' <<< "$al_out" && grep -q '403' <<< "$al_out" && grep -qF "$DRIFT_WORDS" <<< "$al_out"; } \
+    && check "#5725 a red alarm GitHub refuses turns the fan in red, naming the alarm and what GitHub said" ok \
+    || check "#5725 a red alarm GitHub refuses turns the fan in red, naming the alarm and what GitHub said" "rc=$al_rc $al_out"
+  FAKE_GH_FAIL=1 alarm_run green green
+  { [ "$al_rc" -eq 0 ] && grep -q '::warning title=' <<< "$al_out" && grep -q '403' <<< "$al_out"; } \
+    && check "#5725 a pass GitHub refuses is a warning, since no alarm was lost" ok \
+    || check "#5725 a pass GitHub refuses is a warning, since no alarm was lost" "rc=$al_rc $al_out"
+  bad=""
+  for sha in "" "refs/heads/main" "bbbb0000"; do
+    alarm_run green red "$sha"
+    { [ "$al_rc" -ne 0 ] && [ "$al_calls" -eq 0 ]; } || bad="$bad commit '$sha': rc=$al_rc calls=$al_calls;"
+  done
+  [ -z "$bad" ] \
+    && check "#5725 a commit that is not a whole commit id gets no alarm, and the fan in is red" ok \
+    || check "#5725 a commit that is not a whole commit id gets no alarm, and the fan in is red" "${bad# }"
 fi
 
 echo "passed: $pass, failed: $fail"

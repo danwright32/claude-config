@@ -208,7 +208,8 @@ jobs:
       # tools/gate-cost-rows.py: red when some row's middle share of its limit over the newest nine
       # runs with a reading of it is past that row's line, unmeasured when a row had fewer than
       # nine. suite-live is held only so, with a line of its own, so a sustained rise in what
-      # judging this tree's suite costs turns main red while no pull request fails on it (#4870).
+      # judging this tree's suite costs turns the cost trend alarm red while no pull request fails
+      # on it (#4870).
       # The walk reads nine trees where the streak often stopped at one, each three API calls and
       # one download, inside the same 150 seconds. A cost row on warn only in tools/gate-cost-rows.py
       # (#4991) prints a warning past its line and turns nothing red, until nine runs carry what its
@@ -1020,7 +1021,7 @@ jobs:
     timeout-minutes: 35
     # Read only access to the Actions API, for this run's own jobs and how long each waited for a
     # runner (claude-config#4355), the workflow's contents: read token being unable to. And leave
-    # to write a commit status, for the last step alone: the one write this file grants. A pull
+    # to write a commit status: the head's, and on a push to main the cost trend alarm's. A pull
     # request from a fork gets a read only token whatever is asked for here, so its head can never
     # carry the status.
     permissions:
@@ -1054,16 +1055,13 @@ jobs:
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi
-          # Main's cold cost streak and every drafts gate cost row (#3406, #3863, #4370), both
-          # answered by the deal job on a push to main only. Each red is said before the step ends, so one never hides the other.
-          cold=0
           case "$COLD_STREAK" in
-            red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY"; cold=1 ;;
+            red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY" ;;
             unmeasured) echo "::warning title=Cold cost case streak not measured::$COLD_STREAK_WHY" ;;
             green) echo "Cold cost case on main: $COLD_STREAK_WHY" ;;
           esac
           case "$COST_DRIFT" in
-            red) echo "::error title=Drafts gate cost rows over main's last runs, near a limit or unanswered too long::$COST_DRIFT_WHY"; cold=1 ;;
+            red) echo "::error title=Drafts gate cost rows over main's last runs, near a limit or unanswered too long::$COST_DRIFT_WHY" ;;
             unmeasured) echo "::warning title=Drafts gate cost rows over main's last runs not measured::$COST_DRIFT_WHY" ;;
             green) echo "Drafts gate cost rows over main's last runs: $COST_DRIFT_WHY" ;;
           esac
@@ -1077,7 +1075,6 @@ jobs:
             unmeasured) echo "::warning title=Runner wait over main's last runs not measured::$RUNNER_WAIT_WHY" ;;
             green) echo "Runner wait over main's last runs: $RUNNER_WAIT_WHY" ;;
           esac
-          [ "$cold" -eq 0 ] || exit 1
 
       # On a reuse (claude-config#2690) the verdict above still runs, and this says, in the log and
       # on the run's summary page, which run and commit the green stands on. Nothing below runs.
@@ -1245,6 +1242,40 @@ jobs:
         with:
           path: ~/.cache/claude-config-untested
           key: claude-config-untested-main-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Say on main whether a cost trend alarm is red
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.deal.outputs.cold-streak != '' || needs.deal.outputs.cost-drift != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAIN_SHA: ${{ github.sha }}
+          CONTEXT: cost trend
+          COLD_STREAK: ${{ needs.deal.outputs.cold-streak }}
+          COST_DRIFT: ${{ needs.deal.outputs.cost-drift }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          red=""
+          if [ "$COLD_STREAK" = red ]; then red="the cold cost case went unmeasured too long"; fi
+          if [ "$COST_DRIFT" = red ]; then red="${red:+$red; }a drafts gate cost row is near its limit or unanswered too long"; fi
+          if [ -n "$red" ]; then
+            state=failure; says="$red"
+          elif [ "$COLD_STREAK" = green ] && [ "$COST_DRIFT" = green ]; then
+            state=success; says="every cost trend is within its line"
+          else
+            state=success; says="no cost trend alarm is red, and at least one trend was not measured"
+          fi
+          if ! [[ "$MAIN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Cost trend alarm not posted::'$MAIN_SHA' is not a whole commit id, so nothing was posted. The answer was: $says."
+            exit 1
+          fi
+          if answer="$(gh api -X POST "repos/$REPO/statuses/$MAIN_SHA" -f state="$state" -f context="$CONTEXT" -f description="$says" -f target_url="$RUN_URL" 2>&1)"; then
+            echo "Posted '$CONTEXT' as $state on $MAIN_SHA: $says."
+          elif [ "$state" = failure ]; then
+            echo "::error title=Cost trend alarm not posted::GitHub refused it, so this job is red in its place. The alarm: $says. GitHub said: $(tr '\n' ' ' <<< "$answer")"
+            exit 1
+          else
+            echo "::warning title=Cost trend answer not posted::No alarm is red. GitHub said: $(tr '\n' ' ' <<< "$answer")"
+          fi
 
       # AFTER EVERY STEP BUT THE STATUS POST, so only a full run whose every other step passed
       # records its tree for a later run to stand on (claude-config#2690), and never a run that

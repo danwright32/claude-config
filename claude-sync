@@ -293,6 +293,7 @@ SYNC_TURN_DIR="$SYNC_REPO/.sync-pr-turn.d"
 SEND_PUSH_REFUSED_FILE="$SYNC_REPO/.send-push-refused"
 CI_UNREADABLE_SINCE_FILE="$SYNC_REPO/.ci-unreadable-since"   # since when no CI verdict could be read (#327)
 CI_RED_SINCE_FILE="$SYNC_REPO/.ci-red-since"   # since when the shared repo's head has been red (#336)
+TREND_ALARM_FILE="$SYNC_REPO/.trend-alarm"
 # A change watcher running an older claude-sync than the one on disk, which cannot restart onto it
 # because that one is broken: "<first refused tick> <count> <runs> <on disk> <fault>" (#1569).
 WATCH_STALE_FILE="$SYNC_REPO/.watch-stale"
@@ -13892,6 +13893,42 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
   return 0
 }
 
+note_trend_alarm(){
+  local gh slug out why since=""
+  gh="$(sync_gh)"
+  slug="$(repo_slug)" || return 0
+  if ! out="$(run_bounded "$SYNC_PR_TIMEOUT" "$gh" api "repos/$slug/commits/$1/status" \
+        --jq '"read", (.statuses[] | select(.context == "cost trend" and .state != "success") | .description // "it gave no reason")' 2>/dev/null)" \
+      || [ "${out%%$'\n'*}" != read ]; then
+    echo "claude-sync: whether a cost trend alarm is red on the shared repo's newest commit (${1:0:8}) could not be read. The commit is applied as usual." >&2
+    return 0
+  fi
+  why="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
+  if [ -z "$why" ]; then
+    rm -f "$TREND_ALARM_FILE" 2>/dev/null || true
+    return 0
+  fi
+  since="$(awk 'NR==1{print $1}' "$TREND_ALARM_FILE" 2>/dev/null)"
+  case "$since" in ''|*[!0-9]*) since="$(date +%s)" ;; esac
+  printf '%s %s %s\n' "$since" "$1" "$why" > "$TREND_ALARM_FILE" 2>/dev/null || true
+  echo "claude-sync: a cost trend alarm is red on the shared repo's newest commit (${1:0:8}): $why. Its tests passed, so it is applied as usual." >&2
+  return 0
+}
+
+trend_alarm_record(){
+  local since="" sha="" why="" slug
+  [ -f "$TREND_ALARM_FILE" ] || return 0
+  read -r since sha why < "$TREND_ALARM_FILE" 2>/dev/null || true
+  case "$since" in ''|*[!0-9]*) since="" ;; esac
+  if [ -z "$since" ] || ! is_object_id "$sha" || [ -z "$why" ]; then
+    printf 'trend-alarm-unreadable\t-\t-\t%s\n' "the record of a cost trend alarm at $TREND_ALARM_FILE could not be read, so whether one is red cannot be told from it. The next shared commit this Mac takes in by itself replaces it."
+    return 0
+  fi
+  slug="$(repo_slug)" || slug=""
+  printf 'trend-alarm\t-\t%s\t%s\n' "$since" \
+    "a cost trend alarm is red on the shared repo's main: $why. First seen $(age_in_words "$(( $1 - since ))"), last seen on commit ${sha:0:8}. Config still arrives here. The commit's 'cost trend' status opens the run that names the reading${slug:+: https://github.com/$slug/commit/$sha}."
+}
+
 # WHY a rate limited verdict is unreadable, and until when (claude-config#593). Asked of the
 # rate_limit endpoint, which GitHub does not count against the limit. A primary limit has a reset
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
@@ -14040,7 +14077,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
   rd_told="$(awk 'NR==1{print $3}' "$CI_RED_SINCE_FILE" 2>/dev/null)"
   rm -f "$CI_RED_SINCE_FILE" 2>/dev/null || true
   case "$state" in
-    green) return 1 ;;
+    green) note_trend_alarm "$sha"; return 1 ;;
     red)
       # HOW LONG this has been going on, not just that it is (claude-config#336). Refusing a red
       # head is right and stays right, but a refusal with no bound on it means a shared repo that
@@ -16944,6 +16981,7 @@ sync_stuck_records(){
         esac ;;
     esac
   fi
+  trend_alarm_record "$now"
   send_refused_record "$now"
   sync_pr_stuck_record "$now"
   send_unsent_record "$now"

@@ -12922,6 +12922,17 @@ log, suite-live included (below), the scripts suite's budget row (how much of th
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
 hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
 
+**The cost trend alarm** (#5725). On a push to main, a red answer from this check, or from the
+cold cost streak above, posts a commit status of its own, `cost trend`, as failed on main's commit,
+naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
+`tested` status say only whether the suites passed. The automatic sync reads the checks, never the
+statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
+red. A Mac that takes such a commit in says so: in the run's own lines, in `claude-sync status`, and
+once in each session through `claude-sync stuck`, until a commit with no red alarm arrives. A red
+alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so an alarm is
+never lost in silence. A run with no red alarm posts a pass, since GitHub reads the newest status of
+a name.
+
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
 main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when the middle share is
@@ -12945,7 +12956,7 @@ of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves o
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
-turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+turns the cost trend alarm red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
 after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
 [<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
 each run's share, the middle of the last nine, one run's sd over the whole window and the line that
@@ -12957,7 +12968,7 @@ that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
 libs moves none of them. Measured on 2026-12-11 with one gate and only that input changed,
 today's `claude-sync` cost about a quarter more to judge than the reference commit's, which is
-what had turned main red. On the frozen input those rows sit well under their lines, which stay
+what had turned the alarm red. On the frozen input those rows sit well under their lines, which stay
 as they are until refit from nine main runs on it. The line has one home,
 `ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
 make every reading near it from it. This tree's own copy of the suite is judged cold on every run
@@ -13002,7 +13013,7 @@ unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 
-A row short of room is named before it turns main red (#4970). Once the walk has judged the rows
+A row short of room is named before it turns the cost trend alarm red (#4970). Once the walk has judged the rows
 it asks `python3 tools/gate-cost-rows.py room` of the same shares, and each row whose middle leaves
 under 5 percent of room against its line (`ROOM_PERCENT`) is named in one warning in the deal
 job's log, titled "Drafts gate cost rows short of room", with its room, its line and its middle.
@@ -15488,7 +15499,7 @@ reports a skipped job as passing under the job's own name, a required check incl
 skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
 the head, which once the draft is marked ready is until the new run's fan in job exists. The
 `suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
-granted to that job alone and the one write the file holds), on the head: for a pull request the
+granted to that job alone and the one write permission the file holds), on the head: for a pull request the
 branch's newest commit, not the merge commit GitHub tests. It says:
 
 - success only when the job's own steps, the deal and every part passed. A run that stood on an
@@ -15605,16 +15616,17 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there. The one write outside the run is
-the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
-a cancel lands before it or after it and never part way, a canceled run posts a failure on the
-head it was for, and a head left with no status is held by main's rule.
+still starts on a canceled run, and its first step fails there. Two writes land outside the run,
+each a commit status sent as a single request, so a cancel lands before it or after it and never
+part way. One is `tested` (claude-config#5018), sent by the fan in's last step: a canceled run posts
+a failure on the head it was for, and a head left with no status is held by main's rule. The other
+is `cost trend` (claude-config#5725), sent only on a push to main, whose runs are never canceled.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It lets through that one
-status write only as a pair, one job granted `statuses: write` and one call that posts to the
-head's statuses, and refuses one without the other, a second of either, and any other write
-beside them. It reads the workflow files only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through one job
+granted `statuses: write` with one call that posts to the head's statuses, and beside that pair at
+most one call that posts the cost trend alarm on main's commit. It refuses one of the pair without
+the other, a second of any of the three, and any other write beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
