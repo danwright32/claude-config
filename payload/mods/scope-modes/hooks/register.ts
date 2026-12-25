@@ -114,6 +114,7 @@ import {
   MORNING_PICKER_DESCRIPTION,
   MORNING_PICKER_SCHEMA,
   morningPickerTool,
+  askedAlone,
   morningRecorded,
   noteMorningCount,
   addMorningQuestions,
@@ -3049,10 +3050,6 @@ const keepForWake = ($: EngineInterface, h: HeldItem) =>
   changeHeld($, held =>
     held.some(x => x.call === h.call) ? held : [...held, { label: h.label, call: h.call, ...(h.why !== undefined ? { why: h.why } : {}), ...(h.banned ? { banned: true as const } : {}) }],
   )
-// An action Dan bans while he sleeps, refused at the call (#1665), kept for this session's morning,
-// where he is asked whether to do it now. A Bash call with no command makes nothing to ask about.
-// A write that fails leaves it in memory for the morning, losing it only to a reload, as a held
-// merge is kept; whether it is kept at all is what the refusal tells Claude, so it never says so falsely.
 const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
   const call = raw || `${tool} ${JSON.stringify(toolArgs(input))}`
@@ -5961,8 +5958,6 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   if (asleep) {
     const what = await overnightWhy($, tool, input)
     if (what) {
-      // Kept for this session's morning, where Dan is asked whether to do it now (#1665): on
-      // 2026-10-24 the refused branch deletes, pull request close and check rerun reached nobody.
       const kept = await keepBanned($, tool, input, raw, what)
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept) }
@@ -6805,6 +6800,7 @@ export const register: Register = on => {
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       let picked: string[] = []
+      if (tool === 'AskUserQuestion' && !r.deny && !ownMorning) askedAlone(input.questions)
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
         const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
@@ -6858,7 +6854,6 @@ export const register: Register = on => {
       }
       if (over) {
         await noteFirstMet($, sleeping.record, over)
-        // Kept for this session's morning, where Dan is asked whether to do it now (#1285).
         try {
           await keepForWake($, { label: over.what, call: raw, why: over.why })
         } catch (err) {

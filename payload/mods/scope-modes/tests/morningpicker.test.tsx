@@ -185,7 +185,9 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   const told = await tool4561($, { rows: [], alone: ['3.1', '3.2'] }, 'm1')
   expect(told.deny).toBeUndefined()
   expect(told.result).toBe('No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask 3.1 and 3.2 now, each in its own AskUserQuestion picker, as the morning says.')
-  expect((await tool4561($, { rows: [] }, 'm2')).deny).toContain('there is no row to ask and no question beside it. 3.1, 3.2 were put to Dan already')
+  const unasked = await tool4561($, { rows: [] }, 'm2')
+  expect(unasked.deny).toContain('3.1 and 3.2 are missing')
+  expect(unasked.deny).not.toContain('put to Dan already')
   const own = { questions: [{ question: '3.1 Which locale does the export use?', header: 'Locale', multiSelect: false, options: ['US English', 'UK English', 'Decide later'].map(label => ({ label, description: 'As noted overnight.' })) }] }
   answers[own.questions[0]?.question as string] = 'UK English'
   expect((await askPicker($, own as never, 'q1')).deny).toBeUndefined()
@@ -194,6 +196,21 @@ test('a night whose only rows are questions asked alone gets an answer from the 
   const left = await tool4561($, { rows: [], alone: ['3.2'] }, 'm4')
   expect(left.deny).toBeUndefined()
   expect(left.result).toContain('Ask 3.2 now')
+  const settled = await tool4561($, { rows: [{ n: '3.2', kind: 'look', says: 'What the archive is called', recommend: true, answer: 'Night log' }] }, 'm5')
+  expect(settled.deny).toBeUndefined()
+  expect(settled.result).toContain('3.2 (What the archive is called): Night log')
+})
+
+test('a question asked in its own picker counts as put to Dan once that picker reached him, answered or not (#5715)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${noted4561({ cwd: '/repo', text: 'What should the archive be called?' })}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect((await tool4561($, { rows: [], alone: ['3.1'] }, 'm1')).deny).toBeUndefined()
+  await askPicker($, { questions: [{ question: '3.1 What should the archive be called?', header: 'Name', multiSelect: false, options: ['Night log', 'Archive'].map(label => ({ label, description: 'A name.' })) }] } as never, 'q1')
+  expect(w.asked).toHaveLength(1)
+  expect((await tool4561($, { rows: [{ n: '3.1', kind: 'look', says: 'What the archive is called', recommend: true, answer: 'Night log' }] }, 'm2')).deny).toContain('name it in "alone"')
+  expect((await tool4561($, { rows: [] }, 'm3')).deny).toContain('3.1 was put to Dan already')
 })
 
 test('a subagent, a picker of several questions this mod did not build, and a row with no plain words never reach Dan as the morning picker (#4561)', withDeps, async ($, on) => {

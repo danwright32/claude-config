@@ -57,6 +57,8 @@ const alreadyPutSaid = (named: readonly string[] = []): string => {
   const one = put.length === 1
   return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where that answer did not reach you or could not be posted.` : ''
 }
+export const askedAlone = (questions: unknown) =>
+  nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined), [])
 export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
@@ -235,7 +237,7 @@ export const MORNING_PICKER_SCHEMA = {
   },
 } as const
 export const MORNING_PICKER_DESCRIPTION =
-  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row.'
+  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row asked.'
 
 export const FILED_ALREADY = 'it is filed already'
 export const leftOutSaid = (n: string, failed: string | null): string =>
@@ -313,7 +315,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
       if (!recorded.kept || recorded.overruled) stands.delete(s.n)
     }
     onlyStillOpen(n => !done.has(n))
-    nowPut([...read.rows.map(r => r.n), ...read.alone], read.rows.filter(r => r.fact).map(r => r.n))
+    nowPut(read.rows.map(r => r.n), read.rows.filter(r => r.fact).map(r => r.n))
     return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
   }
   // A night whose every row is a question asked alone has no call to build, and the morning sent

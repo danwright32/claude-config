@@ -2664,22 +2664,6 @@ case "$gone_rec" in
   *)                                     check "#294 a record carries the project key resolved when it was written" "record=$gone_rec" ;;
 esac
 
-# ---------------------------------------------------------------------------
-# A clear files only what the review that wrote it had READ (claude-config#381).
-# ---------------------------------------------------------------------------
-# Seen in an Ovation session on 2026-09-14. A review rendered 4 findings out of a pending file
-# holding 326 records. While its picker was open three more subagents finished and the harvest
-# appended their findings to that same file. The clear line the review had written then filed 179
-# records, and the later agents' findings were never shown to anybody: they were recovered only
-# from those agents' final reports.
-#
-# Rename then drain protects a record appended DURING the clear. Nothing protected one appended
-# during the minutes the review is filing, because the clear line named files, and a file is a place
-# records keep arriving in (L285). So the render now writes down WHICH records it read, and the
-# clear files only those, leaving anything later pending for the next review.
-#
-# Driven through the real hook, because the render and the command it writes are the two halves
-# that must agree, and a test that built the command by hand would be a second derivation (L70).
 r381_render() { # r381_render -> prints the findings file the hook wrote, or nothing
   local out
   out="$(CLAUDE_PROJECT_DIR="$CLEARK/proj" bash -c 'printf "%s" "$1" | bash "$2" 2>/dev/null' _ "$ck_payload" "$REVIEW")"
