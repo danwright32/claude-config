@@ -1997,6 +1997,8 @@ const MEASURE_TS = "import { readdirSync, writeFileSync } from 'node:fs'\nimport
 const PLANT_PY = "import os, sys\nopen(os.path.join(sys.argv[1], 'gen', 'f1.ts'), 'a').write('x')\n"
 const COUNT = `python3 -I -B ${NOTES}/count.py plant /scratch/s1/planted ${APP} /scratch/s1/work`
 const MEASURE_RUN = `node ${NOTES}/measure.ts ${APP} /scratch/s1/measured`
+const noToolFor = (id: string) =>
+  ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this command. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${id}), the command as you sent it and the reason above.`
 const handBackFor = (id: string) => ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
 const notesWorld = ($: unknown, on: Parameters<typeof world>[1]) => {
   const w = genWorld($, on, 26)
@@ -2015,7 +2017,7 @@ test("a subagent's script handed a checkout to read and a scratch folder to writ
   for (const [i, command] of [COUNT, MEASURE_RUN].entries()) {
     const why = refusal(await bash($ as never, w, command, { agentId: 'a1' }, `b${i + 1}`))
     expect(why).toContain('The area check held this Bash command')
-    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}`)).toBe(true)
+    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}${noToolFor(`b${i + 1}`)}`)).toBe(true)
   }
   expect(heldForCheckout(w)).toEqual([[APP, 'held'], [APP, 'held']])
   // The hold is still the agent's own to decide where its brief lets it, and the command then runs.
@@ -2053,7 +2055,287 @@ test("a subagent's script that may write into the checkout it is handed, or cann
   for (const [i, [what, command]] of HANDED_A_CHECKOUT.entries()) {
     const r = await bash($ as never, w, command, { agentId: 'a1' }, `s${i + 1}`)
     const why = r.result === 'done' ? 'ran' : refusal(r)
-    held.push(why.includes('The area check held this Bash command') && why.endsWith(handBackFor(`s${i + 1}`)) ? `held: ${what}` : `${what}: ${why}`)
+    held.push(why.includes('The area check held this Bash command') && why.endsWith(`${handBackFor(`s${i + 1}`)}${noToolFor(`s${i + 1}`)}`) ? `held: ${what}` : `${what}: ${why}`)
   }
   expect(held).toEqual(HANDED_A_CHECKOUT.map(([what]) => `held: ${what}`))
+})
+
+const decidedBy = (w: ReturnType<typeof world>) => w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.decision, x.reason ?? x.issue, x.call])
+
+test("a reader's proceed on a held command is logged with its reason and its agent type, in the record a builder's decision is logged in, and the command then runs (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  const why = refusal(await bash($ as never, w, SED, { agentId: 'r1' }))
+  expect(why).toContain('The area check held this Bash command')
+  expect(why.endsWith(noToolFor('b1'))).toBe(true)
+  const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(d.deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1']])
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b3')
+  await decide($ as never, { call: 'b3', decision: 'fold', issue: 41 }, { agentId: 'k1' })
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1'], ['k1', 'builder', 'fold', 41, 'b3']])
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.v, x.kind, x.path, 'agentTypeUnread' in x])).toEqual([[3, 'decided', 'src/lib/slack.ts', false], [3, 'decided', 'src/lib/slack.ts', false]])
+})
+
+test("a reader's fold or restructure is refused, records nothing, asks Dan nothing and leaves the command held, and its proceed is then taken (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  for (const input of [{ decision: 'fold', issue: 41 }, { decision: 'restructure' }]) {
+    const no = refusal(await decide($ as never, { call: 'b1', ...input }, { agentId: 'r1' }))
+    expect(no).toContain('A reader changes nothing in a repository')
+    expect(no).toContain('its only decision is proceed')
+    expect(no).toContain('report in your hand back the id of this call (b1), the command as you sent it and the reason it was held')
+  }
+  expect(decidedBy(w)).toEqual([])
+  expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b2']])
+})
+
+test("a reader's proceed never lets its held edit of a file in a repository through, where a builder's does (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }))).toContain('The area check held this Edit')
+  const no = refusal(await decide($ as never, { call: 'c1', decision: 'proceed', reason: REASON }, { agentId: 'r1' }))
+  expect(no).toContain('A reader changes nothing in a repository, and this Edit would change src/lib/slack.ts there, so no decision of yours lets it through')
+  expect(no).toContain('report in your hand back the id of this call (c1), the edit as you sent it and the reason it was held')
+  expect(decidedBy(w)).toEqual([])
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2'))).toContain('The area check held this Edit')
+  expect(w.passed).toEqual([])
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c3')
+  expect((await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c4')).result).toBe('done')
+  expect(decidedBy(w)).toEqual([['k1', 'builder', 'proceed', REASON, 'c3']])
+})
+
+const onceOf = (w: ReturnType<typeof world>) => w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.path, x.once])
+
+test("a reader's proceed lets that one command through once and clears nothing: its later Write to the file it named is still held, and so is the same command sent a third time (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(said(d)).toContain('Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there. Another held file the command writes would hold it again. Send the Bash command again yourself, unchanged.')
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c1'))).toContain('The area check held this Edit')
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b3'))).toContain('The area check held this Bash command')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true]])
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b4')
+  await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c2')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true], ['k1', 'src/lib/slack.ts', undefined]])
+})
+
+test("a reader's proceed on a command whose file cannot be named lets it through once, where a builder's clears that command for good (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  expect(refusal(await bash($ as never, w, BUILT, { agentId: 'r1' }))).toContain('The area check held this Bash command')
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, BUILT, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  expect(refusal(await bash($ as never, w, BUILT, { agentId: 'r1' }, 'b3'))).toContain('The area check held this Bash command')
+  await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b4')
+  await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect((await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b5')).result).toBe('done')
+  expect((await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b6')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['r1', '$OUT/big.ts', true], ['k1', '$OUT/big.ts', undefined]])
+})
+
+test("a reader's proceed asks for no line in the branch's pull request, where a builder's on the same file does (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  const pr = 'gh pr create --title "Feature" --body "Adds the feature"'
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, pr, {}, 'p1'))).toBe('')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b2')
+  await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect(refusal(await bash($ as never, w, pr, {}, 'p2'))).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+})
+
+test("a proceed by an agent whose type cannot be read asks for its line in the branch's pull request, since it may be a builder's (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  const pr = 'gh pr create --title "Feature" --body "Adds the feature"'
+  await bash($ as never, w, SED, { agentId: 'u1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'u1' })).deny).toBe(undefined)
+  expect(onceOf(w)).toEqual([['u1', 'src/lib/slack.ts', true]])
+  expect(refusal(await bash($ as never, w, pr, {}, 'p1'))).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+})
+
+const UNREAD_TYPE = (why: string) => `The area check could not read which type of agent you are (${why}), so it holds you to the rule for a reader. A reader changes nothing in a repository`
+
+test('an agent whose type cannot be read is held to the rule for a reader, told why, and its one proceed on a command is recorded with the type marked unread (#5706)', KIT, async ($, on) => {
+  const w = world($, on)
+  await bash($ as never, w, SED, { agentId: 'u1' })
+  const fold = refusal(await decide($ as never, { call: 'b1', decision: 'fold', issue: 41 }, { agentId: 'u1' }))
+  expect(fold).toContain(`${UNREAD_TYPE('Claude Code lists no type for this agent')}, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed`)
+  expect(refusal(await decide($ as never, { call: 'b1', decision: 'restructure' }, { agentId: 'u1' }))).toContain(UNREAD_TYPE('Claude Code lists no type for this agent'))
+  expect(w.records().filter(x => x.kind === 'decided')).toEqual([])
+  expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
+  const taken = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'u1' })
+  expect(taken.deny).toBe(undefined)
+  expect(said(taken)).toContain('The area check could not read which type of agent you are (Claude Code lists no type for this agent), so it holds you to the rule for a reader. Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there.')
+  expect((await bash($ as never, w, SED, { agentId: 'u1' }, 'b2')).result).toBe('done')
+  w.ctl.agentsFail = 'the agent list could not be read'
+  await edit($ as never, w, SLACK, { agentId: 'u2' }, 'c1')
+  for (const input of [{ decision: 'proceed', reason: REASON }, { decision: 'fold', issue: 41 }, { decision: 'restructure' }]) {
+    const no = refusal(await decide($ as never, { call: 'c1', ...input }, { agentId: 'u2' }))
+    expect(no).toContain(`${UNREAD_TYPE('the agent list could not be read')}, and this Edit would change src/lib/slack.ts there, so no decision of yours lets it through`)
+  }
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'u2' }, 'c2'))).toContain('The area check held this Edit')
+  w.ctl.agentsFail = undefined
+  await edit($ as never, w, SLACK, {}, 'c3')
+  expect((await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON })).deny).toBe(undefined)
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.agentTypeUnread, x.once, 'agentType' in x])).toEqual([
+    ['u1', null, 'Claude Code lists no type for this agent', true, true],
+    [null, undefined, undefined, undefined, false],
+  ])
+})
+
+test("a reader's proceed never lets an edit the check could not judge through, and the edit stays held, where a builder's is let through once (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK, { agentId: 'r1' })
+  await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2')
+  const no = refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'r1' }))
+  expect(no).toBe('A reader changes nothing in a repository, and this Edit to src/lib/slack.ts could not be judged, so no decision of yours lets it through: wait a minute and send it again, unchanged, and the check judges it then. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (c2), the call as you sent it and the reason it was held.')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c3'))).toContain('3 times in a row')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c4')
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c5')
+  expect((await decide($ as never, { call: 'c5', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c6')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'k1', agentType: 'builder', path: SLACK, decision: 'proceed', reason: REASON })])
+})
+
+test("a reader's proceed on a command the check could not judge is taken, and logged with its agent type when the pass is spent (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  w.ctl.writesThrows = true
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  w.ctl.agentsFail = 'the agent list could not be read'
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b3')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'r1', agentType: 'reader', decision: 'proceed', reason: REASON })])
+})
+
+const OTHER = "awk 1 src/lib/slack.ts > src/lib/slack.ts"
+
+test("a reader's proceed on a command the check could not judge is spent by that command alone: its Edit of the file the command named stays held, and so does another command naming that file (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', r2: 'reader', r3: 'reader' }
+  w.ctl.branchThrows = true
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c1'))).toContain('The area check could not judge this Edit to src/lib/slack.ts 3 times in a row')
+  await bash($ as never, w, SED, { agentId: 'r2' }, 'b3')
+  await bash($ as never, w, SED, { agentId: 'r2' }, 'b4')
+  expect((await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'r2' })).deny).toBe(undefined)
+  expect(refusal(await bash($ as never, w, OTHER, { agentId: 'r2' }, 'b5'))).toContain('The area check could not judge this Bash command 3 times in a row')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+  await bash($ as never, w, SED, { agentId: 'r3' }, 'b6')
+  await bash($ as never, w, SED, { agentId: 'r3' }, 'b7')
+  expect((await decide($ as never, { call: 'b7', decision: 'proceed', reason: REASON }, { agentId: 'r3' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, SED, { agentId: 'r3' }, 'b8')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'r3', agentType: 'reader', decision: 'proceed', reason: REASON })])
+})
+
+test("an edit that could not be judged once, then a command naming its file, lets a reader or an agent of unread type decide the command and never passes the edit (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  w.ctl.branchThrows = true
+  for (const agentId of ['r1', 'u1']) {
+    await edit($ as never, w, SLACK, { agentId }, `${agentId}c1`)
+    expect(refusal(await bash($ as never, w, SED, { agentId }, `${agentId}b2`))).toContain('a second time')
+    expect((await decide($ as never, { call: `${agentId}b2`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect(refusal(await edit($ as never, w, SLACK, { agentId }, `${agentId}c3`))).toContain('The area check could not judge this Edit to src/lib/slack.ts 3 times in a row')
+  }
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test("Dan is not offered Fold in on the hold of a reader, or of an agent whose type cannot be read, since neither can fold, and is on a builder's (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  w.ctl.answer = 'afk'
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  await askDan($ as never, 'b1')
+  await bash($ as never, w, SED, { agentId: 'u1' }, 'b2')
+  await askDan($ as never, 'b2')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b3')
+  await askDan($ as never, 'b3')
+  expect(w.asked.map(q => q.options.map(o => o.label))).toEqual([
+    ['Restructure first', 'Proceed anyway'],
+    ['Restructure first', 'Proceed anyway'],
+    ['Restructure first', 'Proceed anyway', 'Fold in'],
+  ])
+})
+
+const TWO = "sed -i '' 's/a/b/' src/lib/slack.ts src/big.ts"
+const PR = 'gh pr create --title "Feature" --body "Adds the feature"'
+
+test("a proceed by a reader, or by an agent whose type cannot be read, covers only the held file its hold listed: a second held file the command writes holds the command again, each file gets its own record, and the unread type owes a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  for (const [n, agentId] of ['r1', 'u1'].entries()) {
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}1`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect((await decide($ as never, { call: `${agentId}1`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}2`))).toContain('The area check held this Bash command, which writes src/big.ts')
+    expect(w.passed.length).toBe(n)
+    expect((await decide($ as never, { call: `${agentId}2`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect((await bash($ as never, w, TWO, { agentId }, `${agentId}3`)).result).toBe('done')
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}4`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect(refusal(await edit($ as never, w, SLACK, { agentId }, `${agentId}5`))).toContain('The area check held this Edit')
+  }
+  expect(w.passed).toEqual([`Bash ${TWO}`, `Bash ${TWO}`])
+  expect(onceOf(w)).toEqual([
+    ['r1', 'src/lib/slack.ts', true],
+    ['r1', 'src/big.ts', true],
+    ['u1', 'src/lib/slack.ts', true],
+    ['u1', 'src/big.ts', true],
+  ])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a builder's command over two held files is held for each in turn, and owes a record and a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { k1: 'builder' }
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/big.ts')
+  expect(w.passed).toEqual([])
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, TWO, { agentId: 'k1' }, 'b3')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['k1', 'src/lib/slack.ts', undefined], ['k1', 'src/big.ts', undefined]])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a pass whose spending write does not land lets nothing run: the command is judged again with no pass and held, and the pass still buys one run once the store writes (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  let refusing = false
+  on('state.set', async (_$, e, next) => (refusing && (e as { plugin?: string; key?: string }).plugin === 'area-check' && (e as { key?: string }).key === 'judged' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  refusing = true
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect(w.passed).toEqual([])
+  refusing = false
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true]])
 })
