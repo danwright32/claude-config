@@ -1808,7 +1808,7 @@ const programGuesses = async ($: EngineInterface, read: string, folder: string |
 const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<ScriptRun[]> =>
   scriptsRunIn(
     {
-      pipeline: (line, cwd) => kitPipeline($, at.asks, { command: line, cwd, home: at.home }),
+      pipeline: (line, cwd, assignments) => kitPipeline($, at.asks, { command: line, cwd, home: at.home, ...(assignments ? { assignments: true } : {}) }),
       writes: (line, cwd) => kitWrites($, at.asks, { command: line, cwd, home: at.home }),
       stat: async path => (await $.fs.stat(path, { resolve: true })) as { kind: string; size?: number },
       read: async path => {

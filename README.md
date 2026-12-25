@@ -19376,9 +19376,13 @@ own `true` for one,
 and since #5709 a shell's syntax check of a script (`bash -n x.sh`, with only `-e`, `-u` or
 `-x` beside the `-n`) read as running nothing where what the check prints stays where it is (the
 check redirects nothing but to /dev/null, is not piped on, stands inside no substitution and
-behind no other program), while a check that sends what it prints anywhere else, and a screen
-file name a suite hands a helper of its own, are judged as before (Dan, 2026-12-25, shipped only
-the syntax check; docs/mods-design.md under #5709 says what was built and dropped),
+behind no other program), the shell is named by its bare name or its path under /bin or /usr/bin,
+the check stands on the command line itself, and nothing on that line can change what the word
+naming the shell runs (a function, an alias, a file read in, any setting of a variable, `hash`,
+a bracket or a brace in any word), while every other check, a check inside a script the command
+runs, and a screen file name a suite hands a helper of its own, are judged as before (Dan,
+2026-12-25, shipped only the syntax check; docs/mods-design.md under #5709 says what was built,
+what was dropped and what still runs unasked),
 while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
 caught), a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and

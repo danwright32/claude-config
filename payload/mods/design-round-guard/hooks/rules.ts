@@ -1944,10 +1944,11 @@ export const MODULES_MAX = 32
 export const SHELL_DEPTH = 2
 
 const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
+const SHELL_WORD = /^(?:\/(?:usr\/)?bin\/)?(?:bash|sh|zsh|dash|ksh)$/
 export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
   const at = words.indexOf(script, 1)
   const flags = at < 0 ? [] : words.slice(1, at)
-  return flags.length > 0 && flags.every(f => SYNTAX_CHECK_FLAGS.test(f)) && flags.some(f => f.includes('n'))
+  return SHELL_WORD.test(words[0] ?? '') && words.every(w => PLAIN_ELEMENT.test(w) || REDIRECT_WORD.test(w)) && flags.length > 0 && flags.every(f => SYNTAX_CHECK_FLAGS.test(f)) && flags.some(f => f.includes('n'))
 }
 
 const REDIRECT_WORD = /^(?:[0-9]*[<>]|&>)/
@@ -1971,11 +1972,37 @@ const carriesOthers = (c: RunCommand): boolean => {
 }
 const definesOrReadsIn = (c: RunCommand): boolean => /\(\)$/.test(c.words[0] ?? '') || ['function', 'source', '.'].includes(c.words[0] ?? '')
 
+const REAIMS = new Set([
+  ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate'],
+  ...['hash', 'rehash', 'unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
+  ...['export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
+  ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history'],
+  ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test'],
+])
+const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
+const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
+const LIVE_SUBSCRIPT = /\$.*\[|`/
+const reaims = (c: RunCommand): boolean => {
+  const [first = '', name = '', third] = c.words
+  return (
+    c.unread !== undefined ||
+    (c.env?.length ?? 0) > 0 ||
+    (c.behind ?? []).some(b => RUNS_BUILTINS.has(b)) ||
+    !PLAIN_ELEMENT.test(first) ||
+    ASSIGNS.test(first) ||
+    REAIMS.has(first) ||
+    (COUNTS.has(first) && c.words.slice(1).some(w => !/^[0-9]+$/.test(w))) ||
+    (first === 'for' && !(third === 'in' && /^[a-z]$/.test(name))) ||
+    c.words.some((w, i) => /[(){}]/.test(w) || (LIVE_SUBSCRIPT.test(w) && c.unexpanded?.[i] !== true)) ||
+    (c.heredocs ?? []).some(h => !h.quoted && /[$`]/.test(h.body))
+  )
+}
+
 const unseenSender = (commands: readonly RunCommand[]): boolean => commands.some(d => d.pipedFrom !== undefined && !commands.some(c => d.pipedFrom?.length === c.words.length && c.words.every((w, i) => w === d.pipedFrom?.[i])))
 
-export const syntaxChecksStay = (commands: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
+export const syntaxChecksStay = (commands: readonly RunCommand[], withSettings: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
   const loud = (c: RunCommand): boolean => !staysQuiet(c.words) || commands.some(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
-  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || (commands.some(definesOrReadsIn) && commands.some(loud))
+  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || (commands.some(definesOrReadsIn) && commands.some(loud)) || withSettings.some(reaims)
   return c => !wide && !c.substitution && !c.behind?.length && !loud(c)
 }
 
@@ -2001,6 +2028,7 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
   if (c.language !== undefined || first === undefined) return undefined
   return /^\.\.?\//.test(first) || /\.(?:py|[cm]?js|[cm]?ts|sh|bash|zsh)$/i.test(first) ? { word: first } : undefined
 }
+export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
 /**
  * Where the word a command names a script file by puts it (#2855): a word with no expansion as
@@ -2139,7 +2167,7 @@ export const importedFiles = (lang: 'python' | 'node', text: string, dir: string
 /** How the guard reaches the disk and mod-kit's reading of a command, for scriptsRunIn. */
 export type ScriptIo = {
   /** Each command a line runs, with the folder it runs in (mod-kit's pipeline, given `cwd`). */
-  pipeline: (command: string, cwd: string) => Promise<readonly RunCommand[]>
+  pipeline: (command: string, cwd: string, assignments?: boolean) => Promise<readonly RunCommand[]>
   /** The file's kind and size, a link followed; undefined where nothing is there. */
   stat: (path: string) => Promise<{ kind: string; size?: number } | undefined>
   /** The file's text; throws where it cannot be read. */
@@ -2210,14 +2238,14 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
   }
   // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, quiet: boolean) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined) => {
     // The text each file an earlier command in the line wrote from a heredoc now holds.
     const written = new Map<string, string>()
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
-    const stays = syntaxChecksStay(cmds, line)
+    const stays = depth === 1 && cmds.some(checksSyntax) ? syntaxChecksStay(cmds, await io.pipeline(line, at, true), line) : () => false
     for (const c of cmds) {
-      const run = scriptOf(c, quiet && stays(c))
+      const run = scriptOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
       const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
@@ -2241,7 +2269,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         else if (text !== null && lang) {
           out.push({ word, path, lang, folder, text })
           if (lang === 'shell') {
-            if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path, quiet && stays(c))
+            if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path)
           } else await imports(lang, { path, text, word, folder })
         }
       }
@@ -2251,7 +2279,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
     }
   }
-  await visit(command, cwd, 1, undefined, undefined, true)
+  await visit(command, cwd, 1, undefined, undefined)
   return out
 }
 

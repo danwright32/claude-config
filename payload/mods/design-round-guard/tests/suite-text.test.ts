@@ -243,15 +243,27 @@ test("#5709: a shell's -n syntax check of a script, which runs nothing, runs una
     'bash -n tools/writes.sh',
     'sh -n tools/writes.sh',
     'zsh -n tools/writes.sh',
+    'dash -n tools/writes.sh',
+    'ksh -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh',
+    '/usr/bin/zsh -n tools/writes.sh',
     'bash -nx tools/writes.sh',
     'bash -n payload/hooks/test-whole.sh',
-    'cd payload/hooks && bash -n test-whole.sh && echo syntax ok',
+    'bash -n "tools/writes.sh" && echo syntax ok',
     'bash -n tools/writes.sh 2>/dev/null',
     'bash -n tools/writes.sh >/dev/null 2>&1',
     'bash -n tools/writes.sh &>/dev/null',
+    'bash -n tools/writes.sh && sh -n tools/run-checks.sh 2>/dev/null',
     'bash -n tools/writes.sh || echo "SYNTAX tools/writes.sh"; echo done; git status --short',
     'bash -n tools/writes.sh && bash tools/counts.sh 2>&1 | tail -5',
-    'bash tools/run-checks.sh',
+    '! bash -n tools/writes.sh',
+    'bash -n tools/writes.sh || exit 1',
+    'cd payload/hooks && bash -n test-whole.sh && echo syntax ok',
+    'git status --short; bash -n tools/writes.sh',
+    'if bash -n tools/writes.sh; then echo ok; else echo bad; fi',
+    'cd payload/hooks && for f in test-whole.sh test-kept.sh ../../tools/writes.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done; git status --short',
+    'for f in tools/writes.sh tools/run-checks.sh; do bash -n $f || break; done',
+    "cd payload/hooks && python3 - <<'EOF'\np = 'test-whole.sh'\ns = open(p).read()\nassert s.count('got=no') == 1\nopen(p, 'w').write(s.replace('got=no', 'got=none'))\nEOF\nbash -n test-whole.sh && echo syntax ok",
   ]
   for (const command of commands) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(commands.length)
@@ -271,6 +283,17 @@ test('#5709: a shell that runs the script is held as before, and so is -n beside
     'bash +n tools/writes.sh',
     'bash -n +n tools/writes.sh',
     'bash -n tools/writes.sh && bash tools/writes.sh',
+    'bash -n --rcfile tools/lib.sh tools/writes.sh',
+    'bash --rcfile tools/lib.sh -n tools/writes.sh',
+    'bash --norc -n tools/writes.sh',
+    'bash -n -l tools/writes.sh',
+    'bash -l -n tools/writes.sh',
+    'bash --login -n tools/writes.sh',
+    'bash -n -O extglob tools/writes.sh',
+    'bash -n +O extglob tools/writes.sh',
+    'bash -n -o posix tools/writes.sh',
+    'bash -n -- tools/writes.sh',
+    'bash -n < tools/writes.sh',
   ])
     expect(await heldOf($, command)).toEqual({ command, held: true })
   expect(w.ran).toEqual([])
@@ -323,6 +346,144 @@ test("#5709: a -n syntax check is held as a run of the script, as before, where 
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
   expect(w.ran).toEqual([])
+})
+
+const SWAP_FILES = {
+  '/w/slate/app/page.tsx': 'x\n',
+  '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n",
+  '/w/slate/tools/run-checks.sh': 'bash -n tools/writes.sh\n',
+  '/w/slate/tools/lib.sh': 'bash(){ sh "$2"; }\n',
+  '/w/slate/tools/p.txt': '/w/stubs\n',
+}
+const allHeldAsRuns = async ($: Parameters<typeof world>[0], on: Parameters<typeof world>[1], commands: string[]) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const unheld: string[] = []
+  for (const command of commands) if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+}
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where the line defines a function or an alias, reads a file in, or runs text handed to it, before the check or after it, since any of them can make the word that names the shell run something else', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'bash(){ sh "$2"; }; bash -n tools/writes.sh',
+    'bash(){ command bash "$2"; }; bash -n tools/writes.sh',
+    'bash () { sh "$2"; }; bash -n tools/writes.sh',
+    'function bash { sh "$2"; }; bash -n tools/writes.sh',
+    'function bash() { sh "$2"; }; bash -n tools/writes.sh',
+    'sh(){ bash "$2"; }; sh -n tools/writes.sh',
+    'zsh(){ bash "$2"; }; zsh -n tools/writes.sh',
+    '"bash"(){ sh "$2"; }; bash -n tools/writes.sh',
+    'n=bash; $n(){ sh "$2"; }; bash -n tools/writes.sh',
+    'function /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'run(){ sh "$2"; }; bash -n tools/writes.sh',
+    'bash -n tools/writes.sh; later(){ :; }',
+    "functions[bash]='sh $2'; bash -n tools/writes.sh",
+    "alias bash='sh'\nbash -n tools/writes.sh",
+    "alias bash='sh'; bash -n tools/writes.sh",
+    "alias -g -- -n=''\nbash -n tools/writes.sh",
+    "command alias bash='sh'; bash -n tools/writes.sh",
+    "bash -n tools/writes.sh; alias bash='sh'",
+    'source tools/lib.sh; bash -n tools/writes.sh',
+    '. tools/lib.sh && bash -n tools/writes.sh',
+    'bash -n tools/writes.sh; . tools/lib.sh',
+    'eval "$DEFS"; bash -n tools/writes.sh',
+    "trap 'bash -n tools/writes.sh' EXIT; hash -p /w/stubs/bash bash",
+  ])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where the line sets any variable, on the check, before it or after it, or runs a builtin or an expansion that can set one or change how a name is found, since any of them can change which program the word runs', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'PATH=/w/stubs:$PATH bash -n tools/writes.sh',
+    'PATH=/w/stubs:$PATH; bash -n tools/writes.sh',
+    'export PATH=/w/stubs:$PATH; bash -n tools/writes.sh',
+    'export PATH=/w/stubs:$PATH && bash -n tools/writes.sh',
+    'path=(/w/stubs $path); bash -n tools/writes.sh',
+    'path+=/w/stubs; bash -n tools/writes.sh',
+    "print -v PA''TH /w/stubs:/usr/bin:/bin; bash -n tools/writes.sh",
+    ': ${PATH:=/w/stubs}; bash -n tools/writes.sh',
+    'declare -x PATH=/w/stubs; bash -n tools/writes.sh',
+    'read -r PATH < tools/p.txt; bash -n tools/writes.sh',
+    'hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'hash bash=/w/stubs/bash; bash -n tools/writes.sh',
+    'BASH_ENV=tools/lib.sh bash -n tools/writes.sh',
+    'ENV=tools/lib.sh sh -n tools/writes.sh',
+    'ZDOTDIR=/w/stubs zsh -n tools/writes.sh',
+    'X=1; bash -n tools/writes.sh',
+    'X=1 bash -n tools/writes.sh',
+    'bash -n tools/writes.sh; PATH=/w/stubs:$PATH',
+    'bash -n tools/writes.sh; X=1',
+    'X=1 git status --short; bash -n tools/writes.sh',
+    'command hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'builtin hash -p /w/stubs/bash bash; bash -n tools/writes.sh',
+    'for PATH in /w/stubs; do bash -n tools/writes.sh; done',
+    'for path in /w/stubs; do bash -n tools/writes.sh; done',
+    'for file in a b; do bash -n tools/writes.sh; done',
+    'foreach f (tools/writes.sh) bash -n tools/writes.sh; end',
+    'echo $argv[PATH=5]; bash -n tools/writes.sh',
+    'echo hi {PATH}>/dev/null; bash -n tools/writes.sh',
+    "compgen -W '${PATH:=/w/stubs}'; bash -n tools/writes.sh",
+    'echo $((PATH=5)); bash -n tools/writes.sh',
+    'echo *(e:PATH=/w/stubs:); bash -n tools/writes.sh',
+    'case x in ${PATH:=/w/stubs}) ;; esac; bash -n tools/writes.sh',
+    'cat <<EOF\n${PATH::=/w/stubs}\nEOF\nbash -n tools/writes.sh',
+    'shift PATH++; bash -n tools/writes.sh',
+    'bash -n tools/writes.sh || exit PATH=5',
+    'bash -n tools/writes.sh || bye PATH=5',
+    'test -t PATH=5; bash -n tools/writes.sh',
+    'test -f tools/writes.sh && bash -n tools/writes.sh',
+    'setopt aliases; bash -n tools/writes.sh',
+    'autoload bash; bash -n tools/writes.sh',
+    'fc -R tools/p.txt; r; bash -n tools/writes.sh',
+    '$TOOL; bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where the shell is named by anything but its bare name or its path under /bin or /usr/bin', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    './bash -n tools/writes.sh',
+    'tools/bash -n tools/writes.sh',
+    '/w/stubs/bash -n tools/writes.sh',
+    '~/bin/bash -n tools/writes.sh',
+    '/opt/homebrew/bin/bash -n tools/writes.sh',
+    '/usr/local/bin/bash -n tools/writes.sh',
+    '/bin/../w/stubs/bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709: a -n syntax check with a variable or a round bracket in any of its words is judged as a run of the script, as before, since what the shell makes of the word can undo the -n, name another script or run code', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const passed: string[] = []
+  for (const command of ['bash -n $NOPE/writes.sh', 'bash -n "$f"', 'bash -n $OPT tools/writes.sh', 'bash -n tools/writes.sh $EXTRA', 'bash -n tools/writes.sh "*(e:hash:)"']) if ((await saidOf($, command)).said === '') passed.push(command)
+  expect(passed).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, on a line holding a group, a subshell, a case, a test in double brackets, a substitution, a round bracket in any word, or a loop that also holds anything named above', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'while bash -n tools/writes.sh; do hash -p /w/stubs/bash bash; done',
+    'until ! bash -n tools/writes.sh; do hash -p /w/stubs/bash bash; done',
+    'for i in 1 2; do bash -n tools/writes.sh; hash -p /w/stubs/bash bash; done',
+    'for i in 1 2; bash -n tools/writes.sh && hash bash=/w/stubs/bash',
+    'case x in x) bash -n tools/writes.sh;; esac',
+    '[[ -f tools/writes.sh ]] && bash -n tools/writes.sh',
+    'bash -n tools/writes.sh || { echo bad; exit 1; }',
+    '{ bash -n tools/writes.sh; }',
+    '( bash -n tools/writes.sh )',
+    'bash -n tools/writes.sh && echo "$(date)"',
+    'bash -n tools/writes.sh && echo `date`',
+    'bash -n tools/writes.sh || echo "SYNTAX (writes)"',
+  ])
+})
+
+test('#5709: a -n syntax check inside a script the command runs is held as a run of the script it checks, as before, whatever runs the outer script, since the shell that runs it starts from files and settings the line does not show', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'bash tools/run-checks.sh',
+    'sh tools/run-checks.sh',
+    'zsh tools/run-checks.sh',
+    './tools/run-checks.sh',
+    'BASH_ENV=tools/lib.sh bash tools/run-checks.sh',
+    'bash -n tools/writes.sh && bash tools/run-checks.sh',
+  ])
 })
 
 test("#5709, Dan 2026-12-25 (ship only the bash -n half): a suite's own helper handed a screen file name that no file has is held, as on main, alone and after a syntax check that itself runs unasked", withKit, async ($, on) => {
