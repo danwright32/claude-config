@@ -484,8 +484,8 @@ test('a row whose post failed is named again by itself, while another already pu
   w.o.commentFails = {}
   const again = await tool4561($, { rows: [name] }, 'm2')
   expect(again.deny).toBeUndefined()
-  expect(again.result).toContain('3.1 was put to Dan already')
-  expect(again.result).toContain('name it again only where he gave none')
+  expect(again.result).toContain('3.1 is in the picker already built')
+  expect(again.result).not.toContain('put to Dan already')
   expect(w.comments.map(c => c.issue)).toEqual(['8'])
 })
 
@@ -509,11 +509,34 @@ test('a row already put to Dan is never named as one still to name when issues a
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
-  expect((await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }] }, 'm1')).deny).toBeUndefined()
-  const left = await tool4561($, { unfiled: ['1.1'] }, 'm2')
+  const built = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }] }, 'm1')
+  const unsent = await tool4561($, { unfiled: ['1.1'] }, 'm2')
+  expect(unsent.result).toContain('3.1 is in the picker already built')
+  expect(unsent.result).not.toContain('still waits')
+  await askPicker($, inputIn(built), 'q1')
+  const left = await tool4561($, { unfiled: ['1.1'] }, 'm3')
   expect(left.result).toContain('1.1 is kept as left unfiled')
   expect(left.result).toContain('3.1 was put to Dan already')
   expect(left.result).not.toContain('still waits')
+})
+
+test('a row of a picker built and never sent is still to ask, until that picker reaches him (#5715)', withDeps, async ($, on) => {
+  const second = noted4561({ repo: 'o/r', issue: 8, text: 'Keep the old name?', options: ['Keep it', 'Drop it'] })
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n${second}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const flag = { ...FLAG_ROW, recommend: false, needs: 'only-dan-knows' }
+  const name = { ...flag, n: '3.2', says: 'Whether to keep the old name' }
+  expect((await tool4561($, { rows: [flag, name] }, 'm1')).deny).toBeUndefined()
+  expect((await tool4561($, { rows: [name] }, 'm2')).deny).toContain('3.1 is missing')
+  const built = await tool4561($, { rows: [flag, name] }, 'm3')
+  await askPicker($, inputIn(built), 'q1')
+  expect(w.asked).toHaveLength(1)
+  const again = await tool4561($, { rows: [name] }, 'm4')
+  expect(again.deny).toBeUndefined()
+  expect(again.result).toContain('3.1 was put to Dan already')
+  expect(again.result).toContain('name it again only where he gave none')
 })
 
 test('a question whose picker failed before Dan saw it is not taken as put to him (#5715)', withDeps, async ($, on) => {

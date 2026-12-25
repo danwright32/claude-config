@@ -239,6 +239,7 @@ export const herePrompt = (held: readonly Held[]): string =>
     worker: false,
     offers: false,
     uncheckedHeld: true,
+    summaryLater: true,
     issues: [],
     lessons: [],
     held: held.filter(h => h.why === undefined && !h.banned),

@@ -9083,7 +9083,7 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   `hooks/lib/area-check-review.mjs` under `node --experimental-strip-types`, which imports the pure
   `payload/mods/area-check/hooks/weekly.ts`. The cooldown is read above the spool, because the
   runner has to run before the spool is read for a note it makes to show in the same review. An
-  urgent review (findings waiting) skips the cooldown, but the runner still waits for it, so the
+  urgent review (a new finding waiting, never only `kept` ones) skips the cooldown, but the runner still waits for it, so the
   node start is paid at most once per cooldown window per project.
 - **The weekly line.** `weeklyLine(log, errors, now)` counts the last 7 days: sessions loaded, first
   writes judged and held, decisions by kind and those let through by Dan's standing answer,

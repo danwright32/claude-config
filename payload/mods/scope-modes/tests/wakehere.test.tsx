@@ -186,7 +186,10 @@ test('what /wake-here takes up is what the morning tool then takes, by the numbe
   expect(await call($ as never, bash('gh pr merge 12 --squash', 'm0'))).toMatch(/^Blocked overnight/)
   await command($ as never, 'wake-here')
   await clock.settle()
-  expect(w.prompts.filter(p => p.includes('4.1 merge a PR')).length).toBe(1)
+  const took = w.prompts.filter(p => p.includes('4.1 merge a PR'))
+  expect(took.length).toBe(1)
+  expect(took[0]).toContain("This morning's one picker")
+  expect(took[0]).not.toContain('tell him the night')
   const row = (n: string) => ({ rows: [{ n, kind: 'do', says: 'Merge pull request 4603', recommend: true }] })
   const morning = async (n: string, id: string) => (await ($ as unknown as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
   expect((await morning('4.2', 'm1')).deny).toContain('4.2')
@@ -244,7 +247,7 @@ test('reloaded with what /wake-here took up still in its held list, the mod does
   expect(heldPrompts(w)).toEqual([])
 })
 
-test('and the same call held on a later night is put to Dan in that night, since the record is of one night only', withDeps, async ($, on) => {
+test('and the same call held on a later night is taken up in that night, since the record is of one night only', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g1', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
   const { w, clock } = world(on)

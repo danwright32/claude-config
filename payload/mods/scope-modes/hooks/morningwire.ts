@@ -46,19 +46,27 @@ export type Recorded = { said: string[]; kept: boolean; overruled?: true }
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
 
 let morningRows: Offered | undefined
-const nowPut = (rows: readonly string[], facts: readonly string[]) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]), facts: new Set([...(morningRows.facts ?? []), ...facts]) }
+const nowBuilt = (rows: readonly { n: string; fact?: boolean }[]) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, built: new Set(rows.map(r => r.n)), facts: new Set([...(morningRows.facts ?? []), ...rows.filter(r => r.fact).map(r => r.n)]) }
 }
+const nowPut = (rows: readonly string[]) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]), built: new Set([...(morningRows.built ?? [])].filter(n => !rows.includes(n))) }
+}
+export const morningAsked = (kept: { rows: readonly { n: string }[] }) => nowPut(kept.rows.map(r => r.n))
 const onlyStillOpen = (open: (n: string) => boolean) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
 }
 const alreadyPutSaid = (named: readonly string[] = []): string => {
-  const put = [...(morningRows?.required.keys() ?? [])].filter(n => morningRows?.put?.has(n) && !named.includes(n))
+  const unnamed = [...(morningRows?.required.keys() ?? [])].filter(n => !named.includes(n))
+  const built = unnamed.filter(n => morningRows?.built?.has(n))
+  const put = unnamed.filter(n => morningRows?.put?.has(n) && !built.includes(n))
   const one = put.length === 1
-  return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
+  const builtSaid = built.length ? `${built.join(', ')} ${built.length === 1 ? 'is' : 'are'} in the picker already built and not asked yet: ask Dan with it.` : ''
+  const putSaid = put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
+  return [builtSaid, putSaid].filter(Boolean).join(' ')
 }
 export const askedAlone = (questions: unknown) =>
-  nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined), [])
+  nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined))
 export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
@@ -72,12 +80,14 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
 export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
   const added = questions.map((q, k) => [questionRow(q, k), q.options ?? []] as const)
   const put = new Set(morningRows?.put)
+  const built = new Set(morningRows?.built)
   const facts = new Set(morningRows?.facts)
   for (const [n] of added) {
     put.delete(n)
+    built.delete(n)
     facts.delete(n)
   }
-  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
+  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), built, put, facts }
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -272,10 +282,11 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     const fault = unread(kept)
     if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.`) }
     await $.state.set(morningPickerRef, kept as never)
+    nowBuilt(kept.rows)
     return { result: withLeftOut(`The read back of the page is built. ${handed(kept)}`) }
   }
   if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
-    const waiting = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n))
+    const waiting = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n) && !morningRows?.built?.has(n))
     return {
       result: withLeftOut(
         [
@@ -303,7 +314,6 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
       if (!recorded.kept || recorded.overruled) stands.delete(s.n)
     }
     onlyStillOpen(n => !done.has(n))
-    nowPut(read.rows.map(r => r.n), read.rows.filter(r => r.fact).map(r => r.n))
     return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
   }
   // A night whose every row is a question asked alone has no call to build, and the morning sent
@@ -333,6 +343,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     page = ` ${kept.page.length ? `${kept.page.length} ${kept.page.length === 1 ? 'row does' : 'rows do'} not fit in the picker (${kept.page.join(', ')}) and ${kept.page.length === 1 ? 'is' : 'are'} on a page` : 'The other guard\'s rows are on a page, for where he chooses them himself'}: ${path}. Open it for him with: open -a "Google Chrome" "${path}". He ticks there, presses Copy selection and pastes the line to you; then call this tool again with "pasted". Nothing on the page is done until he confirms the read back.`
   }
   await $.state.set(morningPickerRef, kept as never)
+  nowBuilt(kept.rows)
   const settledToo = await settle()
   const alone = read.alone.length ? ` After it, ask ${read.alone.join(', ')} each in its own picker, as the morning says.` : ''
   return { result: `This morning's one picker is built, ${kept.questions.length} ${kept.questions.length === 1 ? 'question' : 'questions'}. ${handed(kept)}\nSend exactly that.${page}${alone}${settledToo ? `\n${settledToo}` : ''}` }

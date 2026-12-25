@@ -116,6 +116,7 @@ import {
   MORNING_PICKER_SCHEMA,
   morningPickerTool,
   askedAlone,
+  morningAsked,
   morningRecorded,
   noteMorningCount,
   addMorningQuestions,
@@ -6785,7 +6786,10 @@ export const register: Register = on => {
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       let picked: string[] = []
-      if (tool === 'AskUserQuestion' && !r.deny && !r.isError && !ownMorning) askedAlone(input.questions)
+      if (tool === 'AskUserQuestion' && !r.deny && !r.isError) {
+        if (ownMorning) morningAsked(ownMorning)
+        else askedAlone(input.questions)
+      }
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
         const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays

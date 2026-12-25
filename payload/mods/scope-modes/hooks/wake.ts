@@ -272,6 +272,7 @@ export const morningPrompt = (o: {
   forRepo?: string
   lead?: string
   uncheckedHeld?: boolean
+  summaryLater?: boolean
   /** This session's report's name without .md (#1287), which a page of the night's results is titled. */
   reportName?: string
   filed?: readonly FiledProposal[]
@@ -404,7 +405,7 @@ export const morningPrompt = (o: {
   // Every row that needs Dan is asked in one call, which the tool builds (#4561).
   if (rowsAsked || guardOwed > 0)
     out.push(
-      `This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row, and every other row is settled on your recommendation. First tell him the night in a short summary. ${
+      `This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row, and every other row is settled on your recommendation.${o.summaryLater ? '' : ' First tell him the night in a short summary.'} ${
         guardOwed > 0
           ? `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: first call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and pass what it answers as "beside" to the tool below, unchanged, in place of asking it by itself. `
           : ''
