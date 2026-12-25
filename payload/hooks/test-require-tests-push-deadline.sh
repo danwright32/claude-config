@@ -159,7 +159,7 @@ want_stderr "asked 3 times" "#3327 saying how many times it asked"
 want_stderr "tests/stand-in.test.js" "#3327 naming the files that reading held"
 want_stderr "same push again" "#3327 saying the same push can be sent again"
 want_stderr "checked out" "#3327 saying the gate reads the branch as checked out"
-case "$ERR" in *'fewer commits'*) fail=$((fail+1)); echo "FAIL: #3327 an unreadable reading still advises pushing fewer commits" ;; *) pass=$((pass+1)) ;; esac
+case "$ERR" in *'to its own branch'*) fail=$((fail+1)); echo "FAIL: #3327 an unreadable reading advises moving part of the work to its own branch, which does nothing for it" ;; *) pass=$((pass+1)) ;; esac
 n_calls="$(calls_in "$JUDGE_LOG")"
 if [ "$n_calls" = 4 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3327 a reading that never answers took $n_calls calls, expected 4 (first and three tries)"; fi
@@ -223,7 +223,7 @@ STUB_CLAUDE_RULES="$RULES" STUB_CLAUDE_OUT="$BLOCK_ONE" run_hook "$W" "git push"
 want_code 2 "#4555 a change no part of the tests covers is still refused"
 want_stderr "have no test covering them" "#4555 as missing a test"
 want_stderr "the stand in reading the new field" "#4555 naming the change that lacks one"
-case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #4555 code every reading was shown whole was called unseen" ;; *) pass=$((pass+1)) ;; esac
+case "$ERR" in *'more than one reading holds'*) fail=$((fail+1)); echo "FAIL: #4555 code that fits one reading whole was said to be more than one reading holds" ;; *) pass=$((pass+1)) ;; esac
 W="$(mk_repo)"; seed_late_source "$W" 80 90
 LATE_RULES="$TMPROOT/judge-rules-5703-late"
 printf '%s\t%s\nLATE_SOURCE_MARKER\t%s\n' "$LATER_CALL" "$COVERED_NONE" '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"the late field\"]}"}' > "$LATE_RULES"
@@ -237,7 +237,7 @@ if [ "$beside" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: 
 late_first=0; for f in "$JUDGE_LOG"/call.*; do [ -e "$f" ] && grep -q LATE_SOURCE_MARKER "$f" && ! grep -q LATE_TEST_MARKER "$f" && ! grep -q "$LATER_CALL" "$f" && late_first=1; done
 if [ "$late_first" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5703 (control) no first reading held the late part of the code without its test, so the late part was never called untested and the row above proves nothing"; fi
 want_stderr "every byte of it" "#5703 and says every byte of the code was read"
-case "$ERR" in *'shown to no reading'*) fail=$((fail+1)); echo "FAIL: #5703 a refusal still says code was shown to no reading" ;; *) pass=$((pass+1)) ;; esac
+case "$ERR" in *'Judging the parts named above did not finish'*) fail=$((fail+1)); echo "FAIL: #5703 a refusal for a change no test covers, every part of the code read, says the judging of a part did not finish" ;; *) pass=$((pass+1)) ;; esac
 
 SHIM_4969="$TMPROOT/shim-4969"; mkdir -p "$SHIM_4969"
 for prog in grep awk sed cut tr wc cat head tail paste sort uniq python3 mktemp rm comm xargs; do

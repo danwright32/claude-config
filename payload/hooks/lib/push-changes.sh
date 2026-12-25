@@ -59,7 +59,8 @@ PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.[sS][vV][gG]'
   ':(exclude)*.[pP][nN][gG]' ':(exclude)*.[jJ][pP][gG]' ':(exclude)*.[jJ][pP][eE][gG]' ':(exclude)*.[gG][iI][fF]'
   ':(exclude)*.[wW][eE][bB][pP]' ':(exclude)*.[iI][cC][oO]' ':(exclude)*.[hH][eE][iI][cC]')
-PC_DIFF_AS_WRITTEN=(--text --no-ext-diff --no-textconv)
+PC_DIFF_AS_WRITTEN=(--src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv)
+PC_GIT_AS_WRITTEN=(-c diff.suppressBlankEmpty=false -c diff.relative=false)
 
 # ---- which files the push carries ----
 # The files added, copied, modified or renamed between $1 (a commit or tree) and HEAD, one per line,
@@ -67,7 +68,7 @@ PC_DIFF_AS_WRITTEN=(--text --no-ext-diff --no-textconv)
 # pc_resolve and for the tests a branch pushed earlier, which the test gate reads since
 # claude-config#2153.
 pc_files_since() {   # $1 = commit or tree
-  git diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
+  git "${PC_GIT_AS_WRITTEN[@]}" diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
 }
 
 # pc_resolve: run in the directory the push runs in (ps_repo_dir's answer). Sets:
@@ -143,7 +144,7 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # directory the command runs in, because the paths its git add names are relative to it.
   PC_WIDENED=0; PC_PENDING_ALL=""
   if [ "$PC_COMMIT_IN_CHAIN" -eq 1 ]; then
-    pending="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
+    pending="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
       || PC_LIST_FAILED="${PC_LIST_FAILED:+$PC_LIST_FAILED, and }the staged files the commit in this command takes"
     pending_list="$(ps_pending_files "$1")"
     [ "${pending_list%%$'\n'*}" = "WIDENED" ] && PC_WIDENED=1
@@ -491,10 +492,10 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
   local -a ctx=()
   [ -n "${PC_DIFF_CONTEXT:-}" ] && ctx=("-U$PC_DIFF_CONTEXT")
   if [ -n "${PC_FROM:-}" ]; then
-    git diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
+    git "${PC_GIT_AS_WRITTEN[@]}" diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
   fi
   [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] || return 0
-  git diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
+  git "${PC_GIT_AS_WRITTEN[@]}" diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
   # One join against PC_FILES rather than a search per untracked file: a tree can hold hundreds of
   # untracked files the push has nothing to do with. The list goes in through the environment, never
   # as a first file, so an empty list cannot be mistaken for the stream (test-two-file-awk.sh). It is
@@ -506,7 +507,7 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
     [ -f "$u" ] || continue
     # --no-index exits 1 when the files differ, which against /dev/null they always do; only above
     # 1 is git failing.
-    git diff "${PC_DIFF_AS_WRITTEN[@]}" --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
+    git "${PC_GIT_AS_WRITTEN[@]}" diff "${PC_DIFF_AS_WRITTEN[@]}" --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
     [ "$rc" -le 1 ] || return 6
   done <<LOOP_INPUT
 $loop_input
@@ -586,18 +587,18 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
     tree="$(pc_push_tree)"
     [ -n "$tree" ] || return 12
     if [ -n "$from" ]; then
-      seen="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+      seen="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
     else
       from=HEAD
     fi
-    net="$(git diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
-    part="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
+    net="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
+    part="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --cached --name-status --no-renames 2>/dev/null)" || return 4
     seen="$seen"$'\n'"$part"
-    part="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
+    part="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
     seen="$seen"$'\n'"$part"
   else
     [ -n "$from" ] || return 8
-    net="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+    net="$(git "${PC_GIT_AS_WRITTEN[@]}" diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
   fi
   # The one listing, then a line holding no tab, then what the code is read from. Every path of the
   # second part, and of PC_FILES, must be in the first. PC_FILES goes in through the environment, as

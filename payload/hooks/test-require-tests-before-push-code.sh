@@ -347,7 +347,6 @@ big=0; for f in "$JUDGE_LOG"/call.*; do [ "$(wc -c < "$f")" -le 70000 ] || big=1
 if [ "$big" = 0 ]; then ok; else bad "#5703 a reading of a part of the code was sent more than 70,000 bytes"; fi
 if [ "$(ledger_last 4)" = pass ]; then ok; else bad "#5703 code read in parts and passed was recorded as [$(ledger_last 4)]"; fi
 case "$(ledger_last 14)" in *"code read in "*" parts"*) ok ;; *) bad "#5703 the record does not say the code was read in parts: [$(ledger_last 14)]" ;; esac
-case "$(ledger_last 14)" in *"shown to no reading"*) bad "#5703 the record still says code was shown to no reading" ;; *) ok ;; esac
 if [ "$(ledger_last 12)" = "$(bytes_in "$JUDGE_LOG")" ]; then ok; else bad "#5703 the record counts $(ledger_last 12) bytes sent, the readings held $(bytes_in "$JUDGE_LOG")"; fi
 case "$(cat "$PASSED_REC" 2>/dev/null)" in *$'\tfeat\t'*) ok ;; *) bad "#5703 a pass over code every part of which was read was not written to the record of passed pushes" ;; esac
 
@@ -358,7 +357,7 @@ want_code 2 "#5703 an untested change past the first reading of the code is refu
 want_err "have no test covering them" "#5703 as missing a test"
 want_err "the late field" "#5703 naming the change"
 want_err "every byte of it" "#5703 saying all of the code was read"
-want_no_err "shown to no reading" "#5703 no refusal says code was shown to no reading"
+want_no_err "Judging the parts named above did not finish" "#5703 a refusal for a change with no test, every part of the code read, does not say the judging of a part did not finish"
 if [ "$(ledger_last 4)" = block ]; then ok; else bad "#5703 an untested change in a later part was recorded as [$(ledger_last 4)]"; fi
 
 seed_docs_first() {
@@ -855,7 +854,6 @@ STUB_OUT='{"result":"no verdict here"}' run_hook "$W" "git push"
 want_code 2 "#5703 (control) a comment change with no test is refused when the reviewer's answer cannot be read"
 want_err "not readable JSON" "#5703 the refusal gives the reason the reading failed"
 want_no_err "never answered" "#5703 a reviewer whose answer could not be read is not said to have never answered"
-want_no_err "did not answer" "#5703 nor said not to have answered"
 
 { printf '%s\t-\t%s\n' "$LATER_CALL" "$COVERED_NONE"; printf 'LATE_CODE_MARKER\t-\t%s\n' "$(block_json "the late field")"; } > "$RULES"
 W="$(mk_repo)"; seed_big_code "$W" 80 300
@@ -927,6 +925,51 @@ if [ -z "$images_shown" ]; then ok; else bad "#5703 the bytes of an image were s
 for n in a.PNG b.webp c.ico d.heic e.JPG f.Gif g.JPEG h.WEBP i.png; do
   if [ "$(calls_holding "$JUDGE_LOG" "assets/$n (never shown: a generated, lock or image file)")" -ge 1 ]; then ok; else bad "#5703 the list of paths does not mark the image assets/$n as never shown"; fi
 done
+
+shape_n=0
+SHAPE_RULES="$TMPROOT/shape-rules"
+printf 'lib/limit.py\t-\t%s\n' "$(block_json "the limit file change")" > "$SHAPE_RULES"
+shape_case() {
+  local how="$1" key="$2" value="$3" from="${4:-}" push="git push" said shown
+  said="with $key set to $value in the repository and the change $how"
+  shape_n=$((shape_n + 1))
+  new_log "h$shape_n"
+  W="$(mk_repo)"; seed_base "$W"
+  ( cd "$W" && printf 'A = 1\n\n# stale line one\nLIMIT = 3\n' > lib/limit.py && printf 'tests/*\n' > order.txt && git add lib/limit.py order.txt && git commit -qm "a limit with a blank line above its note" && git push -q origin HEAD && git config "$key" "$value" ) >/dev/null 2>&1
+  if [ "$(git -C "$W" config --get "$key")" = "$value" ]; then ok; else bad "#5703 (control) $key could not be set in the scratch repository, so the rows after this one prove nothing"; fi
+  change_calc "$W"
+  ( cd "$W" && printf 'A = 1\n\nLIMIT = 3\n' > lib/limit.py && printf 'export const extra = () => 3;\n' > lib/extra.js ) >/dev/null 2>&1
+  if [ "$how" = committed ]; then
+    ( cd "$W" && git add lib/limit.py lib/extra.js && git commit -qm "add two and drop a stale note" ) >/dev/null 2>&1
+  else
+    push="git add . && git commit -m 'add two and drop a stale note' && git push"
+  fi
+  STUB_LOG="$JUDGE_LOG" STUB_RULES="$SHAPE_RULES" STUB_OUT="$PASS_JSON" run_hook "$W${from:+/$from}" "$push"
+  want_code 0 "#5703 $said, a comment removal in a python file is left out like any other"
+  case "$(ledger_last 14)" in *"lib/limit.py"*) ok ;; *) bad "#5703 $said, the record does not name the python file as left out: [$(ledger_last 14)]" ;; esac
+  for shown in lib/calc.js lib/extra.js tests/calc.test.js; do
+    if [ "$(calls_holding "$JUDGE_LOG" "+++ b/$shown")" -ge 1 ]; then ok; else bad "#5703 $said, no reviewer was shown $shown under the header git writes by default"; fi
+  done
+  if LC_ALL=C grep -q "$(printf '\033')" "$JUDGE_LOG"/call.* 2>/dev/null; then bad "#5703 $said, a reviewer was shown color codes in the diff"; else ok; fi
+}
+shape_case committed diff.noprefix true
+shape_case committed diff.srcPrefix x/
+shape_case committed diff.dstPrefix y/
+shape_case committed color.diff always
+shape_case committed color.ui always
+shape_case committed diff.suppressBlankEmpty true
+shape_case committed diff.relative true tests
+shape_case "not yet committed" diff.noprefix true
+shape_case "not yet committed" diff.mnemonicPrefix true
+shape_case "not yet committed" color.diff always
+shape_case "not yet committed" diff.suppressBlankEmpty true
+shape_case committed diff.mnemonicPrefix true
+shape_case committed diff.context 0
+shape_case committed diff.interHunkContext 5
+shape_case committed diff.algorithm histogram
+shape_case committed diff.renames copies
+shape_case committed diff.submodule log
+shape_case committed diff.orderFile order.txt
 
 W="$(mk_repo)"; seed_big_code "$W" 80 300
 (

@@ -10797,9 +10797,22 @@ or the reader), what could not be checked is judged as code and the refusal says
 failed. A path that holds a space is read like any other: git ends such a path's header lines with
 a tab, which the reader and the gate's reading of file names drop, and a renamed file is named by
 its new path, so it is ordered with the source files and listed in its part. Every diff the gate
-judges, the ones this search reads included, is made with `--text --no-ext-diff --no-textconv`
-(`PC_DIFF_AS_WRITTEN` in `lib/push-changes.sh`, so the simplify gate's diffs too). Without them the
-repository under review decided what the gate saw (L1045): with a textconv program a code change
+judges, the ones this search reads included, is made with `--src-prefix=a/ --dst-prefix=b/
+--no-color --text --no-ext-diff --no-textconv` (`PC_DIFF_AS_WRITTEN` in `lib/push-changes.sh`, so
+the simplify gate's diffs too), and every diff and file listing that library makes runs git with
+`-c diff.suppressBlankEmpty=false -c diff.relative=false` in front (`PC_GIT_AS_WRITTEN`: the first
+setting has no flag of its own). Without them the repository under review decided what the gate
+saw (L1045). Its settings for prefixes, color and
+blank lines changed the shape of the diff, so the search for comment only files found no file
+header it knew and every Python comment removal was judged as code: `diff.noprefix`,
+`diff.srcPrefix`, `diff.dstPrefix`, `color.diff=always`, `color.ui=always` and
+`diff.suppressBlankEmpty` with the change committed, `diff.mnemonicPrefix` with the change still
+to be committed by the push command, and `diff.relative` with the push sent from a folder under
+the top, where the push passed with no file recorded as left out and no reviewer shown a file
+under its path from the top (each measured with a row on 2026-12-24; with color the reviewer was
+also shown the color codes). Measured as changing nothing,
+with a row each: `diff.context`, `diff.interHunkContext`, `diff.algorithm`, `diff.renames`,
+`diff.submodule`, `diff.orderFile`, and `diff.mnemonicPrefix` between two commits. With a textconv program a code change
 read as a comment removal and was left out unjudged, with an external diff program that prints
 nothing the push read as empty and passed, and a file its attributes call binary was shown to no
 reading (each measured with a row on 2026-12-24). The cost is that every binary file whose name
@@ -10858,7 +10871,7 @@ something (`unshown` in the harness, `in_no_call` in the merged suite) search ev
 parts are read at once, so the first log is whichever part wrote first. The split left the first
 suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
 suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
-the lessons merge gate (552 lines naming push on 2026-12-24), and fails its control if they ever
+the lessons merge gate (555 lines naming push on 2026-12-25), and fails its control if they ever
 come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one

@@ -238,7 +238,7 @@ pcd_case() {   # <label> <stand in dir> <command> <pattern the named part must m
 GF_RANGE="$TMPROOT/gitfail-range"; GF_PENDING="$TMPROOT/gitfail-pending"
 GF_UNTRACKED="$TMPROOT/gitfail-untracked"; GF_NEWFILE="$TMPROOT/gitfail-newfile"
 failing_git_listing "$GF_RANGE" diff '*" diff "*" HEAD -- "*' || no "the failing git diff stand in could not be written"
-failing_git_listing "$GF_PENDING" diff '*" diff --text --no-ext-diff --no-textconv HEAD -- "*' || no "the failing git diff stand in could not be written"
+failing_git_listing "$GF_PENDING" diff '*" --no-textconv HEAD -- "*' || no "the failing git diff stand in could not be written"
 failing_git_listing "$GF_UNTRACKED" untracked || no "the failing git ls-files stand in could not be written"
 failing_git_listing "$GF_NEWFILE" diff '*" --no-index "*' || no "the failing git diff stand in could not be written"
 W="$(mk_repo)"

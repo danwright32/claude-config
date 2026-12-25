@@ -89,7 +89,7 @@ case "$fh_line" in
   *options*) fail=$((fail+1)); echo "FAIL: a label reading 'Fail the run' was listed as failure handling: [$fh_line]" ;;
   *) pass=$((pass+1)) ;;
 esac
-if grep -q 'FAILURE HANDLING FILES' "$TMPROOT/judge-failure-args" "$JUDGE_IN" 2>/dev/null \
+if grep -q 'FAILURE HANDLING FILES' "$TMPROOT/judge-failure-args" 2>/dev/null \
    && grep -q 'never makes a change error handling' "$TMPROOT/judge-failure-args" 2>/dev/null; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: the rubric's failure path SPECIAL CASE does not point the judge at the FAILURE HANDLING FILES list"; fi
 

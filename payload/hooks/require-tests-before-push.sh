@@ -677,7 +677,7 @@ NAMES_EOF
   # Read here, before the zero test floor, so an earlier test whose diff cannot be shown (git
   # failing, or every one of them generated content the judge is never shown) counts for nothing
   # rather than sending the judge a push with no test in front of it.
-  if ! EARLIER_DIFF="$(git diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
+  if ! EARLIER_DIFF="$(git ${PC_GIT_AS_WRITTEN[@]+"${PC_GIT_AS_WRITTEN[@]}"} diff ${PC_DIFF_AS_WRITTEN[@]+"${PC_DIFF_AS_WRITTEN[@]}"} "$BRANCH_BASE" HEAD -- "${EARLIER_TESTS[@]}" "${PC_EXCLUDES[@]}" 2>/dev/null)" \
      || [ -z "$EARLIER_DIFF" ]; then
     EARLIER_TESTS=(); earlier_list=""; EARLIER_DIFF=""; BRANCH_BASE=""
     BRANCH_NOTE="git could not show the diff of the tests this branch changed since it left $BRANCH_DEF"
