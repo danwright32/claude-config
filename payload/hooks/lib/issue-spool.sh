@@ -1119,8 +1119,9 @@ issue_spool_session_transcript() { # session-transcript
   return 0
 }
 
-issue_spool_note() { # note <dir> <finding text> [who reported it] [session-transcript]
-  local dir="${1:-$PWD}" text="${2:-}" source="${3:-self-reported}" transcript="${4:-}" record
+issue_spool_note() { # note <dir> <finding text> [who reported it] [session-transcript] [kept]
+  local dir="${1:-$PWD}" text="${2:-}" source="${3:-self-reported}" transcript="${4:-}" kept="${5:-}" record
+  case "$kept" in ''|kept) ;; *) echo "issue-spool: the last word of a note is kept or nothing, not \"$kept\"" >&2; return 2 ;; esac
   # ABSOLUTE before it is recorded (claude-config#1342). The documented call passes `.`, because
   # Claude Code refuses a command from an agent isolated in a worktree that hands a script a runtime
   # value such as "$PWD", so the form CLAUDE.md used to teach could never run for those agents. A
@@ -1148,12 +1149,10 @@ print(json.dumps({
     "findings": [sys.argv[3].strip()[:500]],
     "self_reported": True,
     **({"kept": True} if sys.argv[4] else {}),
-}))' "$source" "$dir" "$text" "${ISSUE_SPOOL_KEEPING:-}" 2>/dev/null)"
+}))' "$source" "$dir" "$text" "$kept" 2>/dev/null)"
   [ -n "$record" ] || return 1
   issue_spool_append "$dir" "$record" "$transcript"
 }
-
-issue_spool_keep() { ISSUE_SPOOL_KEEPING=1 issue_spool_note "$@"; }
 
 # A SESSION THAT HAS ENDED (claude-config#1291). Run by the SessionEnd hook
 # (hooks/issue-spool-session-end.sh): one empty file per session under `<spool root>/ended/`, which
@@ -2240,8 +2239,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     path)         issue_spool_path "${1:-$PWD}" "${2:-}" ;;
     archive-path) issue_spool_archive_path "${1:-$PWD}" "${2:-}" ;;
     append)       issue_spool_append "${1:-$PWD}" "${2:-}" "${3:-}" ;;
-    note)         issue_spool_note "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
-    keep)         issue_spool_keep "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
+    note)         issue_spool_note "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
     mark-ended)   issue_spool_mark_ended "${1:-}" ;;
     raw)          f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || exit; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit 0 ;;
     pending)      issue_spool_pending "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;

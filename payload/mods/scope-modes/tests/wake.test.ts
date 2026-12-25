@@ -228,13 +228,15 @@ describe("morningPrompt's judge: the session that ends the night reads the whole
   test("the judgment's own pickers do not make a morning one that asks: only what it may find does", () => {
     expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], judge: { path: NIGHT } }))).toBe(false)
     expect(asksOwn(p)).toBe(true)
+    expect(asksOwn(morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] }))).toBe(true)
+    expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], look: ['Session s2 ended unexpectedly: it never wrote a note.'] }))).toBe(true)
+  })
+  test('/wake-here claims no check it never ran of what the session held (#5715)', () => {
     const here = herePrompt([{ label: 'Merge pull request #7', call: 'gh pr merge 7 --squash', why: 'the night is over' }, { label: 'Send', call: 'x', banned: 'messages' }] as never)
     expect(here).toContain('numbered 4.n in the block below')
     expect(here).toContain('numbered 9.n in the block below')
     expect(here).not.toContain('Sleep mode checked first')
     expect(here.match(/Nothing has checked whether each is still needed, so check that yourself before doing one\./g)?.length).toBe(2)
-    expect(asksOwn(morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] }))).toBe(true)
-    expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], look: ['Session s2 ended unexpectedly: it never wrote a note.'] }))).toBe(true)
   })
   test("a wake that left the report unread is put to Dan with his next message, naming the report's path", () => {
     expect(reportUnreadNote(NIGHT)).toBe(

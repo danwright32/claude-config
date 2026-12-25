@@ -69,6 +69,8 @@ describe('needsFault', () => {
     expect(needsFault(put('Which should I do?', ['Turn it on', 'Delete 3 merged branches']), { needs })).toContain('restore')
     for (const q of [
       'Should I delete that old branch?',
+      'Should I delete the branch protection rule now that the rename shipped?',
+      'Remove the branch ruleset? Its pull request is merged.',
       'Delete the unmerged branch?',
       'Delete the branch? It was never merged.',
       'The change is merged. Delete the Supabase preview branch now?',
@@ -178,6 +180,9 @@ describe('needsFault', () => {
     expect(needsFault(put('Save it as a draft, or should it be sent now?'), { needs })).toBeUndefined()
     expect(needsFault(put('If this is not approved, should I send it or save it as a draft?'), { needs })).toBeUndefined()
     expect(needsFault(put('Save it as a draft? Nothing is sent until you send it.'), { needs })).toContain('draft')
+    expect(needsFault(put('Save it as a draft instead of posting it?'), { needs })).toBeUndefined()
+    expect(needsFault(put('Save this email as a draft?'), { needs })).toContain('draft')
+    expect(needsFault(put('Save the short post as a draft without sending it?'), { needs })).toContain('draft')
     const says = (label: string, description: string) => ({ label, description })
     const draft = [{ question: 'Save the reply above as a draft in the thread?\n\nNeeds you: it goes to a teammate', header: 'Reply', multiSelect: false, options: [says('Save as a draft (Recommended)', 'Nothing is sent until you send it.'), says('No draft', 'Nothing is saved.')] }]
     expect(needsFault(draft, { needs })).toContain('Saving a draft sends nothing')

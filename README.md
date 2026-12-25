@@ -22645,7 +22645,7 @@ review (#1283).
 
 **Waking one session.** Type `/wake-here` in a session to take only that session out of sleep mode
 (#4437). It asks you questions and delivers to you again, its band shows AWAKE HERE, what it held
-overnight is put to you once in a turn of its own, and the "end sleep mode" step comes off its own
+overnight is taken up once in a turn of its own, asking you only what needs you, and the "end sleep mode" step comes off its own
 card. If it was working the night's queue it stops and gives back the issue it had claimed, and the
 night's report says so. Every other session sleeps on and the Mac stays awake for them. The night
 still ends for everyone at noon ET, or with `/wake` or "I'm up" typed in any session, that one

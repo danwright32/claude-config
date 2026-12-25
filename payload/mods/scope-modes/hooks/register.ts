@@ -2640,12 +2640,11 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settl
 }
 
 const askedByNumber = new Map<string, { q: NightQuestion; repo: string | null }>()
-const askedKey = (repo: string | null, q: NightQuestion) => (repo === null ? `${q.cwd ?? ''}\n${settledKey(repo, q)}` : settledKey(repo, q))
 const numberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]): NightQuestion[] => {
   const numbered = new Map<string, NightQuestion>()
   for (const a of asked) {
-    const key = askedKey(a.repo, a.q)
-    const had = [...askedByNumber].find(([, b]) => askedKey(b.repo, b.q) === key)?.[0]
+    const key = settledKey(a.repo, a.q)
+    const had = [...askedByNumber].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
     const n = had ?? `3.${askedByNumber.size + 1}`
     const q = { ...a.q, n }
     askedByNumber.set(n, { q, repo: a.repo })
@@ -6690,8 +6689,6 @@ export const register: Register = on => {
       if ((await scopeOf($)) !== 'NO BUILD') return { result: 'No build is not on.', text: 'No build is not on.' }
       const change = String(input.change ?? '').trim().replace(/[.?]+$/, '') || 'make a change'
       const question = `Claude wants to ${change}. Switch to build?`
-      // Dan is asked nothing while asleep (#841): the request is noted as a question, which his
-      // morning asks.
       const sleeping = await sleepNow($)
       if (sleeping.state === 'asleep') {
         const failed = await noteQuestion($, [question])
@@ -6962,8 +6959,6 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: held.deny }
       }
-      // Let through now, so a refusal of this same call kept earlier tonight is no longer one the
-      // morning asks about.
       try {
         if ((await heldList($)).some(h => h.call === raw && !h.banned)) await changeHeld($, list => list.filter(h => h.call !== raw || h.banned))
       } catch (err) {

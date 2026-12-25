@@ -306,6 +306,9 @@ turn review and the morning's filing of overnight proposals all find a thing aga
 them files, in every repository it is about to file in, it reads what he turned down there:
 
     gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title
+    gh api "repos/<owner/name>/issues?state=closed&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.pull_request == null and .state_reason == "not_planned") | {number, title}'
+
+The second is for an issue closed just now, which GitHub's search can miss.
 
 An issue there covers the finding: do not file it, and name that issue where the filed ones are listed.
 

@@ -132,12 +132,8 @@ export const judgeNamed = (named: readonly { item: Named; state: ItemState }[]):
   return { settled: false, unchecked: `whether ${andList(items)} ${items.length === 1 ? 'is' : 'are'} still open could not be checked with GitHub: ${whys.join('; ')}` }
 }
 
-/**
- * The name a question's answer is kept under in the answered folder: the before bed round's key
- * (repository, issue and words), so an answer either records is read by both. A question about no
- * issue keys on issue 0, and one in no repository on the key for none.
- */
-export const settledKey = (repo: string | null, q: { issue: number | null; text: string }): string => answerKey(repoKey(repo), q.issue ?? 0, q.text)
+export const settledKey = (repo: string | null, q: { issue: number | null; text: string; cwd?: string | null }): string =>
+  answerKey(repo === null && q.cwd ? q.cwd : repoKey(repo), q.issue ?? 0, q.text)
 
 /**
  * The questions Dan answered in a morning picker, by the number the offer gave each (3.n): a picker
