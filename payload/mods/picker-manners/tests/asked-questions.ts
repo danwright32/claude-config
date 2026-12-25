@@ -56,3 +56,44 @@ export const ASKED: readonly Asked[] = [
   { needs: 'customer-record', question: 'A Supabase migration has to be on the live database before the merge. Apply it?', options: ['Apply it now (Recommended)', 'Wait'], reaches: false },
   { needs: 'only-dan-knows', question: 'May I try again to write the test file? A safety check ran out of time twice.', options: ['Yes, up to 3 more (Recommended)', 'No'], reaches: false },
 ]
+
+export type Waking = { needs: string; does?: string; question: string; options: readonly (readonly [string, string])[] }
+
+const FILE_IT: Waking['options'] = [['Leave it (Recommended)', 'Nothing was lost.'], ['File an issue', 'Files it at the lowest priority.']]
+
+export const WAKING: readonly Waking[] = [
+  { needs: 'which-issues', question: 'May I close this issue? Both things it asked for are done, and the result is posted on it.', options: [['Close it (Recommended)', ''], ['Leave it open', '']] },
+  {
+    needs: 'cannot-be-undone',
+    does: 'Delete the leftover review copy (Recommended)',
+    question: 'Three actions were refused while you slept. Which should I do now?',
+    options: [
+      ['Trial build (Recommended)', 'Builds on this Mac only and deploys nothing.'],
+      ['Delete the leftover review copy (Recommended)', "Deletes the review's working copy of #12 and its branch. Its last commit is already in #12, so no work is lost. The deletion itself can't be undone."],
+      ["The reviewer's second build", 'Builds the same thing another way.'],
+    ],
+  },
+  { needs: 'which-issues', question: 'Should I file an issue about sleep mode stopping a session that was only running tests?', options: FILE_IT },
+  { needs: 'only-dan-knows', question: 'May I correct two lines of the rule file, which still say there is no staging site? I recommend correcting them.', options: [['Correct them', 'Recommended. Git can put them back.'], ['Leave them', 'The review keeps raising it.']] },
+  { needs: 'which-issues', question: 'The safety check gave no verdict on a harmless read only command. Should I file an issue about it?', options: FILE_IT },
+  {
+    needs: 'loosens-access',
+    does: 'Add the line to the saved copy (Recommended)',
+    question: 'One safety test is red because the test setup gained a line its saved copy lacks. The lines that block the internet did not change. How should I turn it green?',
+    options: [['Add the line to the saved copy (Recommended)', 'One line, and the check stays just as strict.'], ['Leave the check alone', 'More code changes, in a helper other test setups share.']],
+  },
+  {
+    needs: 'loosens-access',
+    does: 'Allow that lead',
+    question: 'Which lead should be the first one staging can look up? The only test lead has your own email and phone on it, and a vendor would see them partly hidden.',
+    options: [['Make a new test lead with an invented email and phone', 'Recommended. Nobody outside sees your details.'], ['Allow that lead', 'Personal links can be tried straight away.']],
+  },
+  {
+    needs: 'loosens-access',
+    does: 'Run it (Recommended)',
+    question: 'Sleep mode refused one command last night: listing the storage buckets. It only reads. Should I run it now?',
+    options: [['Run it (Recommended)', 'It changes nothing.'], ['Leave it', 'One step fewer.']],
+  },
+  { needs: 'which-issues', question: 'Should I file an issue about bookings turning texts back on for landlines?', options: [['File the issue (Recommended)', 'I look for duplicates before filing.'], ['File nothing', 'The cause stays recorded in the note.']] },
+  { needs: 'which-issues', question: 'Sleep mode stopped this session after 28 minutes with no commit, though it was only waiting. Should I file an issue?', options: FILE_IT },
+]

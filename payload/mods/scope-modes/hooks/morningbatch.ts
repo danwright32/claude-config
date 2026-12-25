@@ -44,7 +44,7 @@ export const besideOf = (v: unknown): Beside | undefined => {
 const reasonFault = (r: Record<string, unknown>, n: string, said: readonly string[]): string | undefined => {
   if (!isNeedsKind(r.needs)) return `row ${n} gives "needs" as ${JSON.stringify(r.needs)}, which is no reason to ask Dan (the reasons are ${Object.keys(NEEDS).join(', ')}): leave "needs" out and the row is settled on your recommendation`
   const says = String(r.says ?? '')
-  const untrue = untrueReason(r.needs, { question: says, labels: r.recommend === true ? [RECOMMENDED] : [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said })
+  const untrue = untrueReason(r.needs, { recommends: r.recommend === true, ...(n.startsWith('3.') ? {} : { does: { text: says, taken: r.recommend === true } }), question: says, labels: [], whole: [says, r.control, r.yes, r.no].filter(x => typeof x === 'string').join('\n'), quote: r.quote, said })
   return untrue === undefined ? undefined : `row ${n}: "${r.needs}" is not true of it. ${untrue} Leave "needs" out and the row is settled on your recommendation`
 }
 

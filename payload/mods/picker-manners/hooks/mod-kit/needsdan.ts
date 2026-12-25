@@ -28,13 +28,17 @@ const quotesHim = (quote: unknown, said: readonly string[]): boolean => {
 }
 
 const BRANCH_GOES = /\b(?:delet|remov)\w*\s+(?:(?!(?:from|on|for|in|to|off)\b)[^\s.?!]+\s+){0,4}branch(?:es)?\b(?!\s+(?:protections?|rules?|rulesets?)\b)|\bbranch(?:es)?\b(?!\s+(?:protections?|rules?|rulesets?)\b)[^.?!]*[.?!]\s+(?:delete|remove) (?:it|them)\b/i
-const WORK_IS_SAFE = /\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
+const TREE_AND_BRANCH_GO = /\b(?:delet|remov)\w*\b[^.?!]*\b(?:worktree|working copy|checkout)(?:\s+of\s+[^\s.?!]+)?\s+and\s+(?:its|the|their)\s+branch(?:es)?\b/i
+const WORK_IS_SAFE = /\balready in (?:#\d+|main\b)|\bno work (?:is|would be|gets) lost\b|\bmerged\b|\bshipped\b|\brestor\w+|\bthrowaway\b|\bpull request is closed\b|\bclosed pull request\b/i
 const WORK_MAY_BE_LOST = /\bun(?:merged|pushed|committed|saved)\b|\b(?:never|not|no|none|nobody|nothing|nor|neither|cannot|impossible|unable|without|\w+n['\u2019]t)\b[^.?!:;,\n]{0,60}\b(?:merg(?:e|ed|ing)|push(?:ed|ing)?|commit(?:ted|ting)?|ship(?:ped|ping)?|sav(?:e|ed|ing)|restor\w+)\b|\b(?:nowhere else|only copy)\b|\b(?:database|tables?|rows?|supabase|snowflake|neon|planetscale)\b/i
 const RAN_OUT = /\btimed out\b|\bran out of time\b|\bdid(?: not|n['\u2019]t) answer (?:with)?in\b/i
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
 const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|overrid|disabl|loosen|remov|exempt|allowlist)\w*\b|\bALLOW_\w+|\w_OFF\b|--no-verify\b|\b(?:guard|check|hook|gate)s? off\b|\b(?:without|around|past)\b/i
+const STAYS_STRICT = /\b(?:stays?|remains?|is|are)\s+(?:just\s+|exactly\s+)?as strict\b/i
+const ONLY_READS = /\b(?:command|query|listing|lookup)\b[\s\S]*\b(?:only reads|changes nothing)\b/i
+const GIVES_ACCESS = /\b(?:giv(?:e|es|ing)|grant\w*|let|lets|letting|allow\w*|shar(?:e|es|ing)|invit\w*|add\w*|open\w*)\b/i
 const SENDS_IT = /\b(?:sen(?:ds?|t|ding)|post(?:ing)?|publish(?:ing)?|shar(?:e|ing)|email(?:ing)?)\b/i
 const THE_DRAFT_ITSELF = /\b(?:an?|the|this|that|these|those|my|our|your|their)\s+(?:\w+\s+)?(?:email|post)\b/gi
 const NOTHING_SENT = /\b(?:nothing|not|never|without)\b[^.?!:;,\n]*\b(?:sen(?:ds?|t|ding)|posting|publishing)\b/gi
@@ -68,30 +72,41 @@ const PAST_STANDING = new RegExp(
 )
 const OTHER_SYSTEM = /\b(?:salesforce|regal|hubspot)\b/i
 
-export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
+export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[]; recommends: boolean; does?: { text: string; taken: boolean } }
+
+const RISKS: readonly NeedsKind[] = ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']
+export const isRisk = (needs: NeedsKind): boolean => RISKS.includes(needs)
 
 const KINDS_OWN_WORDS = /\bpast a check\b|\b(?:is|are) sent\b/gi
 const withReason = (c: Checked, text = c.whole): string => `${(c.reason ?? '').replace(KINDS_OWN_WORDS, '')}\n${text}`
 
+const sentAgainFault = (c: Checked): string | undefined =>
+  !GUARD.test(withReason(c)) || !SENT_AGAIN.test(withReason(c)) || GETS_PAST_GUARD.test(withReason(c))
+    ? undefined
+    : NO_VERDICT.test(withReason(c))
+      ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
+      : RAN_OUT.test(withReason(c))
+        ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
+        : undefined
+
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
   'only-dan-knows': c =>
-    c.labels.some(l => /\(recommended\)/i.test(l)) ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
+    c.recommends ? 'It recommends an answer, so it is no fact only he has: take that answer.' : undefined,
   'cannot-be-undone': c =>
-    BRANCH_GOES.test(withReason(c)) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
+    (BRANCH_GOES.test(withReason(c)) || TREE_AND_BRANCH_GO.test(withReason(c))) && WORK_IS_SAFE.test(withReason(c)) && !WORK_MAY_BE_LOST.test(withReason(c))
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
     ON_STANDING.test(c.whole) && !PAST_STANDING.test(withReason(c)) && !OTHER_SYSTEM.test(withReason(c))
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
-  'loosens-access': c =>
-    !GUARD.test(withReason(c)) || !SENT_AGAIN.test(withReason(c)) || GETS_PAST_GUARD.test(withReason(c))
-      ? undefined
-      : NO_VERDICT.test(withReason(c))
-        ? "A call auto mode's check gave no verdict on gets one unchanged resend. Refused again, it stops there: record it and go on with work that does not need it."
-        : RAN_OUT.test(withReason(c))
-          ? 'A guard that ran out of time let nobody in. Send the same call up to five times in all, waiting for the load to fall between tries.'
-          : undefined,
+  'loosens-access': c => {
+    const act = withReason(c, `${c.question}\n${c.does?.text ?? ''}`)
+    if (GETS_PAST_GUARD.test(act)) return sentAgainFault(c)
+    if (STAYS_STRICT.test(c.does?.text ?? '')) return 'It leaves the check as strict as it was, so it lets nothing in: do it.'
+    if (ONLY_READS.test(act) && !GIVES_ACCESS.test(act)) return 'It only reads, and he is never asked about a read: run it. A guard that still refuses it is final.'
+    return sentAgainFault(c)
+  },
   'message-to-people': c =>
     SAVES_A_DRAFT.test(c.question) && !CHOOSES_WORDING.test(c.question) && !SENDS_IT.test(withReason(c, [c.question, ...c.labels].join('\n')).replace(NOTHING_SENT, '').replace(THE_DRAFT_ITSELF, ''))
       ? 'Saving a draft sends nothing: save it, and tell him where it is.'
@@ -101,4 +116,5 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
     quotesHim(c.quote, c.said) ? undefined : `Give his own words as "quote" beside "needs", ${QUOTE_WORDS_MIN} words or more, copied from one message he typed in this session. None there match.`,
 }
 
-export const untrueReason = (needs: NeedsKind, c: Checked): string | undefined => UNTRUE[needs]?.(c)
+export const untrueReason = (needs: NeedsKind, c: Checked): string | undefined =>
+  isRisk(needs) && c.does?.taken === false ? 'The answer you recommend does not do that, so take it.' : UNTRUE[needs]?.(c)

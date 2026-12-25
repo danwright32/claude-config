@@ -205,7 +205,7 @@ export const MORNING_PICKER_SCHEMA = {
           n: { type: 'string', description: 'Its number in the morning block: 3.1, 4.2, 7.1, 8.1, 9.1 and on.' },
           kind: { type: 'string', enum: ['merge', 'do', 'look'], description: 'merge: a pull request to merge. do: a held or refused action to run now. look: a row of the night\'s report.' },
           says: { type: 'string', description: 'What it is, and what a tick does, in one plain line Dan can read cold: no code, no command text.' },
-          recommend: { type: 'boolean', description: 'True where you recommend ticking it.' },
+          recommend: { type: 'boolean', description: 'True where you recommend ticking it. A row you recommend leaving is not asked for a risk only a tick would take: cannot-be-undone, customer-record, loosens-access, spending.' },
           pr: { type: 'number', description: 'A merge: the pull request number.' },
           control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },

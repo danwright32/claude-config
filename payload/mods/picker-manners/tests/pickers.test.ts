@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ASKED, type Asked } from './asked-questions.ts'
+import { ASKED, WAKING, type Asked } from './asked-questions.ts'
 import { NEEDS } from '../hooks/mod-kit/needsdan.ts'
 import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, owedLeftOff, ownRepoIssues, refusal, typedIn, unreadRefusal, withoutNeeds, writtenOnIssue } from '../hooks/pickers.ts'
 
@@ -38,12 +38,13 @@ describe('needsFault', () => {
   const asks = (line: string) => [{ ...RETENTION, question: `${RETENTION.question}\n\n${line}` }]
   const STATED = asks('Needs you: only you know how long the team looks back.')
   const put = (question: string, options: readonly string[] = ['Yes', 'No']) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(label => ({ label })) }]
+  const optionLabels = (asked: readonly unknown[]) => (asked[0] as { options: { label: string }[] }).options.map(o => o.label)
   const SAID = ['Fix the report first.', "Hold on, I want to pick the launch day myself, don't choose it for me"]
 
   test('a question with a reason on the list that nothing in it contradicts is asked', () => {
     for (const needs of Object.keys(NEEDS)) {
       const question = needs === 'plan' ? put('Approve this plan?') : STATED
-      expect(needsFault(question, { needs, quote: 'I want to pick the launch day myself' }, SAID)).toBeUndefined()
+      expect(needsFault(question, { needs, does: optionLabels(question)[0], quote: 'I want to pick the launch day myself' }, SAID)).toBeUndefined()
     }
   })
   test('security, which issues to file and other databases are no longer reasons to ask (#5715)', () => {
@@ -65,7 +66,7 @@ describe('needsFault', () => {
   test('deleting a branch is settled without him only where the question says its work is safe elsewhere', () => {
     const needs = 'cannot-be-undone'
     for (const q of ['Its change shipped. Should I delete that old branch?', 'A throwaway branch is left over. Delete it now?', 'Remove the three merged branches?', 'Delete the branch? Its pull request is closed.'])
-      expect(needsFault(put(q), { needs })).toContain('restore')
+      expect(needsFault(put(q), { needs, does: 'Yes' })).toContain('restore')
     expect(needsFault(put('Which should I do?', ['Turn it on', 'Delete 3 merged branches']), { needs })).toContain('restore')
     for (const q of [
       'Should I delete that old branch?',
@@ -97,22 +98,22 @@ describe('needsFault', () => {
       'Delete the branch of the closed pull request? We did not merge or push it.',
       'Delete the throwaway branch? I could not save its notes anywhere.',
     ])
-      expect(needsFault(put(q), { needs })).toBeUndefined()
+      expect(needsFault(put(q), { needs, does: 'Yes' })).toBeUndefined()
   })
   test('a question written on the line that says why it needs him is read whole', () => {
     const one = 'Needs you: deleting a branch cannot be undone. The branch review/12-1-throwaway was made for a test merge. Delete it now?'
     expect(needsFault([{ question: one, header: 'Branch', multiSelect: false, options: [{ label: 'Delete it (Recommended)', description: 'Nobody needs it.' }, { label: 'Keep it', description: 'Nothing changes.' }] }], { needs: 'cannot-be-undone' })).toContain('restore')
     for (const reason of ['its commits were never pushed anywhere.', 'it is the only copy of that work.'])
-      expect(needsFault([{ ...put('x')[0] as object, question: `Needs you: ${reason} Delete the branch whose pull request is closed?` }], { needs: 'cannot-be-undone' })).toBeUndefined()
+      expect(needsFault([{ ...put('x')[0] as object, question: `Needs you: ${reason} Delete the branch whose pull request is closed?` }], { needs: 'cannot-be-undone', does: 'Yes' })).toBeUndefined()
   })
   test("a statement on a database he gave a standing answer for is not a change to a customer's record in another system", () => {
     const needs = 'customer-record'
-    for (const q of ['Apply this Supabase migration?', 'Run the Snowflake update?']) expect(needsFault(put(q), { needs })).toContain('standing answer')
-    for (const q of ['Opt this lead out in Salesforce?', 'The Supabase row is right. Change the lead in Salesforce to match?', 'Run the migration that merges these two customers in the billing system?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+    for (const q of ['Apply this Supabase migration?', 'Run the Snowflake update?']) expect(needsFault(put(q), { needs, does: 'Yes' })).toContain('standing answer')
+    for (const q of ['Opt this lead out in Salesforce?', 'The Supabase row is right. Change the lead in Salesforce to match?', 'Run the migration that merges these two customers in the billing system?']) expect(needsFault(put(q), { needs, does: 'Yes' })).toBeUndefined()
   })
   test('what the standing answer for a database does not cover is still his, and what it covers runs the way that asks him where the answer is missing', () => {
     const needs = 'customer-record'
-    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?', 'Run the Supabase migration that adds a nullable column?', 'Run the Supabase migration that makes the email NOT NULL?', 'Run the Supabase backfill on 40 rows once the pull request is merged?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
+    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?', 'Run the Supabase migration that adds a nullable column?', 'Run the Supabase migration that makes the email NOT NULL?', 'Run the Supabase backfill on 40 rows once the pull request is merged?']) expect(needsFault(put(q), { needs, does: 'Yes' })).toContain('/db-apply')
     for (const q of [
       'Run supabase db reset on production? It empties every customer record.',
       'Run the Supabase migration down on production?',
@@ -143,7 +144,7 @@ describe('needsFault', () => {
       'Run the Supabase update on these rows? There is no undo.',
       'Run the Supabase update on these rows? There is no backup.',
     ])
-      expect(needsFault(put(q), { needs })).toBeUndefined()
+      expect(needsFault(put(q), { needs, does: 'Yes' })).toBeUndefined()
   })
   test('what only the reason says still counts: a value lost, another system, a guard got past, a message sent', () => {
     const because = (reason: string, question: string) => [{ ...(put('x')[0] as object), question: `${question}\nNeeds you: ${reason}` }]
@@ -153,7 +154,7 @@ describe('needsFault', () => {
       ['loosens-access', 'this would skip the guard.', 'The hook timed out. Run it again?'],
       ['message-to-people', 'yes would send it to the client.', 'Save it as a draft, or go ahead?'],
     ] as const)
-      expect(needsFault(because(reason, question), { needs })).toBeUndefined()
+      expect(needsFault(because(reason, question), { needs, does: 'Yes' })).toBeUndefined()
     expect(needsFault(because('it changes 40 real leads.', 'Run the Supabase update on 40 leads?'), { needs: 'customer-record' })).toContain('/db-apply')
     expect(needsFault(because('it lets the call past a check.', 'The hook timed out. Run it again?'), { needs: 'loosens-access' })).toContain('up to five times')
     expect(needsFault(because('a guard ran out of time.', 'The push was stopped. Send it again?'), { needs: 'loosens-access' })).toContain('up to five times')
@@ -165,8 +166,8 @@ describe('needsFault', () => {
   })
   test('a guard that ran out of time is sent again, not asked about as access', () => {
     const needs = 'loosens-access'
-    for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?', 'The collision guard did not answer within 10000ms. Send it again?']) expect(needsFault(put(q), { needs })).toContain('up to five times')
-    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?', 'The hook timed out. Run it again with the override?', 'The hook timed out. Run it again with ALLOW_LARGE_PUSH=1?', 'The hook timed out. Send the push again with --no-verify?', 'The hook timed out. Run it again with PUSH_GATE_OFF=1?', 'The guard timed out. Run it again with the guard off?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+    for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?', 'The collision guard did not answer within 10000ms. Send it again?']) expect(needsFault(put(q), { needs, does: 'Yes' })).toContain('up to five times')
+    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?', 'The hook timed out. Run it again with the override?', 'The hook timed out. Run it again with ALLOW_LARGE_PUSH=1?', 'The hook timed out. Send the push again with --no-verify?', 'The hook timed out. Run it again with PUSH_GATE_OFF=1?', 'The guard timed out. Run it again with the guard off?']) expect(needsFault(put(q), { needs, does: 'Yes' })).toBeUndefined()
   })
   test('a call the safety check gave no verdict on is told of its one resend, never of the five a guard out of time gets', () => {
     const said = needsFault(put('The check gave no verdict on the push. Send it again?'), { needs: 'loosens-access' })
@@ -202,10 +203,49 @@ describe('needsFault', () => {
   test('of the 81 questions asked in the day before #5715, those that needed him still reach him and the rest do not', () => {
     const total = ASKED.reduce((n, a) => n + (a.times ?? 1), 0)
     expect(total).toBe(81)
-    const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs }) === undefined
+    const passes = (a: Asked) => needsFault(put(a.question, a.options), { needs: a.needs, does: a.options.find(o => o.includes('(Recommended)')) ?? a.options[0] }) === undefined
     expect(ASKED.filter(a => passes(a) !== a.reaches).map(a => a.question)).toEqual([])
     const reached = ASKED.filter(passes).reduce((n, a) => n + (a.times ?? 1), 0)
     expect(reached).toBe(30)
+  })
+  const pick = (question: string, options: readonly (readonly [string, string])[]) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }]
+  test('none of the questions he was asked the morning of December 25 reaches him, whichever reason a session gives and whichever answer it names (#5715)', () => {
+    expect(WAKING.length).toBe(10)
+    for (const w of WAKING) {
+      expect(needsFault(pick(w.question, w.options), undefined)).toContain('Nothing was asked')
+    }
+    expect(WAKING.filter(w => needsFault(pick(w.question, w.options), { needs: w.needs, does: w.does }) === undefined).map(w => w.question)).toEqual([])
+  })
+  test('a risky reason names the answer that does it, and is asked only where that answer is the one recommended', () => {
+    const lead: [string, string][] = [['Use an invented record (Recommended)', 'Nobody sees a real one.'], ['Use the real record', 'The vendor sees it.']]
+    for (const needs of ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']) {
+      const asked = (does: unknown, options = lead) => needsFault(pick('Which record should the vendor get?', options), { needs, does })
+      for (const does of [undefined, '', 7, 'Use another record']) expect(asked(does)).toContain('"does"')
+      expect(asked('Use the real record')).toContain('does not do that')
+      for (const does of ['Use an invented record (Recommended)', 'use an invented record']) expect(asked(does)).toBeUndefined()
+      expect(asked('Use the real record', [['Use an invented record', 'Recommended. Nobody sees a real one.'], ['Use the real record', 'The vendor sees it.']])).toContain('does not do that')
+      expect(asked('Use the real record', [['Use an invented record', ''], ['Use the real record', '']])).toBeUndefined()
+    }
+    for (const needs of ['message-to-people', 'design']) expect(needsFault(pick('Which record should the vendor get?', lead), { needs })).toBeUndefined()
+  })
+  test('a recommendation given in an answer\'s description or in the question is a recommendation', () => {
+    const needs = 'only-dan-knows'
+    expect(needsFault(pick('Who owns this account?', [['Sales', 'Recommended. They opened it.'], ['Support', '']]), { needs })).toContain('recommends an answer')
+    expect(needsFault(pick('Who owns this account? I recommend Sales.', [['Sales', ''], ['Support', '']]), { needs })).toContain('recommends an answer')
+    expect(needsFault(pick('Who owns this account? Nobody has recommended anyone.', [['Sales', ''], ['Support', '']]), { needs })).toBeUndefined()
+  })
+  test('a branch whose work is already elsewhere is not a deletion that cannot be put back, its working copy included', () => {
+    const asked = (question: string) => needsFault(put(question), { needs: 'cannot-be-undone', does: 'Yes' })
+    for (const q of ["Delete the review's working copy of #12 and its branch? Its last commit is already in #12.", 'Remove the worktree and its branch? No work is lost.']) expect(asked(q)).toContain('restore')
+    for (const q of ["Delete the review's working copy of #12 and its branch?", 'Remove the worktree and its branch? Its last commit is already in #12, and it holds uncommitted changes.', 'Remove the worktree? Its last commit is already in #12.']) expect(asked(q)).toBeUndefined()
+  })
+  test('a change that leaves a check as strict as it was, and a command that only reads, let nobody in', () => {
+    const asked = (question: string, does: readonly [string, string], other: readonly [string, string] = ['Leave it', '']) => needsFault(pick(question, [does, other]), { needs: 'loosens-access', does: does[0] })
+    expect(asked('How should the safety test turn green?', ['Add the line to the saved copy', 'The check stays just as strict.'])).toContain('as strict')
+    expect(asked('How should the safety test turn green?', ['Drop the test', 'Quick.'], ['Add the line', 'The check stays just as strict.'])).toBeUndefined()
+    for (const words of ['The check is not as strict.', 'The check is almost as strict.', "The check isn't as strict.", 'The check stays as strict, and this one push skips it.']) expect(asked('Change the check?', ['Change it', words])).toBeUndefined()
+    expect(asked('A command that lists the buckets was refused. It only reads. Run it now?', ['Run it', ''])).toContain('only reads')
+    for (const q of ['Give the vendor a key? It only reads.', 'Let the vendor run this command? It only reads.', 'The command only reads. Run it without the guard?', 'Turn on the sharing command? It changes nothing in the records.']) expect(asked(q, ['Yes', ''])).toBeUndefined()
   })
   test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
     const why = needsFault([RETENTION], undefined)

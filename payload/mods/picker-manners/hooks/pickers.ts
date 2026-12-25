@@ -4,7 +4,7 @@ import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { MORNING_QUESTIONS } from './mod-kit/morningpicker.ts'
-import { NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
+import { NEEDS, isNeedsKind, isRisk, untrueReason } from './mod-kit/needsdan.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -160,8 +160,13 @@ const optionsOf = (question: unknown): { label: string; description: string }[] 
   return Array.isArray(options) ? options.map((o: { label?: unknown; description?: unknown } | null) => ({ label: String(o?.label ?? ''), description: String(o?.description ?? '') })) : []
 }
 
+const RECOMMENDED = /\(recommended\)/i
+const RECOMMENDS_IN_WORDS = /\bI(?:['\u2019]d| would)? recommend\b/i
+const isRecommended = (o: { label: string; description: string }): boolean => RECOMMENDED.test(o.label) || /^\W*recommended\b/i.test(o.description)
+const bareLabel = (label: unknown): string => (typeof label === 'string' ? label.replace(RECOMMENDED, '').trim().toLowerCase() : '')
+
 export const needsFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = []): string | undefined => {
-  const { source, needs, quote } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown; quote?: unknown }
+  const { source, needs, quote, does } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown; quote?: unknown; does?: unknown }
   if (typeof source === 'string' && wordedElsewhere(source)) return undefined
   const question = String((questions[0] as { question?: unknown } | undefined)?.question ?? '')
   const reason = REASON_SENTENCE.exec(question)?.[1]?.trim() ?? ''
@@ -169,14 +174,23 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
     const options = optionsOf(questions[0])
     const asked = withoutNeeds(question)
     if (!asked) return 'Nothing was asked: the whole question is on its "Needs you:" line. Keep only the reason there, and put the question itself outside that sentence.'
-    const untrue = untrueReason(needs, { question: asked, labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said })
+    const marked = options.some(isRecommended)
+    const doer = bareLabel(does) === '' ? undefined : options.find(o => bareLabel(o.label) === bareLabel(does))
+    const untrue = untrueReason(needs, {
+      recommends: marked || RECOMMENDS_IN_WORDS.test(asked),
+      ...(doer === undefined ? {} : { does: { text: `${doer.label}\n${doer.description}`, taken: !marked || isRecommended(doer) } }),
+      question: asked,
+      labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said,
+    })
+    if (untrue === undefined && isRisk(needs) && doer === undefined)
+      return `Nothing was asked: "${needs}" needs the answer that does it, given as "does" beside "needs", its label word for word. Where the answer you recommend does not do it, take that answer and list it under "Decided for you" in your reply.`
     if (untrue === undefined) return undefined
     return `Nothing was asked: "${needs}" is not true of this question. ${untrue} List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.`
   }
   const kinds = Object.entries(NEEDS).map(([kind, means]) => `"${kind}" (${means})`)
   return (
     'Nothing was asked: this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ' +
-    `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`
+    `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, with "does" beside it naming the answer that does it where the kind is a risk (${Object.keys(NEEDS).filter(k => isNeedsKind(k) && isRisk(k)).join(', ')}), and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`
   )
 }
 

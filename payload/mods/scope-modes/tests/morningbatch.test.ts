@@ -144,7 +144,7 @@ const his = (r: TickRow, needs: string) => ({ ...r, needs })
 
 test('the tool takes rows only where every row the morning offered is there once, each said in plain words with a recommendation, a merge naming its control and the work MacBook count', () => {
   const merge = (k: number) => his(mergeRow(k), 'loosens-access')
-  const held = (k: number) => his(heldRow(k), 'spending')
+  const held = (k: number) => his(heldRow(k), 'message-to-people')
   const rows = [merge(1), held(1)]
   const offered = offeredFor(rows)
   expect(rowsOf({ rows }, offered)).toEqual({ rows: [mergeRow(1), heldRow(1)], alone: [], settled: [] })
@@ -216,6 +216,11 @@ test('a row whose reason is not on the short list, or is not true of it, is not 
   expect(problem({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix, whose work was merged' })] }, offers('9.1'))).toContain('restore')
   expect(ok({ rows: [row('9.1', { needs: 'cannot-be-undone', says: 'Delete the branch replaced-fix' })] }, offers('9.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).toContain('recommends an answer')
+  for (const needs of ['cannot-be-undone', 'customer-record', 'loosens-access', 'spending']) {
+    expect(problem({ rows: [row('9.1', { needs, recommend: false })] }, offers('9.1'))).toContain('does not do that')
+    expect(ok({ rows: [row('9.1', { needs })] }, offers('9.1')).rows).toHaveLength(1)
+    expect(ok({ rows: [row('3.1', { needs, recommend: false, yes: 'US English', no: 'UK English' })] }, offers('3.1')).rows).toHaveLength(1)
+  }
   expect(ok({ rows: [row('7.1', { needs: 'only-dan-knows', recommend: false })] }, offers('7.1')).rows).toHaveLength(1)
   expect(problem({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'))).toContain('as "quote" beside "needs"')
   expect(ok({ rows: [row('7.1', { needs: 'he-asked', quote: 'let me pick the date' })] }, offers('7.1'), { said: ['No, let me pick the date.'], interview: false }).rows).toHaveLength(1)
@@ -249,7 +254,7 @@ test('a row asking for a fact only he has is shown with no recommendation, and t
   const mixed = asked([fact('7.1'), row('7.2', { recommend: true, needs: 'spending' })], '7.1', '7.2')
   expect(mixed.ends).toBe('Recommended: tick 7.2. 7.1 is yours to say.')
   expect(mixed.labels?.filter(l => l.includes('(Recommended)')).map(l => l.slice(0, 3))).toEqual(['7.2'])
-  const against = asked([fact('7.1'), row('7.2', { recommend: false, needs: 'spending' })], '7.1', '7.2')
+  const against = asked([fact('7.1'), row('7.2', { recommend: false, needs: 'message-to-people' })], '7.1', '7.2')
   expect(against.ends).toBe('Recommended: leave 7.2 unticked. 7.1 is yours to say.')
   expect(against.labels?.join('\n')).not.toContain('(Recommended)')
 })

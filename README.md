@@ -13721,9 +13721,11 @@ Every other question has to say why it needs him: picker manners refuses one who
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
 sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
 questions like this and get it to just choose the recommend version without my input") the kinds are a
-short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). New spending and a design are
-taken as given. Every other reason is checked by plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore is no
-deletion, a guard that ran out of time let nobody in, and "he asked to choose this himself" quotes three
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. A risk (something that cannot be undone, a customer's record, looser access, new
+spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
+names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
+solved automatically by just following the recommend choice"). The rest are plain rules, with no model: a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere is no
+deletion, a guard that ran out of time, a check left as strict as it was and a command that only reads let nobody in, and "he asked to choose this himself" quotes three
 words or more he typed in that session. A "(Recommended)" label, or leaving it off,
 gets no other kind of question through. The
 end of turn issue review files its issues without a picker. What the check cannot see is a reason that is

@@ -89,10 +89,10 @@ test('a morning shaped like 2026-12-06, which asked 35 pickers, asks 2: the one 
   await turnStart($, 'morning')
   const rows = [
     ...[1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ n: `3.${k}`, kind: 'merge', says: `Pull request ${4520 + k} changes gate ${k}`, recommend: true, pr: 4520 + k, control: `what gate ${k} decides`, workCount: k === 2, needs: 'loosens-access', yes: SIGN_OFF[0], no: SIGN_OFF[1] })),
-    ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false, needs: 'spending' })),
+    ...[1, 2, 3, 4].map(k => ({ n: `4.${k}`, kind: 'do', says: `Merge pull request ${4602 + k}, held overnight`, recommend: false, needs: 'message-to-people' })),
     { n: '7.1', kind: 'look', says: 'A milestone was touched overnight: look into it now', recommend: false, needs: 'design' },
-    { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix, the only copy of its work', recommend: false, needs: 'cannot-be-undone' },
-    { n: '9.2', kind: 'do', says: 'Turn off the ci.yml workflow', recommend: false, needs: 'spending' },
+    { n: '9.1', kind: 'do', says: 'Delete the branch replaced-fix, the only copy of its work', recommend: false, needs: 'message-to-people' },
+    { n: '9.2', kind: 'do', says: 'Turn off the ci.yml workflow', recommend: false, needs: 'message-to-people' },
   ]
   // A row left out is refused: nothing that needs Dan is dropped.
   expect((await tool4561($, { rows: rows.slice(1), beside: GUARD_BESIDE }, 'm0')).deny).toContain('every row this morning offered is asked or settled: 3.1 is missing')
@@ -230,10 +230,10 @@ test('a subagent, a picker of several questions this mod did not build, and a ro
   expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
   await command($ as never, 'wake')
   await clock.settle()
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], agentId: 'a1' }, 'm1')).deny).toContain('Only the main session')
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false, needs: 'spending' }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
-  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
-  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }] }, 'm1')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'message-to-people' }], agentId: 'a1' }, 'm1')).deny).toContain('Only the main session')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: '', recommend: false, needs: 'message-to-people' }] }, 'm1')).deny).toContain('row 4.1 needs "says"')
+  expect((await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'message-to-people' }], beside: { source: 'scope-modes-morning:x', question: {} } }, 'm1')).deny).toContain('"beside" is not a question a guard handed over')
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'message-to-people' }] }, 'm1')
   const built = inputIn(made)
   expect(built.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4603'])
   // A call of several questions under the morning's source that is not the one this mod built and keeps.
@@ -248,7 +248,7 @@ test("a page that holds only the other guard's rows, pasted with none ticked, is
   expect(await call($ as never, bash('gh pr merge 4603 --squash', 'm1'))).toMatch(/^Blocked overnight/)
   await command($ as never, 'wake')
   await clock.settle()
-  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'spending' }], beside: GUARD_BESIDE }, 'm1')
+  const made = await tool4561($, { rows: [{ n: '4.1', kind: 'do', says: 'Merge pull request 4603', recommend: false, needs: 'message-to-people' }], beside: GUARD_BESIDE }, 'm1')
   expect(made.deny).toBeUndefined()
   expect(made.result).toContain("The other guard's rows are on a page")
   const back = await tool4561($, { pasted: 'Morning ticks m1: none | other: none' }, 'm2')
