@@ -2782,6 +2782,10 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Data safety
 
+- **L948. A copy that upserts by id must skip a row older than the one it holds, or a re-send after
+  a source restore destroys the only newer copy.** (slate#6701, 2026-12-25)
+  NO CHECK: whether a copy can receive an older row depends on how its source resends rows, which no scan of the SQL can see
+
 - **L936. A timestamptz column must default to now(), never now() AT TIME ZONE a zone: that
   expression yields local wall clock with no zone, which the column stores as UTC, so every row is
   hours off and still reads as valid.** (bidspoke#5573, 2026-12-17)
