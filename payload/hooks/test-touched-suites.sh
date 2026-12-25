@@ -100,6 +100,17 @@ mv "$P/paths.kept" "$P/paths"
 
 R="$WORK/real"; mkdir -p "$R"; : > "$R/deleted"
 ( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R/tree"
+guarded="$(cd "$DIR" && grep -l '^gmg_world$' test-*.sh)"
+check "#5662 the suites that send merges through the guard on gh are found" \
+  "[ $(printf '%s\n' "$guarded" | grep -c .) -ge 7 ]" "$guarded"
+printf '%s\n' $guarded > "$R/paths"
+for asked in bin/gh lib/gh-merge-gates-harness.sh lib/merge-selector.py work_names_publish_gate.py block-red-merge.sh check-work-names-merge.sh pr-review-gate.sh require-changelog-tag.sh require-verification-run.sh; do
+  printf '%s\n' "$asked" > "$R/changed"
+  touched_suites_pick "$R" "$DIR" "this change"; rc=$?
+  missed="$(awk -F'\t' -v why="names $asked" '$2 == why { print $1 }' "$R/chosen" | LC_ALL=C sort | LC_ALL=C comm -23 <(printf '%s\n' $guarded | LC_ALL=C sort) -)"
+  check "#5662 a change to $asked, which the guard on gh asks, selects every suite that sends merges through it" \
+    "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not selected: $missed"
+done
 while IFS='|' read -r lib suites; do
   printf '%s\n' "$lib" > "$R/changed"
   printf '%s\n' $suites > "$R/paths"
@@ -133,13 +144,9 @@ zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 lib/merge-file-word-harness.sh|test-merge-file-word.sh test-merge-file-word-cost.sh test-merge-file-word-untried.sh test-merge-file-word-zsh.sh test-merge-file-word-gates.sh
 lib/gh-merge-gates-harness.sh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 bin/gh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-lib/merge-selector.py|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-work_names_publish_gate.py|test-gh-merge-gates.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-block-red-merge.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh
-check-work-names-merge.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh
-pr-review-gate.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-script-route.sh
-require-changelog-tag.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh
-require-verification-run.sh|test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh
+block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh
+pr-review-gate.sh|test-merge-script-route.sh
+require-changelog-tag.sh|test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 PAIRS
 

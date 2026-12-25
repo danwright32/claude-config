@@ -28,13 +28,6 @@
 #   mpr_world; mpr_gates
 #   out="$(gate "$h" "$FEAT" 'git push origin HEAD:main')"
 #   mpr_harness_result   # last: the totals and the SUITE-RESULT line, returning 1 on a failure
-#
-# A row line, a line of the suite's own file that calls pass, a row helper of this file or a
-# function of the suite's own that a check ran inside, must run at least once: mpr_harness_result
-# fails naming each that no check came from, and a suite that ends with success before it fails
-# the same way (claude-config#5120). A row bash could not run counts nothing, so without this the
-# suite read green. A row that legitimately does not run on some machine carries
-# "# row-may-skip: <why>" at the end of its line.
 
 # The files this one sources are named from its own folder, set plainly here, because a reader
 # that follows this file on its own (the Slack drafts gate does, before a suite is run) can name
@@ -596,14 +589,6 @@ mpr_tests_through() {
   done
 }
 
-# The row lines of the suite's own file, one to a line as "first last text": a code line where pass,
-# a row helper of this file, or a function of the suite's own that a check ran inside stands as a
-# command, read on its code alone (no quoted text, comment or heredoc body), with the lines a
-# trailing backslash or an open quote joins to it. Which lines are code is lib/shell_code_lines.py's
-# answer, the one reader of shell quoting and heredocs (claude-config#2080). A line holding only
-# fail is no row: it is the branch a check takes when it fails. A line marked
-# "# row-may-skip: <why>" is left out, for a row that does not run on some machine. "ERROR" first
-# says the file cannot be read that way: the reader did not load, or a heredoc it cannot vouch for.
 mpr__row_lines() {  # $1 = the suite's file, $2 = the row helpers' names, space separated
 python3 -B -c '
 import re
