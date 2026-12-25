@@ -7,7 +7,8 @@ checklist before it is shared. It fans out many independent specialist auditor a
 (one per concern domain), grounds every finding in the real code, adversarially
 verifies the serious ones, and produces a severity-ranked advisory report, then files
 the gaps as GitHub issues in the audited repo without asking (#5715) and lists them under
-"Decided for you".
+"Decided for you". In a public repo, the findings NAMING.md's "In a public repository" names wait
+for the user.
 
 Modeled on the existing `plan-council` skill: a `SKILL.md` that runs the framing
 conversation and presents results + a Workflow script that runs the real multi-agent
@@ -18,7 +19,8 @@ work through genuinely independent subagents.
 ## Decisions (locked with the user)
 
 1. **Output:** read-only graded report → file prioritized GitHub issues (optionally a
-   milestone). Sessions file them without asking since #5715. Never modifies the audited code.
+   milestone). Sessions file them without asking since #5715, but for what NAMING.md's
+   "In a public repository" holds for the user. Never modifies the audited code.
 2. **Scope:** auto-detect project type and tailor which domains apply; non-applicable
    domains are reported as **N/A with a reason**, never silently dropped.
 3. **Verdict:** advisory severity ranking, **no** hard go/no-go gate.
@@ -175,7 +177,8 @@ claude-config#1753); the rest queue and still complete. Heavy by design (decisio
    cannot call `Date.now()`). **Not auto-committed**: the user reviews it first.
 2. Plain-language summary in chat (PM-friendly): counts by severity, what's solid, top
    risks, any grounding caveats.
-3. File one GitHub issue per finding without asking (#5715), grouping tightly related ones,
+3. File one GitHub issue per finding without asking (#5715), but for what NAMING.md's "In a
+   public repository" holds for the user, grouping tightly related ones,
    and list them under "Decided for you": in the **audited repo**, labeled `production-readiness`, the **domain**, the
    `priority-pN` the audit severity maps to (critical p0, high p1, medium p2, low p3), and
    `legal-risk` when the item carries a `law`. Create missing labels first. Never apply any

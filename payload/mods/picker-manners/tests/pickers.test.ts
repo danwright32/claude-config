@@ -123,6 +123,7 @@ describe('needsFault', () => {
       "Should I update this lead's phone in HubSpot to match the Supabase row?",
       'Update HubSpot to match Supabase?',
       'Update their HubSpot record based on Supabase?',
+      'Should I update HubSpot with the emails in Supabase?',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })

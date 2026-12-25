@@ -109,7 +109,7 @@ check "growth and pure additions are read before a hot file is called a problem"
   "$(grep -q 'pure_addition_share' "$SKILL" && grep -q 'net_growth_share' "$SKILL" && echo ok || echo "the growth fields are not named")"
 
 check "it files what held up without asking, and lists it under Decided for you" \
-  "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
+  "$(grep -q 'Decided for you' "$SKILL" && ! grep -q -i -E 'AskUserQuestion|Dan picks|before his answer' "$SKILL" && grep -q 'In a public repository' "$SKILL" && echo ok || echo "it still asks, or does not list what it filed")"
 create_line="$(grep -m 1 -E '^gh issue create ' <<< "$CODE")"
 check "the filing command carries a milestone, a priority and a category" \
   "$(grep -q -- '--milestone' <<< "$create_line" && grep -q 'priority-p' <<< "$create_line" && grep -q 'architecture' <<< "$create_line" && echo ok || echo "the line is: $create_line")"

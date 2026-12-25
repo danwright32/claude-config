@@ -73,6 +73,7 @@ describe('morningPrompt: the summary and the morning pickers, on the session tha
     expect(both).toContain('Name the ones you leave out in "unfiled" of mcp__scope-modes__morning_picker')
     expect(both).toContain('1.1 o/r: Date parse drops the zone [p1, bug + data-integrity, Ungrouped]')
     expect(both).toMatch(/file each one worth filing yourself, without asking Dan/)
+    expect(both).toContain('"In a public repository" in ~/.claude/skills/milestone/NAMING.md')
   })
   test('each lesson goes to the durable lesson picker, carrying its metadata word for word', () => {
     expect(both).toContain('~/.claude/hooks/durable-lesson-check.sh')

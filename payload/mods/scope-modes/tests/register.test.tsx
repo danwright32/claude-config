@@ -3910,7 +3910,7 @@ test('a proposal Dan declined in a morning picker before #5715 is still said as 
   expect(w.prompts.some(p => p.includes(`6.1 Acme/Bidspoke: ${BIDS_TITLE} (declined by Dan)`))).toBe(true)
 })
 
-test('two offers in one session that both number a proposal 1.1 leave neither unfiled, since the number cannot say which was meant (#1389 lessons review)', withDeps, async ($, on) => {
+test('two offers of one session never give one number to two proposed issues, so each can be left unfiled by its own (#5715)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...IN_BIDSPOKE, files: { [EARLIER]: `${BIDSPOKE}\n` } })
   await start($ as never, clock)
   await clock.advance(MIN)
@@ -3920,9 +3920,12 @@ test('two offers in one session that both number a proposal 1.1 leave neither un
   w.files[`${SLEEP}/notes/g1.jsonl`] = `${SLOW_BIDS}\n`
   await command($ as never, 'wake')
   await clock.settle()
-  expect(morningOf(w)[0]).toContain('1.1 Acme/Bidspoke: Totals page is slow')
-  expect(await leaveUnfiled($, ['1.1'])).toContain('1.1 could not be kept as left unfiled (two offers in this session gave that number to different issues)')
-  expect(Object.values(w.files).filter(t => t.includes('"unfiled"'))).toEqual([])
+  expect(morningOf(w)[0]).toContain('1.2 Acme/Bidspoke: Totals page is slow')
+  const unfiled = () => Object.values(w.files).filter(t => t.includes('"unfiled"')).length
+  expect(await leaveUnfiled($, ['1.2'])).not.toContain('could not be kept')
+  expect(unfiled()).toBe(1)
+  expect(await leaveUnfiled($, ['1.1'])).not.toContain('could not be kept')
+  expect(unfiled()).toBe(2)
 })
 
 test('a duplicate check that cannot read GitHub still offers the proposal, saying so (#1389)', withDeps, async ($, on) => {

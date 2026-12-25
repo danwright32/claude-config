@@ -25,6 +25,7 @@ export type ProposedIssue = {
   labels: string[]
   milestone: string | null
   text: string
+  n?: string
 }
 
 const str = (x: unknown): string | null => (typeof x === 'string' && x.trim() ? x.trim() : null)
@@ -512,11 +513,11 @@ export const morningPrompt = (o: {
   out.push("Then the night's proposals. Nothing was filed and no lesson was added overnight: these were only proposed. You file the issues worth filing without asking, and only Dan's selection adds a lesson.")
   if (fromReport || o.issues.length) {
     out.push(
-      `Proposed issues: file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning brings them up, and tell`} him which you filed and which you left under "Decided for you".`,    )
+      `Proposed issues: file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. Where that repository is not private, follow "In a public repository" in ~/.claude/skills/milestone/NAMING.md first. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning brings them up, and tell`} him which you filed and which you left under "Decided for you".`,    )
     // A check that could not run is said, never read as nothing filed (#1389, L11).
     if (o.unchecked !== undefined)
       out.push(`Whether these proposed issues were already filed could not be checked (${o.unchecked}): before filing each one, run milestone-candidates.sh as issue-review.md says and drop any already filed.`)
-    data.push(...o.issues.map((i, k) => `1.${k + 1} ${i.repo ?? 'a repository not named'}: ${i.title ?? '(no title)'}${i.text ? `. ${i.text}` : ''} ${pickerTags(i)}`))
+    data.push(...o.issues.map((i, k) => `${i.n ?? `1.${k + 1}`} ${i.repo ?? 'a repository not named'}: ${i.title ?? '(no title)'}${i.text ? `. ${i.text}` : ''} ${pickerTags(i)}`))
   }
   if (fromReport || o.lessons.length) {
     // The check line (claude-config#3245) is never taken from the night's notes: the session that

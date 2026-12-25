@@ -367,6 +367,21 @@ test('a question another session has begun posting for Dan stays to be settled u
   expect((await tool4561($, { rows: [FLAG_ROW] }, 'm3')).deny).toContain('row 3.1 is no row this morning offered')
 })
 
+test('a question Dan answered at bedtime, which leaves no claim, is never settled over (#5715)', withDeps, async ($, on) => {
+  const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const his = JSON.stringify({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', answer: 'Drop it', at: T0, by: 's2' })
+  w.files[`${SLEEP}/answered/${key}.json`] = his
+  const r = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+  expect(r.result).toContain('Dan answered 3.1 himself')
+  expect(r.result).not.toContain('Go by each answer you settled on')
+  expect(w.comments).toEqual([])
+  expect(w.files[`${SLEEP}/answered/${key}.json`]).toBe(his)
+})
+
 test('a question another session settled first is said to stand as posted, never beside this session\'s own choice (#5715)', withDeps, async ($, on) => {
   const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
   const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })

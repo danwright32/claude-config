@@ -136,7 +136,8 @@ is not filed again; name that issue in the report instead.
 
 File each finding worth filing yourself, strongest first, without asking Dan (claude-config#5715).
 You found these, so you choose each one's priority and milestone by the rules in
-`~/.claude/skills/milestone/NAMING.md` (not restated here). In the report, list what you filed under
+`~/.claude/skills/milestone/NAMING.md` (not restated here), and its "In a public repository" says
+which finding waits for Dan. In the report, list what you filed under
 "Decided for you", each with its priority and milestone, so he can change any of them.
 
 For each one, resolve the milestone and labels, then file with the body written to a file first:

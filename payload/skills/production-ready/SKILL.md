@@ -54,11 +54,7 @@ Render a markdown report from the return value (executive summary, what's solid,
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
 ## 5. File issues
-Read first whether the audited repo is public:
-
-    gh repo view "<owner/name>" --json visibility --jq .visibility
-
-In a public repo, or one whose visibility could not be read, a security, privacy or legal finding shows an open gap to anyone, and closing the issue takes nothing back. Leave those in the saved report and ask the user before publishing any, in a picker whose metadata `needs` is `cannot-be-undone`. Everything else, and the whole backlog in a private repo, is filed as GitHub issues there with no picker and listed under "Decided for you":
+File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you". "In a public repository" in `~/.claude/skills/milestone/NAMING.md` says which findings wait for the user instead: follow it before the first one is filed.
 1. Ensure labels exist (create missing ones), one per domain key, plus the shared priority labels:
 
        bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"

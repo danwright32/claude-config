@@ -170,6 +170,14 @@ test('a message that could not be kept still goes on, and he is told once (#5715
 
 const RECOMMENDS = { ...QUESTION, options: [{ label: '7 days (Recommended)' }, { label: '1 day' }] }
 const loads = ($: T$, skill: string, extra: object = {}) => $.tool.call({ tool: 'Skill', tool_use_id: 's1', skill, ...extra } as never)
+let rows = 0
+const jobTool = async ($: T$, tool: string, input: object = {}, { agentId, refused: isRefused = false }: { agentId?: string; refused?: boolean } = {}) => {
+  const id = `job-${++rows}`
+  const { session } = $ as unknown as { session: { append: (e: never) => Promise<unknown> } }
+  const row = { origin: { kind: 'engine' }, ...(agentId ? { agentId } : {}) }
+  await session.append({ ...row, door: 'response', uuid: `${id}-call`, message: { type: 'assistant', role: 'assistant', content: [{ type: 'tool_use', id, name: `mcp__bigger-is-better__${tool}`, input }] } } as never)
+  await session.append({ ...row, door: 'tool-result', uuid: `${id}-result`, message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(isRefused ? { is_error: true } : {}), content: 'said' }] } } as never)
+}
 const runs = ($: T$, command: string, origin: object = { kind: 'composer' }) => $.command.run({ command, args: '', origin } as never)
 
 for (const skill of ['feature-discovery', 'grilling', 'plan-lite', 'plan-council', 'writing-prds', 'userSettings:grilling'])
@@ -211,10 +219,11 @@ test('an interview ends once a job is started, and an agent neither starts nor e
   await loads($ as never, 'grilling', { agentId: 'a1' })
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
   await loads($ as never, 'grilling')
-  await $.tool.call({ tool: 'mcp__bigger-is-better__claim', tool_use_id: 'c1', agentId: 'a1' } as never)
-  await $.tool.call({ tool: 'mcp__bigger-is-better__offer', tool_use_id: 'c2' } as never)
+  await jobTool($ as never, 'claim', {}, { agentId: 'a1' })
+  await jobTool($ as never, 'offer')
+  await jobTool($ as never, 'claim', {}, { refused: true })
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
-  await $.tool.call({ tool: 'mcp__bigger-is-better__claim', tool_use_id: 'c3' } as never)
+  await jobTool($ as never, 'claim')
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
   expect(await memory($ as never)).toBe('core memory')
 })
@@ -223,7 +232,7 @@ test('writing down what an interview settled, or asking about a pairing, does no
   world(on)
   await type($ as never, 'grill me on this')
   await loads($ as never, 'grill-with-docs')
-  const calls = (tool: string, input: object) => $.tool.call({ tool: `mcp__bigger-is-better__${tool}`, tool_use_id: 'c1', ...input } as never)
+  const calls = (tool: string, input: object) => jobTool($ as never, tool, input)
   await calls('exempt', { reason: 'notes or docs only', path: '/repo/CONTEXT.md' })
   await calls('pairing', { kindOfWork: 'upkeep', asking: 'exempt' })
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()

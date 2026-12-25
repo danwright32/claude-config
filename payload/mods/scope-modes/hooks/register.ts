@@ -2582,44 +2582,32 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
       return { issue, dir, to: 'offer', ...(why !== undefined ? { why } : {}) }
     }),
   )
-  const numbered = new Map<string, string>()
   for (const e of each) {
     if (e === null) continue
     if ('filed' in e) out.filed.push(e.filed)
     else if (e.to === 'elsewhere') out.elsewhere++
     else if (e.to !== 'offer') out.notFiled.push({ issue: e.issue, by: e.to === 'declined' ? 'Dan' : 'a session' })
     else {
-      out.offer.push(e.issue)
-      if (e.dir !== null) numbered.set(`1.${out.offer.length}`, e.dir)
+      out.offer.push({ ...e.issue, n: numberOffered(e.dir) })
       if (e.why !== undefined && out.unchecked === undefined) out.unchecked = e.why
     }
   }
-  rememberOffered(numbered)
   return out
 }
 
-// The proposed issues this session offered, by the number its prompt gave each (1.n), so the ones it
-// leaves unfiled are recorded. Every offer numbers from 1.1, so a second offer in the same session
-// (the backlog's beside the morning's) can give a number to a different proposal: such a number is
-// dropped for the rest of the session, since a wrong record would hide a proposal for good where a
-// missed one only offers it again. Held in memory: after a reload no number is known, and those
-// proposals are not lost (their claims expire, and a later morning offers them again).
-let offeredByNumber = new Map<string, string>()
-const ambiguousNumbers = new Set<string>()
-const rememberOffered = (numbered: ReadonlyMap<string, string>) => {
-  for (const [n, dir] of numbered) {
-    if (ambiguousNumbers.has(n)) continue
-    const had = offeredByNumber.get(n)
-    if (had !== undefined && had !== dir) {
-      ambiguousNumbers.add(n)
-      offeredByNumber.delete(n)
-    } else offeredByNumber.set(n, dir)
-  }
+const offeredByNumber = new Map<string, string>()
+let proposalsNumbered = 0
+const numberOffered = (dir: string | null): string => {
+  const had = dir === null ? undefined : [...offeredByNumber].find(([, at]) => at === dir)?.[0]
+  if (had !== undefined) return had
+  const n = `1.${++proposalsNumbered}`
+  if (dir !== null) offeredByNumber.set(n, dir)
+  return n
 }
 
 const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | null> => {
   const dir = offeredByNumber.get(n)
-  if (dir === undefined) return ambiguousNumbers.has(n) ? 'two offers in this session gave that number to different issues' : 'it is no proposed issue this session offered'
+  if (dir === undefined) return 'it is no proposed issue this session offered'
   const r = await addEntry($, dir, null, (at, by) => unfiledEntry(by, at), s => s.state === 'filed' || s.state === 'declined' || s.state === 'unfiled')
   if ('error' in r) return r.error
   return !r.added && r.state.state === 'filed' ? FILED_ALREADY : null
@@ -2776,9 +2764,11 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     return { said: [s], kept: false }
   }
   if (settled) {
+    const had = await whoAnswered($, answeredQuestionPath(dir, repo, q))
+    if (had === 'dan') return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true, overruled: true }
+    if (typeof had === 'object' && 'unread' in had) return failed(`whether Dan answered it himself could not be read: ${had.unread}`)
     const begun = await $.fs.exists(`${claims}/${hisClaim}`).catch((err: unknown) => ({ unread: msg(err) }))
     if (typeof begun !== 'boolean') return failed(`whether Dan answered it himself could not be read: ${begun.unread}`)
-    if (begun && (await hisAnswerLanded($, answeredQuestionPath(dir, repo, q)))) return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true, overruled: true }
     if (begun) return { said: [`A session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}. Where his decision is there, go by it: nothing more is needed. Where it is not, the post may still be under way: name row ${n} to this tool again in a minute, and if this comes back with his decision still not there, remove ${claims}/${hisClaim} and name the row once more.`], kept: false }
   }
   const linked = await linkInto($, claims, name, by)

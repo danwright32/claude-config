@@ -297,6 +297,19 @@ Do not apply them to new issues. Do not delete the existing ones without asking:
 removing a label strips it from every issue that carries it, so that is Dan's call.
 `ensure-priority-labels.sh` reports any it finds.
 
+## In a public repository
+
+A session files its own issues without asking (Dan, 2026-12-24, claude-config#5715), and an issue in
+a public repository is read by anyone. Closing it, or editing it, takes nothing back. So before
+filing a finding that would show a stranger a way into a running system, somebody's data, or a law
+being broken, read who can see the repository:
+
+    gh repo view "<owner/name>" --json visibility --jq .visibility
+
+Unless it answers `PRIVATE` or `INTERNAL`, a failed read included, leave that finding out of the
+issues, keep it in the report, and ask Dan before publishing it, with metadata `needs`
+`cannot-be-undone`. Every other finding is filed without asking.
+
 ## What is enforced, and how to override it
 
 | Rule | Enforced by | Visible override |

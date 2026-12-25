@@ -411,10 +411,23 @@ export const register: Register = on => {
     return r
   }).catch(watchesOnly)
 
-  on('tool.call', async ($, e, next) => {
-    const r = await next(e)
-    if ((e as { agentId?: unknown }).agentId === undefined && r.deny === undefined && startsJob(e as Parameters<typeof startsJob>[0])) await setInterview($, false)
-    return r
+  const jobStarting = new Set<string>()
+  on('session.append', { door: 'response' }, async ($, e, next) => {
+    if (e.agentId === undefined)
+      for (const b of e.message.content) {
+        const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
+        if (call.type === 'tool_use' && typeof call.id === 'string' && startsJob({ ...call.input, tool: call.name })) jobStarting.add(call.id)
+      }
+    return next(e)
+  }).catch(watchesOnly)
+
+  on('session.append', { door: 'tool-result' }, async ($, e, next) => {
+    const started = e.message.content.filter(b => {
+      const r = b as { type?: unknown; tool_use_id?: unknown; is_error?: unknown }
+      return r.type === 'tool_result' && jobStarting.delete(String(r.tool_use_id)) && r.is_error !== true
+    })
+    if (started.length) await setInterview($, false)
+    return next(e)
   }).catch(watchesOnly)
 
   on('command.run', async ($, e, next) => {
