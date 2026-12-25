@@ -116,6 +116,8 @@ describe('needsFault', () => {
       'Run the Supabase query against another database with --db-url?',
       'Restore the Supabase backup from before the update?',
       'Which Supabase customer is the real one?',
+      "Update this lead's phone number in HubSpot? The Supabase row already has the new one.",
+      'Merge the two customers in the billing system with this statement? Supabase shows both.',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })

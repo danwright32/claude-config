@@ -423,7 +423,8 @@ out="$(ensure acme/widgets "Saved views")"; rc=$?
 check_eq "an ordinary feature title still needs approval" "5" "$rc"
 
 check "the refusal names the catch-all" "Ungrouped" "$out"
-check "the refusal says creation belongs to a planning flow" "plan-council" "$out"
+check "the refusal names a planning flow as one way to create one" "plan-council" "$out"
+check "and two or more issues going into it at once as the other" "two or more issues going into it at once" "$out"
 check "the refusal names the other planning flow" "plan-lite" "$out"
 check "the refusal says not to create one for a one-off issue" "one-off" "$out"
 

@@ -127,10 +127,12 @@ const settledRow = (s: SettledRow): string => `${s.n} (${s.says})${s.answer === 
 
 export const settledSaid = (settled: readonly SettledRow[]): string => {
   if (!settled.length) return ''
-  const does = settled.filter(s => s.does)
-  const left = settled.filter(s => !s.does)
+  const answered = settled.filter(s => s.answer !== undefined)
+  const does = settled.filter(s => s.answer === undefined && s.does)
+  const left = settled.filter(s => s.answer === undefined && !s.does)
   return [
     `${settled.length === 1 ? 'One row is' : `${settled.length} rows are`} settled on your own recommendation, since nothing about ${settled.length === 1 ? 'it' : 'them'} needs Dan.`,
+    answered.length ? `Go by each answer you settled on, and do what it calls for: ${answered.map(settledRow).join('; ')}.` : '',
     does.length ? `Do now, checking first that each is still needed: ${does.map(settledRow).join('; ')}.` : '',
     left.length ? `Leave as they are: ${left.map(settledRow).join('; ')}.` : '',
     'Tell him each under "Decided for you" in your reply, with what was not chosen and how to reverse it. If doing one turns out to delete something for good, reach other people or cost money, stop and ask him about that one.',

@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { CHANGE_TICKS, RECORD_TICKS, besideOf, morningCall, pageOf, pastedLine, pastedTicks, readBackCall, rowsOf, tickedIn, type Beside, type Offered, type TickRow } from '../hooks/morningbatch.ts'
+import { CHANGE_TICKS, RECORD_TICKS, besideOf, morningCall, pageOf, pastedLine, pastedTicks, readBackCall, rowsOf, settledSaid, tickedIn, type Beside, type Offered, type TickRow } from '../hooks/morningbatch.ts'
 import { sameCall } from '../hooks/mod-kit/morningpicker.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 
@@ -260,6 +260,16 @@ test('a row already put to Dan is asked again whatever is said of it, and never 
     const read = ok({ rows: [again, row('4.2')] }, put)
     expect(read.rows.map(r => r.n)).toEqual(['4.1'])
     expect(read.settled.map(r => r.n)).toEqual(['4.2'])
+  }
+})
+
+test('what a session settles for a question noted overnight is acted on, whatever its row recommends (#5715)', () => {
+  const three: Offered = { required: new Map([['3.1', ['Red', 'Green', 'Blue']], ['4.1', undefined]]) }
+  for (const recommend of [true, false]) {
+    const said = settledSaid(ok({ rows: [row('3.1', { kind: 'look', recommend, answer: 'Green' }), row('4.1', { kind: 'do', recommend: false })] }, three).settled)
+    expect(said).toContain('Go by each answer you settled on, and do what it calls for: 3.1 (')
+    expect(said).toMatch(/3\.1 \([^)]*\): Green\. Leave as they are: 4\.1 \([^)]*\)\./)
+    expect(said.split('3.1 (')).toHaveLength(2)
   }
 })
 

@@ -1236,7 +1236,7 @@ MAX_FINDINGS = 200
 # away and the number stayed. Since claude-config#243 the findings go to a FILE the reader opens,
 # not into the reason, so the cost of showing one is a line in a file rather than a line on Dan's
 # screen. At 8,000 a spool holding 219 findings showed 4 and said "and 215 more not shown here",
-# and the clear that follows the picker files ALL of them, so everything past the first few was
+# and the clear that followed filed ALL of them, so everything past the first few was
 # archived unread. Showing them is what makes it possible to act on more than four (L526).
 FINDING_BUDGET = int(os.environ.get("CLAUDE_ISSUE_SPOOL_FINDING_BUDGET") or 40000)
 MUTED = {r for r in (os.environ.get("CLAUDE_SPOOL_MUTED") or "").split("\n") if r.strip()}

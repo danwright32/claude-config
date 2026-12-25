@@ -93,6 +93,8 @@ describe('morningPrompt: the summary and the morning pickers, on the session tha
     const fromReport = morningPrompt({ worker: true, issues: [], lessons: [], unread: 'EACCES' })
     expect(fromReport).toMatch(/Ask the rungs of each lesson first/)
     expect(fromReport).toContain('"check":"<the check line, word for word>"')
+    expect(fromReport).not.toContain('"unfiled"')
+    expect(fromReport).toContain('which you left')
   })
   // claude-config#3320: the SHORT line is what the index carries into every session, so the picker
   // shows it and carries it too, or the lesson picker refuses a rule too long for the index line.
@@ -268,7 +270,7 @@ describe('othersSaid: what the wake reply says of the other sessions (#1285)', (
   })
 })
 
-describe('morningPrompt in every session: its own questions and approvals as pickers (#1285)', () => {
+describe('morningPrompt in every session: its own questions and approvals as rows of its morning (#1285)', () => {
   const q = { by: 's1', repo: 'o/r', issue: 7, cwd: null, text: 'Which date format does the export want?' }
   const merge = { label: 'merge a pull request', call: 'gh pr merge 31 --squash', why: 'o/r waits overnight: no merge' }
   const p = morningPrompt({ worker: true, offers: false, issues: [issue()], lessons: ['A lesson.'], questions: [q], merges: [merge] })

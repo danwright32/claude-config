@@ -83,8 +83,8 @@ report knows, and the fields each reads (every other field is kept, and shown no
   save       files, rule                    a save ask before saving held for Dan (#841)
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
-                                            p0 to p4, labels a list; offered at wake in the end of
-                                            turn review's picker with all three (#837)
+                                            p0 to p4, labels a list; the session that wakes files
+                                            it where it is worth filing (#837, #5715)
   lesson     text                           a proposed lesson, the rule word for word: offered
                                             at wake in the durable lesson picker (#837)
   finding    repo?, text                    anything else noticed

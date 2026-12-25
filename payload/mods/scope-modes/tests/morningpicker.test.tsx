@@ -256,7 +256,7 @@ test('a morning whose rows all settle asks Dan nothing: the session is told what
   const made = await tool4561($, { rows }, 'm1')
   expect(made.deny).toBeUndefined()
   expect(made.result).toContain('No row of this morning needs Dan, so there is no picker to ask.')
-  expect(made.result).toContain('Do now, checking first that each is still needed: 3.1 (Which locale the export uses): US English; 4.1 (Merge pull request 4603).')
+  expect(made.result).toContain('Go by each answer you settled on, and do what it calls for: 3.1 (Which locale the export uses): US English. Do now, checking first that each is still needed: 4.1 (Merge pull request 4603).')
   expect(made.result).toContain('"Decided for you"')
   expect(made.result).not.toContain('exactly this input:')
   const recorded = Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { answer: string; how?: string })

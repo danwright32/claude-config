@@ -1830,7 +1830,7 @@ k_same="$(bash "$SPOOL_LIB" key "$TMPROOT" "$SESSION_PROJECT/session-three.jsonl
 # (the same observation twice helps nobody), and what is left is capped by SIZE
 # rather than by count, since one 500 character finding costs what twenty short
 # ones do. Neither touches the spool: a finding that is not shown this time is
-# still pending and still waiting for a picker.
+# still pending for the next review.
 # ---------------------------------------------------------------------------
 reset_spool
 bash "$SPOOL_LIB" note "$REPO" "The retry path has no failure test." "agent-one" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
@@ -2125,7 +2125,7 @@ esac
 #
 # So a clear MARKS the records it had to leave as seen by this session. They are not filed, not
 # moved, and not changed for the session that owns them: they simply stop being re-rendered to a
-# reader who has already been shown them and has answered the picker.
+# reader who has already been shown them.
 reset_spool
 mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
 SEEN_A="$TMPROOT/seen-a.jsonl"; : > "$SEEN_A"
@@ -2721,7 +2721,7 @@ esac
 # from those agents' final reports.
 #
 # Rename then drain protects a record appended DURING the clear. Nothing protected one appended
-# during the minutes a picker is open, because the clear line named files, and a file is a place
+# during the minutes the review is filing, because the clear line named files, and a file is a place
 # records keep arriving in (L285). So the render now writes down WHICH records it read, and the
 # clear files only those, leaving anything later pending for the next review.
 #

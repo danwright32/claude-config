@@ -2675,7 +2675,6 @@ test("/wake opens nothing and names no report, and starts the morning turn with 
   // No session is sent a summary request any more (#1285): each puts its own morning at its minute.
   expect(w.sent.filter(x => x.text.startsWith('Dan is up'))).toEqual([])
   expect(JSON.parse(w.files[PLACE] as string)).toMatchObject({ place: 'home', how: 'wake' })
-  // The waking session's own turn: started once the command is done, with its summary and both pickers.
   expect(morningOf(w)).toEqual([])
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
@@ -2833,9 +2832,7 @@ test("a night begun before #4613 names this session's report in Downloads, and i
   expect(m).not.toContain('Downloads')
 })
 
-// The two checks of #4613: a night with a session gone quiet and a limit reached puts both to Dan at
-// wake, as rows of the one morning picker; a night with neither puts nothing.
-test('a night with a quiet session and a limit reached puts both to Dan at wake, and a night with neither puts nothing (#4613)', withDeps, async ($, on) => {
+test('a night with a quiet session and a limit reached gives both a row of the morning at wake, and a night with neither gives none (#4613)', withDeps, async ($, on) => {
   const rows = [
     { section: 'look', text: 'Session s2 ended unexpectedly: it never wrote a note.' },
     { section: 'look', text: 'Limit reached overnight: 5 hour limit at 100% (s1 at 3:10 AM ET).' },
@@ -3141,7 +3138,7 @@ const NIGHT_NEEDS = [
   { section: 'parked', text: 'Failed o/r#31: the tests would not build', by: 's2', repo: 'o/r' },
 ]
 
-test('what the report says needs a look and what failed are put to Dan as pickers by the session that woke it (#1665)', withDeps, async ($, on) => {
+test('what the report says needs a look and what failed are rows of the morning of the session that woke it (#1665)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { open: [interactive('s2')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's4'] }), [NEEDS_AT]: needsFixture(NIGHT_NEEDS) } })
   await start($ as never, clock)
   await command($ as never, 'wake')
@@ -3511,7 +3508,7 @@ test('a repository with no live session at wake keeps its proposals for the next
   await clock.settle()
   const offered = w.prompts.filter(p => p.includes('Bid totals round twice'))
   expect(offered.length).toBe(1)
-  expect(offered[0]).toMatch(/^Proposals and questions for acme\/bidspoke from an earlier night were never put to Dan, since no session in it was open when that night ended: offer them now\./)
+  expect(offered[0]).toMatch(/^Proposals and questions for acme\/bidspoke from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below\./)
   expect(offered[0]).not.toContain('Date parse drops the zone')
   await clock.advance(3 * MIN)
   expect(w.prompts.filter(p => p.includes('Bid totals round twice')).length).toBe(1)

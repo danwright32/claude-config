@@ -195,8 +195,6 @@ in_real "the first quoted mark is in the refusal Claude Code writes" "$MARK_ONE"
 in_real "the second quoted mark is in the refusal Claude Code writes" "$MARK_TWO"
 in_rewritten "the first quoted mark is in the refusal of a call a hook rewrote" "$MARK_ONE"
 in_rewritten "the second quoted mark is in the refusal of a call a hook rewrote" "$MARK_TWO"
-# The rule and the message agree: the message asks for the call again in a response of its own and
-# forbids a retry after a second denial, so a rule allowing two resends would contradict it.
 in_real "Claude Code's message asks for the call again in a response of its own" '"again in a response of its own"'
 in_real "Claude Code's message forbids a retry after a second denial" '"If it is denied again, do not retry"'
 in_rewritten "Claude Code's message for a rewritten call forbids a retry after a second denial" '"If it is denied again, do not retry"'
@@ -204,8 +202,7 @@ in_rewritten "Claude Code's message for a rewritten call forbids a retry after a
 # the call as first sent would forbid what the message asks for.
 in_rewritten "Claude Code's message for a rewritten call asks for the input it quotes" '"once more with exactly that input"'
 says "allows the input the refusal quotes, where a hook rewrote the call" 'the input the refusal quotes'
-check "the rule allows no second resend" \
-  "$(grep -q -i -E 'twice more|two more|a second resend|up to (two|three|2|3)' <<< "$home_line" && echo "the rule allows more than one resend" || echo ok)"
+says "allows one resend and no more where auto mode's check gave no verdict" 'If the check gives no verdict again, stop there: never a third send'
 
 # The two refusals of a guard out of time (claude-config#3822), each copied whole and unshaped from
 # the record of a session on the personal MacBook on 2026-11-26, Claude Code 2.1.332 (L48). Both are

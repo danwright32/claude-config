@@ -2943,7 +2943,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =
     issues.length || stillAsked.length
-      ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: offer them now.`
+      ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below.`
       : `Proposals for ${mine} from an earlier night, which no session in it was open to offer, turn out to be filed, or left unfiled, already.`
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({

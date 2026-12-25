@@ -40,6 +40,9 @@ const SENDS_IT = /\b(?:send|post|publish|share|email)\b/i
 const STATEMENT = /\b(?:statements?|migrations?|quer(?:y|ies)|updates?|inserts?|sql|backfills?)\b/i
 const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
 
+const runsOnStanding = (whole: string): boolean =>
+  whole.split(/[.?!]\s|\n/).some(s => /\b(?:supabase|snowflake)\b/i.test(s) && STATEMENT.test(s))
+
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
 
 const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
@@ -50,7 +53,7 @@ const UNTRUE: Partial<Record<NeedsKind, (c: Checked) => string | undefined>> = {
       ? 'GitHub can restore a branch whose work was merged or pushed, so settle that part yourself. Ask on its own about anything else here that cannot be put back, and say so where the branch holds the only copy of its work.'
       : undefined,
   'customer-record': c =>
-    /\b(?:supabase|snowflake)\b/i.test(c.whole) && STATEMENT.test(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
+    runsOnStanding(c.whole) && !PAST_STANDING.test(c.whole) && !/\b(?:salesforce|regal)\b/i.test(c.whole)
       ? 'He gave a standing answer for Supabase and Snowflake statements and migrations: run it the /db-apply way, which asks him where that answer is missing, and say how many rows it changed.'
       : undefined,
   'loosens-access': c =>
