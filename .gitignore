@@ -57,6 +57,7 @@ state/
 .ci-red-since
 .trend-alarm
 .trend-alarm.new.*
+.trend-alarm-asked
 .watch-stale
 .watch-restarted
 .watch-starts

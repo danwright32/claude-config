@@ -8375,9 +8375,9 @@ run_bounded(){
     my $t = shift @ARGV;
     my $pid = fork();
     exit 127 unless defined $pid;
-    if ($pid == 0) { alarm $t; exec @ARGV or exit 127; }
+    if ($pid == 0) { setpgrp(0, 0) if $ENV{BOUND_GROUP}; alarm $t; exec @ARGV or exit 127; }
     waitpid($pid, 0);
-    exit 124 if ($? & 127) == 14;
+    if (($? & 127) == 14) { kill "KILL", -$pid if $ENV{BOUND_GROUP}; exit 124; }
     exit($? & 127 ? 128 + ($? & 127) : $? >> 8);' "$@"
 }
 # THE MOD CHECKS THAT DID NOT FINISH (claude-config#3759). A validation the bound stopped says nothing
@@ -13809,7 +13809,7 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
 
 floor_keeping_gh(){
   local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
-  FLOOR_GH=()
+  FLOOR_GH=("$(sync_gh)")
   [ ! -f "$lib" ] \
     || FLOOR_GH=(env GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib" call)
 }
@@ -13822,8 +13822,6 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
   # Asked by name only from the sync pull request, under the sync lock, so bounded there; timed-out
   # is a state only that caller can get.
-  local bound=()
-  [ -z "${2:-}" ] || bound=(run_bounded "$SYNC_PR_TIMEOUT")
   gh="$(sync_gh)"
   command -v "$gh" >/dev/null 2>&1 || { printf 'unreadable'; return 0; }
   slug="$(repo_slug)" || { printf 'unreadable'; return 0; }
@@ -13839,44 +13837,34 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   # off for this read: made once per commit of a walk, a server error or a secondary rate limit
   # retried with backoff would
   # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
-  local held=()
+  local ask=(run_bounded "$SYNC_PR_TIMEOUT" "$gh")
   if [ -z "${2:-}" ]; then
     floor_keeping_gh
-    held=(${FLOOR_GH[@]+"${FLOOR_GH[@]}"})
+    ask=("${FLOOR_GH[@]}")
   fi
-  local err rc=0
+  local err said="" rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
-  if [ "${#held[@]}" -gt 0 ]; then
-    out="$("${held[@]}" api "repos/$slug/commits/$1/check-runs" \
-          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
-  else
-    out="$(${bound[@]+"${bound[@]}"} "$gh" api "repos/$slug/commits/$1/check-runs" \
-          --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
-  fi
-  if [ "$rc" -eq 75 ] && [ "${#held[@]}" -gt 0 ]; then
-    [ -n "$err" ] && rm -f "$err"
-    printf 'allowance-floor'
-    return 0
-  fi
-  if [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
-    [ -n "$err" ] && rm -f "$err"
-    printf 'timed-out'
-    return 0
+  out="$("${ask[@]}" api "repos/$slug/commits/$1/check-runs" --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
+  if [ -n "$err" ]; then
+    said="$(cat "$err" 2>/dev/null)" || said=""
+    rm -f "$err"
   fi
   if [ "$rc" -ne 0 ]; then
     # The KIND comes from gh's own words, never inferred later: GitHub's secondary limit says so in
     # its body, and a 429 is that short lived kind too; only a primary limit has a reset to quote.
-    if [ -n "$err" ] && grep -qiE 'secondary rate limit|HTTP 429' "$err" 2>/dev/null; then
+    if [ "$rc" -eq 75 ] && [ -z "${2:-}" ]; then
+      printf 'allowance-floor'
+    elif [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
+      printf 'timed-out'
+    elif grep -qiE 'secondary rate limit|HTTP 429' <<< "$said"; then
       printf 'rate-limited-secondary'
-    elif [ -n "$err" ] && grep -qi 'rate limit' "$err" 2>/dev/null; then
+    elif grep -qi 'rate limit' <<< "$said"; then
       printf 'rate-limited'
     else
       printf 'unreadable'
     fi
-    [ -n "$err" ] && rm -f "$err"
     return 0
   fi
-  [ -n "$err" ] && rm -f "$err"
   if [ -n "${2:-}" ]; then out="$(awk -F '\t' -v n="$2" '$1 == n { print $2 }' <<< "$out")"; fi
   # Read in order of what stops a pull. A failure anywhere is a red commit whatever else passed; a
   # run still going means the answer is coming; only then can success mean success.
@@ -13908,30 +13896,31 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 }
 
 refresh_trend_alarm(){
-  local branch held commits c slug out state why since="" seen="" known=""
+  local branch held commits c slug out state why now asked="" since="" seen="" known=""
   have_git || return 0
   branch="$(sync_branch)" || return 0
   held="$(git -C "$SYNC_REPO" merge-base HEAD "refs/remotes/origin/$branch" 2>/dev/null)" || return 0
   slug="$(repo_slug)" || return 0
-  if [ -f "$TREND_ALARM_FILE" ]; then read -r since seen known < "$TREND_ALARM_FILE" 2>/dev/null || true; fi
+  read -r since seen known 2>/dev/null < "$TREND_ALARM_FILE" || true
   case "$since" in
     clear) since="" ;;
-    ''|*[!0-9]*) since=""; seen="" ;;
-    *) [ -n "$known" ] || { since=""; seen=""; } ;;
+    ''|*[!0-9]*) since="" seen="" ;;
+    *) [ -n "$known" ] || since="" seen="" ;;
   esac
   commits="$(git -C "$SYNC_REPO" rev-list --first-parent --max-count=5 "$held" 2>/dev/null)" || return 0
-  . "$SYNC_SELF_PAYLOAD/hooks/lib/bounded-run.sh" 2>/dev/null || true
+  [ "${commits%%$'\n'*}" != "$seen" ] || return 0
+  now="$(date +%s)"
+  read -r asked 2>/dev/null < "$TREND_ALARM_FILE-asked" || true
+  case "$asked" in ''|*[!0-9]*) asked=0 ;; esac
+  if [ "$asked" -le "$now" ] && [ "$((now - asked))" -lt "${SYNC_OWN_PUSH_ASK_EVERY:-60}" ]; then return 0; fi
+  printf '%s\n' "$now" 2>/dev/null > "$TREND_ALARM_FILE-asked" || true
   floor_keeping_gh
-  [ "${#FLOOR_GH[@]}" -gt 0 ] || FLOOR_GH=("$(sync_gh)")
   while IFS= read -r c; do
-    if [ -z "$c" ] || [ "$c" = "$seen" ]; then return 0; fi
-    BOUNDED_OUT="" BOUNDED_RC=125
-    ! declare -F bounded_run >/dev/null \
-      || bounded_run "$SYNC_PR_TIMEOUT" bash -c '"$@" 2>/dev/null < /dev/null' cost-trend-read "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
-          --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))'
-    out="$BOUNDED_OUT"
-    if [ "$BOUNDED_RC" -ne 0 ] || [ "${out%%$'\n'*}" != read ]; then
-      echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. The next sync asks again." >&2
+    [ "$c" != "$seen" ] || return 0
+    out="$(BOUND_GROUP=1 run_bounded "$SYNC_PR_TIMEOUT" "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
+      --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" || out=""
+    if [ "${out%%$'\n'*}" != read ]; then
+      echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
       return 0
     fi
     out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
@@ -13939,18 +13928,17 @@ refresh_trend_alarm(){
     case "$state" in
       success) write_trend_alarm "clear $c"; return 0 ;;
       failure|error)
-        write_trend_alarm "${since:-$(date +%s)} $c $why"
+        write_trend_alarm "${since:-$now} $c $why"
         echo "claude-sync: a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}): $why. Its tests decide whether config arrives, never this alarm." >&2
         return 0 ;;
     esac
   done <<< "$commits"
-  return 0
 }
 
 write_trend_alarm(){
   local new="$TREND_ALARM_FILE.new.$$"
   { printf '%s\n' "$1" > "$new" && mv -f "$new" "$TREND_ALARM_FILE"; } 2>/dev/null \
-    || echo "claude-sync: whether a cost trend alarm is red could not be recorded at $TREND_ALARM_FILE. The next sync asks again." >&2
+    || echo "claude-sync: whether a cost trend alarm is red could not be recorded at $TREND_ALARM_FILE. A later sync asks again." >&2
 }
 
 trend_alarm_record(){

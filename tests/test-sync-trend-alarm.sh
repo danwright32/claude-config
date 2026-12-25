@@ -31,7 +31,7 @@ export SYNC_LOG_FILE="$WORK/sync.log"
 export SYNC_CLONE_REGISTRY="$WORK/clone-registry"; : > "$SYNC_CLONE_REGISTRY"
 export SYNC_ZSHRC="$WORK/zshrc" SYNC_HOLD_FILE="$WORK/hold" SYNC_RETIRED_FILE="$WORK/retired"
 export SYNC_WATCH_PID_FILE="$WORK/watch.pid" SYNC_LAUNCHAGENTS="$WORK/no-agents"
-export SYNC_RECONCILE_RETRY=0
+export SYNC_RECONCILE_RETRY=0 SYNC_OWN_PUSH_ASK_EVERY=0
 export SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_NO_NOTIFY=1
 export SYNC_REPO_SLUG="acme/widgets" SYNC_SEND_ROUTE=direct
 unset CLAUDECODE
@@ -155,6 +155,24 @@ alarm_is clear
 o="$(tick)"
 check "and its answer is read on a later run with nothing new to take in" "silent_now" "$o"
 
+alarm_is absent
+publish six-and-a-half
+o="$(tick)"
+alarm_is red
+: > "$READS"
+o="$(run B sync SYNC_IN_WATCH=1 SYNC_OWN_PUSH_ASK_EVERY=86400)"
+check "a commit with no answer yet is not asked about again inside the interval" \
+  "applied six-and-a-half && [ ! -s '$READS' ] && silent_now" "$o$(cat "$READS")"
+printf '%s\n' "$(( $(date +%s) + 86400 ))" > "$RECORD-asked"
+o="$(run B sync SYNC_IN_WATCH=1 SYNC_OWN_PUSH_ASK_EVERY=60)"
+check "and is asked about again where the last time asked is after now, as a clock set back leaves it" \
+  "[ -s '$READS' ] && ! silent_now" "$o"
+alarm_is clear
+publish six-and-three-quarters
+printf '1000\n' > "$RECORD-asked"
+o="$(run B sync SYNC_IN_WATCH=1 SYNC_OWN_PUSH_ASK_EVERY=60)"
+check "and is asked about once the interval is over" "applied six-and-three-quarters && silent_now" "$o"
+
 : > "$READS"
 o="$(tick)"
 check "a commit whose answer is on record is not asked about again" "[ ! -s '$READS' ]" "$(cat "$READS")"
@@ -222,7 +240,8 @@ alarm_is clear
 publish fifteen
 : > "$READS"
 FLOOR_DIR="$WORK/allowance"; mkdir -p "$FLOOR_DIR"
-o="$(run B sync SYNC_IN_WATCH=1 GH_ALLOWANCE_STATE_DIR="$FLOOR_DIR" GHA_RUN=alarm TA_LOW="$HERE/../payload/hooks/gh-allowance-fixtures/fake-log.sh")"
+rm -f "$RECORD-asked"
+o="$(run B sync SYNC_IN_WATCH=1 SYNC_OWN_PUSH_ASK_EVERY=86400 GH_ALLOWANCE_STATE_DIR="$FLOOR_DIR" GHA_RUN=alarm TA_LOW="$HERE/../payload/hooks/gh-allowance-fixtures/fake-log.sh")"
 check "(fixture) the run took the commit in on the last answer the allowance floor let through" "applied fifteen" "$o"
 check "a run stopped at the allowance floor does not ask about the alarm, and says it was not read" \
   "[ ! -s '$READS' ] && ! silent_now && case \"\$o\" in *'cost trend alarm'*'could not be read'*) true ;; *) false ;; esac" "$o$(cat "$READS")"
