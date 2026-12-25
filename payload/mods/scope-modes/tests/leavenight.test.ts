@@ -75,14 +75,14 @@ describe('leaveNight: one session out of the night, a step at a time (#4437)', (
     expect(did).toEqual(['mark g0', 'shown'])
   })
 
-  test('a band that cannot be drawn again is said, and what it held is still put to Dan', async () => {
+  test('a band that cannot be drawn again is said, and what it held is still taken up', async () => {
     const { all } = io({ shown: boom, held: async () => 1 })
     const r = await leaveNight(all)
     expect(r.said).toBe(`${OUT} The band and the held card could not be drawn again (boom). What it held overnight (one thing) is taken up now, and you are asked only what needs you.`)
     expect(r.left).toBe(true)
   })
 
-  test('what it held that cannot be put to Dan is said, with how he gets it', async () => {
+  test('what it held that cannot be taken up is said, with how he gets it', async () => {
     const { all } = io({ held: boom })
     const r = await leaveNight(all)
     expect(r.said).toBe(`${OUT} What it held overnight could not be taken up (boom); type /wake-here again to try once more, or it comes with this session's morning when sleep mode ends.`)
@@ -185,7 +185,7 @@ describe('giveBack: a night worker leaving the queue', () => {
   })
 })
 
-describe('notPutHere: what /wake-here put to Dan is left out of that night only', () => {
+describe('notPutHere: what /wake-here already took up is left out of that night only', () => {
   const held = [{ call: 'a' }, { call: 'b' }]
   test('the same night leaves out what was put; another night, or no record, leaves out nothing', () => {
     expect(notPutHere({ generation: 'g0', calls: ['a'] }, 'g0', held)).toEqual([{ call: 'b' }])

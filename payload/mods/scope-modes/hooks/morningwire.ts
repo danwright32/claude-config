@@ -334,7 +334,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     return { result: `${settledFirst ? `${settledFirst}\n` : ''}No row of this morning is one to tick, so there is no one picker to build and nothing was kept. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
   }
   const kept = morningCall(id, read.rows, beside)
-  if (kept === undefined && read.settled.length) return { result: `No row of this morning needs Dan, so there is no picker to ask.\n${await settle()}` }
+  if (kept === undefined && read.settled.length) return { result: `No row named in this call needs Dan, so it builds no picker.\n${await settle()}` }
   if (kept === undefined) return { deny: withLeftOut(`The morning picker was not built: there is no row to ask and no question beside it.${putSaid ? ` ${putSaid}` : ''}`) }
   const fault = unread(kept)
   if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
