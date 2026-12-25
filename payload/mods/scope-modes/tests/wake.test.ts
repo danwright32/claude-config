@@ -5,7 +5,7 @@ import { notesAreData } from '../hooks/overnightdata.ts'
 
 test('a morning picker left unanswered is asked again through the tool that built it, and a question asked alone in its own picker (#4561)', () => {
   expect(MORNING_UNANSWERED).toBe(
-    "Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call mcp__scope-modes__morning_picker again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker.",
+    "Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call mcp__scope-modes__morning_picker again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.",
   )
 })
 
@@ -227,6 +227,7 @@ describe("morningPrompt's judge: the session that ends the night reads the whole
   test("the judgment's own pickers do not make a morning one that asks: only what it may find does", () => {
     expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], judge: { path: NIGHT } }))).toBe(false)
     expect(asksOwn(p)).toBe(true)
+    expect(asksOwn(morningPrompt({ worker: false, issues: [issue({ title: 'T' })], lessons: [] }))).toBe(true)
     expect(asksOwn(morningPrompt({ worker: true, issues: [], lessons: [], look: ['Session s2 ended unexpectedly: it never wrote a note.'] }))).toBe(true)
   })
   test("a wake that left the report unread is put to Dan with his next message, naming the report's path", () => {

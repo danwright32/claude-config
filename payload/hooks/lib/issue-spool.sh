@@ -1147,10 +1147,13 @@ print(json.dumps({
     "cwd": sys.argv[2],
     "findings": [sys.argv[3].strip()[:500]],
     "self_reported": True,
-}))' "$source" "$dir" "$text" 2>/dev/null)"
+    **({"kept": True} if sys.argv[4] else {}),
+}))' "$source" "$dir" "$text" "${ISSUE_SPOOL_KEEPING:-}" 2>/dev/null)"
   [ -n "$record" ] || return 1
   issue_spool_append "$dir" "$record" "$transcript"
 }
+
+issue_spool_keep() { ISSUE_SPOOL_KEEPING=1 issue_spool_note "$@"; }
 
 # A SESSION THAT HAS ENDED (claude-config#1291). Run by the SessionEnd hook
 # (hooks/issue-spool-session-end.sh): one empty file per session under `<spool root>/ended/`, which
@@ -1618,7 +1621,7 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     except Exception:
         continue
     if isinstance(rec, dict) and rec.get("status") == "found" and (rec.get("findings") or []) \
-       and not seen_here(line, rec, reader, ledger_ids):
+       and not rec.get("kept") and not seen_here(line, rec, reader, ledger_ids):
         sys.exit(0)
 sys.exit(1)
 PY_HF
@@ -2238,6 +2241,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     archive-path) issue_spool_archive_path "${1:-$PWD}" "${2:-}" ;;
     append)       issue_spool_append "${1:-$PWD}" "${2:-}" "${3:-}" ;;
     note)         issue_spool_note "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
+    keep)         issue_spool_keep "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;
     mark-ended)   issue_spool_mark_ended "${1:-}" ;;
     raw)          f="$(issue_spool_collect "${1:-$PWD}" "${2:-}")" || exit; [ -s "$f" ] && cat "$f"; issue_spool_collect_done "$f"; exit 0 ;;
     pending)      issue_spool_pending "${1:-$PWD}" "${2:-}" "${3:-}" "${4:-}" ;;

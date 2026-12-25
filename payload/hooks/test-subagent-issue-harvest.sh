@@ -1382,6 +1382,18 @@ bash "$SPOOL_LIB" note "$REPO" "   " >/dev/null 2>&1 \
 # the single outcome this whole mechanism exists to prevent.
 # ---------------------------------------------------------------------------
 reset_spool
+bash "$SPOOL_LIB" keep "$REPO" "an issue that failed to file" "the review" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
+contains "an issue that failed to file" "$(bash "$SPOOL_LIB" pending "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" \
+  && check "#5715 a finding kept because it failed to file is shown at the next review" ok \
+  || check "#5715 a finding kept because it failed to file is shown at the next review" "pending does not show it"
+bash "$SPOOL_LIB" has-findings "$REPO" "$PARENT_TRANSCRIPT" >/dev/null 2>&1 \
+  && check "#5715 a kept finding never brings a review forward" "has-findings counts it, so the review would fire at every turn" \
+  || check "#5715 a kept finding never brings a review forward" ok
+bash "$SPOOL_LIB" note "$REPO" "a finding nobody has seen" "an agent" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
+bash "$SPOOL_LIB" has-findings "$REPO" "$PARENT_TRANSCRIPT" >/dev/null 2>&1 \
+  && check "#5715 a new finding beside a kept one still brings it forward" ok \
+  || check "#5715 a new finding beside a kept one still brings it forward" "has-findings does not count the new one"
+reset_spool
 mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
 bash "$SPOOL_LIB" note "$REPO" "a finding that must survive compaction" "early agent" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
 # One through the library, so the 59 copies below are copies of a record the library wrote, then

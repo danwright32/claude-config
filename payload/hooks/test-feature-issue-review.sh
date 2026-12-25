@@ -99,7 +99,7 @@ needs=(
   "Decided for you"
   "Already filed, or already turned down"
   "that failed to file, or waits on me"
-  "issue-spool.sh note"
+  "issue-spool.sh keep"
   "claude-suggested"                # the forbidden attribution label
   "EVERY area label that genuinely applies"  # labels are many per issue, not one
   "STARTING POINT, not a closed set"         # the vocabulary is guidance, not a cage

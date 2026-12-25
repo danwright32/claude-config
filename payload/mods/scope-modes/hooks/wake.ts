@@ -148,12 +148,7 @@ export const othersSaid = (t: { open: number; closed: number; unknown?: string }
   return parts.join(' ')
 }
 
-/**
- * Carried by Dan's next message in a session whose morning turn left a picker unanswered (#1285): the
- * item stays with the session that asked, so it is asked again here, by the mod, not left to memory.
- * Rows of the one morning picker (#4561) are asked again through the tool that built it.
- */
-export const MORNING_UNANSWERED = `Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker.`
+export const MORNING_UNANSWERED = `Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.`
 
 /** Asked once a night per session, of a message from Dan in the daytime while asleep (#837, decision 9). */
 export const awakeAsk = (when: string) =>
@@ -341,8 +336,6 @@ export const morningPrompt = (o: {
     out.push(
       'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s one picker (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices that needs him is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after the one picker, offering the choices given with it word for word (the ones the bedtime picker showed; one noted with no choices is offered the choices its answer needs, and its picker says none were given), its question beginning with its number ("3.1 " and on). One that needs nothing of him, however many choices it has, is a row with "answer", the one you settle on. Either way the answer is recorded, as his or as settled without asking him, and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is still given to that tool, with the noted choice that fits what happened as its answer, and you tell Dan what settled it, since only that answer is recorded.',
     )
-    // One whose named issue or pull request could not be checked is asked, saying so (#3018, L11),
-    // and each carries the choices its note gave, or says it had none (#4377).
     data.push(...questions.map((q, k) => `${questionRow(q, k)} ${placeOf(q)}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}${q.options?.length ? ` (choices: ${q.options.join(' / ')})` : ' (noted with no choices)'}`))
   }
   // A question skipped at bedtime waits for the next /sleep (#4377), and is named, never asked.
@@ -491,7 +484,7 @@ export const morningPrompt = (o: {
   out.push("Then the night's proposals. Nothing was filed and no lesson was added overnight: these were only proposed. You file the issues worth filing without asking, and only Dan's selection adds a lesson.")
   if (fromReport || o.issues.length) {
     out.push(
-      `Proposed issues: file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. Where that repository is not private, follow "In a public repository" in ~/.claude/skills/milestone/NAMING.md first. Before filing any, follow "Already filed, or already turned down" in ~/.claude/skills/milestone/NAMING.md for its repository, whatever its age, and name the issue that covers each one you drop. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning brings them up, and tell`} him which you filed and which you left under "Decided for you".`,
+      `${PROPOSED_OPENING} file each one worth filing yourself, without asking Dan, following ~/.claude/hooks/review/issue-review.md for the milestone and the labels. The priority, labels and milestone proposed ${where} are in brackets in that order (like [p2, bug + ui-ux, Ungrouped]); where one was not proposed, choose it as the review does. File it in the repository named, with gh issue create, with its title exactly as proposed, so no other session files it again. Where that repository is not private, follow "In a public repository" in ~/.claude/skills/milestone/NAMING.md first. Before filing any, follow "Already filed, or already turned down" in ~/.claude/skills/milestone/NAMING.md for its repository, whatever its age, and name the issue that covers each one you drop. ${fromReport ? 'Tell' : `Name the ones you leave out in "unfiled" of ${MORNING_TOOL} (load it with ToolSearch first), so no later morning offers them again, and tell`} him which you filed and which you left under "Decided for you".`,
     )
     if (fromReport || o.unchecked !== undefined)
       out.push(`Whether these proposed issues were already filed could not be checked (${o.unchecked ?? o.unread}): before filing each one, run milestone-candidates.sh as issue-review.md says and drop any already filed.`)
@@ -518,15 +511,11 @@ export const morningPrompt = (o: {
 const READ_REPORT = (path: string) => `read the whole night's report at ${path} with the Read tool`
 
 /** The opening of the morning's paragraph that has the session judge the night's report (#4613). */
+const PROPOSED_OPENING = 'Proposed issues:'
 const JUDGE_OPENING = "Dan does not read the night's report, so this session judges it for him"
 
-/**
- * Whether a morning has pickers of its own to ask. The judgment's pickers are asked only where the
- * report holds something for Dan, so that paragraph alone does not count: a turn that does ask one is
- * counted by what it asked.
- */
 export const asksOwn = (prompt: string): boolean =>
-  prompt.split('\n').some(line => !line.startsWith(JUDGE_OPENING) && line.includes('AskUserQuestion'))
+  prompt.split('\n').some(line => line.startsWith(PROPOSED_OPENING) || (!line.startsWith(JUDGE_OPENING) && line.includes('AskUserQuestion')))
 
 /**
  * Carried by Dan's next message in the session whose morning turn ended without reading the night's
