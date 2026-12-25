@@ -2039,9 +2039,7 @@ if ratio > ceiling:
 # limit as well (92.0 to 98.1), so those stay red under this rule. The rule: a reading
 # past the ceiling is unmeasured only where EVERY sample taken ran out and was read on the step
 # clock. One sample that finished inside the seconds and is past the ceiling fails the case as ever,
-# since it is the reading this limit is for; any sample at or under the ceiling passes as ever. This
-# rule moves no limit, and tools/ci-cold-cost-streak.sh turns main red when this has been the
-# answer on main several trees in a row, so a real slowdown cannot hide here.
+# since it is the reading this limit is for; any sample at or under the ceiling passes as ever.
 if (ratio > ceiling and ran_out and len(ran_out) == len(ratios)
         and os.environ.get("SLACK_GATE_COST_RAN_OUT_UNMEASURED") == "1"):
     print("unmeasured: every judgement of this case ran out of the gate's seconds on this machine, after %s, so each was read on the step clock instead, at %s units against the limit of %s, and a reading taken only on the step clock is not held to the limit, while a sample that finishes inside the seconds is held to it as ever (#3406)"
@@ -2556,8 +2554,7 @@ fi
 # with the gate's work the same count on every run. So cost.py, asked with SLACK_GATE_COST_RAN_OUT_UNMEASURED=1,
 # answers unmeasured where all its samples were read on the step clock and the least is past the
 # limit, and this suite prints that as a SUITE-PART-UNMEASURED line, as the cached twin below does.
-# A sample that finished inside the seconds still fails it past the limit, and
-# tools/ci-cold-cost-streak.sh turns main red when its last trees were all unmeasured here.
+# A sample that finished inside the seconds still fails it past the limit.
 cold_ceiling="$(cost_limit suite-cold)"
 # And the yardstick sample that limit is in, the median off macOS since 2026-11-26 (cost_unit).
 cold_unit="$(cost_unit suite-cold)"
@@ -2606,7 +2603,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     esac
     # THIS TREE'S OWN COPY (suite-live, #4870), read against a limit of its own and printed with the
     # other cases, failing no run alone: it moves with every edit to what it reads, so main's runs
-    # watch its share instead (tools/gate-cost-rows.py), where a sustained rise turns main red. Its
+    # watch its share instead (tools/gate-cost-rows.py). Its
     # name starts as the cold case's, so tools/ci-cold-cost-streak.sh reads it running out too.
     live_ceiling="$(cost_limit suite-live)"
     live_within="$(limit_words "$live_ceiling" "$(cost_unit suite-live)")"

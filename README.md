@@ -2337,7 +2337,8 @@ itself, and the session hears again when a send gets through. So are a push GitH
 or a sync pull request that could not be opened or read (`send-blocked`) and a sync pull request that failed or has waited past two hours (`sync-pr-failed`,
 `sync-pr-waiting`, #4675), each said once and again when it clears; commits that have not reached
 the shared repo for any other reason are `sending`, read from the clone itself, so they are reported
-however the run that left them ended. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
+however the run that left them ended. A red cost trend alarm on main (`trend-alarm`, #5725) stops
+nothing and is said the same way, once and again when it is no longer red. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
 too old to have the command are each said once in their own words, never read as a healthy sync.
 It asks nothing of the network and takes no lock: measured 2026-09-17, about 70ms per prompt with
 one clone to ask, and 16ms on a Mac with no automatic sync installed, where there is nothing that
@@ -12897,7 +12898,7 @@ within ...`, printed by the same `cost_case` as the cached checks' `#3170` lines
 seconds and unit of each sample that ran out and the step clock readings.
 
 So that a real slowdown cannot hide there, `tools/ci-cold-cost-streak.sh` runs in the deal job on
-every push to main and turns the run's `suite` check red when that line was printed on each of
+every push to main and turns the cost trend alarm (below) red when that line was printed on each of
 main's last 5 readable trees (its `STREAK` setting). It reads each tree's proving run through the
 `green-tree-<tree>` record a reuse stands on, so a main push that reused a pull request run is read
 through that run, and that run's `part-unmeasured-<n>` records, whose retention went from 1 day to
@@ -12922,9 +12923,25 @@ log, suite-live included (below), the scripts suite's budget row (how much of th
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
 hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
 
+**The cost trend alarm** (#5725). On a push to main, a red answer from this check, or from the
+cold cost streak above, posts a commit status of its own, `cost trend`, as failed on main's commit,
+naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
+`tested` status say only whether the suites passed. The automatic sync reads the checks, never the
+statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
+red. Every sync or pull that succeeds looks for the newest shared commit this Mac holds that has the
+status, back at most 5 commits, by whichever route they arrived, and reads it once: an answer already
+on record is not asked for again. The run that reads a red one says so in its own lines, and
+`claude-sync status` goes on saying it, as each session does once through `claude-sync stuck`, until
+a shared commit with a green answer arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
+an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
+run that found neither red but did not measure both posts nothing, so an alarm already said stands,
+and a Mac holding a commit with no answer goes by the newest one under it and asks again on a later
+sync. GitHub is asked at most once a minute, so a commit taken in sooner than that has its answer read
+by a later sync.
+
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
-main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when the middle share is
+main's newest 9 trees with a reading of that row (`RUNS`), and the alarm red when the middle share is
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
@@ -12945,7 +12962,7 @@ of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves o
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
-turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+turns the cost trend alarm red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
 after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
 [<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
 each run's share, the middle of the last nine, one run's sd over the whole window and the line that
@@ -12957,7 +12974,7 @@ that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
 libs moves none of them. Measured on 2026-12-11 with one gate and only that input changed,
 today's `claude-sync` cost about a quarter more to judge than the reference commit's, which is
-what had turned main red. On the frozen input those rows sit well under their lines, which stay
+what had turned the alarm red. On the frozen input those rows sit well under their lines, which stay
 as they are until refit from nine main runs on it. The line has one home,
 `ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
 make every reading near it from it. This tree's own copy of the suite is judged cold on every run
@@ -12992,7 +13009,7 @@ lines the reader fails on is not called a tree with no reading: it is named apar
 reader's exit status and what it printed, and is one of the 12 all the same. A tree read for this
 question alone downloads only its cost records, and only where its run lists one, which keeps the
 walk inside its step's 150 seconds (measured in the tool's header). A row with fewer than 9 readings
-in the 12 makes the answer unmeasured, and on that push main's `suite` check stays green with a
+in the 12 makes the answer unmeasured, which by itself raises no cost trend alarm, only a
 warning on the run's page; a red row is red whatever the others are. The one exception is a row
 printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
 the 79 newest saved main logs): its reading there was of another case, so it is named and not
@@ -13002,7 +13019,7 @@ unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 
-A row short of room is named before it turns main red (#4970). Once the walk has judged the rows
+A row short of room is named before it turns the cost trend alarm red (#4970). Once the walk has judged the rows
 it asks `python3 tools/gate-cost-rows.py room` of the same shares, and each row whose middle leaves
 under 5 percent of room against its line (`ROOM_PERCENT`) is named in one warning in the deal
 job's log, titled "Drafts gate cost rows short of room", with its room, its line and its middle.
@@ -13017,19 +13034,19 @@ on a window from earlier the same day. The suites of the rule and of the walk ho
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
 no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
-count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+count; on the 20th (`DRIFT_UNANSWERED`) the answer and the alarm are red, saying the count,
 what that push found and what to read. A green or red answer puts the count back to nothing. Each
 way the readings can stop is counted alike:
 
 - A part whose keep step finds no line, or whose upload fails. The newest trees then have no
-  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  reading; the fourth such tree at main's head makes the answer unmeasured, so the alarm is red 23
   pushes after the readings stop. The red names the trees and the steps to read.
 - A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
   that fails on every run's lines, old ones too, is red on the 20th push).
 - A row that stops being printed while the others go on: it alone is unmeasured from the fourth
   tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
   count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
-  unmeasured, never green, until it is read again. So main is red 23 pushes after it stops. A row
+  unmeasured, never green, until it is read again. So the alarm is red 23 pushes after it stops. A row
   taken out of the suites on purpose is let go by deleting the Actions caches named
   `claude-config-cold-drift-main-*`, which the answer says.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
@@ -13051,7 +13068,7 @@ The same count is the check that the first verdict arrives. After the check merg
 honestly unmeasured until nine of main's trees have a reading of every row. Trees from before #4370
 hand on the cold line alone, so every other row, the four controls among them, stays unmeasured
 until nine trees carry the new lines: the same fill as below. If it has still given no green or
-red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+red answer on the 20th push, the alarm turns red. Twenty was measured on 2026-12-01 over the 109
 pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
 the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
 (the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
@@ -13060,7 +13077,7 @@ minutes later (10 of the 109). Twenty is twice the longest fill measured, the ro
 that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
 to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
 not hold: if the cache step fails on every push while the check is also unanswered, each push
-counts as the first and main stays green. The warning says each time that nothing was kept.
+counts as the first and the cost trend alarm never turns red for it. The warning says each time that nothing was kept.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
@@ -15503,7 +15520,7 @@ reports a skipped job as passing under the job's own name, a required check incl
 skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
 the head, which once the draft is marked ready is until the new run's fan in job exists. The
 `suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
-granted to that job alone and the one write the file holds), on the head: for a pull request the
+granted to that job alone and the one write permission the file holds), on the head: for a pull request the
 branch's newest commit, not the merge commit GitHub tests. It says:
 
 - success only when the job's own steps, the deal and every part passed. A run that stood on an
@@ -15620,16 +15637,17 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there. The one write outside the run is
-the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
-a cancel lands before it or after it and never part way, a canceled run posts a failure on the
-head it was for, and a head left with no status is held by main's rule.
+still starts on a canceled run, and its first step fails there. Two writes land outside the run,
+each a commit status sent as a single request, so a cancel lands before it or after it and never
+part way. One is `tested` (claude-config#5018), sent by the fan in's last step: a canceled run posts
+a failure on the head it was for, and a head left with no status is held by main's rule. The other
+is `cost trend` (claude-config#5725), sent only on a push to main, whose runs are never canceled.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It lets through that one
-status write only as a pair, one job granted `statuses: write` and one call that posts to the
-head's statuses, and refuses one without the other, a second of either, and any other write
-beside them. It reads the workflow files only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through one job
+granted `statuses: write` with one call that posts to the head's statuses, and beside that pair at
+most one call that posts the cost trend alarm on main's commit. It refuses one of the pair without
+the other, a second of any of the three, and any other write beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
@@ -23426,6 +23444,32 @@ act on an unreadable verdict, and anybody can act on a red one, so the escape he
 person rather than to lower the gate. Only the last field may be empty, because a blank middle
 column would be read as the one after it. A count that will not parse is reported as a record that
 could not be read, never as nothing
+
+</td></tr>
+<tr><td>
+
+`.trend-alarm`
+
+</td><td>
+
+every sync and pull that succeeds, one held back by a commit still being tested or failed included,
+once GitHub has answered whether a cost trend alarm is red on the newest shared commit here that has
+an answer. Written beside itself as `.trend-alarm.new.<pid>`, a file of each run's own, and moved into
+place, so a reader never meets half of it
+
+</td><td>
+
+`claude-sync status`, `claude-sync stuck` and so the per prompt notice, and the next sync, which asks
+GitHub again only when the commit it holds is not the one recorded, and at most once a minute whatever
+commit it holds: `.trend-alarm-asked`, beside this file, holds the time GitHub was last asked
+
+</td><td>
+
+absent means GitHub has never answered here, and nothing is said. It holds `clear` and the commit
+that answered green, or when a red alarm was first seen, the last commit it was seen on and the
+reason main gave. A commit with no answer, or one GitHub could not be asked about, leaves the record
+as it was. A record that will not parse is reported as one that could not be read, and the next
+answer replaces it
 
 </td></tr>
 <tr><td>
