@@ -496,6 +496,21 @@ test('a row already put to Dan is never named as one still to name when issues a
   expect(left.result).not.toContain('still waits')
 })
 
+test('a question whose picker failed before Dan saw it is not taken as put to him (#5715)', withDeps, async ($, on) => {
+  const issue = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'issue', by: 's1', repo: 'o/r', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen once.' })
+  const asked = '3.1 Keep the old flag?'
+  const { w, clock } = world(on, { issueAnswers: { [asked]: '__failed' }, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n${issue}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const question = { question: asked, header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }
+  await askPicker($, { questions: [question], metadata: { needs: 'only-dan-knows' } } as never, 'q1')
+  expect((await tool4561($, { unfiled: ['1.1'] }, 'm1')).result).not.toContain('put to Dan already')
+  w.o.pickerAnswers = {}
+  await askPicker($, { questions: [question], metadata: { needs: 'only-dan-knows' } } as never, 'q2')
+  expect((await tool4561($, { unfiled: ['1.1'] }, 'm2')).result).toContain('3.1 was put to Dan already')
+})
+
 test('his answer is never called posted on the strength of what a session settled (#5715)', withDeps, async ($, on) => {
   const key = settledKey('o/r', { issue: 7, text: 'Keep the old flag?' })
   const asked = '3.1 Keep the old flag?'

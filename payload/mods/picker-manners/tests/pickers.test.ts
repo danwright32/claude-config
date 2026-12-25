@@ -73,6 +73,8 @@ describe('needsFault', () => {
       'Should I delete the branch protection rule now that the rename shipped?',
       'Remove the branch ruleset? Its pull request is merged.',
       'Should I remove the protection from the branch now the rename is merged?',
+      'Should I remove the protection of the branch now the rename is merged?',
+      'The merged branch left a worker running. Delete it?',
       'Delete the webhook for the branch? Its work is merged.',
       'Delete the unmerged branch?',
       'Delete the branch? It was never merged.',
@@ -244,8 +246,8 @@ describe('needsFault', () => {
     expect(asked('How should the safety test turn green?', ['Add the line to the saved copy', 'The check stays just as strict.'])).toContain('as strict')
     expect(asked('How should the safety test turn green?', ['Drop the test', 'Quick.'], ['Add the line', 'The check stays just as strict.'])).toBeUndefined()
     for (const words of ['The check is not as strict.', 'The check is almost as strict.', "The check isn't as strict.", 'The check stays as strict, and this one push skips it.']) expect(asked('Change the check?', ['Change it', words])).toBeUndefined()
-    expect(asked('A command that lists the buckets was refused. It only reads. Run it now?', ['Run it', ''])).toContain('only reads')
-    for (const q of ['Give the vendor a key? It only reads.', 'Let the vendor run this command? It only reads.', 'The command only reads. Run it without the guard?', 'Turn on the sharing command? It changes nothing in the records.']) expect(asked(q, ['Yes', ''])).toBeUndefined()
+    for (const q of ['A command that lists the buckets was refused. It only reads. Run it now?', 'Should I run the query again? It changes nothing.']) expect(asked(q, ['Run it', ''])).toContain('only reads')
+    for (const q of ['Give the vendor a key? It only reads.', 'Let the vendor run this command? It only reads.', 'The command only reads. Run it without the guard?', 'Turn on the sharing command? It changes nothing in the records.', 'May the vendor run this query? It only reads.', 'Make the lead lookup public? It changes nothing.', 'Should I run the command that makes the listing public? It changes nothing in the records.']) expect(asked(q, ['Yes', ''])).toBeUndefined()
   })
   test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
     const why = needsFault([RETENTION], undefined)

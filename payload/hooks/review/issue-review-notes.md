@@ -19,8 +19,9 @@ The review used to offer its findings in one multi select picker, and Dan almost
 recommended. He asked for questions like that to stop, so the session files what is worth filing and
 says each issue, with its priority, categories and milestone, under "Decided for you", where he can
 correct any of them after. One issue may cover several findings on one subject (claude-config#241).
-Dropping a finding below the quality bar is still a real answer, and is said. Only findings the review
-could not show stay pending, for the next review (claude-config#4323).
+Dropping a finding below the quality bar is still a real answer, and is said. What stays pending for the
+next review is a finding the review could not show (claude-config#4323), and a shown one that failed to
+file or waits on Dan, kept as a `kept` note. A `kept` note alone starts no review.
 
 ## Priority, category, milestone
 Every issue needs all three (one PreToolUse gate, `require-issue-fields.sh`). `sev-*` and `severity:*`

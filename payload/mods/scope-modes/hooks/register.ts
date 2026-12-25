@@ -2903,15 +2903,9 @@ const wakeHeldOf = async ($: EngineInterface): Promise<HeldDelivery[]> => (await
 let morningInFlight: { generation: string | null; held: HeldItem[] } | null = null
 // One asking at a time: a minute's prompt that has not gone in yet is not asked again beside it.
 let askingMorning = false
-// What /wake-here put to Dan from this session's held list (#4437), by the night it left: in memory,
-// and in $.state for a reload. `hereInFlight` is what its turn carries while that has not gone in,
-// so neither a minute nor a wake puts the same things to him beside it.
 const putHereRef = { plugin: 'scope-modes', key: 'hereDelivered' } as const
 let putHere: PutHere | null | undefined
 let hereInFlight: PutHere | null = null
-// What this session still holds for a night's morning: its held list less what /wake-here put, or
-// is putting, to Dan in that night. What was put is taken out of the list here as well: a list its
-// clearing failed on would be put again once the night is no longer the one remembered.
 const heldForMorning = async ($: EngineInterface, generation: string | null): Promise<HeldItem[]> => {
   const held = [...(await heldList($))]
   let put: PutHere | null = null
@@ -6789,7 +6783,7 @@ export const register: Register = on => {
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       let picked: string[] = []
-      if (tool === 'AskUserQuestion' && !r.deny && !ownMorning) askedAlone(input.questions)
+      if (tool === 'AskUserQuestion' && !r.deny && !r.isError && !ownMorning) askedAlone(input.questions)
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
         const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays

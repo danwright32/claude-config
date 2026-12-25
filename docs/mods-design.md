@@ -2701,7 +2701,7 @@ filing itself and says which it left (#5715).
   no answer record nothing and are asked again. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
   a tick records one and no tick the other, each recorded and posted as a single answer is
-  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  (`questionAnswered`). A 3.n question that needs him, noted with more or fewer than two choices, is refused as
   a row and is still its own picker (on a night with no other row the tool builds no call and
   answers with which to ask),
   as are the proposed lessons (2.n) and the paths taken when the notes or the needs file cannot be

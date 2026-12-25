@@ -150,7 +150,7 @@ test('a claim the queue will not give back is said, and typing /wake-here again 
   expect(w.released.length).toBe(2)
 })
 
-test('what the session held overnight is put to Dan once at /wake-here, and never again when the night ends', withDeps, async ($, on) => {
+test('what the session held overnight is taken up once at /wake-here, and never again when the night ends', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))

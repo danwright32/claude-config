@@ -186,7 +186,6 @@ export type HereIo = {
   queue: (record: SleepRecord, fresh: boolean) => Promise<QueueLeft | undefined>
   /** The band, the held card and this session's reminder, drawn again for a session that is out. */
   shown: (record: SleepRecord) => Promise<void>
-  /** Starts putting to Dan what this session held in that night and has not yet been put to him: how many things. */
   held: (night: string) => Promise<number>
 }
 /** `left` is whether this call took the session out, the only case acknowledged as a switch; `out` is the night it is out of, by this call or an earlier one. */
@@ -247,13 +246,7 @@ export const herePrompt = (held: readonly Held[]): string =>
     ...hereRows(held),
   })
 
-/** What /wake-here put to Dan from a session's held list, by the night it was held in. */
 export type PutHere = { generation: string; calls: string[] }
 
-/**
- * What is still to be put to Dan in a night's morning: the held list less what /wake-here already
- * put to him that same night. A record from another night takes nothing away, since the same call
- * can be held again on a later night.
- */
 export const notPutHere = <H extends { call: string }>(put: PutHere | null, generation: string | null, held: readonly H[]): H[] =>
   put && put.generation === generation ? held.filter(h => !put.calls.includes(h.call)) : [...held]

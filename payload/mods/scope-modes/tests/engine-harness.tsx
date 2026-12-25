@@ -1196,6 +1196,7 @@ export const world = (on: On, o: Opts = {}) => {
         const reply = (a: string) => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })
         if (given === null || given === undefined) return never() as never
         if (given === '__dismissed') throw new Error('the dialog was dismissed')
+        if (given === '__failed') return { isError: true, result: 'too many choices', text: 'too many choices' } as never
         if (typeof given === 'string') return reply(given) as never
         return given.then(reply) as never
       }
