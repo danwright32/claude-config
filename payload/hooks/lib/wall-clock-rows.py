@@ -52,9 +52,25 @@ Reads the paths to judge, relative to --root, one per line on stdin, and judges 
 among them. Prints `<path>:<line>: <text>` for each, and exits 1 when there is any.
 """
 import argparse
+import importlib.util
 import os
 import re
 import sys
+
+READER_ERROR = None
+try:
+    _dont_write = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        _spec = importlib.util.spec_from_file_location(
+            "shell_words", os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell-words.py"))
+        _sw = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_sw)
+        heredoc_openers = _sw.heredoc_openers
+    finally:
+        sys.dont_write_bytecode = _dont_write
+except Exception as e:  # noqa: BLE001
+    READER_ERROR = "%s: %s" % (type(e).__name__, e)
 
 SH_BASE_CLOCK = (r"\\?\$\{?SECONDS\}?|\bSECONDS\b|\$\{?EPOCH(?:SECONDS|REALTIME)\}?"
                  r"|\$\(\s*g?date\b[^)]*%s[^)]*\)|`\s*g?date\b[^`]*%s[^`]*`")
@@ -207,16 +223,15 @@ def elapsed_pattern(names, typescript, sh_clock, py):
     return re.compile(r"(?:" + sh + r"|" + pyx + r")")
 
 
-HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
-
-
 def heredocs(lines):
     bodies = []
     i = 0
     while i < len(lines):
-        m = None if comment(lines[i]) else next((h for h in HEREDOC.finditer(lines[i]) if not quoted_at(lines[i], h.start())), None)
-        if m:
-            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == m.group(2)), None)
+        op = None if comment(lines[i]) else next((h for h in heredoc_openers(lines[i]) if not quoted_at(lines[i], h[0])), None)
+        if op:
+            marker, strip_tabs = op[1], op[2]
+            end = next((j for j in range(i + 1, len(lines))
+                        if (lines[j].lstrip("\t") if strip_tabs else lines[j]).rstrip("\r") == marker), None)
             if end is not None:
                 bodies.append(range(i + 1, end))
                 i = end
@@ -417,6 +432,9 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", required=True)
     args = ap.parse_args(argv[1:])
+    if READER_ERROR:
+        print("wall-clock-rows: lib/shell-words.py could not be loaded (%s), so no heredoc can be read" % READER_ERROR, file=sys.stderr)
+        return 2
     bad = []
     for rel in sys.stdin.buffer.read().decode("utf-8", errors="replace").split("\n"):
         rel = rel.strip()

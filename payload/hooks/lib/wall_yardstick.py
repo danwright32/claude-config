@@ -118,7 +118,7 @@ def record(name, v, quickest):
     if not path:
         return
     try:
-        with open(path, "a", encoding="utf-8") as f:
+        with open(path, "a", encoding="utf-8", errors="replace") as f:
             f.write("%s\t%s\t%.3f\t%g\t%.2f\t%.4f\t%s\n" % (
                 name, v["verdict"], v["took"], v["ceiling"], v["factor"], quickest, "-" if v["fault"] is None else "%g" % v["fault"]))
     except OSError as e:

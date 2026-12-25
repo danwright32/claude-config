@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# The end of turn issue review with 600 other projects' spool files and transcript folders
-# (claude-config#4478): the spool keys and the open issue list are cached between reviews, never at
-# the cost of a finding or an issue, and a review with both caches warm ends in under 3 seconds.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

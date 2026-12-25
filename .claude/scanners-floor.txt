@@ -55,6 +55,7 @@ payload/hooks/test-suite-scratch-isolation.sh
 payload/hooks/test-this-mac.sh
 payload/hooks/test-two-file-awk.sh
 payload/hooks/test-unwaited-children.sh
+payload/hooks/test-wall-clock-rows.sh
 payload/hooks/test-whole-number.sh
 payload/hooks/test-word-position-scan.sh
 payload/skills/orchestrate/test-builder-type.sh

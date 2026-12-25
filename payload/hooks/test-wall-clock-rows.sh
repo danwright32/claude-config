@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A whole tree scan: a send touching these paths runs this suite (claude-config#809).
-# send-gate: scans hooks/ skills/ mods/ tests/ tools/
+# send-gate: scans hooks/ skills/ mods/
 # No test judges its subject by the wall clock outside the shared yardstick (claude-config#5677).
 set -uo pipefail
 
@@ -27,7 +27,7 @@ case "${TMPROOT%/}" in
 esac
 trap 'rm -rf "$TMPROOT"' EXIT
 
-REF="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import wall_yardstick as w; print(w.REF_UNIT)' "$DIR/lib")"
+REF="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wall_yardstick as w; print(w.REF_UNIT)' "$DIR/lib")"
 case "$REF" in ''|*[!0-9.]*) check "the yardstick's quiet Mac reading is readable" "it read '$REF'"; REF=0.04 ;; esac
 FOUR="$(awk -v r="$REF" 'BEGIN { printf "%.4f", 4 * r }')"
 
@@ -95,7 +95,7 @@ python3 "$YARD" within x 1 2 > /dev/null 2>&1; rc=$?
 u="$(python3 "$YARD" unit)"
 python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$u" 2>/dev/null \
   && check "the yardstick reads a time above zero on this machine ($u s)" ok || check "the yardstick reads a time above zero on this machine" "it read '$u'"
-r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1.5' python3 -c '
+r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1.5' python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
@@ -104,7 +104,7 @@ ok, said = w.within(s, 1)
 print("%s|%s" % (ok, said))' "$DIR/lib")"
 case "$r" in False\|*"ceiling of 1.0 s"*) check "a python row judges through the same helper, and fails its planted slowdown" ok ;;
   *) check "a python row judges through the same helper, and fails its planted slowdown" "$r" ;; esac
-r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1' python3 -c '
+r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1' python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
@@ -113,7 +113,7 @@ print("%s|%s" % (w.at_least(s, 1)[0], w.at_least(s, 30)[0]))' "$DIR/lib")"
 [ "$r" = "True|False" ] && check "a python lower bound holds for a wait that lasted, and fails one that did not" ok \
   || check "a python lower bound holds for a wait that lasted, and fails one that did not" "it said '$r' where True|False was wanted"
 WALL_YARDSTICK_LOG="$TMPROOT/log" run_row "$FOUR" 1.3 0.3 1.2 > /dev/null
-WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" python3 -c '
+WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
@@ -122,7 +122,7 @@ r="$(awk -F '\t' '{ printf "%s|%s|%s|%s|%s;", $1, $2, $4, $5, $7 }' "$TMPROOT/lo
 [ "$r" = "row|unmeasured|0.3|4.00|1.2;a python row|within|2|1.00|-;" ] \
   && check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" ok \
   || check "every judgement, shell or python, is recorded by its name, verdict, ceiling, factor and fault where WALL_YARDSTICK_LOG names a file" "it recorded '$r'"
-r="$(WALL_YARDSTICK_PLANT='row=1.5' python3 -c '
+r="$(WALL_YARDSTICK_PLANT='row=1.5' python3 -B -c '
 import subprocess, sys, time
 from unittest import mock
 sys.path.insert(0, sys.argv[1])

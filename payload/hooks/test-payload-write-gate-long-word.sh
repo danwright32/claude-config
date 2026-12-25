@@ -114,9 +114,10 @@ now(){ perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 load(){ { sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null; } | tr -d '{}' | awk '{print $1}'; }
 
 answer(){
-  local t0 t1
+  local t0 t1 kill_s
+  kill_s="$(wall_deadline "${2:-$BOUND}")"
   t0="$(now)"
-  bounded_run "$(wall_deadline "${2:-$BOUND}")" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"
+  bounded_run "$kill_s" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"
   t1="$(now)"
   RC="$BOUNDED_RC"
   SECS="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.2f", b - a }')"
@@ -171,10 +172,10 @@ least_pair(){
   SMALL=""; BIG=""
   for _ in 1 2 3; do
     answer "$1" "$GROWTH_BOUND"
-    SMALL="$(printf '%s\n' $SMALL "$SECS" | sort -n | head -n 1)"
+    SMALL="$(printf '%s\n' $SMALL "$SECS" | sort -n)"; SMALL="${SMALL%%$'\n'*}"
     [ -n "$stopped" ] && continue
     answer "$2" "$GROWTH_BOUND"
-    BIG="$(printf '%s\n' $BIG "$SECS" | sort -n | head -n 1)"
+    BIG="$(printf '%s\n' $BIG "$SECS" | sort -n)"; BIG="${BIG%%$'\n'*}"
     [ "$RC" -eq 124 ] && stopped=yes
   done
 }
