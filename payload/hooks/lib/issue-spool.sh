@@ -23,7 +23,10 @@
 #   issue-spool.sh path         <dir>          the pending spool file for <dir>
 #   issue-spool.sh archive-path <dir>          the archive file for <dir>
 #   issue-spool.sh append       <dir> <json>   append one record; non-zero if refused
-#   issue-spool.sh note <dir> <text> [who]     record a finding directly, no model call
+#   issue-spool.sh note <dir> <text> [who] [transcript] [kept]
+#                                              record a finding directly, no model call; a
+#                                              `kept` one is shown at the next review and
+#                                              never brings one forward
 #                                              (agents pass `.` as <dir>, never "$PWD": see #1342)
 #   issue-spool.sh raw          <dir>          the pending records, verbatim
 #   issue-spool.sh pending <dir> [transcript] [stamp-out] [seen-ledger]
@@ -1600,7 +1603,7 @@ issue_spool_reach_report() { # reach-report -> 0 when every pending key is reach
 # render never shows it here again, so counting it made the review bypass its cooldown at every turn
 # and fire with nothing in it. Judged by the same `seen_here` the render uses, so the two cannot
 # disagree about what this reader will be shown (L70).
-issue_spool_has_findings() { # has-findings <dir> [session-transcript] [seen-ledger] -> exit 0 when a finding is pending
+issue_spool_has_findings() { # has-findings <dir> [session-transcript] [seen-ledger] -> exit 0 when a finding calls for a review
   local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
   if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi
   CLAUDE_SPOOL_IDENTITY_PY="$ISSUE_SPOOL_IDENTITY_PY" CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" \

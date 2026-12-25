@@ -2930,7 +2930,7 @@ const putHeldHere = async ($: EngineInterface, generation: string): Promise<numb
   $.clock.after(0, () => {
     setMorningRows({ questions: [], merges: merges.length, look: [], parked: [], banned: banned.length })
     watchMorningPickers(prompt)
-    void whileHeld(heldBy($, 'morning', 'the prompt putting to Dan what this session held overnight'), () => $.prompt.submit({ text: prompt }))
+    void whileHeld(heldBy($, 'morning', 'the prompt taking up what this session held overnight'), () => $.prompt.submit({ text: prompt }))
       .then(
         async () => {
           putHere = { generation, calls: [...(putHere?.generation === generation ? putHere.calls : []), ...carried.calls] }

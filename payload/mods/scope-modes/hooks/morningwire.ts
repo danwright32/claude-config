@@ -55,7 +55,7 @@ const onlyStillOpen = (open: (n: string) => boolean) => {
 const alreadyPutSaid = (named: readonly string[] = []): string => {
   const put = [...(morningRows?.required.keys() ?? [])].filter(n => morningRows?.put?.has(n) && !named.includes(n))
   const one = put.length === 1
-  return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where that answer did not reach you or could not be posted.` : ''
+  return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
 }
 export const askedAlone = (questions: unknown) =>
   nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined), [])

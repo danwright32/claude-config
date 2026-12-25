@@ -180,7 +180,7 @@ test('what the session held overnight is taken up once at /wake-here, and never 
   expect(mornings(w)).toEqual([])
 })
 
-test('what /wake-here puts to Dan is what the morning tool then takes, by the number its prompt gave (#5715)', withDeps, async ($, on) => {
+test('what /wake-here takes up is what the morning tool then takes, by the number its prompt gave (#5715)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ repos: { mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'o/r waits overnight' }] } }) } })
   await start($ as never, clock)
   expect(await call($ as never, bash('gh pr merge 12 --squash', 'm0'))).toMatch(/^Blocked overnight/)

@@ -211,7 +211,7 @@ describe('needsFault', () => {
     expect(reached).toBe(30)
   })
   const pick = (question: string, options: readonly (readonly [string, string])[]) => [{ question: `${question}\n\nNeeds you: this one is yours to settle.`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) }]
-  test('none of the questions he was asked the morning of December 25 reaches him, whichever reason a session gives and whichever answer it names (#5715)', () => {
+  test('none of the questions he was asked the morning of December 25 reaches him with no reason, or with the reason and the answer a session would give for it (#5715)', () => {
     expect(WAKING.length).toBe(10)
     for (const w of WAKING) {
       expect(needsFault(pick(w.question, w.options), undefined)).toContain('Nothing was asked')

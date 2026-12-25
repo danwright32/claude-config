@@ -151,12 +151,6 @@ worked=$(python3 "$SELF_DIR/turn-worked.py" "$transcript" 2>/dev/null)
 [ "$worked" = "yes" ] || { _rv_end=no_work; exit 0; }
 _rv_mark spool_key
 
-# Findings harvested from subagents that finished for this project (see
-# subagent-issue-harvest.sh). Fetched BEFORE the cooldown is judged, because a
-# pending finding has to beat it: a batch of agents finishing together would
-# otherwise get one review between them, and the rest of what they found would
-# sit unread until the window reopened, by which point the session is usually
-# over. Reading does not consume the spool; only filing does.
 # The session's own transcript path is handed to every spool call. It is what
 # keys the spool, so that an agent working in a repo nested inside this folder
 # lands where this review will actually look: keying each side on its own

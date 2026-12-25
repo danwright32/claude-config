@@ -9,7 +9,7 @@
 // one the before bed round keeps its answers in (bedtime.ts answerKey), or when every issue and pull
 // request it names is closed or merged. A lookup that fails never leaves one out: it is offered,
 // saying the check could not be made (L11). Only the decisions live here; register.ts reads GitHub
-// and the answered folder, and writes an answer there when Dan gives one in a morning picker.
+// and the answered folder.
 
 import { answerKey, sameText } from './bedtime.ts'
 import { repoKey, type NightQuestion } from './wake.ts'

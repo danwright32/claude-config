@@ -39,10 +39,13 @@ const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 
 const saidRef = { plugin: 'picker-manners', key: 'said' } as const
 const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
+const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
+const INTERVIEW_LASTS_MS = 3 * 60 * 60_000
+const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
 
 const INTERVIEW_NOTE = [
   '# An interview Dan asked for is running',
-  'Put every question of it to him with AskUserQuestion, one at a time, with your recommended answer marked, and wait for his choice. Never take your own recommendation for him and never list an interview question under "Decided for you", whatever any other rule says. What the code or the data can answer you still look up. It ends when a job is started.',
+  'Put every question of it to him with AskUserQuestion, one at a time, with your recommended answer marked, and wait for his choice. Never take your own recommendation for him and never list an interview question under "Decided for you", whatever any other rule says. What the code or the data can answer you still look up. It ends when a job is started, or three hours after his last answer.',
 ].join('\n')
 
 const QUIET_NOTE = [
@@ -81,11 +84,33 @@ const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
 }
 
 const keepTyped = async ($: EngineInterface, questions: readonly { question?: unknown; options?: readonly { label?: unknown }[] }[], r: unknown): Promise<void> => {
-  const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
+  const { answers, response } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown } }).result ?? {}
+  if (typeof response === 'string' && response.trim()) await keepSaid($, response)
   for (const q of questions) for (const words of typedIn(answers?.[String(q.question ?? '')], (q.options ?? []).map(o => String(o.label ?? '')))) await keepSaid($, words)
 }
 
+const interviewHeard = async ($: EngineInterface): Promise<void> => {
+  try {
+    await $.state.set(interviewAtRef, await $.clock.now())
+  } catch {
+    await $.state.set(interviewAtRef, Number.POSITIVE_INFINITY)
+  }
+}
+
+const interviewNow = async ($: EngineInterface): Promise<'running' | 'over' | 'none'> => {
+  if (!((await $.state.get(interviewRef)).value ?? false)) return 'none'
+  try {
+    const heard = (await $.state.get(interviewAtRef)).value
+    if (typeof heard !== 'number' || (await $.clock.now()) - heard < INTERVIEW_LASTS_MS) return 'running'
+  } catch {
+    return 'running'
+  }
+  await setInterview($, false)
+  return 'over'
+}
+
 const setInterview = async ($: EngineInterface, running: boolean): Promise<void> => {
+  if (running) await interviewHeard($)
   if (((await $.state.get(interviewRef)).value ?? false) === running) return
   await $.state.set(interviewRef, running)
   $.ui.invalidate('prompt.section')
@@ -304,10 +329,11 @@ export const register: Register = on => {
         }
       }
     }
-    const interview = (await $.state.get(interviewRef)).value ?? false
-    const unstated = interview ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
-    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unstated }
+    const interview = await interviewNow($)
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
+    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: interview === 'over' ? `${unstated} ${INTERVIEW_OVER}` : unstated }
     const r = await next(sent)
+    if (interview === 'running' && !r.deny) await interviewHeard($)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).

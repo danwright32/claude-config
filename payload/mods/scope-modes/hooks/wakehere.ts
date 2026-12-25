@@ -47,7 +47,7 @@ export const hereSaid = (o: { until: number; now: number; already: boolean; queu
     ...(o.trouble?.queue !== undefined ? [`Whether it was working the night's queue could not be settled (${o.trouble.queue}); type /wake-here again to try once more.`] : []),
     ...(o.trouble?.shown !== undefined ? [`The band and the held card could not be drawn again (${o.trouble.shown}).`] : []),
     ...(o.held ? [`What it held overnight (${o.held === 1 ? 'one thing' : `${o.held} things`}) is taken up now, and you are asked only what needs you.`] : []),
-    ...(o.trouble?.held !== undefined ? [`What it held overnight could not be put to you (${o.trouble.held}); type /wake-here again to have it put to you, or it comes with this session's morning when sleep mode ends.`] : []),
+    ...(o.trouble?.held !== undefined ? [`What it held overnight could not be taken up (${o.trouble.held}); type /wake-here again to try once more, or it comes with this session's morning when sleep mode ends.`] : []),
   ].join(' ')
 
 const whyOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -65,9 +65,8 @@ export const hereNote = (until: number, now: number, worker: boolean) =>
 /** What /sleep answers in a session that left the night still running: `where` is startedWhere's words. */
 export const sleepWhileHere = (where: string) => `Sleep mode is already on: ${where}. This session left it with /wake-here and stays out of it until the night ends; /sleep does not put it back. Nothing changed.`
 
-/** Said when the turn putting to Dan what the session held could not start. */
 export const hereUndelivered = (why: string) =>
-  `This session is out of sleep mode, but what it held overnight could not be put to you (${why}). Type /wake-here again to have it put to you; otherwise it comes with this session's morning when sleep mode ends.`
+  `This session is out of sleep mode, but what it held overnight could not be taken up (${why}). Type /wake-here again to try once more; otherwise it comes with this session's morning when sleep mode ends.`
 
 // ---- The mark ----
 

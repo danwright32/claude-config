@@ -13735,7 +13735,8 @@ An interview he asks for is the exception ("I want to see every question and mak
 from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
 `/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, cover, dispatch,
 exempt pairing, release, urgent patch, or an exemption for anything but notes or docs), no question is refused for its reason, and the session is told
-to settle none of them itself. One a session starts that he did not ask for follows the short list.
+to settle none of them itself. It is also over three hours after his last answer, which the next refusal
+says, with how to take it up again. One a session starts that he did not ask for follows the short list.
 
 ## Database writes ask Dan first
 

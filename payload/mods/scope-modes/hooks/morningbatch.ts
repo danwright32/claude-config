@@ -125,7 +125,7 @@ export const settledSaid = (settled: readonly SettledRow[]): string => {
     answered.length ? `Go by each answer you settled on, and do what it calls for: ${answered.map(settledRow).join('; ')}.` : '',
     does.length ? `Do now, checking first that each is still needed: ${does.map(settledRow).join('; ')}.` : '',
     left.length ? `Leave as they are: ${left.map(settledRow).join('; ')}.` : '',
-    'Tell him each under "Decided for you" in your reply, with what was not chosen and how to reverse it. If doing one turns out to delete something for good, reach other people, change the record of a real customer or lead, let anybody past a check or cost money, stop and ask him about that one.',
+    'Tell him each under "Decided for you" in your reply, with what was not chosen and how to reverse it. If doing one turns out to delete something for good, reach other people, change the record of a real customer or lead, let somebody in or see data they could not before, or cost money, stop and ask him about that one.',
   ]
     .filter(Boolean)
     .join(' ')

@@ -85,7 +85,7 @@ describe('leaveNight: one session out of the night, a step at a time (#4437)', (
   test('what it held that cannot be put to Dan is said, with how he gets it', async () => {
     const { all } = io({ held: boom })
     const r = await leaveNight(all)
-    expect(r.said).toBe(`${OUT} What it held overnight could not be put to you (boom); type /wake-here again to have it put to you, or it comes with this session's morning when sleep mode ends.`)
+    expect(r.said).toBe(`${OUT} What it held overnight could not be taken up (boom); type /wake-here again to try once more, or it comes with this session's morning when sleep mode ends.`)
     expect(r).toMatchObject({ left: true, held: 0 })
   })
 })

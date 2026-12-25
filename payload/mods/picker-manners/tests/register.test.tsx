@@ -59,13 +59,13 @@ const OLD_KIT = { plugins: [modKit, { name: 'kit-lacks-is-dans', register: (() =
 
 // Claude Code beneath the mod: its own question dialog, the transcript's dim lines, the memory
 // section of the system prompt, and the commands registered.
-const world = (on: On, his: { answer?: string } = {}) => {
+const world = (on: On, his: { answer?: string; response?: string } = {}) => {
   const logs: string[] = []
   const reachedEngine: string[] = []
   on('tool.call', ($, e) => {
     reachedEngine.push(String(e.tool))
     const asked = String((e as { questions?: { question?: string }[] }).questions?.[0]?.question)
-    return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer } } } as never
+    return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer }, ...(his.response === undefined ? {} : { response: his.response }) } } as never
   })
   on('prompt.submit', ($, e) => ({ text: e.text }))
   on('prompt.section', ($, e) => ({ text: e.text }))
@@ -265,6 +265,36 @@ test('what he types after a command counts as his words, and what a plugin passe
   expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
   await goal({ kind: 'composer' })
   expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toBeUndefined()
+})
+
+test('words he types in place of choosing count as his, and a dialog he only answers adds none (#5715)', KIT, async ($, on) => {
+  const his: { response?: string } = {}
+  world(on, his)
+  await ask($ as never)
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
+  his.response = 'not yet, let me pick the retention myself'
+  await ask($ as never)
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toBeUndefined()
+})
+
+test('an interview is over three hours after his last answer, said once with how to take it up again (#5715)', KIT, async ($, on) => {
+  const HOUR = 3_600_000
+  const clock = mock.clock(on, { now: 0 })
+  world(on)
+  await type($ as never, 'grill me on this')
+  await loads($ as never, 'grilling')
+  await clock.advance(2.9 * HOUR)
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
+  await clock.advance(2.9 * HOUR)
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
+  await clock.advance(3.1 * HOUR)
+  const over = refused(await ask($ as never, RECOMMENDS, {}))
+  expect(over).toMatch(/^Nothing was asked/)
+  expect(over).toContain('three hours without an answer from him')
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).not.toContain('three hours')
+  expect(await memory($ as never)).toBe('core memory')
+  await loads($ as never, 'grilling')
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
 })
 
 test('an interview still asks one question at a time (#5715)', KIT, async ($, on) => {

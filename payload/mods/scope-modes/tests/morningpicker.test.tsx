@@ -466,6 +466,7 @@ test('a row whose post failed is named again by itself, while another already pu
   const again = await tool4561($, { rows: [name] }, 'm2')
   expect(again.deny).toBeUndefined()
   expect(again.result).toContain('3.1 was put to Dan already')
+  expect(again.result).toContain('name it again only where he gave none')
   expect(w.comments.map(c => c.issue)).toEqual(['8'])
 })
 

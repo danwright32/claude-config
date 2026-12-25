@@ -337,7 +337,7 @@ being broken, or one that rests on another repository, read who can see the one 
 
 Unless it answers `PRIVATE` or `INTERNAL`, a failed read included, leave a finding of the first three
 kinds out of the issues, keep it in the report, and ask Dan before publishing it, with metadata
-`needs` `cannot-be-undone`. Every other finding is filed without asking.
+`needs` `cannot-be-undone` and `does` the label of the answer that publishes it. Every other finding is filed without asking.
 
 An issue filed there names no other repository that is not public, and none of its paths, its code
 or its company. Where a finding or its fix rests on one, describe the pattern in general words in the
