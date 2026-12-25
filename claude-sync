@@ -132,6 +132,12 @@ if [ -f "$SUITE_PILE_LIB" ]; then
   # shellcheck source=payload/hooks/lib/suite-pile.sh
   . "$SUITE_PILE_LIB"
 fi
+OS_CLOCK_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/os-clock.sh"
+[ -f "$OS_CLOCK_LIB" ] || OS_CLOCK_LIB="$CLAUDE_HOME/hooks/lib/os-clock.sh"
+if [ -f "$OS_CLOCK_LIB" ]; then
+  # shellcheck source=payload/hooks/lib/os-clock.sh
+  . "$OS_CLOCK_LIB"
+fi
 # The full suite slot's queue reader, which the pile check asks so that a run waiting its turn
 # behind a live holder is not called stuck (#4676). Resolved the same way; read only by status's
 # pile report, in a subshell there. Missing, no run is spared and every run is judged as before.
@@ -4886,7 +4892,7 @@ lesson_entry_text(){   # $1 = lessons file  $2 = number  $3 = which entry (defau
 lesson_number_for_id(){   # $1 = lessons file  $2 = id -> "Lnnn k", or nothing
   local all
   all="$(lesson_ids_in "$1")" || return 2
-  awk -v id="$2" '$3 == id { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
+  awk -v id="$2" '($3 "") == (id "") { printf "%s %s", $1, $2; found = 1; exit } END { exit !found }' <<< "$all"
 }
 
 # Every entry's id, as "Lnnn k id", numbers ascending and entries under one number in file order.
@@ -5844,7 +5850,7 @@ commit_holding_version(){   # $1 = path relative to the repo  $2 = blob -> a ful
   # as this lookup failing (L183, second review of #1022).
   found="$(awk -v h="$2" '
     $1 == "commit" { c = $2; next }
-    /^:/ { if (!found && $4 == h) { hit = c; found = 1 } if ($3 == h && old == "") old = c }
+    /^:/ { if (!found && ($4 "") == (h "")) { hit = c; found = 1 } if (($3 "") == (h "") && old == "") old = c }
     END { if (found) print hit; else if (old != "") print old "^" }' <<< "$hist")"
   [ -n "$found" ] || return 0
   git -C "$SYNC_REPO" rev-parse -q --verify "$found^{commit}" 2>/dev/null || true
@@ -9725,7 +9731,7 @@ local_copy_is_past_release(){   # $1 = path relative to the payload
   # a consumer that stops early cannot turn the producer's SIGPIPE into a false answer (L183).
   local seen
   seen="$(git -C "$SYNC_REPO" log --format= --raw --no-abbrev -- "payload/$1" 2>/dev/null || true)"
-  printf '%s\n' "$seen" | awk -v h="$h" '$3 == h || $4 == h { found = 1 } END { exit found ? 0 : 1 }' || return 1
+  printf '%s\n' "$seen" | awk -v h="$h" '($3 "") == (h "") || ($4 "") == (h "") { found = 1 } END { exit found ? 0 : 1 }' || return 1
   # AND UNTOUCHED SINCE THE CHANGE THAT REPLACED IT. Content alone cannot tell a stale copy from a
   # deliberate edit back to an older version (a flag flipped back, a revert made here), and the
   # suite's own fixtures do exactly that. A stale copy is one nobody has written since the newer
@@ -19663,14 +19669,10 @@ PROCESSES_LABEL="com.claudesync.processes"
 # busy Mac's slow poll never reads as a dead counter.
 PROCESSES_STALE=600
 
-# When this Mac last started being awake: the later of its boot and its last wake, so a counter that
-# could not poll while the Mac slept is not reported as stopped. Nothing when neither can be read.
-# sysctl exits non zero when either key is unreadable (always on Linux), while still printing the
-# other, so its status is dropped here: under pipefail it would otherwise end the caller.
 mac_awake_since(){
   if [ -n "${SYNC_WAKE_TIME:-}" ]; then printf '%s' "$SYNC_WAKE_TIME"; return 0; fi
-  { sysctl -n kern.waketime kern.boottime 2>/dev/null || true; } \
-    | sed -n 's/^[^0-9]*sec *= *\([0-9][0-9]*\).*/\1/p' | sort -n | awk 'END { if (NR) print }'
+  declare -F os_clock_awake_since >/dev/null || return 0
+  os_clock_awake_since "${1:-}" || true
 }
 
 # A failed start, written by this script because the program that would write it did not run (L561).
@@ -19714,7 +19716,7 @@ processes_stuck_records(){   # $1 = now
     fi
     return 0
   fi
-  awake="$(mac_awake_since)"
+  awake="$(mac_awake_since "$now")"
   case "$awake" in ''|*[!0-9]*) awake=0 ;; esac
   hb="$(processes_dir)/heartbeat"
   if [ ! -f "$hb" ]; then

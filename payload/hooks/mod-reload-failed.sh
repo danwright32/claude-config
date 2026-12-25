@@ -64,8 +64,11 @@ command -v python3 >/dev/null 2>&1 || exit 0
 
 PROC="${CLAUDE_MOD_RELOAD_PROCESS:-$PPID}"
 PROC_START="${CLAUDE_MOD_RELOAD_PROCESS_START:-}"
-if [ -z "$PROC_START" ]; then
-  PROC_START="$(ps -o lstart= -p "$PROC" 2>/dev/null || true)"
+WALL_AHEAD=0
+# shellcheck source=lib/os-clock.sh
+if [ -z "$PROC_START" ] && . "$MRF_DIR/lib/os-clock.sh" 2>/dev/null; then
+  PROC_START="$(os_clock_lstart "$(LC_ALL=C ps -o lstart= -p "$PROC" 2>/dev/null || true)" || true)"
+  WALL_AHEAD="$(os_clock_ahead "${CLAUDE_MOD_RELOAD_NOW:-}")" || WALL_AHEAD=0
 fi
 STATE_DIR="${CLAUDE_MOD_RELOAD_STATE_DIR:-${TMPDIR:-/tmp}}"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
@@ -74,7 +77,7 @@ mkdir -p "$STATE_DIR" 2>/dev/null || true
 # nothing. The record is written before anything is printed, so a notice cannot repeat itself if the
 # printing fails: once too few is the safe side here (L36).
 ERR_FILE="$STATE_DIR/claude-mod-reload-err-$$"
-said="$(printf '%s' "$input" | MRF_STATE_DIR="$STATE_DIR" MRF_PROC="$PROC" MRF_PROC_START="$PROC_START" \
+said="$(printf '%s' "$input" | MRF_STATE_DIR="$STATE_DIR" MRF_PROC="$PROC" MRF_PROC_START="$PROC_START" MRF_WALL_AHEAD="$WALL_AHEAD" \
   MRF_NOW="${CLAUDE_MOD_RELOAD_NOW:-}" MRF_CHUNK="${CLAUDE_MOD_RELOAD_CHUNK:-}" MRF_RETELL="${CLAUDE_MOD_RELOAD_RETELL_AFTER:-86400}" python3 -c '
 import datetime, hashlib, json, os, re, sys, time
 sys.stdout.reconfigure(errors="replace")
@@ -94,18 +97,14 @@ try:
 except ValueError:
     retell = 86400.0
 
-def proc_start():
-    v = os.environ["MRF_PROC_START"].strip()
-    if not v:
+def seconds(name):
+    try:
+        return float(os.environ[name].strip() or 0)
+    except ValueError:
         return 0.0
-    try:
-        return float(v)
-    except ValueError:
-        pass
-    try:
-        return time.mktime(time.strptime(" ".join(v.split()), "%a %b %d %H:%M:%S %Y"))
-    except ValueError:
-        return 0.0  # unknown: every row counts, which misreads only a resume in a new process
+
+def proc_start():
+    return seconds("MRF_PROC_START")
 
 key = hashlib.sha1(session.encode("utf-8", "replace")).hexdigest()[:12]
 state_path = os.path.join(os.environ["MRF_STATE_DIR"], "claude-mod-reload-%s.json" % key)
@@ -125,6 +124,7 @@ if st.get("proc") != proc or st.get("start") != start:
     st = {"proc": proc, "start": start, "offset": st.get("offset", 0), "path": st.get("path"),
           "unread": st.get("unread"), "loaded": {}, "failing": {}}
 start = st.get("start", start) or 0.0
+began = start + seconds("MRF_WALL_AHEAD") if start else start
 if st.get("path") != path:
     st["path"], st["offset"] = path, 0
 
@@ -172,7 +172,7 @@ def scan(data):
         continue
     text = d.get("content")
     t = when(str(d.get("timestamp") or ""))
-    if not isinstance(text, str) or t is None or t < start:
+    if not isinstance(text, str) or t is None or t < began:
         continue
     m = FAIL.match(text)
     if m:
