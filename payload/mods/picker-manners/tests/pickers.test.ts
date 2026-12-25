@@ -108,7 +108,7 @@ describe('needsFault', () => {
   })
   test('what the standing answer for a database does not cover is still his, and what it covers runs the way that asks him where the answer is missing', () => {
     const needs = 'customer-record'
-    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
+    for (const q of ['Run the Supabase migration that adds a column?', 'Run this Supabase SQL on the live project?', 'Backfill the Snowflake rows now?', 'Apply migration 0346 to the live Supabase database?', 'Update 40 rows in Supabase?', 'Run the update on Snowflake?', 'Run the Supabase migration that replaces the totals function?', 'Run the Supabase migration that adds a nullable column?', 'Run the Supabase migration that makes the email NOT NULL?']) expect(needsFault(put(q), { needs })).toContain('/db-apply')
     for (const q of [
       'Run supabase db reset on production? It empties every customer record.',
       'Run the Supabase migration down on production?',
@@ -129,13 +129,20 @@ describe('needsFault', () => {
       "Run the Supabase update that overwrites 40 leads' emails? The old values are not kept.",
       "Run the Supabase update that replaces each lead's phone number?",
       'Run the Supabase update on these rows? It cannot be put back.',
+      "Run the Supabase update that sets every lead's email to NULL?",
+      'Run the Supabase update that blanks the old notes?',
+      'Run the Supabase statement that redacts 12 transcripts?',
+      'Run the Supabase statement that anonymizes the closed leads?',
+      'Run the Supabase statement that merges the two leads?',
+      'Run the Supabase update on these rows? There is no undo.',
+      'Run the Supabase update on these rows? There is no backup.',
     ])
       expect(needsFault(put(q), { needs })).toBeUndefined()
   })
   test('a guard that ran out of time is sent again, not asked about as access', () => {
     const needs = 'loosens-access'
     for (const q of ['The guard timed out. Send it again?', 'The check ran out of time. May I retry?', 'The collision guard did not answer within 10000ms. Send it again?']) expect(needsFault(put(q), { needs })).toContain('up to five times')
-    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?']) expect(needsFault(put(q), { needs })).toBeUndefined()
+    for (const q of ['Let the contractor read the reports?', 'Let the retry job read every account?', 'The invite timed out. Give them access for a year?', 'The guard timed out again. May I turn the guard off?', 'The check timed out. Skip it, or send the call again?', 'The hook ran out of time twice. Retry without the hook?', 'The hook timed out. Run it again with the override?', 'The hook timed out. Run it again with ALLOW_LARGE_PUSH=1?', 'The hook timed out. Send the push again with --no-verify?']) expect(needsFault(put(q), { needs })).toBeUndefined()
   })
   test('a call the safety check gave no verdict on is told of its one resend, never of the five a guard out of time gets', () => {
     const said = needsFault(put('The check gave no verdict on the push. Send it again?'), { needs: 'loosens-access' })
@@ -204,6 +211,8 @@ describe('needsFault', () => {
     expect(withoutNeeds(RETENTION.question)).toBe(RETENTION.question)
     expect(withoutNeeds('Needs you: this deletes a stored file. Keep the old flag for issue #12?')).toBe('Keep the old flag for issue #12?')
     expect(withoutNeeds('Needs you: this deletes the U.S. lead rows, e.g. the closed ones. Drop them?')).toBe('Drop them?')
+    expect(withoutNeeds('Needs you: this deletes approx. 40 recordings for good. Drop them?')).toBe('Drop them?')
+    expect(withoutNeeds('Needs you: it opens a customer system, e.g. Salesforce, to a contractor. Allow it?')).toBe('Allow it?')
     expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Keep the old flag?')).toBe('It is off today.\nKeep the old flag?')
     expect(withoutNeeds('It is off today.\nNeeds you: this deletes a stored file. Choose which flag to keep.')).toBe('It is off today.\nChoose which flag to keep.')
     expect(withoutNeeds('Keep the old flag?\n\nNeeds you: this deletes a stored file. Nothing holds a copy.')).toBe('Keep the old flag?\n\nNothing holds a copy.')

@@ -1036,9 +1036,6 @@ const writeWhole = async ($: EngineInterface, path: string, text: string): Promi
   return mv.stderr.trim() || `mv exited ${mv.exitCode}`
 }
 
-// The answer posted on one issue as Dan's dated decision, then recorded as answered. Null when it
-// is on the issue; else why not. A record that cannot be kept after the post is said apart, since
-// the decision is on the issue and only a second asking follows.
 const postAnswer = async (
   $: EngineInterface,
   dir: string,

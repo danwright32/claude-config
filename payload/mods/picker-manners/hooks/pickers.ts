@@ -100,7 +100,7 @@ const WORDED_SOURCES = [
 
 const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
 
-const REASON_SENTENCE = /^Needs you: +(\S.*?[.?!](?=\s+[^\s\p{Ll}]|\s*$)|\S.*$)[ \t]*/mu
+const REASON_SENTENCE = /^Needs you: +(\S.*?[.?!](?<!\b(?:e\.g|i\.e|approx|incl|est|vs|Dr|Mrs?|Ms)\.)(?=\s+[^\s\p{Ll}]|\s*$)|\S.*$)[ \t]*/mu
 const NEEDS_WORDS_MIN = 4
 
 export const withoutNeeds = (question: string): string => question.replace(REASON_SENTENCE, '').trim()

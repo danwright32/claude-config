@@ -34,7 +34,7 @@ const RAN_OUT = /\btimed out\b|\bran out of time\b|\bdid(?: not|n['\u2019]t) ans
 const NO_VERDICT = /\bno verdict\b/i
 const GUARD = /\b(?:guard|check|hook|gate)s?\b/i
 const SENT_AGAIN = /\b(?:send|sent|run|try|make|go)\b[^.?!]*\bagain\b|\bretry\b|\bresend\b/i
-const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|disabl|loosen|remov|exempt|allowlist)\w*\b|\b(?:without|around|past)\b/i
+const GETS_PAST_GUARD = /\b(?:turn|switch)\w*\b[^.?!]*\boff\b|\b(?:skip|bypass|overrid|disabl|loosen|remov|exempt|allowlist)\w*\b|\bALLOW_\w+|--no-verify\b|\b(?:without|around|past)\b/i
 const SENDS_IT = /\b(?:sends?|sent|post|publish|share|email)\b/i
 const NOTHING_SENT = /\b(?:nothing|not|never)\b[^.?!:;,\n]*\b(?:sends?|sent)\b/gi
 const SAVES_A_DRAFT = /\bsav(?:e|ing)\b[^.?!]*\bdraft\b/i
@@ -51,7 +51,7 @@ const ON_STANDING = new RegExp(
   ].join('|'),
   'i',
 )
-const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*|overwr\w*|irreversibl\w*|unrecoverabl\w*|permanent\w*)\b|\b(?:cannot|can['\u2019]t|not|never|no way to)\b[^.?!,\n]{0,30}\b(?:put back|undone|undo|reversed?|recover(?:ed)?|kept)\b|\breplac\w*\b[^.?!]*\b(?:values?|rows?|records?|leads?|customers?|emails?|phones?|numbers?|names?|address(?:es)?)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
+const PAST_STANDING = /\b(?:reset|down|rollback|truncat\w*|drop\w*|delet\w*|remov\w*|eras\w*|empt(?:y|ies|ied)|wip(?:e|es|ed|ing)|purg\w*|clear\w*|paus\w*|unpaus\w*|restor\w*|overwr\w*|blank(?:s|ed|ing)?|redact\w*|anonymi[sz]\w*|(?<!\bnot )null(?:s|ed|ing)?|irreversibl\w*|unrecoverabl\w*|permanent\w*)\b|\b(?:cannot|can['\u2019]t|not|never|no way to)\b[^.?!,\n]{0,30}\b(?:put back|undone|undo|reversed?|recover(?:ed)?|kept)\b|\b(?:no|without(?: an?| any)?) (?:undo|backups?|cop(?:y|ies))\b|\b(?:replac|merg)\w*\b[^.?!]*\b(?:values?|accounts?|contacts?|duplicates?|rows?|records?|leads?|customers?|emails?|phones?|numbers?|names?|address(?:es)?)\b|\broll\w* back\b|--db-url|\b(?:creat\w*|new)\b[^.?!]*\b(?:projects?|branch(?:es)?)\b/i
 
 export type Checked = { question: string; labels: readonly string[]; whole: string; reason?: string; quote: unknown; said: readonly string[] }
 

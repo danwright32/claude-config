@@ -21,8 +21,9 @@ Dan answers by selecting. Open questions left in prose went unanswered, includin
 in the same reply, so any open choice ends the turn as a picker.
 
 ## Side effects need a go ahead
-The reflection may only run read only checks on its own. Writing, installing, deploying or pushing
-from a reflection would act without the approval the main flow requires.
+The reflection may run read only checks on its own, and file an issue for new work it thought of:
+an issue can be closed again, so it needs no approval (#5715). Installing, deploying or pushing from
+a reflection would act without the approval the main flow requires.
 
 ## Plain language, numbering, no dashes
 Dan reads as a product manager; numbered points let him refer to any item; the dash rule is the
