@@ -1840,7 +1840,9 @@ What the plan settled is in #840; what the build decided, each open to Dan chang
   while phase 6's `preparing` marker exists. An unreadable record is left for `/wake` to clear.
 - Workers: this session, and every open session whose scope modes told the session registry at its
   start (and again at its first prompt) that a person is at its prompt. A `-p` or detached run, or
-  a session that has not said, is not enrolled, and `/sleep` counts them.
+  a session that has not said, is not enrolled, and `/sleep` counts them. Neither is a session parked
+  behind one its window resumed from the background, which Claude Code marks with `parkedJobId` in
+  that window's process file (`mod-kit/hooks/parked.ts`): `/sleep` says how many it left out.
 - Asleep keeps every session quiet as away: away's holds apply whatever the session's own place,
   the band shows ASLEEP rather than AWAY beside it, and each prompt tells Claude sleep is on, until
   when, and whether this session is a worker. The held card is not drawn while asleep, even in a

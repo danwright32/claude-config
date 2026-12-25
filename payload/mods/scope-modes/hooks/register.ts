@@ -1706,14 +1706,6 @@ const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
   if (failed) $.ui.toast(`Sleep mode ended by itself (${reason}), but the notification could not be sent: ${failed}`)
 }
 
-// Enrols the sessions that work overnight: this one, and every other open session that said at its
-// start it has a person at its prompt. A -p or detached run, or a session that has not said (its
-// scope modes is older, or it has not started a turn yet), is not enrolled, and is counted.
-// Each worker comes back as a seat too: its repository folder, for the night's merge and deploy
-// lists (#843), and what the bedtime questions need of it (#1242): where its transcript is, for its
-// /goal, and its request, so Dan can tell which session a question is about. This session's folder
-// is filled in by /sleep from its own checkout.
-// `transcriptUnread` is the registry's why when its lookup failed (#1636), kept apart from not found.
 type Seat = { id: string; root: string | null; transcript: string | null; transcriptUnread?: string; request: string | null }
 
 // This session's own transcript as Claude Code itself named it (#1636): every classic hook's input
