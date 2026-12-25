@@ -6,7 +6,7 @@ import { notesAreData } from '../hooks/overnightdata.ts'
 
 test('a morning picker left unanswered is asked again through the tool that built it, and a question asked alone in its own picker (#4561)', () => {
   expect(MORNING_UNANSWERED).toBe(
-    "Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call mcp__scope-modes__morning_picker again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.",
+    "This session's morning is not finished: a question it asked came back unanswered (dismissed, closed by itself or refused), or its turn ended first. Before anything else, finish it from the morning turn above. Put to Dan again only what that turn left unanswered or had still to ask him: for rows of the morning's one picker, call mcp__scope-modes__morning_picker again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.",
   )
 })
 

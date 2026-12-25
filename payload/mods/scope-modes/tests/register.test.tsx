@@ -8401,8 +8401,8 @@ test("a morning picker left unanswered is put to Dan again with his next message
   await call($ as never, picker('Keep the old export flag?', 'q1')).catch(() => 'dismissed')
   await turnEnd($, 'm1')
   const again = ctxOf(await say($ as never, 'morning'))
-  expect(again).toMatch(/Some of this session's morning pickers came back unanswered/)
-  expect(ctxOf(await say($ as never, 'and then?'))).not.toMatch(/morning pickers came back unanswered/)
+  expect(again).toMatch(/This session's morning is not finished/)
+  expect(ctxOf(await say($ as never, 'and then?'))).not.toMatch(/morning is not finished/)
 })
 
 test('a summary only morning interrupted asks nothing again, since it had no picker to ask (#1285 lessons review)', withSteps, async ($, on) => {
@@ -8412,7 +8412,7 @@ test('a summary only morning interrupted asks nothing again, since it had no pic
   await clock.settle()
   await turnStart($, 'm1', morningOf(w)[0])
   await turnEnd($, 'm1', 'interrupted')
-  expect(ctxOf(await say($ as never, 'morning'))).not.toMatch(/morning pickers came back unanswered/)
+  expect(ctxOf(await say($ as never, 'morning'))).not.toMatch(/morning is not finished/)
 })
 
 test("a picker the night's report led to, left unanswered, is put to Dan again though the morning had none of its own (#4613)", withSteps, async ($, on) => {
@@ -8426,7 +8426,7 @@ test("a picker the night's report led to, left unanswered, is put to Dan again t
   await call($ as never, picker('Look into the session that went quiet?', 'q1')).catch(() => 'dismissed')
   await turnEnd($, 'm1')
   const again = ctxOf(await say($ as never, 'morning'))
-  expect(again).toMatch(/Some of this session's morning pickers came back unanswered/)
+  expect(again).toMatch(/This session's morning is not finished/)
   expect(again).not.toContain(REPORT_UNREAD)
 })
 
@@ -8438,7 +8438,7 @@ test('a morning whose pickers were all answered adds nothing to his next message
   await turnStart($, 'm1', morningOf(w)[0])
   await call($ as never, picker('Keep the old export flag?', 'q1'))
   await turnEnd($, 'm1')
-  expect(ctxOf(await say($ as never, 'morning'))).not.toMatch(/morning pickers came back unanswered/)
+  expect(ctxOf(await say($ as never, 'morning'))).not.toMatch(/morning is not finished/)
 })
 
 // #2132: mod-kit reloads scope-modes when a mod it depends on changes, and a reload drops every wait

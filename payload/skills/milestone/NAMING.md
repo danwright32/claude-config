@@ -302,7 +302,7 @@ removing a label strips it from every issue that carries it, so that is Dan's ca
 
 Dan no longer sees an issue before it is filed (claude-config#5715), so he cannot say no to the same
 one twice. A sweep that files what it finds (an audit, a bug bash, an architecture pass), the end of
-turn review and the morning's filing of overnight proposals all find a thing again. So before any of
+turn review, the reflection and the morning's filing of overnight proposals all find a thing again. So before any of
 them files, in every repository it is about to file in, it reads what he turned down there:
 
     gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title > "<scratchpad>/turned-down.json"

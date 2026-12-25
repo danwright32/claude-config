@@ -577,6 +577,23 @@ test('a row on the page is still to answer once the picker beside it reached him
   expect(last.result).toContain('put to Dan already')
 })
 
+test("one night's page is never read back once another night's rows are set (#5715)", withDeps, async ($, on) => {
+  const issues = Array.from({ length: 20 }, (_, k) => k + 1)
+  const questions = issues.map(i => ({ repo: 'o/r', issue: i, text: `Keep flag ${i}?`, options: ['Keep it', 'Drop it'] }))
+  const { w, clock } = world(on, { pickerAnswers: {}, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${questions.map(q => noted4561(q)).join('\n')}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  const rows = issues.map(i => ({ ...FLAG_ROW, n: `3.${i}`, says: `Whether to keep flag ${i}`, recommend: false, needs: 'only-dan-knows' }))
+  expect((await tool4561($, { rows }, 'm1')).result).toContain('do not fit in the picker')
+  w.files[CURRENT] = asleepRecord({ generation: 'g1', workers: ['s1'], repos: CLOSED_NIGHT })
+  w.files[NOTES.replace('g0', 'g1')] = `${noted4561({ repo: 'o/r', issue: 99, text: 'Keep the new flag?', options: ['Keep it', 'Drop it'] }).replace('"g0"', '"g1"')}\n`
+  await command($ as never, 'wake')
+  await clock.settle()
+  expect((await tool4561($, { rows: [{ ...FLAG_ROW, n: '3.20' }] }, 'm1c')).deny).toContain('row 3.20 is no row this morning offered')
+  expect((await tool4561($, { pasted: 'Morning ticks m1: none | other: none' }, 'm2')).deny).toContain('There is no morning page to read back')
+})
+
 test('a question whose picker failed before Dan saw it is not taken as put to him (#5715)', withDeps, async ($, on) => {
   const issue = JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'issue', by: 's1', repo: 'o/r', title: 'Totals page is slow', priority: 'p3', labels: ['performance'], milestone: 'Ungrouped', text: 'Seen once.' })
   const asked = '3.1 Keep the old flag?'

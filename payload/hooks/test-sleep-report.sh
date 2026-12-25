@@ -1029,7 +1029,7 @@ check_eq "the section is the folded line, the two not done and the three real re
 lacks "a read is never listed on its own (#3158)" "git status" "$pf"
 lacks "a call sent again unchanged that ran is never listed on its own (#3158)" "git add a.txt" "$pf"
 lacks "a redone note is shown nowhere else (#3158)" "redone from" "$r"
-check_eq "the morning picker gets the same rows, folded the same way (#3158)" "$pf" \
+check_eq "the morning is handed the same rows, folded the same way (#3158)" "$pf" \
   "$(needs_rows "$SLEEPDIR/notes/g31.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 has "the folded row carries the one session it came from (#3158)" "parked|aaaa1111||10 calls were refused" "$(needs_rows "$SLEEPDIR/notes/g31.needs.json")"
 
@@ -1108,7 +1108,7 @@ has "a refusal by a session holding two issues, one of them not finished after i
 check_eq "an ordinary single refusal that stopped work is still its own row, naming its command and the issue its session held (#3223, #3210)" 1 \
   "$(printf '%s\n' "$pf" | grep -c -x -F "Refused by auto mode's safety check at 11:51 PM ET (Auto mode classifier gave no verdict for this command), while o/r#12 was being worked: Bash: gh pr create --fill")"
 check_eq "the section is the outage, the two that stopped work, the single refusal and the two parks, nothing else (#3223)" 6 "$(printf '%s\n' "$pf" | grep -c .)"
-check_eq "the morning picker gets the same rows (#3223)" "$pf" \
+check_eq "the morning is handed the same rows (#3223)" "$pf" \
   "$(needs_rows "$SLEEPDIR/notes/g34.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 
 # A refusal note naming no session held nothing anybody can name (#3280). Matched by its missing
@@ -1184,7 +1184,7 @@ check_eq "control: the record holds eleven refusals (#3210)" 11 "$total"
 check_eq "the folded line's count plus the refusals listed outside it is every refusal in the record (#3210)" "$total" "$(( ${fn:-0} + alone ))"
 check_eq "the folded line's parts plus the refusals listed under it are its count (#3210)" "${fn:-none}" \
   "$(( $(part 'only read') + $(part '(was|were) sent again') + $(part '(was|were) followed by') + under ))"
-check_eq "the morning picker gets the same rows (#3210)" "$pf" \
+check_eq "the morning is handed the same rows (#3210)" "$pf" \
   "$(needs_rows "$SLEEPDIR/notes/g38.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 
 # ---- a park on the clock does not outlast a done note (#3276) ----
@@ -1225,7 +1225,7 @@ has "an issue that ran past its time and was not finished is still parked, with 
 has "a done by another session is no record of this claim's end, so its park stands (#3276)" \
   "Parked o/r#36: 172 minutes of active work on it, past the 2 hours an issue gets" "$pf"
 check_eq "the section is those two parks and nothing else (#3276)" 2 "$(printf '%s\n' "$pf" | grep -c .)"
-check_eq "the morning picker gets the same two rows and no finished issue (#3276)" "$pf" \
+check_eq "the morning is handed the same two rows and no finished issue (#3276)" "$pf" \
   "$(needs_rows "$SLEEPDIR/notes/g35.needs.json" | sed -n 's/^parked|[^|]*|[^|]*|//p')"
 has "how many finished issues took longer than their time is said in one line, by claim to done (#3276)" \
   "2 issues took longer than the 2 hours an issue gets, from claim to done, and were still finished: o/r#31 and #33." "$r"

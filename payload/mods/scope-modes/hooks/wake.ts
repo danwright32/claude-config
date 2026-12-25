@@ -148,7 +148,7 @@ export const othersSaid = (t: { open: number; closed: number; unknown?: string }
   return parts.join(' ')
 }
 
-export const MORNING_UNANSWERED = `Some of this session's morning pickers came back unanswered (dismissed, closed by itself, refused, or the morning turn ended first). Before anything else, put what was left unanswered to Dan again, from the morning turn above: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.`
+export const MORNING_UNANSWERED = `This session's morning is not finished: a question it asked came back unanswered (dismissed, closed by itself or refused), or its turn ended first. Before anything else, finish it from the morning turn above. Put to Dan again only what that turn left unanswered or had still to ask him: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.`
 
 /** Asked once a night per session, of a message from Dan in the daytime while asleep (#837, decision 9). */
 export const awakeAsk = (when: string) =>

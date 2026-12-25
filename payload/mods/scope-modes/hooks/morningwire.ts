@@ -84,6 +84,8 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
   for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
   morningRows = { required }
+  morningPage = undefined
+  morningPageId = undefined
 }
 export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
   const added = questions.map((q, k) => [questionRow(q, k), q.options ?? []] as const)
