@@ -46,6 +46,7 @@ from a run at a known load, to set its ceiling.
 
 Exits 2 on arguments it cannot read.
 """
+import functools
 import math
 import os
 import subprocess
@@ -55,7 +56,7 @@ import time
 REF_UNIT = 0.040
 SPAWNS = 10
 SAMPLES = 3
-_CLOCK = time.monotonic
+_CLOCK = functools.partial(time.clock_gettime, time.CLOCK_MONOTONIC)
 _POPEN = subprocess.Popen
 _SLEEP = time.sleep
 
@@ -85,9 +86,10 @@ def plant(name, env=None):
         key, _, seconds = item.partition("=")
         if key and (key == name or key == "*"):
             try:
-                _SLEEP(float(seconds))
+                wait = float(seconds)
             except ValueError:
-                pass
+                raise ValueError("WALL_YARDSTICK_PLANT holds %r, whose seconds cannot be read, so no slowdown would be planted" % item)
+            _SLEEP(wait)
 
 
 def begin(name=""):
@@ -189,8 +191,10 @@ def main(argv):
         if cmd == "factor" and len(argv) >= 3:
             print("%.2f" % factor(*[_num(a) for a in argv[2:]]))
             return 0
-    except ValueError:
-        pass
+    except ValueError as e:
+        if str(e).startswith("WALL_YARDSTICK_PLANT"):
+            print("wall_yardstick: %s" % e, file=sys.stderr)
+            return 2
     print(__doc__, file=sys.stderr)
     return 2
 

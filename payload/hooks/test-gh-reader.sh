@@ -1262,7 +1262,7 @@ took = []
 for n, text in enumerate(("git log $[$(echo 1)] " + "{x" * 50000, "echo " + "{" * 40000 + ",}")):
     start = wy.begin("braces-%d" % n)
     sw._records(text, "", 0)
-    ok, said = wy.within(start, 5)
+    ok, said = wy.within(start, 5, 20, "braces-%d" % n)
     took.append("ok" if ok else said)
 print(" ".join(took))' "$SW" "$DIR/lib")"
 check_eq "#5178 braces by the thousand are read in time that grows with their count" "ok ok" "$cost5178"

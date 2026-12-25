@@ -94,17 +94,18 @@ runs(){ grep -c . "$RAN" 2>/dev/null || true; }
   exit 1
 }
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
+CALL_KILL="$(wall_deadline "$CALL_DEADLINE")"
 PAYLOAD="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REPO")"
 # How long the gate waits for a lock in the calls below. Empty leaves the gate's own five seconds,
 # which every case that sets nothing waits out in full; the other cases set a shorter wait, so the
 # deadline still passes in each and the suite does not spend five seconds on every one (L290, L524).
 LOCK_WAIT=""
 push(){          # -> sets OUT to everything the gate printed and RC to its exit code
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash "$H" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash "$H" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 push_stdout(){   # -> the same, with standard output alone, which is all a push let through shows
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 
@@ -128,7 +129,7 @@ else
   printf '1\n' > "$SLOT"
   wall_begin unread-lock-wait
   push
-  wall_at_least 4; waited_rc=$?
+  wall_at_least 5; waited_rc=$?
   [ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "1" ] && [ "$(runs)" = "0" ] \
     && check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" ok \
     || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
@@ -359,7 +360,7 @@ take_pid_lock(){
 EOF
 push_rec(){      # $1 = the seconds to set -> OUT and RC as push gives them, and the takes in $WAITS
   : > "$WAITS"
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env SCANNERS_PIDLOCK_WAIT_SECONDS="$1" bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$1" bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 handed(){ awk '{ print $1 }' "$WAITS" | sort -u | tr '\n' ' '; }
@@ -398,7 +399,7 @@ case "$line2" in *"another push held its lock for $(says "$waited2") while"*) ;;
 # machine, where the clock around a push says so only on a fast one.
 push_rec_unset(){   # -> OUT and RC as push gives them, and the takes in $WAITS
   : > "$WAITS"
-  bounded_run "$(wall_deadline "$CALL_DEADLINE")" env -u SCANNERS_PIDLOCK_WAIT_SECONDS bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env -u SCANNERS_PIDLOCK_WAIT_SECONDS bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 push_rec_unset

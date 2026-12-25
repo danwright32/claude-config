@@ -62,6 +62,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/wall-yardstick.sh"
+RUN_KILL="$(wall_deadline 60)"
 . "$DIR/lib/test_bad_byte_locale.sh" || {
   echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so its cases with a byte that is not UTF-8 have no locale to run under."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -1097,7 +1098,7 @@ run_judged(){
   rm -rf "$R/home"
   mkdir -p "$R/home" "$R/repo"
   ( cd "$R/repo" && git init -q . 2>/dev/null )
-  bounded_run "$(wall_deadline 60)" env HOME="$R/home" PATH="$WORK/bin:$PATH" CLAUDE_DETACHED_RUN= \
+  bounded_run "$RUN_KILL" env HOME="$R/home" PATH="$WORK/bin:$PATH" CLAUDE_DETACHED_RUN= \
     bash -c 'cd "$1" && exec bash "$2" < "$3" 2> "$4"' _ "$R/repo" "${4:-$DIR}/$2" "$3" "$R/err"
   # stdout alone, which is where a notice or a permissionDecision has to be; stderr beside it for
   # the reason a refusal gives.

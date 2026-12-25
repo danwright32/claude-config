@@ -314,7 +314,7 @@ elif mode in ("helper-ends-whole", "helper-refuses"):
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed as e:
-        print("HelperFailed within bound:", wy.within(start, 5)[0], str(e)[:400])
+        print("HelperFailed within bound:", wy.within(start, 5, 30, "a call after the helper ended whole")[0], str(e)[:400])
 elif mode == "folder-gone":
     # What a call starting while the helper ends whole meets: its folder already removed.
     import shutil
@@ -325,7 +325,7 @@ elif mode == "folder-gone":
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed as e:
-        print("HelperFailed within bound:", wy.within(start, 5)[0], str(e)[:400])
+        print("HelperFailed within bound:", wy.within(start, 5, 30, "a call after the helper's folder was removed")[0], str(e)[:400])
     except OSError as e:
         print("raised", type(e).__name__, e)
 elif mode == "stdin":
@@ -359,7 +359,8 @@ elif mode == "timeout":
             print("no timeout")
             break
         except subprocess.TimeoutExpired as e:
-            raised, named = time.monotonic(), e.timeout
+            named = e.timeout
+            kill_from = wy.begin("gh-killed-after-timeout")
         spent += t
         try:
             with open(hold) as fh:
@@ -375,7 +376,7 @@ elif mode == "timeout":
         end = time.monotonic() + 10
         while alive(pid) and time.monotonic() < end:
             time.sleep(0.02)
-        print("gh killed:", not alive(pid), "within bound:", time.monotonic() - raised < 15)
+        print("gh killed:", not alive(pid), "within bound:", wy.within(kill_from, 15, None, "gh killed after its call timed out")[0])
         print("next call", g.run(["api", "x"]).returncode)
 elif mode == "killgroup":
     own = subprocess.run(["bash", HELPER, "call", "api", "killgroup/x"], capture_output=True, start_new_session=True)
@@ -562,7 +563,6 @@ elif mode == "exit-held":
     print("call", g.run(["api", "x"]).returncode, "exit-held done")
     if os.environ.get("SHORT_HELPER_LIMIT"):
         short_limit()
-        print("exit starts at %.3f" % time.time())
 PY
 served(){ python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1; }
 
@@ -594,7 +594,7 @@ leftover "universal"
 fresh
 wall_begin helper-ends-whole
 out="$(served helper-ends-whole)"
-wall_within 20; ends_whole_rc=$?
+wall_within 20 30; ends_whole_rc=$?
 check "#4977 a helper that ends whole, folder and all, is seen to end" "helper ended: True" "$out"
 check "#4977 ... and the next call fails loudly at once rather than waiting out the limit" "HelperFailed within bound: True the GitHub allowance helper" "$out"
 check_eq "#4977 ... and the process exits without waiting out the limit ($WALL_SAID)" "yes" "$([ "$ends_whole_rc" = 0 ] && echo yes)"
@@ -717,10 +717,10 @@ fresh
 rm -f "$RM_RELEASE"
 wall_begin exit-held-past-limit
 out="$(PATH="$WORKDIR/holdbin:$PATH" HOLD_RM=always SHORT_HELPER_LIMIT=1 served exit-held)"
-wall_within 10; exit_held_rc=$?
+wall_within 10 30; exit_held_rc=$?
 check "#5037 a helper whose cleanup is held answered its call" "call 0 exit-held done" "$out"
 leftover "exit-held past the limit: Python removes the folder itself"
-check_eq "#5037 ... and the exit waited no longer than about the limit (the whole run $WALL_SAID)" "yes" "$([ "$exit_held_rc" = 0 ] && echo yes)"
+check_eq "#5037 ... and the whole run, its exit included, ends within 10 s of a quiet Mac's work, never waiting out the helper's 30 s limit ($WALL_SAID)" "yes" "$([ "$exit_held_rc" = 0 ] && echo yes)"
 release_rm
 
 

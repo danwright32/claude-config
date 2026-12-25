@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# A whole tree scan: a send touching these paths runs this suite (claude-config#809).
 # send-gate: scans hooks/ skills/ mods/
-# No test judges its subject by the wall clock outside the shared yardstick (claude-config#5677).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -32,7 +30,7 @@ case "$REF" in ''|*[!0-9.]*) check "the yardstick's quiet Mac reading is readabl
 FOUR="$(awk -v r="$REF" 'BEGIN { printf "%.4f", 4 * r }')"
 
 . "$DIR/lib/wall-yardstick.sh"
-run_row(){   # <unit> <plant seconds> <ceiling> [fault] -> "<rc>" and the stderr in $TMPROOT/err
+run_row(){
   WALL_YARDSTICK_UNIT="$1" WALL_YARDSTICK_PLANT="row=$2" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; shift; wall_within "$@"; echo "$?|$WALL_SAID"' _ "$DIR" "${@:3}" 2> "$TMPROOT/err"
 }
 r="$(run_row "$REF" 0 2)"
@@ -92,6 +90,23 @@ r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; wall_dead
   || check "and on a quiet Mac the same kill comes at its own seconds and says nothing" "$r / $(cat "$TMPROOT/err")"
 python3 "$YARD" within x 1 2 > /dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && check "the yardstick refuses a clock it cannot read" ok || check "the yardstick refuses a clock it cannot read" "exit $rc"
+cross_seen=0; cross_bad=""
+for py in python3 /usr/bin/python3; do
+  command -v "$py" > /dev/null 2>&1 || continue
+  cross_seen=$((cross_seen + 1))
+  start="$(WALL_YARDSTICK_UNIT="$REF" "$py" -B "$YARD" begin cross)"
+  sleep 1
+  got="$(WALL_YARDSTICK_UNIT="$REF" "$py" -B "$YARD" within "${start%% *}" "${start#* }" 30)"
+  took="$(printf '%s' "$got" | awk '{ print $2 }')"
+  awk -v t="$took" 'BEGIN { exit !(t + 0 >= 0.9 && t + 0 < 10) }' || cross_bad="$cross_bad [$py $("$py" --version 2>&1): began '$start', judged '$got']"
+done
+[ "$cross_seen" -ge 1 ] && [ -z "$cross_bad" ] \
+  && check "#5677 a span begun in one process and judged in another reads the time between them, on every python3 here, 3.9's included, whose time.monotonic starts again in each process" ok \
+  || check "#5677 a span begun in one process and judged in another reads the time between them, on every python3 here, 3.9's included, whose time.monotonic starts again in each process" "interpreters tried $cross_seen:$cross_bad"
+WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=2s' python3 -B "$YARD" begin row > /dev/null 2> "$TMPROOT/err"; rc=$?
+[ "$rc" != 0 ] && grep -q 'row=2s' "$TMPROOT/err" \
+  && check "#5677 a planted slowdown the yardstick cannot read stops the row, naming the value, rather than planting nothing" ok \
+  || check "#5677 a planted slowdown the yardstick cannot read stops the row, naming the value, rather than planting nothing" "exit $rc / $(cat "$TMPROOT/err")"
 u="$(python3 "$YARD" unit)"
 python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$u" 2>/dev/null \
   && check "the yardstick reads a time above zero on this machine ($u s)" ok || check "the yardstick reads a time above zero on this machine" "it read '$u'"
@@ -349,6 +364,43 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
   && check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" ok \
   || check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted:
 $probe"
+cp "$TMPROOT/payload/mods/m/tests/probe.test.ts" "$TMPROOT/payload/mods/m/tests/probe.test.js"
+probe="$(printf 'payload/mods/m/tests/probe.test.js\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 4 6 " ] \
+  && check "#5677 a javascript test is read as a typescript one is" ok \
+  || check "#5677 a javascript test is read as a typescript one is" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted:
+$probe"
+{
+  printf '%s=0\n' "$_SEC"
+  printf 'run\n'
+  printf 'took=$%s\n' "$_SEC"
+  printf 'if [ "$took" -le 25 ]; then ok; fi\n'
+  printf "[ '\$took' -lt 15 ]\n"
+  printf "[ \$((\$%s)) -lt 15 ]\n" "$_SEC"
+  printf "s=\$EPOCH%s\n" "$_SEC"
+  printf "[ '\$((EPOCH%s - s))' -lt 5 ]\n" "$_SEC"
+} > "$TMPROOT/payload/hooks/test-forms.sh"
+probe="$(printf 'payload/hooks/test-forms.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "4 5 6 8 " ] \
+  && check "#5677 a reset clock copied into a name and compared later, a span in single quotes, and EPOCHSECONDS read bare in arithmetic are reported" ok \
+  || check "#5677 a reset clock copied into a name and compared later, a span in single quotes, and EPOCHSECONDS read bare in arithmetic are reported" "exit $probe_rc, lines '$probe_lines' where 4 5 6 8 were wanted:
+$probe"
+{
+  printf 'import time\n'
+  printf 'raised, named = %s, e.timeout\n' "$_M"
+  printf 'print(%s - raised < 15)\n' "$_M"
+  printf 'x, y = 1, %s\n' "$_M"
+  printf 'assert %s - y < 5\n' "$_M"
+  printf 'assert %s - named < 5\n' "$_M"
+} > "$TMPROOT/payload/hooks/test_forms.py"
+probe="$(printf 'payload/hooks/test_forms.py\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "3 5 " ] \
+  && check "#5677 a clock read in a tuple assignment is credited to the name in its own place, and the name beside it is not a clock" ok \
+  || check "#5677 a clock read in a tuple assignment is credited to the name in its own place, and the name beside it is not a clock" "exit $probe_rc, lines '$probe_lines' where 3 5 were wanted:
+$probe"
 cp "$TMPROOT/payload/hooks/test-probe.sh" "$TMPROOT/payload/hooks/probe-not-a-test.sh"
 probe="$(printf 'payload/hooks/probe-not-a-test.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 [ "$probe_rc" = 0 ] && check "a file that is not a test is not judged" ok || check "a file that is not a test is not judged" "exit $probe_rc: $probe"
@@ -394,7 +446,7 @@ if [ -z "$ROOT" ] || [ ! -d "$ROOT" ]; then
   echo "SUITE-PART-UNMEASURED the repository's own tests, because $DIR/.. is not the payload of a claude-config checkout"
 else
   FILES="$(bash "$DIR/lib/repo-files.sh" "$ROOT" 2>/dev/null || true)"
-  tests_n="$(printf '%s\n' "$FILES" | grep -c -E '(^|/)(test-[^/]*\.sh|test_[^/]*\.py|[^/]*\.test\.ts)$')"
+  tests_n="$(printf '%s\n' "$FILES" | grep -c -E '(^|/)(test-[^/]*\.sh|test_[^/]*\.py|[^/]*\.test\.[tj]s)$')"
   [ "$tests_n" -gt 0 ] && check "the tests to judge were listed ($tests_n)" ok \
     || check "the tests to judge were listed" "lib/repo-files.sh gave no test for $ROOT, so nothing below was read"
   found="$(printf '%s\n' "$FILES" | python3 "$SCAN" --root "$ROOT")"; found_rc=$?

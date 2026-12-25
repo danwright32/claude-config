@@ -247,12 +247,6 @@ ran_and_stopped(){ # prefix: whether its stand-in wrote its pid, and whether tha
   hp="$(cat "$1.pid" 2>/dev/null)"
   printf '%s %s\n' "$([ -n "$hp" ] && echo ran || echo never)" "$([ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && echo running || echo stopped)"
 }
-inside_hang(){ # prefix end: yes when end came well before the stand-in's 30s hang, counted from its start
-  local s
-  s="$(cat "$1.started" 2>/dev/null)"
-  [ -n "$s" ] || { echo "no, it never started"; return; }
-  [ $(($2 - s)) -lt 15 ] && echo yes || echo "no, $(($2 - s))s after it started"
-}
 # A stand-in that takes 2s to say it started (its own sleep, not measured), as one on a loaded
 # machine does.
 printf '#!/bin/sh\nsleep 2\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' "$WORK/slow" "$WORK/slow" > "$WORK/bin/slow-start"
@@ -264,12 +258,13 @@ check_eq "counted from launch, a deadline shorter than the start stops the stand
 check_eq "before it ever says it ran" "never stopped" "$(ran_and_stopped "$WORK/slow")"
 # Counted from the start it reports, the same deadline lets it run, then stops it.
 rm -f "$WORK/slow.pid" "$WORK/slow.started"
+wall_begin slow-start-from-reported-start
 out="$(SLEEP_DEADLINE_FROM="$WORK/slow.pid" _sq_deadline 1 "$WORK/bin/slow-start" 2>&1)"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 check_eq "counted from the reported start, it is still stopped at its deadline" 142 "$rc"
 check_has "saying so" "took longer than 1s and was stopped" "$out"
 check_eq "after it ran, and it is stopped" "ran stopped" "$(ran_and_stopped "$WORK/slow")"
-check_eq "well inside its hang" yes "$(inside_hang "$WORK/slow" "$t1")"
+check_eq "well inside its hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 # A command that finishes without ever writing the file is not held for it.
 wall_begin deadline-file-never-written
 out="$(SLEEP_DEADLINE_FROM="$WORK/never-written" _sq_deadline 30 sh -c 'exit 5' 2>&1)"; rc=$?
@@ -285,23 +280,25 @@ check_has "saying it never said it had started" "never said it had started withi
 
 # A read from GitHub that hangs is stopped at its deadline and refuses the queue, saying so (L110).
 touch "$FX/hang-prs"
+wall_begin hung-github-read
 out="$(SLEEP_DEADLINE_FROM="$FX/hang.pid" SLEEP_GH_TIMEOUT=2 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 rm -f "$FX/hang-prs"
 check_eq "a hung GitHub read refuses the queue" 3 "$rc"
 check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-check_eq "well inside the hang" yes "$(inside_hang "$FX/hang" "$t1")"
+check_eq "well inside the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 check_eq "the hung read really ran, and is stopped with it" "ran stopped" "$(ran_and_stopped "$FX/hang")"
 
 # The real gh path (no injected source) with a stand-in gh that hangs: the very first call is
 # stopped at the deadline and named as that, never read as no account seeing the repository.
 mkdir -p "$WORK/hangbin"
 hang_stub "$WORK/hangbin/gh" "$WORK/hanggh"
+wall_begin hung-gh-stand-in
 out="$(PATH="$WORK/hangbin:$PATH" SLEEP_QUEUE_SOURCE= SLEEP_DEADLINE_FROM="$WORK/hanggh.pid" SLEEP_GH_TIMEOUT=2 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 check_eq "a hung gh refuses the queue" 3 "$rc"
 check_has "named as GitHub not answering in time" "GitHub did not answer within 2s" "$out"
-check_eq "within one deadline, not the hang" yes "$(inside_hang "$WORK/hanggh" "$t1")"
+check_eq "within one deadline, not the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 check_eq "the stand-in gh really ran, and is stopped" "ran stopped" "$(ran_and_stopped "$WORK/hanggh")"
 
 # The real gh path under the GitHub allowance floor (#4841): the answer that leaves the allowance
@@ -453,7 +450,7 @@ mkdir -p "$WORK/not-a-barrier"
 session s0 "$((NOW - 1000))" null
 wall_begin no-parties-barrier
 out="$(SLEEP_CLAIM_BARRIER="$WORK/not-a-barrier" sleep_claim "$ROOT" 42 s0)"
-wall_within 5; held_rc=$?
+wall_within 5 20; held_rc=$?
 check_has "a folder with no parties file is no barrier, and the claim goes ahead" "$(printf 'claimed\t42\t')" "$out"
 check_eq "without waiting" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and nothing is written into that folder" "" "$(ls -A "$WORK/not-a-barrier")"
@@ -466,7 +463,7 @@ check_eq "and it records no arrival" "0 in-time" "$(met 43)"
 b="$(barrier 44 2)"; printf '1\n' > "$b/deadline"
 wall_begin barrier-short-of-parties
 out="$(SLEEP_CLAIM_BARRIER="$b" sleep_claim "$ROOT" 44 s0)"
-wall_within 10; held_rc=$?
+wall_within 10 20; held_rc=$?
 check_has "a barrier short of parties lets its claimer go at the deadline" "$(printf 'claimed\t44\t')" "$out"
 check_eq "within a few seconds of it" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and says it timed out" "1 timed-out" "$(met 44)"
@@ -640,11 +637,12 @@ if fifo_gate_make --unheld "$WORK/hangsrc.git/HEAD"; then
     select((select($f), $| = 1)[0]);
     for (1 .. 150) { print $f "x" or do { put("end", "gone"); POSIX::_exit(0) }; select(undef, undef, undef, 0.2) }
     put("end", "still reading"); POSIX::_exit(0)' "$WORK/hangsrc.git/HEAD" "$WORK/hang" & writer=$!
+  wall_begin hung-fetch
   out="$(SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
-  t1=$(date +%s)
+  wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
   check_eq "a hung fetch gives the issue back" 2 "$rc"
   check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-  check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
+  check_eq "and returns well inside the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
   check_eq "the far side of the hung fetch really ran" yes "$([ -s "$WORK/hang.started" ] && echo yes || echo "no, nothing opened the far HEAD")"
   wait "$writer"
   check_eq "and is stopped with it, not left running" gone "$(cat "$WORK/hang.end" 2>/dev/null)"

@@ -7,7 +7,7 @@ yardstick, lib/wall_yardstick.py (lib/wall-yardstick.sh from a shell suite), whi
 ceiling by how slow this run is, or judges a count of the work, or the ratio of two spans timed
 turn about in the same run. This finds the next one written by hand.
 
-WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts), the stand ins and scripts it
+WHAT IT LOOKS FOR, in a test file (test-*.sh, test_*.py, *.test.ts, *.test.js), the stand ins and scripts it
 writes included, on any line that is not a comment:
   - shell: an elapsed time, `$((SECONDS - t0))`, `$(( $(date +%s) - t0 ))` or `$((t1 - t0))` of two
     clock readings, compared with -lt, -le, -gt or -ge, or held in a name that is compared so, or
@@ -24,7 +24,7 @@ writes included, on any line that is not a comment:
     imported under another name too), one of them imported from time by name, aliased or not, or
     `datetime.now()` or `utcnow()`, less a reading, compared with < <= > >= or handed to
     assertLess, assertGreater and their kin, or held in a name compared so;
-  - typescript, in a *.test.ts: `performance.now()` or `Date.now()` less a reading, compared with
+  - typescript, in a *.test.ts or *.test.js: `performance.now()` or `Date.now()` less a reading, compared with
     < <= > >= or handed to toBeLessThan or toBeGreaterThan, or held in a name expected so. A ratio
     of two spans is a same run yardstick and is not reported. A mod test a shell suite writes as a
     fixture is not read as typescript: it is a checker's input, run by nothing but that checker.
@@ -72,7 +72,7 @@ try:
 except Exception as e:  # noqa: BLE001
     READER_ERROR = "%s: %s" % (type(e).__name__, e)
 
-SH_BASE_CLOCK = (r"\\?\$\{?SECONDS\}?|\bSECONDS\b|\$\{?EPOCH(?:SECONDS|REALTIME)\}?"
+SH_BASE_CLOCK = (r"\\?\$\{?SECONDS\}?|\bSECONDS\b|\$\{?EPOCH(?:SECONDS|REALTIME)\}?|\bEPOCH(?:SECONDS|REALTIME)\b"
                  r"|\$\(\s*g?date\b[^)]*%s[^)]*\)|`\s*g?date\b[^`]*%s[^`]*`")
 PY_NAMES = ("monotonic", "time", "perf_counter", "monotonic_ns", "time_ns", "perf_counter_ns")
 SH_CMP = r"(?:-lt|-le|-gt|-ge)"
@@ -101,7 +101,7 @@ SHARED_FROM = re.compile(r"\s*\"?\$\{?(?:HANG_S\b|SUITE_HANG_SECONDS)"
 
 def is_test(path):
     base = os.path.basename(path)
-    return (base.startswith("test-") and base.endswith(".sh")) or (base.startswith("test_") and base.endswith(".py")) or base.endswith(".test.ts")
+    return (base.startswith("test-") and base.endswith(".sh")) or (base.startswith("test_") and base.endswith(".py")) or base.endswith((".test.ts", ".test.js"))
 
 
 def comment(line):
@@ -196,6 +196,32 @@ def py_clock(lines):
     return r"(?:" + base + (r"|(?<![\w.])(?:" + bare + r")\(\)" if bare else "") + r")"
 
 
+def top_level_split(text):
+    parts, depth, cur = [], 0, ""
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return parts + [cur]
+
+
+def tuple_targets(line, py):
+    m = re.match(r"\s*\(?\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)+)\s*,?\s*\)?\s*=(?!=)\s*(.+)$", line)
+    if not m:
+        return set()
+    targets = [n.strip() for n in m.group(1).split(",")]
+    values = top_level_split(m.group(2).strip().strip("()") if m.group(2).strip().startswith("(") and m.group(2).strip().endswith(")") and len(top_level_split(m.group(2).strip())) == 1 else m.group(2))
+    if len(values) != len(targets):
+        return set()
+    return {n for n, v in zip(targets, values) if re.fullmatch(r"\s*(?:[\w.]*\.)?" + py + r"\s*", v)}
+
+
 def clock_names(lines, sh_clock, py):
     names = set()
     for ln in lines:
@@ -206,8 +232,9 @@ def clock_names(lines, sh_clock, py):
         for m in re.finditer(r"\b([A-Za-z_]\w*)=\"?\$\((.*)", ln):
             if INLINE_CLOCK.search(m.group(2)[:200]) and not re.match(r"\s*awk\b", m.group(2)):
                 names.add(m.group(1))
-        for m in re.finditer(r"\b([A-Za-z_]\w*)\s*=\s*(?:[\w.]*\.)?" + py, ln):
+        for m in re.finditer(r"(?<!,)(?<!,\s)\b([A-Za-z_]\w*)\s*=\s*(?:[\w.]*\.)?" + py, ln):
             names.add(m.group(1))
+        names.update(tuple_targets(ln, py))
         for m in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:Date|performance)\.now\(\)", ln):
             names.add(m.group(1))
     return names
@@ -347,7 +374,7 @@ def judge_lines(path, lines, outer=False):
     sh_clock = SH_BASE_CLOCK + "".join(r"|\$\(\s*" + re.escape(f) + r"\s*\)|`\s*" + re.escape(f) + r"\s*`" for f in sorted(funcs))
     py = py_clock(lines)
     names = clock_names(lines, sh_clock, py)
-    elapsed = elapsed_pattern(names, path.endswith(".ts"), sh_clock, py)
+    elapsed = elapsed_pattern(names, path.endswith((".ts", ".js")), sh_clock, py)
     ref = re.compile(r"\$\{?\b(?:" + alt(names) + r")\b\}?|" + sh_clock)
     spans = set()
     moments = set()
@@ -363,6 +390,13 @@ def judge_lines(path, lines, outer=False):
                 spans.add(m.group(1))
             if re.match(r"\"?\$\(\(\s*\$?\{?SECONDS\}?\s*\+", rest):
                 moments.add(m.group(1))
+    first_reset = next((i for i, ln in enumerate(lines) if not comment(ln) and RESET.search(ln)), None)
+    if first_reset is not None:
+        for ln in lines[first_reset + 1:]:
+            if comment(ln):
+                continue
+            for m in re.finditer(r"(?:^|[\s;&(])(?:local\s+)?([A-Za-z_]\w*)=\"?\$\{?SECONDS\}?\"?(?=[\s;&)]|$)", ln):
+                spans.add(m.group(1))
     while True:
         more = set()
         for ln in lines:
@@ -376,12 +410,12 @@ def judge_lines(path, lines, outer=False):
             break
         spans |= more
     s = alt(spans)
-    span_sh = re.compile(r"(?:\$\{?\b(?:" + s + r")\b\}?\"?\s*" + SH_CMP + r"\s*(\S+))|(?:\(\(\s*\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([^)]+))")
+    span_sh = re.compile(r"(?:\$\{?\b(?:" + s + r")\b\}?[\"']?\s*" + SH_CMP + r"\s*(\S+))|(?:\(\(\s*\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([^)]+))")
     span_py = re.compile(r"\b(?:" + s + r")\b\s*" + PY_CMP + r"\s*([\w.]+)|" + PY_ASSERT + r"\s*\b(?:" + s + r")\b\s*,\s*([^,)]+)")
     span_ts = re.compile(r"expect\(\s*\b(?:" + s + r")\b\s*\)\s*\.\s*(?:toBeLessThan|toBeGreaterThan)")
     span_awk = re.compile(r"-v\s+([A-Za-z_]\w*)=\"?\$\{?\b(?:" + s + r")\b\}?\"?")
     reset = any(RESET.search(ln) for ln in lines if not comment(ln))
-    sec_sh = re.compile(r"\$\{?SECONDS\}?\"?\s*(?:\]\s*)?" + SH_CMP + r"\s*(\S+)|\(\(\s*\$?SECONDS\s*" + PY_CMP + r"\s*([^)]+)")
+    sec_sh = re.compile(r"\$\{?SECONDS\}?(?:\s*\)\))?[\"']?\s*(?:\]\s*)?" + SH_CMP + r"\s*(\S+)|\(\(\s*\$?SECONDS\s*" + PY_CMP + r"\s*([^)]+)")
     is_moment = re.compile(r"\"?\$\{?\b(?:" + alt(moments) + r")\b\}?\"?")
     shared = hang_is_shared(lines)
 
@@ -397,7 +431,7 @@ def judge_lines(path, lines, outer=False):
             after = ln[m.end():m.end() + 60]
             before = ln[max(0, m.start() - 40):m.start()]
             tail = ln[m.end():]
-            c = re.match(r"\s*\"?\s*(?:\]\s*)?" + SH_CMP, tail) or re.match(r"\s*\)?\s*" + PY_CMP, tail)
+            c = re.match(r"\s*[\"']?\s*(?:\]\s*)?" + SH_CMP, tail) or re.match(r"\s*\)?\s*" + PY_CMP, tail)
             if c and not ceiling(tail[c.end():]):
                 hit = ln
             elif re.search(PY_ASSERT + r"\s*$", before) or re.search(r"(?:toBeLessThan|toBeGreaterThan)", after):

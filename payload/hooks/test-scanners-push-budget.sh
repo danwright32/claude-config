@@ -173,7 +173,7 @@ R1881="$(mkrepo outoftime)"; HOLD1881="$TMPROOT/hold-1881"; : > "$HOLD1881"
 add_scanner "$R1881" alpha 0; add_held_scanner "$R1881" omega "$HOLD1881" 0 alpha; commit_all "$R1881"
 wall_begin scanners-budget-held
 o1881="$(budgetfire "$R1881" "git push")"; c1881=$?
-wall_within 15; _took_rc=$?
+wall_within 15 60; _took_rc=$?
 note_held omega
 [ "$c1881" -eq 2 ] && check "#1881 a scanner still running when the gate's budget runs out blocks the push" ok \
   || check "#1881 a scanner still running when the gate's budget runs out blocks the push" "exit=$c1881 out=$o1881"

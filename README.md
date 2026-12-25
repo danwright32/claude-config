@@ -15641,8 +15641,11 @@ the account's limit is not known; the cap of 16 leaves the deal and the fan in r
 run at a time.
 
 Each part also fails when a suite it ran took more than half the 1,200 second wall limit every suite
-is stopped at (claude-config#3575), naming the suite, its seconds and the ceiling, so the next suite
-to grow is caught on its own pull request rather than stopped on main by a slow runner. It judges
+is stopped at (claude-config#3575), that half scaled by how much slower than a quiet Mac the run's
+yardstick read it (claude-config#5677), naming the suite, its seconds and the ceiling, so the next
+suite to grow is caught on its own pull request rather than stopped on main by a slow runner. On a
+run slow enough that the scaled ceiling reaches the wall limit itself, a suite over the half is said
+not measured rather than failed, since that run cannot tell a slow suite from a slow runner. It judges
 the wall clock this run read for each suite, which is what the wall limit stops a suite on: never
 the figure written for the next deal, which can sit above the reading when a record names a smaller
 share, and never the cache the deal was made from, which a pull request restores from an earlier

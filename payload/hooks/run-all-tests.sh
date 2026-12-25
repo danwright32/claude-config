@@ -2953,34 +2953,6 @@ if [ -n "$GHR_CHECK" ] && [ -n "${WORK:-}" ] && [ "$ran" -gt 0 ] && ! ghr_check 
   failed=$((failed + 1))
   failed_names="$failed_names gh-call-check"
 fi
-# THE COST CEILING (claude-config#3575, L315). Every suite is stopped at its wall limit, and on
-# 2026-11-24 two suites that each took most of it on an ordinary runner were stopped there on a slow
-# one, failing main with no check failing first. So a dealt part, which is CI's run, fails when a
-# suite it ran cost more than half the limit, naming the suite, so the next suite to grow goes red
-# on its own pull request rather than as a timeout on main a week later.
-#
-# Half, measured: across seven runs on GitHub's runners on 2026-11-25 the same suite took up to 1.7
-# times as long from one run to the next (tests/test-mods.sh 498 to 777 seconds,
-# test-slack-drafts-code-loaders.sh 279 to 485), and the unsplit Slack gate suite went from 552 to
-# past 1,200 on 2026-11-24. A suite under half the limit has room for a runner twice as slow before it is stopped;
-# one over it is a slow runner away from the limit. tests/test-ci-workflow.sh holds the behaviour.
-#
-# What is judged is the wall clock this run read for the suite (wall_now), because the wall limit
-# stops a suite on its wall clock and on nothing else, and only where this run read one. Not the
-# figure written for the next deal: rank_figure keeps that above the reading when the record names
-# a smaller share than this run granted, so a suite that took no time could be judged at eight
-# seconds. And never the store the deal was made from: a pull request restores the newest record
-# its own branch or main saved, a pull request's cost reaches main's store only once a run of main
-# executes the suites, and a run of main whose tree a pull request already proved does not (#2690).
-# On 2026-11-25 the deal of run 45648140157 came from a run of the night before, made before two
-# suite splits merged, and put the sync suite at 777 seconds while the same run measured it at 328.
-#
-# The limit is the one this run armed every suite with: SUITE_WALL_TIMEOUT when the run sets it,
-# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here, and either
-# times SUITE_WALL_SCALE when the run sets that. Every real
-# suite arms that limit or a longer one of its own (the sync suite's halves), so a suite under half
-# of it is under half its own. A run on a Mac is never judged: it deals nothing, and its
-# figures move with the machine's load (L294), so a red there would only stop the sync.
 if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   SUITE_COST_PERCENT=50
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"

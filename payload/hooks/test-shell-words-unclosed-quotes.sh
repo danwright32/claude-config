@@ -344,10 +344,11 @@ for unit in SHAPES:
     small_text, big_text = repeated(unit, 4000), repeated(unit, 16000)
     shorts, longs = [], []
     started = wy.begin()
+    stop_at = 2 * wy.factor(started[1])
     for _ in range(5):
         shorts.append(reading(small_text, "quoting-4000"))
         longs.append(reading(big_text, "quoting-16000"))
-        if longs[-1] > 2:
+        if longs[-1] > stop_at:
             break
     small, big = min(shorts), min(longs)
     ratio = big / max(small, 1e-6)
@@ -368,7 +369,7 @@ for unit, count in (('"$( ', 20000), ('"${', 30000)):
         why = "the reading took %s s; the whole run %s" % (done.stdout.strip(), quick_said) if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
     except subprocess.TimeoutExpired:
         ok, why = False, "still reading after 20 s"
-    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read in under 10 s" % (count, unit, count * len(unit)), why)
+    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read, the whole run within 1 s of a quiet Mac's work" % (count, unit, count * len(unit)), why)
 PY
 rc=$?
 grep '^SUITE-PART-UNMEASURED' "$T/err.txt" >&2
