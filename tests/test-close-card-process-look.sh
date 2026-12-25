@@ -36,9 +36,8 @@
 # Processes are told apart by pid and parent pid as ps reads them, never by a command's text. The
 # look reads a process's environment through the kernel as macOS has it, so anywhere else the suite
 # says UNMEASURED and why. The driver stops every helper by its own pid before it ends and reaps
-# the ones that are its children; a helper it could not stop ends by itself after ten minutes, and
-# a wait for a helper to be placed gives up after five, both numbers this suite sets. Seen to fail
-# against the look as first shipped (L1).
+# the ones that are its children; a helper it could not stop ends by itself after ten minutes. Seen
+# to fail against the look as first shipped (L1).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

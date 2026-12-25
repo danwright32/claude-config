@@ -280,7 +280,7 @@ if (typeof claimed === 'function') {
     let slowJson = null;
     try { slowJson = JSON.parse(r.stdout); } catch (e) { slowJson = null; }
     check(r.status === 0 && slowJson && slowJson.state === 'unread' && /did not answer within 300 ms/.test(slowJson.why), 'a listing that did not answer in the time given was not answered unread, saying so', JSON.stringify({ status: r.status, out: r.stdout, err: r.stderr }));
-    check(took.ok, 'the listing was not waited on past the time given, as long as its own 15 seconds', took.said);
+    check(took.ok, 'the listing was waited on past the time given, as long as its own 15 seconds', took.said);
 
     // A record the size of the one measured on 2026-12-08 (claude-config#4723): about 10,000 lines
     // of about 335 bytes, 13 of them about announcements and the rest picker notes. Its whole

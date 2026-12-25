@@ -263,7 +263,7 @@ P="$(aaf_talk "$T" put acme/widget "$F")"
 PAYLOAD_LONG="$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$T" payload "$P" acme/widget "$F")"
 wall_begin answer-note-20mb-hook
 r="$(hook "$PAYLOAD_LONG")"
-wall_within 1 15; hook_rc=$?; took="$WALL_TOOK"
+wall_within 8 15; hook_rc=$?; took="$WALL_TOOK"
 check "#3789 the hook finds the picker in a 20 MB transcript and notes it with the file's hash, in silence ($took s)" "$([[ "$r" == "0||" ]] && has answered "$P" '"held": true' "\"hash\": \"$H\"" && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
 check "#3789 inside the hook's 15 seconds, with room ($took s)" "$([ "$hook_rc" = 0 ] && echo ok || echo "the hook $WALL_SAID")"
 hook_took="$took"

@@ -564,7 +564,13 @@ elif mode == "exit-held":
     if os.environ.get("SHORT_HELPER_LIMIT"):
         short_limit()
 PY
-served(){ python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1; }
+served(){
+  local said rc
+  said="$(python3 -B "$WORKDIR/served.py" "$DIR/lib" "$@" 2>&1)"; rc=$?
+  printf '%s\n' "$said" | grep '^SUITE-PART-UNMEASURED' >&2
+  printf '%s\n' "$said"
+  return "$rc"
+}
 
 fresh
 out="$(served parity)"

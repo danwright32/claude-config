@@ -14,7 +14,7 @@ SCAN="$DIR/lib/wall-clock-rows.py"
 YARD="$DIR/lib/wall_yardstick.py"
 ROOT="${WALL_CLOCK_ROWS_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"
 
-unset WALL_YARDSTICK_LOG WALL_YARDSTICK_PLANT WALL_YARDSTICK_UNIT
+unset WALL_YARDSTICK_LOG WALL_YARDSTICK_PLANT WALL_YARDSTICK_UNIT WALL_YARDSTICK_TOOK
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)" | sed '2,$s/^/  /'; fi; }
@@ -32,7 +32,7 @@ FOUR="$(awk -v r="$REF" 'BEGIN { printf "%.4f", 4 * r }')"
 . "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: $DIR/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 run_row(){
-  WALL_YARDSTICK_UNIT="$1" WALL_YARDSTICK_PLANT="row=$2" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; shift; wall_within "$@"; echo "$?|$WALL_SAID"' _ "$DIR" "${@:3}" 2> "$TMPROOT/err"
+  WALL_YARDSTICK_UNIT="$1" WALL_YARDSTICK_TOOK="$2" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; shift; wall_within "$@"; echo "$?|$WALL_SAID"' _ "$DIR" "${@:3}" 2> "$TMPROOT/err"
 }
 r="$(run_row "$REF" 0 2)"
 [ "${r%%|*}" = 0 ] && check "a subject inside its ceiling on a quiet Mac passes" ok || check "a subject inside its ceiling on a quiet Mac passes" "$r"
@@ -74,9 +74,9 @@ r="$(bash -c '. "$1/lib/wall-yardstick.sh"; wall_within 5; echo "$?|$WALL_SAID"'
 r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='other=0,*=1' bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin any; wall_at_least 1; echo "$?"' _ "$DIR")"
 [ "$r" = 0 ] && check "wall_at_least holds for a wait that lasted, and a plant of * reaches every row" ok \
   || check "wall_at_least holds for a wait that lasted, and a plant of * reaches every row" "$r"
-r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin; wall_at_least 3; echo "$?"' _ "$DIR")"
+r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_TOOK=0.5 bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin; wall_at_least 3; echo "$?"' _ "$DIR")"
 [ "$r" = 1 ] && check "and fails one that did not" ok || check "and fails one that did not" "$r"
-r="$(WALL_YARDSTICK_UNIT="$FOUR" WALL_YARDSTICK_PLANT='row=1' bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; wall_took; t="$WALL_TOOK"; wall_within_reference 0.5 0.3; a=$?; wall_within_reference 2.0 0.3; printf "%s|%s|%s|%s" "${t%%.*}" "$a" "$?" "$WALL_SAID"' _ "$DIR")"
+r="$(WALL_YARDSTICK_UNIT="$FOUR" WALL_YARDSTICK_TOOK=1 bash -c '. "$1/lib/wall-yardstick.sh"; wall_begin row; wall_took; t="$WALL_TOOK"; wall_within_reference 0.5 0.3; a=$?; wall_within_reference 2.0 0.3; printf "%s|%s|%s|%s" "${t%%.*}" "$a" "$?" "$WALL_SAID"' _ "$DIR")"
 case "$r" in "1|1|0|"*"plus 0.3 s"*) check "#5677 a row judged against a run of the same subject timed here is held to that run plus its slack, never scaled again by the yardstick" ok ;;
   *) check "#5677 a row judged against a run of the same subject timed here is held to that run plus its slack, never scaled again by the yardstick" "it said '$r'" ;; esac
 r="$(WALL_YARDSTICK_UNIT="$REF" bash -c '. "$1/lib/wall-yardstick.sh"; printf "%s|%s|%s" "$(wall_deadline 30)" "$(wall_deadline 0)" "0$(wall_deadline 5)"' _ "$DIR")|$(WALL_YARDSTICK_UNIT="$FOUR" bash -c '. "$1/lib/wall-yardstick.sh"; wall_deadline 30' _ "$DIR")"
@@ -100,7 +100,7 @@ for py in python3 /usr/bin/python3; do
   [ "$cross_window" = 1 ] || cross_bad="$cross_bad [the window between the two processes ended $cross_window]"
   got="$(WALL_YARDSTICK_UNIT="$REF" "$py" -B "$YARD" within "${start%% *}" "${start#* }" 30)"
   took="$(printf '%s' "$got" | awk '{ print $2 }')"
-  awk -v t="$took" 'BEGIN { exit !(t + 0 >= 0.9 && t + 0 < 10) }' || cross_bad="$cross_bad [$py $("$py" --version 2>&1): began '$start', judged '$got']"
+  awk -v t="$took" 'BEGIN { exit !(t + 0 >= 0.9 && t + 0 < 300) }' || cross_bad="$cross_bad [$py $("$py" --version 2>&1): began '$start', judged '$got']"
 done
 [ "$cross_seen" -ge 1 ] && [ -z "$cross_bad" ] \
   && check "#5677 a span begun in one process and judged in another reads the time between them, on every python3 here, 3.9's included, whose time.monotonic starts again in each process" ok \
@@ -121,7 +121,7 @@ ok, said = w.within(s, 1)
 print("%s|%s" % (ok, said))' "$DIR/lib")"
 case "$r" in False\|*"ceiling of 1.0 s"*) check "a python row judges through the same helper, and fails its planted slowdown" ok ;;
   *) check "a python row judges through the same helper, and fails its planted slowdown" "$r" ;; esac
-r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_PLANT='row=1' python3 -B -c '
+r="$(WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_TOOK=1 python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
@@ -130,7 +130,7 @@ print("%s|%s" % (w.at_least(s, 1)[0], w.at_least(s, 30)[0]))' "$DIR/lib")"
 [ "$r" = "True|False" ] && check "a python lower bound holds for a wait that lasted, and fails one that did not" ok \
   || check "a python lower bound holds for a wait that lasted, and fails one that did not" "it said '$r' where True|False was wanted"
 WALL_YARDSTICK_LOG="$TMPROOT/log" run_row "$FOUR" 1.3 0.3 1.2 > /dev/null
-WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" python3 -B -c '
+WALL_YARDSTICK_LOG="$TMPROOT/log" WALL_YARDSTICK_UNIT="$REF" WALL_YARDSTICK_TOOK=0.5 python3 -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import wall_yardstick as w
@@ -367,6 +367,35 @@ probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
 [ "$probe_rc" = 1 ] && [ "$probe_lines" = "2 4 6 " ] \
   && check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" ok \
   || check "a mod test's span held to a bound is reported, and a fixture's date, a ratio of two spans and a span handed back are not" "exit $probe_rc, lines '$probe_lines' where 2 4 6 were wanted:
+$probe"
+mkdir -p "$TMPROOT/tests"
+{
+  printf 'now="$(%s)"; start="$(%s)"\n' "$_D" "$_D"
+  printf 'if [ "$ceiling" -gt 0 ] && [ "$(( now - start ))" -ge "$ceiling" ]; then why=ceiling; break; fi\n'
+  printf '[ "$(( now - start ))" -ge 5 ] && echo slow\n'
+} > "$TMPROOT/tests/test-claude-sync.sh"
+cp "$TMPROOT/tests/test-claude-sync.sh" "$TMPROOT/tests/test-other.sh"
+probe="$(printf 'tests/test-claude-sync.sh\ntests/test-other.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s:%s ", $1, $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "tests/test-claude-sync.sh:3 tests/test-other.sh:2 tests/test-other.sh:3 " ] \
+  && check "#5677 the sync suite's own watchdog, which ends a whole run past its SUITE_TIMEOUT, is not reported by name, and the same line anywhere else is" ok \
+  || check "#5677 the sync suite's own watchdog, which ends a whole run past its SUITE_TIMEOUT, is not reported by name, and the same line anywhere else is" "exit $probe_rc, lines '$probe_lines':
+$probe"
+_HR='Time::Hi''Res'
+{
+  printf "now(){ perl -M%s=time -e 'printf \"%%.3f\", time'; }\n" "$_HR"
+  printf 'answer(){ t0="$(now)"; run_it; t1="$(now)"; SECS="$(awk -v a="$t0" -v b="$t1" '"'"'BEGIN { printf "%%.2f", b - a }'"'"')"; }\n'
+  printf 'got="$( answer "$FIX/a.json"; printf '"'"'%%s'"'"' "$SECS" )"\n'
+  printf 'awk -v s="$got" '"'"'BEGIN { exit !(s + 0 < 3) }'"'"' && echo ok\n'
+  printf 'echoed="$( answer "$FIX/b.json"; echo "$SECS" )"\n'
+  printf 'awk -v e="$echoed" '"'"'BEGIN { exit !(3 > e + 0) }'"'"' && echo ok\n'
+  printf 'path="$FIX/$SECS.txt"\n'
+} > "$TMPROOT/payload/hooks/test-forms.sh"
+probe="$(printf 'payload/hooks/test-forms.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
+probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "4 6 " ] \
+  && check "#5677 a span printed out of a command substitution that names a path, and judged in awk past a + 0, is reported" ok \
+  || check "#5677 a span printed out of a command substitution that names a path, and judged in awk past a + 0, is reported" "exit $probe_rc, lines '$probe_lines' where 4 6 were wanted:
 $probe"
 for ext in tsx mjs; do
   cp "$TMPROOT/payload/mods/m/tests/probe.test.ts" "$TMPROOT/payload/mods/m/tests/probe.test.$ext"

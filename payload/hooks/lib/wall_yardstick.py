@@ -36,8 +36,9 @@ from the load.
     wall_yardstick.py factor <unit> [<unit> ...]
         prints how many times slower than a quiet Mac the slowest of those readings is, at least 1.
 
-WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it, for a test of
-this helper's own verdicts.
+WALL_YARDSTICK_UNIT=<seconds> sets the yardstick's reading rather than measuring it, and
+WALL_YARDSTICK_TOOK=<seconds> the seconds every judged span took rather than reading the clock, for
+a test of this helper's own verdicts that the load of the run cannot move.
 
 WALL_YARDSTICK_LOG=<file> appends one line for each judgement: the row's name (WALL_YARDSTICK_NAME
 from a shell row), its verdict, the seconds it took, its quiet Mac ceiling, the factor, the quicker
@@ -76,6 +77,13 @@ def unit(samples=SAMPLES):
     return readings[len(readings) // 2]
 
 
+def _took(t0):
+    seam = os.environ.get("WALL_YARDSTICK_TOOK", "")
+    if seam:
+        return float(seam)
+    return _CLOCK() - t0
+
+
 def factor(*units):
     return max([1.0] + [u / REF_UNIT for u in units if u > 0])
 
@@ -100,7 +108,7 @@ def begin(name=""):
 
 
 def judge(t0, unit_before, ceiling, fault=None, took=None, name=None, reference=None):
-    took = _CLOCK() - t0 if took is None else took
+    took = _took(t0) if took is None else took
     u = unit()
     f = factor(unit_before, u)
     bound = ceiling * f if reference is None else reference + ceiling
@@ -151,7 +159,7 @@ def deadline(seconds):
 
 
 def at_least(started, seconds):
-    took = _CLOCK() - started[0]
+    took = _took(started[0])
     return took >= seconds, "took %.2f s, against at least %g s" % (took, seconds)
 
 
@@ -178,7 +186,7 @@ def main(argv):
             print("%s %.2f %.2f %.2f" % (v["verdict"].replace(" ", "-"), v["took"], v["bound"], v["factor"]))
             return {"within": 0, "over": 1, "unmeasured": 3}[v["verdict"]]
         if cmd == "atleast" and len(argv) == 4:
-            took = _CLOCK() - _num(argv[2])
+            took = _took(_num(argv[2]))
             print("%.2f" % took)
             return 0 if took >= _num(argv[3]) else 1
         if cmd == "deadline" and len(argv) in (3, 4):

@@ -127,13 +127,13 @@ else
   printf '1\n' > "$SLOT"
   wall_begin unread-lock-wait
   push
-  wall_at_least 5; waited_rc=$?
+  wall_at_least 4; waited_rc=$?
   [ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "1" ] && [ "$(runs)" = "0" ] \
     && check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" ok \
     || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
   [ "$waited_rc" = 0 ] \
-    && check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" ok \
-    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" "the push took $WALL_TOOK seconds"
+    && check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock, counted in whole seconds by date, so more than four" ok \
+    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock, counted in whole seconds by date, so more than four" "the push took $WALL_TOOK seconds"
   line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
   case "$line" in
     *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -ww -o command= -p 1 '*"names no scanners-before-push.sh, remove it with  rm $SLOT  and, if $SLOT.break is there, remove that folder with  rmdir $SLOT.break"*) said=1 ;;

@@ -14,7 +14,8 @@ writes included, on any line that is not a comment:
     handed to awk and compared there. A clock reading is $SECONDS, $EPOCHSECONDS, $EPOCHREALTIME,
     date or gdate printing %s (backticks too), a perl or python one-liner reading the time, or a
     call of a shell function whose body reads one of those. A span worked out by awk, bc or python
-    from two clock readings is a span, and so is a name copied from a span. After `SECONDS=0`,
+    from two clock readings is a span, and so is a name copied from a span or set from a command
+    substitution that prints one. After `SECONDS=0`,
     $SECONDS is itself a span, compared with a bound as above;
   - shell: a deadline kill, `timeout N`, `gtimeout N` or `bounded_run N`, run as a command (after
     if, while, a separator or variable settings too, with a signal or kill-after option, N with a
@@ -39,6 +40,9 @@ reported; in a file that sets either to a number of its own it is, however it is
 readonly, declare, local, :=, for, in front of a command for FAKE_HANG_S, or python's environment).
 HANG_S handed to one command of the lib under test is that command's, not the suite's. A bound
 merely named HANG is not that ceiling. A deadline kill of 0, or of a name only ever set to 0, sets no deadline.
+The sync suite's own watchdog, the line of tests/test-claude-sync.sh that ends a whole run past its
+SUITE_TIMEOUT (why=ceiling), stops the suite rather than judging a row, and is not reported; the
+same line in any other file is.
 A reading compared with a moment rather than a span (`$SECONDS -ge $deadline`, the deadline set
 from $SECONDS) is not reported.
 A heredoc in a shell test is a program of its own (a stand in, or a fixture another checker reads):
@@ -273,7 +277,15 @@ def retried(lines, i):
     return False
 
 
+OWN_WATCHDOGS = (("tests/test-claude-sync.sh", "why=ceiling; break"),)
+
+
 def judge_file(path, text):
+    return [(i, s) for i, s in judge_any(path, text)
+            if not any(path == p and marker in s for p, marker in OWN_WATCHDOGS)]
+
+
+def judge_any(path, text):
     lines = text.split("\n")
     if not path.endswith(".sh"):
         return judge_lines(path, lines, False)
@@ -404,7 +416,12 @@ def judge_lines(path, lines, outer=False):
                 continue
             for m in re.finditer(r"\b([A-Za-z_]\w*)=", ln):
                 rhs = statement(ln[m.end():])
-                if m.group(1) not in spans and re.search(r"\$\{?\b(?:" + alt(spans) + r")\b", rhs) and "/" not in rhs:
+                if m.group(1) in spans:
+                    continue
+                if re.search(r"\$\{?\b(?:" + alt(spans) + r")\b", rhs) and "/" not in rhs:
+                    more.add(m.group(1))
+                elif re.match(r"\"?\$\((?!\()", ln[m.end():]) and re.search(
+                        r"\b(?:echo|printf\s+(?:'[^']*'|\"[^\"]*\"))\s+\"?\$\{?\b(?:" + alt(spans) + r")\b\}?\"?\s*\)", ln[m.end():]):
                     more.add(m.group(1))
         if not more:
             break
@@ -445,7 +462,7 @@ def judge_lines(path, lines, outer=False):
                 hit = ln
             for m in span_awk.finditer(ln):
                 v = re.escape(m.group(1))
-                if re.search(r"\b" + v + r"\s*" + PY_CMP + r"|" + PY_CMP + r"=?\s*" + v + r"\b", ln[m.end():]):
+                if re.search(r"\b" + v + r"(?:\s*\+\s*0)?\s*" + PY_CMP + r"|" + PY_CMP + r"=?\s*" + v + r"\b", ln[m.end():]):
                     hit = ln
         if hit is None and reset:
             for m in sec_sh.finditer(ln):

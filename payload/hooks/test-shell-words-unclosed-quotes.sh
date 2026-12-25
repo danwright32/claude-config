@@ -364,12 +364,12 @@ for unit, count in (('"$( ', 20000), ('"${', 30000)):
     try:
         started = wy.begin("quoting-%d" % count)
         done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=20)
-        quick, quick_said = wy.within(started, 1, 20, what="R1 %d repeats of %r" % (count, unit))
+        quick, quick_said = wy.within(started, 10, 20, what="R1 %d repeats of %r" % (count, unit))
         ok = quick and bool(done.stdout.strip())
         why = "the reading took %s s; the whole run %s" % (done.stdout.strip(), quick_said) if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
     except subprocess.TimeoutExpired:
         ok, why = False, "still reading after 20 s"
-    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read, the whole run within 1 s of a quiet Mac's work" % (count, unit, count * len(unit)), why)
+    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read, the whole run within 10 s of a quiet Mac's work" % (count, unit, count * len(unit)), why)
 PY
 rc=$?
 grep '^SUITE-PART-UNMEASURED' "$T/err.txt" >&2

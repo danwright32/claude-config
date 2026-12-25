@@ -18,10 +18,12 @@ H="$DIR/scanners-before-push.sh"
   exit 1
 }
 
+STOP_KILL="$(wall_deadline 40)"
 R1889="$(mkrepo watchdogkill)"; add_scanner "$R1889" alpha 0; commit_all "$R1889"
+kill1889="$(wall_deadline 20)"
 wall_begin watchdog-kill
 o1889="$( trap '' TERM
-          SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE=20 \
+          SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE="$kill1889" \
             fire "$R1889" "git push")"; c1889=$?
 wall_within 5 20; _took_rc=$?
 [ "$c1889" -eq 0 ] && [ "$_took_rc" = 0 ] \
@@ -68,7 +70,7 @@ chmod +x "$SLOWBIN/shasum"
 R3357="$(mkrepo hardstop)"; add_scanner "$R3357" alpha 0; commit_all "$R3357"
 wall_begin hardstop-key
 o3357="$(PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=2 \
-          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
 wall_within 13 40; _took3357_rc=$?
 echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, $WALL_SAID (exit $c3357)"
@@ -107,7 +109,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3357s="$(BASH_ENV="$TMPROOT/slowstart.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=2 SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=2 SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3357s=$?
 _took3357s=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3357: with its start held 3 seconds, the gate returned in ${_took3357s}s (exit $c3357s)"
@@ -131,7 +133,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3333e="$(BASH_ENV="$TMPROOT/earlysignal.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3333e=$?
 _took3333e=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with its stop signal handled before its wait began, the gate returned in ${_took3333e}s (exit $c3333e)"
@@ -158,7 +160,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3333k="$(BASH_ENV="$TMPROOT/latekill.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3333k=$?
 _took3333k=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with the end of its timer held back, the gate returned in ${_took3333k}s (exit $c3333k)"
@@ -186,7 +188,7 @@ EOF
 chmod +x "$PERLBIN/perl"
 _t0="$(date +%s)"
 o3333g="$(PATH="$PERLBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=1 \
-           SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+           SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
            fire "$R3357" "git push")"; c3333g=$?
 _took3333g=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with a run that had not become a group of its own, the gate returned in ${_took3333g}s (exit $c3333g)"
@@ -202,7 +204,7 @@ gate_in_background(){
   : > "$TMPROOT/nogroup.pids"; rm -f "$TMPROOT/nogroup.gate" "$TMPROOT/$1.rc"
   mkdir -p "$TMPROOT/$1.tmp"
   ( TMPDIR="$TMPROOT/$1.tmp" PATH="${3:-$PERLBIN}:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=100 \
-      FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$2" fire "$R3357" "git push" > "$TMPROOT/$1.out" 2>&1
+      FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$2" fire "$R3357" "git push" > "$TMPROOT/$1.out" 2>&1
     echo $? > "$TMPROOT/$1.rc" ) &
   _bg3333=$!
   _name3333="$1"

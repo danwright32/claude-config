@@ -19,7 +19,6 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/payload-write-gate.sh"
 . "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-. "$DIR/lib/hang-wait.sh" || { echo "FAIL: $DIR/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so a gate run past its bound could not be stopped."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -113,7 +112,7 @@ load(){ { sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null; } |
 answer(){
   local t0 t1 kill_s="${2:-}"
   [ -n "$kill_s" ] || kill_s="$(wall_deadline "$BOUND")"
-  t0="$(now)"
+  t0="$(now)"; ANSWER_T0="$t0"
   bounded_run "$kill_s" env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$FIX/hold" PAYLOAD_WRITE_REFUSAL_LOG=off bash "$HOOK" < "$1"
   t1="$(now)"
   RC="$BOUNDED_RC"
@@ -124,10 +123,10 @@ answer(){
 # dirname takes is judged from the folder the gate runs in, so the cut of what lies below that folder
 # meets the long word only there.
 cd "$FIX/dev" || exit 2
-slow_yard="$( wall_deadline(){ window_wait 4 false; slow_window=$?; [ "$slow_window" = 1 ] || echo "the slow reading's window ended $slow_window" >&2; printf '30\n'; }; answer "$FIX/growth-echo-25000.json"; printf '%s' "$SECS" )"
-awk -v s="$slow_yard" 'BEGIN { exit !(s + 0 < 3) }' \
-  && check "#5677 an answer's seconds hold the gate's work alone, never the yardstick's reading of the kill deadline" ok \
-  || check "#5677 an answer's seconds hold the gate's work alone, never the yardstick's reading of the kill deadline" "with a reading that takes at least 3 s, the answer took $slow_yard s"
+yard_order="$( wall_deadline(){ now > "$FIX/yard-done"; printf '30\n'; }; answer "$FIX/growth-echo-25000.json"; printf '%s %s' "$ANSWER_T0" "$(cat "$FIX/yard-done" 2>/dev/null)" )"
+awk -v a="${yard_order%% *}" -v y="${yard_order#* }" 'BEGIN { exit !(a != "" && y != "" && a >= y) }' \
+  && check "#5677 an answer's seconds start once the yardstick has read the kill deadline, so they hold the gate's work alone" ok \
+  || check "#5677 an answer's seconds start once the yardstick has read the kill deadline, so they hold the gate's work alone" "the answer's clock started at '${yard_order%% *}' and the kill deadline was read at '${yard_order#* }'"
 echo "payload write gate: a command holding one very long word is answered in time (claude-config#5301)"
 cases=0
 kill_case="$(wall_deadline "$((BOUND * 2))")"
