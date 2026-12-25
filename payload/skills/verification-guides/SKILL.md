@@ -1026,7 +1026,9 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
   names: an owner for a changed file no area owns, a model check area's Model check guides steps,
   or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
-  merge check records it; in `mode: block` the merge check refuses it until that is done.
+  merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
+  `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
+  wording of a check, so send the merge and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
@@ -1187,8 +1189,8 @@ it read from the run's own folder and none from the receipt folder the served ap
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found (but for a
-check this pull request rewrites that waits for Dan's word, above), and the
-full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
+check this pull request rewrites that waits for Dan's word, above), and the full verdict reaches the
+session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
 or cut its list of files short (claude-config#5284). A merge that does not pin the head judged
