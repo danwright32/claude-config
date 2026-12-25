@@ -1156,7 +1156,15 @@ pull request edits counts only once it has merged. A run judges by the same copy
 takes the base commit and keeps its guides, so a pull request that edits a guide passes when the app
 meets the base's checks. The record holds the commit those checks came from (`guide_from`, null for
 an area the base has no guide for) and, under `proposed`, each check the pull request edits, adds or
-takes out, with both wordings and how the app did by the new one, which decides nothing. When the
+takes out, with both wordings and how the app did by the new one, which passes nothing by itself.
+
+Where the app fails the base's wording of a check and meets the pull request's, and nothing else is
+wrong, the merge waits for Dan in either mode (`check-edit-unapproved`). The refusal gives the exact
+picker to ask him, with both wordings. His yes covers that wording in that pull request alone, is
+read from the session he gave it in (`hooks/lib/check-edit-merge.py`), and is asked for at the merge,
+never before. Wording changed after the run is `check-edit-untried`: run the area again. He is not
+asked while anything else holds the merge, about wording the app fails too, or about a check taken
+out, which merges in a pull request of its own first. When the
 base's guide changes after the run, the refusal is `base-guide-changed`: it names the checks that
 changed, and only that area is run again. One narrow case reads the pull request's own
 areas.json, and only when the pull request changes that file (claude-config#5263): a file the
@@ -1178,7 +1186,8 @@ exactly as `record render` wrote it from that receipt (its fingerprint in `rende
 it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
-In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
+In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found (but for a
+check this pull request rewrites that waits for Dan's word, above), and the
 full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,

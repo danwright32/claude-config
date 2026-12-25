@@ -277,10 +277,12 @@ case "$command" in
   *merge-when-ready*)
     if [ -z "$agent_id" ] && [ -n "$transcript" ] && [ -n "$session_id" ] && command -v python3 >/dev/null 2>&1 \
        && printf '%s' "$command" | python3 "$HOOK_DIR/lib/agent-overrides.py" runs-script merge-when-ready.sh >/dev/null 2>&1; then
-      kept="$(python3 "$RULE" harvest --record-dir "$RECORD_DIR" --transcript "$transcript" --session "$session_id" 2>&1)"; kept_rc=$?
-      if [ "$kept_rc" = 3 ] && command -v jq >/dev/null 2>&1; then
-        deny "Refusing to start the merge helper: Dan's answer about the lesson entries in a pull request could not be kept on this Mac's record ($kept), and the helper reads his answer from that record alone, so it would stop on a merge he approved. Make that folder writable, or send the merge as a typed gh pr merge from this session, which reads his answer here."
-      fi
+      for held in "$RULE:the lesson entries in a pull request" "$HOOK_DIR/lib/check-edit-merge.py:a pull request's new check wording"; do
+        kept="$(python3 "${held%%:*}" harvest --record-dir "$RECORD_DIR" --transcript "$transcript" --session "$session_id" 2>&1)"; kept_rc=$?
+        if [ "$kept_rc" = 3 ] && command -v jq >/dev/null 2>&1; then
+          deny "Refusing to start the merge helper: Dan's answer about ${held#*:} could not be kept on this Mac's record ($kept), and the helper reads his answer from that record alone, so it would stop on a merge he approved. Make that folder writable, or send the merge as a typed gh pr merge from this session, which reads his answer here."
+        fi
+      done
     fi ;;
 esac
 
