@@ -163,7 +163,7 @@ test('what the session held overnight is taken up once at /wake-here, and never 
   expect(heldPrompts(w).length).toBe(1)
   const [lead, first] = (heldPrompts(w)[0] as string).split('\n')
   expect(lead).toBe(
-    "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Put to him only what this session held overnight, as set out below. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
+    "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Take up only what this session held overnight, as set out below, and ask him only what needs him. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
   )
   expect(first).toMatch(/^While Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
   // Not the morning: no summary is asked for and no proposal is offered or said to be missing.
@@ -195,7 +195,7 @@ test('what /wake-here takes up is what the morning tool then takes, by the numbe
   expect(taken.result).toContain('4.1')
 })
 
-test('a worker that left still gets its own morning when the night ends, without what /wake-here already put to Dan', withDeps, async ($, on) => {
+test('a worker that left still gets its own morning when the night ends, without what /wake-here already took up', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: worker() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
@@ -212,7 +212,7 @@ test('a worker that left still gets its own morning when the night ends, without
   expect(heldPrompts(w).length).toBe(1)
 })
 
-test('the night ending while what it held is still being put to Dan does not put it a second time', withDeps, async ($, on) => {
+test('the night ending while what it held is still being taken up does not take it up a second time', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
@@ -234,7 +234,7 @@ const reloadedWith = (on: On, values: Record<string, unknown>) =>
     return key in values ? ({ value: { value: values[key], version: 1 } } as never) : next(e)
   })
 
-test('reloaded with what /wake-here put to Dan still in its held list, the mod does not put it again when the night ends', withDeps, async ($, on) => {
+test('reloaded with what /wake-here took up still in its held list, the mod does not take it up again when the night ends', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g0', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
   const { w, clock } = world(on)

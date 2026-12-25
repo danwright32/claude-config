@@ -13,6 +13,10 @@ export const NEEDS = {
 export type NeedsKind = keyof typeof NEEDS
 export const isNeedsKind = (v: unknown): v is NeedsKind => typeof v === 'string' && Object.hasOwn(NEEDS, v)
 
+const INTERVIEW_LASTS_MS = 3 * 60 * 60_000
+export const interviewRunning = (started: unknown, lastAnswerAt: unknown, now: number): boolean =>
+  started === true && (typeof lastAnswerAt !== 'number' || now - lastAnswerAt < INTERVIEW_LASTS_MS)
+
 const QUOTE_WORDS_MIN = 3
 
 const plainWords = (text: string): string =>

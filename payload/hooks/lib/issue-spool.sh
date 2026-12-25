@@ -1594,15 +1594,6 @@ issue_spool_reach_report() { # reach-report -> 0 when every pending key is reach
   return 0
 }
 
-# Does the spool hold an actual FINDING, as opposed to only records of harvests
-# that failed or looked and found nothing? The review bypasses its cooldown on
-# this answer alone: a recurring failure keeps the spool permanently non-empty,
-# and interrupting every turn over it would train the review to be ignored.
-#
-# A finding this reader has ALREADY BEEN SHOWN and cannot settle does not count either (#1011). The
-# render never shows it here again, so counting it made the review bypass its cooldown at every turn
-# and fire with nothing in it. Judged by the same `seen_here` the render uses, so the two cannot
-# disagree about what this reader will be shown (L70).
 issue_spool_has_findings() { # has-findings <dir> [session-transcript] [seen-ledger] -> exit 0 when a finding calls for a review
   local file rc; file="$(issue_spool_collect "$1" "${2:-}")" || return
   if [ ! -s "$file" ]; then issue_spool_collect_done "$file"; return 1; fi

@@ -59,12 +59,13 @@ const OLD_KIT = { plugins: [modKit, { name: 'kit-lacks-is-dans', register: (() =
 
 // Claude Code beneath the mod: its own question dialog, the transcript's dim lines, the memory
 // section of the system prompt, and the commands registered.
-const world = (on: On, his: { answer?: string; response?: string } = {}) => {
+const world = (on: On, his: { answer?: string; response?: string; away?: true } = {}) => {
   const logs: string[] = []
   const reachedEngine: string[] = []
   on('tool.call', ($, e) => {
     reachedEngine.push(String(e.tool))
     const asked = String((e as { questions?: { question?: string }[] }).questions?.[0]?.question)
+    if (his.away) return { result: { questions: [], answers: {}, afkTimeoutMs: 60_000 } } as never
     return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer }, ...(his.response === undefined ? {} : { response: his.response }) } } as never
   })
   on('prompt.submit', ($, e) => ({ text: e.text }))
@@ -288,6 +289,8 @@ test('an interview is over three hours after his last answer, said once with how
   await clock.advance(2.9 * HOUR)
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
   await clock.advance(3.1 * HOUR)
+  expect(await memory($ as never)).toBe('core memory')
+  expect(refused(await ask($ as never))).toBeUndefined()
   const over = refused(await ask($ as never, RECOMMENDS, {}))
   expect(over).toMatch(/^Nothing was asked/)
   expect(over).toContain('three hours without an answer from him')
@@ -295,6 +298,18 @@ test('an interview is over three hours after his last answer, said once with how
   expect(await memory($ as never)).toBe('core memory')
   await loads($ as never, 'grilling')
   expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
+})
+
+test('a dialog that closed while he was away does not keep an interview going (#5715)', KIT, async ($, on) => {
+  const HOUR = 3_600_000
+  const clock = mock.clock(on, { now: 0 })
+  world(on, { away: true })
+  await type($ as never, 'grill me on this')
+  await loads($ as never, 'grilling')
+  await clock.advance(2 * HOUR)
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toBeUndefined()
+  await clock.advance(1.1 * HOUR)
+  expect(refused(await ask($ as never, RECOMMENDS, {}))).toMatch(/^Nothing was asked/)
 })
 
 test('an interview still asks one question at a time (#5715)', KIT, async ($, on) => {

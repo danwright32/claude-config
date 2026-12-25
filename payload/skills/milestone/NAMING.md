@@ -313,10 +313,11 @@ The second is for an issue closed just now, which GitHub's search can miss.
 An issue there covers the finding: do not file it, and name that issue where the filed ones are listed.
 
 A sweep also reads every open issue, and the closed ones carrying the label it files under, because its
-whole last run may be there:
+whole last run may be there. Send each list to a file in the scratchpad and search it there, since a long one
+is cut short on screen:
 
-    gh issue list --repo "<owner/name>" --state open --limit 5000 --json number,title,body
-    gh api --paginate "repos/<owner/name>/issues?state=closed&labels=<that label>&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body, state_reason}'
+    gh issue list --repo "<owner/name>" --state open --limit 5000 --json number,title,body > "<scratchpad>/open-issues.json"
+    gh api --paginate "repos/<owner/name>/issues?state=closed&labels=<that label>&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body, state_reason}' > "<scratchpad>/closed-issues.json"
 
 - An open issue covers it: do not file it, and name that issue in the report.
 - One closed as `completed` covers it: file it only where the code shows the problem is back, with the

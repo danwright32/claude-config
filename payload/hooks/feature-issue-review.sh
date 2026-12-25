@@ -298,12 +298,6 @@ if [ -f "$SPOOL_LIB" ]; then
   _rv_mark pending
   pending=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" pending "$proj" "$transcript" "$render_stamp" "$seen_ledger" 2>/dev/null) || pending=""
   _rv_mark has_findings
-  # Only a real FINDING earns the cooldown bypass. A harvest that FAILED is
-  # reported whenever the review next speaks, but does not itself make it speak:
-  # a recurring failure keeps the spool permanently non-empty, which would fire
-  # the review on every single turn and teach us both to ignore it. Nor does a
-  # finding this session has already been shown and cannot settle (#1011): the
-  # render will not show it again, so it must not make a review fire either.
   if CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" has-findings "$proj" "$transcript" "$seen_ledger" >/dev/null 2>&1; then urgent="yes"; fi
 fi
 

@@ -2,6 +2,7 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
+import { interviewRunning } from './mod-kit/needsdan.ts'
 import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
@@ -40,7 +41,6 @@ const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 const saidRef = { plugin: 'picker-manners', key: 'said' } as const
 const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
 const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
-const INTERVIEW_LASTS_MS = 3 * 60 * 60_000
 const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
 
 const INTERVIEW_NOTE = [
@@ -98,15 +98,18 @@ const interviewHeard = async ($: EngineInterface): Promise<void> => {
 }
 
 const interviewNow = async ($: EngineInterface): Promise<'running' | 'over' | 'none'> => {
-  if (!((await $.state.get(interviewRef)).value ?? false)) return 'none'
+  const started = (await $.state.get(interviewRef)).value ?? false
+  if (!started) return 'none'
   try {
-    const heard = (await $.state.get(interviewAtRef)).value
-    if (typeof heard !== 'number' || (await $.clock.now()) - heard < INTERVIEW_LASTS_MS) return 'running'
+    return interviewRunning(started, (await $.state.get(interviewAtRef)).value, await $.clock.now()) ? 'running' : 'over'
   } catch {
     return 'running'
   }
-  await setInterview($, false)
-  return 'over'
+}
+
+const heAnswered = (r: unknown): boolean => {
+  const { answers, response, afkTimeoutMs } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown; afkTimeoutMs?: unknown } }).result ?? {}
+  return afkTimeoutMs === undefined && [response, ...Object.values(answers ?? {})].some(a => (typeof a === 'string' ? a.trim() !== '' : Array.isArray(a) && a.length > 0))
 }
 
 const setInterview = async ($: EngineInterface, running: boolean): Promise<void> => {
@@ -331,9 +334,13 @@ export const register: Register = on => {
     }
     const interview = await interviewNow($)
     const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
-    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: interview === 'over' ? `${unstated} ${INTERVIEW_OVER}` : unstated }
+    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+      if (interview !== 'over') return { deny: unstated }
+      await setInterview($, false)
+      return { deny: `${unstated} ${INTERVIEW_OVER}` }
+    }
     const r = await next(sent)
-    if (interview === 'running' && !r.deny) await interviewHeard($)
+    if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
@@ -426,7 +433,7 @@ export const register: Register = on => {
   // assembled afresh for every request, so a compaction keeps it.
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
-    const notes = [(await $.state.get(quietRef)).value ? QUIET_NOTE : '', (await $.state.get(interviewRef)).value ? INTERVIEW_NOTE : ''].filter(Boolean)
+    const notes = [(await $.state.get(quietRef)).value ? QUIET_NOTE : '', (await interviewNow($)) === 'running' ? INTERVIEW_NOTE : ''].filter(Boolean)
     return notes.length ? { text: [r.text, ...notes].filter(Boolean).join('\n\n') } : r
   })
 

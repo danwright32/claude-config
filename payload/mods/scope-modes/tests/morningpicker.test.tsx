@@ -360,6 +360,25 @@ const FLAG_NOTE = noted4561({ repo: 'o/r', issue: 7, text: 'Keep the old flag?',
 const FLAG_ROW = { n: '3.1', kind: 'look', says: 'Whether to keep the old flag', recommend: true, yes: 'Keep it', no: 'Drop it' }
 const flagRecords = (w: { files: Record<string, unknown> }) => Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { answer: string; how?: string })
 
+for (const { name, heard, asks } of [
+  { name: 'is asked while the interview he asked for is running', heard: T0, asks: true },
+  { name: 'is settled once that interview has gone three hours without an answer', heard: T0 - 3 * 3_600_000, asks: false },
+])
+  test(`a question noted overnight ${name} (#5715)`, withDeps, async ($, on) => {
+    const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+    on('state.get', ($, e, next) => {
+      const { plugin, key } = e as { plugin?: string; key?: string }
+      const value = plugin !== 'picker-manners' ? undefined : key === 'interview' ? true : key === 'interviewAt' ? heard : undefined
+      return value === undefined ? next(e) : ({ value: { value, version: 1 } } as never)
+    })
+    await start($ as never, clock)
+    await command($ as never, 'wake')
+    await clock.settle()
+    const said = await tool4561($, { rows: [FLAG_ROW] }, 'm1')
+    expect(said.deny).toBeUndefined()
+    expect(flagRecords(w).map(r => r.how)).toEqual(asks ? [] : ['settled'])
+  })
+
 test('a question settled whose post fails is still to settle, and posts when it is settled again (#5715)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, commentFails: { 7: 'HTTP 502: Bad Gateway' }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
   await start($ as never, clock)
