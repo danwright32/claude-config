@@ -34,7 +34,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -47,7 +47,6 @@ allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
 
-# Helpers a section in an earlier suite defines, copied as they are for the same reason.
 PY3="$(command -v python3)"
 sv_env() { # sv_env <folder> [package]
   mkdir -p "$1/bin" "$1/lib/python3.12/site-packages"

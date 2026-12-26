@@ -64,7 +64,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"

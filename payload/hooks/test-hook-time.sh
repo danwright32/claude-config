@@ -23,7 +23,12 @@ passed=0; failed=0
 pass() { passed=$((passed + 1)); }
 fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
 
-T="$(mktemp -d "${TMPDIR:-/tmp}/hook-time.XXXXXX")"
+T="$(mktemp -d "${TMPDIR:-/tmp}/hook-time.XXXXXX")" || T=""
+case "${T%/}" in ''|"${HOME%/}")
+  echo "FAIL: $(basename "$0"): no scratch folder could be made (mktemp gave '$T'), so there is nowhere to put the stand in hooks. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1 ;;
+esac
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home/hooks/lib"
 python3 -B "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$T/home/hooks/lib" hook-time.sh hook-time.pl hang-wait.sh > /dev/null \
@@ -174,10 +179,25 @@ if wait_line plain-gate.sh; then pass; else fail "the run after the unrecorded o
 if [ -e "$T/home/state" ]; then fail "a hooks folder with no settings.json beside it wrote a record"; else pass; fi
 
 echo "hook-time: every hook registered before a Bash command records its time, but rtk-rewrite.sh, whose text rtk holds to the checksum recorded in .rtk-hook.sha256 and refuses to run without (#5688)"
+bash_hooks() {
+  jq -r '.hooks.PreToolUse[] | (.matcher // "") as $m | select($m == "" or $m == "*" or ("Bash" | test("^(" + $m + ")$"))) | .hooks[] | .command | sub(".*/"; "")' "$1" < /dev/null
+}
+cat > "$T/matchers.json" <<'JSON'
+{"hooks": {"PreToolUse": [
+  {"hooks": [{"type": "command", "command": "/h/hooks/no-matcher.sh"}]},
+  {"matcher": "", "hooks": [{"type": "command", "command": "/h/hooks/empty-matcher.sh"}]},
+  {"matcher": "*", "hooks": [{"type": "command", "command": "/h/hooks/star-matcher.sh"}]},
+  {"matcher": "Edit|Bash", "hooks": [{"type": "command", "command": "/h/hooks/one-of-two.sh"}]},
+  {"matcher": "BashOutput", "hooks": [{"type": "command", "command": "/h/hooks/longer-name.sh"}]},
+  {"matcher": "Edit", "hooks": [{"type": "command", "command": "/h/hooks/other-tool.sh"}]}
+]}}
+JSON
+matched="$(bash_hooks "$T/matchers.json" 2>&1 | tr '\n' ' ')"
+if [ "$matched" = "no-matcher.sh empty-matcher.sh star-matcher.sh one-of-two.sh " ]; then pass; else fail "the hooks that run before a Bash command were read as [$matched]"; fi
 missing=""; checked=0; exempt=""
 timed_by='. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true'
 if settings="$(hook_settings_file "$HERE/..")"; then pass; else fail "neither settings.hooks.json nor settings.json is beside $HERE, so the hooks registered for Bash could not be read"; fi
-names="$(jq -r '.hooks.PreToolUse[] | select(.matcher as $m | "Bash" | test("^(" + $m + ")$")) | .hooks[] | .command | sub(".*/"; "")' "$settings" < /dev/null)"; jq_rc=$?
+names="$(bash_hooks "$settings")"; jq_rc=$?
 while IFS= read -r name; do
   [ -n "$name" ] && [ -f "$HERE/$name" ] || continue
   checked=$((checked + 1))
@@ -187,6 +207,13 @@ done <<< "$(printf '%s\n' "$names" | sort -u)"
 if [ "$jq_rc" = 0 ] && [ "$checked" -gt 20 ]; then pass; else fail "the hooks registered for Bash could not be listed (jq exit $jq_rc, $checked checked), so nothing was checked"; fi
 if [ -z "$missing" ]; then pass; else fail "these hooks run before Bash commands and record no time:$missing"; fi
 if [ "$exempt" = rtk-rewrite.sh ]; then pass; else fail "rtk-rewrite.sh is no longer a hook registered for Bash that records no time, so its exemption here and in the README can go"; fi
+
+echo "hook-time: with no scratch folder this suite refuses to run (#5688)"
+refused="$(TMPDIR="$T/not-there" bash "$HERE/test-hook-time.sh" 2>&1)"; refused_rc=$?
+case "$refused_rc:$refused" in
+  1:*"no scratch folder could be made"*"SUITE-RESULT passed=0 failed=1") pass ;;
+  *) fail "with no scratch folder to be had the suite exited $refused_rc saying: ${refused:0:300}" ;;
+esac
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$passed" "$failed"
 [ "$failed" = 0 ]

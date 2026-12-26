@@ -539,7 +539,7 @@ check "#3312 after running test-c.sh, which names it" "test-c.sh (names mods/one
 ut_fixture two 'echo more >> mods/two/register.ts'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change no untested suite is touched by merges" "0" "$rc"
-check "#3312 saying none of them runs here" "None of the 3 suites the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here" "$out"
+check "#3312 saying none of them runs here" "None of the 3 suites the checks left a part of untested is changed by this pull request or was picked as naming or reaching a file it changed, so none was run here" "$out"
 check_eq "#3312 and runs no suite" "0" "$(count runner-calls 'part ')"
 
 # A pull request that only deletes a file no suite names chooses nothing. A deleted file is named as

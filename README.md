@@ -2810,8 +2810,8 @@ finished by the next receive, which runs what it left.
 Every suite runs instead when the pick cannot be trusted: a file no suite can name alone or one the
 config's own list does not hold, the config's list or the runner's list of suites unreadable, a last
 run that did not pass and kept no list of its suites, or more than half the suites chosen.
-`claude-sync recheck` and the nightly run always run every suite. When nothing a suite names landed,
-no suite runs, the closing line says so, and `.hook-tests` is left as it was.
+`claude-sync recheck` and the nightly run always run every suite. When no suite names or reaches
+anything that landed, no suite runs, the closing line says so, and `.hook-tests` is left as it was.
 
 A run of some suites runs part 1 of a deal the runner itself made (`HOOK_TESTS_DEALT`), does not take
 this Mac's full suite slot, and keeps its results beside its own output rather than in
@@ -8077,8 +8077,8 @@ the background, does this, in order:
    with the rest. It also fails a head whose `.claude/scanners-floor.txt` does not name exactly
    the suites listed, by the gate's own comparison (above, "Six more guards"). With the suites
    listed it runs every suite that reads what the branch changes (#5515): every suite of the
-   head the branch changes, every suite that names a file the branch changes or deletes, by the
-   rule the merge helper reads (`lib/touched-suites.sh`), and every suite that reaches a suite
+   head the branch changes, every suite that names or reaches a file the branch changes or deletes,
+   by the rule the merge helper reads (`lib/touched-suites.sh`), and every suite that reaches a suite
    the branch changes through a pattern of suite names that says more than `test-*.sh`. Whether
    main changed the suite makes no difference. Before #5515 that rule picked only the suites
    main had changed since the branch was cut (#5422) and left the rest to the branch's builder,
@@ -14748,8 +14748,9 @@ It also runs, on the merging Mac, what the checks did not test where the pull re
 the helper fetches each part's `part-unmeasured-<part>` record from the run the notice is on (the
 notice itself is cut by GitHub at 4096 characters, so it is not the list), believes them only when
 their lines number what the notice's first line counts, and chooses the suites the pull request
-changed, or that name a file it changed as a path: a slash, then the shortest end of the file's path
-no other file in the head's tree has. A file the pull request deletes is a changed file too
+changed, that name a file it changed as a path (a slash, then the shortest end of the file's path
+no other file in the head's tree has), or that reach one through the libraries they source or the
+suite they become, by the same rule a receive picks by (`lib/touched-suites.sh`). A file the pull request deletes is a changed file too
 (#3403): it is named the same way against the tree the head left the base at, where it still is,
 and a suite naming it is run, saying the file is deleted. Such a suite often fails until it is
 brought up to date, and that refuses the merge like any other failure, so the suite is mended in
@@ -15261,7 +15262,8 @@ because it decides how many processes start.
 Where each suite's measured wall clock is kept between runs, one small file per suite, keyed on the
 suite's path inside the repo, as `<seconds> <checks> <share>`: the seconds are its time at the
 smallest share of the budget it has been measured at, and the share is that number of slots, and a
-new reading within one second of the seconds leaves them as they are (#4116). It is
+new reading within one second of the seconds leaves them as they are (#4116). A clean run with fewer
+checks than the record replaces all three with its own (#5664). It is
 what the launch order is built from. Set it to empty to turn the
 record off, so a run reads nothing and writes nothing. Deliberately outside the config directory: a
 duration measured on this machine is not configuration, and mirroring it would make the other Mac
@@ -15410,8 +15412,10 @@ finishes much sooner in lane 1: the sync suite took about 7 minutes there and 23
 on the 18 core Mac, measured 2026-11-20 and 2026-11-21. Ranked by its last wall clock, it was recorded as quick every time it led, lost
 lane 1 on the next run, was recorded as slow, and led again on the one after, alternating through
 nine runs in a row (#2589) at a cost of about 5 minutes of every other run at a budget of 12. So a
-time measured at a larger share than the recorded one does not replace it, unless the suite ran fewer
-checks than its record says, when it was split and is recorded at this run's own time (#5664). It only keeps it within
+time measured at a larger share than the recorded one does not replace it, unless a clean run counted
+fewer checks than the record, as it does once a suite is split: that run is recorded at its own time
+(#5664). A run that failed, or left a part unmeasured, can count fewer checks too, and is held to the
+rule like any other. A larger share only keeps the figure within
 what it proves: more slots never make a suite slower, so the figure is at least the new time, read
 as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
 `r`, so the figure is at most the new time, read as one second more than its reading, times that

@@ -1166,18 +1166,6 @@ ut_say_notices(){
 # artifacts part-unmeasured-<n> the tests workflow keeps for a day) are fetched from the run the
 # notice is on and believed only when their lines number what it counts.
 #
-# WHICH SUITES THE CHANGE TOUCHES: one whose own file the pull request changed, and one that names a
-# changed file as a path, a slash and then the shortest end of the file's path no other file in the
-# head's tree has (b-code.sh for hooks/lib/b-code.sh, one/register.ts for mods/one/register.ts),
-# followed by no further name character. Measured over the 80 pull requests merged 2026-11-17 to
-# 11-20 against the 44 suites run 44826519963 left a part of untested: a median of 3 suites a pull
-# request, 10 at the 90th percentile, 44 for the one that changed lib/suite-deadline.sh, which every
-# suite sources, and none for 20 of the 80. A mention in a fixture counts as well (README.md is named
-# by two of the 44 that way), which runs more, never less. What it cannot see is a suite that reaches
-# code without naming it (a glob, a scan of every file), and a file whose path ends the same way as
-# another's all the way up (DESIGN.md beside payload/DESIGN.md), which no suite can name alone: each
-# such file is said, never passed over.
-#
 # A FILE THE PULL REQUEST DELETES is a changed file too (claude-config#3403): deleting a file a
 # suite names changes what that suite tests. It is not in the head's tree, so named against that
 # tree it is either said to have no name, or takes the name of another file that ends the same way
@@ -1454,7 +1442,7 @@ untested_step(){
   done <<< "$cannot"
   k="$(grep -c . "$ut_dir/chosen" || true)"; k="${k:-0}"
   if [ "$k" -eq 0 ]; then
-    say "None of the $(ut_plural "$(grep -c . "$ut_dir/names")" suite) the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here."
+    say "None of the $(ut_plural "$(grep -c . "$ut_dir/names")" suite) the checks left a part of untested is changed by this pull request or was picked as naming or reaching a file it changed, so none was run here."
     ut_cleanup; ut_done_for="$head"; return 0
   fi
   chosen_list="$(cut -f1 "$ut_dir/chosen")"

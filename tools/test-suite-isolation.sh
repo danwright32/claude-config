@@ -94,7 +94,8 @@ done
 env "${unsets[@]}" -u HOOK_TIME_OFF HOME="$W/home1" SUITE_WALL_TIMEOUT=0 bash -c '
   . "$1/lib/suite-deadline.sh" || exit 9
   suite_deadline_arm || exit 8
-  bash "$2/hooks/armed-hook.sh"' _ "$HOOKS" "$W/timed"
+  bash "$2/hooks/armed-hook.sh"' _ "$HOOKS" "$W/timed"; armed_rc=$?
+eq "the armed suite's hook ran, so its missing line is one not recorded (#5688)" 0 "$armed_rc"
 env -u HOOK_TIME_OFF -u HOOK_TESTS_RUNNING bash "$W/timed/hooks/control-hook.sh"
 hang_wait 'grep -q "	control-hook[.]sh	" "$W/timed/state/hook-times.tsv" 2>/dev/null'
 eq "control: a hook run with nothing armed records its time (#5688)" 1 "$(grep -c '	control-hook[.]sh	' "$W/timed/state/hook-times.tsv" 2>/dev/null)"
@@ -294,8 +295,6 @@ says "and says the seams to clear are unknown" "the seams to clear are unknown" 
 eq "the refusals never wrote under the HOME they were started with" "" "$(find "$W/realhome" -mindepth 1 2>/dev/null)"
 
 # ---- 5. the folder goes with the suite ----
-# Last, after every fixture that sources a path through an argument, since the waits below go
-# through lib/hang-wait.sh, whose eval the Slack drafts gate cannot follow past.
 # The folder goes with the suite that made it (claude-config#3253). On 2026-11-19 this Mac's temp
 # folder held 1,687 of them, all empty, because nothing removed one but claude-sync's daily sweep of
 # scratch four hours old: one section of test-claude-sync.sh run on its own, passing, left one. So
@@ -309,8 +308,6 @@ iso_suite(){ # iso_suite <temp folder> <deadline seconds, 0 for none> <body>
     '"$3" _ "$HOOKS" "$W"
 }
 isos(){ find "$1" -maxdepth 1 -name 'claude-sync-suite-work.isolated.*' 2>/dev/null; }
-# Waits on the folder itself, with the one ceiling only a hang reaches (lib/hang-wait.sh, L290).
-. "$HOOKS/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 gone(){ hang_wait "[ -z \"\$(isos '$1')\" ]" 0.2; }
 ended(){ # ended <description> <name>: the suite recorded the folder it made, and that folder went
   local made; made="$(cat "$W/made-$2" 2>/dev/null)"

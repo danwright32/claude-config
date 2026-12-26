@@ -515,7 +515,7 @@ mk_readers readers
 run
 check_eq "the check exits 1" "1" "$RC"
 check "it runs the two suites that name the library beside the ones the push gate lists" "Running 4 whole repository suites" "$OUT"
-check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
 check "it names the suite main changed as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
 check "and the suite naming the library that main never changed (claude-config#5515)" "FAILED: tests/test-widget-other.sh:" "$OUT"
 check "and says the branch is not ready, counting both" "is not ready to open. 2 failed: " "$OUT"
@@ -669,7 +669,7 @@ G add -A; G commit -q -m "change a mod"
 run
 check_eq "a change under the folder: the check exits 1" "1" "$RC"
 check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
-check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
 check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
 check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
 

@@ -13435,7 +13435,7 @@ hook_suite_verdict_run(){
   hook_suite_select "$runner" "$HSS_DIR"
   case "$HSS_SCOPE" in
     none)
-      printf ', and no hook suite was run here: none of the %s suites on this Mac names a file this pull wrote, so the nightly full run is what checks it' "$HSS_OF"
+      printf ', and no hook suite was run here: none of the %s suites on this Mac was picked as naming or reaching a file this pull wrote, so the nightly full run is what checks it' "$HSS_OF"
       return 0 ;;
     some)
       results_dir="$HSS_DIR/results"

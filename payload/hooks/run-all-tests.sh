@@ -1047,6 +1047,10 @@ suite_output_clean(){   # suite_output_clean <a suite's output> -> 0 when clean
   [ "$f" -eq 0 ]
 }
 
+suite_ran_whole(){
+  [ "$2" = 0 ] && suite_output_clean "$1" && [ -z "$(suite_unmeasured_parts "$1")" ]
+}
+
 # Who holds the lock a run was refused, or nothing when it was not refused (claude-config#1083,
 # #1312). Refused is the `SUITE-LOCK-REFUSED <who holds it>` line with no line the shell could not
 # run, which
@@ -2111,7 +2115,8 @@ LAUNCH
       *[!0-9:]*|:*|*:) ;;
       *)
         _rn_old="$_rec_sec"
-        [ -z "$_rec_checks" ] || [ "${now_checks[$_ci]}" -ge "$_rec_checks" ] || _rn_old=""
+        if [ -n "$_rec_checks" ] && [ "${now_checks[$_ci]}" -lt "$_rec_checks" ] \
+          && suite_ran_whole "$(cat "$WORK/$_ci.out" 2>/dev/null)" "$(cat "$WORK/$_ci.rc" 2>/dev/null)"; then _rn_old=""; fi
         _rn_fig="$(rank_figure "$_rn_old" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
         rank_now[$_ci]="${_rn_fig%% *}"; rank_share[$_ci]="${_rn_fig#* }"; wall_now[$_ci]="$_rn_sec" ;;
     esac
