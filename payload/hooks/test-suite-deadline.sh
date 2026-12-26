@@ -575,6 +575,16 @@ case "$bl_out" in
 esac
 # 0 is off, and off means no watchdog at all rather than one that never fires.
 off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" SUITE_WALL_RECORD="$TMPROOT/off.watch" SUITE_WALL_RECORD_OF="$TMPROOT/quick.sh" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+mkdir -p "$TMPROOT/selfcopy-dir"
+cat > "$TMPROOT/selfcopy.sh" <<EOF
+#!/usr/bin/env bash
+if [ -z "\${FROM_COPY:-}" ]; then cat "\$0" > "$TMPROOT/selfcopy-dir/selfcopy.sh"; FROM_COPY=1 exec bash "$TMPROOT/selfcopy-dir/selfcopy.sh"; fi
+. "$DIR/lib/suite-deadline.sh" && suite_deadline_arm
+EOF
+SUITE_WALL_TIMEOUT=0 SUITE_WALL_RECORD="$TMPROOT/selfcopy.watch" SUITE_WALL_RECORD_OF="$TMPROOT/selfcopy.sh" bash "$TMPROOT/selfcopy.sh" > /dev/null 2>&1
+grep -qE '^clock=[0-9]+ started=[0-9]+ limit=0$' "$TMPROOT/selfcopy.watch" 2>/dev/null \
+  && check "#5699 a suite that runs itself from a copy, as the sync suite does, still writes the record handed to it" ok \
+  || check "#5699 a suite that runs itself from a copy, as the sync suite does, still writes the record handed to it" "record=$(cat "$TMPROOT/selfcopy.watch" 2>/dev/null)"
 SUITE_WALL_TIMEOUT=0 SUITE_WALL_RECORD="$TMPROOT/other.watch" SUITE_WALL_RECORD_OF="$TMPROOT/the-suite-that-started-it.sh" bash "$TMPROOT/quick.sh" > /dev/null 2>&1
 [ ! -e "$TMPROOT/other.watch" ] \
   && check "#5699 a suite never writes a watchdog record handed to the suite that started it" ok \

@@ -253,6 +253,8 @@ has "a suite the backstop never started is named as not run, never as timed out"
 lacks "... and never as stopped at a time limit" "test-unstarted.sh (b/test-unstarted.sh): stopped" "$summary"
 has "once the backstop has fired, a failed suite is not run again at the real clock, since the job's limit is near" "test-late.sh (b/test-late.sh): failed with the clock a year ahead, and was not run again at the real clock, since the run's backstop had fired" "$summary"
 [ ! -e "$WORK/late-rerun" ] && [ ! -e "$WORK/unstarted-rerun" ] && [ ! -e "$WORK/held-rerun" ] && ok || bad "... and none of the three is run again" "$(ls "$WORK" | grep rerun)"
+lacks "... and its heading never says a failed suite was run again at the real clock" "and each that failed run again at the real clock" "$summary"
+has "... but that none was, since the backstop had fired" "none was run again at the real clock, since the run's backstop had fired" "$summary"
 
 # ---- the real clock rerun runs a suite without this run's own settings ----
 # run-all-tests.sh takes the settings that belong to its own run out of the environment before any
@@ -270,9 +272,6 @@ out="$(env "${base[@]}" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=18 HOOK_TESTS_DEALT="
 has "... and so is a named suite's" "test-parted.sh (b/test-parted.sh): fails with the clock a year ahead and passes at the real clock" "$(cat "$WORK/summary")"
 
 # ---- stopped at a time limit only by the line that stops a suite, never by its words quoted ----
-# The deadline library's own line names the suite it stopped at the start of a line; the sync suite's
-# watchdog and its refusal of a run grown into its deadline each open a line of their own. A failing
-# check quoting any of them, or a fixture's line naming another suite, is a failure.
 cat > "$R/b/test-quotes.sh" <<'EOF'
 #!/usr/bin/env bash
 case "${FAKETIME:-}" in ""|+0) exit 0 ;; esac
@@ -575,6 +574,12 @@ exits "what was left running is read once a part ends" 0 "$rc" "$out"
 has "... keeping each suite's output so far" "half a suite" "$(cat "$WORK/left/run-1/3.out" 2>/dev/null)"
 has "... and what its watchdog last read" "limit=2400" "$(cat "$WORK/left/run-1/3.watch" 2>/dev/null)"
 has "... and the process table" "PID" "$(cat "$WORK/left/processes.txt" 2>/dev/null)"
+printf 'unreadable\n' > "$WR/claude-sync-work.runner.abc/4.out"; chmod 000 "$WR/claude-sync-work.runner.abc/4.out"
+out="$(SHIFTED_CLOCK_WORK_ROOT="$WR" bash "$TOOL" left "$WORK/left2" 2>&1)"; rc=$?
+chmod 644 "$WR/claude-sync-work.runner.abc/4.out"
+has "a file of a runner's work folder that could not be copied is named" "could not be copied into $WORK/left2/run-1: 4.out" "$out"
+lacks "... and the run is never said to have been kept whole" "1 of 1 run(s) whose suites' output was kept whole" "$out"
+has "... but that none of its runs was" "0 of 1 run(s) whose suites' output was kept whole" "$out"
 # The real runner, dealing a tree of four suites into two parts by the seconds it is handed.
 T="$WORK/tree"; mkdir -p "$T/t"
 for s in one two three four; do printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$T/t/test-$s.sh"; done

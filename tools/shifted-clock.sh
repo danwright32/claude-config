@@ -13,7 +13,16 @@
 #                                     goes by the date
 #   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
 #                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
-#                                     into <file>, then count= and parts= lines for the matrix
+#                                     into <file>, then count=, parts= and copies=[1] lines for the
+#                                     matrix
+#   shifted-clock.sh named <file> <copies> <suite>...
+#                                     the same deal, with the named suites alone in part 1 and the
+#                                     rest in part 2, then count=2, parts=[1] and copies= lines for
+#                                     1 to 5 copies of part 1; a by-hand run of chosen suites
+#   shifted-clock.sh left <folder>    once a part ends: the process table, the machine's pressure,
+#                                     and every runner's work folder still under
+#                                     SHIFTED_CLOCK_WORK_ROOT (default TMPDIR) copied into <folder>,
+#                                     saying which could not be copied
 #   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
 #                                     <folder> and print their paths on stdout as LD_PRELOAD takes
 #                                     them (stand in first, colon between), nothing else
@@ -89,11 +98,6 @@ say(){ echo "shifted-clock: $*" >&2; }
   exit 1
 }
 
-# stop_line_in <suite name> <file>...: 0 when the output was stopped at a time limit rather than
-# failing a check. Only the lines that stop a suite count, each at the start of a line: the deadline library's,
-# naming this suite (as run-all-tests.sh reads it), and the sync suite's stall and ceiling and its
-# refusal of a run grown into its deadline. The same words quoted inside a failing check, or a line
-# naming another suite, are a failure.
 not_started_in(){
   local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
   grep -qE "^STOPPED BY THE RUN: $name was not started" "$@" 2>/dev/null
@@ -154,7 +158,7 @@ deal(){   # deal <file>
 }
 
 left(){   # left <folder>
-  local dest="${1:-}" root="${SHIFTED_CLOCK_WORK_ROOT:-${TMPDIR:-/tmp}}" w n=0 table
+  local dest="${1:-}" root="${SHIFTED_CLOCK_WORK_ROOT:-${TMPDIR:-/tmp}}" w f n=0 whole=0 table lost
   [ -n "$dest" ] || { say "usage: shifted-clock.sh left <folder>"; return 2; }
   mkdir -p "$dest" || return 1
   table="$(ps -eo pid,ppid,pgid,stat,etimes,wchan:32,args 2>/dev/null || ps -axo pid,ppid,pgid,stat,etime,command 2>/dev/null)"
@@ -169,11 +173,22 @@ left(){   # left <folder>
   for w in "$root"/claude-sync-work.runner.*; do
     [ -d "$w" ] || continue
     n=$((n + 1))
-    mkdir -p "$dest/run-$n"
-    find "$w" -maxdepth 1 -type f \( -name '*.out' -o -name '*.watch' -o -name '*.lane' -o -name '*.rc' -o -name '*.stopped' -o -name 'backstop.*' \) \
-      -exec cp {} "$dest/run-$n/" \; 2>/dev/null
+    lost=""
+    if mkdir -p "$dest/run-$n"; then
+      for f in "$w"/*.out "$w"/*.watch "$w"/*.lane "$w"/*.rc "$w"/*.stopped "$w"/backstop.*; do
+        [ -f "$f" ] || continue
+        cp "$f" "$dest/run-$n/" 2>/dev/null || lost="$lost ${f##*/}"
+      done
+    else
+      lost=" all of it"
+    fi
+    if [ -n "$lost" ]; then
+      echo "shifted-clock: of the runner work folder $w, these could not be copied into $dest/run-$n:$lost"
+    else
+      whole=$((whole + 1))
+    fi
   done
-  echo "shifted-clock: what was still running when the part ended, $(grep -c . "$dest/processes.txt") process line(s), and $n run(s) whose suites' output was kept in $dest:"
+  echo "shifted-clock: what was still running when the part ended, $(grep -c . "$dest/processes.txt") process line(s), and $whole of $n run(s) whose suites' output was kept whole in $dest:"
   head -n 200 "$dest/processes.txt"
 }
 
@@ -434,12 +449,6 @@ probe_shift(){
   return 0
 }
 
-# judge_failed <name> <path> <stopped 0|1> <rerun number>: the summary line for one suite that did
-# not pass at the shift. Stopped at its time limit it is named so and never run again, since a pass at
-# the real clock says nothing about a limit; otherwise it is run again at the real clock under the
-# same preload, and, failing there too, without the preload, up to MAX_RERUNS suites a run. Only a
-# pass under the preload at the real clock names the date: a suite failing on the preload's own
-# cost, as a processor time check can, is named for the preload.
 judge_failed(){
   local name="$1" path="$2" stopped="$3" n="$4" out_rc
   if [ "$stopped" -eq 1 ]; then
@@ -563,10 +572,14 @@ run(){
     return 1
   fi
 
-  summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
-  summary ""
   local name path n=0 outs out stopped paths fired=0
   [ ! -e "$results/run-work/backstop.fired" ] || fired=3
+  if [ "$fired" -eq 0 ]; then
+    summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
+  else
+    summary "Each suite that failed or was stopped with the clock $words; none was run again at the real clock, since the run's backstop had fired:"
+  fi
+  summary ""
   # A listing that fails is said to be one: read as empty, every failed suite would be named as
   # having no file, which is a different fault.
   local tracked unlisted=0; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)" || unlisted=1

@@ -32,8 +32,8 @@ mk_hanging() {
       printf '. "%s/lib/suite-deadline.sh" && SUITE_WALL_POLL=0.2 SUITE_WALL_TIMEOUT=900 suite_deadline_arm\n' "$DIR"
       printf "hang_wait '[ -s \"\$rec\" ]'\n"
     fi
-    printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
     printf 'printf "half a line"\n'
+    printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
     printf "hang_wait '[ -e \"%s.never\" ]'\n" "$4"
     printf ': > "%s"\n' "$4"
     printf 'printf "SUITE-RESULT passed=1 failed=0\\n"\n'
@@ -47,7 +47,7 @@ mk_quick() {
 }
 run_fixture() {
   local root="$1" clock="$2"; shift 2
-  env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS -u HOOK_TESTS_DEADLINE \
+  exec env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS -u HOOK_TESTS_DEADLINE \
     -u HOOK_TESTS_DEADLINE_RESERVE -u HOOK_TESTS_NOW -u HOOK_TESTS_JOB_STARTED -u HOOK_TESTS_RESULTS \
     -u HOOK_TESTS_BACKSTOP_RESERVE -u HOOK_TESTS_BACKSTOP_POLL -u HOOK_TESTS_BACKSTOP_PIDFILE \
     -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB -u GITHUB_WORKSPACE \
@@ -60,8 +60,13 @@ R="$TMPROOT/stop"; C="$R/clock"; mkdir -p "$R"
 printf '100.00 5.00\n' > "$C"
 mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
 mk_quick "$R/suites" quick "$R/quick-ran"
+mkdir -p "$R/results/run-work"; : > "$R/results/run-work/an-earlier-run.lane"
 out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
   HOOK_TESTS_BACKSTOP_PIDFILE="$R/backstop.pid" HOOK_TESTS_RESULTS="$R/results")"; code=$?
+check "an earlier run's records are gone from run-work, so none reads as this run's" "$([ ! -e "$R/results/run-work/an-earlier-run.lane" ] && echo ok || echo "it is still there")"
+grep -q '^STOPPED BY THE RUN: test-quick.sh was not started' "$R"/results/*test-quick.sh.out 2>/dev/null \
+  && check "a suite never started keeps its own output saying so" ok \
+  || check "a suite never started keeps its own output saying so" "results: $(ls "$R/results" 2>/dev/null | tr '\n' ' ')"
 check "a run whose suite the backstop stopped fails" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code: ${out:0:2000}")"
 has "the run says when its backstop will stop what is still running" "run-all-tests: the backstop stops every suite still running 150s before the deadline in HOOK_TESTS_DEADLINE" "$out"
 has "the backstop names the suite still running" "run-all-tests: BACKSTOP: test-hangs.sh was still running 150s before the deadline in HOOK_TESTS_DEADLINE, so it was stopped" "$out"
@@ -106,6 +111,39 @@ out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_T
 has "under the shifted clock's settings, whose sleep in the backstop never returns, the backstop still stops the suite" "run-all-tests: BACKSTOP: test-hangs.sh was still running" "$out"
 check "... before it finished its work" "$([ ! -e "$R/hangs-finished" ] && echo ok || echo "the fixture wrote its marker, so the backstop never fired")"
 has "... because the backstop runs with none of the shifted clock's settings" "FAKETIME=unset FAKETIME_DONT_FAKE_MONOTONIC=unset FAKE_UTIME=unset LD_PRELOAD=unset" "$(cat "$TMPROOT/backstop-env" 2>/dev/null)"
+
+. "$DIR/lib/hang-wait.sh"
+for sig in TERM INT; do
+  R="$TMPROOT/signal-$sig"; C="$R/clock"; mkdir -p "$R"
+  printf '100.00 5.00\n' > "$C"
+  mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
+  set -m
+  run_fixture "$R" "$C" HOOK_TESTS_RESULTS="$R/results" > "$R/out" 2>&1 &
+  rp=$!
+  set +m
+  hang_wait 'grep -q 5000 "$C" 2>/dev/null || ! kill -0 "$rp" 2>/dev/null'
+  kill -"$sig" "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+  grep -q 'half a line' "$R"/results/*test-hangs.sh.out 2>/dev/null \
+    && check "a run stopped by $sig before its backstop keeps the output so far of the suite it was running" ok \
+    || check "a run stopped by $sig before its backstop keeps the output so far of the suite it was running" "results: $(ls -R "$R/results" 2>/dev/null | tr '\n' ' ') out: $(cat "$R/out")"
+  has "... and says the suite had not finished" "test-hangs.sh had not finished when the run was stopped" "$(cat "$R/out")"
+  compgen -G "$R/results/run-work/*.lane" > /dev/null && check "... and keeps its lane among the run's records" ok \
+    || check "... and keeps its lane among the run's records" "results: $(ls -R "$R/results" 2>/dev/null | tr '\n' ' ')"
+done
+
+REAL_CP="$(command -v cp)"
+FAILCP="$TMPROOT/fail-cp-bin"; mkdir -p "$FAILCP"
+cat > "$FAILCP/cp" <<EOF
+#!/bin/sh
+case "\$*" in *run-work*) exit 1 ;; esac
+exec "$REAL_CP" "\$@"
+EOF
+chmod +x "$FAILCP/cp"
+R="$TMPROOT/failcp"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_quick "$R/suites" alone "$R/alone-ran"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_RESULTS="$R/results" PATH="$FAILCP:$PATH")"
+has "a record of the run that could not be copied is named, never kept in silence" "could not be kept in $R/results/run-work:" "$out"
 
 SLOWCAT="$TMPROOT/slow-cat-bin"; mkdir -p "$SLOWCAT"
 cat > "$SLOWCAT/cat" <<EOF

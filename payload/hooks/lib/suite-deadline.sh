@@ -69,6 +69,11 @@
 #   SUITE_WALL_STARTED   the epoch second the clock is counted from. A seam, so a test can put a
 #                        suite past its deadline without waiting it out (L524).
 #   SUITE_WALL_PIDFILE   where the watchdog writes its own pid. A seam, so a test can prove it left.
+#   SUITE_WALL_RECORD    where the watchdog writes its last clock reading each time it looks, and
+#                        that it fired. run-all-tests.sh hands one to each suite, and its backstop
+#                        quotes it when it stops a suite (#5699).
+#   SUITE_WALL_RECORD_OF the suite that record is for. Only that suite, or a copy of it with the same
+#                        text that it runs itself from, writes the record.
 
 # Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
 # caller's folder (claude-config#1104, test-lib-self-locate.sh). The watchdog below, this file run
@@ -165,7 +170,9 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   local limit="${SUITE_WALL_TIMEOUT-${1:-$SUITE_WALL_DEFAULT}}" poll="${SUITE_WALL_POLL:-2}" started="${SUITE_WALL_STARTED:-}"
   local isolated="" scale
   local pidfile="${SUITE_WALL_PIDFILE:-}" record="${SUITE_WALL_RECORD:-}"
-  [ "${SUITE_WALL_RECORD_OF:-}" = "$0" ] || record=""
+  if [ -z "${SUITE_WALL_RECORD_OF:-}" ]; then record=""
+  elif [ "$SUITE_WALL_RECORD_OF" != "$0" ] && ! cmp -s "$0" "$SUITE_WALL_RECORD_OF" 2>/dev/null; then record=""
+  fi
   scale="$(suite_deadline_scale)" || return 2
   unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE SUITE_WALL_RECORD \
     SUITE_WALL_RECORD_OF

@@ -51,6 +51,13 @@
 #                             running job's timeout-minutes, read from its workflow file, counted
 #                             from HOOK_TESTS_JOB_STARTED, and exported so a nested run keeps it
 #   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
+#   HOOK_TESTS_BACKSTOP_RESERVE    seconds before that deadline the backstop (lib/run-backstop.sh)
+#                             names and stops every suite still running, after which no suite or
+#                             recheck starts (default 150, #5699). It arms where the deadline came
+#                             from the CI job, or where this is set; a deadline handed down by the
+#                             run around this one arms none
+#   HOOK_TESTS_BACKSTOP_POLL  how often the backstop looks, in seconds (default 5)
+#   HOOK_TESTS_BACKSTOP_PIDFILE    where the backstop writes its pid, set for tests
 #   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
 #                             unset, the real clock
 #   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
@@ -85,7 +92,10 @@
 #                             claude-sync's pull sets it inside its own deadline, #2758)
 #   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
 #   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
-#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
+#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432).
+#                             However the run ends, its own records (each suite's lane, stop and
+#                             watchdog record, and the backstop's) go to run-work/ there, emptied as
+#                             a run starts, and a suite still running then keeps its output so far
 #   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
 #                             receive starts its deadline from (#4432), holding results=kept or
 #                             results=none for whether that folder holds this run's results.
@@ -434,20 +444,6 @@ slot_named="${HOOK_TESTS_SLOT:-}"
 GHR_CHECK=""
 if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-record-run.sh"; ghr_setup "$root" "$SELF_DIR"; fi
 
-# suite_start SUITE SHARE OUTPUT RECORD [recheck]: the one way a suite is started, its first run and
-# its flake recheck alike, so a recheck sees what its first run saw (claude-config#5102): its share of
-# the run's budget as HOOK_TESTS_SLOTS, and the gh call recording to RECORD when the suite names gh.
-# Called inside the suite's own subshell, because the recording is exported there. A recheck differs
-# from its first run only by what is named here, each held by test-run-all-tests.sh:
-#   HOOK_TESTS_FLAKE_RECHECK=0  a suite that runs this runner rechecks nothing inside a recheck, so a
-#                               suite that fails every time cannot recurse.
-#   SUITE_LOCK_WAIT=0           a recheck waits for no lock: its allowance is set by what the suite
-#                               measured, so one queued behind another run would read as hung (#1297).
-#   GH_CALL_RECORD              the recheck records to a file of its own, named by the caller apart
-#                               from the first run's, so the first run's record is kept whole. Only
-#                               first runs' records are held against the scan (ghr_check), so a
-#                               rechecked suite's calls are counted once.
-# It also runs alone, after every first run has ended, which is what a flake recheck measures.
 suite_start(){
   [ -z "$GHR_CHECK" ] || ghr_arm "$1" "$4"
   if [ "${5:-}" = recheck ]; then
@@ -771,8 +767,9 @@ results_begin(){
     return 0
   fi
   find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.out' -o -name '*.sec' -o -name '*.load' -o -name '*.rc' -o -name '.keeping.*' -o -name suites \) -exec rm -f {} + 2>/dev/null
+  rm -rf "$RESULTS/run-work" 2>/dev/null
   # Checked rather than trusted: a result an earlier run left would read as this run's.
-  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites \) 2>/dev/null | sed -n 1p)"
+  _rb_left="$(find "$RESULTS" -mindepth 1 -maxdepth 1 \( -name '*.rc' -o -name suites -o -name run-work \) 2>/dev/null | sed -n 1p)"
   if [ -n "$_rb_left" ]; then
     echo "run-all-tests: an earlier run's results in $RESULTS could not be removed ($_rb_left), so none of this run's are kept there and a stopped run will say nothing about any suite." >&2
     RESULTS=""
@@ -788,20 +785,37 @@ results_begin(){
 
 # Keeps one finished suite's result, from WORK, each file written beside its place and renamed
 # over it, the exit status last.
-results_keep(){   # results_keep <index> <suite path>
+results_keep(){   # results_keep <index> <suite path> [<part>...]
   [ -n "$RESULTS" ] || return 0
-  local _rk_n _rk_e
+  local _rk_n _rk_e _rk_i="$1" _rk_s="$2"
   _rk_n="$(results_name "$2")"
-  for _rk_e in out sec load rc; do
+  shift 2
+  [ "$#" -gt 0 ] || set -- out sec load rc
+  set -- "$_rk_i" "$_rk_s" "$@"
+  for _rk_e in "${@:3}"; do
     if [ -f "$WORK/$1.$_rk_e" ] && cp "$WORK/$1.$_rk_e" "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null \
        && mv -f "$RESULTS/.keeping.$_rk_n.$_rk_e" "$RESULTS/$_rk_n.$_rk_e" 2>/dev/null; then
       :
     else
       rm -f "$RESULTS/.keeping.$_rk_n.$_rk_e" 2>/dev/null
       echo "run-all-tests: the $_rk_e of ${2##*/} could not be kept in $RESULTS, so it reads there as not finished." >&2
-      return 0
+      return 1
     fi
   done
+}
+
+runner_keep_unfinished(){
+  local _ku_l _ku_i _ku_pid _ku_began _ku_suite
+  for _ku_l in "$WORK"/*.lane; do
+    [ -f "$_ku_l" ] || continue
+    _ku_i="${_ku_l##*/}"; _ku_i="${_ku_i%.lane}"
+    [ ! -e "$WORK/$_ku_i.rc" ] || continue
+    IFS="$(printf '\t')" read -r _ku_pid _ku_began _ku_suite < "$_ku_l" || continue
+    [ -n "$_ku_suite" ] || continue
+    results_keep "$_ku_i" "$_ku_suite" out \
+      && echo "run-all-tests: ${_ku_suite##*/} had not finished when the run was stopped; its output so far is kept in $RESULTS." >&2
+  done
+  return 0
 }
 
 # A record is keyed on the suite's path WITHIN the repo, so the same suite is recognised in a
@@ -1727,10 +1741,17 @@ if [ "$ran" -gt 0 ]; then
     fi
     runner_kill_tree "$$"
     if [ -n "${WORK:-}" ] && [ -n "$RESULTS" ] && [ -d "$WORK" ]; then
-      mkdir -p "$RESULTS/run-work" 2>/dev/null \
-        && find "$WORK" -maxdepth 1 -type f \( -name '*.lane' -o -name '*.stopped' -o -name '*.watch' -o -name '*.stop-pids' -o -name '*.ended' -o -name 'backstop.*' \) \
-          -exec cp {} "$RESULTS/run-work/" \; 2>/dev/null \
-        || echo "run-all-tests: this run's own records of its suites could not be kept in $RESULTS/run-work" >&2
+      runner_keep_unfinished
+      if mkdir -p "$RESULTS/run-work" 2>/dev/null; then
+        _rw_lost=""
+        for _rw_f in "$WORK"/*.lane "$WORK"/*.stopped "$WORK"/*.watch "$WORK"/*.stop-pids "$WORK"/*.ended "$WORK"/backstop.*; do
+          [ -f "$_rw_f" ] || continue
+          cp "$_rw_f" "$RESULTS/run-work/" 2>/dev/null || _rw_lost="$_rw_lost ${_rw_f##*/}"
+        done
+        [ -z "$_rw_lost" ] || echo "run-all-tests: these of this run's own records could not be kept in $RESULTS/run-work:$_rw_lost" >&2
+      else
+        echo "run-all-tests: $RESULTS/run-work could not be made, so none of this run's own records of its suites is kept." >&2
+      fi
     fi
     [ -n "${WORK:-}" ] && rm -rf "$WORK"
     # The Mac's full suite slot, once the suites it was held for are gone (claude-config#2012).
