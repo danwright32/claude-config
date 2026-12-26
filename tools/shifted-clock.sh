@@ -13,16 +13,7 @@
 #                                     goes by the date
 #   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
 #                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
-#                                     into <file>, then count=, parts= and copies=[1] lines for the
-#                                     matrix
-#   shifted-clock.sh named <file> <copies> <suite>...
-#                                     the same deal, with the named suites alone in part 1 and the
-#                                     rest in part 2, then count=2, parts=[1] and copies= lines for
-#                                     1 to 5 copies of part 1; a by-hand run of chosen suites
-#   shifted-clock.sh left <folder>    once a part ends: the process table, the machine's pressure,
-#                                     and every runner's work folder still under
-#                                     SHIFTED_CLOCK_WORK_ROOT (default TMPDIR) copied into <folder>,
-#                                     saying which could not be copied
+#                                     into <file>, then count= and parts= lines for the matrix
 #   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
 #                                     <folder> and print their paths on stdout as LD_PRELOAD takes
 #                                     them (stand in first, colon between), nothing else

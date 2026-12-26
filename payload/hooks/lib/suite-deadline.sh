@@ -69,12 +69,6 @@
 #   SUITE_WALL_STARTED   the epoch second the clock is counted from. A seam, so a test can put a
 #                        suite past its deadline without waiting it out (L524).
 #   SUITE_WALL_PIDFILE   where the watchdog writes its own pid. A seam, so a test can prove it left.
-#   SUITE_WALL_RECORD    where the watchdog writes its last clock reading each time it looks, and
-#                        that it fired. run-all-tests.sh hands one to each suite, and its backstop
-#                        quotes it when it stops a suite (#5699).
-#   SUITE_WALL_RECORD_OF the suite that record is for. Only that suite, or a copy of it with the same
-#                        text that it runs itself from, writes the record.
-
 # Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
 # caller's folder (claude-config#1104, test-lib-self-locate.sh). The watchdog below, this file run
 # rather than sourced, finds kill-tree.sh by it too.

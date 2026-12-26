@@ -2767,8 +2767,11 @@ load when it ended and its exit status, the exit status written last so a suite 
 reads as not finished. `suites` there lists every suite the run found. The runner empties the
 folder only once it holds the full suite slot, so a run queued behind another never empties the
 results of the run ahead of it, and neither variable reaches a suite. A stop of the run does not
-remove anything there; everything else a run leaves is in its work folder, which it removes on the
-way out.
+remove anything there. A run stopped before it finishes, by its backstop, the job's limit or a
+signal, also keeps there the output so far of each suite that had not finished, and says so. On
+the way out every run copies its own records to `run-work/` there, one file at a time, naming any
+that could not be copied, and the next run to take the folder empties `run-work/` first (#5699).
+Everything else a run leaves is in its work folder, which it removes on the way out.
 
 `.hook-tests` names every suite from those results, one line each, `suite<TAB><name><TAB><what it
 said><TAB><seconds>s`, straight after its first line: the runner's verdict (`ok`, `FAIL`, `NOT
@@ -14823,7 +14826,14 @@ while the change is fresh (#4987):
   (`tools/shifted-clock.sh suites`). That check must stay out of any list of required checks, since
   the path filter skips it on every other pull request. By hand: `gh workflow run shifted-clock.yml`,
   with `-f direction='a day behind'` (or `'a year ahead'`) to choose the direction, and
-  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow.
+  `--ref <branch>` to run a branch's copy once any run has made GitHub know the workflow. To run
+  only some suites, `-f suites='payload/hooks/test-a.sh tests/test-b.sh'` runs them alone as one part
+  (`tools/shifted-clock.sh named`), and `-f copies=4` runs exactly four copies of that part at once,
+  up to five. A run of named suites is refused on main, whose every run the night's report reads as
+  the night, so give it `--ref <branch>`. A part that does not pass runs `tools/shifted-clock.sh
+  left`, which keeps the process table, the machine's pressure and each runner work folder still
+  under `SHIFTED_CLOCK_WORK_ROOT` (default `TMPDIR`), naming any file it could not copy, and uploads
+  them with each suite's output as `suite-output-*`.
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
@@ -15296,8 +15306,17 @@ leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before th
 further suite and no flake recheck, and names each suite it did not start as not run (#5699). It looks
 every `HOOK_TESTS_BACKSTOP_POLL` seconds (default `5`) and records its pid in
 `HOOK_TESTS_BACKSTOP_PIDFILE` when that is set. It runs without the shifted clock's preload settings.
-With `HOOK_TESTS_RESULTS` set, the run also keeps its own records of each suite (its lane, its stop
-and its watchdog's last reading) under `run-work/` there, before it removes its work folder.
+With `HOOK_TESTS_RESULTS` set, the run also keeps its own records under `run-work/` there, before it
+removes its work folder: each suite's lane, its stop and its watchdog's last reading, and the
+backstop's own records (`backstop.fired` once it has fired). Each is copied on its own, and any that
+could not be is named. A suite still running when the run is stopped keeps its output so far beside
+the finished suites' results. `run-work/` is emptied as each run starts, so no earlier run's records
+read as this one's.
+
+Each suite's watchdog (`hooks/lib/suite-deadline.sh`) writes its last clock reading, and that it
+fired, to `SUITE_WALL_RECORD`, which the runner hands to every suite, and the backstop quotes it
+when it stops one. Only the suite named in `SUITE_WALL_RECORD_OF`, or a copy with the same text that
+the suite runs itself from, as `tests/test-claude-sync.sh` does, writes it.
 
 </td></tr>
 <tr><td>

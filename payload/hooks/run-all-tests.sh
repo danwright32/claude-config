@@ -50,15 +50,7 @@
 #                             no recheck may run past (#1901). Unset under GitHub Actions, it is the
 #                             running job's timeout-minutes, read from its workflow file, counted
 #                             from HOOK_TESTS_JOB_STARTED, and exported so a nested run keeps it
-#   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
-#   HOOK_TESTS_BACKSTOP_RESERVE    seconds before that deadline the backstop (lib/run-backstop.sh)
-#                             names and stops every suite still running, after which no suite or
-#                             recheck starts (default 150, #5699). It arms where the deadline came
-#                             from the CI job, or where this is set; a deadline handed down by the
-#                             run around this one arms none
-#   HOOK_TESTS_BACKSTOP_POLL  how often the backstop looks, in seconds (default 5)
-#   HOOK_TESTS_BACKSTOP_PIDFILE    where the backstop writes its pid, set for tests
-#   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
+#   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)#   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
 #                             unset, the real clock
 #   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
 #                             record is, has that file's whole number of seconds read as its time in
@@ -92,10 +84,7 @@
 #                             claude-sync's pull sets it inside its own deadline, #2758)
 #   HOOK_TESTS_SLOT_HOLD      seconds a live holder keeps it before a waiter passes it over (2700)
 #   HOOK_TESTS_RESULTS        a folder where each suite's output, seconds and exit status are kept
-#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432).
-#                             However the run ends, its own records (each suite's lane, stop and
-#                             watchdog record, and the backstop's) go to run-work/ there, emptied as
-#                             a run starts, and a suite still running then keeps its output so far
+#                             the moment it ends, which outlives a stop (claude-sync's receive, #4432)
 #   HOOK_TESTS_BEGUN_FILE     a file written once the run holds the full suite slot, which the
 #                             receive starts its deadline from (#4432), holding results=kept or
 #                             results=none for whether that folder holds this run's results.
@@ -783,8 +772,6 @@ results_begin(){
   mv -f "$_rb_tmp" "$RESULTS/suites"
 }
 
-# Keeps one finished suite's result, from WORK, each file written beside its place and renamed
-# over it, the exit status last.
 results_keep(){   # results_keep <index> <suite path> [<part>...]
   [ -n "$RESULTS" ] || return 0
   local _rk_n _rk_e _rk_i="$1" _rk_s="$2"
