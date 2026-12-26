@@ -4518,8 +4518,9 @@ same shape undoes a check (`for f in +n; do bash -n $f x.sh; done`), on main as 
 review's rows showed five more shapes main lets run with no check in them, recorded for an issue
 the same way: a redirect before the command word (`>/dev/null bash x.sh`), `cd -; bash x.sh`,
 `bash /dev/stdin < x.sh`, `jobs -x bash x.sh` and zsh's `=bash x.sh`. Each gets the same verdict
-here with the `-n` as without it. The guard suite has a test of its own for the five, each with
-`/bin/bash` and with a plain `bash` and no other thing on the line (the 55 row test holds three of
+here with the `-n` as without it. The guard suite has a test of its own for the five, with no
+other thing on the line: the first four with `/bin/bash` and with a plain `bash`, and the `=bash`
+shape only as written, since it has one spelling (the 55 row test holds three of
 them, its redirect row beside a setting of PATH). No broken copy of the rule moves that test,
 since the reader finds no script in any of the five, so it carries a control: in the same world
 `/bin/bash -n tools/writes.sh` runs and `/bin/bash tools/writes.sh` is held.
@@ -4560,6 +4561,25 @@ only `/bin/bash` (Dan's decision of 2026-12-25): every one of the 28 recorded ch
 with a plain `bash`, so 0 of the 28 stay and the 4 commands are held as recorded. Respelled with
 `/bin/bash` and nothing else changed, all 28 stay, so the 4 commands run unasked once a session
 writes the check that way.
+
+The hold says so (2026-12-25). Nothing told a session that spelling, so a held command that would
+run unasked with each plain `bash -n` check spelled `/bin/bash -n` now ends with one more
+sentence, for the main session and a subagent alike: "Sent with the check spelled
+`/bin/bash -n tools/x.sh`, this command runs unasked." With several checks it names each. The
+sentence is never decided by matching text. register.ts `respelled` writes `/bin/bash` for each
+plain `bash` before a cluster of e, n, u and x (rules.ts `checksRespelled`), reads both lines with
+mod-kit and goes on only where the two readings differ in nothing but the shell word of commands
+that are now checks (`respelledChecks`), then judges the respelled command as any call is judged
+and adds the sentence only where that judgement is a pass. So a held run of a script, a check by
+another shell, a check whose respelling is still held (a setting on the line, output piped on, a
+screen file after the script) and a line where the respelling would touch a word of another
+command get the hold as it was. A check inside a loop is named as each check the loop runs. Where
+the second judgement fails, the hold is given without the sentence and the failure is logged. The
+4 recorded commands, replayed through the whole guard in its test world with this tree's text of
+the 26 files they check and the folder they `cd` to mapped onto the world's checkout: each is
+held as recorded, each gets the sentence, naming 3, 10, 1 and 14 checks, the 28, and each runs
+when sent respelled. Not measured: the same in the checkouts they ran in, which the records do
+not keep.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

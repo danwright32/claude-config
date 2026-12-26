@@ -2033,6 +2033,24 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
+const PLAIN_BASH_CHECK = /(^|[\s;&|!({])bash(?=[ \t]+-[enux]+[ \t])/g
+export const checksRespelled = (command: string): string => command.replace(PLAIN_BASH_CHECK, '$1/bin/bash')
+
+export const respelledChecks = (before: readonly RunCommand[], after: readonly RunCommand[]): string[] => {
+  if (before.length !== after.length) return []
+  const checks = new Set<string>()
+  for (const [i, a] of after.entries()) {
+    const b = before[i] as RunCommand
+    const restSame = b.words.length === a.words.length && b.words.every((w, j) => j === 0 || w === a.words[j])
+    if (restSame && b.words[0] === a.words[0]) continue
+    if (!restSame || b.words[0] !== 'bash' || !checksSyntax(a)) return []
+    checks.add(a.words.join(' '))
+  }
+  return [...checks]
+}
+
+export const respellHint = (checks: readonly string[]): string => `Sent with the check${checks.length === 1 ? '' : 's'} spelled ${listed(checks.map(c => `\`${c}\``))}, this command runs unasked.`
+
 /**
  * Where the word a command names a script file by puts it (#2855): a word with no expansion as
  * written, `~`, `$HOME` and `${HOME}` as the home folder, `$PWD` as the folder it runs in, and

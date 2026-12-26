@@ -586,7 +586,7 @@ test("#5709: a screen file named after the script of a /bin/bash -n check is hel
   expect(w.ran.length).toBe(runs.length)
 })
 
-test('#5709: the five shapes main lets run with no check in them (a redirect before the command word, cd - before it, a script on standard input by name, jobs -x and a first word starting with =) get the same verdict with the -n as without it, in both spellings of the shell, so the reading of a check is never what lets one run', withKit, async ($, on) => {
+test('#5709: the five shapes main lets run with no check in them (a redirect before the command word, cd - before it, a script on standard input by name, jobs -x and a first word starting with =) get the same verdict with the -n as without it, the first four in both spellings of the shell and the =bash shape as written, its one spelling, so the reading of a check is never what lets one run', withKit, async ($, on) => {
   world($, on, { files: SWAP_FILES })
   const verdict = async (command: string) => {
     const said = refusalOf(await call($, { tool: 'Bash', command }))
@@ -777,4 +777,51 @@ test("#5709, the 69 rows of review 4's probe of round 8: an option that is no cl
   }
   expect(wrong).toEqual([])
   expect(held.length + runs.length + heldSinceAPlainBashIsLookedUpOnPath.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + runsWithNoCheckInIt.length).toBe(69)
+})
+
+test('#5709: a held command that would run unasked with each plain bash -n check spelled /bin/bash -n is told so in one sentence naming each check as to send it, the main session and a subagent alike, and the command sent that way runs; a held run of a script, a check whose respelling is still held and a line the respelling would change anywhere else are told nothing more', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const SENTENCE = /Sent with the checks? spelled .*?, this command runs unasked\./
+  const told = async (command: string, extra: Record<string, unknown> = {}) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+    return { command, held: said !== '', hint: SENTENCE.exec(said)?.[0] ?? '' }
+  }
+  const one = (check: string) => `Sent with the check spelled \`${check}\`, this command runs unasked.`
+  const hinted: [command: string, hint: string][] = [
+    ['bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
+    ['bash -nx tools/writes.sh', one('/bin/bash -nx tools/writes.sh')],
+    ['cd tools && bash -n writes.sh && echo syntax ok', one('/bin/bash -n writes.sh')],
+    ['git status --short; bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
+    ['/bin/bash -n tools/lib.sh; bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
+    ['bash -n tools/writes.sh && bash -n tools/lib.sh', 'Sent with the checks spelled `/bin/bash -n tools/writes.sh` and `/bin/bash -n tools/lib.sh`, this command runs unasked.'],
+    ['for f in tools/writes.sh tools/lib.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done', 'Sent with the checks spelled `/bin/bash -n tools/writes.sh` and `/bin/bash -n tools/lib.sh`, this command runs unasked.'],
+  ]
+  for (const [command, hint] of hinted) {
+    expect(await told(command)).toEqual({ command, held: true, hint })
+    expect(await told(command, { agentId: 'agent-a1' })).toEqual({ command, held: true, hint })
+    const respelled = command.replace(/(^|[ ;])bash -n/g, '$1/bin/bash -n')
+    expect(await told(respelled)).toEqual({ command: respelled, held: false, hint: '' })
+  }
+  expect(w.ran.length).toBe(hinted.length)
+  const checked = async (command: string) => SENTENCE.exec(String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? ''))?.[0] ?? ''
+  expect(await checked('bash -n tools/writes.sh')).toBe(one('/bin/bash -n tools/writes.sh'))
+  expect(await checked('bash tools/writes.sh')).toBe('')
+  const notHinted = [
+    'bash tools/writes.sh',
+    'sh -n tools/writes.sh',
+    'bash -n +n tools/writes.sh',
+    'X=1; bash -n tools/writes.sh',
+    'bash -n tools/writes.sh && bash tools/writes.sh',
+    'bash -n tools/writes.sh app/page.tsx',
+    'bash -n tools/writes.sh | tail -3',
+    'bash -n tools/writes.sh 2>&1',
+    'bash(){ sh "$2"; }; bash -n tools/writes.sh',
+    'echo then bash -n later; bash -n tools/writes.sh',
+    'bash -n tools/writes.sh; sh -c "cd tools; bash -n writes.sh"',
+  ]
+  for (const command of notHinted) {
+    expect(await told(command)).toEqual({ command, held: true, hint: '' })
+    expect(await told(command, { agentId: 'agent-a1' })).toEqual({ command, held: true, hint: '' })
+  }
+  expect(w.ran.length).toBe(hinted.length)
 })
