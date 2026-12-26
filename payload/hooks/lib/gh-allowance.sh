@@ -905,7 +905,8 @@ gha_gh(){
   gha__one "This call was not made." "$@"
 }
 
-# RUN AS A COMMAND, for the Python twin and claude-sync, which do not source this file:
+# RUN AS A COMMAND, for the Python twin, which does not source this file (claude-sync sources it,
+# through merged-prs.sh, so the Slack drafts gate walks it once, claude-config#5757):
 #   call ARGS...                   gha_gh ARGS...; exits with its exit
 #   floor [LIMIT]                  the floor for a bucket of LIMIT (5000)
 #   stop-exit WHAT                 gha_stop_exit WHAT

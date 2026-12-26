@@ -93,6 +93,7 @@ PAYLOAD="$SYNC_REPO/payload"
 # gh-allowance.sh, claude-config#4841). Set once, so every such read of the process shares one stop,
 # and with a random part, since the system hands a process id out again and a later process must
 # not take up this one's stop. A run a caller named is kept.
+GHA_RUN_NAMED="${GHA_RUN:+1}"
 : "${GHA_RUN:=claude-sync.$$.$RANDOM$RANDOM}"
 
 # ---- the one over-cap rule, shared with the suite that enforces it (claude-config#370) ----
@@ -221,6 +222,11 @@ else
   WHOLE_NUMBER_MISSING="lib/whole-number.sh, which reads whole number settings, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks. Restore it with git checkout -- payload/hooks/lib/whole-number.sh"
   whole_above_zero(){ return 1; }
 fi
+MERGED_PRS_LOADED=""
+if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
+  MERGED_PRS_LOADED=1
+fi
+[ -n "$GHA_RUN_NAMED" ] || export -n GHA_RUN
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac
 TOKEN="__CLAUDE_HOME__"
 MERGED_RULE_FILES=""   # rule files merged this run (see merge_rule_files)
@@ -13807,11 +13813,17 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
   fi
 }
 
-floor_keeping_gh(){
-  local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
-  FLOOR_GH=("$(sync_gh)")
-  [ ! -f "$lib" ] \
-    || FLOOR_GH=(env GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib" call)
+floor_gh(){   # $1 = seconds each gh call is bounded by, 0 for none; then gh's words
+  local bound="$1"; shift
+  if declare -F gha_gh >/dev/null; then
+    ( FLOOR_GH_BOUND="$bound" GH_ALLOWANCE_GH=floor_gh_run GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 gha_gh "$@" )
+  else
+    FLOOR_GH_BOUND="$bound" floor_gh_run "$@"
+  fi
+}
+floor_gh_run(){
+  if [ "${FLOOR_GH_BOUND:-0}" = 0 ]; then "$(sync_gh)" "$@"; return; fi
+  BOUND_GROUP=1 run_bounded "$FLOOR_GH_BOUND" "$(sync_gh)" "$@"
 }
 
 # One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
@@ -13838,10 +13850,7 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   # retried with backoff would
   # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
   local ask=(run_bounded "$SYNC_PR_TIMEOUT" "$gh")
-  if [ -z "${2:-}" ]; then
-    floor_keeping_gh
-    ask=("${FLOOR_GH[@]}")
-  fi
+  [ -n "${2:-}" ] || ask=(floor_gh 0)
   local err said="" rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
   out="$("${ask[@]}" api "repos/$slug/commits/$1/check-runs" --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
@@ -13914,10 +13923,9 @@ refresh_trend_alarm(){
   case "$asked" in ''|*[!0-9]*) asked=0 ;; esac
   if [ "$asked" -le "$now" ] && [ "$((now - asked))" -lt "${SYNC_OWN_PUSH_ASK_EVERY:-60}" ]; then return 0; fi
   printf '%s\n' "$now" 2>/dev/null > "$TREND_ALARM_FILE-asked" || true
-  floor_keeping_gh
   while IFS= read -r c; do
     [ "$c" != "$seen" ] || return 0
-    out="$(BOUND_GROUP=1 run_bounded "$SYNC_PR_TIMEOUT" "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
+    out="$(floor_gh "$SYNC_PR_TIMEOUT" api "repos/$slug/commits/$c/status" \
       --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" || out=""
     if [ "${out%%$'\n'*}" != read ]; then
       echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
@@ -13965,7 +13973,7 @@ ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance
   local gh reading remaining reset now when said
   # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
   if [ "${1:-}" = "allowance-floor" ]; then
-    said="$(GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" said 2>/dev/null || true)"
+    said="$(declare -F gha__command >/dev/null && gha__command said 2>/dev/null || true)"
     [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
     printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
     return 0
@@ -17977,7 +17985,7 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
-    if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
+    if [ -n "$MERGED_PRS_LOADED" ]; then
       # A notice, read on every run that finds such a checkout, so it keeps the allowance floor
       # kept for merges, which the list keeps only for a caller that asks (claude-config#4841).
       MERGED_PRS_FLOOR=1
