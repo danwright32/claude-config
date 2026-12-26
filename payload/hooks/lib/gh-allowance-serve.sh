@@ -10,7 +10,7 @@
 # the reader could tell what any variable holds after it.
 #
 # Each request runs in a subshell of the helper, which starts from the helper's state as
-# gh-allowance.sh left it, takes the caller's environment and folder, and runs gha_checkpoint_command.
+# gh-allowance-checkpoint.sh left it, takes the caller's environment and folder, and runs gha_checkpoint_command.
 #
 # The helper is started with its requests on standard input, its answers on standard output, and
 # the Python process's own standard input as its standard error, since those are the descriptors a
