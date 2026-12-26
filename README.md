@@ -20571,15 +20571,20 @@ GitHub. An enrolled session with a goal is kept working overnight (#844): each S
 the overnight rules, which carry its goal and tell it to claim only the goal's issues (or its
 milestone's open issues) with `next`, or, for a goal naming no issue, to work the task in a worktree
 of its own and note each step as `progress`, counted by its own counter on disk, until a circuit
-breaker (3 blocks or 20 active minutes with no new commit, claim or note; a commit is one on the
-claim's `sleep/N` branch or in its reserved worktree, whoever made it, #1119), the night's cap, the
-weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
+breaker (3 blocks or 20 active minutes with no new commit, merge, claim or note), the night's cap,
+the weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
 it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
 own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no
 idle turn: the session rests, unblocked, until that work's report starts it or ten minutes pass,
 each rest counted against the night's cap, and the breaker counts
-afresh from it (#2511, `hooks/busy.ts`); a claim is parked
+afresh from it (#2511, `hooks/busy.ts`). With a claim or without one (#5787), a commit counts where
+the session or one of its agents made it tonight: in the worktree the session works in, or in any
+other worktree one of their commands committed in, and on a held claim also on its `sleep/N` branch
+or in its reserved worktree, whoever made it (#1119). A merge counts for a pull request the session
+opened or ran the merge of, once GitHub gives the time it merged. The primary checkout is shared by
+every session, so a commit there counts for none, and what could not be read is named in the
+breaker's own words; a claim is parked
 after 2 attempts or 2 active hours, each claim the session holds timed from its own start, and a
 `sleep_note` done note naming an issue ends the writer's own claim on it, so finished work is
 neither timed nor parked (#3330); a rate limit or server error is waited out at waits of five,
@@ -23358,7 +23363,9 @@ asked, and lists it under Needs a look when one session asked more than two.
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,
 two refused pushes, a permission prompt approved and one refused, a `/goal` that keeps blocking a
 session that is not a worker but never a worker the driver has let stop, a session with no goal let
-stop at once, a session kept working through the one issue its goal names by the overnight driver, the notes in the report, and `/wake` with its morning turn. The
+stop at once, a session with no claim kept going by a commit it or its subagent makes in a worktree
+(#5787), a session kept working through the one issue its goal names by the overnight driver, the
+notes in the report, and `/wake` with its morning turn. The
 model's answers come from a scripted stand-in, so it costs nothing and runs in every local test run
 (`SLEEP_REAL_ENGINE=0` skips it); CI has no Claude Code, so there it says UNMEASURED. What it cannot
 show, only a real night measures: an interactive session enrolled by `/sleep`, an idle worker
