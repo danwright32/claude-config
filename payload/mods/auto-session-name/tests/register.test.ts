@@ -1649,4 +1649,18 @@ test('a switch where the conversation cannot be read sets the current name again
   await looks(w)
   expect(args(w)).toEqual(['Mod made this'])
   expect(w.prompts.length).toBe(0)
+  expect(w.debug.join('\n')).toContain('the conversation could not be read (transcript unavailable), so the current name is set again')
+})
+
+test('a switch where the conversation cannot be read and there is no name says nothing is set (#5772)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, messagesThrow: true })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await turnEnds($)
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual([])
+  expect(w.debug.join('\n')).toContain('the conversation could not be read (transcript unavailable), and there is no current name to set again')
 })

@@ -251,7 +251,7 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
   const at = await $.clock.now()
   if (plan === 'fresh') {
     const messages = await $.session.messages().catch(err => {
-      debug($, `the conversation could not be read, so the current name is set again (${errText(err)})`)
+      debug($, `the conversation could not be read (${errText(err)}), ${shown ? 'so the current name is set again' : 'and there is no current name to set again'}`)
       return []
     })
     if (!hasExchange(messages, rec.dans ?? NO_DANS)) plan = shown ? 'again' : 'none'
