@@ -1,21 +1,3 @@
-// Sleep mode's morning reminder (#1107). Dan, 2026-10-12 and 13: "Can you make it so when I enter
-// sleep mode, the manual steps panel pops up with a step to rescue the night's findings?" and,
-// choosing the morning reminder reading: "Basically I want a way to remember in the morning to review
-// the issues." So /sleep pins one step on the manual steps card, and it comes off only once the
-// morning review has happened: the wake pickers answered, or a night with nothing proposed, said so.
-// Never by time, and never by a wake that offered him nothing to answer (a phone wake whose pickers
-// he never saw).
-//
-// #1283 reverses that. Dan, 2026-10-17: "manual step only comes up on the chat that I entered sleep
-// mode in. It should be on every session and it should be completed automatically when I exit sleep
-// mode", and "sleep mode ending shouhld be the review of the night automatically". Ending sleep, by
-// any route, is the review: every session then puts its own questions and approvals to him as
-// pickers (#1285). So the step says waking is the whole of it, is pinned in every live session while
-// asleep, and comes off everywhere once the night has ended, never gated on pickers answered.
-//
-// The step sits in every session's card, so whether the night has ended is kept on disk beside the
-// sleep record (`morning-review.json`), and every session takes the step off its own card once it
-// reads that it has. Only the decisions live here; register.ts carries them out.
 
 /** The heading of a card made for the step alone, when no card is pinned at bedtime. */
 export const MORNING_HEADING = 'The morning after sleep mode'
