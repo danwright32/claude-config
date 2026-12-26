@@ -626,7 +626,7 @@ check_not "and no pass is said" "whole repository suites passed" "$OUT"
 echo "a part the pick left out is held against the branch, whatever picked the others (claude-config#5668)"
 mk_split splitunpicked
 widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too"
-cp -R "$DIR/lib" "$W/lib-short"
+cp -RL "$DIR/lib" "$W/lib-short"
 printf '%s\n' 'touched_suites_whole(){ awk -F"\t" '"'"'FILENAME == ARGV[1] { if (!($1 in w)) w[$1] = $2; next } ($0 in w) { print $0 "\t" w[$0] }'"'"' "$2" "$3"; }' >> "$W/lib-short/touched-suites.sh"
 OUT="$(bash "$W/lib-short/pr-opening-check.sh" --dir "$REPO" 2>&1)"; RC=$?
 check "(fixture) a pick that takes a suite's parts one by one runs the suite file alone" "Running 3 whole repository suites" "$OUT"
