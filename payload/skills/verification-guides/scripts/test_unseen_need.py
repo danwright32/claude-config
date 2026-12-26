@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_check as mc
 import test_merge_check as t
@@ -184,6 +185,17 @@ class UnseenNeed(unittest.TestCase):
         self.assertEqual((left["passed"], left["need"]["decision"]), (False, "unread"))
         self.assertIn("next count", left["need"]["why"])
         self.assertEqual(len(self.count(self.now + t.DAY)["judged"]), 3)
+
+    def test_merges_that_can_never_be_read_do_not_keep_the_others_from_being_judged(self):
+        dead = mc.UNSEEN_ASKS + 2
+        for n in range(100, 100 + dead + 3):
+            self.old_line(n, t.T0 + n)
+            self.merged(n, t.T0 + n, DOCS)
+            if n < 100 + dead:
+                self.broken["pr view %d" % n] = "gh: Not Found (HTTP 404)"
+        for turn in range(12):
+            self.count(self.now + turn * v.TALLY_UNSEEN_RETRY_S * 6)
+        self.assertEqual([self.latest(n)["passed"] for n in range(100 + dead, 103 + dead)], [True] * 3)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,3 @@
-"""Dan's answers in a picker that lets one pull request merge, read from the session he gave them in
-and pointed to by a record, for each gate that asks one (lesson-merge.py, check-edit-merge.py)."""
 import json
 import os
 import re
@@ -10,8 +8,6 @@ SHA = re.compile(r"^[0-9a-f]{64}$")
 
 def approval():
     import importlib.util
-    # Loading a lib file with bytecode on would leave a __pycache__ in a folder the sync carries
-    # (#2600).
     sys.dont_write_bytecode = True
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "db-apply-approval.py")
     spec = importlib.util.spec_from_file_location("db_apply_approval", path)
@@ -25,7 +21,6 @@ class Answers:
         self.source, self.yes, self.no, self.record_name = source, yes, no, record_name
 
     def picker(self, asked):
-        """(repo, pr, sha256, question) of a picker's input when it is the form's, else None."""
         meta = asked.get("metadata")
         questions = asked.get("questions")
         if not isinstance(meta, dict) or not isinstance(questions, list) or len(questions) != 1:
@@ -43,8 +38,6 @@ class Answers:
         return (repo.lower(), pr, sha, question)
 
     def read(self, transcript, session):
-        """(answers, why some were not taken, the error that stopped the read or ''): the form's
-        pickers Dan answered YES in one session of one transcript, each as picker gives it."""
         unread = []
         try:
             asks = approval().answered_asks(transcript, session, self.source, self.yes, unread)
@@ -54,8 +47,6 @@ class Answers:
         return answers, "; ".join(sorted(set(w for _, w in unread))), ""
 
     def from_transcript(self, transcript, session):
-        """(answers, why not): the form's pickers Dan answered YES in this session, each as
-        picker gives it, and what could not be read, in words, or ''."""
         if not transcript or not session:
             return [], ""
         answers, why, error = self.read(transcript, session)
@@ -64,8 +55,6 @@ class Answers:
         return answers, why
 
     def on_record(self, folder):
-        """The record's lines, each (repository, number, digest, question, transcript, session); the
-        last two are '' on a line that names none."""
         out = []
         try:
             with open(os.path.join(folder, self.record_name), "r", encoding="utf-8", errors="replace") as f:
@@ -84,10 +73,6 @@ class Answers:
         return out
 
     def backed(self, lines):
-        """(the answers among the record's lines that are his, why each other line is not). A line is
-        his answer only when the transcript it names, read again here, holds the picker he answered
-        YES with the line's own repository, number, digest and question (lesson-merge.py, A LINE
-        ON THE RECORD IS A POINTER). Each transcript is read once."""
         answers, why, read = [], [], {}
         for repo, pr, sha, question, transcript, session in lines:
             if not transcript or not session or not os.path.isabs(transcript):
@@ -105,22 +90,18 @@ class Answers:
         return answers, sorted(set(why))
 
     def keep(self, folder, answers, transcript, session):
-        """Appends to the record each answer it does not hold, with the transcript and the session it
-        was read in. Raises OSError when it cannot."""
         where = (os.path.abspath(transcript), session)
         have = set(self.on_record(folder))
-        new = [a + where for a in answers if a + where not in have]
+        new = [a + where for a in dict.fromkeys(answers) if a + where not in have]
         if not new:
             return 0
         os.makedirs(folder, mode=0o700, exist_ok=True)
         import time
         text = "".join(json.dumps({"repo": r, "pr": p, "sha256": s, "question": q, "transcript": t, "session": i,
                                    "at": int(time.time())}, ensure_ascii=True) + "\n"
-                       for r, p, s, q, t, i in dict.fromkeys(new))
+                       for r, p, s, q, t, i in new)
         fd = os.open(os.path.join(folder, self.record_name), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            # "strict": the record holds the question Dan read, and the next judge compares it word for
-            # word, so nothing written there may be replaced. ensure_ascii above makes it ASCII already.
             os.write(fd, text.encode("ascii", "strict"))
         finally:
             os.close(fd)

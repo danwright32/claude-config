@@ -633,6 +633,12 @@ def stop_longest_s(timeouts):
     return stop_wait_s(timeouts) + timeouts["stop_s"] * 2 + KILLED_WAIT_S + COLLECT_S
 
 
+def run_longest_s(timeouts):
+    starting = (egress.CODESIGN_MAX_S + timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])
+                + len(egress.CANARY_PARTS) * egress.CANARY_RUN_MAX_S)
+    return int(starting + timeouts["setup_s"] + timeouts["max_run_s"] + stop_longest_s(timeouts))
+
+
 def cut_off_longest_s(timeouts):
     return timeouts["stop_s"] + LAST_WALK_WAIT_S + listing_s(0) + CUT_OFF_ROOM_S
 
@@ -1724,8 +1730,9 @@ def run_project_command(rdir, rec, cmd, timeout_s, though_unnamed=False):
     except egress.Unavailable as e:
         return "not-run", "it would have run under no profile, so it was not run: %s" % e
     try:
-        p, gate = start_held(wrap, "command", cmd, cwd=rec["worktree"], env=marked_env(rec, "command"),
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        env, gate = marked_env(rec, "command"), Gate()
+        p = start_held(gate, wrap, "command", cmd, cwd=rec["worktree"], env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     except OSError as e:
         return "not-run", str(e)
     with p:
@@ -2296,8 +2303,8 @@ class NotNamed(Exception):
 
 
 class Gate:
-    def __init__(self, fd):
-        self.fd = fd
+    def __init__(self):
+        self.waits, self.fd = os.pipe()
 
     def release(self, go=True):
         fd, self.fd = self.fd, None
@@ -2312,17 +2319,15 @@ class Gate:
             os.close(fd)
 
 
-def start_held(wrap, name, cmd, args=(), *, cwd=None, **popen):
-    r, w = os.pipe()
+def start_held(gate, wrap, name, cmd, args=(), *, cwd=None, **popen):
     try:
-        child = subprocess.Popen(list(wrap) + ["/bin/sh", "-c", HELD_START, name, "/dev/fd/%d" % r, cmd, "sh"]
-                                 + list(args), pass_fds=(r,), cwd=cwd, **popen)
+        return subprocess.Popen(list(wrap) + ["/bin/sh", "-c", HELD_START, name, "/dev/fd/%d" % gate.waits, cmd, "sh"]
+                                + list(args), pass_fds=(gate.waits,), cwd=cwd, **popen)
     except BaseException:
-        os.close(w)
+        gate.release(go=False)
         raise
     finally:
-        os.close(r)
-    return child, Gate(w)
+        os.close(gate.waits)
 
 
 def name_serve(rdir, proc, gate, monitor):
@@ -2339,7 +2344,8 @@ def name_serve(rdir, proc, gate, monitor):
 
 
 def run_drive_helper(rdir, wrap, cmd, args, *, cwd, env=None):
-    helper, gate = start_held(wrap, "drive", cmd, args, cwd=cwd, env=env)
+    gate = Gate()
+    helper = start_held(gate, wrap, "drive", cmd, args, cwd=cwd, env=env)
     with helper:
         try:
             named = tie_root(rdir, helper.pid, "run", "a drive helper")
@@ -2382,9 +2388,9 @@ def run_setup(rdir, rec, doc, monitor, asked):
         if monitor is not None:
             # As around serve's start: setup's first connections could all fall between two beats.
             monitor.beat_now()
-        child, gate = start_held(wrap, "setup", doc["commands"]["setup"], cwd=rec["worktree"],
-                                 env=marked_env(rec, "setup"), start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        env, gate = marked_env(rec, "setup"), Gate()
+        child = start_held(gate, wrap, "setup", doc["commands"]["setup"], cwd=rec["worktree"], env=env,
+                           start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     why, gone = None, False
     try:
         if monitor is not None:
@@ -2554,9 +2560,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 # two of them (claude-config#3576). The second waits until serve is in the receipt.
                 if not unavailable:
                     monitor.beat_now()
-                proc, hold = start_held(wrap or [], "serve", doc["commands"]["serve"], cwd=rec["worktree"],
-                                        env=marked_env(rec, "run"), start_new_session=True,
-                                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                env, hold = marked_env(rec, "run"), Gate()
+                proc = start_held(hold, wrap or [], "serve", doc["commands"]["serve"], cwd=rec["worktree"], env=env,
+                                  start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
+                                  stderr=subprocess.STDOUT)
                 name_serve(rdir, proc, hold, None if unavailable else monitor)
                 if not unavailable:
                     monitor.beat_now()
@@ -2641,7 +2648,7 @@ def project_of(repo):
 
 def take_turn(home, repo, limit_s, give_up):
     lock_fd = os.open(repo_lock(home, project_of(repo)), os.O_RDWR | os.O_CREAT, 0o600)
-    waited = 0
+    waited, first = 0, None
     try:
         while True:
             try:
@@ -2649,6 +2656,8 @@ def take_turn(home, repo, limit_s, give_up):
                 return lock_fd
             except BlockingIOError:
                 ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
+            if ahead != first:
+                waited, first = 0, ahead
             if give_up():
                 v.fail("run-busy", "told to stop while waiting for run %s of the same project as %s, so no run was"
                        " started" % (ahead or "unknown", repo))
@@ -2813,7 +2822,11 @@ def text_at(repo, sha, path):
 
 def guides_from_base(repo, base, sha, doc, wanted):
     held = text_at(repo, base, v.AREAS_PATH)
-    on_base = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+    try:
+        on_base = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+    except v.VerificationError as e:
+        v.fail("base-areas-invalid", "%s at the base commit %s is malformed, so which guide judges this run cannot be"
+               " told: %s" % (v.AREAS_PATH, base[:7], "; ".join(m for _, m in e.problems[:3])))
     out = {}
     for area in doc["areas"]:
         name = area["name"]
@@ -2866,8 +2879,7 @@ def start(repo, sha, areas_csv, scripts_of=None, base=None, give_up=lambda: Fals
     lifeline = caller_lifeline()
 
     home = v.verification_home()
-    longest = doc["timeouts"]["setup_s"] + doc["timeouts"]["max_run_s"] + doc["timeouts"]["stop_s"]
-    lock_fd = take_turn(home, repo, int(longest), give_up)
+    lock_fd = take_turn(home, repo, run_longest_s(doc["timeouts"]), give_up)
     try:
         older = held_by_an_older_run(home, repo)
     except OSError as e:

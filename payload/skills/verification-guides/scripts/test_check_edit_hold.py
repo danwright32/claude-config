@@ -15,7 +15,7 @@ tearDownModule = children.end_of_suite
 
 CID, OLD = tm.CHECKS[0]
 NEW = "The list shows every sent invoice, newest first."
-EDIT = {"area": "invoices", "id": CID, "old": OLD, "new": NEW}
+EDIT = {"area": "invoices", "id": CID, "old": OLD, "new": NEW, "was": "fail"}
 GUIDE_PATH = ".claude/verification/guides/invoices.md"
 
 
@@ -26,8 +26,6 @@ def failing(sha=tm.HEAD, result="pass", new=NEW):
 
 
 class AnEditedCheckTheAppNowFails(unittest.TestCase):
-    """What a merge does when main's check fails and the pull request rewrites that check (#5686)."""
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -88,9 +86,29 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
         self.f.comments = [tm.comment(rec)]
         self.assertEqual(tm.kinds(self.f.judge()), ["failing-record"])
 
-    def test_he_is_never_asked_on_a_run_that_proves_nothing(self):
+    def test_a_run_with_another_fault_is_no_run_to_ask_him_on_and_the_merge_is_held_for_a_new_one(self):
         self.f.receipt(tm.RID, tm.HEAD, egress={"verdict": "unmeasured", "why": "no monitor"})
-        self.assertEqual(sorted(tm.kinds(self.f.judge())), ["egress-unmeasured", "failing-record"])
+        for mode in ("block", "warn"):
+            with self.subTest(mode):
+                self.f.areas["mode"] = mode
+                out = self.f.judge()
+                self.assertEqual((out["decision"], sorted(tm.kinds(out))),
+                                 ("refuse", ["check-edit-untried", "egress-unmeasured"]))
+                self.assertIn("run invoices again at %s" % tm.HEAD[:7], out["text"])
+
+    def test_a_check_the_run_never_reached_is_said_as_that_and_never_as_one_the_app_fails(self):
+        rec = failing()
+        rec["checks"][0].update(result=tm.v.UNREACHED, blame=None)
+        self.f.comments = [tm.comment(rec)]
+        self.assertEqual(self.f.judge(), {"approval": {"edits": [dict(EDIT, was=tm.v.UNREACHED)]}})
+
+    def test_the_step_that_mends_a_check_stands_beside_one_the_pull_request_rewrites(self):
+        rec = failing(result="fail")
+        rec["checks"][1].update(result="fail", blame="code")
+        self.f.comments = [tm.comment(rec)]
+        said = self.f.judge()["problems"][0]["message"]
+        self.assertIn("fails the new wording of C1", said)
+        self.assertIn("Fix the app", said)
 
     def test_wording_changed_after_the_run_is_run_again_before_he_is_asked(self):
         self.said(sha=tm.OLD)

@@ -9,10 +9,14 @@ import time
 import unittest
 from unittest import mock
 
+sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import children
 import run_session
 import verification as v
 from run_fixture import RunFixture, git
+
+tearDownModule = children.end_of_suite
 
 
 class RunsTakeTurns(RunFixture):
@@ -22,10 +26,7 @@ class RunsTakeTurns(RunFixture):
 
     def tearDown(self):
         if self.second is not None:
-            self.second.kill()
-            self.second.wait()
-            self.second.stdout.close()
-            self.second.stderr.close()
+            children.REGISTRY.stop(self.second)
             self.started = sorted(os.listdir(os.path.join(self.home, "receipts")))
         super().tearDown()
 
@@ -36,9 +37,9 @@ class RunsTakeTurns(RunFixture):
 
     def waiting(self, repo, sha):
         env = dict(self.env(), VERIFICATION_TIME_SCALE="0.02")
-        self.second = subprocess.Popen(self.cli("start", "--repo", repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
-                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                       pass_fds=self.tie[:1])
+        self.second = children.start(
+            self, self.cli("start", "--repo", repo, "--sha", sha, "--base", sha, "--areas", "invoices"), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=self.tie[:1])
         return self.second
 
     def test_a_run_from_another_worktree_waits_for_the_one_ahead_and_then_serves(self):
@@ -75,7 +76,7 @@ class RunsTakeTurns(RunFixture):
 
 
 class Turn(unittest.TestCase):
-    def turn(self, free_after, limit=600, give_up=lambda: False):
+    def turn(self, free_after, limit=600, give_up=lambda: False, ahead=lambda tried: b"run-ahead"):
         tries, said = [], []
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
@@ -89,7 +90,7 @@ class Turn(unittest.TestCase):
                 mock.patch.object(run_session, "nap", lambda s: None), \
                 mock.patch.object(run_session, "project_of", lambda repo: repo), \
                 mock.patch.object(run_session, "say", said.append), \
-                mock.patch.object(run_session.os, "pread", lambda fd, n, at: b"run-ahead"):
+                mock.patch.object(run_session.os, "pread", lambda fd, n, at: ahead(len(tries))):
             try:
                 os.close(run_session.take_turn(home.name, "/a/project", limit, give_up))
                 return "taken", said
@@ -104,6 +105,21 @@ class Turn(unittest.TestCase):
         self.assertEqual(got, "taken")
         self.assertGreaterEqual(len(said), 10)
         self.assertTrue(all("run-ahead" in line for line in said))
+
+    def test_each_run_that_goes_ahead_gets_the_whole_limit_of_its_own(self):
+        most = 600 // run_session.TURN_POLL_S
+        got, _said = self.turn(3 * most, ahead=lambda tried: b"run-%d" % ((tried - 1) // most))
+        self.assertEqual(got, "taken")
+
+    def test_one_run_that_holds_the_app_past_the_limit_still_ends_the_wait(self):
+        got, _said = self.turn(3 * (600 // run_session.TURN_POLL_S))
+        self.assertEqual(got[0][0], "run-busy")
+        self.assertIn("waited 10 minutes", got[0][1])
+
+    def test_the_limit_covers_a_run_that_is_slow_to_start_and_slow_to_stop(self):
+        t = dict(v.TIMEOUT_DEFAULTS)
+        self.assertGreaterEqual(run_session.run_longest_s(t), t["egress_s"] + t["setup_s"] + t["max_run_s"]
+                                + run_session.stop_longest_s(t))
 
     def test_a_caller_told_to_stop_ends_the_wait(self):
         asked = iter([False, False, True])

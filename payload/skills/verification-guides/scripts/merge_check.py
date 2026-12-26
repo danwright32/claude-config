@@ -108,8 +108,8 @@ CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#
   is left out). A repository is read as the active gh
   account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
   running, added, judged, skipped, error}]: `running` is a count another process already has in hand, which
-  this one leaves alone. Exit 0 when every count was whole and 4 when a read failed, which adds
-  nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
+  this one leaves alone. Exit 0 when every count was whole and 4 when the list of merges or its areas.json could not be read,
+  which adds nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
   count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
   printing nothing, while the count still runs or once it ended well, and 4 with the exit said on
   stderr when it failed inside that look. That is how hooks/verification-tally-notice.sh starts it.
@@ -123,7 +123,8 @@ item), guide-fault (the runner blames the guide for a failing check), check-unre
 got to see it), each counted apart in the tally and none a pass (#5697), record-not-base-guide,
 base-guide-changed (the run was judged by an older copy of the base branch's guide),
 check-edit-unapproved (a check this pull request rewrites did not pass, the app meets the new
-wording, and Dan has not approved that wording), check-edit-untried (that wording changed after the run),
+wording, and Dan has not approved that wording), check-edit-untried (that wording changed after the run,
+or the run has another fault, so the area is run again before he is asked),
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
 receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
@@ -717,21 +718,23 @@ class _Verdict:
         return asked or self.finish(mode, touched)
 
     def hold(self, mode, touched):
-        """What the hook must ask before the answer, or None: Dan's word on the checks this pull request
-        rewrites where they are all that is wrong (#5686). His answer comes back in approval.json."""
-        held = []
+        kinds, held, untried = [kind for kind, _, _ in CAUSES], [], False
         for name, edits in self.edits.items():
             mine = [p for p in self.problems if p["area"] == name]
-            if mine and all(p["kind"] in [kind for kind, _, _ in CAUSES] for p in mine):
-                first, others = mine[0], mine[1:]
+            first, *others = [p for p in mine if p["kind"] in kinds]
+            first["message"] = ". ".join(p["message"] for p in [first] + others)
+            self.problems = [p for p in self.problems if not any(p is o for o in others)]
+            if len(others) + 1 == len(mine):
                 first["kind"] = "check-edit-unapproved"
-                first["message"] = ". ".join(p["message"] for p in mine)
-                self.problems = [p for p in self.problems if not any(p is o for o in others)]
                 held.append((first, edits))
+            else:
+                first["kind"], untried = "check-edit-untried", True
+                first["message"] += ". This run has another fault, so Dan is not asked to approve that wording on" \
+                                    " it: run %s again at %s" % (name, self.head[:7])
         if not held:
             return None
         rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
-        if (rest and mode == "block") or any(self.run_owed(touched)):
+        if (rest and mode == "block") or untried or any(self.run_owed(touched)):
             for p, _ in held:
                 p["message"] += ". Dan is asked to approve that wording once nothing else holds this merge"
             return None
@@ -755,7 +758,6 @@ class _Verdict:
         return None
 
     def head_wording(self, name, gpath, edits):
-        """For a run at an older commit: whether the head still holds the wording that run tried."""
         head, _ = self.head_areas()
         moved = head is not None and gpath not in [a["guide"] for a in head["areas"] if a["name"] == name]
         text = _read(self.path("head-guides", name + ".md"))
@@ -945,9 +947,11 @@ class _Verdict:
                 bad = [c for c in rec["checks"] + rec["done_when"] if cause(c) == kind]
                 if bad:
                     told = "".join(why.get(c["id"], "") for c in bad)
+                    if any(c["id"] not in why for c in bad):
+                        told += ". " + step
                     self.add(kind, name, "%s %s %s: %s%s" % (
                         at, says, ", ".join(c["id"] for c in bad),
-                        "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), told or ". " + step))
+                        "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), told))
             if edits:
                 self.edits[name] = [dict(e, area=name) for e in edits]
         if guide is not None:
@@ -1415,7 +1419,8 @@ class _Verdict:
                    " merged, whatever that run found. %s\n%s\n%s" % (pr, says_warn, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if held:
-            text = "Refusing to merge %s: it rewrites a check the app no longer meets, and that wording is Dan's to approve in either mode" \
+            text = "Refusing to merge %s: it rewrites a check that did not pass in the base branch's words, and the new wording is" \
+                   " Dan's to approve in either mode" \
                    " (claude-config#5686).\n%s\n%s\n%s" % (
                        pr, "\n".join("- %s: %s" % (p["area"], p["message"]) for p in held), tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
@@ -1677,7 +1682,7 @@ def rewritten(rec):
             why[c["id"]] = ". The run could not reach the new wording of %s either: %s" % (c["id"], p["note"])
         else:
             why[c["id"]] = ". The app meets this pull request's new wording of %s" % c["id"]
-    met = [{"id": c["id"], "old": p["old"], "new": p["new"]} for c, p in ours if p["result"] == "pass"]
+    met = [{"id": c["id"], "old": p["old"], "new": p["new"], "was": c["result"]} for c, p in ours if p["result"] == "pass"]
     whole = len(met) == len(fails) and all(d["result"] == "pass" for d in rec["done_when"])
     return met if whole else [], why
 
@@ -2050,7 +2055,8 @@ def need(slug, number, gh=_gh, home=None):
             "In mode block the merge check refuses this merge until they are." if out["mode"] == "block" else
             "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
     if out["held_areas"]:
-        then += (" The app fails a check this pull request rewrites in %s and meets the new wording, so the merge check"
+        then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
+                 " new wording, so the merge check"
                  " holds the merge in either mode until Dan approves that wording: send the merge, and ask him the"
                  " question its refusal gives." % _named(out["held_areas"]))
     if out["run_areas"]:
@@ -2256,27 +2262,6 @@ def _unseen_unjudged(slug, home, found):
 
 
 def unseen(slug, gh=_gh, home=None, now=None):
-    """Count one repository's merges no hook saw into its warn tally (claude-config#5284).
-
-    Reads the pull requests merged into the default branch since the tally began (since the last
-    whole count, once there is one) and appends each one the gate did not judge at the head that
-    merged, judged by need() (#5748): a pass where it says merge, and otherwise not passed, with the
-    kind unseen-merge and need()'s answer kept in the line. One counted before with no answer kept, or
-    whose need could not be read, is judged again, at most UNSEEN_ASKS asked in one count. A pull
-    request is left out, with the reason
-    counted in `skipped`, where the gate would not have tallied it either: its base commit holds no
-    areas.json, or one in block mode, or one that does not read. A pull request is one entry of the
-    tally however often it is read, and a line the gate writes for it later is its verdict.
-
-    Returns {repo, ok, running, added [pull request numbers], judged [those counted before and judged
-    now], skipped {reason: n}, error}. A read
-    GitHub did not answer, an answer cut short and a stop for the GitHub allowance add nothing and
-    are recorded beside the tally, where tally_unseen_state reads them: never as nothing unseen.
-
-    One count of a repository runs at a time (verification.py tally_unseen_lock). Started while
-    another runs, this one reads nothing, records nothing and says `running`: the other's result
-    is the count.
-    """
     now = time.time() if now is None else now
     out = {"repo": slug, "ok": True, "running": False, "added": [], "judged": [], "skipped": {}, "error": None}
     lock = None
@@ -2295,7 +2280,11 @@ def unseen(slug, gh=_gh, home=None, now=None):
             v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
                            home=home, merged_at=m["merged_at"], need=got["need"])
             out["added"].append(m["pr"])
-        for m in before[:max(0, UNSEEN_ASKS - len(found))]:
+        room = max(0, UNSEEN_ASKS - len(found))
+        if len(before) > room:
+            turn = int(now // v.TALLY_UNSEEN_RETRY_S) % len(before)
+            before = before[turn:] + before[:turn]
+        for m in before[:room]:
             got = _unseen_need(slug, m, gh, home)
             if got["need"]["decision"] == "unread" and m["need"]:
                 continue

@@ -1185,8 +1185,9 @@ def _render_area(rec):
         res = _said(c["result"]) + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
         lines.append("| %s %s | %s | %s |" % (c["id"], _cell(c["text"]), res, _cell(c["note"])))
     if rec.get("proposed"):
-        lines += ["", "This pull request edits these checks. The results above are by the base branch's wording; the"
-                  " edited wording was tried too and decides nothing.", "",
+        lines += ["", "This pull request edits these checks. The results above are by the base branch's wording. The"
+                  " edited wording was tried too: it passes nothing by itself, and its result decides whether Dan can be"
+                  " asked to approve the edit.", "",
                   "| Check | Base branch | This pull request | Result by the new wording | Note |", "|---|---|---|---|---|"]
         for c in rec["proposed"]:
             lines.append("| %s | %s | %s | %s | %s |" % (
@@ -1197,7 +1198,7 @@ def _render_area(rec):
         for d in rec["done_when"]:
             lines.append("| %s %s | %s | %s |" % (d["id"], _cell(d["text"]), _said(d["result"]), _cell(d["note"])))
     if rec["guide_edits"]:
-        lines += ["", "Guide edits, decided by the runner:", "",
+        lines += ["", "Guide edits:", "",
                   "| Check | Old check | New check | Why |", "|---|---|---|---|"]
         for e in rec["guide_edits"]:
             lines.append("| %s | %s | %s | %s |" % (e["check_id"], _cell(e["old"]), _cell(e["new"]), _cell(e["why"])))
@@ -1497,17 +1498,6 @@ def load_drives(receipt_id, home=None):
 # merges alone: at a pass rate that does not move, the answer cannot change, so the question is not
 # asked again. Kept under VERIFICATION_HOME, never ~/.claude, because the sync mirrors ~/.claude to a
 # public repository and these lines name work repositories.
-#
-# THE MERGES NO HOOK SAW (claude-config#5284). The gate writes a line only for a merge it judges, so
-# one made on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1 at a head the
-# gate had not judged (the override leaves the gate before it judges) would never be here.
-# merge_check.py unseen reads the repository's merged pull requests and appends each such one with
-# the kind TALLY_UNSEEN, and
-# <name>.unseen beside the tally records when that count last started, last finished whole and last
-# failed. Each is judged by merge_check.py need, whose answer is kept in the line's `need`, and is a
-# pass only where that answer is merge (#5748). Any other, a need that could not be read included,
-# COUNTS AS NOT PASSED under this kind, so the rate never reads high for a merge that skipped the
-# check. A line that judges an older one again carries `rejudges` and takes its place in the window.
 
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
@@ -1904,15 +1894,6 @@ def _shot_is_left(receipt_id, name, home=None):
 
 
 def render_comment(draft, home=None, transcripts=None, pr_body=""):
-    """Turn a runner's draft into the PR comment body, filling every measured field itself.
-
-    The runner supplies only judgments: each check's result, note and blame, each done when item's
-    result and note, screenshot names and guide edits. The head SHA, machine and receipt come from
-    the run's own record; check text and old guide text from the guide copy the run kept at start;
-    done when text from the PR body; the runner's agent id from its own transcript (L161). The
-    record must show serve stopped, so a record can only be written after the run is over. Nothing
-    is taken from the receipt or the guides beside the run, which the app it served can rewrite.
-    """
     if not isinstance(draft, dict) or not isinstance(draft.get("areas"), list) or not draft["areas"]:
         fail("render-bad-draft", "the draft must be an object with receipt_id, nonce and a non empty areas list")
     rid = draft.get("receipt_id")

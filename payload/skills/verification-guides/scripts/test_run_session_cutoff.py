@@ -3039,10 +3039,10 @@ class DriveCallTests(unittest.TestCase):
 
         def helper(argv, *a, **kwargs):
             if run_session.HELD_START not in argv:
-                return popen(argv, *a, **kwargs)
+                return children.adopt(popen(argv, *a, **kwargs))
             self.order.append("the helper")
             self.ran.append(list(argv))
-            return popen(argv[argv.index("/bin/sh"):], *a, **kwargs)
+            return children.adopt(popen(argv[argv.index("/bin/sh"):], *a, **kwargs))
 
         def beat(receipt_id, ledger, sandbox, call, side):
             self.order.append((side, call, receipt_id, ledger, sandbox))
@@ -3394,7 +3394,7 @@ class CompareTests(unittest.TestCase):
 
     section = ScreenshotsSectionTests.section
 
-    def fake_start(self, repo, sha, areas_csv, scripts_of=None, base=None):
+    def fake_start(self, repo, sha, areas_csv, scripts_of=None, base=None, give_up=None):
         self.judged_against = base
         self.steps.append(("start", repo, sha, areas_csv, scripts_of))
         self.start_does()

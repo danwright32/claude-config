@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""Whether Dan approved the new wording of the verification checks one pull request rewrites
-(claude-config#5686). require-verification-run.sh asks, once merge_check.py says the app fails the
-base branch's wording and meets the pull request's.
-
-    check-edit-merge.py judge --repo <owner/name> --pr <number> --edits <file> --record-dir <folder>
-                              [--transcript <file> --session <id>] [--agent] [--asleep]
-        <file> holds [{area, id, old, new}]. Prints {"verdict": "covered"}, or
-        {"verdict": "refuse", "reason": <what the session is told>}.
-    check-edit-merge.py harvest --record-dir <folder> --transcript <file> --session <id>
-        Exit 3, saying why on stderr, when an answer could not be kept.
-Exit 0 when judged, 2 when it could not judge, which a caller must refuse on.
-"""
 import argparse
 import hashlib
 import json
@@ -30,15 +18,19 @@ ANSWERS = picker_answers.Answers(SOURCE, YES, NO, RECORD_NAME)
 
 
 def digest(repo, pr, edits):
-    said = [repo.lower(), pr, sorted([e["area"], e["id"], e["old"], e["new"]] for e in edits)]
-    return hashlib.sha256(json.dumps(said, ensure_ascii=True).encode("ascii")).hexdigest()
+    said = [repo.lower(), pr, sorted([e["area"], e["id"], e["old"], e["new"], e["was"]] for e in edits)]
+    return hashlib.sha256(json.dumps(said, ensure_ascii=True).encode("ascii", "strict")).hexdigest()
+
+
+WAS = {"fail": "the app does not meet this", "unreached": "the run could not reach this"}
 
 
 def lines(repo, pr, edits):
-    out = ["Pull request #%d in %s rewrites %d verification check%s that the app no longer meets. The app meets the"
-           " new wording." % (pr, repo, len(edits), "" if len(edits) == 1 else "s")]
+    out = ["Pull request #%d in %s rewrites %d verification check%s. The app meets the new wording." % (
+        pr, repo, len(edits), "" if len(edits) == 1 else "s")]
     for e in edits:
-        out += ["%s %s before: %s" % (e["area"], e["id"], e["old"]), "%s %s after: %s" % (e["area"], e["id"], e["new"])]
+        out += ["%s %s before (%s): %s" % (e["area"], e["id"], WAS[e["was"]], e["old"]),
+                "%s %s after: %s" % (e["area"], e["id"], e["new"])]
     return out
 
 

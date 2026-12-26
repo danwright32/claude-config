@@ -495,8 +495,9 @@ id>/` (found from the receipt folder alone, so no variable moves it apart from `
 `stop-reason` and `recover-by-receipt`. The lock one run at a time holds for a project is beside
 those folders, in `kept/locks`. It is one lock for every worktree of the repository, since they
 share the app's port and database, and `start` waits its turn for it (claude-config#5696): it says
-once a minute on stderr which run is ahead, and after the longest one run may take (`setup_s`,
-`max_run_s` and `stop_s` together) it exits 5 with `run-busy`, naming that run. Every profile refuses both writes and reads under `kept`, since a
+once a minute on stderr which run is ahead, and when one run ahead has held the app for the longest a
+run may take (its start, `setup_s`, `max_run_s` and its whole stop) it exits 5 with `run-busy`, naming
+that run. Each run that goes ahead of it is given that long anew. Every profile refuses both writes and reads under `kept`, since a
 lock can be taken through a file opened only to read. The `receipt.json` and `drives.jsonl` beside
 the run are copies for a reader, written again from the record after every change. Before the
 receipt is written again it is compared with the record, and one that differs was rewritten by
@@ -1198,11 +1199,12 @@ meets the base's checks. The record holds the commit those checks came from (`gu
 an area the base has no guide for) and, under `proposed`, each check the pull request edits, adds or
 takes out, with both wordings and how the app did by the new one, which passes nothing by itself.
 
-Where the app fails the base's wording of a check and meets the pull request's, and nothing else is
-wrong, the merge waits for Dan in either mode (`check-edit-unapproved`). The refusal gives the exact
+Where a check did not pass in the base's words (the app failed it, or the run could not reach it) and
+the app meets the pull request's, and nothing else is wrong, the merge waits for Dan in either mode (`check-edit-unapproved`). The refusal gives the exact
 picker to ask him, with both wordings. His yes covers that wording in that pull request alone, is
 read from the session he gave it in (`hooks/lib/check-edit-merge.py`), and is asked for at the merge,
-never before. Wording changed after the run is `check-edit-untried`: run the area again. He is not
+never before. Wording changed after the run, or a run with another
+fault of its own, is `check-edit-untried` and holds the merge in either mode: run the area again. He is not
 asked while anything else holds the merge, about wording the app fails too, or about a check taken
 out, which merges in a pull request of its own first. When the
 base's guide changes after the run, the refusal is `base-guide-changed`: it names the checks that
@@ -1257,7 +1259,7 @@ no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIF
 head the gate had not judged (the override leaves the gate before it judges):
 `merge_check.py unseen` reads the pull requests merged into the default branch since the tally began
 and adds each one the gate did not judge at the head that merged, once per pull request. `need`
-judges it (claude-config#5748): a pass where it needed no run, and otherwise not passed, with the
+judges it (claude-config#5748): a pass only where its answer is `merge`, and otherwise not passed, with the
 kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
 either, and the next count asks again, as it does for a merge counted before any was judged. Each
 line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
@@ -1265,7 +1267,7 @@ would have left it. The notice hook starts that count for each repository every 
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,
 where that one cannot see the repository, as another signed in one, the active account never
-switched. A failed read (GitHub not answering, more
+switched. A failed read of the list of merges or of an areas.json (GitHub not answering, more
 closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
 adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
 the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`

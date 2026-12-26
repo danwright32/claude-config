@@ -14,7 +14,10 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import children  # noqa: E402
 import run_session  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 NOW = 1767225700.0
 SERVE = 200
@@ -80,10 +83,11 @@ class NamedBeforeItRunsTests(RunOnDisk):
         self.assertEqual(sorted(set(STARTS_A_PROGRAM) - set(found)), [], "a listed start is no longer there")
 
     def test_a_command_whose_supervisor_is_killed_before_the_record_names_it_never_runs(self):
-        holder = subprocess.Popen(
-            [sys.executable, "-c",
+        holder = children.start(
+            self, [sys.executable, "-c",
              "import sys, time\nsys.path.insert(0, %r)\nimport run_session\n"
-             "child, gate = run_session.start_held([], 'serve', %r, start_new_session=True)\n"
+             "gate = run_session.Gate()\n"
+             "child = run_session.start_held(gate, [], 'serve', %r, start_new_session=True)\n"
              "print(child.pid, flush=True)\ntime.sleep(600)\n" % (HERE, self.command)],
             stdout=subprocess.PIPE, text=True)
         self.addCleanup(holder.stdout.close)
@@ -103,7 +107,8 @@ class NamedBeforeItRunsTests(RunOnDisk):
             def serve_started(inner, pid):
                 told.append(pid)
 
-        child, gate = run_session.start_held([], "serve", self.command, start_new_session=True)
+        gate = run_session.Gate()
+        child = run_session.start_held(gate, [], "serve", self.command, start_new_session=True)
         with mock.patch.object(run_session, "update_receipt", side_effect=OSError("the supervisor failed here")), \
                 self.assertRaises(OSError):
             run_session.name_serve(self.rdir, child, gate, Monitor())
@@ -112,7 +117,8 @@ class NamedBeforeItRunsTests(RunOnDisk):
         self.assertFalse(os.path.exists(self.ran))
 
     def test_serve_never_runs_when_the_record_of_parents_could_not_name_it(self):
-        child, gate = run_session.start_held([], "serve", self.command, start_new_session=True)
+        gate = run_session.Gate()
+        child = run_session.start_held(gate, [], "serve", self.command, start_new_session=True)
         with mock.patch.object(run_session, "update_receipt"), self.unnamed(), \
                 self.assertRaisesRegex(run_session.NotNamed, "serve was not run: .*could not name it"):
             run_session.name_serve(self.rdir, child, gate, None)
@@ -120,7 +126,8 @@ class NamedBeforeItRunsTests(RunOnDisk):
         self.assertFalse(os.path.exists(self.ran))
 
     def test_serve_runs_once_it_is_named_under_the_number_it_was_named_by(self):
-        child, gate = run_session.start_held([], "serve", 'echo $$ > "%s"' % self.ran, start_new_session=True)
+        gate = run_session.Gate()
+        child = run_session.start_held(gate, [], "serve", 'echo $$ > "%s"' % self.ran, start_new_session=True)
         with mock.patch.object(run_session, "update_receipt"):
             run_session.name_serve(self.rdir, child, gate, None)
         self.assertEqual(child.wait(30), 0)
@@ -162,8 +169,9 @@ class NamedBeforeItRunsTests(RunOnDisk):
         self.assertTrue(os.path.exists(self.ran), "a stop left what the project's stop command ends")
 
     def test_a_held_command_keeps_the_input_and_the_arguments_it_was_given(self):
-        child, gate = run_session.start_held([], "drive", 'cat; echo "$2"', ("a", "b c"), stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, text=True)
+        gate = run_session.Gate()
+        child = run_session.start_held(gate, [], "drive", 'cat; echo "$2"', ("a", "b c"), stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, text=True)
         gate.release()
         out, _ = child.communicate("fed\n", timeout=30)
         self.assertEqual((child.returncode, out), (0, "fed\nb c\n"))
