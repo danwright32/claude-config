@@ -2485,8 +2485,6 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   else
     printf '#4987 it reads the measured timings and never saves them\tok\n'
   fi
-  # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
-  # reach the actions' own steps too, whose certificate checks would then read a year ahead.
   grep -qF 'bash tools/shifted-clock.sh named "$RUNNER_TEMP/deal.tsv" "$COPIES"' <<< "$deal" \
     && grep -qF 'SUITES: ${{ inputs.suites }}' <<< "$deal" && grep -qF 'COPIES: ${{ inputs.copies }}' <<< "$deal" \
     && grep -qF 'copies: ${{ steps.deal.outputs.copies }}' <<< "$deal" \
@@ -2495,12 +2493,18 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
     && grep -qE '^[[:space:]]+suites:[[:space:]]*$' <<< "$o" && grep -qE '^[[:space:]]+copies:[[:space:]]*$' <<< "$o" \
     && printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tok\n' \
     || printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tthe suites or copies input, the named deal, or the copy in the matrix is missing\n'
+  grep -qF 'if [ "$GITHUB_REF" = refs/heads/main ]; then' <<< "$deal" \
+    && grep -qF 'runs on a branch, never on main' <<< "$deal" \
+    && printf '#5699 a run of named suites is refused on main, whose every run the night'"'"'s report reads as the night\tok\n' \
+    || printf '#5699 a run of named suites is refused on main, whose every run the night'"'"'s report reads as the night\tthe deal does not refuse named suites on main\n'
   [ "$(grep -cF "if: always() && steps.suites.outcome != 'success'" <<< "$parts")" -ge 2 ] \
     && grep -qF 'HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-output' <<< "$parts" \
     && grep -qF 'bash tools/shifted-clock.sh left "$RUNNER_TEMP/suite-output"' <<< "$parts" \
     && grep -qF 'path: ${{ runner.temp }}/suite-output' <<< "$parts" \
     && printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tok\n' \
     || printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tthe results folder, the step reading what was left, or its upload on a part that did not pass is missing\n'
+  # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
+  # reach the actions' own steps too, whose certificate checks would then read a year ahead.
   grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
     && printf '#4987 the preload is set by the tool, never in the workflow\tthe workflow sets it\n' \
     || printf '#4987 the preload is set by the tool, never in the workflow\tok\n'
@@ -2577,6 +2581,8 @@ else
   sc_refuses "a run by hand with no named deal" "$TMPROOT/sc-nonamed.yml" "runs the named suites alone"
   sed "s/\${{ matrix.copy > 1 && format('-copy-{0}', matrix.copy) || '' }}//" "$SHIFTED" > "$TMPROOT/sc-samecopy.yml"
   sc_refuses "copies whose summaries and outputs share one name" "$TMPROOT/sc-samecopy.yml" "runs the named suites alone"
+  sed '/refs\/heads\/main ]; then/d' "$SHIFTED" > "$TMPROOT/sc-namedmain.yml"
+  sc_refuses "named suites let run on main" "$TMPROOT/sc-namedmain.yml" "is refused on main"
   sed '/shifted-clock.sh left /d' "$SHIFTED" > "$TMPROOT/sc-noleft.yml"
   sc_refuses "a part that keeps nothing of what was left running" "$TMPROOT/sc-noleft.yml" "keeps every suite's output"
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"

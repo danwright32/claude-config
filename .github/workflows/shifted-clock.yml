@@ -165,6 +165,10 @@ jobs:
           COPIES: ${{ inputs.copies }}
         run: |
           if [ -n "$SUITES" ]; then
+            if [ "$GITHUB_REF" = refs/heads/main ]; then
+              echo "::error title=Named suites on main::A run of named suites runs on a branch, never on main, since the night's report reads every run of main as the night. Run it again with a branch as the ref."
+              exit 1
+            fi
             read -ra named <<< "$SUITES"
             bash tools/shifted-clock.sh named "$RUNNER_TEMP/deal.tsv" "$COPIES" "${named[@]}" >> "$GITHUB_OUTPUT"
           else

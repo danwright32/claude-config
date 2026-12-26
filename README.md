@@ -15289,6 +15289,16 @@ value that is not a whole number is refused. The deadline is read against the re
 `HOOK_TESTS_NOW`, an epoch second set for tests so the time a case leaves before its deadline does
 not depend on how busy the Mac is (#1937); it is refused the same way.
 
+It also arms a backstop (`hooks/lib/run-backstop.sh`) wherever the deadline came from the CI job, or
+`HOOK_TESTS_BACKSTOP_RESERVE` is set. A deadline handed down by the run around this one arms none, and
+leaves the backstop to that run. `HOOK_TESTS_BACKSTOP_RESERVE` seconds before the deadline (default
+`150`), the backstop names every suite still running and stops it. After that the run starts no
+further suite and no flake recheck, and names each suite it did not start as not run (#5699). It looks
+every `HOOK_TESTS_BACKSTOP_POLL` seconds (default `5`) and records its pid in
+`HOOK_TESTS_BACKSTOP_PIDFILE` when that is set. It runs without the shifted clock's preload settings.
+With `HOOK_TESTS_RESULTS` set, the run also keeps its own records of each suite (its lane, its stop
+and its watchdog's last reading) under `run-work/` there, before it removes its work folder.
+
 </td></tr>
 <tr><td>
 

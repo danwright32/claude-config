@@ -94,9 +94,13 @@ say(){ echo "shifted-clock: $*" >&2; }
 # naming this suite (as run-all-tests.sh reads it), and the sync suite's stall and ceiling and its
 # refusal of a run grown into its deadline. The same words quoted inside a failing check, or a line
 # naming another suite, are a failure.
+not_started_in(){
+  local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
+  grep -qE "^STOPPED BY THE RUN: $name was not started" "$@" 2>/dev/null
+}
 stop_line_in(){
   local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
-  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^STOPPED BY THE RUN: $name (was still running|was not started)|^test suite: TIMED OUT:|^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
+  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^STOPPED BY THE RUN: $name was still running|^test suite: TIMED OUT:|^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
 }
 
 whole(){ [[ "$1" =~ ^-?[0-9]+$ ]]; }
@@ -179,7 +183,7 @@ named(){   # named <file> <copies> <suite>...
   [[ "$copies" =~ ^[1-5]$ ]] || { say "named runs 1 to 5 copies of the named suites, not '$copies'"; return 2; }
   shift 2
   all="$(mktemp "${TMPDIR:-/tmp}/shifted-clock-named.XXXXXXXX")" || return 1
-  HOOK_TESTS_DEAL_MAX_PARTS="" deal "$all" > /dev/null
+  deal "$all" > /dev/null
   rc=$?
   [ "$rc" -eq 0 ] || { rm -f "$all"; return "$rc"; }
   for s in "$@"; do
@@ -442,6 +446,14 @@ judge_failed(){
     summary "- $name (${path:-$NO_PATH}): stopped at its time limit with the clock $WORDS, so it timed out rather than failed. The log above says where it stopped; it was not run again, since a pass at the real clock says nothing about a limit."
     return 0
   fi
+  if [ "$stopped" -eq 2 ]; then
+    summary "- $name (${path:-$NO_PATH}): not run, because the run's backstop had fired before it started, so this run says nothing about it with the clock $WORDS."
+    return 0
+  fi
+  if [ "$stopped" -eq 3 ]; then
+    summary "- $name ($path): failed with the clock $WORDS, and was not run again at the real clock, since the run's backstop had fired, so the job's limit was near"
+    return 0
+  fi
   if [ "$n" -gt "$MAX_RERUNS" ]; then
     summary "- $name ($path): failed with the clock $WORDS, and was not run again, past the first $MAX_RERUNS"
     return 0
@@ -553,7 +565,8 @@ run(){
 
   summary "Each suite that failed or was stopped with the clock $words, and each that failed run again at the real clock:"
   summary ""
-  local name path n=0 outs out stopped paths
+  local name path n=0 outs out stopped paths fired=0
+  [ ! -e "$results/run-work/backstop.fired" ] || fired=3
   # A listing that fails is said to be one: read as empty, every failed suite would be named as
   # having no file, which is a different fault.
   local tracked unlisted=0; tracked="$(git -C "$ROOT" ls-files 2>/dev/null)" || unlisted=1
@@ -573,12 +586,14 @@ run(){
     outs="$(find "$results" -maxdepth 1 -type f \( -name "$name.out" -o -name "*%2F$name.out" \) 2>/dev/null)"
     stopped=0
     while IFS= read -r out; do
-      [ -n "$out" ] && stop_line_in "$name" "$out" && { stopped=1; break; }
+      [ -n "$out" ] || continue
+      if stop_line_in "$name" "$out"; then stopped=1; break; fi
+      if not_started_in "$name" "$out"; then stopped=2; break; fi
     done <<< "$outs"
     paths="$(printf '%s\n' "$tracked" | grep -E "(^|/)${name//./\\.}\$")"
-    if [ "$stopped" -eq 1 ]; then
+    if [ "$stopped" -ne 0 ]; then
       while IFS= read -r path; do
-        judge_failed "$name" "$path" 1 0
+        judge_failed "$name" "$path" "$stopped" 0
       done <<< "${paths:-}"
       continue
     fi
@@ -592,7 +607,7 @@ run(){
     fi
     while IFS= read -r path; do
       n=$((n + 1))
-      judge_failed "$name" "$path" 0 "$n"
+      judge_failed "$name" "$path" "$fired" "$n"
     done <<< "$paths"
   done <<< "$names"
   return 1
@@ -610,5 +625,5 @@ case "${1:-}" in
   run) run ;;
   probe) probe ;;
   suites) shift; suites "$@" ;;
-  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | build <folder> | place <libraries> <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
+  *) say "usage: shifted-clock.sh direction <epoch second> [choice] | deal <file> | named <file> <copies> <suite>... | left <folder> | build <folder> | place <libraries> <folder> | run | probe | suites <path>... | read | judge"; exit 2 ;;
 esac

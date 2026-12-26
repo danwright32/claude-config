@@ -16,8 +16,14 @@ alive(){ kill -0 "$runner" 2>/dev/null && [ -d "$work" ]; }
 nap(){ sleep "$poll" < /dev/null > /dev/null 2>&1; }
 
 run_clock 2>/dev/null || { echo "run-all-tests: the backstop could not read the run clock, $RUN_CLOCK_FILE, so no suite will be stopped before the deadline." >&2; exit 1; }
-fire_at=$(( _rc_now + after ))
-case "$RUN_CLOCK_KIND:$at" in file:[0-9]*) case "$at" in *[!0-9]*) ;; *) fire_at="$at" ;; esac ;; esac
+if [ "$RUN_CLOCK_KIND" = file ]; then
+  case "$at" in
+    ''|*[!0-9]*) echo "run-all-tests: the backstop was handed the firing time '$at', which is not a whole second on the run clock $RUN_CLOCK_FILE that it shares with the runner, so it refuses rather than counting from its own start; no suite will be stopped before the deadline." >&2; exit 2 ;;
+  esac
+  fire_at="$at"
+else
+  fire_at=$(( _rc_now + after ))
+fi
 while alive; do
   if run_clock 2>/dev/null && [ "$_rc_now" -ge "$fire_at" ]; then break; fi
   nap
@@ -81,7 +87,7 @@ while alive; do
       printf '%s\n' "$pids" > "$work/$idx.stop-pids"
       name="${suite##*/}"
       ran=""
-      run_clock 2>/dev/null && case "$began" in ''|*[!0-9]*) ;; *) ran=", $(( _rc_now - began ))s after it started" ;; esac
+      [ "$RUN_CLOCK_KIND" = file ] && run_clock 2>/dev/null && case "$began" in ''|*[!0-9]*) ;; *) ran=", $(( _rc_now - began ))s after it started" ;; esac
       printf 'STOPPED BY THE RUN: %s was still running %ss before %s, and was stopped by the run'"'"'s backstop so the run could report it (claude-config#5699).\n' "$name" "$reserve" "$what" > "$work/$idx.stopped"
       echo "run-all-tests: BACKSTOP: $name was still running ${reserve}s before $what, so it was stopped$ran, and the run reports it as failed rather than being cancelled with no word. $(watch_sentence "$name" "$work/$idx.watch") What it was running:"
       tree "$lpid" | sed 's/^/    /'

@@ -230,6 +230,30 @@ lacks "... and never looked for as a file" "suite-cost-ceiling: failed" "$summar
 # also run without the limits the run raised.
 has "... and the real clock rerun runs with the suite's own limits, not the raised one" "test-walls.sh (b/test-walls.sh): fails with the clock a year ahead and with the preload at the real clock too, and passes without the preload" "$summary"
 
+printf '#!/usr/bin/env bash\n: > "%s/late-rerun"\nexit 0\n' "$WORK" > "$R/b/test-late.sh"
+printf '#!/usr/bin/env bash\n: > "%s/unstarted-rerun"\nexit 0\n' "$WORK" > "$R/b/test-unstarted.sh"
+printf '#!/usr/bin/env bash\n: > "%s/held-rerun"\nexit 0\n' "$WORK" > "$R/b/test-held.sh"
+git -C "$R" add -A
+FIRED="$WORK/fired.sh"
+cat > "$FIRED" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$HOOK_TESTS_RESULTS/run-work"
+: > "$HOOK_TESTS_RESULTS/run-work/backstop.fired"
+printf 'half a line STOPPED BY THE RUN: test-late.sh quoted\nSTOPPED BY THE RUN: test-held.sh was still running 150s before the CI job'"'"'s 65 minute limit, and was stopped by the run'"'"'s backstop so the run could report it (claude-config#5699).\n' > "$HOOK_TESTS_RESULTS/b%2Ftest-held.sh.out"
+printf 'STOPPED BY THE RUN: test-unstarted.sh was not started, because the run'"'"'s backstop had fired 150s before the CI job'"'"'s 65 minute limit.\n' > "$HOOK_TESTS_RESULTS/b%2Ftest-unstarted.sh.out"
+printf 'FAIL: a check\n' > "$HOOK_TESTS_RESULTS/b%2Ftest-late.sh.out"
+echo "3 of 3 SUITES FAILED: test-late.sh test-unstarted.sh test-held.sh"
+exit 1
+EOF
+: > "$WORK/summary"; rm -f "$WORK/late-rerun" "$WORK/unstarted-rerun" "$WORK/held-rerun"
+run "${base[@]}" SHIFTED_CLOCK_RUNNER="$FIRED"
+summary="$(cat "$WORK/summary")"
+has "a suite the run's backstop stopped is named as stopped at its time limit" "test-held.sh (b/test-held.sh): stopped at its time limit" "$summary"
+has "a suite the backstop never started is named as not run, never as timed out" "test-unstarted.sh (b/test-unstarted.sh): not run, because the run's backstop had fired before it started" "$summary"
+lacks "... and never as stopped at a time limit" "test-unstarted.sh (b/test-unstarted.sh): stopped" "$summary"
+has "once the backstop has fired, a failed suite is not run again at the real clock, since the job's limit is near" "test-late.sh (b/test-late.sh): failed with the clock a year ahead, and was not run again at the real clock, since the run's backstop had fired" "$summary"
+[ ! -e "$WORK/late-rerun" ] && [ ! -e "$WORK/unstarted-rerun" ] && [ ! -e "$WORK/held-rerun" ] && ok || bad "... and none of the three is run again" "$(ls "$WORK" | grep rerun)"
+
 # ---- the real clock rerun runs a suite without this run's own settings ----
 # run-all-tests.sh takes the settings that belong to its own run out of the environment before any
 # suite starts, so the rerun does too: a suite that starts the runner on a fixture tree would
@@ -559,6 +583,11 @@ deal SHIFTED_CLOCK_ROOT="$T" SHIFTED_CLOCK_RUNNER="$DIR/../payload/hooks/run-all
 exits "the real runner's deal of a small tree passes" 0 "$rc" "$out"
 has "... into the parts its cap allows" "count=2" "$out"
 [ "$(grep -c 't/test-' "$WORK/deal.tsv" 2>/dev/null)" = 4 ] && ok || bad "... with every suite dealt once" "$(cat "$WORK/deal.tsv")"
+out="$(env SHIFTED_CLOCK_ROOT="$T" SHIFTED_CLOCK_RUNNER="$DIR/../payload/hooks/run-all-tests.sh" HOOK_TESTS_ROOT="$T" HOOK_TESTS_TIMINGS= \
+  HOOK_TESTS_DEAL_PART_SECONDS=1 HOOK_TESTS_DEAL_MAX_PARTS=2 bash "$TOOL" named "$WORK/named-real.tsv" 2 t/test-two.sh 2>&1)"; rc=$?
+exits "the real runner deals named suites, under the night's own part cap" 0 "$rc" "$out"
+has "... in the copies asked for" "copies=[1,2]" "$out"
+[ "$(awk -F'\t' '$1 == 1 { print $2 }' "$WORK/named-real.tsv" 2>/dev/null)" = t/test-two.sh ] && ok || bad "... with the named suite alone in the part that runs" "$(cat "$WORK/named-real.tsv" 2>/dev/null)"
 
 # ---- run where every setting it clears is already set, the suite touches nothing outside ----
 # The night runs this suite from the step that set SHIFTED_CLOCK_REPORT, and a git hook hands it

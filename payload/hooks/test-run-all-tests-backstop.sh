@@ -33,6 +33,7 @@ mk_hanging() {
       printf "hang_wait '[ -s \"\$rec\" ]'\n"
     fi
     printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
+    printf 'printf "half a line"\n'
     printf "hang_wait '[ -e \"%s.never\" ]'\n" "$4"
     printf ': > "%s"\n' "$4"
     printf 'printf "SUITE-RESULT passed=1 failed=0\\n"\n'
@@ -52,7 +53,7 @@ run_fixture() {
     -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB -u GITHUB_WORKSPACE \
     HOOK_TESTS_ROOT="$root" HOOK_TESTS_TIMINGS="$root/store" HOOK_TESTS_RUN_CLOCK="$clock" \
     HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=1 HOOK_TESTS_JOBS=1 \
-    HOOK_TESTS_BACKSTOP_POLL=0.2 SUITE_HANG_SECONDS=30 "$@" bash "$RUNNER" "$root/suites" 2>&1
+    HOOK_TESTS_BACKSTOP_POLL=0.2 SUITE_HANG_SECONDS=30 HOOK_TESTS_FLAKE_RECHECK=1 "$@" bash "$RUNNER" "$root/suites" 2>&1
 }
 
 R="$TMPROOT/stop"; C="$R/clock"; mkdir -p "$R"
@@ -71,6 +72,14 @@ has "its FAIL line carries the reason in the suite's own output" "STOPPED BY THE
 has "a suite the backstop stopped is not run again" "not rechecked: the run's backstop stopped it" "$out"
 check "the suite waiting for a lane is not started once the backstop has fired" "$([ ! -e "$R/quick-ran" ] && echo ok || echo "test-quick.sh ran")"
 has "... and is named as not started" "STOPPED BY THE RUN: test-quick.sh was not started, because the run's backstop had fired" "$out"
+has "... and its FAIL line says it was never run, not that the backstop stopped it" "(not measured) (not run: the run's backstop had fired before it started)" "$out"
+grep -q '^STOPPED BY THE RUN: test-hangs.sh was still running' "$R"/results/*test-hangs.sh.out 2>/dev/null \
+  && check "the stop line starts a line of its own after a suite stopped halfway through a line" ok \
+  || check "the stop line starts a line of its own after a suite stopped halfway through a line" "kept: $(cat "$R"/results/*test-hangs.sh.out 2>/dev/null)"
+for f in '*.lane' '*.stopped' 'backstop.fired'; do
+  compgen -G "$R/results/run-work/$f" > /dev/null && check "the run keeps its own record $f among the results before it removes its work folder" ok \
+    || check "the run keeps its own record $f among the results before it removes its work folder" "results: $(ls -R "$R/results" 2>/dev/null | tr '\n' ' ')"
+done
 kept="$(cat "$R"/results/*test-hangs.sh.out 2>/dev/null)"
 has "the stopped suite's output is kept with the reason in it" "STOPPED BY THE RUN: test-hangs.sh" "$kept"
 bp="$(cat "$R/backstop.pid" 2>/dev/null)"
@@ -150,7 +159,7 @@ check "lib/run-backstop.sh with no work folder keeps no backstop" "$([ "$code" -
 has "... saying so" "the work folder '$TMPROOT/no-such-work' is not there" "$out"
 W="$TMPROOT/gone-runner"; mkdir -p "$W"; printf '100.00 5.00\n' > "$W/clock"
 sh -c 'exit 0' & gone=$!; wait "$gone"
-out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x 2>&1)"; code=$?
+out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x "" 100 2>&1)"; code=$?
 . "$DIR/lib/hang-wait.sh"
 W2="$TMPROOT/late-start"; mkdir -p "$W2"; printf '5000.00 5.00\n' > "$W2/clock"
 "$REAL_SLEEP" 300 & holder=$!
@@ -161,6 +170,12 @@ check "a backstop that starts after the run clock has moved past the firing time
   "$([ -e "$W2/backstop.fired" ] && echo ok || echo "it did not fire: $(ls "$W2")")"
 kill "$late" "$holder" 2>/dev/null; wait "$late" "$holder" 2>/dev/null
 check "lib/run-backstop.sh whose runner has already ended stops nothing and ends" "$([ "$code" -eq 0 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code, fired: $(ls "$W")")"
+for bad_at in soon ""; do
+  out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x "" "$bad_at" 2>&1)"; code=$?
+  check "lib/run-backstop.sh on a clock the runner shares, handed a firing time of '$bad_at', refuses rather than counting from its own start" \
+    "$([ "$code" -eq 2 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code: $out")"
+  has "... naming the value" "the firing time '$bad_at'" "$out"
+done
 
 echo "  $pass passed, $fail failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

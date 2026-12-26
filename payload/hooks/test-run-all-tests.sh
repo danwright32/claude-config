@@ -3377,7 +3377,7 @@ gha_run(){ # gha_run <job> <seconds since the job started, or empty for none rec
     ${2:+HOOK_TESTS_JOB_STARTED=$(( $(date +%s) - $2 ))} \
     GITHUB_ACTIONS=true GITHUB_WORKSPACE="$WS" GITHUB_JOB="$1" \
     GITHUB_WORKFLOW_REF="owner/repo/.github/workflows/fixture.yml@refs/heads/branch" \
-    HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 bash "$RUNNER" "$GHA" 2>&1
+    HOOK_TESTS_TIMINGS= HOOK_TESTS_FLAKE_RECHECK=1 HOOK_TESTS_BACKSTOP_RESERVE=0 bash "$RUNNER" "$GHA" 2>&1
 }
 mk_counted_failing_suite "$GHA" gha
 # Thirty nine and a half minutes into a forty minute job: inside the reserve, so not rechecked.
@@ -3389,6 +3389,10 @@ out_gha="$(gha_run suite 2370)"
 printf '%s\n' "$out_gha" | grep -E "^run-all-tests: .*40 minute.*job 'suite'.*\.github/workflows/fixture\.yml" > /dev/null \
   && check "#1901 and the run says the limit it read, which job and which file" ok \
   || check "#1901 and the run says the limit it read, which job and which file" "out=$out_gha"
+case "$out_gha" in
+  *"backstop had fired"*|*"BACKSTOP:"*) check "#5699 the backstop, its reserve held inside the time left, stays out of this case" "out=$out_gha" ;;
+  *) check "#5699 the backstop, its reserve held inside the time left, stays out of this case" ok ;;
+esac
 # The same moment in the job whose limit is ninety minutes leaves fifty, so it is rechecked.
 out_ghq="$(gha_run quick 2370)"
 [ "$(grep -c . "$GHA/gha.runs" 2>/dev/null)" = 2 ] \

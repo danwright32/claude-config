@@ -1726,6 +1726,12 @@ if [ "$ran" -gt 0 ]; then
       case "$_bs_pid" in ''|*[!0-9]*) ;; *) kill "$_bs_pid" 2>/dev/null ;; esac
     fi
     runner_kill_tree "$$"
+    if [ -n "${WORK:-}" ] && [ -n "$RESULTS" ] && [ -d "$WORK" ]; then
+      mkdir -p "$RESULTS/run-work" 2>/dev/null \
+        && find "$WORK" -maxdepth 1 -type f \( -name '*.lane' -o -name '*.stopped' -o -name '*.watch' -o -name '*.stop-pids' -o -name '*.ended' -o -name 'backstop.*' \) \
+          -exec cp {} "$RESULTS/run-work/" \; 2>/dev/null \
+        || echo "run-all-tests: this run's own records of its suites could not be kept in $RESULTS/run-work" >&2
+    fi
     [ -n "${WORK:-}" ] && rm -rf "$WORK"
     # The Mac's full suite slot, once the suites it was held for are gone (claude-config#2012).
     type full_run_slot_release > /dev/null 2>&1 && full_run_slot_release
@@ -2079,7 +2085,8 @@ LIVECOPY
       [ "$lane" -eq 0 ] && sleep 0.2
     done
     if [ -e "$WORK/backstop.fired" ]; then
-      ( printf "STOPPED BY THE RUN: %s was not started, because the run's backstop had fired %ss before %s.\n" "$(basename "$suite")" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" > "$WORK/$idx.stopped"
+      ( : > "$WORK/$idx.not-started"
+        printf "STOPPED BY THE RUN: %s was not started, because the run's backstop had fired %ss before %s.\n" "$(basename "$suite")" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" > "$WORK/$idx.stopped"
         cp "$WORK/$idx.stopped" "$WORK/$idx.out"
         : > "$WORK/$idx.sec"; : > "$WORK/$idx.load"
         printf '1' > "$WORK/$idx.rc"
@@ -2106,7 +2113,10 @@ LIVECOPY
       printf '%s\t%s\t%s\n' "$(exec sh -c 'echo $PPID')" "$_run_at" "$suite" > "$WORK/$idx.lane"
       suite_start "$suite" "${LANES[$lane]}" "$WORK/$idx.out" "$WORK/$idx.ghrec"; _src=$?
       : > "$WORK/$idx.ended"
-      [ ! -e "$WORK/$idx.stopped" ] || cat "$WORK/$idx.stopped" >> "$WORK/$idx.out"
+      if [ -e "$WORK/$idx.stopped" ]; then
+        [ ! -s "$WORK/$idx.out" ] || [ -z "$(tail -c 1 "$WORK/$idx.out")" ] || printf '\n' >> "$WORK/$idx.out"
+        cat "$WORK/$idx.stopped" >> "$WORK/$idx.out"
+      fi
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
@@ -2370,6 +2380,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     load_now="$(cat "$WORK/$idx.load" 2>/dev/null)"
     stopped_by_backstop=""
     [ ! -e "$WORK/$idx.stopped" ] || stopped_by_backstop=1
+    [ ! -e "$WORK/$idx.not-started" ] || stopped_by_backstop=never
     idx=$((idx + 1))
     # Read before every other outcome, because it outranks them: a suite with a line the shell could
     # not run is failed whatever else it said, including that it could not run (#1044, #5120).
@@ -2593,7 +2604,9 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       # failure (L11).
       _fl_stop_at=""
       _fl_skip=""
-      if [ "$FLAKE_RECHECK" = "1" ] && [ -n "$stopped_by_backstop" ]; then
+      if [ "$stopped_by_backstop" = never ]; then
+        _fl_skip=" (not run: the run's backstop had fired before it started)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -n "$stopped_by_backstop" ]; then
         _fl_skip=" (not rechecked: the run's backstop stopped it)"
       elif [ "$FLAKE_RECHECK" = "1" ] && [ -e "$WORK/backstop.fired" ]; then
         _fl_skip=" (not rechecked: the run's backstop had fired ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, so no suite is started)"
