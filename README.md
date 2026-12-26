@@ -8071,13 +8071,18 @@ the background, does this, in order:
    opening.
    A suite run in parts is run whole (#5668). `tests/test-claude-sync.sh` run by its own path is
    part 1 alone, and each `tests/test-claude-sync-part<n>.sh` beside it runs one more part, naming
-   nothing but the suite file. The pick rule chooses every part with any part ("Tests" below),
-   whichever pick chose the first, a suite the push gate lists included. Before a pass is said,
+   only the suite file and the deadline library (`lib/suite-deadline.sh`). The pick rule chooses
+   every part with any part ("Tests" below), whichever pick chose the first, a suite the push gate
+   lists included. Before a pass is said,
    every part the head's runner deals of a suite with a part chosen must have a result line,
    chosen or not: that is read from the runner's own list, never from what the pick chose. A part
    that failed, could not run, has no result line or was not run is named with its suite, as
    `tests/test-claude-sync.sh part 2 of 17 (tests/test-claude-sync-part2.sh)`, in its `FAILED`
-   line, in the line that says the branch is not ready, and in the record. Until #5668 a branch
+   line, in the line that says the branch is not ready, and in the record. A run stopped at the
+   check's own deadline says, for each suite run in parts, which parts had not finished, read
+   from the runner's progress lines. A part that fails the same checks on origin's main is said
+   as `MAIN IS RED` and is not held against the branch, the rule for every suite.
+   Until #5668 a branch
    that changed `claude-sync` had the suite file chosen for naming it and no other part: on
    2026-12-22 the check passed `fix/5018-shared-turn` at 925673f on part 1 alone, and of the 96
    passes recorded from 2026-12-14 to 2026-12-25, 4 had run the suite in part and none had run
@@ -14733,8 +14738,11 @@ part 1. When the suite file or any part is changed or names a changed file, ever
 suites being chosen from is chosen, each saying which part it runs with and why that one was
 chosen. A part is read with the suite file it runs even where that file is not one of the suites
 being chosen from, so a part the checks left untested still runs here when only the suite file
-names the change. A part's own file names nothing but the suite file, and until #5668 a part was
-chosen only when that file changed. A file the pull request deletes is a changed file too
+names the change. A part's own file names only the suite file and the deadline library
+(`lib/suite-deadline.sh`), and until #5668 a part was chosen only when its own file or one of
+those changed. A part the pull request deletes chooses the suite file and the parts that
+remain, each saying the part is deleted: the suite file still counts its parts, and can hold
+rows that read each one. A file the pull request deletes is a changed file too
 (#3403): it is named the same way against the tree the head left the base at, where it still is,
 and a suite naming it is run, saying the file is deleted. Such a suite often fails until it is
 brought up to date, and that refuses the merge like any other failure, so the suite is mended in

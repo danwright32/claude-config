@@ -1061,6 +1061,35 @@ named(){
   printf '%s' "${said:-$1}"
 }
 fail_add(){ local nm; nm="$(named "$1")"; failures+="$nm"$'\t'"$2"$'\n'; say "FAILED: $nm: $2"; }
+parts_unfinished(){
+  [ -n "$parts_map" ] || return 0
+  awk -F'\t' '
+    function base(p,   q, k) { k = split(p, q, "/"); return q[k] }
+    FILENAME == ARGV[1] { if ($1 != "") { chosen[$1] = 1; if (!counted[$1]++) want[base($1)]++ } next }
+    FILENAME == ARGV[2] {
+      if ($1 == "") next
+      if (!counted[$1]++) want[base($1)]++
+      n++; file[n] = $1; suite[n] = $2; num[n] = $3 + 0; of[$2]++
+      if ($1 in chosen) on[$2] = 1
+      next
+    }
+    /^run-all-tests progress: [0-9]+ of [0-9]+ suite\(s\) finished, .* exited [0-9]+$/ { m = split($0, w, " "); got[w[m - 2]]++ }
+    END {
+      for (i = 1; i <= n; i++) {
+        s = suite[i]
+        if (!(s in on) || got[base(file[i])] >= want[base(file[i])]) continue
+        slot[s, num[i]] = "part " num[i] (file[i] == s ? "" : " (" file[i] ")")
+        if (num[i] > top[s]) top[s] = num[i]
+        if (!(s in seen)) { seen[s] = 1; order[++o] = s }
+      }
+      for (j = 1; j <= o; j++) {
+        s = order[j]; left = ""
+        for (p = 1; p <= top[s]; p++) if ((s, p) in slot) left = left (left == "" ? "" : ", ") slot[s, p]
+        printf "; of %s, run in %d parts, these had not finished: %s", s, of[s], left
+      }
+    }' "$work/chosen" "$parts_map" "$1" 2>/dev/null \
+    || printf '; which parts of a suite run in parts had finished could not be read from %s' "$1"
+}
 unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
 names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 
@@ -1845,7 +1874,7 @@ DIRECT
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
       if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
-        stopped="the whole repository suites ($(finished_in "$kept") of $k had finished)"
+        stopped="the whole repository suites ($(finished_in "$kept") of $k had finished$(parts_unfinished "$kept"))"
       else
         wait "$runner_pid" 2> "$work/runner.exit.wait"
         job_exit $? "$work/runner.exit" \

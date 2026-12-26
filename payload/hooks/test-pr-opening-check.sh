@@ -96,7 +96,7 @@ t0=$SECONDS
 [ -z "${RUNNER_PID_LOG:-}" ] || ps -o pgid= -p "$$" | tr -d ' ' >> "$RUNNER_PID_LOG"
 total="$(awk -F'\t' -v p="$HOOK_TESTS_PART" '$1 == p' "$HOOK_TESTS_DEALT" | grep -c . || true)"
 echo "run-all-tests: part $HOOK_TESTS_PART of ${HOOK_TESTS_PARTS:-1}: $total suite(s), as dealt in $HOOK_TESTS_DEALT"
-ran=0; failed=0; unmeasured=0; table=""; guessed=""; failed_names=""
+ran=0; failed=0; unmeasured=0; notrun=0; notrun_names=""; table=""; guessed=""; failed_names=""
 # The runner's word for a suite it could not measure, kept out of the print below: a suite's source
 # is read for a print that begins with it, which is how a suite says a part of itself was not
 # measured, and this is the runner's table, which says it of a whole suite.
@@ -111,8 +111,11 @@ while IFS=$'\t' read -r part s; do
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
   echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
+  blind="$(printf '%s\n' "$out" | sed -n 's/^SUITE-UNMEASURED //p')"
   if [ -n "$stop" ]; then
     unmeasured=$((unmeasured + 1)); table+="$(printf '  %s %-34s %s (1s)' "$not_measured" "$name" "$stop")"$'\n'
+  elif [ -n "$blind" ]; then
+    notrun=$((notrun + 1)); notrun_names="$notrun_names $name"; table+="$(printf '  NOT RUN %-37s %s' "$name" "could not measure: $blind")"$'\n'
   elif [ "$rc" -eq 0 ]; then
     table+="$(printf '  ok    %-38s %-26s (1s)' "$name" "$sum")"$'\n'
   else
@@ -135,6 +138,7 @@ printf '%s' "$table"
 said_ran="$(cat "$root/runner-says-ran" 2>/dev/null || echo "$ran")"
 [ "$failed" -eq 0 ] || { echo "$failed of $said_ran SUITES FAILED:$failed_names"; exit "$(cat "$root/runner-exits" 2>/dev/null || echo 1)"; }
 [ "$unmeasured" -eq 0 ] || { echo "$unmeasured of $ran suite(s) UNMEASURED, so this run did not measure everything it judges"; exit 1; }
+[ "$notrun" -eq 0 ] || { echo "$notrun SUITE(S) COULD NOT RUN HERE:$notrun_names"; echo "ALL $((ran - notrun)) SUITES THAT COULD RUN PASSED, and $notrun could not run here"; exit 0; }
 echo "ALL $ran SUITES PASSED"
 EOS
 }
@@ -560,6 +564,8 @@ check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OU
 echo "a branch whose fault shows only in part 2 of a suite run in parts does not pass (claude-config#5668)"
 split_suite='#!/usr/bin/env bash
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+says="${BASH_SOURCE[0]}.part${SUITE_PART:-1}.says"
+if [ -f "$says" ]; then cat "$says"; exit 0; fi
 n=0
 case "${SUITE_PART:-1}" in
   2) grep -qxF "answer a" "$here/payload/hooks/lib/widget.sh" || { n=1; echo "FAIL: part 2: the row answer a"; } ;;
@@ -636,6 +642,25 @@ widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too
 OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=4 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check_eq "the check exits 1" "1" "$RC"
 check "it names the cost of all five and the file that chose the three parts" "FAILED: the suites chosen: the 5 suites chosen (2 the push gate lists, 3 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (3)) took 5s one after another when last measured on this Mac, past the 4s" "$OUT"
+
+echo "a branch that deletes one part of a suite has the suite file and the parts that remain run (claude-config#5668)"
+mk_split splitdeleted
+G rm -q tests/test-split-part3.sh; G commit -q -m "part 3 is deleted"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it runs the two parts that remain beside the two the gate lists" "Running 4 whole repository suites (2 the push gate lists, 2 more picked" "$OUT"
+check "and all pass" "All 4 whole repository suites passed" "$OUT"
+
+echo "a part that could not run here is held against the branch by suite and part (claude-config#5668)"
+mk_split splitnotrun
+widget_answers "answer a" "answer b"; printf 'SUITE-UNMEASURED no Chrome here\n' > "$REPO/tests/test-split.sh.part3.says"
+G add -A; G commit -q -m "the library answers b too, and part 3 cannot measure here"
+run
+check_eq "the check exits 1" "1" "$RC"
+check "(fixture) the runner said the part could not run, and that the rest passed" "ALL 4 SUITES THAT COULD RUN PASSED, and 1 could not run here" "$(cat "$(printf '%s\n' "$OUT" | sed -n 's/.*What each said is in \([^ ]*\)\. .*/\1/p' | sed -n 1p)" 2>/dev/null)"
+check "it names the suite and the part that could not run, with the runner's line" "FAILED: tests/test-split.sh part 3 of 3 (tests/test-split-part3.sh): it could not be run or measured here (NOT RUN test-split-part3.sh could not measure: no Chrome here), which is not a pass" "$OUT"
+check "and says the branch is not ready, naming it" "is not ready to open. 1 failed: tests/test-split.sh part 3 of 3 (tests/test-split-part3.sh). What each said" "$OUT"
+check_not "and no pass is said" "whole repository suites passed" "$OUT"
 
 echo "a suite the push gate does not list that the branch itself changes is run (claude-config#5515)"
 # The shape of test-merge-helper-sources.sh on PR 5503: the branch changed the suite, no other
@@ -1196,6 +1221,16 @@ check_eq "the verdict is a failure" "1" "$VRC"
 # Read the moment the check returns: the runner is held and would outlive it by the whole hang
 # bound if the check had not stopped it.
 if pgrep -f "$W/t-late/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
+
+echo "a run stopped at its deadline names each part of a suite run in parts that had not finished (claude-config#5668)"
+mk_split latesplit
+widget_answers "answer a" "answer b"; G commit -q -am "the library answers b too"
+mkdir -p "$W/t-latesplit"
+OUT="$(TMPDIR="$W/t-latesplit" PR_OPENING_CHECK_DEADLINE_SECONDS=1 PR_OPENING_CHECK_SUITE_SECONDS=60 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check_eq "the check exits 1" "1" "$RC"
+check "it says it stopped at its bound while the suites ran" "STOPPED after 1s, the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on the whole repository suites" "$OUT"
+check "and names the suite and each part that had not finished" "had finished; of tests/test-split.sh, run in 3 parts, these had not finished: part 1, part 2 (tests/test-split-part2.sh), part 3 (tests/test-split-part3.sh)). Everything it started was stopped" "$OUT"
+if pgrep -f "$W/t-latesplit/" >/dev/null 2>&1; then bad "the runner the stopped check started was still running when the check returned"; else ok; fi
 
 echo "a run killed outright reads as stopped without finishing, and the verdict stops what it left running"
 mk killed

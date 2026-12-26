@@ -62,9 +62,17 @@ touched_suites_pick(){
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
   cat "$d/paths" "$d/changed" > "$d/concerned" || return 4
-  touched_suites_parts "$d/tree" "$d/concerned" > "$d/parts" || return 4
+  cat "$d/tree" > "$d/tree.was" || return 4
+  if [ -s "$d/deleted" ]; then
+    cat "$d/deleted" >> "$d/concerned" || return 4
+    cat "$d/deleted" >> "$d/tree.was" || return 4
+  fi
+  touched_suites_parts "$d/tree.was" "$d/concerned" > "$d/parts" || return 4
   { cat "$d/paths" && touched_suites_beside "$d/tree" "$d/paths"; } > "$d/judged" || return 4
   awk -v why="changed by $by" '$0 != "" { print $0 "\t" why }' "$d/changed" > "$d/hits" || return 4
+  if [ -s "$d/deleted" ]; then
+    awk -F'\t' -v why="deleted by $by" 'FILENAME == ARGV[1] { part[$1] = 1; next } ($0 in part) { print $0 "\t" why }' "$d/parts" "$d/deleted" >> "$d/hits" || return 4
+  fi
   : > "$d/scan"
   while IFS= read -r s; do
     [ -n "$s" ] || continue

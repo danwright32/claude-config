@@ -7151,6 +7151,20 @@ passing result. The choices:
   (tests/test-claude-sync-part2.sh)` in the `FAILED` line, the closing line and the record, from
   one place (`fail_add`). The part's own file stays in the name because it is the command that
   reproduces the failure.
+- **A deleted part chooses what is left of its suite.** The file is gone from the head's tree, so
+  which files are parts is read from the head's tree with the deleted paths added back, and the
+  deleted part is the hit the others run with ("which is deleted by this pull request"). The
+  suite file still counts its parts and can hold rows that read each wrapper, so a branch that
+  deletes one must run the rest. The opening check's own reading of parts stays on the head's
+  tree alone, so it never waits for a result line from a file that is gone.
+- **A run stopped at the check's deadline names the parts that had not finished.** The stop
+  refused with a count alone ("2 of 5 had finished"). It now reads the runner's progress lines,
+  the only per suite lines the runner has printed by then, and says for each suite run in parts
+  which parts have none. It says "had not finished" and nothing about passing: a progress line
+  carries an exit status, and the runner's verdict comes only in its report (L11).
+- **A part red on main too is not held against the branch.** `MAIN IS RED` is the rule for every
+  suite, and a part is under it like any other: the failure is said, and the branch can be ready
+  to open with it. Left as it is.
 
 Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
 to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the

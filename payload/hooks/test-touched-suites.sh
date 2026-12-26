@@ -164,6 +164,27 @@ check "#5668 each part is listed with its suite and its number" \
   "[ \"\$(touched_suites_parts '$Q/tree' '$Q/paths' 2>&1)\" = \"\$(printf 'tests/test-big.sh\ttests/test-big.sh\t1\ntests/test-big-part2.sh\ttests/test-big.sh\t2\ntests/test-big-part3.sh\ttests/test-big.sh\t3')\" ]" \
   "$(touched_suites_parts "$Q/tree" "$Q/paths" 2>&1)"
 
+cp "$Q/tree" "$Q/tree.base"; grep -vxF tests/test-big-part3.sh "$Q/tree.base" > "$Q/tree"
+mv "$Q/root/tests/test-big-part3.sh" "$Q/root/tests/test-big-part3.sh.kept"
+parts_paths tests/test-big.sh tests/test-big-part2.sh tests/test-plain.sh
+: > "$Q/changed"; printf '%s\n' tests/test-big-part3.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null; rc=$?
+check "#5668 a pick over a suite one part of which was deleted succeeds" "[ $rc -eq 0 ]" "rc=$rc"
+check "#5668 a deleted part chooses the suite file it ran" \
+  "has tests/test-big.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and the parts that remain" \
+  "has tests/test-big-part2.sh 'runs with tests/test-big-part3.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+check "#5668 and nothing else" "[ \"\$(grep -c . '$Q/chosen')\" = 2 ]" "$(cat "$Q/chosen" 2>&1)"
+grep -vxF tests/test-big-part2.sh "$Q/tree" > "$Q/tree.one"; mv "$Q/tree.one" "$Q/tree"
+parts_paths tests/test-big.sh tests/test-plain.sh
+printf '%s\n' tests/test-big-part2.sh tests/test-big-part3.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null
+check "#5668 a suite whose every other part was deleted is still chosen for them" \
+  "has tests/test-big.sh 'runs with tests/test-big-part2.sh, a part of the same suite, which is deleted by this pull'" "$(cat "$Q/chosen" 2>&1)"
+printf '%s\n' hooks/lib/z.sh > "$Q/deleted"
+touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null
+check "#5668 a deleted file that is no part of any suite chooses none of it" "[ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen" 2>&1)"
+
 echo ""
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
