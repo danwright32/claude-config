@@ -96,6 +96,10 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import picker_answers  # noqa: E402
+
 SOURCE = "lesson-merge"
 MERGE = "Merge these lessons"
 REFUSE = "Do not merge"
@@ -118,7 +122,7 @@ CHANGE_MIN = 20
 SWEEP_ROWS = 15
 SWEEP_COLUMNS = 72
 RECORD_NAME = "answers.jsonl"
-SHA = re.compile(r"^[0-9a-f]{64}$")
+ANSWERS = picker_answers.Answers(SOURCE, MERGE, REFUSE, RECORD_NAME)
 
 
 def entries(text):
@@ -238,7 +242,7 @@ def required(repo, pr, c):
     first = [facts(repo, pr, c)]
     whole = first + shown_lines(c)
     sizes = []
-    fault, closed = _approval().picker_faults([_ask(whole), _ask(whole + [CLOSING])], sizes=sizes)
+    fault, closed = picker_answers.approval().picker_faults([_ask(whole), _ask(whole + [CLOSING])], sizes=sizes)
     if fault is not None and len(whole) > 1 and sizes[0]["large"] and many(whole):
         return first, True, None, sizes[0], None
     return whole, False, fault, sizes[0], sizes[1] if closed is None else None
@@ -251,126 +255,6 @@ def missing(question, lines, sweep):
     if sweep and not any(l.startswith(CHANGE_LINE) and len(l) - len(CHANGE_LINE) >= CHANGE_MIN for l in held):
         out.append('a line starting "%s" that says what the pull request does to those entries' % CHANGE_LINE)
     return out
-
-
-def _approval():
-    import importlib.util
-    # Loading a lib file with bytecode on would leave a __pycache__ in a folder the sync carries
-    # (#2600).
-    sys.dont_write_bytecode = True
-    path =os.path.join(os.path.dirname(os.path.abspath(__file__)), "db-apply-approval.py")
-    spec = importlib.util.spec_from_file_location("db_apply_approval", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _picker(asked):
-    """(repo, pr, sha256, question) of a picker's input when it is the merge form's, else None."""
-    meta = asked.get("metadata")
-    questions = asked.get("questions")
-    if not isinstance(meta, dict) or not isinstance(questions, list) or len(questions) != 1:
-        return None
-    q = questions[0] if isinstance(questions[0], dict) else {}
-    repo, pr, sha, question = meta.get("repo"), meta.get("pr"), meta.get("sha256"), q.get("question")
-    options = q.get("options")
-    labels = sorted(o.get("label").strip() for o in options if isinstance(o, dict) and isinstance(o.get("label"), str)) \
-        if isinstance(options, list) else []
-    if isinstance(pr, str) and pr.isdigit():
-        pr = int(pr)
-    if (not isinstance(repo, str) or not isinstance(pr, int) or isinstance(pr, bool) or not isinstance(sha, str)
-            or not SHA.match(sha) or not isinstance(question, str) or labels != sorted((MERGE, REFUSE))):
-        return None
-    return (repo.lower(), pr, sha, question)
-
-
-def _answers_in(transcript, session):
-    """(answers, why some were not taken, the error that stopped the read or ''): the merge form's
-    pickers Dan answered MERGE in one session of one transcript, each as _picker gives it."""
-    unread = []
-    try:
-        asks = _approval().answered_asks(transcript, session, SOURCE, MERGE, unread)
-    except Exception as e:  # a transcript or a library that cannot be read covers nothing
-        return [], "", type(e).__name__
-    answers = [p for p in (_picker(a) for a in asks) if p is not None]
-    return answers, "; ".join(sorted(set(w for _, w in unread))), ""
-
-
-def from_transcript(transcript, session):
-    """(answers, why not): the merge form's pickers Dan answered MERGE in this session, each as
-    _picker gives it, and what could not be read, in words, or ''."""
-    if not transcript or not session:
-        return [], ""
-    answers, why, error = _answers_in(transcript, session)
-    if error:
-        return [], "this session's transcript could not be read for his answer (%s)" % error
-    return answers, why
-
-
-def on_record(folder):
-    """The record's lines, each (repository, number, digest, question, transcript, session); the
-    last two are '' on a line that names none."""
-    out = []
-    try:
-        with open(os.path.join(folder, RECORD_NAME), "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and isinstance(e.get("repo"), str) and isinstance(e.get("pr"), int) \
-                        and not isinstance(e.get("pr"), bool) \
-                        and isinstance(e.get("sha256"), str) and isinstance(e.get("question"), str):
-                    where = [e.get(k) if isinstance(e.get(k), str) else "" for k in ("transcript", "session")]
-                    out.append((e["repo"].lower(), e["pr"], e["sha256"], e["question"], where[0], where[1]))
-    except FileNotFoundError:
-        pass
-    return out
-
-
-def backed(lines):
-    """(the answers among the record's lines that are his, why each other line is not). A line is
-    his answer only when the transcript it names, read again here, holds the picker he answered
-    MERGE with the line's own repository, number, digest and question (A LINE ON THE RECORD IS A
-    POINTER, above). Each transcript is read once."""
-    answers, why, read = [], [], {}
-    for repo, pr, sha, question, transcript, session in lines:
-        if not transcript or not session or not os.path.isabs(transcript):
-            why.append("it names no transcript and session his answer could be read in")
-            continue
-        if (transcript, session) not in read:
-            read[(transcript, session)] = _answers_in(transcript, session)
-        held, _, error = read[(transcript, session)]
-        if (repo, pr, sha, question) in held:
-            answers.append((repo, pr, sha, question))
-        elif error:
-            why.append("the transcript it names could not be read (%s)" % error)
-        else:
-            why.append("the transcript it names holds no such answer of his")
-    return answers, sorted(set(why))
-
-
-def keep(folder, answers, transcript, session):
-    """Appends to the record each answer it does not hold, with the transcript and the session it
-    was read in. Raises OSError when it cannot."""
-    where = (os.path.abspath(transcript), session)
-    have = set(on_record(folder))
-    new = [a + where for a in answers if a + where not in have]
-    if not new:
-        return 0
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    import time
-    text = "".join(json.dumps({"repo": r, "pr": p, "sha256": s, "question": q, "transcript": t, "session": i,
-                               "at": int(time.time())}, ensure_ascii=True) + "\n"
-                   for r, p, s, q, t, i in dict.fromkeys(new))
-    fd = os.open(os.path.join(folder, RECORD_NAME), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        # "strict": the record holds the question Dan read, and the next judge compares it word for
-        # word, so nothing written there may be replaced. ensure_ascii above makes it ASCII already.
-        os.write(fd, text.encode("ascii", "strict"))
-    finally:
-        os.close(fd)
-    return len(new)
 
 
 def _ask(lines):
@@ -394,16 +278,16 @@ def judge(a):
         return {"verdict": "untouched"}
     repo, pr = a["repo"], int(a["pr"])
     sha = digest(repo, pr, c)
-    said, unread = from_transcript(a.get("transcript"), a.get("session"))
+    said, unread = ANSWERS.from_transcript(a.get("transcript"), a.get("session"))
     unkept = ""
     if said and not a.get("agent"):
         try:
-            keep(a["record"], said, a["transcript"], a["session"])
+            ANSWERS.keep(a["record"], said, a["transcript"], a["session"])
         except OSError as e:
             unkept = " (His answer could not be kept on this Mac's record, %s: %s, so the merge helper, which reads the record alone, will not find it.)" % (
                 os.path.join(a["record"], RECORD_NAME), e.strerror or type(e).__name__)
     mine = lambda x: x[0] == repo.lower() and x[1] == pr and x[2] == sha
-    kept, unbacked = backed([x for x in on_record(a["record"]) if mine(x)])
+    kept, unbacked = ANSWERS.backed([x for x in ANSWERS.on_record(a["record"]) if mine(x)])
     answers = [x for x in said if mine(x)] + kept
     # A line that is not his answer is said, so a refusal with a line on the record is not read as
     # the record being empty (L11).
@@ -497,9 +381,9 @@ def main(argv):
         if not a.get("record") or not a.get("transcript") or not a.get("session"):
             sys.stderr.write("lesson-merge.py harvest: needs --record-dir, --transcript and --session\n")
             return 2
-        said, _ = from_transcript(a["transcript"], a["session"])
+        said, _ = ANSWERS.from_transcript(a["transcript"], a["session"])
         try:
-            keep(a["record"], said, a["transcript"], a["session"])
+            ANSWERS.keep(a["record"], said, a["transcript"], a["session"])
         except OSError as e:
             sys.stderr.write("%s: %s\n" % (os.path.join(a["record"], RECORD_NAME), e.strerror or type(e).__name__))
             return 3

@@ -7019,7 +7019,9 @@ end of turn check on its open pull requests, still merged with no run, and a mer
 website, by another tool or with `ALLOW_UNVERIFIED_MERGE=1` was never judged by the gate at all, so the pass rate that unlocks block mode
 was a rate over the merges a hook happened to see.
 
-- **Warn refuses no run, and merges on a failed one.** In `mode: warn` the merge check refuses a
+- **Warn refuses no run, and merges on a failed one.** The one exception since #5686 is a check
+  the pull request itself rewords, where the app meets only the new wording: that merge waits for
+  Dan's approval, or for a new run where that one had another fault. In `mode: warn` the merge check refuses a
   pull request that needs a run with none attempted at its head, naming the RUN step and the
   override. What needs a run is `merge_check.py need`'s own sorting of the verdict's problems
   (`sort_areas`, the one copy both read, L370), so the gate and the step that asks first cannot
@@ -7051,16 +7053,18 @@ was a rate over the merges a hook happened to see.
 - **The merges no hook saw.** `merge_check.py unseen` lists a repository's closed pull requests,
   newest update first, through `gh_allowance.py`, back to the tally's first entry (later, to an
   hour before the last whole count), and appends each one merged into the default branch that the
-  tally does not hold at the head that merged, as not passed with the kind `unseen-merge`. The
+  tally does not hold at the head that merged: passed where `need` answers that it could merge,
+  and otherwise not passed, with the kind `unseen-merge` (#5748). The
   tally is read again after the listing: the gate writes its line before the merge it judges, so a
   line for any merged pull request is in by then, and a pull request is never counted twice (the
   tally is keyed by it, and a line the gate writes later is its verdict). A pull request whose
   base commit held no areas.json, or one in block mode, is left out, as the gate would have left
   it. Every read is made before anything is appended.
-- **It counts as not passed.** Nothing judged an unseen merge, so it cannot be said to have
-  passed, and leaving it out would let the rate that unlocks block mode read high while merges
-  skip the check. That counts a merge whose run would have passed against the rate, which errs
-  toward staying in warn. A merge made with `ALLOW_UNVERIFIED_MERGE=1` that the gate never judged
+- **It is judged where it can be (#5748).** Until then every unseen merge counted as not passed,
+  though its run may have passed. Each is now judged by the rule `need` uses, the ones counted
+  before included. One that cannot be read counts as not passed, and so does one whose reworded
+  check waits on Dan's approval, since his answers are not read there: leaving either out would
+  let the rate that unlocks block mode read high. A merge made with `ALLOW_UNVERIFIED_MERGE=1` that the gate never judged
   at that head is counted the same way: the override leaves the gate before it judges, so such a
   merge is unseen like one made on the website, and the question says so where it explains the
   kind.
@@ -7077,7 +7081,11 @@ was a rate over the merges a hook happened to see.
   ends, so a count that died holds nothing and no age is guessed for it (L409).
 - **A failed read is said, never read as nothing unseen.** GitHub not answering, an answer that
   is not the shape expected, more closed pull requests than the 30 pages one count reads, and a
-  stop for the GitHub allowance add and remove nothing. `<name>.unseen` beside the tally records
+  stop for the GitHub allowance add and remove nothing where the list of merges or an areas.json
+  was being read. Where one merge was being judged (#5748), that merge is recorded as not passed
+  and unread, the count goes on, and a later count asks about it again. A merge is judged by the
+  comments posted before it merged. Its body is read as it stands, since GitHub does not say here
+  what it held at the merge. `<name>.unseen` beside the tally records
   when a count started, last finished whole and last failed, and why. While no whole count is at
   most 12 hours old, the gate's verdict and the block mode question say the rate may read high,
   with the failure, and the question recommends Keep warn; while a count is running the question

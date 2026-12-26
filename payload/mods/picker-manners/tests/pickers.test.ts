@@ -269,7 +269,7 @@ describe('needsFault', () => {
       expect(needsFault([{ ...RETENTION, question: line }], { needs: line.includes('plan') ? 'plan' : 'cannot-be-undone' })).toContain('put the question itself outside')
   })
   test("a picker a guard or a standing rule words is asked under that guard's or rule's own source", () => {
-    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'db-apply', 'next-issue', 'merge-quiz'])
+    for (const source of ['bigger-is-better:o1', 'bigger-is-better-owed:r1', 'design-round-guard:7', 'area-check:h1', 'durable-lesson', 'ask-before-saving:s1', 'lesson-merge', 'check-edit-merge', 'db-apply', 'next-issue', 'merge-quiz'])
       expect(needsFault([RETENTION], { source })).toBeUndefined()
   })
   test('a source of no guard or rule exempts nothing, one that only starts like one included', () => {
