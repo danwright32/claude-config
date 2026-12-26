@@ -1193,10 +1193,12 @@ the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
 no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
 head the gate had not judged (the override leaves the gate before it judges):
-`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began and adds each one the gate did not
-judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
-It counts against the pass rate like a merge with no record, since nothing judged it; a pull
-request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
+`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began
+and adds each one the gate did not judge at the head that merged, once per pull request. `need`
+judges it (claude-config#5748): a pass where it needed no run, and otherwise not passed, with the
+kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
+either, and the next count asks again, as it does for a merge counted before any was judged. Each
+line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
 would have left it. The notice hook starts that count for each repository every 6 hours, in a
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,
