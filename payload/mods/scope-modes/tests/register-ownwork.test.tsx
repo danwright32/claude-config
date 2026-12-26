@@ -114,6 +114,26 @@ test('a pull request the session opened keeps it going once merged, whoever ran 
   await keptGoingThenStops($, w)
 })
 
+test('a merge only another signed in account can see still counts (#5787)', withDeps, async ($, on) => {
+  const hidden = { 'gh api repos/o/r/pulls/31': { fails: 'gh: Not Found (HTTP 404)' } }
+  const { w, clock } = world(on, goalNight({ githubRepos: { default: [], work: ['o/r'] }, night: hidden }))
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 31 --repo o/r --squash'))).toBe('ran')
+  await almostIdle($, clock)
+  w.o.night = { ...hidden, 'GH_TOKEN=work gh api repos/o/r/pulls/31': JSON.stringify({ merged_at: new Date(T0 + MIN).toISOString() }) }
+  await keptGoingThenStops($, w)
+})
+
+for (const command of ['gh pr merge --squash', 'gh pr merge my-branch --squash', 'gh pr merge "$(cat number)" --squash'])
+  test(`a merge that names no pull request by number is said as one that could not be told: ${command} (#5787)`, withDeps, async ($, on) => {
+    const { w, clock } = world(on, goalNight())
+    await start($ as never, clock)
+    expect(await call($ as never, bash(command))).toBe('ran')
+    await almostIdle($, clock)
+    expect((await stop($ as never)).block).toBeUndefined()
+    expect(stoppedWhy(w)).toBe(`${BREAKER} (this session committed or merged somewhere that could not be told)`)
+  })
+
 test('GitHub is not asked while a commit already shows progress (#5787)', withDeps, async ($, on) => {
   const { w, clock } = world(on, goalNight({ night: pull(31, null) }))
   await start($ as never, clock)
@@ -151,7 +171,8 @@ test('a commit reader that fails counts as no progress and is said, and a merge 
 test('a variable is written out only where its one plain value is certain (#5787)', () => {
   expect(writtenOut('W="/a/b c"; git -C "$W" commit', '/h')).toBe('W="/a/b c"; git -C "/a/b c" commit')
   expect(writtenOut('W=$HOME/x && git -C ${W} commit', '/h')).toBe('W=/h/x && git -C /h/x commit')
-  for (const raw of ['W=/a; W=/b; git -C "$W" commit', 'for W in /a /b; do git -C "$W" commit; done', 'W=$(pwd); git -C "$W" commit', 'git -C "$W" commit', 'W=/a; git -C "$WX" commit']) expect(writtenOut(raw, '/h')).toBe(raw)
+  expect(writtenOut('export W=/a; for f in "$W"; do git -C "$W" commit; done', '/h')).toBe('export W=/a; for f in "/a"; do git -C "/a" commit; done')
+  for (const raw of ['W=/a; W=/b; git -C "$W" commit', 'for W in /a /b; do git -C "$W" commit; done', 'W=$(pwd); git -C "$W" commit', 'git -C "$W" commit', 'W=/a; git -C "$WX" commit', 'W=/a; ls | while read -r W; do git -C "$W" commit; done', 'W=/a; read -r A W; git -C "$W" commit', 'W=/a; unset W; git -C "$W" commit', 'W=/a; printf -v W %s /b; git -C "$W" commit']) expect(writtenOut(raw, '/h')).toBe(raw)
 })
 
 test('a call that neither commits nor merges is never read for its folder (#5787)', () => {

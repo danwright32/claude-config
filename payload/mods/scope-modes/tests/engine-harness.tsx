@@ -1055,7 +1055,7 @@ export const world = (on: On, o: Opts = {}) => {
       return ok(o.linkedWorktree ? '/main/.git/worktrees/repo\n/main/.git\n' : '/repo/.git\n/repo/.git\n')
     }
     // The wake check's reads (#834): a quiet night unless a test gives one of them its own answer.
-    const said = o.night?.[argv.join(' ')]
+    const said = o.night?.[`GH_TOKEN=${e.init?.env?.GH_TOKEN} ${argv.join(' ')}`] ?? o.night?.[argv.join(' ')]
     if (said !== undefined) return typeof said === 'string' ? ok(said) : fail(1, said.fails)
     if (cmd === 'gh' && a[0] === 'api' && a[1] === 'user') {
       w.order.push('github')

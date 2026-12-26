@@ -2,7 +2,7 @@ import { NUMBER, PULL, record } from './adminmerge.ts'
 import type { Cmd } from './nobuild.ts'
 
 export type OwnWork = { at: number | null; unread: string[] }
-export type MergedHere = { number: number; repo: string | null | undefined; dir: string | null }
+export type MergedHere = { number: number | null; repo: string | null | undefined; dir: string | null }
 
 export const NO_WORK: OwnWork = { at: null, unread: [] }
 
@@ -19,7 +19,7 @@ export const writtenOut = (raw: string, home: string): string => {
   const values = new Map<string, string>()
   for (const m of homed.matchAll(ASSIGNED)) {
     const value = m[2] ?? m[3] ?? m[4] ?? ''
-    const isSetOnce = [...homed.matchAll(new RegExp(`\\b(?:${m[1]}\\+?=|(?:for|read)\\s+${m[1]}\\b)`, 'g'))].length === 1
+    const isSetOnce = [...homed.matchAll(new RegExp(`\\b${m[1]}\\+?=`, 'g'))].length === 1 && !new RegExp(`\\b(?:for|read|unset|mapfile|readarray|getopts|printf)\\b[^\\n;&|]*?(?<![$\\w{])${m[1]}(?![\\w=])`).test(homed)
     if (isSetOnce && PLAIN_PATH.test(value)) values.set(m[1] as string, value)
   }
   let out = homed
@@ -33,10 +33,10 @@ export const commitFolders = (commands: readonly Cmd[], dirs: readonly (string |
 export const mergesRun = (commands: readonly Cmd[], dirs: readonly (string | null)[]): MergedHere[] =>
   commands.flatMap((c, i) => {
     const merge = c.mergeHelper ?? (c.gh?.sub === 'pr' && c.gh.act === 'merge' ? c.gh : undefined)
-    if (!merge || merge.unreadable) return []
+    if (!merge) return []
     const numbers = merge.positionals.flatMap(p => (NUMBER.test(p) ? [Number(p)] : PULL.test(p) ? [Number(PULL.exec(p)?.[1])] : []))
-    if (numbers.length !== 1) return []
-    return [{ number: numbers[0] as number, repo: merge.named === undefined ? c.ghRepoSet : merge.named, dir: dirs[i] ?? null }]
+    const number = !merge.unreadable && numbers.length === 1 ? (numbers[0] as number) : null
+    return [{ number, repo: merge.named === undefined ? c.ghRepoSet : merge.named, dir: dirs[i] ?? null }]
   })
 
 export const commitsRead = (stdout: string): OwnWork => {
@@ -45,6 +45,14 @@ export const commitsRead = (stdout: string): OwnWork => {
   return {
     at: seconds.length ? Math.max(...seconds) * 1000 : null,
     unread: rows.flatMap(([kind, folder]) => (kind === 'unread' && folder ? [`the commits in ${folder} could not be read`] : [])),
+  }
+}
+
+export const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
   }
 }
 

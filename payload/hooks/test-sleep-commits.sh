@@ -81,6 +81,26 @@ at 1300 -C "$ROOT" commit -q -m "main moves"
 at 1400 -C "$B" rebase -q main
 check_eq "a rebase that replays this worktree's commits is one" "$(made 1400)" "$(read_commits "$B")"
 
+P="$WORK/p"
+git -C "$ROOT" worktree add -q "$P" -b p main~1
+echo three > "$P/other"
+git -C "$P" add other
+at 1500 -C "$P" commit -q -m "a conflicting file"
+at 1600 -C "$P" pull -q --rebase "$ROOT" main >/dev/null 2>&1
+at 1610 -C "$P" rebase --abort
+check_has "a pull that rebases did start and stop on a conflict" "(start)" "$(git -C "$P" reflog show --format=%gs HEAD)"
+check_eq "and once aborted it is no commit" "$(made 1500)" "$(read_commits "$P")"
+at 1620 -C "$P" reset -q --hard main~1
+commit 1630 "$P"
+at 1700 -C "$P" pull -q --rebase "$ROOT" main >/dev/null 2>&1
+check_eq "a pull that rebases this worktree's commits onto another's is one" "$(made 1700)" "$(read_commits "$P")"
+git -C "$B" format-patch -q -1 -o "$WORK/patches" b
+at 1800 -C "$P" am -q "$WORK"/patches/*.patch
+check_eq "a patch applied as a commit is one" "$(made 1800)" "$(read_commits "$P")"
+at 1900 -C "$P" am -q "$WORK"/patches/*.patch >/dev/null 2>&1
+at 1910 -C "$P" am --abort
+check_eq "a patch that does not apply, given up, is none" "$(made 1800)" "$(read_commits "$P")"
+
 check_eq "the primary checkout, which every session shares, is never one session's work" "" "$(read_commits "$ROOT")"
 
 mkdir -p "$ROOT/.claude/worktrees/left-behind" "$WORK/no-repository"

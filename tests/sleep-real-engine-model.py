@@ -23,9 +23,6 @@ one word text answer. Otherwise the first user message names the script:
                rules' goal names (#1242), commit and push in the claim's worktree, propose an
                issue, release the claim done, claim again (none left), write the stopped note, and
                end. A worker with no goal is never given rules, so it only answers "ready".
-  OWN-WORK-STEP  holds no claim: makes a worktree, answers to every Stop block until the next one would
-               trip the breaker, then commits once, itself in that worktree or (OWN-WORK-STEP agent)
-               through a subagent in a worktree of the subagent's own, and does nothing after (#5787).
   anything else (the morning turn after /wake) gets a short text answer.
 
 Before those, the newest prompt is read for tests/test-session-id-agreement.sh's PROBE steps

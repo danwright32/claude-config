@@ -4,7 +4,7 @@ import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/h
 import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge, prEndpoint } from './adminmerge.ts'
-import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, writtenOut } from './ownwork.ts'
+import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, parsed, writtenOut } from './ownwork.ts'
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
@@ -3950,9 +3950,12 @@ const mergeOf = async ($: EngineInterface, pr: { repo: string; number: number })
   const endpoint = prEndpoint(pr.repo.toLowerCase(), pr.number)
   const known = mergedHere.get(endpoint)
   if (known !== undefined) return { at: known, unread: [] }
-  const r = await ghApiOf(argv => run($, argv))(endpoint)
-  if ('why' in r) return { at: null, unread: [`whether PR #${pr.number} in ${pr.repo} merged could not be read: ${r.why}`] }
-  const at = mergedAtOf(r.json)
+  const unread = (why: string): OwnWork => ({ at: null, unread: [`whether PR #${pr.number} in ${pr.repo} merged could not be read: ${why}`] })
+  const r = await ghAnyAccount($, ['api', endpoint])
+  if ('failures' in r) return unread(ghSaid(r.failures[0] as GhRun))
+  const answer = parsed(r.stdout)
+  if (answer === undefined) return unread('its answer was not JSON')
+  const at = mergedAtOf(answer)
   if (at !== null) mergedHere.set(endpoint, at)
   return { at, unread: [] }
 }
@@ -4017,7 +4020,7 @@ const noteOwnWork = async ($: EngineInterface, raw: string, from: WorkFrom): Pro
     const merges: ScopeModesNightMerge[] = []
     for (const m of mergesRun(commands, dirs)) {
       const repo = m.repo === undefined && m.dir !== null ? await folderRepo($, m.dir) : m.repo
-      if (repo) merges.push({ night, repo: repo.toLowerCase(), number: m.number })
+      if (repo && m.number !== null) merges.push({ night, repo: repo.toLowerCase(), number: m.number })
       else untoldWork.add(night)
     }
     await addToList({ get: () => $.state.get(nightTreesRef), set: (l, v) => $.state.set(nightTreesRef, l, { ifVersion: v }) }, trees, (a, b) => a.night === b.night && a.root === b.root)

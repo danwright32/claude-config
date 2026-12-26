@@ -141,13 +141,6 @@ export const waitedIn = (waits: Wait[], from: number, to: number) =>
 /** Active time between two moments: waits on a limit do not count (M2, L737). */
 export const activeMs = (waits: Wait[], from: number, to: number) => Math.max(0, to - from - waitedIn(waits, from, to))
 
-/**
- * What progress reads as now: this session's own notes that are not bookkeeping, and the work on the
- * issue it holds as `sleep-queue.sh work` reads it, the tip of its sleep/ branch and the commits made
- * in its reserved worktree, whoever made them (#1119), never another worker's claim, whose commits
- * are not its own. Either reading missing makes the whole reading null, which counts as no
- * progress (a breaker that trips on an unreadable reading stops; one that resets on it loops).
- */
 export const progressOf = (notesText: string | null, self: string, refsText: string | null): string | null => {
   if (notesText === null || refsText === null) return null
   let notes = 0

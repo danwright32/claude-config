@@ -13,7 +13,6 @@
 #      it: a settings PermissionRequest hook that denies one command still wins (#834). A session
 #      that is not a worker gets neither, the control. That worker then makes no progress, so the
 #      driver's circuit breaker lets it go.
-#      A worker with no claim is kept going by a commit it or its subagent makes in a worktree (#5787).
 #   3a. Claude Code's own /goal hook blocks a session that is not a worker again and again (the
 #      control), and never reaches a worker the driver has let stop, so a /goal cannot carry a
 #      worker past the circuit breaker, the night's cap or the weekly limit (#1242).

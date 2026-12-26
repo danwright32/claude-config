@@ -2048,9 +2048,10 @@ changing it:
   failure leaves the failure listed.
 - `work REPO_ROOT ISSUE` prints the claim's work for the driver's breaker (phase 8): `branch` with
   the tip of `sleep/N` and `worktree` with how many commits were made in the reserved worktree on
-  any branch (its HEAD's reflog entries that record a commit, merge, cherry-pick, revert or
-  finished rebase), each empty when there is none. A branch switch there makes no commit, so it
-  is no progress. A folder at the reserved path that is not this repository's worktree reads
+  any branch, each empty when there is none: its HEAD's reflog entries that record a commit, merge,
+  cherry-pick, revert, applied patch, a pull that merges, or one step of a rebase, or of a pull that
+  rebases, that replays a commit. A branch switch, a fast forward and an operation given up make no
+  commit there, so they are no progress. `commits` (phase 8) reads by the same rule. A folder at the reserved path that is not this repository's worktree reads
   as none, since git would otherwise walk up from it and read the primary checkout.
 
 ### Sleep mode phase 8: keeping enrolled sessions working, safely (#844), built
