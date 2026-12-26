@@ -1273,6 +1273,7 @@ for (const [how, live] of [['cannot be read', 'junk'], ['never names an entry', 
     expect(args(w)).toEqual(['First name', 'Second name', 'Third name'])
     expect(w.logs.length).toBe(1)
     expect(w.logs[0]).toContain('Remote Control entry')
+    expect(w.logs[0]).toContain('that is the title Claude Code gives a session from another account, and /rename does not change it there')
   })
 }
 
@@ -1436,7 +1437,7 @@ test('a look that keeps failing is said once in the transcript (#5752)', withKit
   await looks(w)
   expect(w.logs.length).toBe(1)
   expect(w.logs[0]).toContain('the store is locked')
-  expect(w.logs[0]).toContain('/rename sets it')
+  expect(w.logs[0]).toContain('/rename sets the name on this Mac, and in the list of the account this session belongs to')
 })
 
 test('a session resumed under another account shows its current name at once, with no words of Dan to name it from (#5752)', withKit, async ($, on) => {

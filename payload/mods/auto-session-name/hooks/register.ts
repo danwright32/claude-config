@@ -349,7 +349,7 @@ const nameAtSwitch = async ($: EngineInterface): Promise<boolean> => {
   if (live && (live.entry || rec.seen.entry)) return true
   if (!toldNoEntry) {
     toldNoEntry = true
-    $.ui.log(`${WHO} could not see this session's Remote Control entry, so it cannot check the name there. If the new account's list shows no name, /rename sets it.`)
+    $.ui.log(`${WHO} could not see this session's Remote Control entry, so it cannot check the name there. If the new account's list shows "Chat on" and the computer's name, that is the title Claude Code gives a session from another account, and /rename does not change it there.`)
   }
   return take($, rec, live, { entry: rec.seen.entry, account })
 }
@@ -375,7 +375,7 @@ const quietly = ($: EngineInterface, check: keyof typeof failedInARow, work: () 
       failedInARow[check] += 1
       if (failedInARow[check] < 2 || toldNoLook) return
       toldNoLook = true
-      $.ui.log(`${WHO} could not check whether this session needs its name set again (${errText(err)}). It keeps checking. If your phone's list shows no name, /rename sets it.`)
+      $.ui.log(`${WHO} could not check whether this session needs its name set again (${errText(err)}). It keeps checking. /rename sets the name on this Mac, and in the list of the account this session belongs to.`)
     },
   )
 
