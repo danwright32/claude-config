@@ -19682,10 +19682,13 @@ check redirects nothing but to /dev/null, is not piped on, stands inside no subs
 behind no other program), the shell word is exactly `/bin/bash`,
 the check stands on the command line itself, and nothing on that line can change what that word
 runs (a function, an alias, a file read in, any setting of a variable,
-`jobs`, a bracket or a brace in any word), while every other check, a check by a plain `bash`,
+`jobs`, a bracket or a brace in any word), and a screen file named after the script of such a
+check held (`/bin/bash -n tools/counts.sh app/page.tsx`), the one place the change is tighter:
+before it the guard read the script and let the line run where the script wrote nothing it was
+handed, and the checked script is now left unread, which Dan decided on 2026-12-25 to keep,
+while every other check, a check by a plain `bash`,
 which is looked up on PATH, a check by another shell (`sh -n`, `zsh -n`), a check inside a script
-the command runs, a screen file named after the script of a check (held, since the checked script
-is left unread), and a screen file name a suite hands a helper of its own, are judged as before
+the command runs, and a screen file name a suite hands a helper of its own, are judged as before
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
 a patch git apply, git am or patch reads from a file judged

@@ -3,13 +3,6 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SKIP_QUESTION } from '../hooks/rules.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
-// #3602: scripts whose helper names what it was handed through an operator, or whose loop words
-// are cut up inside a command substitution. Every #3602 script here that is held really writes a
-// screen file, or hands one to a writer, when it runs. Two suites of this repository have the same
-// shapes and write nothing; they stay held with them until the guard can tell the two apart (#3602).
-// The #5709 rows are held where main holds them, whatever the script does: some of their suites
-// write only under a mktemp folder or hand the name to git diff, and are held all the same.
-
 const run = async ($: Parameters<typeof call>[0], path: string) => refusalOf(await call($, { tool: 'Bash', command: `bash ${path}` }))
 const files = (scripts: Record<string, string>) => ({ '/w/slate/app/page.tsx': 'x\n', ...Object.fromEntries(Object.entries(scripts).map(([path, text]) => [`/w/slate/${path}`, `${text}\n`])) })
 const allHeld = async ($: Parameters<typeof world>[0], on: Parameters<typeof world>[1], scripts: Record<string, string>) => {
@@ -772,15 +765,16 @@ test("#5709, the 69 rows of review 4's probe of round 8: an option that is no cl
     '$SHELL -n tools/writes.sh',
     'B=bash; $B -n tools/writes.sh',
   ]
-  const rowsThatAreTheOtherHalfOfAPair = ['/bin/bash - tools/writes.sh']
+  const runsWithNoCheckInIt = ['/bin/bash - tools/writes.sh']
   const wrong: string[] = []
   for (const command of new Set(held.flatMap(c => [c, plainBash(c)]))) if ((await verdict(command)) !== 'held') wrong.push(`not held: ${command}`)
   for (const command of [...runs, ...runsWithNoShellWord]) if ((await verdict(command)) !== 'runs') wrong.push(`does not run: ${command}`)
+  for (const command of runsWithNoCheckInIt.flatMap(c => [c, plainBash(c)])) if ((await verdict(command)) !== 'runs') wrong.push(`no check in it and does not run, as it does on main: ${command}`)
   for (const command of [...runs.map(plainBash), ...heldSinceAPlainBashIsLookedUpOnPath]) if ((await verdict(command)) !== 'held') wrong.push(`not held with a plain bash: ${command}`)
   for (const command of new Set(sameWithoutTheCheck.flatMap(c => [c, plainBash(c)]))) {
     const [withCheck, without] = [await verdict(command), await verdict(command.replace(' -n', ''))]
     if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
   }
   expect(wrong).toEqual([])
-  expect(held.length + runs.length + heldSinceAPlainBashIsLookedUpOnPath.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + rowsThatAreTheOtherHalfOfAPair.length).toBe(69)
+  expect(held.length + runs.length + heldSinceAPlainBashIsLookedUpOnPath.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + runsWithNoCheckInIt.length).toBe(69)
 })

@@ -4243,8 +4243,9 @@ that a file named bash, copied into a folder of PATH ahead of /bin, stands in fo
 the line says `bash -n x.sh`, and 8 of the 11 such folders on the personal MacBook are writable.
 Asked which should ship, Dan picked "Only /bin/bash". So the shell word must be exactly
 `/bin/bash`. A plain `bash -n x.sh`, any other path to a bash and every name looked up on PATH
-keep the design round question, as on main. Where the paragraphs below say `bash -n x.sh` for a
-check that is read as running nothing, read `/bin/bash -n x.sh`.
+keep the design round question, as on main. In the paragraphs below a plain `bash -n x.sh` stands
+only in what was measured in a real shell and in lines that are held; a check that is read as
+running nothing is always written `/bin/bash -n x.sh`.
 
 The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
 checking a suite's syntax was held for every file the suite's text writes or hands on. The script
@@ -4257,7 +4258,8 @@ n among them. A `-n` check by `sh`, `zsh`, `dash` or `ksh` is read as a run, as 
 of rules to get right. Every word of the check
 is plain (letters, digits and `_@.,:=+%/-`) or a redirect: a word holding a variable, a space, a
 pattern character, a bracket, a brace or a tilde leaves the command read as a run, since what the
-shell makes of that word can undo the `-n`, name another script or run code (`bash -n $OPT x.sh`,
+shell makes of that word can undo the `-n`, name another script or run code
+(`/bin/bash -n $OPT x.sh`,
 zsh's `x.sh*(e:code:)`). Anything else beside the `-n` leaves it read as a run too: `+n`, `-i`,
 `-l`, `-c`, `-s`, `-o`, `-O`, `+O`, `--`, a long option (`--rcfile`, `--login`, `--norc`), a
 redirect before the script, and `-v`. Measured on the personal MacBook on 2026-12-24 (bash 3.2.57,
@@ -4283,8 +4285,8 @@ so), which is every one of these:
   opened both ways (`2<>file`), a process substitution, `< file`, a here string. The list says
   what is allowed, so a form nobody thought of is held;
 - the check is not piped on, does not stand inside a `$( )` or backticks, and is not run behind
-  another program (`timeout 5 bash -n a.sh`, `env bash -n a.sh`, `sh -c "bash -n a.sh"`), whose
-  own redirects and pipe the check's output follows;
+  another program (`timeout 5 /bin/bash -n a.sh`, `env /bin/bash -n a.sh`,
+  `sh -c "/bin/bash -n a.sh"`), whose own redirects and pipe the check's output follows;
 - nothing on the line that can carry another command's output is piped on or redirects anything
   but in those /dev/null forms: a group, a subshell, a loop, an `if` or `case`, an `exec`, an
   `eval`, a `trap`, a `source`, a function's definition, or a command run behind another program.
@@ -4292,19 +4294,20 @@ so), which is every one of these:
   nothing at all, by the next point but one (a clause that said so here for a loud command
   beside one was taken out on 2026-12-25: `reaims` holds every line it matched, and no row moved
   without it). The line holds no `|&` anywhere, and no pipe whose sending side mod-kit does not
-  show as a command of its own (`sh -c "bash -n a.sh" 2>&1 | bash`);
+  show as a command of its own (`sh -c "/bin/bash -n a.sh" 2>&1 | bash`);
 - the check stands on the command line itself. A check inside a script the command runs
-  (`bash run-checks.sh`, whose text holds `bash -n x.sh`) is read as a run of x.sh, as on main,
+  (`bash run-checks.sh`, whose text holds `/bin/bash -n x.sh`) is read as a run of x.sh, as on main,
   since the shell that runs run-checks.sh starts from files and settings the line does not show;
 - nothing on the line that the shell itself does can change what the word naming the shell runs
   (`reaims`, below). A program on the line that writes a file named bash into a folder of PATH
   cannot, since `/bin/bash` is never looked up on PATH (measured, further down).
 
-So `bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running nothing
-(the `2>&1` is on a plain command of its own, and the suite run after it is judged as any run
-is), and `bash -n a.sh 2>&1`, `bash -n a.sh | tail`,
-`{ bash -n a.sh; } 2>&1 | bash`, `{ bash -n a.sh >/dev/null >&3 2>&1; } 3>&1 | bash`,
-`bash -n a.sh 2<>/tmp/x.sh` and `exec 2>&1; bash -n a.sh` are read as runs, as before. A check
+So `/bin/bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running
+nothing (the `2>&1` is on a plain command of its own, and the suite run after it is judged as any
+run is), and `/bin/bash -n a.sh 2>&1`, `/bin/bash -n a.sh | tail`,
+`{ /bin/bash -n a.sh; } 2>&1 | bash`,
+`{ /bin/bash -n a.sh >/dev/null >&3 2>&1; } 3>&1 | bash`, `/bin/bash -n a.sh 2<>/tmp/x.sh` and
+`exec 2>&1; /bin/bash -n a.sh` are read as runs, as before. A check
 inside a `-c` text stands behind the shell that reads the text, so it is read as a run. This
 applies to every script, suite or not.
 
@@ -4435,13 +4438,20 @@ Not covered: an option spelled as a word of more than one letter, a builtin of a
 installed here beyond the two named, and anything a loaded file adds that is not a builtin. The
 list names what is known to re-aim, so a builtin nobody knows of that does it is not held (L96).
 
-What that costs. These would be harmless and are held as on main: a check spelled with a plain
+What that costs. These would be harmless and are judged as the run of the script they were on
+main, which is a hold wherever main holds that run: a check spelled with a plain
 `bash` (`bash -n x.sh`, which is the spelling of every check in the recorded holds, so a session
 has to write `/bin/bash -n x.sh` to run one unasked), a test before the check
 (`[ -f x.sh ] && /bin/bash -n x.sh`, `test -f`, `[[ ]]`), a `{ }` group, a `case`, a `printf`, a
-loop variable longer than one letter, any word with a round bracket or a brace
-(`echo "SYNTAX (x)"`), a script path holding a space or a tilde, a `stat` or a `jobs` on the
-line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`).
+loop whose variable is longer than one letter around a check of a script named outright, any word
+with a round bracket or a brace (`echo "SYNTAX (x)"`), a script path holding a space, a `stat` or
+a `jobs` on the line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`). Judged as
+on main is not always held. Main does not follow a loop variable longer than one letter to the
+script (`for file in x.sh; do bash "$file"; done` runs on main in the guard's test world,
+recorded for an issue), so a check written that way gets what main gives the run, with the `-n`
+as without it; so does a script path holding a tilde, read as main reads that path; and a check
+with a variable in a word of its own (`/bin/bash -n $OPT x.sh`) is refused as could not check,
+as that run is on main.
 
 What still runs unasked, each measured through the whole guard, and only where the shell word is
 `/bin/bash`: a check alone, with `-e`, `-u` or `-x` beside the `-n`, with the script and any
@@ -4467,8 +4477,8 @@ main reads counts.sh, finds it writes nothing it is handed (#2924), and lets
 `bash -n tools/counts.sh app/page.tsx` and `/bin/bash -n tools/counts.sh app/page.tsx` run. Here
 the first still runs, being main's reading, and the second is held. Letting it run would be a
 further loosening after Dan's sign off, so it was left held (lessons review of `35b09bacb`,
-2026-12-25), and the guard suite has the row. A word after the script that names no screen file
-(`notes.txt`, `app/other.txt`, `-x`) runs unasked.
+2026-12-25), Dan decided the same day to keep it held, and the guard suite has the row. A word
+after the script that names no screen file (`notes.txt`, `app/other.txt`, `-x`) runs unasked.
 
 What the rule takes as given, said so it is never claimed otherwise (L460):
 
