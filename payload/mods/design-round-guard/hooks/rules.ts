@@ -1970,7 +1970,6 @@ const carriesOthers = (c: RunCommand): boolean => {
   const first = c.words[0] ?? ''
   return CARRIES_OTHERS.has(first) || /^[0-9]*[<>&]/.test(first) || /\(\)$/.test(first) || (c.behind?.length ?? 0) > 0
 }
-const definesOrReadsIn = (c: RunCommand): boolean => /\(\)$/.test(c.words[0] ?? '') || ['function', 'source', '.'].includes(c.words[0] ?? '')
 
 const REAIMS = new Set([
   ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate'],
@@ -2006,7 +2005,7 @@ const unseenSender = (commands: readonly RunCommand[]): boolean => commands.some
 
 export const syntaxChecksStay = (commands: readonly RunCommand[], withSettings: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
   const loud = (c: RunCommand): boolean => !staysQuiet(c.words) || commands.some(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
-  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || (commands.some(definesOrReadsIn) && commands.some(loud)) || withSettings.some(reaims)
+  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || withSettings.some(reaims)
   return c => !wide && !c.substitution && !c.behind?.length && !loud(c)
 }
 

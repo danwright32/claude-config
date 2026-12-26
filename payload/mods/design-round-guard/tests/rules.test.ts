@@ -4619,9 +4619,10 @@ test('#3017: a hook file of a mod that draws nothing is judged as code beside a 
   expect(changeOf(conflicted, 'row.ts', undefined, "export const row = (t: string) => [{ text: t, color: 'warning' }]\n", [])).toBe('look')
 })
 
-test("#5709: scriptOf reads a shell's -n syntax check as a run of the script, as before, unless its caller says what the check prints stays where it is", () => {
+test("#5709: scriptOf reads /bin/bash's -n syntax check as a run of the script, as before, unless its caller says what the check prints stays where it is; another shell's -n check is a run of the script whatever the caller says", () => {
   const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c))
   for (const command of ['/bin/bash -n x.sh', 'sh -n x.sh', '/bin/bash -nu x.sh', '/bin/bash -e -n -x x.sh']) expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+  for (const command of ['sh -n x.sh', 'bash -n x.sh', 'zsh -n x.sh']) expect({ command, runs: pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true)) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
 })
 
 test('#5709: staysQuiet says a command sends nothing anywhere but /dev/null: every redirect on it is one of the few forms that end there, and any other form is not', () => {

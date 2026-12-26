@@ -19674,6 +19674,8 @@ that mark too, whichever run is handed it (a program the reader does not know, a
 tool: `mystery "x \$(a | b) y"` runs), unless it names a look changing file anywhere in its text,
 where it is judged as before and held, as is a word with no mark or with anything but the reader's
 own `true` for one,
+while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
+caught),
 and since #5709 a shell's syntax check of a script (`/bin/bash -n x.sh`, with only `-e`, `-u` or
 `-x` beside the `-n`) read as running nothing where what the check prints stays where it is (the
 check redirects nothing but to /dev/null, is not piped on, stands inside no substitution and
@@ -19682,11 +19684,11 @@ the check stands on the command line itself, and nothing on that line can change
 runs (a function, an alias, a file read in, any setting of a variable,
 `jobs`, a bracket or a brace in any word), while every other check, a check by a plain `bash`,
 which is looked up on PATH, a check by another shell (`sh -n`, `zsh -n`), a check inside a script
-the command runs, and a screen file name a suite hands a helper of its own, are judged as before
+the command runs, a screen file named after the script of a check (held, since the checked script
+is left unread), and a screen file name a suite hands a helper of its own, are judged as before
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
-while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
-caught), a patch git apply, git am or patch reads from a file judged
+a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and
 a look changing file an inline script, or a patch that cannot be read whole or comes on standard
 input, only mentions, and since #3021 one named in the words of a command typed whole that mod-kit

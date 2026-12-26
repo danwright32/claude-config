@@ -4288,8 +4288,10 @@ so), which is every one of these:
 - nothing on the line that can carry another command's output is piped on or redirects anything
   but in those /dev/null forms: a group, a subshell, a loop, an `if` or `case`, an `exec`, an
   `eval`, a `trap`, a `source`, a function's definition, or a command run behind another program.
-  Where the line defines a function or reads a file in, no command on it does, since any of them
-  may be a call. The line holds no `|&` anywhere, and no pipe whose sending side mod-kit does not
+  Where the line defines a function or reads a file in, no check on it is read as running
+  nothing at all, by the next point but one (a clause that said so here for a loud command
+  beside one was taken out on 2026-12-25: `reaims` holds every line it matched, and no row moved
+  without it). The line holds no `|&` anywhere, and no pipe whose sending side mod-kit does not
   show as a command of its own (`sh -c "bash -n a.sh" 2>&1 | bash`);
 - the check stands on the command line itself. A check inside a script the command runs
   (`bash run-checks.sh`, whose text holds `bash -n x.sh`) is read as a run of x.sh, as on main,
@@ -4443,7 +4445,8 @@ line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`).
 
 What still runs unasked, each measured through the whole guard, and only where the shell word is
 `/bin/bash`: a check alone, with `-e`, `-u` or `-x` beside the `-n`, with the script and any
-further plain words after it; several checks on one line; a check with `!` before it or `&` after
+further plain words after it but a word naming a screen file (next paragraph); several checks on
+one line; a check with `!` before it or `&` after
 it; a check after or before plain commands joined by `&&`, `||`, `;` or a new line
 (`cd payload/hooks && /bin/bash -n test-x.sh && echo syntax ok`,
 `git status --short; /bin/bash -n x.sh`, `/bin/bash -n x.sh || exit 1`,
@@ -4454,6 +4457,18 @@ here document whose word is quoted (`python3 - <<'EOF' ... EOF` then `/bin/bash 
 the command the here document feeds is judged as it always was; and a check beside `hash` or
 `rehash` (`hash -r; /bin/bash -n x.sh`), which the build before this one held. Every other command
 on such a line is still judged by the rest of the guard as if the check were not there.
+
+A screen file named after the script is held: `/bin/bash -n tools/counts.sh app/page.tsx`. bash
+hands that word to the script as its argument and `-n` runs nothing, so nothing is written, and the
+guard holds it all the same. A check read as running nothing is not handed on as a script the
+command runs, so the guard never reads counts.sh, and a word handed to a script it has not read
+is judged as a write of that file (#1586). This is the one place the change is tighter than main:
+main reads counts.sh, finds it writes nothing it is handed (#2924), and lets
+`bash -n tools/counts.sh app/page.tsx` and `/bin/bash -n tools/counts.sh app/page.tsx` run. Here
+the first still runs, being main's reading, and the second is held. Letting it run would be a
+further loosening after Dan's sign off, so it was left held (lessons review of `35b09bacb`,
+2026-12-25), and the guard suite has the row. A word after the script that names no screen file
+(`notes.txt`, `app/other.txt`, `-x`) runs unasked.
 
 What the rule takes as given, said so it is never claimed otherwise (L460):
 
@@ -4493,7 +4508,11 @@ same shape undoes a check (`for f in +n; do bash -n $f x.sh; done`), on main as 
 review's rows showed five more shapes main lets run with no check in them, recorded for an issue
 the same way: a redirect before the command word (`>/dev/null bash x.sh`), `cd -; bash x.sh`,
 `bash /dev/stdin < x.sh`, `jobs -x bash x.sh` and zsh's `=bash x.sh`. Each gets the same verdict
-here with the `-n` as without it, which is what the guard suite's row for them asserts.
+here with the `-n` as without it. The guard suite has a test of its own for the five, each with
+`/bin/bash` and with a plain `bash` and no other thing on the line (the 55 row test holds three of
+them, its redirect row beside a setting of PATH). No broken copy of the rule moves that test,
+since the reader finds no script in any of the five, so it carries a control: in the same world
+`/bin/bash -n tools/writes.sh` runs and `/bin/bash tools/writes.sh` is held.
 
 The handed name, built and dropped. The second half left out a screen file name a suite hands a
 function of its own (`removal no "jsx row" a.jsx before after`, the helper writing it under a
@@ -4517,9 +4536,11 @@ recorded, dated 2026-12-04 to 2026-12-24. 48 are a suite of this repository hand
 function a fixture name, 2 are Ovation's `scripts/check-whole-target.sh`, and 2 are a `gh api`
 address ending in a screen file's name. 3 of the 48 only check suites' syntax, 14 checks between
 them, and every one of the 14 stays where it is by `syntaxChecksStay` run over the recorded
-commands, so those 3 calls now run unasked. The other 45 run a suite and stay held, as do the 4
+commands, so those 3 calls ran unasked under the rule as it was first built, which read a plain
+`bash`. Under the rule as it shipped they are held, since each is spelled with a plain `bash`
+(the end of this paragraph). The other 45 run a suite and stay held, as do the 4
 that are no suite. The guard's own record keeps no held call, so nothing was replayed through the
-whole guard. Read again on 2026-12-25 for the rule as it shipped (36 files, 61 held calls with a
+whole guard. Read again on 2026-12-25 for the rule as it then stood (36 files, 61 held calls with a
 recorded command, 59 of them dated 2026-12-24 or earlier, or undated): 4 of the 59 only check
 syntax, 28 checks between them (two are a loop over 10 and over 14 written out files, two are a
 quoted here document that edits a suite followed by 3 checks and by 1), and all 28 stay by
