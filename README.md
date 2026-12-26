@@ -18865,7 +18865,10 @@ every 15 seconds and acts on an entry id (`bridgeSessionId`) once two looks in a
 so the entry is open before `/rename` runs. What it does depends on the account the session is on
 (`$.modkit.account`). Under another account, a name this mod or Claude Code made is replaced by a
 fresh one from the work, with one Haiku call and no retry; a name Dan typed is set again word for
-word, and so is the current name when a fresh one cannot be made. On the same account the name
+word, and so is the current name when a fresh one cannot be made. That name shows on this Mac only:
+Claude Code sends no title for a conversation that belongs to the account signed out of, so the list
+of the account signed in to shows "Chat on" and the computer's name (measured on 2.1.358). On the
+same account the name
 carries over by itself (measured on 2.1.358), so nothing is done unless the record shows a
 placeholder where the session had a name (`nameSource` is `derived`), and then the known name is
 set again. A running turn holds all of this back as it does the first name. The same look is what
