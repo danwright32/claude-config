@@ -4028,3 +4028,472 @@ ps_base_ref() {
   done
   return 1
 }
+
+PS_INTERPRETERS="bash sh zsh python python3"
+PS_RUNS_NO_WORD=" echo printf print true : test [ ls cat head tail grep wc "
+PS__HANDED=(); PS__HANDED_NAME=""; PS__HANDED_Q=""
+
+PS__FLAT=""
+ps__flat() {
+  local line sep="${2- }" first=1
+  PS__FLAT="$1"
+  case "$1" in *$'\n'*) ;; *) return 0 ;; esac
+  PS__FLAT=""
+  while IFS= read -r line; do
+    if [ "$first" -eq 1 ]; then PS__FLAT="$line"; first=0; else PS__FLAT+="$sep$line"; fi
+  done <<PSFLAT
+$1
+PSFLAT
+}
+
+ps__handed_inert() {
+  local name="$1" var j end line n=0 value=""
+  case "$name" in
+    '$'[A-Za-z_]*|'${'[A-Za-z_]*'}')
+      var="${name#\$}"; var="${var#\{}"; var="${var%\}}"
+      case "$var" in *[!A-Za-z0-9_]*) return 1 ;; esac
+      j="${PS__M_FIRST[$PS__HIT]}"; end=$((j + PS__M_COUNT[PS__HIT]))
+      while [ "$j" -lt "$end" ]; do
+        if [ -z "${PS__R_CMD[$j]}" ]; then
+          while IFS= read -r line; do
+            case "$line" in
+              "$var="*) n=$((n + 1)); value="${line#*=}" ;;
+              "$var+="*|"$var["*) return 1 ;;
+            esac
+          done <<< "${PS__R_ASSIGNS[$j]}"
+        else
+          case $'\x1f'"${PS__R_WORDS[$j]}"$'\x1f' in
+            *$'\x1f'"$var"$'\x1f'*|*$'\x1f'"$var="*|*$'\x1f'"$var+="*|*$'\x1f'"$var["*) return 1 ;;
+          esac
+          case $'\n'"${PS__R_ASSIGNS[$j]}" in *$'\n'"$var="*|*$'\n'"$var+="*|*$'\n'"$var["*) return 1 ;; esac
+        fi
+        j=$((j + 1))
+      done
+      [ "$n" = 1 ] || return 1
+      name="$value" ;;
+  esac
+  case "$name" in /*) name="${name##*/}" ;; esac
+  case "$name" in ''|*[[:space:]]*) return 1 ;; esac
+  case "$PS_RUNS_NO_WORD" in *" $name "*) ;; *) return 1 ;; esac
+  ps__fn_names
+  [ "$PS__FN_ALIAS" = 0 ] || return 1
+  case "$PS__FN_NAMES" in *" $name "*) return 1 ;; esac
+  case "$PS__FN_FILE_DEFS" in *" $name "*) return 1 ;; esac
+  return 0
+}
+
+PS__FN_FILE_DEFS=" "
+ps__fn_file_defs() {
+  local f text i end mv mark name special names="" re IFS=$' \t\n'
+  local -a listed=()
+  read -r -a listed <<< "$PS_RUNS_NO_WORD"
+  for name in ${listed[@]+"${listed[@]}"}; do
+    for special in '\' '[' ']' '.' '*' '^' '$' '(' ')' '+' '?' '{' '}' '|'; do
+      name="${name//"$special"/\\$special}"
+    done
+    names+="${names:+|}$name"
+  done
+  re='(^|[^A-Za-z0-9_./-])('"$names"')([[:space:]]+[^[:space:]()]+)*[[:space:]]*\([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]]'
+  local search='
+    function hit(s,   b) { if (s ~ re) return 1; b = s; gsub(/[\\"\047]/, "", b); return b ~ re }
+    BEGIN { re = ENVIRON["PS_FN_DEF_RE"] }
+    hit($0) { found = 1; exit }
+    { line = held $0; joined = (held != ""); held = "" }
+    sub(/\\$/, "", line) { held = line; next }
+    joined && hit(line) { found = 1; exit }
+    END { if (!found && held != "" && hit(held)) found = 1; exit found ? 3 : 0 }'
+  PS__FN_FILE_DEFS=" "
+  for f in "$@"; do
+    [ -r "$f" ] || { PS__FN_FILE_DEFS="$PS_RUNS_NO_WORD"; return 0; }
+    text="$(LC_ALL=C tr -d '\000' 2>/dev/null < "$f")" || { PS__FN_FILE_DEFS="$PS_RUNS_NO_WORD"; return 0; }
+    PS_FN_DEF_RE="$re" LC_ALL=C awk "$search" 2>/dev/null <<< "$text"
+    [ "$?" -ne 0 ] || continue
+    ps__read "$text"
+    if [ "$?" -eq 1 ]; then PS__FN_FILE_DEFS="$PS_RUNS_NO_WORD"; return 0; fi
+    i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+    while [ "$i" -lt "$end" ]; do
+      mv="${PS__R_MOVE[$i]-}"
+      case "$mv" in
+        *F:*)
+          while [ -n "$mv" ]; do
+            mark="${mv%%$'\x1d'*}"
+            case "$mark" in F:?*) PS__FN_FILE_DEFS+="${mark#F:} " ;; esac
+            case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+          done ;;
+      esac
+      i=$((i + 1))
+    done
+  done
+}
+
+PS__FN_NAMES=" "; PS__FN_ALIAS=0; PS__FN_NAMES_OF=""
+ps__fn_names() {
+  local i end mv mark at="${PS__M_GEN-}:${PS__M_FIRST[$PS__HIT]}:${PS__M_COUNT[$PS__HIT]}"
+  case "${PS__M_GEN-}" in ''|*[!0-9]*) at="" ;; esac
+  [ -z "$at" ] || [ "$at" != "$PS__FN_NAMES_OF" ] || return 0
+  PS__FN_NAMES=" "; PS__FN_ALIAS=0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    mv="${PS__R_MOVE[$i]-}"
+    case "$mv" in
+      *F:*)
+        while [ -n "$mv" ]; do
+          mark="${mv%%$'\x1d'*}"
+          case "$mark" in F:?*) PS__FN_NAMES+="${mark#F:} " ;; esac
+          case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+        done ;;
+    esac
+    case "${PS__R_CMD[$i]}" in alias|alias[[:space:]]*) PS__FN_ALIAS=1 ;; esac
+    i=$((i + 1))
+  done
+  PS__FN_NAMES_OF="$at"
+}
+
+ps__handed_in_count() {
+  local j first mine="${PS__R_TEXT[$1]}" w=-1 a=0 b=0 x
+  mine="${mine#"${mine%%[![:space:]]*}"}"
+  [ -n "$mine" ] || return 1
+  first="${PS__M_FIRST[$PS__HIT]}"; j=$(($1 - 1))
+  while [ "$j" -ge "$first" ]; do
+    case "${PS__R_TEXT[$j]}" in *"$mine") ;; *) return 1 ;; esac
+    if [ -n "${PS__R_WRAP[$j]}" ]; then w="$j"; break; fi
+    j=$((j - 1))
+  done
+  [ "$w" -ge 0 ] || return 1
+  ps__words_at "$w"
+  for x in ${PS__W[@]+"${PS__W[@]}"}; do case "$x" in ']'|'))') a=$((a + 1)) ;; esac; done
+  ps__words_at "$1"
+  for x in ${PS__W[@]+"${PS__W[@]}"}; do case "$x" in ']'|'))') b=$((b + 1)) ;; esac; done
+  [ "$a" -gt 0 ] && [ "$a" = "$b" ]
+}
+
+ps__handed_runs() {
+  local j=$(($1 + 1))
+  while [ "$j" -lt "$2" ]; do
+    case "${PS__W[$j]}" in
+      '<'*|[0-9]'<'*) return 0 ;;
+      '>'|'>>'|'>|'|'&>'|'&>>'|[0-9]'>'|[0-9]'>>') j=$((j + 2)) ;;
+      '>'*|'&>'*|[0-9]'>'*|-*) j=$((j + 1)) ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+ps__handed_quote() {
+  local w="$1"
+  case "$w" in
+    '') PS__HANDED_Q="''" ;;
+    *'$'*|*'`'*) w="${w//\\/\\\\}"; w="${w//\"/\\\"}"; PS__HANDED_Q="\"$w\"" ;;
+    *"'"*) printf -v PS__HANDED_Q '%q' "$w" ;;
+    *[!A-Za-z0-9_./:=@%+,-]*) PS__HANDED_Q="'$w'" ;;
+    *) PS__HANDED_Q="$w" ;;
+  esac
+}
+
+ps__handed_at() {
+  local at n k j w base text kind su=0 inside="" file=0
+  PS__HANDED=(); PS__HANDED_NAME=""
+  case "${PS__R_TOOL[$1]}" in ''|capitals$'\x1d'*) ;; *) return 1 ;; esac
+  [ -n "${PS__R_CMD[$1]}" ] || return 1
+  case "${PS__R_WRAP[$1]}" in ''|direct$'\x1d'*) ;; *) return 1 ;; esac
+  case "${PS__R_WORDS[$1]}" in *$'\x1f'*) ;; *) return 1 ;; esac
+  ps__words_at "$1"
+  at="${PS__R_AT[$1]:-0}"; n=${#PS__W[@]}
+  [ "$((at + 1))" -lt "$n" ] || return 1
+  PS__HANDED_NAME="${PS__W[$at]}"
+  case "$PS__HANDED_NAME" in for|select|case|'[['|'((') return 1 ;; esac
+  case "${PS__R_CMD[$1]}" in '('*) return 1 ;; esac
+  ! ps__redirection "$PS__HANDED_NAME" || return 1
+  [ -n "${PS__R_WRAP[$1]}" ] || ! ps__handed_inert "$PS__HANDED_NAME" || return 1
+  [ "${PS__HANDED_NAME##*/}" != su ] || su=1
+  k=$((at + 1))
+  while [ "$k" -lt "$n" ]; do
+    w="${PS__W[$k]}"; base="${w##*/}"
+    if [ -n "$inside" ]; then
+      case "$w" in *"$inside"*) inside="" ;; esac
+      k=$((k + 1)); continue
+    fi
+    if [ "$file" = 1 ]; then
+      file=0
+      case "$w" in
+        *'$('*')'*|*'`'*'`'*) ;;
+        *'$('*) inside=")" ;;
+        *'`'*) inside='`' ;;
+      esac
+      k=$((k + 1)); continue
+    fi
+    case "$w" in '<('*|'>('*) ;; *)
+      if ps__redirection "$w"; then
+        file="$PS__REDIR_FILE"
+        case "$w" in *'&') file=1 ;; esac
+        k=$((k + 1)); continue
+      fi ;;
+    esac
+    case "$w" in
+      *'$('*')'*) ;;
+      *'$('*) inside=")"; k=$((k + 1)); continue ;;
+      *'`'*'`'*) ;;
+      *'`'*) inside='`'; k=$((k + 1)); continue ;;
+    esac
+    case "$w" in
+      *[[:space:]]*)
+        [ "$su" = 0 ] || PS__HANDED[${#PS__HANDED[@]}]="line"$'\x1f'"$w"
+        k=$((k + 1)); continue ;;
+    esac
+    kind="$2"
+    case "$base" in
+      run|run-script)
+        case "$2" in
+          merge|any) [ "${PS__W[$((k + 1))]-}" != merge ] || PS__HANDED[${#PS__HANDED[@]}]="run"$'\x1f' ;;
+        esac
+        k=$((k + 1)); continue ;;
+      curl|wget|npm) case "$2" in merge|any) ;; *) k=$((k + 1)); continue ;; esac ;;
+      *) case " $PS_INTERPRETERS eval source " in
+           *" $base "*) ps__handed_runs "$k" "$n" || { k=$((k + 1)); continue; } ;;
+           *)
+             kind=""
+             case "$2" in
+               merge) case "$w" in *gh*) kind=tool ;; esac ;;
+               push) case "$w" in *git*) kind=tool ;; esac ;;
+               any) case "$w" in *gh*|*git*) kind=tool ;; esac ;;
+             esac
+             [ -n "$kind" ] || { k=$((k + 1)); continue; } ;;
+         esac ;;
+    esac
+    text=""; j="$k"
+    while [ "$j" -lt "$n" ]; do
+      ps__handed_quote "${PS__W[$j]}"; text+="${text:+ }$PS__HANDED_Q"
+      j=$((j + 1))
+    done
+    PS__HANDED[${#PS__HANDED[@]}]="$kind"$'\x1f'"$text"
+    k=$((k + 1))
+  done
+  [ "${#PS__HANDED[@]}" -gt 0 ] || return 1
+  if ps__handed_in_count "$1"; then PS__HANDED=(); return 1; fi
+  return 0
+}
+
+ps__handed_reads() {
+  local text="$1" i end tool
+  shift
+  ps__read "$text"
+  [ "$?" -ne 1 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    for tool in "$@"; do
+      if ps_runs_at "$tool" "$i" "" || [ -n "$PS_RUN_SUB" ]; then return 0; fi
+    done
+    i=$((i + 1))
+  done
+  return 1
+}
+
+PS__FN_DEFS=" "; PS__FN_HANDS=" "; PS__FN_READ=0
+ps__fn_scan() {
+  local i first end mv mark near firsts="" hand sub e k n w depth=0 opens edges="" fname text loose=""
+  local -a own=() from=() fm=() asks=() askers=()
+  ps__fn_names
+  PS__FN_DEFS="$PS__FN_NAMES"; PS__FN_HANDS=" "; PS__FN_READ=0
+  first="${PS__M_FIRST[$PS__HIT]}"; end=$((first + PS__M_COUNT[PS__HIT])); i="$first"
+  while [ "$i" -lt "$end" ]; do
+    mv="${PS__R_MOVE[$i]-}"; hand=0; fname=""; opens=0; fm=()
+    text="${PS__R_TEXT[$i]}"
+    case "${text#"${text%%[![:space:]]*}"}" in
+      '}'*) [ "$depth" -eq 0 ] || depth=$((depth - 1)) ;;
+    esac
+    case "$text" in
+      *'{'*)
+        [ -z "${PS__R_CMD[$i]}" ] || text="${text%"${PS__R_CMD[$i]}"*}"
+        read -r -a from <<< "$text"
+        for w in ${from[@]+"${from[@]}"}; do
+          case "$w" in *'{') opens=$((opens + 1)) ;; esac
+        done ;;
+    esac
+    case "$mv" in
+      *F:*)
+        while [ -n "$mv" ]; do
+          mark="${mv%%$'\x1d'*}"
+          case "$mark" in
+            F:?*) fm[${#fm[@]}]="${mark#F:}" ;;
+            V:*) hand=1 ;;
+          esac
+          case "$mv" in *$'\x1d'*) mv="${mv#*$'\x1d'}" ;; *) mv="" ;; esac
+        done ;;
+      V:*|*$'\x1d'V:*) hand=1 ;;
+    esac
+    if [ "${#fm[@]}" -gt 0 ]; then
+      k=0
+      if [ "$i" != "$first" ] || [ "$opens" -gt 0 ]; then fname="${fm[0]}"; k=1; fi
+      if [ "$i" = "$first" ]; then
+        while [ "$k" -lt "${#fm[@]}" ]; do firsts+="${fm[$k]} "; k=$((k + 1)); done
+      fi
+    fi
+    k=0
+    while [ "$k" -lt "$opens" ]; do
+      depth=$((depth + 1)); own[$depth]="${fname:-${own[$((depth - 1))]-}}"
+      k=$((k + 1))
+    done
+    if [ -n "$fname" ]; then
+      loose=""
+      [ "$depth" -gt 0 ] && [ "${own[$depth]-}" = "$fname" ] || loose="$fname"
+    fi
+    near="$fname"
+    [ -n "$near" ] || { [ "$depth" -eq 0 ] || near="${own[$depth]-}"; }
+    [ -n "$near" ] || near="$loose"
+    case "${PS__R_TOOL[$i]}" in
+      git$'\x1d'*)
+        sub="${PS__R_TOOL[$i]#git$'\x1d'}"
+        case "${sub%%$'\x1d'*}" in *'$'*|*'`'*) hand=1 ;; esac ;;
+      ''|capitals$'\x1d'*)
+        if [ -z "${PS__R_WRAP[$i]}" ]; then
+          case "${PS__R_WORDS[$i]}" in
+            *'$@'*|*'$*'*|*'${@'*|*'${*'*|*'$'[0-9]*|*'${'[0-9]*)
+              if ps__handed_at "$i" any; then
+                for e in "${PS__HANDED[@]}"; do
+                  case "$e" in
+                    tool$'\x1f'*)
+                      if [ -n "$near$firsts" ]; then
+                        asks[${#asks[@]}]="${e#*$'\x1f'}"; askers[${#askers[@]}]="${near:+$near }$firsts"
+                      fi ;;
+                    *) hand=1 ;;
+                  esac
+                done
+              fi
+              if [ "$hand" = 0 ] && [ -n "$near$firsts" ]; then
+                ps__words_at "$i"
+                edges+="$near $firsts"$'\x1f'"${PS__W[${PS__R_AT[$i]:-0}]-}"$'\n'
+              fi ;;
+          esac
+        fi ;;
+    esac
+    [ "$hand" = 0 ] || PS__FN_HANDS+="${near:+$near }$firsts"
+    i=$((i + 1))
+  done
+  k=0
+  while [ "$k" -lt "${#asks[@]}" ]; do
+    PS__FN_READ=1
+    if ps__handed_reads "${asks[$k]}" gh git; then PS__FN_HANDS+="${askers[$k]}"; fi
+    k=$((k + 1))
+  done
+  k=0
+  while [ "$k" -lt 8 ] && [ -n "$edges" ]; do
+    n=0
+    while IFS= read -r e; do
+      [ -n "$e" ] || continue
+      case "$PS__FN_HANDS" in *" ${e#*$'\x1f'} "*) ;; *) continue ;; esac
+      read -r -a from <<PSFROM
+${e%%$'\x1f'*}
+PSFROM
+      for w in ${from[@]+"${from[@]}"}; do
+        case "$PS__FN_HANDS" in *" $w "*) ;; *) PS__FN_HANDS+="$w "; n=1 ;; esac
+      done
+    done <<PSEOF
+$edges
+PSEOF
+    [ "$n" = 1 ] || break
+    k=$((k + 1))
+  done
+}
+
+ps__push_lettered() {
+  local re='p["'"'"'\\]*u["'"'"'\\]*s["'"'"'\\]*h'
+  case "$1" in *push*) return 0 ;; esac
+  [[ "$1" =~ $re ]]
+}
+
+PS_HANDED_FRONT=""; PS_HANDED_ASKED=0
+ps_handed_push() {
+  local rc i end name pushed=" " sub e k w at n seg defs script="${2:-0}" kept="${3:-}"
+  local -a calls=() texts=() names=() lines=() subs=() own=() ownat=()
+  PS_HANDED_FRONT=""; PS_HANDED_ASKED=0
+  ps__push_lettered "$1" || return 1
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  local cmd="$1"
+  set --
+  ps__fn_scan
+  if [ "$PS__FN_READ" = 1 ]; then ps__read "$cmd"; fi
+  cmd=""; defs="$PS__FN_DEFS"
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    case "${PS__R_ASSIGNS[$i]}${PS__R_WORDS[$i]}" in
+      *=push*|*'="push'*|*"='push"*)
+        ps__flat "${PS__R_ASSIGNS[$i]}" $'\x1f'
+        e="$PS__FLAT"$'\x1f'"${PS__R_WORDS[$i]}"$'\x1f'
+        while IFS= read -r -d $'\x1f' w; do
+          w="${w//[\"\']/}"
+          case "$w" in [A-Za-z_]*=push) pushed+="${w%%=*} " ;; esac
+        done <<< "$e" ;;
+    esac
+    case "${PS__R_TOOL[$i]}" in
+      git$'\x1d'*)
+        sub="${PS__R_TOOL[$i]#git$'\x1d'}"; sub="${sub%%$'\x1d'*}"
+        case "$sub" in *'$'*|*'`'*) subs[${#subs[@]}]="$sub" ;; esac ;;
+      ''|capitals$'\x1d'*)
+        if [ -z "${PS__R_WRAP[$i]}" ]; then
+          case $'\x1f'"${PS__R_WORDS[$i]}"$'\x1f' in
+            *$'\x1f'push$'\x1f'*) calls[${#calls[@]}]="$i" ;;
+          esac
+        fi
+        case "${PS__R_WORDS[$i]}" in
+          *push*)
+            if ps__handed_at "$i" push; then
+              for seg in "${PS__HANDED[@]}"; do
+                texts[${#texts[@]}]="${seg#*$'\x1f'}"; names[${#names[@]}]="$PS__HANDED_NAME"; lines[${#lines[@]}]="${PS__R_TEXT[$i]}"
+              done
+            fi ;;
+        esac ;;
+    esac
+    i=$((i + 1))
+  done
+  for i in ${calls[@]+"${calls[@]}"}; do
+    ps__words_at "$i"
+    at="${PS__R_AT[$i]:-0}"; name="${PS__W[$at]-}"
+    [ -n "$name" ] || continue
+    case "$PS__FN_HANDS" in *" $name "*) ;; *) continue ;; esac
+    k=$((at + 1)); n=0
+    while [ "$k" -lt "${#PS__W[@]}" ]; do
+      [ "${PS__W[$k]}" != push ] || n=1
+      k=$((k + 1))
+    done
+    [ "$n" = 1 ] || continue
+    own[${#own[@]}]="$name"; ownat[${#ownat[@]}]="${PS__R_TEXT[$i]}"
+  done
+  k=0
+  while [ "$k" -lt "${#own[@]}" ]; do
+    PS_HANDED_ASKED=1
+    if [ -z "$kept" ] || ! "$kept" "${ownat[$k]}"; then
+      PS_HANDED_FRONT="the word push handed to ${own[$k]}, a function that gives its words to git or to a program a variable names"
+      return 0
+    fi
+    k=$((k + 1))
+  done
+  PS_HANDED_ASKED=0
+  [ "$script" = 1 ] || [ "$PS__FN_DEFS" != " " ] || subs=()
+  for sub in ${subs[@]+"${subs[@]}"}; do
+    sub="${sub//[\"\$\{\}]/}"
+    case "$pushed" in
+      *" $sub "*)
+        PS_HANDED_FRONT="a subcommand of git named by the variable $sub, which is set to push apart from the command that runs git"
+        return 0 ;;
+    esac
+  done
+  [ "${#texts[@]}" -lt 2 ] || ps__read_each "${texts[@]}"
+  k=0
+  while [ "$k" -lt "${#texts[@]}" ]; do
+    PS_HANDED_ASKED=0
+    case "$defs" in
+      *" ${names[$k]} "*)
+        PS_HANDED_ASKED=1
+        if [ -n "$kept" ] && "$kept" "${lines[$k]}"; then k=$((k + 1)); continue; fi ;;
+    esac
+    if ps_is_git_push "${texts[$k]}"; then
+      PS_HANDED_FRONT="git's own words handed to ${names[$k]}, a program or function no gate reads"
+      return 0
+    fi
+    k=$((k + 1))
+  done
+  PS_HANDED_ASKED=0
+  return 1
+}
