@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+runner="${1:-}"; work="${2:-}"; after="${3:-}"; poll="${4:-}"; reserve="${5:-}"; what="${6:-}"
+kill_tree="${7:-}"; pidfile="${8:-}"
+case "$runner:$after:$reserve" in
+  *[!0-9:-]*|:*|*::*|*:) echo "run-backstop: needs the runner's pid, the seconds until it fires and the reserve, as whole numbers (got '$runner' '$after' '$reserve')" >&2; exit 2 ;;
+esac
+[ -d "$work" ] || { echo "run-backstop: the work folder '$work' is not there" >&2; exit 2; }
+[ -n "$pidfile" ] && printf '%s\n' "$$" > "$pidfile"
+
+_rb_dir="${BASH_SOURCE[0]%/*}"; [ "$_rb_dir" != "${BASH_SOURCE[0]}" ] || _rb_dir=.
+. "$_rb_dir/run-clock.sh" || { echo "run-backstop: lib/run-clock.sh is missing, so no backstop is kept" >&2; exit 1; }
+
+alive(){ kill -0 "$runner" 2>/dev/null && [ -d "$work" ]; }
+nap(){ sleep "$poll" < /dev/null > /dev/null 2>&1; }
+
+run_clock 2>/dev/null || { echo "run-all-tests: the backstop could not read the run clock, $RUN_CLOCK_FILE, so no suite will be stopped before the deadline." >&2; exit 1; }
+fire_at=$(( _rc_now + after ))
+while alive; do
+  if run_clock 2>/dev/null && [ "$_rc_now" -ge "$fire_at" ]; then break; fi
+  nap
+done
+alive || exit 0
+: > "$work/backstop.fired"
+
+watch_sentence(){
+  local rec="" clock="" started="" limit="" fired="" now
+  [ -s "$2" ] && rec="$(cat "$2" 2>/dev/null)"
+  if [ -z "$rec" ]; then
+    printf '%s armed no wall clock of its own, so nothing else would have stopped it.' "$1"
+    return
+  fi
+  clock="$(printf '%s' "$rec" | sed -n 's/.*clock=\([0-9]*\).*/\1/p')"
+  started="$(printf '%s' "$rec" | sed -n 's/.*started=\([0-9]*\).*/\1/p')"
+  limit="$(printf '%s' "$rec" | sed -n 's/.*limit=\([0-9]*\).*/\1/p')"
+  case "$rec" in *fired*) fired=1 ;; esac
+  now="$(date +%s)"
+  case "$clock$started$limit" in
+    ''|*[!0-9]*) printf 'its own wall clock'"'"'s watchdog left a record this could not read: %s' "$rec"; return ;;
+  esac
+  if [ "$limit" -eq 0 ]; then
+    printf '%s turned its own wall clock off (SUITE_WALL_TIMEOUT=0), so nothing else would have stopped it.' "$1"
+  elif [ -n "$fired" ]; then
+    printf 'the watchdog of its own %ss wall clock fired %ss ago, and the suite is still running.' "$limit" "$(( now - clock ))"
+  else
+    printf 'the watchdog of its own %ss wall clock last read the clock %ss ago, %ss into that limit.' "$limit" "$(( now - clock ))" "$(( clock - started ))"
+  fi
+}
+
+tree(){
+  local table
+  table="$(ps -axo pid=,ppid=,stat=,wchan:24=,etime=,command= 2>/dev/null)" || table="$(ps -axo pid=,ppid=,stat=,etime=,command= 2>/dev/null)"
+  printf '%s\n' "$table" | awk -v root="$1" '
+    { pid = $1; parent[pid] = $2; row[pid] = $0 }
+    END {
+      want[root] = 1
+      for (pass = 0; pass < 64; pass++) {
+        grew = 0
+        for (p in parent) if (!(p in want) && (parent[p] in want)) { want[p] = 1; grew = 1 }
+        if (!grew) break
+      }
+      n = 0
+      for (p in want) if (p != root && n < 20) { print substr(row[p], 1, 220); n++ }
+    }'
+}
+
+while alive; do
+  for lane in "$work"/*.lane; do
+    [ -e "$lane" ] || continue
+    idx="${lane##*/}"; idx="${idx%.lane}"
+    [ -e "$work/$idx.rc" ] && continue
+    IFS="$(printf '\t')" read -r lpid began suite < "$lane" || continue
+    case "$lpid" in ''|*[!0-9]*) continue ;; esac
+    if [ ! -e "$work/$idx.stopped" ]; then
+      name="${suite##*/}"
+      ran=""
+      run_clock 2>/dev/null && case "$began" in ''|*[!0-9]*) ;; *) ran=", $(( _rc_now - began ))s after it started" ;; esac
+      printf 'STOPPED BY THE RUN: %s was still running %ss before %s, and was stopped by the run'"'"'s backstop so the run could report it (claude-config#5699).\n' "$name" "$reserve" "$what" > "$work/$idx.stopped"
+      echo "run-all-tests: BACKSTOP: $name was still running ${reserve}s before $what, so it was stopped$ran, and the run reports it as failed rather than being cancelled with no word. $(watch_sentence "$name" "$work/$idx.watch") What it was running:"
+      tree "$lpid" | sed 's/^/    /'
+    fi
+    [ -f "$kill_tree" ] && bash "$kill_tree" "$lpid" 2>/dev/null
+  done
+  nap
+done
+exit 0

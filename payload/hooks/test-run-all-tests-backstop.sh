@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUNNER="$DIR/run-all-tests.sh"
+
+. "$DIR/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+pass=0
+fail=0
+check() { if [ "$2" = "ok" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+has() { case "$3" in *"$2"*) check "$1" ok ;; *) check "$1" "expected to contain [$2], got: ${3:0:600}" ;; esac; }
+lacks() { case "$3" in *"$2"*) check "$1" "expected NOT to contain [$2], got: ${3:0:600}" ;; *) check "$1" ok ;; esac; }
+
+TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.backstop.XXXXXXXX")" || TMPROOT=""
+case "${TMPROOT%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$TMPROOT'" >&2; exit 2 ;; esac
+trap 'rm -rf "$TMPROOT"' EXIT
+
+mk_hanging() {
+  mkdir -p "$1"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '# %s\n' "$(printf 'pad%.0s' $(seq 1 400))"
+    if [ "${5:-}" = arm ]; then
+      printf 'rec="${SUITE_WALL_RECORD:-}"\n'
+      printf '. "%s/lib/suite-deadline.sh" && SUITE_WALL_POLL=0.2 SUITE_WALL_TIMEOUT=900 suite_deadline_arm\n' "$DIR"
+      printf 'n=0; while [ ! -s "$rec" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done\n'
+    fi
+    printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
+    printf 'n=0; while [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done\n'
+    printf ': > "%s"\n' "$4"
+    printf 'printf "SUITE-RESULT passed=1 failed=0\\n"\n'
+  } > "$1/test-$2.sh"
+  chmod +x "$1/test-$2.sh"
+}
+mk_quick() {
+  mkdir -p "$1"
+  printf '#!/usr/bin/env bash\n: > "%s"\nprintf "SUITE-RESULT passed=1 failed=0\\n"\n' "$3" > "$1/test-$2.sh"
+  chmod +x "$1/test-$2.sh"
+}
+run_fixture() {
+  local root="$1" clock="$2"; shift 2
+  env -u HOOK_TESTS_BUDGET -u HOOK_TESTS_JOBS -u HOOK_TESTS_SUITE_SECONDS -u HOOK_TESTS_DEADLINE \
+    -u HOOK_TESTS_DEADLINE_RESERVE -u HOOK_TESTS_NOW -u HOOK_TESTS_JOB_STARTED -u HOOK_TESTS_RESULTS \
+    -u HOOK_TESTS_BACKSTOP_RESERVE -u HOOK_TESTS_BACKSTOP_POLL -u HOOK_TESTS_BACKSTOP_PIDFILE \
+    -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB -u GITHUB_WORKSPACE \
+    HOOK_TESTS_ROOT="$root" HOOK_TESTS_TIMINGS="$root/store" HOOK_TESTS_RUN_CLOCK="$clock" \
+    HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=1 HOOK_TESTS_JOBS=1 \
+    HOOK_TESTS_BACKSTOP_POLL=0.2 "$@" bash "$RUNNER" "$root/suites" 2>&1
+}
+
+R="$TMPROOT/stop"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
+mk_quick "$R/suites" quick "$R/quick-ran"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
+  HOOK_TESTS_BACKSTOP_PIDFILE="$R/backstop.pid" HOOK_TESTS_RESULTS="$R/results")"; code=$?
+check "a run whose suite the backstop stopped fails" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+has "the run says when its backstop will stop what is still running" "run-all-tests: the backstop stops every suite still running 150s before the deadline in HOOK_TESTS_DEADLINE" "$out"
+has "the backstop names the suite still running" "run-all-tests: BACKSTOP: test-hangs.sh was still running 150s before the deadline in HOOK_TESTS_DEADLINE, so it was stopped" "$out"
+check "... and stopped it before it finished its work" "$([ ! -e "$R/hangs-finished" ] && echo ok || echo "the fixture wrote its marker, so it ran to the end")"
+has "... saying the suite armed no deadline of its own" "test-hangs.sh armed no wall clock of its own, so nothing else would have stopped it" "$out"
+has "... and listing what it was running when stopped" "bash $R/suites/test-hangs.sh" "$out"
+has "its FAIL line carries the reason in the suite's own output" "STOPPED BY THE RUN: test-hangs.sh was still running 150s before the deadline in HOOK_TESTS_DEADLINE" "$out"
+has "a suite the backstop stopped is not run again" "not rechecked: the run's backstop stopped it" "$out"
+check "the suite waiting for a lane is not started once the backstop has fired" "$([ ! -e "$R/quick-ran" ] && echo ok || echo "test-quick.sh ran")"
+has "... and is named as not started" "STOPPED BY THE RUN: test-quick.sh was not started, because the run's backstop had fired" "$out"
+kept="$(cat "$R"/results/*test-hangs.sh.out 2>/dev/null)"
+has "the stopped suite's output is kept with the reason in it" "STOPPED BY THE RUN: test-hangs.sh" "$kept"
+bp="$(cat "$R/backstop.pid" 2>/dev/null)"
+check "the backstop recorded its pid" "$(case "$bp" in (''|*[!0-9]*) echo "it recorded '$bp'" ;; (*) echo ok ;; esac)"
+case "$bp" in ''|*[!0-9]*) ;; *) check "the backstop is gone once the run has ended" "$(kill -0 "$bp" 2>/dev/null && echo "pid $bp is still running" || echo ok)" ;; esac
+
+R="$TMPROOT/watched"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" watched "$C" "$R/watched-finished" arm
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150)"
+has "an armed suite still running is named" "run-all-tests: BACKSTOP: test-watched.sh was still running" "$out"
+has "... with what its own wall clock's watchdog last read" "the watchdog of its own 900s wall clock last read the clock" "$out"
+check "... and is stopped before it finished its work" "$([ ! -e "$R/watched-finished" ] && echo ok || echo "the fixture wrote its marker")"
+
+R="$TMPROOT/none"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_quick "$R/suites" alone "$R/alone-ran"
+out="$(run_fixture "$R" "$C")"; code=$?
+check "a run with no deadline passes" "$([ "$code" -eq 0 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+lacks "... and arms no backstop" "the backstop stops every suite" "$out"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000)"; code=$?
+check "a run handed a deadline by the run around it passes" "$([ "$code" -eq 0 ] && echo ok || echo "exit $code: ${out:0:2000}")"
+lacks "... and leaves the backstop to that run" "the backstop stops every suite" "$out"
+
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=soon)"; code=$?
+check "a backstop reserve that is not a whole number is refused" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code")"
+has "... saying so" "HOOK_TESTS_BACKSTOP_RESERVE='soon' is not a whole number of seconds" "$out"
+
+echo "  $pass passed, $fail failed"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

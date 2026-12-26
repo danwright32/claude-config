@@ -164,9 +164,9 @@ suite_deadline_scale(){
 suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is not SUITE_WALL_DEFAULT
   local limit="${SUITE_WALL_TIMEOUT-${1:-$SUITE_WALL_DEFAULT}}" poll="${SUITE_WALL_POLL:-2}" started="${SUITE_WALL_STARTED:-}"
   local isolated="" scale
-  local pidfile="${SUITE_WALL_PIDFILE:-}"
+  local pidfile="${SUITE_WALL_PIDFILE:-}" record="${SUITE_WALL_RECORD:-}"
   scale="$(suite_deadline_scale)" || return 2
-  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE
+  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE SUITE_WALL_RECORD
   _suite_deadline_label="$(basename "$0")"
   # Refused rather than guessed at. This decides whether a suite is killed, and an unreadable value
   # must not quietly mean either "never" or "at once" (L50).
@@ -227,6 +227,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   # passing suite with 123 (claude-config#4763). Job control in a non interactive shell changes no
   # terminal: a background start is given none.
   if [ "$limit" -eq 0 ]; then
+    [ -z "$record" ] || printf 'clock=%s started=%s limit=0\n' "$started" "$started" > "$record" 2>/dev/null
     [ -n "$isolated" ] && ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --reap "$$" "$isolated" "$poll" \
       </dev/null >/dev/null 2>&1 & )
     return 0
@@ -235,7 +236,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   trap '_suite_deadline_expired' USR1
   # Safe as it is (#1989): started by a subshell that ends at once, so the watchdog is never the
   # suite's child and its exit cannot interrupt anything the suite writes (L1035).
-  ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" \
+  ( set -m; bash "$_suite_deadline_dir/suite-deadline.sh" --watch "$$" "$limit" "$started" "$poll" "$pidfile" "$isolated" "$record" \
       </dev/null >/dev/null 2>&1 & )
   return 0
 }
@@ -263,7 +264,7 @@ fi
 
 # The watchdog itself, when this file is RUN rather than sourced.
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
-  target="$2"; limit="$3"; started="$4"; poll="$5"; pidfile="${6:-}"; isolated="${7:-}"
+  target="$2"; limit="$3"; started="$4"; poll="$5"; pidfile="${6:-}"; isolated="${7:-}"; record="${8:-}"
   # However the watch ends, its throwaway folder goes too once the suite has (#3253), and not while
   # the suite still runs, as it would if the watchdog itself were signalled.
   trap '_suite_deadline_not_gone "$target" || _suite_deadline_remove_isolated "$isolated"' EXIT
@@ -295,7 +296,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
   }
   known=""; known_at=""
   while _suite_deadline_not_gone "$target"; do
-    if [ $(( $(date +%s) - started )) -ge "$limit" ]; then
+    now="$(date +%s)"
+    [ -z "$record" ] || printf 'clock=%s started=%s limit=%s\n' "$now" "$started" "$limit" > "$record" 2>/dev/null
+    if [ $(( now - started )) -ge "$limit" ]; then
+      [ -z "$record" ] || printf 'clock=%s started=%s limit=%s fired\n' "$now" "$started" "$limit" > "$record" 2>/dev/null
       # Stopped while its tree is walked, so it cannot start a replacement for what is killed
       # underneath it, which is the race lib/kill-tree.sh records (#174).
       kill -STOP "$target" 2>/dev/null

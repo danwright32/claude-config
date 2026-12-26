@@ -54,6 +54,15 @@ on:
           - 'by the date'
           - 'a year ahead'
           - 'a day behind'
+      suites:
+        description: Only these suites, as one part, paths from the repository's root with spaces between; empty runs the night's parts
+        type: string
+        default: ''
+      copies:
+        description: How many copies of that part run at once, to catch a fault that comes and goes
+        type: choice
+        default: '1'
+        options: ['1', '2', '3', '4', '5']
 
 # One night's run at a time, never canceled: a run by hand beside the scheduled one waits for it. A
 # pull request's probe has a group of its own, so it never waits behind a night's run, and a newer
@@ -116,6 +125,7 @@ jobs:
       parts: ${{ steps.deal.outputs.parts }}
       count: ${{ steps.deal.outputs.count }}
       dealt: ${{ steps.deal.outputs.dealt }}
+      copies: ${{ steps.deal.outputs.copies }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -151,18 +161,26 @@ jobs:
         env:
           HOOK_TESTS_DEAL_PART_SECONDS: 745
           HOOK_TESTS_DEAL_MAX_PARTS: 20
+          SUITES: ${{ inputs.suites }}
+          COPIES: ${{ inputs.copies }}
         run: |
-          bash tools/shifted-clock.sh deal "$RUNNER_TEMP/deal.tsv" >> "$GITHUB_OUTPUT"
+          if [ -n "$SUITES" ]; then
+            read -ra named <<< "$SUITES"
+            bash tools/shifted-clock.sh named "$RUNNER_TEMP/deal.tsv" "$COPIES" "${named[@]}" >> "$GITHUB_OUTPUT"
+          else
+            bash tools/shifted-clock.sh deal "$RUNNER_TEMP/deal.tsv" >> "$GITHUB_OUTPUT"
+          fi
           { echo "dealt<<DEALT_EOF"; cat "$RUNNER_TEMP/deal.tsv"; echo "DEALT_EOF"; } >> "$GITHUB_OUTPUT"
 
   parts:
     needs: deal
-    name: suites part ${{ matrix.part }}, ${{ needs.deal.outputs.name }}
+    name: suites part ${{ matrix.part }}${{ matrix.copy > 1 && format(' copy {0}', matrix.copy) || '' }}, ${{ needs.deal.outputs.name }}
     strategy:
       # Every part runs to the end however another does, so one red part still reports the rest.
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.deal.outputs.parts) }}
+        copy: ${{ fromJSON(needs.deal.outputs.copies) }}
     runs-on: ubuntu-26.04
     # Above every suite's limit as SUITE_WALL_SCALE below doubles it, the sync suite's included, so
     # a suite that hangs is stopped and named before the job is canceled (#210).
@@ -237,6 +255,7 @@ jobs:
       # The shift reaches the suites alone, through the tool: the actions' own steps before and
       # after this one read the real clock.
       - name: This part's suites with the clock moved
+        id: suites
         env:
           CLOCK_SHIFT: ${{ needs.deal.outputs.faketime }}
           CLOCK_SHIFT_SECONDS: ${{ needs.deal.outputs.seconds }}
@@ -257,11 +276,28 @@ jobs:
           HOOK_TESTS_DEALT: ${{ runner.temp }}/deal.tsv
           DEALT: ${{ needs.deal.outputs.dealt }}
           HOOK_TESTS_FLAKY_OUTPUT: ${{ runner.temp }}/flaky-first-output
+          HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-output
           # This part's summary, kept for the report job.
           SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}.md
         run: |
           printf '%s\n' "$DEALT" > "$HOOK_TESTS_DEALT"
+          mkdir -p "$HOOK_TESTS_RESULTS"
           bash tools/shifted-clock.sh run
+
+      - name: What was still running when the suites ended
+        if: always() && steps.suites.outcome != 'success'
+        continue-on-error: true
+        run: bash tools/shifted-clock.sh left "$RUNNER_TEMP/suite-output"
+
+      - name: Keep every suite's output from a part that did not pass
+        if: always() && steps.suites.outcome != 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: suite-output-${{ matrix.part }}-copy-${{ matrix.copy }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/suite-output
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Keep this part's summary for the report
         if: always()

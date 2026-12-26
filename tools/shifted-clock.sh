@@ -96,7 +96,7 @@ say(){ echo "shifted-clock: $*" >&2; }
 # naming another suite, are a failure.
 stop_line_in(){
   local name; name="$(printf '%s' "$1" | sed 's/[.[\*^$]/\\&/g')"; shift
-  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^test suite: TIMED OUT: |^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
+  grep -qE "^(FAIL|STOPPED, UNMEASURED): $name ran past its own wall clock of [0-9]+s and was stopped|^STOPPED BY THE RUN: $name (was still running|was not started)|^test suite: TIMED OUT:|^FAIL: test suite: this run took [0-9]+s of wall clock .*grown into its own deadline" "$@" 2>/dev/null
 }
 
 whole(){ [[ "$1" =~ ^-?[0-9]+$ ]]; }
@@ -146,6 +146,55 @@ deal(){   # deal <file>
   echo "count=$count"
   # paste, not seq -s, which ends the list with a comma on BSD.
   echo "parts=[$(seq 1 "$count" | paste -sd, -)]"
+  echo "copies=[1]"
+}
+
+left(){   # left <folder>
+  local dest="${1:-}" root="${SHIFTED_CLOCK_WORK_ROOT:-${TMPDIR:-/tmp}}" w n=0 table
+  [ -n "$dest" ] || { say "usage: shifted-clock.sh left <folder>"; return 2; }
+  mkdir -p "$dest" || return 1
+  table="$(ps -eo pid,ppid,pgid,stat,etimes,wchan:32,args 2>/dev/null || ps -axo pid,ppid,pgid,stat,etime,command 2>/dev/null)"
+  printf '%s\n' "$table" > "$dest/processes.txt"
+  {
+    for f in /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io /proc/loadavg; do
+      [ -r "$f" ] && { echo "== $f"; cat "$f"; }
+    done
+    command -v free > /dev/null && { echo "== free -m"; free -m; }
+    echo "== df -h $root"; df -h "$root" 2>/dev/null
+  } > "$dest/machine.txt" 2>&1
+  for w in "$root"/claude-sync-work.runner.*; do
+    [ -d "$w" ] || continue
+    n=$((n + 1))
+    mkdir -p "$dest/run-$n"
+    find "$w" -maxdepth 1 -type f \( -name '*.out' -o -name '*.watch' -o -name '*.lane' -o -name '*.rc' -o -name '*.stopped' -o -name 'backstop.*' \) \
+      -exec cp {} "$dest/run-$n/" \; 2>/dev/null
+  done
+  echo "shifted-clock: what was still running when the part ended, $(grep -c . "$dest/processes.txt") process line(s), and $n run(s) whose suites' output was kept in $dest:"
+  head -n 200 "$dest/processes.txt"
+}
+
+named(){   # named <file> <copies> <suite>...
+  local out="${1:-}" copies="${2:-}" all rc s missing=""
+  [ -n "$out" ] && [ "$#" -ge 3 ] || { say "usage: shifted-clock.sh named <file> <copies, 1 to 5> <suite>..."; return 2; }
+  [[ "$copies" =~ ^[1-5]$ ]] || { say "named runs 1 to 5 copies of the named suites, not '$copies'"; return 2; }
+  shift 2
+  all="$(mktemp "${TMPDIR:-/tmp}/shifted-clock-named.XXXXXXXX")" || return 1
+  HOOK_TESTS_DEAL_MAX_PARTS="" deal "$all" > /dev/null
+  rc=$?
+  [ "$rc" -eq 0 ] || { rm -f "$all"; return "$rc"; }
+  for s in "$@"; do
+    awk -F'\t' -v s="$s" '$2 == s { f = 1 } END { exit !f }' "$all" || missing="$missing $s"
+  done
+  if [ -n "$missing" ]; then
+    for s in $missing; do say "$s is not a suite this tree's deal holds, so no part is started"; done
+    rm -f "$all"
+    return 1
+  fi
+  printf '%s\n' "$@" | awk -F'\t' 'NR == FNR { want[$0] = 1; next } NF >= 2 { $1 = ($2 in want) ? 1 : 2; print }' OFS='\t' - "$all" > "$out"
+  rm -f "$all"
+  echo "count=2"
+  echo "parts=[1]"
+  echo "copies=[$(seq 1 "$copies" | paste -sd, -)]"
 }
 
 build(){
@@ -552,6 +601,8 @@ run(){
 case "${1:-}" in
   direction) shift; direction "$@" ;;
   deal) shift; deal "$@" ;;
+  named) shift; named "$@" ;;
+  left) shift; left "$@" ;;
   build) shift; build "$@" ;;
   place) shift; place "$@" ;;
   read) read_clocks ;;

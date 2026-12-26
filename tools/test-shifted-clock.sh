@@ -22,12 +22,13 @@ suite_deadline_arm || exit $?
 # platform's settings, the preload the suite is judged under, its own deadline's, and the guards the
 # runner sets to keep a suite off real state; the case at the end names each one kept and fails on any
 # other read and not cleared here or by arming.
-unset SHIFTED_CLOCK_CONFINED SHIFTED_CLOCK_READER SHIFTED_CLOCK_REPORT SHIFTED_CLOCK_ROOT \
+unset SHIFTED_CLOCK_CONFINED SHIFTED_CLOCK_READER SHIFTED_CLOCK_REPORT SHIFTED_CLOCK_ROOT SHIFTED_CLOCK_WORK_ROOT \
   SHIFTED_CLOCK_RUNNER CLOCK_SHIFT CLOCK_SHIFT_SECONDS FAKETIME_LIB \
   GITHUB_ACTIONS GITHUB_JOB GITHUB_STEP_SUMMARY GITHUB_WORKFLOW_REF GITHUB_WORKSPACE \
   HOOK_KILL_TREE LOAD_AVERAGE_CMD LOAD_AVERAGE_CORES RUN_ALL_TESTS_CHECKOUT SUITE_NOTE_MAX \
   SUITE_PART_UNMEASURED_MAX KEPT_OUTPUT_KEEP KEPT_OUTPUT_MAX_DAYS KEPT_OUTPUT_MAX_KB \
   KEPT_OUTPUT_NOW_EPOCH KEPT_OUTPUT_PER_LABEL \
+  HOOK_TESTS_BACKSTOP_PIDFILE HOOK_TESTS_BACKSTOP_POLL HOOK_TESTS_BACKSTOP_RESERVE \
   HOOK_TESTS_BEGUN_FILE HOOK_TESTS_BUDGET HOOK_TESTS_CORES HOOK_TESTS_DEADLINE \
   HOOK_TESTS_DEADLINE_RESERVE HOOK_TESTS_DEAL HOOK_TESTS_DEAL_MAX_PARTS \
   HOOK_TESTS_DEAL_PART_SECONDS HOOK_TESTS_DEALT HOOK_TESTS_FAIL_DETAIL_MAX \
@@ -255,6 +256,13 @@ echo "FAIL: #1901 a suite stopped at its wall clock is named (got: FAIL: test-x.
 echo "STOPPED, UNMEASURED: test-other.sh ran past its own wall clock of 600s and was stopped, at a load average of 30.12"
 echo "  out: test suite: TIMED OUT: 4s of wall clock, still inside section: == push =="
 echo "FAIL: #2403 the refusal says it has grown into its own deadline"
+echo "STOPPED BY THE RUN: test-other.sh was still running 150s before the CI job's 65 minute limit, and was stopped by the run's backstop"
+exit 1
+EOF
+cat > "$R/b/test-backstopped.sh" <<'EOF'
+#!/usr/bin/env bash
+case "${FAKETIME:-}" in ""|+0) : > "$STOP_RERUN"; exit 0 ;; esac
+echo "STOPPED BY THE RUN: test-backstopped.sh was still running 150s before the CI job's 65 minute limit, and was stopped by the run's backstop so the run could report it (claude-config#5699)."
 exit 1
 EOF
 cat > "$R/b/test-own-stop.sh" <<'EOF'
@@ -277,7 +285,7 @@ exit 1
 EOF
 git -C "$R" add -A
 : > "$WORK/summary"; rm -f "$WORK/stop-rerun"
-SUITES=(b/test-quotes.sh b/test-own-stop.sh b/test-hangs.sh b/test-grown.sh)
+SUITES=(b/test-quotes.sh b/test-own-stop.sh b/test-hangs.sh b/test-grown.sh b/test-backstopped.sh)
 out="$(env "${base[@]}" STOP_RERUN="$WORK/stop-rerun" bash "$TOOL" suites "${SUITES[@]}" 2>&1)"
 summary="$(cat "$WORK/summary")"
 has "a suite whose failing checks quote the stop lines is judged as failed, at the real clock" "test-quotes.sh (b/test-quotes.sh): fails with the clock a year ahead and passes at the real clock" "$summary"
@@ -285,6 +293,7 @@ lacks "... never as stopped" "test-quotes.sh (b/test-quotes.sh): stopped" "$summ
 has "a suite the deadline library stopped, by its own name, is stopped" "test-own-stop.sh (b/test-own-stop.sh): stopped at its time limit" "$summary"
 has "... as is one the sync suite's watchdog stopped" "test-hangs.sh (b/test-hangs.sh): stopped at its time limit" "$summary"
 has "... and one refused as grown into its deadline" "test-grown.sh (b/test-grown.sh): stopped at its time limit" "$summary"
+has "... and one the run's backstop stopped before the job's limit" "test-backstopped.sh (b/test-backstopped.sh): stopped at its time limit" "$summary"
 [ ! -e "$WORK/stop-rerun" ] && ok || bad "... none of which is run again at the real clock"
 QUOTES="$WORK/quotes.sh"
 cat > "$QUOTES" <<'EOF'
@@ -517,6 +526,31 @@ exits "a deal the runner refused fails with its status" 4 "$rc" "$out"
 has "... saying why" "refusing" "$out"
 out="$(bash "$TOOL" deal 2>&1)"; rc=$?
 exits "a deal with nowhere to keep it is refused" 2 "$rc" "$out"
+deal SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$DEALER" HOOK_TESTS_DEAL_PART_SECONDS=745 HOOK_TESTS_DEAL_MAX_PARTS=20
+has "a night's deal runs one copy of each part" "copies=[1]" "$out"
+named(){ out="$(env SHIFTED_CLOCK_ROOT="$R" SHIFTED_CLOCK_RUNNER="$DEALER" bash "$TOOL" named "$WORK/named.tsv" "$@" 2>&1)"; rc=$?; }
+named 3 b/test-fine.sh
+exits "a run of named suites by hand is dealt" 0 "$rc" "$out"
+has "... into two parts" "count=2" "$out"
+has "... of which only the first runs" "parts=[1]" "$out"
+has "... in as many copies as asked" "copies=[1,2,3]" "$out"
+[ "$(awk -F'\t' '$1 == 1 { print $2 }' "$WORK/named.tsv")" = b/test-fine.sh ] && ok || bad "... with the named suite alone in that part" "$(cat "$WORK/named.tsv")"
+[ "$(awk -F'\t' '$1 == 2' "$WORK/named.tsv" | wc -l | tr -d ' ')" = 2 ] && ok || bad "... and every other suite in the part no job runs" "$(cat "$WORK/named.tsv")"
+named 1 b/test-fine.sh b/test-missing.sh
+exits "a named suite the deal does not hold is refused" 1 "$rc" "$out"
+has "... naming it" "b/test-missing.sh is not a suite this tree's deal holds" "$out"
+named 6 b/test-fine.sh
+exits "more than five copies is refused" 2 "$rc" "$out"
+named 1
+exits "a run by hand naming no suite is refused" 2 "$rc" "$out"
+WR="$WORK/workroot"; mkdir -p "$WR/claude-sync-work.runner.abc"
+printf 'half a suite\n' > "$WR/claude-sync-work.runner.abc/3.out"
+printf 'clock=1 started=1 limit=2400\n' > "$WR/claude-sync-work.runner.abc/3.watch"
+out="$(SHIFTED_CLOCK_WORK_ROOT="$WR" bash "$TOOL" left "$WORK/left" 2>&1)"; rc=$?
+exits "what was left running is read once a part ends" 0 "$rc" "$out"
+has "... keeping each suite's output so far" "half a suite" "$(cat "$WORK/left/run-1/3.out" 2>/dev/null)"
+has "... and what its watchdog last read" "limit=2400" "$(cat "$WORK/left/run-1/3.watch" 2>/dev/null)"
+has "... and the process table" "PID" "$(cat "$WORK/left/processes.txt" 2>/dev/null)"
 # The real runner, dealing a tree of four suites into two parts by the seconds it is handed.
 T="$WORK/tree"; mkdir -p "$T/t"
 for s in one two three four; do printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$T/t/test-$s.sh"; done

@@ -287,6 +287,20 @@ case "$DEADLINE_RESERVE" in
     echo "run-all-tests: HOOK_TESTS_DEADLINE_RESERVE='$DEADLINE_RESERVE' is not a whole number of seconds. Refusing rather than guessing how close to the deadline a recheck may run." >&2
     exit 1 ;;
 esac
+BACKSTOP_TOLD="${HOOK_TESTS_BACKSTOP_RESERVE+set}"
+BACKSTOP_RESERVE="${HOOK_TESTS_BACKSTOP_RESERVE:-150}"
+BACKSTOP_POLL="${HOOK_TESTS_BACKSTOP_POLL:-5}"
+BACKSTOP_PIDFILE="${HOOK_TESTS_BACKSTOP_PIDFILE:-}"
+case "$BACKSTOP_RESERVE" in
+  ''|*[!0-9]*)
+    echo "run-all-tests: HOOK_TESTS_BACKSTOP_RESERVE='$BACKSTOP_RESERVE' is not a whole number of seconds. Refusing rather than guessing how long before the deadline to stop the suites still running." >&2
+    exit 1 ;;
+esac
+case "$BACKSTOP_POLL" in
+  ''|*[!0-9.]*|*.*.*|.)
+    echo "run-all-tests: HOOK_TESTS_BACKSTOP_POLL='$BACKSTOP_POLL' is not a number of seconds. Refusing rather than guessing how often the backstop looks." >&2
+    exit 1 ;;
+esac
 # The clock that deadline is read against (claude-config#1937): the epoch second now, or the one
 # HOOK_TESTS_NOW names, which then reads the same every time it is asked. A seam for tests (L524),
 # so the time a case leaves before its deadline is SET rather than whatever the machine has left of
@@ -439,7 +453,7 @@ suite_start(){
   if [ "${5:-}" = recheck ]; then
     HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
   else
-    HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="${3%.out}.watch" bash "$1" > "$3" 2>&1
   fi
 }
 
@@ -1672,6 +1686,7 @@ if [ "$ran" -gt 0 ]; then
           _dl_from="this run's own start, because the workflow recorded no HOOK_TESTS_JOB_STARTED, so the steps before this one are not counted" ;;
       esac
       RUN_DEADLINE=$(( _dl_started + _dl_min * 60 ))
+      BACKSTOP_TOLD=set
       DEADLINE_WHAT="the CI job's ${_dl_min} minute limit"
       export HOOK_TESTS_DEADLINE="$RUN_DEADLINE"
       echo "run-all-tests: the CI job is cancelled $(( RUN_DEADLINE - _dl_now ))s from now, at the ${_dl_min} minute timeout-minutes of job '$_dl_job' in $_dl_rel, counted from $_dl_from. Every flake recheck ends ${DEADLINE_RESERVE}s before that, so this report is printed first."
@@ -1706,6 +1721,10 @@ if [ "$ran" -gt 0 ]; then
     # holding whatever lock its own suite takes and all of them competing for the machine. Removing WORK while they are alive
     # would take their output files with them and leave the processes behind, which is the worse
     # half of the same problem.
+    if [ -n "${WORK:-}" ] && [ -s "$WORK/backstop.pid" ]; then
+      _bs_pid="$(cat "$WORK/backstop.pid" 2>/dev/null)"
+      case "$_bs_pid" in ''|*[!0-9]*) ;; *) kill "$_bs_pid" 2>/dev/null ;; esac
+    fi
     runner_kill_tree "$$"
     [ -n "${WORK:-}" ] && rm -rf "$WORK"
     # The Mac's full suite slot, once the suites it was held for are gone (claude-config#2012).
@@ -2029,6 +2048,13 @@ LIVECOPY
   echo "run-all-tests: launch order: $(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NF{printf "%s%s", (NR>1 ? " " : ""), $5}' | sed "s#[^ ]*/##g")"
 
   [ -z "$GHR_CHECK" ] || ghr_named "${suites[@]}"
+  if [ -n "$RUN_DEADLINE" ] && [ -n "$BACKSTOP_TOLD" ]; then
+    _bs_after=$(( RUN_DEADLINE - $(run_now) - BACKSTOP_RESERVE ))
+    ( set -m; HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_FILE" bash "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" \
+        "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$BACKSTOP_PIDFILE" < /dev/null &
+      echo "$!" > "$WORK/backstop.pid" )
+    echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
+  fi
   lane_pid=(); share_of=()
   _l=1
   while [ "$_l" -le "$at_once" ]; do lane_pid[$_l]=""; _l=$(( _l + 1 )); done
@@ -2040,7 +2066,7 @@ LIVECOPY
     # to matter beside a suite that takes seconds, and the loop can never spin free because it only
     # continues once a pid has really gone. A suite whose pid could not be tested keeps its lane.
     lane=0
-    while [ "$lane" -eq 0 ]; do
+    while [ "$lane" -eq 0 ] && [ ! -e "$WORK/backstop.fired" ]; do
       _l=1
       while [ "$_l" -le "$at_once" ]; do
         p="${lane_pid[$_l]:-}"
@@ -2049,6 +2075,14 @@ LIVECOPY
       done
       [ "$lane" -eq 0 ] && sleep 0.2
     done
+    if [ -e "$WORK/backstop.fired" ]; then
+      ( printf "STOPPED BY THE RUN: %s was not started, because the run's backstop had fired %ss before %s.\n" "$(basename "$suite")" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" > "$WORK/$idx.stopped"
+        cp "$WORK/$idx.stopped" "$WORK/$idx.out"
+        : > "$WORK/$idx.sec"; : > "$WORK/$idx.load"
+        printf '1' > "$WORK/$idx.rc"
+        results_keep "$idx" "$suite" ) < /dev/null &
+      continue
+    fi
     # Timed on run_clock, read by the shell itself, so timing a suite costs no process of its own
     # and cannot perturb what it is measuring. The exit status is written
     # LAST, because that file is what marks a suite finished and a reader of it must not find a
@@ -2066,7 +2100,9 @@ LIVECOPY
     # _run_at is the run clock's reading when the suite launched; its progress line says how long
     # the whole run has been going from RUN_CLOCK_BEGAN, on the same clock.
     ( run_clock; _run_at="$_rc_now"
+      printf '%s\t%s\t%s\n' "$(exec sh -c 'echo $PPID')" "$_run_at" "$suite" > "$WORK/$idx.lane"
       suite_start "$suite" "${LANES[$lane]}" "$WORK/$idx.out" "$WORK/$idx.ghrec"; _src=$?
+      [ ! -e "$WORK/$idx.stopped" ] || cat "$WORK/$idx.stopped" >> "$WORK/$idx.out"
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
@@ -2328,6 +2364,8 @@ DIVISIONS
 run-all-tests: this suite left no exit status, so it was killed or never started." ;; esac
     # The load when it finished, kept for the failure line below (claude-config#1083).
     load_now="$(cat "$WORK/$idx.load" 2>/dev/null)"
+    stopped_by_backstop=""
+    [ ! -e "$WORK/$idx.stopped" ] || stopped_by_backstop=1
     idx=$((idx + 1))
     # Read before every other outcome, because it outranks them: a suite with a line the shell could
     # not run is failed whatever else it said, including that it could not run (#1044, #5120).
@@ -2551,7 +2589,9 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       # failure (L11).
       _fl_stop_at=""
       _fl_skip=""
-      if [ "$FLAKE_RECHECK" = "1" ] && [ -n "$RUN_DEADLINE" ]; then
+      if [ "$FLAKE_RECHECK" = "1" ] && [ -n "$stopped_by_backstop" ]; then
+        _fl_skip=" (not rechecked: the run's backstop stopped it)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -n "$RUN_DEADLINE" ]; then
         _fl_left=$(( RUN_DEADLINE - DEADLINE_RESERVE - $(run_now) ))
         if [ "$_fl_left" -le 0 ]; then
           _fl_skip=" (not rechecked: $DEADLINE_WHAT leaves no time to run it again)"

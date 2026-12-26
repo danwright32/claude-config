@@ -2486,6 +2486,19 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
   fi
   # The shift is the tool's to apply, to the suites alone: in a step's env or GITHUB_ENV it would
   # reach the actions' own steps too, whose certificate checks would then read a year ahead.
+  grep -qF 'bash tools/shifted-clock.sh named "$RUNNER_TEMP/deal.tsv" "$COPIES"' <<< "$deal" \
+    && grep -qF 'SUITES: ${{ inputs.suites }}' <<< "$deal" && grep -qF 'COPIES: ${{ inputs.copies }}' <<< "$deal" \
+    && grep -qF 'copies: ${{ steps.deal.outputs.copies }}' <<< "$deal" \
+    && grep -qF 'copy: ${{ fromJSON(needs.deal.outputs.copies) }}' <<< "$parts" \
+    && grep -qE '^[[:space:]]+suites:[[:space:]]*$' <<< "$o" && grep -qE '^[[:space:]]+copies:[[:space:]]*$' <<< "$o" \
+    && printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tok\n' \
+    || printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tthe suites or copies input, the named deal, or the copy in the matrix is missing\n'
+  [ "$(grep -cF "if: always() && steps.suites.outcome != 'success'" <<< "$parts")" -ge 2 ] \
+    && grep -qF 'HOOK_TESTS_RESULTS: ${{ runner.temp }}/suite-output' <<< "$parts" \
+    && grep -qF 'bash tools/shifted-clock.sh left "$RUNNER_TEMP/suite-output"' <<< "$parts" \
+    && grep -qF 'path: ${{ runner.temp }}/suite-output' <<< "$parts" \
+    && printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tok\n' \
+    || printf '#5699 a part that did not pass keeps every suite'"'"'s output and what was still running\tthe results folder, the step reading what was left, or its upload on a part that did not pass is missing\n'
   grep -qE 'LD_PRELOAD|FAKETIME=' <<< "$code" \
     && printf '#4987 the preload is set by the tool, never in the workflow\tthe workflow sets it\n' \
     || printf '#4987 the preload is set by the tool, never in the workflow\tok\n'
@@ -2558,6 +2571,10 @@ else
     v="$(shifted_clock_rules "$2" "$REAL" | grep -F "$3" | cut -f2)"
     [ -n "$v" ] && [ "$v" != ok ] && check "#4987 refused: $1" ok || check "#4987 refused: $1" "the rule [$3] said: ${v:-nothing}"
   }
+  sed '/shifted-clock.sh named /d' "$SHIFTED" > "$TMPROOT/sc-nonamed.yml"
+  sc_refuses "a run by hand with no named deal" "$TMPROOT/sc-nonamed.yml" "runs the named suites alone"
+  sed '/shifted-clock.sh left /d' "$SHIFTED" > "$TMPROOT/sc-noleft.yml"
+  sc_refuses "a part that keeps nothing of what was left running" "$TMPROOT/sc-noleft.yml" "keeps every suite's output"
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"
   sc_refuses "a push trigger" "$TMPROOT/sc-push.yml" "gets the probe alone"
   sed 's/CLOCK_SHIFT: \${{ needs.deal.outputs.faketime }}/CLOCK_SHIFT: +1d/' "$SHIFTED" > "$TMPROOT/sc-fixed.yml"
