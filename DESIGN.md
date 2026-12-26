@@ -7050,8 +7050,8 @@ was a rate over the merges a hook happened to see.
 - **The merges no hook saw.** `merge_check.py unseen` lists a repository's closed pull requests,
   newest update first, through `gh_allowance.py`, back to the tally's first entry (later, to an
   hour before the last whole count), and appends each one merged into the default branch that the
-  tally does not hold at the head that merged, with the kind `unseen-merge`: passed where `need`
-  answers that it could merge, and not passed otherwise (#5748). The
+  tally does not hold at the head that merged: passed where `need` answers that it could merge,
+  and otherwise not passed, with the kind `unseen-merge` (#5748). The
   tally is read again after the listing: the gate writes its line before the merge it judges, so a
   line for any merged pull request is in by then, and a pull request is never counted twice (the
   tally is keyed by it, and a line the gate writes later is its verdict). A pull request whose

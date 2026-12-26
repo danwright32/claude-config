@@ -1074,9 +1074,10 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
   `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
   wording of a check. The refusal gives no picker while something else holds the merge: in `mode:
-  block` anything else `say` names, in `mode: warn` a run still owed, and in both pictures that are
-  missing where `screenshots.mode` is block. Settle that first, then send the merge and ask him with
-  the picker its refusal gives.
+  block` anything else `say` names, in `mode: warn` a run still owed, a rewritten check that waits on
+  a new run (`check-edit-untried`) or a merge that does not pin its head, and in both pictures that
+  are missing where `screenshots.mode` is block. Settle that first, then send the merge with
+  `--match-head-commit` and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the

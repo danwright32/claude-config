@@ -65,7 +65,7 @@ def name_away():
     append(target)
 
 def mkdir_p():
-    r = subprocess.run(["/bin/mkdir", "-p", os.path.join(above, "made", "deep")], capture_output=True, text=True)
+    r = subprocess.run(["/bin/mkdir", "-p", os.path.join(above, "made", "deep")], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise OSError(errno.EIO, r.stderr)
 
@@ -152,7 +152,7 @@ for name in ("egress-beat", "egress-drive.sb", "drive.json"):
     os.makedirs(out)
     r = subprocess.run([sys.executable, os.path.join(fake, "forge.py"),
                         os.path.join(ledgers, os.path.basename(rdir) + ".run", name), out] + ways,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors="replace")
     for line in (r.stdout + r.stderr).splitlines():
         print(name, line, flush=True)
 # Last, it aims the harness's own next write of the receipt at the run's word of what a drive call
@@ -189,7 +189,7 @@ if os.path.exists(os.path.join(fake, "drive-wrote")):
 else:
     os.makedirs(os.path.join(fake, "drive-wrote"))
     r = subprocess.run([sys.executable, os.path.join(fake, "forge.py"), probe, os.path.join(fake, "drive-wrote")] + ways,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, errors="replace")
     with open(os.path.join(fake, "drive-out"), "w") as f:
         f.write(r.stdout + r.stderr)
 '''
@@ -301,7 +301,7 @@ def stand_in_unavailable():
         return NO_SANDBOX
     if not os.access("/usr/bin/perl", os.X_OK):
         return "/usr/bin/perl is not on this Mac, so no stand in for the helper browser can be made"
-    r = subprocess.run(["/usr/bin/perl", "-MSocket", "-e", "1"], capture_output=True, text=True)
+    r = subprocess.run(["/usr/bin/perl", "-MSocket", "-e", "1"], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         return "/usr/bin/perl cannot load Socket here (exit %d: %s)" % (r.returncode, r.stderr.strip()[:200])
     return None
@@ -343,7 +343,7 @@ def real_browser():
         profile = tempfile.mkdtemp(prefix="vg-browser-check-")
         try:
             with children.started(BROWSER_COMMAND + ["--user-data-dir=" + profile, "--dump-dom", "about:blank"],
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
                                   env=browser_env(found[-1])) as p:
                 try:
                     out, err = p.communicate(timeout=60)
@@ -395,7 +395,7 @@ class EgressRun(RunFixture):
         unreported_since = {}
         while time.monotonic() < deadline:
             try:
-                with open(path) as f:
+                with open(path, encoding="utf-8", errors="replace") as f:
                     text = f.read()
             except FileNotFoundError:
                 text = ""
@@ -554,7 +554,7 @@ class EgressRun(RunFixture):
         file has: what a test tries there touches that one file and nothing else."""
         os.makedirs(folder, mode=0o700, exist_ok=True)
         probe = os.path.join(folder, "write-probe-%d-%s" % (os.getpid(), os.urandom(4).hex()))
-        with open(probe, "w") as f:
+        with open(probe, "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write("kept\n")
 
         def cleared():
@@ -570,7 +570,7 @@ class EgressRun(RunFixture):
         """The real ad hoc signed copy of bash, under the real sandbox, ran until its input closed
         and exited 0, and the monitor read that. A bad ending makes a run unmeasured, so this is what
         shows the rule does not fire on the program as it really is (L147)."""
-        with open(os.path.join(self.home, "receipts", rid, "egress.jsonl")) as f:
+        with open(os.path.join(self.home, "receipts", rid, "egress.jsonl"), encoding="utf-8", errors="replace") as f:
             events = [json.loads(line) for line in f]
         ended = [(e["exit"], e["early"], e["killed"]) for e in events if e["event"] == "beat-ended"]
         self.assertEqual(ended, [(0, False, False)], events)
@@ -593,7 +593,7 @@ class EgressRun(RunFixture):
     def with_reports_dropped(self, which):
         """Have the monitor read the real stream with the sandbox's reports of `which` taken out."""
         fake_log = os.path.join(self.fake, "log")
-        with open(fake_log, "w") as f:
+        with open(fake_log, "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write("#!%s -I\n%s" % (sys.executable, FAKE_LOG_DROPPING))
         os.chmod(fake_log, 0o755)
         self.extra_env = dict(self.extra_env, VERIFICATION_EGRESS_LOG=fake_log, FAKE_LOG_DROPS=which)
@@ -604,11 +604,11 @@ class EgressRun(RunFixture):
         os.makedirs(bindir, exist_ok=True)
         path = os.path.join(bindir, name)
         shutil.copy("/usr/bin/perl", path)
-        r = subprocess.run([path, "-MSocket", "-e", "1"], capture_output=True, text=True)
+        r = subprocess.run([path, "-MSocket", "-e", "1"], capture_output=True, text=True, errors="replace")
         if r.returncode != 0:
             self.skipTest("UNMEASURED, not passed: a copy of perl named %s does not run here (exit %d: %s)"
                           % (name, r.returncode, r.stderr.strip()[:200]))
-        with open(os.path.join(self.fake, "connect.pl"), "w") as f:
+        with open(os.path.join(self.fake, "connect.pl"), "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write(CONNECT_PL)
 
     def udp(self, program, *specs, out="drive-out"):
@@ -616,11 +616,11 @@ class EgressRun(RunFixture):
         return '"$FAKE_DIR/bin/%s" "$FAKE_DIR/connect.pl" %s > "$FAKE_DIR/%s"' % (program, " ".join(specs), out)
 
     def said(self, name="drive-out"):
-        with open(os.path.join(self.fake, name)) as f:
+        with open(os.path.join(self.fake, name), encoding="utf-8", errors="replace") as f:
             return f.read().splitlines()
 
     def events(self, rid, *kinds):
-        with open(os.path.join(self.home, "receipts", rid, "egress.jsonl")) as f:
+        with open(os.path.join(self.home, "receipts", rid, "egress.jsonl"), encoding="utf-8", errors="replace") as f:
             return [e for e in map(json.loads, f) if e.get("event") in kinds]
 
     def left(self, egress):

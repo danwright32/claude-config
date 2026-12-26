@@ -118,6 +118,10 @@ class ReceiptSaysHowManyProcesses(base.KernelFixture):
             said = refusing.field("clean", None)["processes"]
         self.assertEqual(said, {"seen": self.k.procs.seen, "most_kept": self.k.procs.most})
 
+    def test_a_table_that_opened_and_gave_no_process_says_none_and_never_a_count_of_nothing(self):
+        self.k.procs.seen = self.k.procs.most = 0
+        self.assertIsNone(self.m.field("unmeasured", "a stand in")["processes"])
+
     def test_a_run_whose_process_table_was_never_read_says_none(self):
         self.k.procs = None
         self.assertIsNone(self.m.field("unmeasured", "a stand in")["processes"])

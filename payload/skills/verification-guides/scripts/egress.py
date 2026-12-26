@@ -2711,7 +2711,7 @@ class Kernel:
                            % (type(e).__name__, e)}
 
     def processes(self):
-        return None if self.procs is None else self.procs.said()
+        return self.procs.said() if self.procs is not None and self.procs.seen else None
 
     def reading_gap(self):
         """Why the reading taken by hand does not let the log stand in, or None. None only where

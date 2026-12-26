@@ -124,7 +124,7 @@ class AnEditedCheckTheRunCouldNotReach(unittest.TestCase):
         return self.f.judge()
 
     def test_dan_is_asked_about_new_wording_the_app_meets(self):
-        self.assertEqual(self.said(), {"approval": {"edits": [hold.EDIT]}})
+        self.assertEqual(self.said(), {"approval": {"edits": [dict(hold.EDIT, was="unreached")]}})
 
     def test_he_is_never_asked_where_the_new_wording_was_not_reached_either(self):
         out = self.said(new_result="unreached")
@@ -132,7 +132,7 @@ class AnEditedCheckTheRunCouldNotReach(unittest.TestCase):
         self.assertIn("could not reach the new wording", out["problems"][0]["message"])
 
     def test_he_is_never_asked_while_another_check_went_unreached(self):
-        self.assertEqual(tm.kinds(self.said(result="unreached")), ["check-unreached"])
+        self.assertEqual(tm.kinds(self.said(result="unreached")), ["check-edit-untried", "check-unreached"])
 
     def test_two_edited_checks_of_different_causes_are_one_question(self):
         rec = hold.failing()
