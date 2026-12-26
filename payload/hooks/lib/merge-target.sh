@@ -1528,9 +1528,17 @@ mt__handed_inert() {  # $1 = the program as written
 }
 
 MT__FN_FILE_DEFS=" "
-mt__fn_file_defs() {  # $1.. = the script files, by their whole paths
-  local f text i end mv mark
-  local re='(^|[^A-Za-z0-9_./-])(echo|printf|print|true|:|test|\[|ls|cat|head|tail|grep|wc)([[:space:]]+[^[:space:]()]+)*[[:space:]]*\([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]]'
+mt__fn_file_defs() {
+  local f text i end mv mark name special names="" re IFS=$' \t\n'
+  local -a listed=()
+  read -r -a listed <<< "$MT_RUNS_NO_WORD"
+  for name in ${listed[@]+"${listed[@]}"}; do
+    for special in '\' '[' ']' '.' '*' '^' '$' '(' ')' '+' '?' '{' '}' '|'; do
+      name="${name//"$special"/\\$special}"
+    done
+    names+="${names:+|}$name"
+  done
+  re='(^|[^A-Za-z0-9_./-])('"$names"')([[:space:]]+[^[:space:]()]+)*[[:space:]]*\([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]]'
   local search='
     function hit(s,   b) { if (s ~ re) return 1; b = s; gsub(/[\\"\047]/, "", b); return b ~ re }
     BEGIN { re = ENVIRON["MT_FN_DEF_RE"] }
@@ -3564,15 +3572,12 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # backslash, no `${` and no `#`: there every bracket in it is one the shell reads. Anywhere else
 # each word is taken as a name.
 #
-# For such a file three things this reading cannot read are left unjudged where they were refused:
+# For such a file two things this reading cannot read are left unjudged where they were refused:
 #
 #   a push whose folder begins with a variable of the file's own, when every push of the file
 #   stands in one (mt__push_all_fixture, mt__push_folder_var);
 #   a subcommand of git that is all the arguments of the function it stands in, written in
-#   braces, `git -C "$1" "${@:2}"` (mt__push_own_words);
-#   a push handed to a function the file itself defines, `G() { git -C "$R" "$@"; }` called as
-#   `G push -q origin main` (mt__push_handed_kept; Dan, 2026-12-25, claude-config#5432). A push
-#   handed to any other program, and a merge handed to anything, is refused as in any script.
+#   braces, `git -C "$1" "${@:2}"` (mt__push_own_words).
 #
 # Everything else of the file is read as any script's is: a push whose folder can be read is
 # judged by the checkout, and a folder that a command substitution names, one the shell or the
@@ -5149,11 +5154,6 @@ mt__push_lettered() {  # $1 = a text
 #   plain value push (`SUB=push` beside `git -C "$1" $SUB origin HEAD:main`). A typed command's
 #   names are filled in by mt__push_route, and a script's are not (mt__script_pushes), so this
 #   is what reads the script.
-#
-# A script file's commands are read as a typed command's are. The one difference is a suite with
-# its pass (mt__push_in_suite), where a push handed to a function the file itself defines is not
-# refused: git keeps it on this machine as it keeps the suite's other pushes (Dan, 2026-12-25,
-# claude-config#5432). MT__PUSH_HANDED_OWN is 1 where that pass is all a refused push lacks.
 MT__PUSH_HANDED_OWN=0
 MT__PUSH_PROTOCOL=""
 mt__push_names_protocol() {
@@ -5171,7 +5171,7 @@ mt__push_names_protocol() {
   MT__PUSH_PROTOCOL=no
   return 1
 }
-mt__push_handed_kept() {  # $1 = the command that hands the push on
+mt__push_handed_kept() {
   MT__PUSH_HANDED_OWN=0
   mt__push_keeps_env "$1" || return 1
   ! mt__push_names_protocol || return 1
@@ -5241,8 +5241,6 @@ mt__push_handed() {  # $1 = command
     [ "$n" = 1 ] || continue
     own[${#own[@]}]="$name"; ownat[${#ownat[@]}]="${PS__R_TEXT[$i]}"
   done
-  # Asked only now: the answer for a suite reads other texts, which the reading the walk above
-  # stood on does not outlast.
   k=0
   while [ "$k" -lt "${#own[@]}" ]; do
     if ! mt__push_handed_kept "${ownat[$k]}"; then

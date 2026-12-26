@@ -5293,10 +5293,14 @@ around them, so the script files are searched for a function of their own that c
 of the list (`echo() { "$@"; }`), which takes the name off it. The one script let through is a
 suite with its pass, for a push handed to a function of its own (see "A suite is now read
 apart" above). Not read in a script, as before: a script file run behind a function or a
-program inside another script (`g bash ship.sh`), a merge handed to a function with its verb
-held in a variable (`g gh pr "$verb" 7`, which a typed command is refused for), and words
-handed to a function that only a file the script sources defines, which a typed command does
-not read either. A function's
+program inside another script (`g bash ship.sh`), and a merge handed to a function with its
+verb held in a variable (`g gh pr "$verb" 7`, which a typed command is refused for). A function
+that only a file the script sources defines is read as any program no reading names: a merge's
+words, or git's own words with a push, handed to it are refused (`. ./lib.sh` then
+`g gh pr merge 7` or `g git push origin HEAD:main`), in a script and typed. Two things about
+such a function are read in neither (measured on 2026-12-26): the word push alone handed to one
+that gives its words to git (`g . push origin HEAD:main`), and a merge handed to one that
+carries a name of the list (`echo gh pr merge 7` where the sourced file defines `echo`). A function's
 name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
 program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
 itself, and `tool > git push` writes to a file named git. Where another reading refuses the

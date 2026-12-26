@@ -485,6 +485,10 @@ saying "bash handed-big-default.sh" "handed to echo, " "the same, read under pip
 set +o pipefail
 saying "bash handed-big-plain.sh" "handed to echo, " "the same, read without pipefail"
 rm -f "$FEAT/handed-big-ignored.sh" "$FEAT/handed-big-default.sh" "$FEAT/handed-big-plain.sh"
+LIST_AS_SHIPPED="$MT_RUNS_NO_WORD"; MT_RUNS_NO_WORD="${MT_RUNS_NO_WORD}note "
+still_script "note $MERGE 7" "a merge's bare words handed to a name added to the list of words that run nothing, with no function of that name"
+named_script "note() { \"\$@\"; }"$'\n'"note $MERGE 7" note "a merge handed to a script's own function under a name added to the list of words that run nothing"
+MT_RUNS_NO_WORD="$LIST_AS_SHIPPED"
 ps__forget
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
 ps__forget
@@ -559,7 +563,7 @@ named "repeat \$[ \"1\" ] arch -arm64 ] $MERGE 7" "arch" "a merge behind a quote
 
 echo "merge-handed: words handed to a script's own function are read as the same words typed are (#5432)"
 
-both() {  # $1 = the commands, a line each, $2 = the function, $3 = what ; refused by name typed and in a script file
+both() {
   named "${1//$'\n'/; }" "$2" "$3, typed"
   named_script "$1" "$2" "$3"
 }

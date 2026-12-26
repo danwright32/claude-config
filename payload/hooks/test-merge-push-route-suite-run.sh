@@ -1244,7 +1244,7 @@ EOF
 echo "merge-push-route-suite-run: a push or a merge a suite hands to a function of its own (#5432)"
 
 HANDED_MERGE="gh pr me""rge"
-handed_trio() {  # $1 = a name for the files, stdin = their lines ; a suite with the line, the same without it, and a file that is no suite
+handed_trio() {
   local lines; lines="$(cat)"
   kept_suite "$SU/payload/hooks/test-handed-$1.sh" <<< "$lines"
   script "$SU/payload/hooks/test-handed-$1-bare.sh" <<< "$lines"
