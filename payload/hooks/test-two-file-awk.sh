@@ -146,6 +146,12 @@ def split_target(body, at):
             start = i + 1
     return ''
 
+def is_script(body):
+    code = re.sub(r'(?m)(^|\s)#\s.*$', '', re.sub(r'"(\\.|[^"\\\n])*"', '""', body))
+    if re.search(r'(?<![.\w])(substr|gsub|sub|sprintf|length|split|tolower|match)\(', code):
+        return False
+    return re.search(r'\b(var|let|const|new|null|undefined|typeof|await)\s|===|=>|[A-Za-z_\])]\.[A-Za-z_]|=\s*\w+\s*\|\|', code) is not None
+
 read = 0
 for rel in sys.stdin.read().splitlines():
     if not re.search(r'(\.(sh|bash|awk|py)|(^|/)claude-sync)$', rel):
@@ -154,12 +160,15 @@ for rel in sys.stdin.read().splitlines():
         text = open(rel, encoding='utf-8').read()
     except (OSError, UnicodeDecodeError):
         continue
-    for m in re.finditer(r'function\s+(\w+)\s*\(([^)]*)\)\s*\{', text):
+    heads = list(re.finditer(r'function\s+(\w+)\s*\(([^)]*)\)\s*\{', text))
+    for m, after in zip(heads, [h.start() for h in heads[1:]] + [len(text)]):
         end, depth = m.end(), 1
-        while end < len(text) and depth:
+        while end < after and depth:
             depth += (text[end] == '{') - (text[end] == '}')
             end += 1
         body = text[m.end():end]
+        if is_script(body):
+            continue
         lists = {split_target(body, c.end()) for c in re.finditer(r'\bsplit\(', body)}
         read += 1
         for name in re.findall(r'\w+', m.group(2)):
@@ -179,16 +188,19 @@ _X="x"
   printf "awk 'function indexed(t, %s) { %s[1] = t; %s = t }'\n" "$_X" "$_X" "$_X"
   printf "awk 'function apart(t, parts, %s) { split(t, parts, / +/); %s = parts[1]; return %s }'\n" "$_X" "$_X" "$_X"
   printf "awk 'function divider(t, parts, %s) { %s = \",\"; split(t, parts, %s) }'\n" "$_X" "$_X" "$_X"
+  printf "page = '''<script>function script(%s) { %s = %s || 0; return %s[0] }</script>'''\n" "$_X" "$_X" "$_X" "$_X"
+  printf "awk 'function worded(t, %s) { split(t, %s); %s = \"=>\" t; if (t ~ /a]=>b/) return 1 }'\n" "$_X" "$_X" "$_X"
   printf "awk 'function first(%s, parts) { %s = tolower(%s); split(%s, parts, / +/) }'\n" "$_X" "$_X" "$_X" "$_X"
 } > "$TMPROOT/clash.sh"
 clash_probe="$(printf 'clash.sh\n' | clashes_in "$TMPROOT")"
 clash_want="clash.sh:1: both uses x as a list and as text
 clash.sh:2: nested uses x as a list and as text
 clash.sh:3: indexed uses x as a list and as text
-READ 6"
+clash.sh:7: worded uses x as a list and as text
+READ 7"
 [ "$clash_probe" = "$clash_want" ] \
-  && check "the scan sees an awk function using one name as a list and as text, and no other function" ok \
-  || check "the scan sees an awk function using one name as a list and as text, and no other function" "it said: $clash_probe"
+  && check "the scan sees an awk function using one name as a list and as text, and no other function or script" ok \
+  || check "the scan sees an awk function using one name as a list and as text, and no other function or script" "it said: $clash_probe"
 
 clash_tree="$(printf '%s\n' "$FILES" | clashes_in "$ROOT")"
 clash_read="$(printf '%s\n' "$clash_tree" | sed -n 's/^READ //p')"
