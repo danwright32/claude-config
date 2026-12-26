@@ -1,7 +1,3 @@
-// The states the winding down questions are drawn from, at three sets of lengths, for the rows that
-// measure whether a question fits the dialog. Callers can rely on this: every state here is one
-// readBranchState can return, and the paths and names are made up at the lengths given.
-
 import {
   BRANCH_ANSWERS,
   CLEANUP_ANSWERS,
