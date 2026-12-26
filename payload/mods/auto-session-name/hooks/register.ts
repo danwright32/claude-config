@@ -320,7 +320,11 @@ const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
   if (why === undefined) return true
   if (!toldNoLabel) {
     toldNoLabel = true
-    $.ui.log(`${WHO} could not give Claude Code this session's name for its next Remote Control entry (${why}), so after an account switch the app may show "Chat on" and the computer's name.`)
+    $.ui.log(
+      name
+        ? `${WHO} could not give Claude Code this session's name for its next Remote Control entry (${why}), so after an account switch the app may show "Chat on" and the computer's name.`
+        : `${WHO} could not drop the name of the session this one was started from, or its own earlier one (${why}), so the app may show that name for this session until it has its own.`,
+    )
   }
   return false
 }

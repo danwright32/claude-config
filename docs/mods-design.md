@@ -1205,7 +1205,8 @@ and open to his correction.
   configuration" at 9:39:43 AM ET, ten minutes after the session started at 9:29:42, at the mark.
 - The fallback route checks before it sets: when `/rename` refuses or answers with nothing
   recognisable, Dan's next message carries the name as `sessionTitle` only if that message shows
-  the session still has no name, or still has the one being replaced after an account switch (#5752).
+  the session still has no name, or still has the one being replaced at a new Remote Control entry
+  (#5752).
   Any other name on it, or a `/rename` of Dan's first, wins.
 - After a `/clear` (a new session id with no fresh start event) the new conversation is not named by
   itself, only at its next new Remote Control entry under another account (#5752).
@@ -1225,8 +1226,9 @@ and open to his correction.
   build) is gone: the entry opens with the name the session already has, so a new one would make this
   Mac and the app disagree. Its lines are: "Auto session name could not give Claude Code this
   session's name for its next Remote Control entry (the reason), so after an account switch the app
-  may show "Chat on" and the computer's name."; "... could not see this session's Remote Control
-  entry, so it cannot check the name there. ..."; and, after two checks in a row fail, "... could not
+  may show "Chat on" and the computer's name."; "... could not drop the name of the session this one
+  was started from, or its own earlier one (the reason), so the app may show that name for this
+  session until it has its own."; "... could not see this session's Remote Control entry, so it cannot check the name there. ..."; and, after two checks in a row fail, "... could not
   check whether this session needs its name set again (the reason). It keeps checking. ...", each
   once.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for

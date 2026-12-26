@@ -1259,6 +1259,14 @@ test('a session started inside another one drops the name it was handed (#5752)'
   expect(w.label).toBeUndefined()
 })
 
+test('an inherited name that cannot be dropped is said as what it is (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'repo-7f', nameSource: 'derived' }, label: 'The outer session', labelFails: true })
+  await start($, w)
+  await looks(w)
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('could not drop the name of the session this one was started from')
+})
+
 test('a claude -p run leaves the label alone (#5752)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1', name: 'x', nameSource: 'user' }, label: 'The outer session' })
   await start($, w, false)
