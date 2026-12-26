@@ -187,6 +187,7 @@ R9P="$(mkrepo countedpart 0)"
 cat > "$R9P/tests/audit-changed-sections.sh" <<'AUDIT'
 #!/usr/bin/env bash
 echo "SUITE-PART-UNMEASURED the locked folder: this runs as root"
+echo "  ok: a run that could not start is UNMEASURED rather than a pass"
 echo "audit-changed-sections: audited 1 section(s) changed against ${1:-}, on Linux, and each one ran on its own and passed."
 exit 0
 AUDIT

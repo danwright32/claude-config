@@ -468,8 +468,8 @@ case "$rc" in
 esac
 if [ "$rc" -ne 1 ]; then
   _ls_parts="$(printf '%s\n' "$out" | sed -n 's/^SUITE-PART-UNMEASURED /  /p')"
-  case "$(printf '%s\n' "$out" | sed '/^SUITE-PART-UNMEASURED /d')" in
-    *UNMEASURED*)
+  case "$out" in
+    *"That is UNMEASURED, not a pass."*)
       _ls_seen="$(_ls_record stood-down || true)"
       _ls_say "$({
         echo "linux-sections-before-push: nothing in this push was judged on Linux, and that is not a pass."
