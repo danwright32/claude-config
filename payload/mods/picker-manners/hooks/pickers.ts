@@ -92,6 +92,7 @@ const HELD_CALL_SOURCES = ['area-check', 'ask-before-saving', 'bigger-is-better'
 const WORDED_SOURCES = [
   'announce-discovery',
   'changelog-announce',
+  'check-edit-merge',
   'db-apply',
   'db-test-project',
   'design-rounds',
