@@ -869,26 +869,15 @@ t_recs="$(ls "$TSTORE" 2>/dev/null | grep -c 'test-.*\.sh$' || true)"
 # `awk NR==1` rather than `head -1`, which leaves on its first line and can kill its own producer
 # under pipefail (#132, L183).
 t_slow_rec="$(ls "$TSTORE" 2>/dev/null | grep 'test-slowpoke\.sh$' | awk 'NR==1')"
-# The record is `<seconds> <checks> <share>` since #3388 added the share the seconds were measured
-# at, and #219 the check count before it. Read the FIELD rather than the whole line, and pin the
-# shape of the whole record too, so a fourth field cannot be added without this saying so (L317).
 t_slow_line="$(cat "$TSTORE/$t_slow_rec" 2>/dev/null)"
 case "$(printf '%s\n' "$t_slow_line" | awk 'NR == 1 { print $1 }')" in
   ''|*[!0-9]*) check "#144 and what it records is a whole number of seconds" "the record for test-slowpoke.sh reads '$t_slow_line'" ;;
   *) check "#144 and what it records is a whole number of seconds" ok ;;
 esac
-# Matched with `case` on a variable rather than `printf | grep -q`, which leaves on its first
-# match and can be killed by its own producer under pipefail (#132, L183). The shape is pinned in
-# three parts: it begins and ends with a digit, and taking the digits out leaves at most two
-# single spaces, so a fourth field cannot be added without this saying so (L317). The third is the
-# share the seconds were measured at (#3388), and its rules are in test-run-all-tests-launch-order.sh.
-t_shape_ok=1
-case "$t_slow_line" in [0-9]*) ;; *) t_shape_ok=0 ;; esac
-case "$t_slow_line" in *[0-9]) ;; *) t_shape_ok=0 ;; esac
-case "$(printf '%s' "$t_slow_line" | tr -d '0-9')" in ''|' '|'  ') ;; *) t_shape_ok=0 ;; esac
-[ "$t_shape_ok" -eq 1 ] \
-  && check "#219 and the record is that field, a check count and the share, and nothing else" ok \
-  || check "#219 and the record is that field, a check count and the share, and nothing else" "the record reads '$t_slow_line'"
+case "$(sed -E 's/[0-9]+/N/g' <<< "$t_slow_line")" in
+  'N N N -') check "#219 #5664 and the record is that field, a check count, the share and a dash for no part unmeasured, and nothing else" ok ;;
+  *) check "#219 #5664 and the record is that field, a check count, the share and a dash for no part unmeasured, and nothing else" "the record reads '$t_slow_line'" ;;
+esac
 
 # Now the measurement disagrees with the file size, which is the case the issue is about. The
 # record is EDITED rather than fabricated from nothing, so the check runs against the same key the
@@ -1623,6 +1612,19 @@ ckp_whole="$(parted_drop 4)"
 [ "$ckp_fewer|$ckp_whole" = "ran fewer checks than its record: 4 now, 12 then|" ] \
   && check "#5664 and one that measured everything replaces it" ok \
   || check "#5664 and one that measured everything replaces it" "it said '$ckp_fewer' and '$ckp_whole'"
+printf '3 40 2\n' > "$CKPSTORE/suites%2Ftest-parted.sh"
+ckp_old="$(parted_drop 12 "#1 the case no Mac here runs, at a load of 3")"
+ckp_named="$(parted_drop 12 "#1 the case no Mac here runs, at a load of 3")"
+[ "$ckp_old|$ckp_named" = "ran fewer checks than its record: 12 now, 40 then|" ] \
+  && check "#5664 a record from before parts were named is replaced by a run that passed" ok \
+  || check "#5664 a record from before parts were named is replaced by a run that passed" "it said '$ckp_old' and '$ckp_named'"
+rm -f "$CKPSTORE/suites%2Ftest-parted.sh"
+parted_drop 12 "#1 the case: could not unpack 0a1b2c3d4 in /tmp/one.Xa81/x" > /dev/null
+ckp_moved="$(parted_drop 9 "#1 the case: could not unpack ffe09b771 in /tmp/one.Qz07/x")"
+ckp_moved_after="$(parted_drop 9 "#1 the case: could not unpack 77ab01c2e in /tmp/one.Lm55/x")"
+[ "$ckp_moved|$ckp_moved_after" = "ran fewer checks than its record: 9 now, 12 then|" ] \
+  && check "#5664 a part whose text carries a commit and a temp folder is the same part on the next run" ok \
+  || check "#5664 a part whose text carries a commit and a temp folder is the same part on the next run" "it said '$ckp_moved' and '$ckp_moved_after'"
 
 # ---------------------------------------------------------------------------
 # A timing that measured a REFUSAL is not a measurement (claude-config#229).

@@ -52,7 +52,7 @@ mk_suite() { # mk_suite <dir> <name> [seconds to sleep]   -- a suite that passes
   chmod +x "$1/test-$2.sh"
 }
 key() { printf '%s' "suites/test-$1.sh" | sed 's/%/%25/g; s#/#%2F#g'; }   # the runner's suite_key
-record() { cat "$1/$(key "$2")" 2>/dev/null; }                            # record <store> <name>
+record() { awk 'NR == 1 { print $1, $2, $3 }' "$1/$(key "$2")" 2>/dev/null; }
 order_of() { printf '%s\n' "$1" | sed -n 's/^run-all-tests: launch order: //p' | awk 'END { print }'; }
 # reads <root> <name> <seconds>...: what the runner reads as each named suite's time on its next run,
 # in place of the clock (HOOK_TESTS_SUITE_SECONDS, claude-config#4116). A fixture suite finishes in
@@ -306,7 +306,7 @@ mkdir -p "$ST8" "$FX8/suites"
 fewer_run() {
   { printf '#!/usr/bin/env bash\n'; cat; } > "$FX8/suites/test-only.sh"
   chmod +x "$FX8/suites/test-only.sh"
-  printf '1200 3 1\n' > "$ST8/$(key only)"
+  printf '1200 3 1 -\n' > "$ST8/$(key only)"
   reads "$FX8" only 149
   record_after "$FX8" "$ST8" only 4 4
 }

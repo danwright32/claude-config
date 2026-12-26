@@ -13328,7 +13328,7 @@ the gate follows each suite into what it names; when the line started one suite,
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). Those nine runs judged the
 line that started the one suite, before its cost cases were split into three more, and none of them
-judged the line of four. A row with no line yet can be
+judged the line of four (#4953 refits it). A row with no line yet can be
 put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
 reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
@@ -15453,8 +15453,9 @@ fewer checks than the record, as it does once a suite is split: that run is reco
 rule like any other and leaves the recorded count as it was, so the next clean run still sees the
 drop. A suite that leaves the same part unmeasured on every run here would otherwise be held to its
 old count for good, so a record also names the parts its run left unmeasured (a checksum of each,
-with the numbers in its text left out), and a run that passed and left only those parts unmeasured is
-recorded like a clean one. A larger share only keeps the figure within
+with the numbers, commits and temp paths in its text left out, or a dash for none), and a run that
+passed and left only those parts unmeasured is recorded like a clean one. A record from before that
+names neither, so any run that passed replaces it. A larger share only keeps the figure within
 what it proves: more slots never make a suite slower, so the figure is at least the new time, read
 as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
 `r`, so the figure is at most the new time, read as one second more than its reading, times that

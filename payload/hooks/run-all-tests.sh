@@ -64,7 +64,8 @@
 #                             to 8, then two thirds of them, #2548)
 #   HOOK_TESTS_CORES          the core count that default is derived from (default: this machine's)
 #   HOOK_TESTS_SLOTS          set BY this script FOR each suite: its share of that budget
-#   HOOK_TESTS_TIMINGS        where each suite's ranked time, check count and share are kept between runs.
+#   HOOK_TESTS_TIMINGS        where each suite's ranked time, check count, share and unmeasured
+#                             parts are kept between runs.
 #                             Empty turns the record off entirely: nothing is read, nothing written.
 #   HOOK_TESTS_FLAKY_OUTPUT   where the first, failing run of a suite marked FLAKY is kept, its
 #                             path named on the FAIL line (default
@@ -804,12 +805,6 @@ suite_key(){   # suite_key <suite path> -> the record's file name, or nothing
   printf '%s' "${_sk#"$root"/}" | sed 's/%/%25/g; s#/#%2F#g'
 }
 
-# What that suite's record holds (its ranked figure, check count and share), or NOTHING for each
-# part that is missing or unreadable. A record that is not a whole number of seconds
-# is treated as no record rather than guessed at as a number: the store is a cache, and a corrupt
-# entry there is not a reason to refuse to run the tests. Falling back is safe here in a way it
-# usually is not, because the only thing the record decides is the launch ORDER, and being wrong
-# about that costs wall clock and nothing else.
 suite_record(){
   _rec_sec=""; _rec_checks=""; _rec_share=""; _rec_parts=""
   [ -n "$TIMINGS" ] || return 0
@@ -821,7 +816,7 @@ suite_record(){
   case "$_sr_2" in ''|*[!0-9]*) ;; *) _rec_checks="$_sr_2" ;; esac
   # A share is at least one slot, so a zero there, however written, is as unreadable as a word (L50).
   if _sr_wn="$(whole_above_zero "$_sr_3")"; then _rec_share="$_sr_wn"; fi
-  case "$_sr_4" in *[!0-9,]*) ;; *) _rec_parts="$_sr_4" ;; esac
+  case "$_sr_4" in -) ;; ''|*[!0-9,]*) _rec_parts="?" ;; *) _rec_parts="$_sr_4" ;; esac
 }
 
 
@@ -1041,7 +1036,9 @@ suite_output_clean(){   # suite_output_clean <a suite's output> -> 0 when clean
 suite_part_marks(){
   local _pm_part
   case "$1" in *SUITE-PART-UNMEASURED*) ;; *) return 0 ;; esac
-  suite_unmeasured_parts "$1" | sed 's/\([^#0-9.]\)[0-9][0-9.]*/\1N/g' | sort -u | while IFS= read -r _pm_part; do
+  suite_unmeasured_parts "$1" \
+    | sed -E -e 's#(/private)?/(tmp|var/folders)/[^[:space:],:;]*#P#g' -e 's/(^|[^0-9A-Za-z])[0-9a-f]{7,40}([^0-9A-Za-z]|$)/\1H\2/g' -e 's/([^#0-9.])[0-9][0-9.]*/\1N/g' \
+    | sort -u | while IFS= read -r _pm_part; do
     printf '%s\n' "$_pm_part" | cksum
   done | awk '{ printf "%s%s", sep, $1; sep = "," }'
 }
@@ -1049,6 +1046,7 @@ suite_part_marks(){
 suite_ran_as_recorded(){   # <a suite's output> <its exit> <its part marks> <its record's part marks>
   local _ar_mark
   [ "$2" = 0 ] && suite_output_clean "$1" || return 1
+  [ "$4" != "?" ] || return 0
   for _ar_mark in ${3//,/ }; do
     case ",$4," in *",$_ar_mark,"*) ;; *) return 1 ;; esac
   done
@@ -2166,7 +2164,7 @@ LAUNCH
         case "$_rc" in ''|*[!0-9]*) continue ;; esac
         case "$_rf" in ''|*[!0-9]*) _rf="$_rv"; _rs="" ;; esac
         case "$_rs" in ''|*[!0-9]*) _rline="$_rf $_rc" ;; *) _rline="$_rf $_rc $_rs" ;; esac
-        [ -z "$_rp" ] || _rline="$_rf $_rc ${_rs:--} $_rp"
+        [ "$_rp" = "?" ] || _rline="$_rf $_rc ${_rs:--} ${_rp:--}"
         _rt="$TIMINGS/.writing.$$.$_rk"
         if printf '%s\n' "$_rline" > "$_rt" 2>/dev/null && mv -f "$_rt" "$TIMINGS/$_rk" 2>/dev/null; then
           :
