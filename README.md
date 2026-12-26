@@ -19690,8 +19690,9 @@ while every other check, a check by a plain `bash`,
 which is looked up on PATH, a check by another shell (`sh -n`, `zsh -n`), a check inside a script
 the command runs, and a screen file name a suite hands a helper of its own, are judged as before,
 and a held command that would run unasked with each plain `bash -n` check spelled `/bin/bash -n`
-is told so in its hold, in one sentence naming each check as to send it, decided by judging the
-respelled command and never by matching text
+is told so in its hold, as a way to try before Dan is asked anything, standing before the ways
+on for the main session and before "stop this change and report it" for a subagent, naming each
+check as to send it, and decided by judging the respelled command, never by matching text
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
 a patch git apply, git am or patch reads from a file judged

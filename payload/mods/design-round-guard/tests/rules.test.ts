@@ -119,7 +119,8 @@ import {
   restoredSaid,
   checksRespelled,
   respelledChecks,
-  respellHint,
+  respellWay,
+  TRY_FIRST,
   checksSyntax,
   onlyChecksSyntax,
   scriptOf,
@@ -4992,13 +4993,20 @@ test('#5709: syntaxChecksStay says no for every check on a line where anything c
   expect(wrong).toEqual([])
 })
 
-test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as a command word before a cluster of e, n, u and x, and leaves every other bash as it is', () => {
+test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as a command word before a cluster of e, n, u and x, and leaves every other bash as it is: one that is an argument, one inside quotes, one in the body of a here document and one in a comment', () => {
   const rows: [string, string][] = [
     ['bash -n x.sh', '/bin/bash -n x.sh'],
     ['bash -nx x.sh', '/bin/bash -nx x.sh'],
     ['cd t && bash -n x.sh; bash -n y.sh', 'cd t && /bin/bash -n x.sh; /bin/bash -n y.sh'],
     ['if bash -n x.sh; then echo ok; fi', 'if /bin/bash -n x.sh; then echo ok; fi'],
+    ['if true; then bash -n x.sh; else bash -n y.sh; fi', 'if true; then /bin/bash -n x.sh; else /bin/bash -n y.sh; fi'],
+    ['for f in a.sh b.sh; do bash -n "$f" || echo no; done', 'for f in a.sh b.sh; do /bin/bash -n "$f" || echo no; done'],
+    ['while bash -n x.sh; do break; done', 'while /bin/bash -n x.sh; do break; done'],
+    ['! bash -n x.sh', '! /bin/bash -n x.sh'],
     ['a |bash -n x.sh', 'a |/bin/bash -n x.sh'],
+    ['a\nbash -n x.sh', 'a\n/bin/bash -n x.sh'],
+    ['(bash -n x.sh)', '(/bin/bash -n x.sh)'],
+    ['{ bash -n x.sh; }', '{ /bin/bash -n x.sh; }'],
     ['bash x.sh', 'bash x.sh'],
     ['bash -c x.sh', 'bash -c x.sh'],
     ['bash -n', 'bash -n'],
@@ -5008,17 +5016,38 @@ test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as
     ['mybash -n x.sh', 'mybash -n x.sh'],
     ['"bash" -n x.sh', '"bash" -n x.sh'],
     ['sh -n x.sh', 'sh -n x.sh'],
+    ['echo then bash -n later; bash -n y.sh', 'echo then bash -n later; /bin/bash -n y.sh'],
+    ['echo do bash -n x.sh', 'echo do bash -n x.sh'],
+    ['env bash -n x.sh', 'env bash -n x.sh'],
+    ['X=1 bash -n x.sh', 'X=1 bash -n x.sh'],
+    ['echo "run bash -n x.sh"; bash -n y.sh', 'echo "run bash -n x.sh"; /bin/bash -n y.sh'],
+    ['echo "a \\" ; bash -n x.sh"; bash -n y.sh', 'echo "a \\" ; bash -n x.sh"; /bin/bash -n y.sh'],
+    ["echo '; bash -n x.sh'; bash -n y.sh", "echo '; bash -n x.sh'; /bin/bash -n y.sh"],
+    ["echo $'a\\'; bash -n x.sh'; bash -n y.sh", "echo $'a\\'; bash -n x.sh'; /bin/bash -n y.sh"],
+    ['sh -c "cd t; bash -n x.sh"', 'sh -c "cd t; bash -n x.sh"'],
+    ['echo a \\; bash -n x.sh', 'echo a \\; bash -n x.sh'],
+    ['echo a # ; bash -n x.sh\nbash -n y.sh', 'echo a # ; bash -n x.sh\n/bin/bash -n y.sh'],
+    ["cat <<'EOF' > t.txt\nbash -n x.sh\nEOF\nbash -n y.sh", "cat <<'EOF' > t.txt\nbash -n x.sh\nEOF\n/bin/bash -n y.sh"],
+    ['cat <<EOF > t.txt\nbash -n x.sh\nEOF\nbash -n y.sh', 'cat <<EOF > t.txt\nbash -n x.sh\nEOF\n/bin/bash -n y.sh'],
+    ['cat <<-EOF\n\tbash -n x.sh\n\tEOF\nbash -n y.sh', 'cat <<-EOF\n\tbash -n x.sh\n\tEOF\n/bin/bash -n y.sh'],
+    ['cat <<"E O"\nbash -n x.sh\nE O\nbash -n y.sh', 'cat <<"E O"\nbash -n x.sh\nE O\n/bin/bash -n y.sh'],
+    ['cat <<A <<B; bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\nbash -n z.sh', 'cat <<A <<B; /bin/bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\n/bin/bash -n z.sh'],
+    ['cat <<EOF\nbash -n x.sh\nnever closed', 'cat <<EOF\nbash -n x.sh\nnever closed'],
+    ['cat <<< "x"; bash -n y.sh', 'cat <<< "x"; /bin/bash -n y.sh'],
   ]
   for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
 })
 
-test('#5709: respelledChecks names each check the respelling made, and none where the respelled line differs from the line as sent in anything but the shell word of a check', () => {
+test('#5709: respelledChecks names each check the respelling made, and none where the respelled line differs from the line as sent in anything but the shell word of a check, a word of another command and the body of a here document included', () => {
   const c = (...words: string[]): RunCommand => ({ words, ...(/^(?:\/bin\/)?bash$/.test(words[0] ?? '') && words.length > 1 ? { script: { files: [words[words.length - 1] as string] } } : {}) })
+  const doc = (body: string): RunCommand => ({ words: ['cat'], heredocs: [{ word: 1, body, quoted: true }] })
   const rows: { before: RunCommand[]; after: RunCommand[]; want: string[] }[] = [
     { before: [c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
     { before: [c('cd', 't'), c('bash', '-n', 'x.sh'), c('bash', '-nx', 'y.sh')], after: [c('cd', 't'), c('/bin/bash', '-n', 'x.sh'), c('/bin/bash', '-nx', 'y.sh')], want: ['/bin/bash -n x.sh', '/bin/bash -nx y.sh'] },
     { before: [c('bash', '-n', 'x.sh'), c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
     { before: [c('/bin/bash', '-n', 'y.sh'), c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'y.sh'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [doc('bash -n x.sh\n'), c('bash', '-n', 'x.sh')], after: [doc('bash -n x.sh\n'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [doc('bash -n x.sh\n'), c('bash', '-n', 'x.sh')], after: [doc('/bin/bash -n x.sh\n'), c('/bin/bash', '-n', 'x.sh')], want: [] },
     { before: [c('bash', '-n', 'x.sh')], after: [c('bash', '-n', 'x.sh')], want: [] },
     { before: [c('echo', 'run bash -n x'), c('bash', '-n', 'x.sh')], after: [c('echo', 'run /bin/bash -n x'), c('/bin/bash', '-n', 'x.sh')], want: [] },
     { before: [c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh'), c('echo', 'more')], want: [] },
@@ -5026,11 +5055,13 @@ test('#5709: respelledChecks names each check the respelling made, and none wher
     { before: [c('bash', '-n', 'x.sh')], after: [c('/usr/bin/bash', '-n', 'x.sh')], want: [] },
     { before: [c('sh', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh')], want: [] },
   ]
-  for (const { before, after, want } of rows) expect({ after: after.map(a => a.words.join(' ')), checks: respelledChecks(before, after) }).toEqual({ after: after.map(a => a.words.join(' ')), checks: want })
+  for (const { before, after, want } of rows) expect({ after: after.map(a => `${a.words.join(' ')}${a.heredocs ? ` <<${a.heredocs[0]?.body}` : ''}`), checks: respelledChecks(before, after) }).toEqual({ after: after.map(a => `${a.words.join(' ')}${a.heredocs ? ` <<${a.heredocs[0]?.body}` : ''}`), checks: want })
 })
 
-test('#5709: respellHint is one plain sentence naming each check as to send it', () => {
-  expect(respellHint(['/bin/bash -n x.sh'])).toBe('Sent with the check spelled `/bin/bash -n x.sh`, this command runs unasked.')
-  expect(respellHint(['/bin/bash -n x.sh', '/bin/bash -nx y.sh'])).toBe('Sent with the checks spelled `/bin/bash -n x.sh` and `/bin/bash -nx y.sh`, this command runs unasked.')
-  expect(respellHint(['/bin/bash -n a.sh', '/bin/bash -n b.sh', '/bin/bash -n c.sh'])).toBe('Sent with the checks spelled `/bin/bash -n a.sh`, `/bin/bash -n b.sh` and `/bin/bash -n c.sh`, this command runs unasked.')
+test('#5709: respellWay is one plain sentence, a way to try before Dan is asked anything, naming each check as to send it', () => {
+  const tail = ': only `/bin/bash -n` is read as a syntax check that runs nothing, and sent that way this command runs unasked.'
+  expect(respellWay(['/bin/bash -n x.sh'])).toBe(`${TRY_FIRST}send this command again with the check spelled \`/bin/bash -n x.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n x.sh', '/bin/bash -nx y.sh'])).toBe(`${TRY_FIRST}send this command again with the checks spelled \`/bin/bash -n x.sh\` and \`/bin/bash -nx y.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n a.sh', '/bin/bash -n b.sh', '/bin/bash -n c.sh'])).toBe(`${TRY_FIRST}send this command again with the checks spelled \`/bin/bash -n a.sh\`, \`/bin/bash -n b.sh\` and \`/bin/bash -n c.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n x.sh']).startsWith('Before asking Dan anything, ')).toBe(true)
 })

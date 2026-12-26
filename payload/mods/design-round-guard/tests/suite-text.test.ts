@@ -779,49 +779,68 @@ test("#5709, the 69 rows of review 4's probe of round 8: an option that is no cl
   expect(held.length + runs.length + heldSinceAPlainBashIsLookedUpOnPath.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + runsWithNoCheckInIt.length).toBe(69)
 })
 
-test('#5709: a held command that would run unasked with each plain bash -n check spelled /bin/bash -n is told so in one sentence naming each check as to send it, the main session and a subagent alike, and the command sent that way runs; a held run of a script, a check whose respelling is still held and a line the respelling would change anywhere else are told nothing more', withKit, async ($, on) => {
+test('#5709: a held command that would run unasked with each plain bash -n check spelled /bin/bash -n is told so as a way to try before asking Dan anything, naming each check as to send it and standing before the ways on, so nothing after it is contradicted: for the main session before "take one of these two ways on and no other", for a subagent before "stop this change and report it", for a check with no call id before the two ways; the command sent that way runs; and a held run of a script, a check whose respelling is still held and a check inside quoted text are told nothing more', withKit, async ($, on) => {
   const w = world($, on, { files: SWAP_FILES })
-  const SENTENCE = /Sent with the checks? spelled .*?, this command runs unasked\./
-  const told = async (command: string, extra: Record<string, unknown> = {}) => {
-    const said = refusalOf(await call($, { tool: 'Bash', command, ...extra }))
-    return { command, held: said !== '', hint: SENTENCE.exec(said)?.[0] ?? '' }
-  }
-  const one = (check: string) => `Sent with the check spelled \`${check}\`, this command runs unasked.`
-  const hinted: [command: string, hint: string][] = [
-    ['bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
-    ['bash -nx tools/writes.sh', one('/bin/bash -nx tools/writes.sh')],
-    ['cd tools && bash -n writes.sh && echo syntax ok', one('/bin/bash -n writes.sh')],
-    ['git status --short; bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
-    ['/bin/bash -n tools/lib.sh; bash -n tools/writes.sh', one('/bin/bash -n tools/writes.sh')],
-    ['bash -n tools/writes.sh && bash -n tools/lib.sh', 'Sent with the checks spelled `/bin/bash -n tools/writes.sh` and `/bin/bash -n tools/lib.sh`, this command runs unasked.'],
-    ['for f in tools/writes.sh tools/lib.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done', 'Sent with the checks spelled `/bin/bash -n tools/writes.sh` and `/bin/bash -n tools/lib.sh`, this command runs unasked.'],
+  const WAY = /Before asking Dan anything, send this command again with the checks? spelled .*?: only `\/bin\/bash -n` is read as a syntax check that runs nothing, and sent that way this command runs unasked\./
+  const way = (...checks: string[]) =>
+    `Before asking Dan anything, send this command again with the check${checks.length === 1 ? '' : 's'} spelled ${checks.length === 1 ? `\`${checks[0]}\`` : `${checks.slice(0, -1).map(c => `\`${c}\``).join(', ')} and \`${checks[checks.length - 1]}\``}: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
+  const saidTo = async (command: string, extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  const HEREDOC = "cat <<'EOF' > tools/notes.txt\nbash -n x.sh\nEOF\nbash -n tools/writes.sh"
+  const hinted: [command: string, checks: string[], respelled: string][] = [
+    ['bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], '/bin/bash -n tools/writes.sh'],
+    ['bash -nx tools/writes.sh', ['/bin/bash -nx tools/writes.sh'], '/bin/bash -nx tools/writes.sh'],
+    ['cd tools && bash -n writes.sh && echo syntax ok', ['/bin/bash -n writes.sh'], 'cd tools && /bin/bash -n writes.sh && echo syntax ok'],
+    ['git status --short; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'git status --short; /bin/bash -n tools/writes.sh'],
+    ['/bin/bash -n tools/lib.sh; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], '/bin/bash -n tools/lib.sh; /bin/bash -n tools/writes.sh'],
+    ['bash -n tools/writes.sh && bash -n tools/lib.sh', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], '/bin/bash -n tools/writes.sh && /bin/bash -n tools/lib.sh'],
+    ['if bash -n tools/writes.sh; then echo ok; else echo bad; fi', ['/bin/bash -n tools/writes.sh'], 'if /bin/bash -n tools/writes.sh; then echo ok; else echo bad; fi'],
+    ['for f in tools/writes.sh tools/lib.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], 'for f in tools/writes.sh tools/lib.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done'],
+    ['echo then bash -n later; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo then bash -n later; /bin/bash -n tools/writes.sh'],
+    ['echo "run bash -n x.sh"; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo "run bash -n x.sh"; /bin/bash -n tools/writes.sh'],
+    [HEREDOC, ['/bin/bash -n tools/writes.sh'], "cat <<'EOF' > tools/notes.txt\nbash -n x.sh\nEOF\n/bin/bash -n tools/writes.sh"],
   ]
-  for (const [command, hint] of hinted) {
-    expect(await told(command)).toEqual({ command, held: true, hint })
-    expect(await told(command, { agentId: 'agent-a1' })).toEqual({ command, held: true, hint })
-    const respelled = command.replace(/(^|[ ;])bash -n/g, '$1/bin/bash -n')
-    expect(await told(respelled)).toEqual({ command: respelled, held: false, hint: '' })
+  const wrong: string[] = []
+  for (const [command, checks, respelled] of hinted) {
+    const tried = way(...checks)
+    const main = await saidTo(command)
+    if (!main.includes(`nor his word to skip one. ${tried} If it is held then too, Dan decides the look, so take one of these two ways on and no other. 1. Start /design-rounds`)) wrong.push(`main session, not before the two ways: ${command}: ${main.slice(0, 700)}`)
+    if (main.split('send this command again').length !== 2 || !(main.indexOf('send this command again') < main.indexOf('take one of these two ways on and no other') && main.indexOf('take one of these two ways on and no other') < main.indexOf('Do not make this change to'))) wrong.push(`main session, said twice or after what forbids any other way: ${command}`)
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    if (!agent.includes(`A subagent never asks Dan. ${tried} If it is held then too, stop this change and report it to the main session as waiting on Dan`)) wrong.push(`subagent, not before stop and report: ${command}: ${agent.slice(0, 700)}`)
+    if (agent.split('send this command again').length !== 2 || /Stop this change/.test(agent)) wrong.push(`subagent, said twice or told to stop outright: ${command}`)
+    const sent = await saidTo(respelled)
+    if (sent !== '') wrong.push(`held when sent respelled: ${respelled}: ${sent.slice(0, 300)}`)
   }
+  expect(wrong).toEqual([])
   expect(w.ran.length).toBe(hinted.length)
-  const checked = async (command: string) => SENTENCE.exec(String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? ''))?.[0] ?? ''
-  expect(await checked('bash -n tools/writes.sh')).toBe(one('/bin/bash -n tools/writes.sh'))
-  expect(await checked('bash tools/writes.sh')).toBe('')
+  const checked = async (command: string) => String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? '')
+  const preview = await checked('bash -n tools/writes.sh')
+  expect(preview).toContain(`nor his word to skip one. ${way('/bin/bash -n tools/writes.sh')} `)
+  expect(preview.indexOf('send this command again')).toBeLessThan(preview.indexOf('Making the call itself is refused with the two ways on'))
+  expect(WAY.test(await checked('bash tools/writes.sh'))).toBe(false)
   const notHinted = [
     'bash tools/writes.sh',
     'sh -n tools/writes.sh',
     'bash -n +n tools/writes.sh',
     'X=1; bash -n tools/writes.sh',
+    'X=1 bash -n tools/writes.sh',
     'bash -n tools/writes.sh && bash tools/writes.sh',
     'bash -n tools/writes.sh app/page.tsx',
     'bash -n tools/writes.sh | tail -3',
     'bash -n tools/writes.sh 2>&1',
     'bash(){ sh "$2"; }; bash -n tools/writes.sh',
-    'echo then bash -n later; bash -n tools/writes.sh',
     'bash -n tools/writes.sh; sh -c "cd tools; bash -n writes.sh"',
+    "cat <<EOF > tools/notes.txt\n$(date)\nEOF\nbash -n tools/writes.sh",
   ]
   for (const command of notHinted) {
-    expect(await told(command)).toEqual({ command, held: true, hint: '' })
-    expect(await told(command, { agentId: 'agent-a1' })).toEqual({ command, held: true, hint: '' })
+    const main = await saidTo(command)
+    expect({ command, held: main !== '', way: WAY.test(main), asBefore: main.includes('send this command again') || main.includes('If it is held then too') }).toEqual({ command, held: true, way: false, asBefore: false })
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    expect({ command, held: agent !== '', way: WAY.test(agent), asBefore: agent.includes('send this command again') || agent.includes('If it is held then too') }).toEqual({ command, held: true, way: false, asBefore: false })
   }
   expect(w.ran.length).toBe(hinted.length)
+  w.branches['/w/slate'] = ''
+  const noBranch = await saidTo('bash -n tools/writes.sh')
+  expect({ refusedForTheBranch: noBranch.includes('could not tell which issue or branch it belongs to'), way: WAY.test(noBranch) }).toEqual({ refusedForTheBranch: true, way: false })
+  expect(await saidTo('/bin/bash -n tools/writes.sh')).toBe('')
 })

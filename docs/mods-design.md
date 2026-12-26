@@ -4563,23 +4563,52 @@ with a plain `bash`, so 0 of the 28 stay and the 4 commands are held as recorded
 writes the check that way.
 
 The hold says so (2026-12-25). Nothing told a session that spelling, so a held command that would
-run unasked with each plain `bash -n` check spelled `/bin/bash -n` now ends with one more
-sentence, for the main session and a subagent alike: "Sent with the check spelled
-`/bin/bash -n tools/x.sh`, this command runs unasked." With several checks it names each. The
-sentence is never decided by matching text. register.ts `respelled` writes `/bin/bash` for each
-plain `bash` before a cluster of e, n, u and x (rules.ts `checksRespelled`), reads both lines with
-mod-kit and goes on only where the two readings differ in nothing but the shell word of commands
-that are now checks (`respelledChecks`), then judges the respelled command as any call is judged
-and adds the sentence only where that judgement is a pass. So a held run of a script, a check by
-another shell, a check whose respelling is still held (a setting on the line, output piped on, a
-screen file after the script) and a line where the respelling would touch a word of another
-command get the hold as it was. A check inside a loop is named as each check the loop runs. Where
-the second judgement fails, the hold is given without the sentence and the failure is logged. The
-4 recorded commands, replayed through the whole guard in its test world with this tree's text of
-the 26 files they check and the folder they `cd` to mapped onto the world's checkout: each is
-held as recorded, each gets the sentence, naming 3, 10, 1 and 14 checks, the 28, and each runs
-when sent respelled. Not measured: the same in the checkouts they ran in, which the records do
-not keep.
+run unasked with each plain `bash -n` check spelled `/bin/bash -n` is now told, as a way to try
+before Dan is asked anything: "Before asking Dan anything, send this command again with the check
+spelled `/bin/bash -n tools/x.sh`: only `/bin/bash -n` is read as a syntax check that runs
+nothing, and sent that way this command runs unasked." With several checks it names each, and a
+check inside a loop is named as each check the loop runs.
+
+Where it stands. The first build put the sentence after the whole refusal, where it followed
+"take one of these two ways on and no other" and "Do not make this change ... any other way" for
+the main session, and "Stop this change and report it" for a subagent, and contradicted each
+(lessons review of `02aae0977`). It is now one of the reasons the hold carries, in the words of
+`TRY_FIRST`, the place a refusal already has for a way on that comes before the ways that ask
+Dan (shipped.ts `lineWriteWay` is the other). So the main session reads it before "If it is held
+then too, Dan decides the look, so take one of these two ways on and no other", a subagent before
+"If it is held then too, stop this change and report it to the main session", and a check with
+no call id before "Making the call itself is refused with the two ways on". A subagent gets it
+too, as it gets `lineWriteWay`: the guard itself names the command, and the command is judged
+afresh when it is sent. All four recorded commands ran in worktrees of issue branches, where a
+session's builders work (the records read do not say whose call each was), so a way kept from
+subagents may reach few of the holds it is for. Only a hold that asks for a design round carries
+it. A refusal of any other kind (could not check, the guard's own record, a stale edit) is given
+as it was, which leaves one case out: a plain `bash -n` check sent where the guard cannot tell
+the branch is refused for that, and is not told that `/bin/bash -n` would run (a row of the
+guard suite).
+
+How it is decided, never by matching text. rules.ts `checksRespelled` reads the command a
+character at a time and writes `/bin/bash` only for a `bash` that stands as a command word (at
+the start, after `;`, `&`, `|`, `(`, `)` or a new line, or after `if`, `then`, `else`, `elif`,
+`do`, `while`, `until`, `!`, `{` or `time`) before a cluster of e, n, u and x. It leaves a `bash`
+that is an argument (`echo then bash -n later`), one inside single, double or `$'...'` quotes,
+one after a backslash, one in a comment and one in the body of a here document as they are (the
+first build respelled with one pattern over the whole text, bodies and quoted text included).
+Where it cannot be sure, after a redirect or a setting, it respells nothing, so the line gets no
+way. register.ts `withRespelling` then reads both lines with mod-kit and goes on only where the
+two readings differ in nothing but the shell word of commands that are now checks, the bodies of
+their here documents compared too (`respelledChecks`), judges the respelled command as any call
+is judged, and adds the way only where that judgement is a pass. So a held run of a script, a
+check by another shell, a check whose respelling is still held (a setting on the line, output
+piped on, a screen file after the script), and a check inside quoted text handed to another
+shell get the hold as it was. Where the second judgement fails, the hold is given without the
+way and the failure is logged. What is held and what runs do not change.
+
+The 4 recorded commands, replayed through the whole guard in its test world with this tree's
+text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:
+each is held as recorded, each is told the way, naming 3, 10, 1 and 14 checks, the 28, and each
+runs when sent respelled. Not measured: the same in the checkouts they ran in, which the records
+do not keep.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

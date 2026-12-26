@@ -66,7 +66,7 @@ import {
   scriptsRunIn,
   checksRespelled,
   respelledChecks,
-  respellHint,
+  respellWay,
   type ScriptRun,
   type ScriptReading,
   type RunCommand,
@@ -3100,20 +3100,20 @@ const drawCard = async ($: EngineInterface, toolUseId: string, reason: string, s
   }
 }
 
-const respelled = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, said: string): Promise<string> => {
+const withRespelling = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, v: Exclude<Verdict, { pass: true }>): Promise<Exclude<Verdict, { pass: true }>> => {
   const command = tool === 'Bash' ? input.command : undefined
-  if (typeof command !== 'string') return said
+  if (typeof command !== 'string' || !('missing' in v)) return v
   const sent = checksRespelled(command)
-  if (sent === command) return said
+  if (sent === command) return v
   try {
     const at = await whereOf($, asks)
     const read = (line: string): Promise<readonly RunCommand[]> => kitPipeline($, asks, { command: line, cwd: at.cwd, home: at.home })
     const checks = respelledChecks(await read(command), await read(sent))
-    if (checks.length === 0) return said
-    return 'pass' in (await judged($, asks, tool, { ...input, command: sent })) ? `${said} ${respellHint(checks)}` : said
+    if (checks.length === 0) return v
+    return 'pass' in (await judged($, asks, tool, { ...input, command: sent })) ? { missing: { ...v.missing, unread: [...v.missing.unread, respellWay(checks)] } } : v
   } catch (err) {
     $.ui.log(`design-round-guard: whether the command would run with its checks spelled /bin/bash could not be read, so the refusal does not say: ${message(err)}`, { to: 'debug' })
-    return said
+    return v
   }
 }
 
@@ -3526,7 +3526,10 @@ export const register: Register = on => {
     const asks = secondAsk()
     const v = await judge($, asks, e.tool, input, id)
     // An empty id names no call to wait under: refused as a check with no id is (lessons review of #991).
-    if (!('pass' in v)) return { deny: await respelled($, asks, e.tool, input, id ? await refuse($, v, { id, tool: e.tool, agent: true, called: await keyOf($, e.tool, input) }) : previewed(v)) }
+    if (!('pass' in v)) {
+      const told = await withRespelling($, asks, e.tool, input, v)
+      return { deny: id ? await refuse($, told, { id, tool: e.tool, agent: true, called: await keyOf($, e.tool, input) }) : previewed(told) }
+    }
     // An empty id names no one call, so it is never marked: any other call carrying it would skip its
     // judgement (lessons review of #991). Such a call is judged again beneath, the same way.
     if (!id) return next(e)
@@ -3612,8 +3615,9 @@ export const register: Register = on => {
     if (decided.decision === 'deny') return decided
     // A check asked with no call id ($.tool.check) runs nothing: it is answered as the call would be,
     // with no card drawn and nothing left waiting on Dan (lessons review of #991).
-    if (!e.tool_use_id) return { decision: 'deny', reason: await respelled($, asks, e.tool, input, previewed(v)) }
-    return { decision: 'deny', reason: await respelled($, asks, e.tool, input, await refuse($, v, { id: e.tool_use_id, tool: e.tool, agent: false, called: await keyOf($, e.tool, input) })) }
+    const told = await withRespelling($, asks, e.tool, input, v)
+    if (!e.tool_use_id) return { decision: 'deny', reason: previewed(told) }
+    return { decision: 'deny', reason: await refuse($, told, { id: e.tool_use_id, tool: e.tool, agent: false, called: await keyOf($, e.tool, input) }) }
   // A call passing by its shape is answered as above, by the verdicts beneath (#2726); every other is
   // refused, `next` there running nothing whether or not the hook had read it.
   }).catch(($, e, next) => cutCheck('the design round guard', next, { work: () => caughtCheck(e.tool, (e.input ?? {}) as Record<string, unknown>, message(next.error), () => next(e)), held: () => ({ decision: 'deny' as const, reason: HELD }), last: { decision: 'deny' as const, reason: HELD } }))

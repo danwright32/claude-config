@@ -2033,15 +2033,82 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
-const PLAIN_BASH_CHECK = /(^|[\s;&|!({])bash(?=[ \t]+-[enux]+[ \t])/g
-export const checksRespelled = (command: string): string => command.replace(PLAIN_BASH_CHECK, '$1/bin/bash')
+const PLAIN_BASH_CHECK = /^bash(?=[ \t]+-[enux]+[ \t])/
+const LEADS_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
+const HEREDOC_START = /^<<(-?)[ \t]*((?:\\.|'[^']*'|"[^"]*"|[^\s;&|<>()'"\\])+)/
+const ENDS_A_WORD = /[\s;&|()<>]/
+export const checksRespelled = (command: string): string => {
+  let out = ''
+  let atCommand = true
+  const bodies: { end: string; tabs: boolean }[] = []
+  const copyTo = (to: number, from: number): number => {
+    out += command.slice(from, to)
+    return to
+  }
+  for (let i = 0; i < command.length; ) {
+    const ch = command[i] as string
+    if (ch === '\n') {
+      i = copyTo(i + 1, i)
+      for (const body of bodies.splice(0)) {
+        while (i < command.length) {
+          const stop = command.indexOf('\n', i)
+          const line = command.slice(i, stop < 0 ? command.length : stop)
+          i = copyTo(stop < 0 ? command.length : stop + 1, i)
+          if ((body.tabs ? line.replace(/^\t+/, '') : line) === body.end) break
+        }
+      }
+      atCommand = true
+    } else if (ch === ' ' || ch === '\t') i = copyTo(i + 1, i)
+    else if (';&|()'.includes(ch)) {
+      i = copyTo(i + 1, i)
+      atCommand = true
+    } else if (ch === '#' && (i === 0 || /\s/.test(command[i - 1] as string))) {
+      const stop = command.indexOf('\n', i)
+      i = copyTo(stop < 0 ? command.length : stop, i)
+    } else if (command.startsWith('<<<', i)) {
+      i = copyTo(i + 3, i)
+      atCommand = false
+    } else if (ch === '<' && HEREDOC_START.test(command.slice(i))) {
+      const [all, tabs, word] = HEREDOC_START.exec(command.slice(i)) as unknown as [string, string, string]
+      bodies.push({ end: word.replace(/['"\\]/g, ''), tabs: tabs === '-' })
+      i = copyTo(i + all.length, i)
+      atCommand = false
+    } else if (ch === '<' || ch === '>') {
+      i = copyTo(i + 1, i)
+      atCommand = false
+    } else {
+      const start = i
+      while (i < command.length && !ENDS_A_WORD.test(command[i] as string)) {
+        const c = command[i] as string
+        if (c === '\\') i += 2
+        else if (c === '$' && command[i + 1] === "'") {
+          i += 2
+          while (i < command.length && command[i] !== "'") i += command[i] === '\\' ? 2 : 1
+          i++
+        } else if (c === "'") {
+          const stop = command.indexOf("'", i + 1)
+          i = stop < 0 ? command.length : stop + 1
+        } else if (c === '"') {
+          i++
+          while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
+          i++
+        } else i++
+      }
+      i = Math.min(i, command.length)
+      const word = command.slice(start, i)
+      out += atCommand && word === 'bash' && PLAIN_BASH_CHECK.test(command.slice(start)) ? '/bin/bash' : word
+      atCommand = atCommand && LEADS_A_COMMAND.has(word)
+    }
+  }
+  return out
+}
 
 export const respelledChecks = (before: readonly RunCommand[], after: readonly RunCommand[]): string[] => {
   if (before.length !== after.length) return []
   const checks = new Set<string>()
   for (const [i, a] of after.entries()) {
     const b = before[i] as RunCommand
-    const restSame = b.words.length === a.words.length && b.words.every((w, j) => j === 0 || w === a.words[j])
+    const restSame = b.words.length === a.words.length && b.words.every((w, j) => j === 0 || w === a.words[j]) && JSON.stringify(b.heredocs ?? []) === JSON.stringify(a.heredocs ?? [])
     if (restSame && b.words[0] === a.words[0]) continue
     if (!restSame || b.words[0] !== 'bash' || !checksSyntax(a)) return []
     checks.add(a.words.join(' '))
@@ -2049,7 +2116,8 @@ export const respelledChecks = (before: readonly RunCommand[], after: readonly R
   return [...checks]
 }
 
-export const respellHint = (checks: readonly string[]): string => `Sent with the check${checks.length === 1 ? '' : 's'} spelled ${listed(checks.map(c => `\`${c}\``))}, this command runs unasked.`
+export const respellWay = (checks: readonly string[]): string =>
+  `${TRY_FIRST}send this command again with the check${checks.length === 1 ? '' : 's'} spelled ${listed(checks.map(c => `\`${c}\``))}: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
 
 /**
  * Where the word a command names a script file by puts it (#2855): a word with no expansion as
