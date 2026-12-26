@@ -1492,7 +1492,7 @@ over_ceiling(){
   # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
   need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
-  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
+  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^(names|reaches) / { f = $2; sub(/^[a-z]+ /, "", f); sub(/ through .*/, "", f); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
     END { for (f in n) print n[f] "\t" f }' "$work/touched/added" "$work/touched/chosen" 2>/dev/null | LC_ALL=C sort -k1,1nr -k2,2 | head -n 3 | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }')"
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0

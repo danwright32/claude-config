@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# touched-suites.sh: the one reading of which suites a change touches (claude-config#3312, #4432).
-# Source it; it defines two functions and sets nothing.
-#
-# The merge helper runs the suites the checks left untested that a pull request touches, and
-# claude-sync's receive runs the installed suites the files a pull wrote touch. Both read the rule
-# here, so the two cannot come to decide differently about one change (L370).
-#
-# THE RULE: a suite is touched when its own file changed, or when it names a changed file as a path,
-# a slash and then the file's key, followed by no further name character. A file's key is the
-# shortest end of its path that no other path in the tree has (b-code.sh for hooks/lib/b-code.sh,
-# one/register.ts for mods/one/register.ts). A mention in a fixture counts as well, which runs more,
-# never less. What it cannot see is a suite that reaches code without naming it (a glob, a scan of
-# every file). A file no suite can name alone has an empty key and is listed for the caller to say
-# or act on: one whose whole path ends another's (DESIGN.md beside payload/DESIGN.md), and one that
-# is not in the tree at all.
-#
-#   touched_suites_keys <tree> <files> [<mark>]
-#       each file as <file><TAB><key><TAB><mark>, the key named against the tree's paths, one a line.
-#   touched_suites_pick <dir> <scan root> <the change, as a noun phrase>
-#       reads, in <dir>: tree (the paths of the tree the change left), changed (its changed files),
-#       deleted (its deleted files; absent or empty for none), tree.base (the tree those were deleted
-#       from, needed only when deleted holds any), paths (the candidate suites, each a path under
-#       <scan root>). Writes there: keys, chosen (<suite><TAB><why>, sorted), and cannot (<file><TAB>
-#       <"deleted" or empty>). <why> is "changed by <the change>" or "names <file>", with ", which
-#       <the change> deletes" for a deleted file. Returns 2 when the changed files could not be named,
-#       3 when the deleted ones could not, 4 when the suites could not be read; 0 otherwise.
 
 touched_suites_keys(){
   awk -F/ -v mark="${3:-}" '
@@ -38,6 +12,64 @@ touched_suites_keys(){
       print ch "\t" key "\t" mark }' "$1" "$2"
 }
 
+touched_suites_facts(){   # $1 = the keys file, $2 = the scan root; the files to read on stdin, one per line
+  tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="${2%/}/" '
+    function sh_name(s) { return match(s, /[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\.sh/) ? substr(s, RSTART, RLENGTH) : "" }
+    function say(kind, what) { if (!((kind, what) in said)) { said[kind, what] = 1; print kind "\t" me "\t" what } }
+    function edges_for(kind, name, tail,   n, i, w) {
+      if (!(name in words)) return
+      n = split(words[name], w, " ")
+      for (i = 1; i <= n; i++) if ((w[i] tail) ~ /\.sh$/) say(kind, w[i] tail)
+    }
+    function edge(kind, rest,   tok, name, tail) {
+      if (match(rest, /^["\047]?[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?["\047]?([ \t;)&|]|$)/) \
+          || match(rest, /^[^ \t]*\/[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?(\.sh)?["\047]?([ \t;)&|]|$)/)) {
+        tok = substr(rest, 1, RLENGTH); tail = (tok ~ /\.sh/) ? ".sh" : ""
+        while (match(tok, /[$][{]?[A-Za-z_][A-Za-z0-9_]*/)) { name = substr(tok, RSTART, RLENGTH); tok = substr(tok, RSTART + RLENGTH) }
+        gsub(/[${]/, "", name); edges_for(kind, name, tail); return
+      }
+      tok = sh_name(rest)
+      if (tok != "") say(kind, tok)
+    }
+    FILENAME == ARGV[1] { split($0, f, "\t"); if (f[2] != "") { key[++nk] = "/" f[2] }; next }
+    FNR == 1 { me = substr(FILENAME, length(root) + 1); split("", said); split("", words) }
+    { code = ($0 !~ /^[ \t]*#/); sources = 0 }
+    code && match($0, /(^|[ \t;])for [A-Za-z_][A-Za-z0-9_]* in /) {
+      list = substr($0, RSTART + RLENGTH); name = substr($0, RSTART, RLENGTH)
+      sub(/^.*for /, "", name); sub(/ in $/, "", name); sub(/;.*$/, "", list); gsub(/["\047]/, "", list)
+      words[name] = words[name] " " list
+    }
+    code && index($0, ".sh") && match($0, /(^|[ \t;(])[A-Za-z_][A-Za-z0-9_]*=/) {
+      name = substr($0, RSTART, RLENGTH); gsub(/[ \t;(=]/, "", name); list = sh_name(substr($0, RSTART + RLENGTH))
+      if (list != "") words[name] = words[name] " " list
+    }
+    code && (index($0, ". ") || index($0, "source")) {
+      rest = $0
+      while (match(rest, /(^|[;&|{( \t])(\.|source)[ \t]+/)) { sources = 1; rest = substr(rest, RSTART + RLENGTH); edge("sources", rest) }
+    }
+    code && index($0, "exec") {
+      rest = $0
+      while (match(rest, /(^|[;&|{( \t])exec[ \t]+(bash|sh)[ \t]+/)) { rest = substr(rest, RSTART + RLENGTH); edge("becomes", rest) }
+    }
+    !index($0, "/") { next }
+    { for (i = 1; i <= nk; i++) {
+        line = $0; before = ""
+        while ((at = index(line, key[i])) > 0) {
+          before = before substr(line, 1, at - 1); line = substr(line, at)
+          if (substr(line, length(key[i]) + 1, 1) !~ /[A-Za-z0-9_.-]/) {
+            say("names", i)
+            if (code && before ~ /([$][A-Za-z0-9_]+|[}")\047])[.]?(\/[A-Za-z0-9_.-]+)*$/) { say("drives", i); if (!sources) say("drives alone", i) }
+          }
+          before = before substr(line, 1, 1); line = substr(line, 2)
+        }
+      }
+      for (name in words) if (code && match($0, "/[$][{]?" name "([^A-Za-z0-9_]|$)")) {
+        n = split(words[name], w, " ")
+        for (j = 1; j <= n; j++) for (i = 1; i <= nk; i++)
+          if (("/" w[j]) == key[i] || substr("/" w[j], length(w[j]) + 2 - length(key[i])) == key[i]) { say("names", i); say("drives", i); say("drives alone", i) }
+      } }' "$1"
+}
+
 touched_suites_pick(){
   local d="$1" root="${2%/}/" by="$3" s
   touched_suites_keys "$d/tree" "$d/changed" > "$d/keys" || return 2
@@ -46,26 +78,68 @@ touched_suites_pick(){
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
   awk -v why="changed by $by" 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\t" why }' "$d/changed" "$d/paths" > "$d/chosen" || return 4
-  : > "$d/scan"
+  : > "$d/scan"; : > "$d/absent"; : > "$d/unread"; : > "$d/everywhere"; : > "$d/pairs"
+  awk 'NF && (FILENAME == ARGV[1] || /\.sh$/) && !seen[$0]++' "$d/paths" "$d/tree" > "$d/read" || return 4
   while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    grep -qxF -- "$s" "$d/changed" || printf '%s\n' "$root$s" >> "$d/scan"
-  done < "$d/paths"
-  if [ -s "$d/scan" ]; then
-    # One awk over every suite still to judge: its first line naming a key, as /<key> followed by no
-    # name character, chooses it, naming the file.
-    tr '\n' '\0' < "$d/scan" | xargs -0 awk -F'\t' -v root="$root" -v by="$by" '
-      FILENAME == ARGV[1] { if ($2 != "") { key[++nk] = "/" $2; file[nk] = $1 ($3 == "deleted" ? ", which " by " deletes" : "") }; next }
-      FNR == 1 { done = 0 }
-      done { next }
-      { for (i = 1; i <= nk && !done; i++) {
-          line = $0
-          while ((at = index(line, key[i])) > 0) {
-            nx = substr(line, at + length(key[i]), 1)
-            if (nx !~ /[A-Za-z0-9_.-]/) { print substr(FILENAME, length(root) + 1) "\tnames " file[i]; done = 1; break }
-            line = substr(line, at + 1)
-          }
-        } }' "$d/keys" >> "$d/chosen" || return 4
+    if [ -r "$root$s" ]; then printf '%s\n' "$root$s" >> "$d/scan"; else printf '%s\n' "$s" >> "$d/absent"; fi
+  done < "$d/read"
+  if [ -s "$d/keys" ] && [ -s "$d/scan" ]; then
+    touched_suites_facts "$d/keys" "$root" < "$d/scan" > "$d/facts" || return 4
+  else
+    : > "$d/facts"
   fi
+  awk -F'\t' -v d="$d" -v by="$by" '
+    function resolve(name,   c, n, i, j, suf) {
+      n = split(name, c, "/")
+      for (i = 1; i <= n; i++) {
+        suf = c[i]; for (j = i + 1; j <= n; j++) suf = suf "/" c[j]
+        if (suf in ends) return ends[suf]
+      }
+      return ""
+    }
+    function is_suite(p) { return p ~ /(^|\/)test-[^\/]*\.sh$/ && p !~ /(^|\/)[^\/]*fixtures\// }
+    function why(i) { return file[i] (gone[i] ? ", which " by " deletes" : "") }
+    function because(s, i, how) {
+      if ((s, i) in paired) return
+      paired[s, i] = 1; print s "\t" file[i] > (d "/pairs")
+      if (!(s in done)) { done[s] = 1; print s "\t" how }
+    }
+    function judge(s,   todo, seen, first, head, tail, p, q, i, n) {
+      for (i = 1; i <= nk; i++) if (((everywhere[file[i]] ? "drives alone" : "names"), s, i) in fact) because(s, i, "names " why(i))
+      todo[1] = s; head = 1; tail = 1; seen[s] = 1
+      while (head <= tail) {
+        p = todo[head++]
+        for (n = 1; n <= out[p]; n++) {
+          q = target[p, n]
+          if ((q in seen) || everywhere[q]) continue
+          seen[q] = 1; first[q] = (p == s) ? q : first[p]; todo[++tail] = q
+          if (q in at) because(s, at[q], "reaches " why(at[q]) (q == first[q] ? "" : " through " first[q]))
+          for (i = 1; i <= nk; i++) if ((((q in suite) ? "names" : "drives"), q, i) in fact && !everywhere[file[i]]) because(s, i, "reaches " why(i) " through " first[q])
+          if (q in absent) print s "\t" q > (d "/unread")
+        }
+      }
+    }
+    FILENAME == d "/tree" { if (is_suite($0)) suite[$0] = 1
+      if ($0 ~ /\.sh$/) { n = split($0, c, "/"); suf = ""; for (i = n; i >= 1; i--) { suf = c[i] (suf == "" ? "" : "/" suf); ends[suf] = ends[suf] (ends[suf] == "" ? "" : "\t") $0 } }
+      next }
+    FILENAME == d "/keys" { if ($2 != "") { nk++; file[nk] = $1; gone[nk] = ($3 == "deleted"); at[$1] = nk }; next }
+    FILENAME == d "/absent" { absent[$0] = 1; delete suite[$0]; next }
+    FILENAME == d "/chosen" { done[$1] = 1; next }
+    FILENAME == d "/facts" {
+      if ($1 != "sources" && $1 != "becomes") { fact[$1, $2, $3] = 1; next }
+      n = split(resolve($3), r, "\t")
+      for (i = 1; i <= n; i++) {
+        if (r[i] == $2 || (($2, r[i]) in linked) || ($1 == "becomes" && !is_suite(r[i]))) continue
+        linked[$2, r[i]] = 1; target[$2, ++out[$2]] = r[i]
+        if ($1 == "sources" && ($2 in suite)) loads[r[i]]++
+      }
+      next }
+    FILENAME == d "/paths" && !counted {
+      counted = 1; for (s in suite) total++
+      for (q in loads) if (total > 1 && loads[q] * 10 >= total * 9) { everywhere[q] = 1; print q > (d "/everywhere") }
+    }
+    $0 != "" { judge($0) }
+  ' "$d/tree" "$d/keys" "$d/absent" "$d/chosen" "$d/facts" "$d/paths" > "$d/picked" || return 4
+  cat "$d/picked" >> "$d/chosen" || return 4
   LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
 }

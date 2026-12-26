@@ -8,6 +8,7 @@ for tool in jq python3 make; do
     exit 1
   }
 done
+mpr_tests_through "$HOOK_DIR/check-closing-merge.sh" "$HOOK_DIR/design-score-gate.sh" "$HOOK_DIR/lessons-merge-gate.sh"
 mpr_make_feat
 mpr_gates
 git -C "$FEAT" remote set-url origin https://github.com/acme/widget.git

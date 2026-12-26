@@ -2793,8 +2793,13 @@ runs every suite once a night. Dan picked this on #4432.
 
 Which suites, by the merge helper's own rule, which both read from `hooks/lib/touched-suites.sh`: a
 suite whose own file landed, and a suite that names a file that landed by the shortest end of its
-path no other file of the payload has (`lib/b-code.sh` naming `hooks/lib/b-code.sh`). What landed is
-the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
+path no other file of the payload has (`lib/b-code.sh` naming `hooks/lib/b-code.sh`). A suite is also
+picked by what it reaches (#5690): the libraries it sources, the ones those source, and the suite it
+becomes with `exec bash`, when one of them landed or runs a file that landed. A library that nine in
+ten of the suites source, today only `lib/suite-deadline.sh`, is not followed, since it would tie
+every suite to whatever it runs (Dan, 2026-12-23), and a change to it picks only the suites that run
+it by its path. What it cannot see is a file reached with no path written out, such as a hook read
+from the settings, so a harness that does that names them. What landed is the apply's own log, the files written into `~/.claude` whatever git says; its labeled entries are
 not payload files, so the hooks section of `settings.json` is read as `settings.hooks.json` and the
 rest (agent types, shared and status line settings, rtk's config) are left out, since each is written
 here from payload files that are in the log themselves when they change. On top of those, every suite
@@ -2981,9 +2986,11 @@ direct path ran it, so a hook edited while this Mac was behind went out with the
 suite run here. A held back hook stays untouched in `~/.claude` through the catch up's apply too,
 which treats it as an edit this Mac has not sent yet.
 
-Which suites are relevant is asked exactly as `test-hook-coverage.sh` asks it: a suite covers a hook
-when the suite's text names it. So a send that touches no hook runs nothing, and a hook edit runs one
-or two suites rather than the whole set, which is what makes holding the lock across it acceptable.
+Which suites are relevant is asked as `test-hook-coverage.sh` asks it, a suite covers a hook when the
+suite's text names it, and then by the rule a receive and the merge helper share
+(`hooks/lib/touched-suites.sh`, #5690), which adds the suites that reach the hook through a library
+they source. So a send that touches no hook runs nothing, and most hook edits run a few suites rather
+than the whole set, which is what makes holding the lock across it acceptable.
 A changed `test-*.sh` is its own relevant suite. A changed hook that NO suite names is still sent,
 with a line saying plainly that nothing verified it, since the coverage ratchet is what gates an
 uncovered hook and a send that ran nothing must not read like one whose suites all passed.

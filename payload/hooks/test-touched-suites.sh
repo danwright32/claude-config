@@ -30,6 +30,7 @@ check(){   # $1 = name  $2 = a command string that succeeds when the check holds
 }
 
 . "$DIR/lib/touched-suites.sh" 2>/dev/null || true
+. "$DIR/lib/merge-gates.sh" 2>/dev/null || true
 if ! command -v touched_suites_pick >/dev/null 2>&1; then
   echo "FAIL: lib/touched-suites.sh is missing or defines no touched_suites_pick"
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -98,29 +99,85 @@ touched_suites_pick "$P" "$P/root" "this pull" 2>/dev/null; rc=$?
 check "a list of suites that cannot be read returns 4" "[ $rc -eq 4 ]" "rc=$rc"
 mv "$P/paths.kept" "$P/paths"
 
+Q="$WORK/reach"; mkdir -p "$Q/root/hooks/lib" "$Q/root/tests"; : > "$Q/deleted"
+q_file(){ printf '%s\n' "$1" >> "$Q/tree"; { printf '#!/usr/bin/env bash\n'; cat; } > "$Q/root/$1"; }
+q_suite(){ printf '%s\n' "$1" >> "$Q/paths"; { printf '. "$HERE/lib/all-load.sh" || {\n  echo "FAIL: lib/all-load.sh is missing"\n}\n'; cat; } | q_file "$1"; }
+q_pick(){ printf '%s\n' "$1" > "$Q/changed"; touched_suites_pick "$Q" "$Q/root" "this pull"; q_rc=$?; }
+q_said(){ awk -F'\t' -v s="$1" '$1 == s { print $2 }' "$Q/chosen"; }
+q_check(){ check "$1" "[ $q_rc -eq 0 ] && [ \"\$(q_said '$2')\" = '$3' ]" "rc=$q_rc; $(cat "$Q/chosen")"; }
+: > "$Q/tree"; : > "$Q/paths"
+printf 'timer(){ bash "$LIB/timer.sh"; }\n' | q_file hooks/lib/all-load.sh
+printf 'echo gated\n' | q_file hooks/gated.sh
+printf 'echo timer\n' | q_file hooks/lib/timer.sh
+printf 'echo tool\n' | q_file tool
+printf 'HOOK="$HERE/gated.sh"\n. "$HERE/lib/deep.sh"\n' | q_file hooks/lib/harness.sh
+printf 'echo deep\n' | q_file hooks/lib/deep.sh
+printf '# bash "$HERE/gated.sh" is what this helps with\nsay(){ echo "gated.sh, lib/gated.sh and hooks/gated.sh are named here"; }\n' | q_file hooks/lib/notes.sh
+printf '. "$HERE/lib/harness.sh"\n' | q_suite hooks/test-harness.sh
+printf 'H="$HERE/lib/harness.sh"\nsource "$H"\n' | q_suite hooks/test-by-variable.sh
+printf 'for l in notes harness; do\n  . "$HERE/lib/$l.sh"\ndone\n' | q_suite hooks/test-by-loop.sh
+printf '# . "$HERE/lib/harness.sh"\necho "lib/harness.sh is not loaded here"\n' | q_suite hooks/test-comment.sh
+printf '. "$HERE/lib/notes.sh"\n' | q_suite hooks/test-notes.sh
+printf 'bash "$ROOT/tool" send\n' | q_suite tests/test-tool.sh
+printf 'SUITE_PART=2 exec bash "$here/test-tool.sh"\n' | q_suite tests/test-tool-part2.sh
+printf 'echo "bash test-tool.sh"\n' | q_suite tests/test-tool-said.sh
+printf 'for f in claude other/tool; do\n  run "bash $REPO/$f"\ndone\n' | q_suite hooks/test-tool-by-loop.sh
+printf 'bash "$HERE/lib/all-load.sh" 5\n' | q_suite hooks/test-all-load.sh
+: > "$Q/root/other"
+
+q_pick hooks/gated.sh
+q_check "#5690 a suite that drives a changed hook through a library it sources is chosen, naming both" \
+  hooks/test-harness.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 and one that sources the library by a variable" hooks/test-by-variable.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 and one that sources it from a list" hooks/test-by-loop.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 a suite that only names the library in a comment and a message is not" hooks/test-comment.sh ""
+q_check "#5690 nor one whose library only names the hook in a comment and a message" hooks/test-notes.sh ""
+q_pick hooks/lib/deep.sh
+q_check "#5690 a library sourced by a library a suite sources chooses the suite" hooks/test-harness.sh "reaches hooks/lib/deep.sh through hooks/lib/harness.sh"
+q_pick hooks/lib/harness.sh
+q_check "#5690 a library named outright is still said to be named" hooks/test-harness.sh "names hooks/lib/harness.sh"
+q_pick tool
+q_check "#5690 control: the suite that runs the tool names it" tests/test-tool.sh "names tool"
+q_check "#5690 a suite that becomes that suite with exec is chosen" tests/test-tool-part2.sh "reaches tool through tests/test-tool.sh"
+q_check "#5690 one that only says that suite's name is not" tests/test-tool-said.sh ""
+q_check "#5690 a path built from a list that holds the file is a mention of it" hooks/test-tool-by-loop.sh "names tool"
+q_pick hooks/lib/timer.sh
+check "#5690 what a library every suite loads runs chooses no suite" "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen")"
+q_pick hooks/lib/all-load.sh
+check "#5690 and a change to that library chooses only the suite that tests it" \
+  "[ $q_rc -eq 0 ] && [ \"\$(cut -f1 '$Q/chosen')\" = hooks/test-all-load.sh ]" "$(cat "$Q/chosen")"
+cp "$Q/paths" "$Q/paths.all"; printf 'hooks/test-harness.sh\n' > "$Q/paths"
+q_pick hooks/lib/timer.sh
+check "#5690 which library every suite loads is told from every suite there is, not the ones asked about" \
+  "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ] && grep -qx hooks/lib/all-load.sh '$Q/everywhere'" "$(cat "$Q/chosen" "$Q/everywhere")"
+q_pick hooks/lib/deep.sh
+q_check "#5690 and a suite asked about alone is still followed" hooks/test-harness.sh "reaches hooks/lib/deep.sh through hooks/lib/harness.sh"
+check "#5690 every library it followed could be read" "[ ! -s '$Q/unread' ]" "$(cat "$Q/unread")"
+mv "$Q/root/hooks/lib/harness.sh" "$Q/harness.kept"
+q_pick hooks/lib/deep.sh
+check "#5690 a library that could not be read is listed with the suite that sources it" \
+  "[ $q_rc -eq 0 ] && grep -qxF \"\$(printf 'hooks/test-harness.sh\thooks/lib/harness.sh')\" '$Q/unread'" "$(cat "$Q/unread")"
+mv "$Q/harness.kept" "$Q/root/hooks/lib/harness.sh"
+
 R="$WORK/real"; mkdir -p "$R"; : > "$R/deleted"
 ( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R/tree"
+grep -E '^test-[^/]*\.sh$' "$R/tree" > "$R/paths"
 guarded="$(cd "$DIR" && grep -l '^gmg_world$' test-*.sh)"
 check "#5662 the suites that send merges through the guard on gh are found" \
   "[ $(printf '%s\n' "$guarded" | grep -c .) -ge 7 ]" "$guarded"
-printf '%s\n' $guarded > "$R/paths"
-for asked in bin/gh lib/gh-merge-gates-harness.sh lib/merge-selector.py work_names_publish_gate.py block-red-merge.sh check-work-names-merge.sh pr-review-gate.sh require-changelog-tag.sh require-verification-run.sh; do
-  printf '%s\n' "$asked" > "$R/changed"
-  touched_suites_pick "$R" "$DIR" "this change"; rc=$?
-  missed="$(awk -F'\t' -v why="names $asked" '$2 == why { print $1 }' "$R/chosen" | LC_ALL=C sort | LC_ALL=C comm -23 <(printf '%s\n' $guarded | LC_ALL=C sort) -)"
-  check "#5662 a change to $asked, which the guard on gh asks, selects every suite that sends merges through it" \
-    "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not selected: $missed"
-done
-while IFS='|' read -r lib suites; do
-  printf '%s\n' "$lib" > "$R/changed"
-  printf '%s\n' $suites > "$R/paths"
-  touched_suites_pick "$R" "$DIR" "this change"; rc=$?
-  for s in $suites; do
-    got="$(awk -F'\t' -v s="$s" -v why="names $lib" '$1 == s && $2 == why { print "chosen" }' "$R/chosen")"
-    check "#5662 a change to $lib selects $s, which tests it through its harness" \
-      "[ $rc -eq 0 ] && [ '$got' = chosen ]" "rc=$rc; chosen: $(tr '\t' ' ' < "$R/chosen")"
-  done
-done <<'PAIRS'
+SETTINGS="$DIR/../settings.hooks.json"; [ -f "$SETTINGS" ] || SETTINGS="$DIR/../settings.json"
+gates="$(mg_gate_files "$SETTINGS" "$DIR")"
+check "#5690 the gates the guard on gh asks are read from the settings" "[ $(printf '%s\n' "$gates" | grep -c .) -ge 5 ]" "$gates"
+asked="bin/gh lib/gh-merge-gates-harness.sh lib/merge-selector.py work_names_publish_gate.py $(printf '%s ' $gates)"
+routed="$(cd "$DIR" && grep -lE '^[^#]*(^|[ ;&|{(])(\.|source) [^#]*merge-push-route-harness\.sh' test-*.sh)"
+check "#5690 the suites that source the push route harness are found" "[ $(printf '%s\n' "$routed" | grep -c .) -ge 8 ]" "$routed"
+{
+  for f in $asked; do for s in $guarded; do printf '%s\t%s\n' "$s" "$f"; done; done
+  for s in $routed; do printf '%s\tlib/merge-target.sh\n' "$s"; done
+  printf 'test-suite-deadline.sh\tlib/suite-deadline.sh\n'
+  while IFS='|' read -r lib suites; do
+    for s in $suites; do printf '%s\t%s\n' "$s" "$lib"; done
+  done <<'PAIRS'
 lib/merge-ahead.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh test-merge-ahead-line-opening.sh
 lib/merge-ahead-line-harness.sh|test-merge-ahead-line.sh test-merge-ahead-line-turn.sh test-merge-ahead-line-kills-record.sh test-merge-ahead-line-kills.sh test-merge-ahead-line-kills-sweep.sh test-merge-ahead-line-opening.sh
 lib/merge-script-route-harness.sh|test-merge-script-route.sh test-merge-script-route-lost.sh test-merge-script-route-cost.sh test-merge-script-route-records.sh
@@ -148,7 +205,34 @@ block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-rout
 pr-review-gate.sh|test-merge-script-route.sh
 require-changelog-tag.sh|test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
+payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
+lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 PAIRS
+} | LC_ALL=C sort -u > "$R/want"
+cut -f2 "$R/want" | LC_ALL=C sort -u > "$R/changed"
+touched_suites_pick "$R" "$DIR" "this change"; rc=$?
+check "#5690 every suite here is read against every one of those files in one pass" "[ $rc -eq 0 ] && [ -s '$R/pairs' ]" "rc=$rc"
+LC_ALL=C sort -u "$R/pairs" > "$R/got"
+while read -r f; do
+  missed="$(awk -F'\t' -v f="$f" '$2 == f { print $1 }' "$R/want" | LC_ALL=C comm -23 - <(awk -F'\t' -v f="$f" '$2 == f { print $1 }' "$R/got") | tr '\n' ' ')"
+  check "#5662 #5659 #5690 a change to $f chooses every suite known to test it" "[ -z '$missed' ]" "not chosen: $missed"
+done < "$R/changed"
+check "#5690 the library every suite loads is found, and only it" "[ \"\$(cat '$R/everywhere')\" = lib/suite-deadline.sh ]" "$(cat "$R/everywhere")"
+n="$(awk -F'\t' '$2 == "lib/suite-deadline.sh"' "$R/got" | grep -c .)"
+check "#5690 and a change to it chooses only the few suites that run it" "[ '$n' -le 40 ]" "$n chosen"
+check "#5690 every library a suite sources here could be read" "[ ! -s '$R/unread' ]" "$(cat "$R/unread")"
+
+ROOT5690="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+if [ -n "$ROOT5690" ] && [ -f "$ROOT5690/claude-sync" ]; then
+  A="$WORK/tree-5690"; mkdir -p "$A"; : > "$A/deleted"
+  git -C "$ROOT5690" ls-files > "$A/tree"
+  { grep -E '^tests/test-[^/]*\.sh$' "$A/tree"; echo payload/hooks/test-slack-drafts-only-gate-tools-cache.sh; } > "$A/paths"
+  echo claude-sync > "$A/changed"
+  touched_suites_pick "$A" "$ROOT5690" "this change"; rc=$?
+  missed="$( { echo payload/hooks/test-slack-drafts-only-gate-tools-cache.sh; cd "$ROOT5690" && grep -lE '^[^#]*exec bash [^#]*/test-claude-sync\.sh' tests/test-*.sh; } | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(cut -f1 "$A/chosen") | tr '\n' ' ')"
+  check "#5690 a change to claude-sync chooses every part of its suite, and the suite that builds its path from a list" \
+    "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not chosen: $missed"
+fi
 
 # 7. the merge helper reads its picking from this library, never a copy of its own
 check "lib/merge-when-ready.sh sources this library" \
@@ -157,22 +241,6 @@ check "and calls its picking" \
   "grep -q 'touched_suites_pick \"' '$DIR/lib/merge-when-ready.sh'"
 check "and holds no copy of the key reading (ut_keys)" \
   "! grep -q '^ut_keys()' '$DIR/lib/merge-when-ready.sh'"
-
-R5659="$WORK/real-5659"; mkdir -p "$R5659"; : > "$R5659/deleted"
-( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R5659/tree"
-while IFS='|' read -r changed suites; do
-  printf '%s\n' "$changed" > "$R5659/changed"
-  printf '%s\n' $suites > "$R5659/paths"
-  touched_suites_pick "$R5659" "$DIR" "this change"; rc=$?
-  for s in $suites; do
-    got="$(awk -F'\t' -v s="$s" -v why="names $changed" '$1 == s && $2 == why { print "chosen" }' "$R5659/chosen")"
-    check "#5659 a change to $changed selects $s, which tests it through its harness" \
-      "[ $rc -eq 0 ] && [ '$got' = chosen ]" "rc=$rc; chosen: $(tr '\t' ' ' < "$R5659/chosen")"
-  done
-done <<'PAIRS'
-payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
-lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
-PAIRS
 
 echo ""
 echo "PASS=$pass FAIL=$fail"
