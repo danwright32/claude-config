@@ -7,6 +7,7 @@
 # at the #3277 commit; the worktree fix-3279-b had that name checked out with its own commits. The
 # push printed success and nothing refused it. Every case here runs in a throwaway repository with a
 # bare repository in a temporary folder as origin, never the real one.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

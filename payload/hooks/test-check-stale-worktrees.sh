@@ -9,6 +9,7 @@
 #
 # Every git call carries an identity, because a machine may have none configured and git then
 # REFUSES to commit rather than defaulting, which fails on a fresh runner and nowhere else (L435).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

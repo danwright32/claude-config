@@ -2,6 +2,7 @@
 # Tests for tools/area-check-replay.ts, the replay of a repository's commits through the area check's
 # own rules (claude-config#1508). A throwaway repository with an origin, and a stand-in gh on PATH
 # answering the open issue list, so the replay is judged on a history whose answer is known.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1241,6 +1241,70 @@ net_told setting core.sshCommand <<'EOF'
 git -C "$T/hangrepo" config core.sshCommand "$T/hang-ssh"
 EOF
 
+echo "merge-push-route-suite-run: a push or a merge a suite hands to a function of its own (#5432)"
+
+HANDED_MERGE="gh pr me""rge"
+handed_trio() {  # $1 = a name for the files, stdin = their lines ; a suite with the line, the same without it, and a file that is no suite
+  local lines; lines="$(cat)"
+  kept_suite "$SU/payload/hooks/test-handed-$1.sh" <<< "$lines"
+  script "$SU/payload/hooks/test-handed-$1-bare.sh" <<< "$lines"
+  kept_suite "$SU/payload/hooks/handed-$1.sh" <<< "$lines"
+}
+handed_trio words <<'EOF'
+G() { git -C "$R" "$@"; }
+G push -q origin main
+EOF
+handed_trio run <<'EOF'
+run() { "$@"; }
+run git -C "$R" push -q origin main
+EOF
+handed_trio nested <<'EOF'
+G() { git -C "$R" "$@" >/dev/null 2>&1; }
+ok() { "$@" && echo ok; }
+G commit -q --allow-empty -m base
+ok G push -q origin main
+G push -q origin feature
+EOF
+for f in words run nested; do
+  nomerge "$SU" "bash payload/hooks/test-handed-$f.sh" "a suite with the line that hands its push to a function of its own, the $f form,"
+  in_script "$SU" "bash payload/hooks/test-handed-$f-bare.sh" 'handed to' "the $f form in a suite without the line,"
+  told_line "$SU" "bash payload/hooks/test-handed-$f-bare.sh" "the $f form in a suite without the line"
+  in_script "$SU" "bash payload/hooks/handed-$f.sh" 'handed to' "the $f form behind the line in a file not named as a suite,"
+  not_told_line "$SU" "bash payload/hooks/handed-$f.sh" "the $f form behind the line in a file not named as a suite"
+done
+kept_suite "$SU/payload/hooks/test-handed-arch.sh" <<'EOF'
+G() { git -C "$R" "$@"; }
+G status
+arch -arm64 git -C "$R" push -q origin main
+EOF
+kept_back "$SU" 'bash payload/hooks/test-handed-arch.sh' "a suite with the line that hands its push to a program that is no function of its own"
+kept_suite "$SU/payload/hooks/test-handed-protocol.sh" <<'EOF'
+G() { git -C "$R" "$@"; }
+G -c protocol.allow=always push -q origin main
+EOF
+kept_back "$SU" 'bash payload/hooks/test-handed-protocol.sh' "a suite with the line that hands a function of its own a push with a protocol setting"
+kept_suite "$SU/payload/hooks/test-handed-merge.sh" <<EOF
+eq() { [ "\$1" = "\$2" ]; }
+eq $HANDED_MERGE 7 "\$out"
+EOF
+sentence "$SU" 'bash payload/hooks/test-handed-merge.sh'
+if holds "$SAID" 'its merge is handed to eq' && ! holds "$SAID" 'GIT_ALLOW_PROTOCOL'; then pass
+else fail "a suite with the line that hands a merge's bare words to a function of its own is not refused for the merge, or is told of the line: [$SAID]"; fi
+kept_suite "$SU/payload/hooks/test-handed-merge-run.sh" <<EOF
+run() { "\$@"; }
+run $HANDED_MERGE 7 --squash
+G() { git -C "\$R" "\$@"; }
+G push -q origin main
+EOF
+sentence "$SU" 'bash payload/hooks/test-handed-merge-run.sh'
+if holds "$SAID" 'its merge is handed to run'; then pass
+else fail "a suite with the line that hands a merge to a function that runs its words is not refused for the merge: [$SAID]"; fi
+kept_suite "$SU/payload/hooks/test-handed-merge-quoted.sh" <<EOF
+eq() { [ "\$1" = "\$2" ]; }
+eq "$HANDED_MERGE 7" "\$out"
+EOF
+nomerge "$SU" 'bash payload/hooks/test-handed-merge-quoted.sh' "control: a suite with the line that hands a merge's words in one quoted word to a function of its own"
+
 echo "merge-push-route-suite-run: a push typed as a command (#4989)"
 
 lands "$SU" 'git -C "$X" push origin HEAD:main' 'cannot be read before the command runs' "a push typed with git -C to a variable, in a checkout that carries the runner,"

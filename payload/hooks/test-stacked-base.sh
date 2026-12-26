@@ -12,6 +12,7 @@
 #
 # The two refusals of 2026-11-21 and 2026-11-22 are cases T1 and L1, seen red on the unchanged
 # gates first. Every other T and L case is a push that must STAY judged from main.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

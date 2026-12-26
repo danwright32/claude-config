@@ -4,8 +4,8 @@
 # run --`, `pnpm -C <dir> exec`, a function the command defines), the string su is told to run,
 # a package runner's `run merge` behind its own options, the word push handed to a function
 # whose body gives its words to git, and a function whose name holds a character outside
-# letters, digits and underscore. In a script file the words handed to a function of the
-# script's own are left unread, which the rows under that heading hold until it is decided.
+# letters, digits and underscore. A script file's commands are read as the same commands typed
+# are, the words handed to a function of the script's own included.
 #
 # Run: bash ~/.claude/hooks/test-merge-handed.sh
 #
@@ -351,7 +351,11 @@ named "grep git push origin HEAD:main; grep() { \"\$@\"; }" "grep" "a push hande
 named "printf $MERGE 7; alias printf='sh -c'" "printf" "a merge handed to printf, an alias defined after it"
 named "true; g() { :; }; wc $MERGE 7; wc() { \"\$@\"; }; h() { :; }" "wc" "a merge handed to wc among other functions, one of them named wc"
 still_script "alias echo='sh -c'"$'\n'"echo $MERGE 7" "left unread: a merge handed to echo beside an alias, which a script does not expand"
-still_script "echo $MERGE 7"$'\n'"echo() { \"\$@\"; }" "left unread: a merge handed to echo, a script's own function named echo defined after it"
+named_script "echo $MERGE 7"$'\n'"echo() { \"\$@\"; }" echo "a merge handed to echo, a script's own function named echo defined after it"
+named_script "echo() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function named echo defined before it"
+named_script "function wc { \"\$@\"; }"$'\n'"wc $MERGE 7" wc "a merge handed to wc, a script's own function defined with the word function"
+named_script "echo() { \"\$@\"; }"$'\n'"echo git push origin HEAD:main" echo "a push handed to echo, a script's own function named echo"
+still_script "printf '%s\\n' 'echo() { :; }'"$'\n'"echo $MERGE 7" "a merge's bare words handed to echo in a script that only prints a function named echo"
 ps__forget
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
 ps__forget
@@ -424,16 +428,34 @@ still "noglob ( $MERGE 7 )" "a group in parentheses behind a modifier, which no 
 named "repeat \$[ \"1\" ] pnpm -C $DEEP exec $MERGE 7" "pnpm" "a merge behind a quoted count and pnpm exec"
 named "repeat \$[ \"1\" ] arch -arm64 ] $MERGE 7" "arch" "a merge behind a quoted count and a program handed a closing bracket"
 
-echo "merge-handed: words handed to a script's own function are left unread (#5432)"
+echo "merge-handed: words handed to a script's own function are read as the same words typed are (#5432)"
 
-# The part of claude-config#5432 not built: in a script file, the words handed to a function the
-# script itself defines read as they did before, because this repository's suites hand such
-# words to their own helpers and run by path. Each row is flipped when that is decided.
-still_script "g() { \"\$@\"; }"$'\n'"g $MERGE 7 --squash" "left unread: a merge handed to a script's own function"
-still_script "g() { ( cd \"\$1\" && shift && \"\$@\" ); }"$'\n'"g . $MERGE 7" "left unread: the same, the braces opening on a subshell"
-still_script "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . push origin HEAD:main" "left unread: push handed to a script's own function"
-still_script "G() { git -C \"\$R\" \"\$@\"; }"$'\n'"G push -q origin main" "left unread: a suite's helper that pushes between its own repositories"
-still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq $MERGE 7 \"\$out\"" "left unread: a suite's own eq handed a merge's words to compare"
+both() {  # $1 = the commands, a line each, $2 = the function, $3 = what ; refused by name typed and in a script file
+  named "${1//$'\n'/; }" "$2" "$3, typed"
+  named_script "$1" "$2" "$3"
+}
+both "g() { \"\$@\"; }"$'\n'"g $MERGE 7 --squash" g "a merge handed to a function that runs its words"
+both "g() { cd $DEEP && \"\$@\"; }"$'\n'"g $MERGE 7" g "a merge handed to a function that runs its words behind a cd"
+both "g() { pushd $DEEP; \"\$@\"; }"$'\n'"g $MERGE 7" g "a merge handed to a function that runs its words behind a pushd"
+both "g() { \"\$@\"; }"$'\n'"g git push origin HEAD:main" g "a push to the default branch handed to a function that runs its words"
+both "g() { \"\$@\"; }"$'\n'"g git push origin feature" g "a push of the branch itself handed to a function that runs its words"
+both "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . push origin HEAD:main" g "push handed to a function that gives its words to git"
+both "g() { git -C \"\$1\" \$*; }"$'\n'"g . push origin HEAD:main" g "push handed to a function that gives its words to git unquoted"
+both "g() { git -C \"\$1\" \"\$2\" origin HEAD:main; }"$'\n'"g . push" g "push handed as the subcommand of a function's git"
+both "g() { \"\${GIT:-git}\" -C \"\$1\" \"\${@:2}\"; }"$'\n'"g . push origin HEAD:main" g "push handed to a function whose program is a variable with a default"
+both "G=git"$'\n'"g() { \$G -C \"\$1\" \"\${@:2}\"; }"$'\n'"g . push origin HEAD:main" g "push handed to a function whose program is a variable"
+both "g() { a=(git -C \"\$1\"); \"\${a[@]}\" \"\${@:2}\"; }"$'\n'"g . push origin HEAD:main" g "push handed to a function whose program is an array"
+both "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . \"pu\"\"sh\" origin HEAD:main" g "push in two quoted halves handed to a function that gives its words to git"
+both "g() { git \"\$@\"; }"$'\n'"g push origin feature" g "a push of the branch itself handed to a function that gives its words to git"
+named_script "g() { ( cd \"\$1\" && shift && \"\$@\" ); }"$'\n'"g . $MERGE 7" g "a merge handed to a function whose braces open on a subshell"
+named_script "G() { git -C \"\$R\" \"\$@\"; }"$'\n'"G push -q origin main" G "push handed to a helper that pushes between repositories its variable names"
+named_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq $MERGE 7 \"\$out\"" eq "a merge's bare words handed to a function that compares them"
+printf '%s\n' "g() { git -C \"\$1\" \"\$@\"; }" > "$FEAT/handed-lib.sh"
+named_script ". ./handed-lib.sh"$'\n'"g $MERGE 7" g "a merge handed to a function another file of the run defines"
+rm -f "$FEAT/handed-lib.sh"
+still_script "g() { git -C \"\$1\" \"\$@\"; }"$'\n'"g . status"$'\n'"g . log --oneline -3" "a function that gives its words to git, handed status and log"
+still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq \"$MERGE 7\" \"\$out\"" "a merge's words in one quoted word handed to a function that compares them"
+still_script "eq() { [ \"\$1\" = \"\$2\" ]; }"$'\n'"eq \"git push origin main\" \"\$out\"" "a push's words in one quoted word handed to a function that compares them"
 
 echo "merge-handed: a function named as the shell names one (#5432)"
 

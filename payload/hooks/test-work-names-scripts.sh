@@ -583,7 +583,7 @@ check "#2326 (control) --editor for a private repository posts: rc=$rc $out" [ "
 in_git pr create --repo "$PUB" --title "Tidy" --body "Clean notes"
 check "#2326 gh pr create with no --head, from a branch holding an unpushed commit naming a work repository, is refused: rc=$rc $out" [ "$rc" -ne 0 ]
 check "#2326 and never posted" not_posted
-check "#2326 and says it read what gh may push: $out" has "$out" "push"
+check "#2326 and says it read what gh may push: $out" has "$out" "may push"
 check "#2326 and withholds the name: $out" lacks "$out" "acme-widgets"
 in_git pr create --repo "$PUB" --head tidy --title "Tidy" --body "Clean notes"
 check "#2326 (control) the same with --head, which never pushes, posts: rc=$rc $out" [ "$rc" -eq 0 ]

@@ -2,6 +2,7 @@
 # test-default-branch.sh: lib/default-branch.sh, which branch a checkout's work merges into.
 # Read by the stale worktree sweep and both shipped tools (#2309), so a wrong answer here judges
 # every detached worktree against the wrong branch.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

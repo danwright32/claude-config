@@ -15,6 +15,7 @@
 # A fake claude and a fake gh on PATH stand in for the real ones, the state directory is the scratch
 # directory's, the repository is a throwaway with a bare origin, and the push gate's sleep and clock
 # are injected, so nothing here waits for real or reaches the network or Dan's reviews (L2, L524).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

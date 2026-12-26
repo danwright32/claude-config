@@ -4987,11 +4987,18 @@ ssh or the git protocol before it reaches the network, so such a suite can push 
 this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
 `file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
 address ends with "transport ... not allowed" and the ssh program is never started). For such a
-file two things the reading cannot read are left unjudged where they were refused:
+file three things the reading cannot read are left unjudged where they were refused:
 a push whose folder begins with a variable of the file's
 own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
-one, and a subcommand of git that is all the arguments of the function it stands in
-(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+one, a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace, and a push
+handed to a function the file itself defines (`G() { git -C "$R" "$@"; }` called as
+`G push -q origin main`, or `run git -C "$R" push` where `run` runs its words), which any other
+script is refused for since claude-config#5432 (Dan's decision of 2026-12-25: a script with the
+line passes as a suite). The pass covers that function only: a push handed to a program that is
+no function of the file (`arch -arm64 git push`), a call that names a `protocol.` setting or
+runs under `env -i`, and a merge handed to anything are refused in a suite as in any script, so
+a suite compares a merge's words as one quoted word (`eq "gh pr merge 7" "$out"`).
 Everything else of a suite is read as any script's is: a push whose folder can be read is judged
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
 folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
@@ -5267,7 +5274,7 @@ shell's name is a word of many commands that run no shell (`which bash`, `brew i
 `docker exec -it box sh`), so a shell counts as a script run only where it is handed something
 to run: a word behind it that is no option (its script file, the text of `-c`), or its input
 written on the command. The same holds for the string `su -c` runs, for `run merge`
-behind a package runner's own options, and, in a command as typed, for the word push handed to a
+behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
 short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
@@ -5277,8 +5284,17 @@ list of what runs nothing, so a program missing from it is refused, never let th
 that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
 the same name in the command takes the name off it. A merge behind a runner whose count the
 reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
-file the words handed to a function the script itself defines are left unread, as they were:
-this repository's suites hand such words to their own helpers and are run by path. A function's
+file run by its path the words handed to a function the script itself defines are read as they
+are in a typed command, and refused by name the same way (the first of four phases of
+claude-config#5432). A script's lines that name a merge reach the reader without the lines
+around them, so the script files are searched for a function of their own that carries a name
+of the list (`echo() { "$@"; }`), which takes the name off it. The one script let through is a
+suite with its pass, for a push handed to a function of its own (see "A suite is now read
+apart" above). Not read in a script, as before: a script file run behind a function or a
+program inside another script (`g bash ship.sh`), a merge handed to a function with its verb
+held in a variable (`g gh pr "$verb" 7`, which a typed command is refused for), and words
+handed to a function that only a file the script sources defines, which a typed command does
+not read either. A function's
 name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
 program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
 itself, and `tool > git push` writes to a file named git. Where another reading refuses the
@@ -5334,8 +5350,8 @@ refuses an eval of what a git command prints (`eval "$(git for-each-ref --shell 
 filling refuses a folder in a variable that holds a substitution and is used bare (`d=$(pwd);
 git -C $d status`; `"$d"` passes).
 Left as they were: a suite with its pass, and in a script file a subcommand that is the script's
-or a function's own arguments, with the words handed to a function of the script's own. A script
-file's names are not filled in, as for a push.
+or a function's own arguments (the word push handed to such a function is refused there since
+claude-config#5432). A script file's names are not filled in, as for a push.
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
 that runs its words as a command (`run() { "$@"; }; run git p origin HEAD:main`) or to a program
 no gate reads (`op run -- git p origin HEAD:main`, `arch -arm64 git p origin HEAD:main`), where

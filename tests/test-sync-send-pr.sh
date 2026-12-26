@@ -45,6 +45,7 @@
 # Everything is a fixture: CLAUDE_HOME and SYNC_REPO are throwaways, the shared repo is a bare repo
 # on disk with a pre-receive hook playing main's ruleset, and gh is a stand in that records every
 # call and keeps its pull requests in a file. Nothing here reaches GitHub or this Mac's own config.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

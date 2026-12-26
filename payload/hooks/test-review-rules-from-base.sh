@@ -10,6 +10,7 @@
 # A fake claude and a fake gh on PATH stand in for the real ones, the state directory is the
 # scratch directory's, and each repository is a throwaway with a bare origin, so nothing here can
 # reach the network, Dan's reviews, or a real pull request (L2).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
