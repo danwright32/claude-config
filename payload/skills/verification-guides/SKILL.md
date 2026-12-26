@@ -813,8 +813,10 @@ decides whether the code is wrong or the guide is, and records that as the check
   route that moved). The runner writes the replacement check and why in the record's
   `guide_edits`; the rendered comment shows the old check, the new check and why, side by side.
   The builder applies exactly that text to the guide in the same pull request, puts the same old
-  check, new check and why in the PR body, and runs again at the new head. The failing record stays
-  failing; only a new run at the new head can pass.
+  check, new check and why in the PR body, and runs again at the new head. That run is judged by the
+  base branch's guide still, so it records the check as not passed there and judges the new wording
+  under `proposed`. Where the app meets it, the merge waits for Dan to approve the wording, and the
+  failing record passes nothing by itself.
 
 A check the run never got to see is neither. Its result is `unreached`, with no blame, and its note
 says what stopped the run (a control the drive helper cannot press, a state nothing could set up).
@@ -1069,7 +1071,8 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
   `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
   wording of a check. Settle everything else `say` names first, since the refusal gives no picker
-  until then, then send the merge and ask him with the picker its refusal gives.
+  until then (missing pictures count where `screenshots.mode` is block), then send the merge and ask
+  him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
@@ -1224,7 +1227,8 @@ pull request's own patch leaves the area alone; a file the base branch alone cha
 the branch since, does not count, claude-config#3574, and a file the pull request changed at the
 run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
 passes every check and done when
-item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
+item (or each check that did not pass is one whose new wording the app meets and Dan has approved),
+with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`), all of
 it read from the run's own folder and none from the receipt folder the served app can write. The

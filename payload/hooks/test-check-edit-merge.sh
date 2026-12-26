@@ -30,18 +30,18 @@ export MT_SIGNIN_LEDGER_DIR="$WORK/gh-signin"
   exit 1
 }
 
-fresh() {  # $1 = fixture spec
+fresh() {
   setup "$1"
   RECORD="$WORK/case$N/record"; TRANSCRIPT="$WORK/case$N/transcript.jsonl"
   : > "$TRANSCRIPT"
 }
 session() { printf '{"session_id":"sess-1","transcript_path":"%s"}' "$TRANSCRIPT"; }
-merge() {  # $1 = extra payload JSON ; sets out and reason
+merge() {
   out="$(payload "$MERGE 7 --squash --match-head-commit $HEAD" "$REPO" "${1:-}" | ( cd "$REPO" && PATH="$WORK/bin:$PATH" \
     FAKE="$FAKE" VERIFICATION_HOME="$HOME_V" VR_SLEEP=true LM_MERGE_RECORD_DIR="$RECORD" bash "$HOOK" 2>&1 ))"
   reason="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)"
 }
-refused() {  # $1 = what, $2.. = needles
+refused() {
   local what="$1" n; shift
   [ -n "$reason" ] || { fail "$what: not refused: ${out:0:500}"; return; }
   for n in "$@"; do
@@ -52,7 +52,7 @@ refused() {  # $1 = what, $2.. = needles
 allowed() {
   if [ -z "$reason" ] && ! [[ "$out" == *[Rr]efus* ]]; then pass; else fail "$1: refused: ${out:0:900}"; fi
 }
-answer() {  # $1 = the option he picks ; answers the picker the last refusal gave, built from its words
+answer() {
   python3 - "$TRANSCRIPT" "$reason" "$1" <<'PY'
 import json, re, sys, time
 path, reason, chosen = sys.argv[1:4]

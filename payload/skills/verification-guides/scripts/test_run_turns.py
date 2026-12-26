@@ -72,6 +72,14 @@ class RunsTakeTurns(RunFixture):
         self.assertEqual(waiting.returncode, 0, err)
         self.assertIn("receipt_id", json.loads(out))
 
+    def test_a_checkout_whose_git_folder_is_kept_elsewhere_never_waits_for_itself(self):
+        self.commit()
+        apart = os.path.join(os.path.dirname(self.repo), "apart")
+        git(self.repo, "clone", "-q", "--separate-git-dir", apart + ".git", self.repo, apart)
+        for repo in (apart, self.repo):
+            with self.subTest(repo):
+                os.close(run_session.take_turn(self.home, repo, 0, lambda: False))
+
     def test_a_start_whose_caller_is_gone_leaves_the_line_and_starts_no_run(self):
         sha = self.commit()
         first = json.loads(self.start(sha).stdout)["receipt_id"]
@@ -120,6 +128,8 @@ class Turn(unittest.TestCase):
                 mock.patch.object(run_session, "nap", lambda s: None), \
                 mock.patch.object(run_session, "project_of", lambda repo: repo), \
                 mock.patch.object(run_session, "checkouts", lambda repo: {repo}), \
+                mock.patch.object(run_session, "take_place", lambda home, project: None), \
+                mock.patch.object(run_session, "someone_ahead", lambda place: False), \
                 mock.patch.object(run_session, "say", said.append), \
                 mock.patch.object(run_session.os, "pread", lambda fd, n, at: ahead(len(tries))):
             try:
@@ -157,6 +167,45 @@ class Turn(unittest.TestCase):
         got, _said = self.turn(10 ** 6, give_up=lambda: next(asked))
         self.assertEqual(got[0][0], "run-busy")
         self.assertIn("told to stop", got[0][1])
+
+
+class TheLine(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+
+    def place(self):
+        return run_session.take_place(self.home.name, "/a/project")
+
+    def line(self):
+        return os.path.dirname(run_session.repo_lock(self.home.name, "/a/project", "any"))
+
+    def test_each_start_waits_for_the_ones_that_came_before_it_and_for_none_after(self):
+        first, second, third = self.place(), self.place(), self.place()
+        self.assertEqual([run_session.someone_ahead(p) for p in (first, second, third)], [False, True, True])
+        run_session.leave_place(first)
+        self.assertEqual([run_session.someone_ahead(p) for p in (second, third)], [False, True])
+        run_session.leave_place(second)
+        run_session.leave_place(third)
+        self.assertEqual(os.listdir(self.line()), [])
+
+    def test_a_start_that_died_in_line_holds_nobody_up(self):
+        dead, mine = self.place(), self.place()
+        os.close(dead[3])
+        self.assertFalse(run_session.someone_ahead(mine))
+        self.assertEqual(os.listdir(self.line()), [mine[2]])
+        run_session.leave_place(mine)
+
+    def test_a_free_app_is_left_to_the_start_that_was_waiting_first(self):
+        first = self.place()
+        with mock.patch.object(run_session, "nap", lambda s: None), mock.patch.object(run_session, "say", lambda s: None), \
+                mock.patch.object(run_session, "project_of", lambda repo: repo), \
+                mock.patch.object(run_session, "checkouts", lambda repo: {repo}):
+            with self.assertRaises(v.VerificationError) as cm:
+                run_session.take_turn(self.home.name, "/a/project", 600, lambda: False)
+            self.assertEqual(cm.exception.problems[0][0], "run-busy")
+            run_session.leave_place(first)
+            os.close(run_session.take_turn(self.home.name, "/a/project", 600, lambda: False))
 
 
 class CompareWaits(unittest.TestCase):

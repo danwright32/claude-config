@@ -104,8 +104,8 @@ CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#
   Counts the merges no hook saw into the warn tally: for each repository named, or each one whose
   count is due, reads through gh the pull requests merged into its default branch since its tally
   began and appends each one the gate did not judge at the head that merged, judged by need: a pass
-  where that says merge, and otherwise not passed with the kind unseen-merge (see unseen() for what
-  is left out). A repository is read as the active gh
+  where that says merge, and otherwise not passed with the kind unseen-merge. Left out: a merge
+  whose base commit has no areas.json, one in block mode, or one that does not read. A repository is read as the active gh
   account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
   running, added, judged, skipped, error}]: `running` is a count another process already has in hand, which
   this one leaves alone. Exit 0 when every count was whole and 4 when the list of merges or its areas.json could not be read,
@@ -734,7 +734,7 @@ class _Verdict:
         if not held:
             return None
         rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
-        if (rest and mode == "block") or untried or any(self.run_owed(touched)):
+        if (rest and mode == "block") or untried or self.pictures_refuse() or any(self.run_owed(touched)):
             for p, _ in held:
                 p["message"] += ". Dan is asked to approve that wording once nothing else holds this merge"
             return None
@@ -756,6 +756,10 @@ class _Verdict:
         if reason:
             held[-1][0]["message"] += ". " + reason
         return None
+
+    def pictures_refuse(self):
+        sh = self.shots or {"problems": [], "mode": "warn"}
+        return bool(sh["problems"]) and sh["mode"] == "block" and not os.path.exists(self.path("allow-no-screenshots"))
 
     def head_wording(self, name, gpath, edits):
         head, _ = self.head_areas()
@@ -1492,7 +1496,7 @@ class _Verdict:
             if allow_no:
                 text += "\nScreenshots overridden for this command with ALLOW_NO_SCREENSHOTS=1, so these do not" \
                         " refuse it:\n" + lines
-            elif sh["mode"] == "block":
+            elif self.pictures_refuse():
                 decision = "refuse"
                 text += "\nRefusing to merge until this pull request's body carries its screenshots (screenshots.mode" \
                         " is block in %s on %s):\n%s\nDeliberate override: ALLOW_NO_SCREENSHOTS=1 <the same command>." % (
@@ -2064,7 +2068,7 @@ def need(slug, number, gh=_gh, home=None):
                  " new wording, so the merge check"
                  " holds the merge in either mode until Dan approves that wording: %ssend the merge, and ask him the"
                  " question its refusal gives." % (_named(out["held_areas"]), "first settle everything else named here,"
-                                                    " since no question is given until then, and only then "
+                                                    " since no question is given until then, its pictures included where it needs them, and only then "
                                                     if owed or out["run_areas"] else ""))
     if out["run_areas"]:
         out["decision"] = "run"

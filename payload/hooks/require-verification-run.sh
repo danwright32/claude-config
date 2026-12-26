@@ -23,7 +23,8 @@
 # WHAT PASSES. Every changed file lands in exactly one bucket, and each touched area's newest record
 # at the head (or at an earlier commit since which this pull request's own patch leaves the area
 # untouched: a change the base branch alone made to a file, merged into the branch since, is not the
-# pull request's, #3574) passes every check and done when item. Its receipt is on this machine, shows serve
+# pull request's, #3574) passes every check and done when item, or Dan has approved the pull
+# request's new wording of each check that did not and the app meets it (#5686). Its receipt is on this machine, shows serve
 # stopped, a clean egress verdict, a build stamp equal to the record's commit, and a successful drive
 # call for the area. The merge is pinned to the head judged (--match-head-commit), read by the same
 # lib/merge-target.sh reading block-red-merge.sh uses; a repository's own merge tool pins for itself
@@ -355,7 +356,7 @@ judge_failed(){
   deny "Cannot judge this merge's verification runs: merge_check.py gave no verdict ($(awk 'NF { last = $0 } END { print last }' "$WORK/judge.err" 2>/dev/null | cut -c1-300)). That is the judge failing, not the runs passing. $OVERRIDE"
 }
 
-read_guides(){  # $1 = the key under need, $2 = the bundle folder, $3 = base or head, $4 = that commit
+read_guides(){
   local input line area gpath enc
   input="$(printf '%s' "$verdict" | jq -r --arg k "$1" '.need[$k][]? | "\(.area)\t\(.path)"')" || true
   mkdir -p "$WORK/$2"

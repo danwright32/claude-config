@@ -1014,7 +1014,7 @@ def _proposed_problems(items):
             continue
         ids.add(cid)
         old, new = it.get("old"), it.get("new")
-        if old == new or not all(t is None or one_line(t) for t in (old, new)):
+        if not {"old", "new"} <= set(it) or old == new or not all(t is None or one_line(t) for t in (old, new)):
             p.append(("record-bad-proposed", "%s needs one line old and new that differ, or null for the side that has"
                       " no such check" % where))
         said = (it.get("result"), it.get("note"))

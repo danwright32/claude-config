@@ -2627,12 +2627,10 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
 # start
 
 
-def repo_lock(home, repo):
-    """The lock one run at a time holds for a project. Beside what the runs keep for themselves:
-    a lock where a served app could open it is one the app could hold against every later start."""
-    locks = os.path.join(egress.kept_root(home), "locks")
+def repo_lock(home, repo, place=None):
+    locks = os.path.join(egress.kept_root(home), "locks", *([] if place is None else [repo_key(repo) + ".line"]))
     os.makedirs(locks, mode=0o700, exist_ok=True)
-    return os.path.join(locks, repo_key(repo) + ".lock")
+    return os.path.join(locks, repo_key(repo) + ".lock" if place is None else place)
 
 
 def repo_key(repo):
@@ -2643,18 +2641,57 @@ def project_of(repo):
     return os.path.realpath(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
 
 
+def take_place(home, project):
+    name = "%020d-%d-%s" % (time.time_ns(), os.getpid(), secrets.token_hex(3))
+    fd = os.open(repo_lock(home, project, "." + name), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.rename(repo_lock(home, project, "." + name), repo_lock(home, project, name))
+    return home, project, name, fd
+
+
+def leave_place(place):
+    home, project, name, fd = place
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(repo_lock(home, project, name))
+    os.close(fd)
+
+
+def someone_ahead(place):
+    home, project, mine, _fd = place
+    line = os.path.dirname(repo_lock(home, project, mine))
+    for name in sorted(n for n in os.listdir(line) if n < mine and not n.startswith(".")):
+        try:
+            fd = os.open(repo_lock(home, project, name), os.O_RDWR)
+        except FileNotFoundError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(repo_lock(home, project, name))
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+    return False
+
+
 def take_turn(home, repo, limit_s, give_up):
-    lock_fd = os.open(repo_lock(home, project_of(repo)), os.O_RDWR | os.O_CREAT, 0o600)
-    waited, first = 0, None
+    project = project_of(repo)
+    lock_fd = os.open(repo_lock(home, project), os.O_RDWR | os.O_CREAT, 0o600)
+    place, waited, first, mine = None, 0, None, False
     try:
+        place = take_place(home, project)
         while True:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                ahead = run_of_one_checkout(home, repo)
-                if ahead is None:
-                    return lock_fd
-            except BlockingIOError:
-                ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
+            ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
+            if not someone_ahead(place):
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    ahead = run_of_one_checkout(home, repo, project)
+                    if ahead is None:
+                        mine = True
+                        return lock_fd
+                except BlockingIOError:
+                    pass
             if ahead != first:
                 waited, first = 0, ahead
             if give_up():
@@ -2670,9 +2707,11 @@ def take_turn(home, repo, limit_s, give_up):
                     % ("still waiting" if waited else "waiting", ahead or "unknown", waited // 60, limit_s // 60))
             nap(TURN_POLL_S)
             waited += TURN_POLL_S
-    except BaseException:
-        os.close(lock_fd)
-        raise
+    finally:
+        if place is not None:
+            leave_place(place)
+        if not mine:
+            os.close(lock_fd)
 
 
 def checkouts(repo):
@@ -2680,9 +2719,9 @@ def checkouts(repo):
     return {repo} | {line[len("worktree "):] for line in listed if line.startswith("worktree ")}
 
 
-def run_of_one_checkout(home, repo):
-    for path in sorted(checkouts(repo)):
-        held = holder_of(os.path.join(egress.kept_root(home), "locks", repo_key(path) + ".lock"))
+def run_of_one_checkout(home, repo, project):
+    for path in sorted(p for p in checkouts(repo) if os.path.realpath(p) != project):
+        held = holder_of(home, path)
         if held is not None:
             return held
     return None
@@ -2711,12 +2750,12 @@ def held_by_an_older_run(home, repo):
     What is under the lock's name is the served app's to leave, so it is opened as a file alone,
     never waited on, and what it holds is quoted and decides nothing: a held lock refuses a start
     and nothing else. Anything there but a file is no lock a harness made, and holds nothing."""
-    return holder_of(older_lock(home, repo))
+    return holder_of(home, repo, older=True)
 
 
-def holder_of(path):
+def holder_of(home, repo, older=False):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(older_lock(home, repo) if older else repo_lock(home, repo), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError as e:

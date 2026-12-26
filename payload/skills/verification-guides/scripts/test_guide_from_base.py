@@ -171,6 +171,15 @@ class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
         edit = self.record(self.draft(checks=checks))["guide_edits"][0]
         self.assertEqual((edit["check_id"], edit["old"], edit["new"]), ("C1", self.old, self.new))
 
+    def test_a_proposed_check_that_leaves_a_side_out_is_refused_by_name(self):
+        for gone in ("old", "new"):
+            with self.subTest(gone):
+                rec = self.record(self.draft())
+                del rec["proposed"][0][gone]
+                with self.assertRaises(v.VerificationError) as cm:
+                    v.validate_record(rec)
+                self.assertIn("record-bad-proposed", kinds(cm.exception))
+
     def test_a_proposed_check_nobody_judged_is_refused(self):
         self.assertEqual(self.refused(self.draft(proposed=[])), ["render-proposed-mismatch"])
         self.assertEqual(self.refused(self.draft(proposed=[{"id": "C2", "result": "pass", "note": "seen"}])),

@@ -103,6 +103,20 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
         self.f.comments = [tm.comment(rec)]
         self.assertEqual(self.f.judge(), {"approval": {"edits": [dict(EDIT, was=tm.v.UNREACHED)]}})
 
+    def test_he_is_not_asked_while_missing_pictures_refuse_the_merge(self):
+        self.f.areas["mode"] = "warn"
+        self.f.areas["areas"][0]["screens"] = [{"name": "list", "path": "/invoices", "seed": "made-up"}]
+        self.f.areas["seeds"] = {"made-up": {"synthetic": True, "why": "invented"}}
+        for shots, over, asks in (("warn", False, True), ("block", False, False), ("block", True, True)):
+            with self.subTest(shots=shots, over=over):
+                self.f.areas["screenshots"] = {"mode": shots}
+                self.f.allow_no_screenshots = over
+                out = self.f.judge(final=True) if not asks else self.f.judge()
+                self.assertEqual("approval" in out, asks, out)
+                if not asks:
+                    self.assertEqual(out["decision"], "refuse")
+                    self.assertIn("once nothing else holds this merge", out["text"])
+
     def test_the_step_that_mends_a_check_stands_beside_one_the_pull_request_rewrites(self):
         rec = failing(result="fail")
         rec["checks"][1].update(result="fail", blame="code")
