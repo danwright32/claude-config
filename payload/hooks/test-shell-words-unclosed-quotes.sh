@@ -22,7 +22,7 @@ trap 'rm -rf "$T"' EXIT
 echo "the quoting pass reads many quotes that never close in linear time, and every text as before (claude-config#5395)"
 printf 'load averages: %s\n' "$(sysctl -n vm.loadavg 2>/dev/null || uptime)"
 
-python3 -B - "$SW" > "$T/rows.tsv" 2> "$T/err.txt" <<'PY'
+python3 -B - "$SW" "$DIR/lib" > "$T/rows.tsv" 2> "$T/err.txt" <<'PY'
 import importlib.util
 import random
 import subprocess
@@ -30,6 +30,8 @@ import sys
 import time
 
 sw_path = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+import wall_yardstick as wy
 spec = importlib.util.spec_from_file_location("shell_words", sw_path)
 sw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sw)
@@ -331,8 +333,9 @@ if has_settled:
     sw._QuotingEnds.settled = real_settled
 
 
-def reading(text):
+def reading(text, name):
     t0 = time.perf_counter()
+    wy.plant(name)
     sw._quoting_off_all(text)
     return time.perf_counter() - t0
 
@@ -340,29 +343,37 @@ def reading(text):
 for unit in SHAPES:
     small_text, big_text = repeated(unit, 4000), repeated(unit, 16000)
     shorts, longs = [], []
+    started = wy.begin()
+    stop_at = 2 * wy.factor(started[1])
     for _ in range(5):
-        shorts.append(reading(small_text))
-        longs.append(reading(big_text))
-        if longs[-1] > 2:
+        shorts.append(reading(small_text, "quoting-4000"))
+        longs.append(reading(big_text, "quoting-16000"))
+        if longs[-1] > stop_at:
             break
     small, big = min(shorts), min(longs)
     ratio = big / max(small, 1e-6)
-    row(ratio < 8 and big < 2, "R1 %r repeated to 16,000 characters takes about four times what 4,000 take" % unit,
-        "%.1f ms for 4,000 characters and %.1f ms for 16,000, %.1f times" % (small * 1000, big * 1000, ratio))
+    quick, quick_said = wy.within(started, 2, what="R1 16,000 characters of %r" % unit, took=big)
+    row(ratio < 8 and quick, "R1 %r repeated to 16,000 characters takes about four times what 4,000 take" % unit,
+        "%.1f ms for 4,000 characters and %.1f ms for 16,000, %.1f times; the 16,000 %s" % (
+            small * 1000, big * 1000, ratio, quick_said))
 
 for unit, count in (('"$( ', 20000), ('"${', 30000)):
     code = ("import importlib.util,sys,time\n"
             "spec=importlib.util.spec_from_file_location('sw',sys.argv[1]);sw=importlib.util.module_from_spec(spec);spec.loader.exec_module(sw)\n"
             "t=time.perf_counter();sw._quoting_off_all(%r*%d);print('%%.3f'%%(time.perf_counter()-t))\n" % (unit, count))
+    started = wy.begin("quoting-%d" % count)
+    kill = wy.scaled(started, 20)
     try:
-        done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=20)
-        took = float(done.stdout.strip() or "nan")
-        ok, why = took < 10, "took %.1f s" % took if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
+        done = subprocess.run([sys.executable, "-B", "-c", code, sw_path], capture_output=True, text=True, timeout=kill)
+        quick, quick_said = wy.within(started, 10, kill, what="R1 %d repeats of %r" % (count, unit))
+        ok = quick and bool(done.stdout.strip())
+        why = "the reading took %s s; the whole run %s" % (done.stdout.strip(), quick_said) if done.stdout.strip() else "it gave no time: %s" % done.stderr[-300:]
     except subprocess.TimeoutExpired:
-        ok, why = False, "still reading after 20 s"
-    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read in under 10 s" % (count, unit, count * len(unit)), why)
+        ok, why = False, "still reading after %d s, 20 s of a quiet Mac's work scaled by this run's yardstick" % kill
+    row(ok, "R1 %d repeats of %r (%d characters, the issue's measured text) are read, the whole run within 10 s of a quiet Mac's work" % (count, unit, count * len(unit)), why)
 PY
 rc=$?
+grep '^SUITE-PART-UNMEASURED' "$T/err.txt" >&2
 [ "$rc" -eq 0 ] || check "the comparison ran to its end" "python exited $rc: $(tail -3 "$T/err.txt" | tr '\n' ' ')"
 rows=0
 while IFS=$'\t' read -r verdict what why; do

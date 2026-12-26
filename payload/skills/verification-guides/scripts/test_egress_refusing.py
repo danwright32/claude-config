@@ -30,6 +30,9 @@ from run_fixture import FAKE_SERVE, MEASURED  # noqa: E402
 from test_egress import FakeTable  # noqa: E402
 import children  # noqa: E402
 
+sys.path.append(os.path.join(HERE, "..", "..", "..", "hooks", "lib"))
+import wall_yardstick as wy  # noqa: E402
+
 tearDownModule = children.end_of_suite
 
 RID = "20261219T230000Z-1234567-abcdef"
@@ -649,10 +652,11 @@ class Refusing(unittest.TestCase):
             return canary(pid=701)
         self.m.settle_s = 30.0
         self.go(proofs=[canary(pid=700), end], stream=stream)
-        began = time.monotonic()
+        started = wy.begin("refusing-late-line")
         out = self.m.finish()
+        ok, said = wy.within(started, 20, 30, "a finish waiting on a line on its way")
         self.assertEqual(out["refusals"]["canary_lines"], {"fired": 8, "seen": 8})
-        self.assertLess(time.monotonic() - began, 20, "the wait ran to its limit with every line read")
+        self.assertTrue(ok, "the wait ran to its limit with every line read: " + said)
 
     def test_a_stream_that_ended_before_the_run_did_makes_the_list_unmeasured_and_the_run_still_clean(self):
         stream = Stream(self.canary_lines(pids=(700,)))

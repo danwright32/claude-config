@@ -18,6 +18,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/linux-sections-before-push.sh"
 
 pass=0; fail=0
@@ -526,14 +527,14 @@ chmod +x "$R20/tests/audit-changed-sections.sh"
 git -C "$R20" add -A 2>/dev/null; git -C "$R20" -c user.email=p@l -c user.name=p commit -qm slow 2>/dev/null
 export LINUX_SECTIONS_BUDGET_SECONDS=2 SYNC_DOCKER="$TMPROOT/docker-stub"
 _old_state="$LINUX_SECTIONS_STATE_DIR"; export LINUX_SECTIONS_STATE_DIR="$TMPROOT/linux-state-budget"
-_t0=$SECONDS
+wall_begin linux-past-budget
 run "$R20" 'git push'; o20="$OUT"; rc20=$RC
-_took=$(( SECONDS - _t0 ))
+wall_within 8 60; _took_rc=$?
 unset LINUX_SECTIONS_BUDGET_SECONDS SYNC_DOCKER; export LINUX_SECTIONS_STATE_DIR="$_old_state"
 [ "$rc20" -eq 0 ] && check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" ok \
                   || check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" "rc=$rc20 out=$o20"
-[ "$_took" -lt 20 ] && check "#1899 and it stops at the budget, not when the run would have ended" ok \
-                    || check "#1899 and it stops at the budget, not when the run would have ended" "took ${_took}s"
+[ "$_took_rc" = 0 ] && check "#1899 and it stops at the budget, not when the run would have ended" ok \
+                    || check "#1899 and it stops at the budget, not when the run would have ended" "$WALL_SAID"
 case "$o20" in *UNMEASURED*'did not finish in 2 seconds'*|*'did not finish in 2 seconds'*UNMEASURED*) check "#1899 and it says the push was not judged, and why" ok ;;
                *) check "#1899 and it says the push was not judged, and why" "out=$o20" ;; esac
 _sm="$(printf '%s\n' "$o20" | awk '/^\{/' | python3 -c 'import json, sys
