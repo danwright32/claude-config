@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py, the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302): a natively compiled tool is read as
-# its sources, a module a script writes by a path it cannot work out and then imports, the everyday
-# tools read whole with the sources refusal on, a file a shell script is handed read as what it is,
-# the judgement cache used only while what it read is unchanged, harmless commands it once misread,
-# a binary file and a NUL byte, curl's default config and perl -i, and a type only import.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

@@ -14,7 +14,8 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-msr_tests_through "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh"
+msr_tests_through "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/pr-review-gate.sh" \
+  "$HOOK_DIR/require-changelog-tag.sh" "$HOOK_DIR/block-red-merge.sh"
 
 msr_ship_world
 msr_home_world

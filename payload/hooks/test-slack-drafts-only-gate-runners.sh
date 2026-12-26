@@ -1,27 +1,4 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py, the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302): one Python text is read once in a
-# judgement, timing the gate's phases changes no verdict, and a module python3 -m runs, a zip
-# unpacked, a file a compiler builds or a Python runner runs, what a git checkout, revert, stash,
-# worktree, clone or pull writes, and a package spec handed to npx and its kin are each read as
-# what they are.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
-# git keeps every push of this suite on this machine. It stays the first line of code and the
-# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
 export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
@@ -83,17 +60,6 @@ run_budget() { # run_budget <tick budget> <command>: run_bash under a test run w
 }
 
 echo "slack drafts only: one Python text is read once in a judgement (#3255)"
-# Counted, which no load can move (L290), from the line the gate writes to SLACK_GATE_PHASE_LOG: how
-# many times it parsed Python, and how many times it read a Python text for the endpoints it names.
-# Each judgement starts from an empty cache and counts its steps and not seconds, so a slow runner
-# cannot end it first.
-#
-# Each count is also taken on the copy of the gate that holds nothing (made in
-# lib/slack-drafts-gate-harness.sh, and checked in test-slack-drafts-only-gate.sh's cost checks),
-# the gate as it was before #3255, where it must come out the other way: a count that reads the same
-# on both would be measuring nothing (L1). On the gate before #3255 the script below was parsed 20
-# times and read for its endpoints 5 times (test-slack-drafts-only-gate.sh's own run of 2026-11-20,
-# when it held this part).
 mkdir -p "$T/held"
 # held_judged <the wrapper to ask> <name> <command>: judge it cold, leave its phases in
 # $T/held/<name>.log and what it said in <name>.out, and print the exit code.

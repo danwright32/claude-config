@@ -4,13 +4,13 @@ notes_n=0
 phase_notes=""
 live_phase_notes=""
 suite_note() { notes_n=$((notes_n + 1)); printf 'SUITE-NOTE %s\n' "$1"; }
-cost_case() {  # <the check's name> <cost.py's answer> [<the issue the line is filed under>]
+cost_case() {
   case "$2" in
     "unmeasured: "*) echo "SUITE-PART-UNMEASURED ${3:-#3170}: $1: ${2#unmeasured: }" ;;
     *) check "$1" "$2" ;;
   esac
 }
-live_case() {  # <the check's name> <cost.py's answer>
+live_case() {
   case "$2" in
     "judging it took"*) check "$1" ok ;;
     *) cost_case "$1" "$2" "#3406" ;;
@@ -24,11 +24,11 @@ cost_limit() {
     suite-cold) case "$platform" in Darwin) echo 67 ;; *) echo line:1.178:2.25:53.5:0.0768 ;; esac ;;
     suite-live) case "$platform" in Darwin) echo 74 ;; *) echo line:1.293:2.25:53.5:0.0768 ;; esac ;;
     own-suite) case "$platform" in Darwin) echo 17 ;; *) echo 18 ;; esac ;;
-    own-suite-folder) echo 75 ;;  # no run fails on it: lib/slack-drafts-gate-cost-folder.sh (#4991)
+    own-suite-folder) echo 75 ;;
     *) echo "no cost limit is set for $1" >&2; return 1 ;;
   esac
 }
-limit_words() {  # <a limit, as cost_limit gives it> <the yardstick sample, as cost_unit gives it>
+limit_words() {
   case "$1" in
     line:*) awk -F: -v s="$2" '{ printf "%.1f percent of the line by the runner\047s speed, %s s and %s units of the yardstick\047s %s sample,", ($2 - 1) * 100, $3, $4, s }' <<< "$1" ;;
     *) printf "%s units of the yardstick's %s sample" "$1" "$2" ;;
@@ -491,7 +491,7 @@ if isinstance(before, str) and re.fullmatch("[0-9a-f]{40}", before) and before.s
     [ -z "$cost_changed" ] || export SLACK_GATE_COST_CHANGED="$cost_changed" SLACK_GATE_COST_GATE_DIR="$DIR"
   }
   ref_off
-  within() {  # <case> <the limit in units, in words>
+  within() {
     if [ -n "$ref_tree" ]; then printf '%s percent of what the gate at %s takes on this machine in the same run' "$(cost_reference "$1")" "${ref_commit:0:9}"; else printf '%s' "$2"; fi
   }
   cost_control

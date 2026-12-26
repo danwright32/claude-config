@@ -102,6 +102,7 @@ make_case(){
     case "$letter" in
       U) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       W) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_WARM" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      P) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       O) printf 'test-other.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       X) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       B) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
@@ -189,6 +190,9 @@ answered "#4054 a streak of both kinds is red and counts each kind" red "*trees:
 
 make_case one-measured "UU$(rep M 1)$(rep U "$STREAK")"
 answered "#3406 one measured tree among them is green, naming it" green "main's commit c000000003, run 1003, measured it, with 2 unmeasured tree(s) newer than it*" "one-measured"
+
+make_case before-split "U$(rep P $((STREAK - 1)))"
+answered "#5659 a tree recorded before the cold case moved to a suite of its own still counts as unmeasured" red "it was unmeasured on each of main's last $STREAK readable trees:*" "before-split"
 
 make_case newest-measured "M$(rep U "$STREAK")"
 answered "#3406 the newest tree measured is green at once" green "main's commit c000000001, run 1001, measured it, with 0 unmeasured tree(s) newer than it." "newest-measured"

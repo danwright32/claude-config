@@ -16,6 +16,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
+unset HOOK_TIME_OFF _SC_SUPERVISED PS_READING; export HOOK_TIME_TESTED=1
 INSTALLED="$TMPROOT/installed"
 mkdir -p "$INSTALLED/hooks"
 if ! cp -R "$DIR/lib" "$INSTALLED/hooks/lib" || ! cp "$DIR/scanners-before-push.sh" "$INSTALLED/hooks/" \
@@ -47,11 +48,17 @@ at_stop() { gb_run_printed; echo "AT STOP: $GB_SAID" >&2; }
 gb_supervise run at_stop
 GATE
 
+cat > "$INSTALLED/hooks/later-gate.sh" <<'GATE'
+#!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
+exit 0
+GATE
+
 recorded() { local n; n="$(grep -c "	$1	" "$RECORD" 2>/dev/null)"; printf '%s' "${n:-0}"; }
 plain() { sed -e "s#$TMPROOT#TMP#g" -e 's/[0-9][0-9]*/N/g' -e 's/^When it stopped it was .*/When it stopped it was STEP/' <<< "$1"; }
 
 compare() {
-  local label="$1" gate="$2" want_rc="$3" want_words="$4" before on on_rc off off_rc
+  local label="$1" gate="$2" want_rc="$3" want_words="$4" before later on on_rc off off_rc
   shift 4
   before="$(recorded "$gate")"
   on="$(HOOK_TIME_OFF='' "$@")"; on_rc=$?
@@ -61,6 +68,12 @@ compare() {
     || check "#5688 $label: with the recorder on, the run is timed once" "$before lines before, $(recorded "$gate") after"
   before="$(recorded "$gate")"
   off="$(HOOK_TIME_OFF=1 "$@")"; off_rc=$?
+  later="$(recorded later-gate.sh)"
+  bash "$INSTALLED/hooks/later-gate.sh" < /dev/null
+  hang_wait '[ "$(recorded later-gate.sh)" -gt "$later" ]'
+  [ "$(recorded later-gate.sh)" -eq $((later + 1)) ] \
+    && check "#5688 $label: a run started after the unrecorded one is timed, so its line would be there" ok \
+    || check "#5688 $label: a run started after the unrecorded one is timed, so its line would be there" "$later lines before, $(recorded later-gate.sh) after"
   [ "$(recorded "$gate")" -eq "$before" ] \
     && check "#5688 $label: with the recorder off, the run is not timed" ok \
     || check "#5688 $label: with the recorder off, the run is not timed" "$before lines before, $(recorded "$gate") after"

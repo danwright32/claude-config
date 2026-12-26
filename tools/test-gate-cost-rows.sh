@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Tests for tools/gate-cost-rows.py: one row per drafts gate cost case per run, read from saved log
-# text (claude-config#3170). Since 2026-11-21 every run of test-slack-drafts-only-gate.sh prints, for
-# each cost case, the gate's processor seconds for each reading, the yardstick each reading was
-# divided by, and every yardstick sample, so that timing the yardstick the way the gate is timed can
-# be judged from a few days of CI runs (Dan's decision of 2026-11-21, "Measure more first"). The
-# tool reads the three shapes those figures are printed in, and its check subcommand is what the
-# drafts gate suite uses to hold the printed figures to the verdict.
-#
-# Every fixture line here is invented, its arithmetic worked by hand: eleven yardstick samples, three
-# readings each divided by the least of the samples taken by then (the first 7, 9 and 11).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
@@ -90,8 +80,6 @@ printf '%s\n' "$WARM" | sed 's/^suite-warm /suite-warm LINE: /' > "$WORK/unfille
 out="$(python3 -B "$TOOL" check "$WORK/unfilled.log" 2>&1)"
 check "check passes the record of a cached case whose cache was never filled" "$([ "$out" = ok ] && echo ok || echo "$out")"
 
-# 3. One run's file holding both shapes (a red run's kept output prints the cost lines and the notes):
-# each case once, from the cost lines, never twice.
 cat "$WORK/local.txt" "$WORK/ci.txt" > "$WORK/both.txt"
 printf 'cost measured (#2918): %s\n' "$SC" >> "$WORK/both.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/both.txt" 2>&1)"
@@ -238,10 +226,6 @@ has "verdicts counts only the records it could judge" "$(printf 'one-lesson\t1\t
 
 check "the tool imports only os, re, statistics and sys" "$([ "$imports" = "os re statistics sys" ] && echo ok || echo "it imports: $imports")"
 
-# 9. EVERY ROW A DRAFTS GATE SUITE PRINTS (#4370). Beside the two notes of the main suite, the
-# scripts suite prints how much of the gate's budget one judgement took (#4328) and the runners
-# suite how long two shortcuts took against their limit (#4427). Each is a row with a reading and
-# the limit that run was held to.
 BUDGET_NOTE='          note: drafts gate budget on Linux, judging bash payload/hooks/test-pr-review.sh: 6.710 s of the 11 second budget (61 percent), 6.800 s of processor time (#4328)'
 LONG_NOTE='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking, limit 0.513 s; sh_binds 0.339 s against 0.329 s searching, limit 0.362 s'
 LONG_OLD='          note: long lines (#4427): sh_binds_outside 0.423 s against 0.402 s cutting and asking; sh_binds 0.339 s against 0.329 s searching'
@@ -369,8 +353,6 @@ out="$(python3 -B "$TOOL" shares "$WORK/live.txt" 2>&1)"; rc=$?
 check "#4870 shares gives the live suite its share of its limit, 60.4 of 77.0, and the case beside it one" "$([ "$rc" = 0 ] && [[ "$out" == *"suite-live"$'\t'"0.784"$'\t'"within"* ]] && [[ "$out" == *"one-lesson"$'\t'* ]] && echo ok || echo "exit $rc: $out")"
 out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
-# The main suite's cost lines, when its log shows them, stand in for its two notes, never for the
-# other suites' notes, which are rows of their own (#4370 review).
 { printf 'cost measured (#2918): %s\n' "$GOOD"; printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE"; } > "$WORK/marked.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/marked.txt" 2>&1)"
 check "#4370 a run whose log shows the main suite's cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"

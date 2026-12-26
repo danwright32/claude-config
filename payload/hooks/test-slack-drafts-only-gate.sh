@@ -1,47 +1,6 @@
 #!/usr/bin/env bash
 # A whole tree scan: a send touching these paths runs this suite (claude-config#809).
 # send-gate: scans settings.hooks.json
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py: the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302).
-#
-# On 2026-11-05 two sessions on the work MacBook each posted a Slack reply after Dan picked a "Post"
-# option in a picker, and he did not know either had gone out; one had reworded the text after he
-# chose. Dan: "it should only ever save as draft in slack, never send directly." The written rule
-# alone did not stop it, and a rule that lives only in a prompt is a hope (L27).
-#
-# The payloads are in the PreToolUse shape the Playwright gate's suite measured on Claude Code
-# 2.1.274 (session_id, transcript_path, cwd, permission_mode, hook_event_name, tool_name,
-# tool_input, tool_use_id). The Slack tool names are the ones the two integrations list today: the
-# Slack plugin's mcp__plugin_slack_slack__* and the claude.ai connector's mcp__claude_ai_Slack__*.
-#
-# Probing the gate by hand (claude-config#2794): drive it the way this suite does, by piping a
-# hook payload into the wrapper, never by importing slack_drafts_only_gate from a Python script.
-# The rule's own source names Slack's posting endpoints, so the gate refuses any script that
-# imports it as one that posts, and setting PYTHONPATH only changes which refusal comes back
-# (measured 2026-11-11). For example:
-#   jq -n --arg c 'node tools/x.mjs a.ts' '{hook_event_name:"PreToolUse",tool_name:"Bash",
-#     tool_input:{command:$c},cwd:"."}' | bash payload/hooks/slack-drafts-only-gate.sh; echo $?
-# Exit 0 is allowed and 2 is refused, with the reason on stderr.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
-#
-# This suite now holds the gate as a whole: /nudge, a payload it cannot read, a call it cannot judge
-# in time, a crash inside its walk, its wiring, the merge helper's line, and its cost (the claude-sync
-# line and the command that starts this suite). The cost checks judge the command that starts this
-# suite, so it keeps this name and the sections whose text makes that command the costliest to judge.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py, the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302): the draft tool and reading Slack
-# still work, every send and schedule tool is refused, a command or a script that posts is refused
-# and one that only names an endpoint passes, and a Python script is followed into the modules it
-# imports, wherever its first line, PYTHONPATH, sys.path or a shell variable places them.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -253,8 +233,6 @@ allowed "a script that does not exist runs nothing"
 printf '%s\n' '#!/bin/bash' 'echo "chat.postMessage is only test data here"' "python3 - <<'PY'" 'print(1)' 'PY' > "$T/heredoc-clean.sh"
 run_bash "bash $T/heredoc-clean.sh"
 allowed "a script whose heredoc names no endpoint, beside a line that does"
-# This suite since the split (#3575); test-slack-drafts-only-gate.sh, which held this case until
-# then, is judged by its own cost checks, which need it allowed.
 run_bash "bash $DIR/test-slack-drafts-only-gate-scripts.sh"
 allowed "running this suite itself"
 # And each of the other five suites cut from it (#3575). Each holds its own copy of the helpers

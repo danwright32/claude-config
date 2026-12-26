@@ -1,38 +1,4 @@
 #!/bin/bash
-# mods-harness.sh: the one world the suites of tools/check-mods.sh run in (claude-config#3622).
-#
-# tests/test-mods.sh held every check of the mods gate, 516 of them, until it read up to 777 seconds
-# on GitHub's runners (six runs on 2026-11-24 and 25 read 498 to 777), past half of run-all-tests.sh's
-# 1,200 second wall limit, one slow runner from being stopped there with no failing check (L315). Its
-# sections are now three suites, cut by what each section was measured to cost (on the work MacBook
-# on 2026-11-25: the real tree 147 s, section 9 47 s, all the rest 33 s, of 227 s):
-#
-#   tests/test-mods.sh               case 8, the real tree with the real claude where there is one
-#   tests/test-mods-shared-parts.sh  section 9, what every mod shares
-#   tests/test-mods-fixtures.sh      sections 1 to 7c and 10 to 13, 15, then 14, which holds the
-#                                    pieces together
-#
-# Every one of them runs check-mods.sh in the same world, so that world is here, once, and no suite
-# holds a copy of it (L613): the throwaway folder, the stub claude and the stub compiler, the records
-# every fixture is kept out of, the pinned compiler, and the result line. It is the opening of
-# test-mods.sh moved here unchanged, but for the claude the real tree is checked with, which only
-# tests/mods-real-tree.sh finds, sourced by the real tree's parts alone, so no other piece can reach
-# it (L2).
-#
-# It sits in tests/, beside the suites, never in payload/hooks/lib: that folder is carried to every
-# Mac by the sync and is read as hook code by the hook scans, and tests/ already holds a harness
-# sourced the same way (area-check-named-reader.sh). run-all-tests.sh runs only test-*.sh, so this
-# file is never taken for a suite.
-#
-# Sourced, never run, by a suite that has set DIR (the tests folder) and ROOT (the checkout) and
-# armed its own deadline (lib/suite-deadline.sh). A suite holds its checks, then ends with
-# mods_harness_result.
-#
-# USE, in a suite:
-#
-#   . "$DIR/mods-harness.sh" || { ...refuse to run, SUITE-RESULT failed=1... }
-#   runit "$M1"; [ "$code" -eq 0 ] && check "good mods pass" ok || check "good mods pass" "$out"
-#   mods_harness_result   # last: the totals and the SUITE-RESULT line, returning 1 on a failure
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   echo "mods-harness.sh is sourced by the mods suites (tests/test-mods*.sh), never run on its own." >&2
   exit 2

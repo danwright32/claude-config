@@ -37,7 +37,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -143,7 +143,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   cost="$(SLACK_GATE_COST_LABEL=suite-warm SLACK_GATE_PHASE_LOG="$T/phases.log" SLACK_GATE_CACHE_DIR="$warm_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "$cold_cmd" 2>&1)"
   cost_case "judged a second time, bash tests/test-claude-sync.sh takes at most 6 units of the yardstick, from the cache (#2918)" "$cost"
   frozen_reads suite-warm "$warm_cache"
-  replay_cached() {  # <ran-out|kept> <parse|empty> <the judgements, a JSON list>: cost.py's answer
+  replay_cached() {
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     [ "$2" = empty ] || : > "$d/cache/parse-kept"
@@ -153,7 +153,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
       env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "bash tests/test-claude-sync.sh" 2>&1
     sed 's/^/logged: /' "$d/cost.log" 2>/dev/null
   }
-  replayed() {  # <the check's name> <a pattern its answer must match> <the answer>
+  replayed() {
     # shellcheck disable=SC2254
     case "$3" in
       $2) check "$1" ok ;;
@@ -192,7 +192,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   replayed "a cache the first sample filled that then answers past 6 units still fails where the filling judgement ran out (#3170)" \
     "judging it took*past 6*52.0, 8.1, 8.3*" \
     "$(replay_cached ran-out parse "[$rp_fill, $(rp_hit 8.1), $(rp_hit 8.3)]")"
-  replay_cold() {  # <1 or 0, the setting> <the judgements, a JSON list>: cost.py's answer and its log line
+  replay_cold() {
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     printf '%s\n' "$2" > "$d/judgements.json"
@@ -232,7 +232,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   esac
   check "an unmeasured cold answer is printed as one SUITE-PART-UNMEASURED #3406 line and counted as neither a pass nor a failure (#3406)" "$cold_line"
   speed_limit="$(cost_limit suite-cold Linux)"
-  planted() {  # <the unit, s> <each judgement's seconds, out:<s> for one that ran out...>: a record on a runner that steady
+  planted() {
     local u="$1" j="" s
     shift
     for s in "$@"; do
@@ -243,7 +243,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     done
     printf '{"yard": [%s], "judgements": [%s]}' "$u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u, $u" "$j"
   }
-  replay_at() {  # <the limit> <the unit: least or median> <a record>: cost.py's answer and its log line
+  replay_at() {
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     printf '%s\n' "$3" > "$d/record.json"
@@ -297,7 +297,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
     "the runner's speed could not be measured*" "$(replay_at 91 least "$(planted 0 6.648)")"
   replayed "a yardstick that read a time below zero fails the case the same way, never passing on a reading below zero (#3863)" \
     "the runner's speed could not be measured*" "$(replay_at "$speed_limit" median "$(planted -0.0822 6.648)")"
-  counted() {  # <a record>: the passes and failures cost_case counts for cost.py's answer to it
+  counted() {
     local pass=0 fail=0
     cost_case "a planted cold case" "$(replay_at "$speed_limit" median "$1" | sed -n 1p)" "#3406" > /dev/null
     echo "$pass $fail"
@@ -307,7 +307,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   check "an ordinary reading handed to cost_case the same way is counted as a pass, so that count reads the answer (#3863)" \
     "$(got="$(counted "$(planted 0.0822 6.648)")"; [ "$got" = "1 0" ] && echo ok || echo "cost_case counted $got passes and failures")"
   live_limit="$(cost_limit suite-live Linux)"
-  live_counted() {  # <a record>: the passes and failures live_case counts for cost.py's answer to it
+  live_counted() {
     local pass=0 fail=0
     live_case "a planted suite-live case" "$(replay_at "$live_limit" median "$1" | sed -n 1p)" > /dev/null
     echo "$pass $fail"

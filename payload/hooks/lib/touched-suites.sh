@@ -12,7 +12,7 @@ touched_suites_keys(){
       print ch "\t" key "\t" mark }' "$1" "$2"
 }
 
-touched_suites_facts(){   # $1 = the keys file, $2 = the scan root; the files to read on stdin, one per line
+touched_suites_facts(){
   tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="${2%/}/" '
     function sh_name(s) { return match(s, /[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\.sh/) ? substr(s, RSTART, RLENGTH) : "" }
     function say(kind, what) { if (!((kind, what) in said)) { said[kind, what] = 1; print kind "\t" me "\t" what } }

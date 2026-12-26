@@ -155,6 +155,7 @@ ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
 # off it, and the suite it is recorded under. tools/test-ci-cold-cost-streak.sh holds both equal to
 # what payload/hooks/test-slack-drafts-only-gate-cost-sync-suite.sh prints.
 SUITE="test-slack-drafts-only-gate-cost-sync-suite.sh"
+SUITE_BEFORE_SPLIT="test-slack-drafts-only-gate.sh"
 MARKER="#3406: bash tests/test-claude-sync.sh is judged within"
 
 gh="${STREAK_GH:-gh}"
@@ -443,8 +444,8 @@ while read -r sha tree; do
     # share over the reference gate on a change that touched nothing the judgement read (#4054).
     # The cold case and this tree's own copy of the suite (suite-live, #4870) both start with the
     # MARKER, so a tree can hold lines of both causes, and it is counted under each it gave, once.
-    kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" '
-      $1 == s && index(substr($0, length($1) + 2), m) == 1 {
+    kind="$(find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v b="$SUITE_BEFORE_SPLIT" -v m="$MARKER" '
+      ($1 == s || $1 == b) && index(substr($0, length($1) + 2), m) == 1 {
         k = index($0, "this change touches nothing this judgement read") ? "untouched" : (index($0, "every judgement of this case ran out of the gate") ? "ran-out" : "other")
         if (!(k in seen)) { seen[k] = 1; out = out (out == "" ? "" : " ") k }
       }

@@ -844,46 +844,7 @@ suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and 
 }
 
 
-# The figure a suite is ranked by after a run, from what its record held and what this run
-# measured (claude-config#3388). Prints `<seconds> <share>`.
-#
-# A measurement is whole seconds read off the clock at each end of the suite's run, so a reading of
-# R says only that the suite took more than R - 1 seconds and less than R + 1 (claude-config#4116).
-# A suite taking 1.0 to 1.9 seconds reads 1 or 2 by where a second boundary falls, and one at 0.0 to
-# 0.9 reads 0 or 1. Every bound below uses the reading as that range and nothing finer.
-#
-# A measurement at a share no larger than the figure's replaces it, as does any measurement when
-# there is no figure or nothing says what share the figure was measured at: it is the closer
-# description of what the suite costs in an ordinary lane, which is the question the launch order
-# asks (which suite becomes the tail of the run if it does NOT get lane 1). Except that a reading
-# within one second of the figure leaves the seconds alone, and only takes the smaller share: such a
-# reading is the same time read off a whole second clock, and replacing the figure with it moved a
-# suite of one to two seconds across the quick suites on about one run in two (20 and 19 of 39 pairs
-# of runs back to back, measured 2026-12-01 and 2026-12-03 for #4116). So a figure moves only on a reading two
-# seconds or more away from it.
-#
-# A measurement at a LARGER share cannot replace it, because it describes a suite given more of the
-# machine. It is still evidence, within two bounds that need no model of how a suite divides its
-# work. More slots never make a suite slower, so the figure is at least what the suite was just
-# measured to take, which is more than one second less than it read; and s slots cannot make it more
-# than s/r times quicker than r slots, so the figure is at most the new seconds times new share over
-# the figure's share, from one second more than it read. The floor raises a suite that got slower; the
-# ceiling brings down a suite that got quicker while lane 1 kept it from being measured anywhere
-# else, which would otherwise keep lane 1 for good on a figure from before it changed. Within one
-# second of the figure neither bound can move it, the same hold as above.
-#
-# What this never records: a suite whose time stays within one second either side of its figure,
-# so a change of up to just under two seconds (from one second below the figure to one second above
-# it) can stand unrecorded for good. That is the clock's own error on every reading, so no reading
-# could tell it from no change. A change past that is recorded on the first run that reads two
-# seconds away, and once the time is two seconds past the figure every run reads that far. The
-# figure decides only the launch order and the deal into CI parts; the run's printed times and the
-# cost ceiling read this run's own wall clock (wall_now), so a held figure never hides a slow run.
-#
-# On the 18 core Mac at a budget of 12, lane 1 is 6 slots: the sync suite's 7 minutes there bound
-# its one slot figure between 7 and 42 minutes, and its 23 to 27 minutes at one slot (both measured
-# 2026-11-20 and 2026-11-21, #2589) sit well inside, so an unchanged tree never moves it.
-rank_figure(){   # rank_figure <old seconds> <old share> <new seconds> <new share> -> "<seconds> <share>"
+rank_figure(){
   local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi _lo
   if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ]; then
     printf '%s %s' "$_ns" "$_nsh"

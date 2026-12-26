@@ -42,7 +42,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -68,10 +68,12 @@ for own_suite in "$DIR/test-slack-drafts-only-gate.sh" "$DIR"/test-slack-drafts-
   [ -f "$own_suite" ] && own_line="$own_line${own_line:+ ; }bash $own_suite"
 done
 own_line_whole() {
-  case " $own_line ; " in
-    *" bash $DIR/test-slack-drafts-only-gate.sh ; "*" bash $DIR/$(basename "$0") ; "*) echo ok ;;
-    *) echo "it is '$own_line'" ;;
-  esac
+  local want missing=""
+  for want in test-slack-drafts-only-gate.sh test-slack-drafts-only-gate-cost-lessons.sh \
+    test-slack-drafts-only-gate-cost-startup.sh test-slack-drafts-only-gate-cost-sync-suite.sh; do
+    case " $own_line ; " in *" bash $DIR/$want ; "*) ;; *) missing="$missing $want" ;; esac
+  done
+  if [ -z "$missing" ]; then echo ok; else echo "it leaves out$missing: '$own_line'"; fi
 }
 check "the line judged is every suite the drafts gate's cost cases were dealt from, this one among them (#5659)" "$(own_line_whole)"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then

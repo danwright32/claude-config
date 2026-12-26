@@ -15402,7 +15402,8 @@ finishes much sooner in lane 1: the sync suite took about 7 minutes there and 23
 on the 18 core Mac, measured 2026-11-20 and 2026-11-21. Ranked by its last wall clock, it was recorded as quick every time it led, lost
 lane 1 on the next run, was recorded as slow, and led again on the one after, alternating through
 nine runs in a row (#2589) at a cost of about 5 minutes of every other run at a budget of 12. So a
-time measured at a larger share than the recorded one does not replace it. It only keeps it within
+time measured at a larger share than the recorded one does not replace it, unless the suite ran fewer
+checks than its record says, when it was split and is recorded at this run's own time (#5664). It only keeps it within
 what it proves: more slots never make a suite slower, so the figure is at least the new time, read
 as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
 `r`, so the figure is at most the new time, read as one second more than its reading, times that
@@ -22454,7 +22455,7 @@ Three things are deliberately not carried:
   `tools/check-mods.sh` fails a mod without one, because the copy the engine would generate is
   otherwise sent up to main as a local edit (two arrived that way on 2026-10-04, #638).
 
-The real tree's parts (`tests/test-mods.sh` and its two siblings, below) run `tools/check-mods.sh`
+The real tree's parts (`tests/test-mods.sh` and its six siblings, below) run `tools/check-mods.sh`
 over `payload/mods`, which validates every mod and runs its own `*.test.ts` and `*.test.tsx` with
 `claude plugin test`. They run in every full suite run on a Mac and in the pull request checks, which
 install Claude Code for them (#3297): no push gate runs them. Where no `claude` command exists each

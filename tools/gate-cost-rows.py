@@ -25,8 +25,8 @@ notes named further down:
   other case in one note, shown on a passing run too. Before 2026-11-21 its entries were
   `<case> <least> (<readings>)` separated by "; ", which is read as well.
 
-Each file is one run, named by its file name. A file holding cost lines gives its rows from them
-alone, so a run printed in two shapes is not counted twice. A figure a line does not carry (an older
+Each file is one run, named by its file name. A cost line stands in for a note's
+row of the same case, so a run printed in two shapes is not counted twice. A figure a line does not carry (an older
 line) is "-". A file with no cost line is an error, never an empty table.
 
 The last column, "cache never filled", is yes for a cached case (suite-warm, own-suite-warm) whose
@@ -54,7 +54,7 @@ that holds no cost record at all (a log cut short, or the wrong file) is named a
 run is in no count; a record of a case held to a reference gate that prints no ceiling is named,
 left out of the counts and exits 1 too. The counts of the records it could judge still print.
 
-Every drafts gate suite's cost rows are read (#4370), not the main suite's alone: the scripts suite's
+Every drafts gate suite's cost rows are read (#4370), not the three cost suites' alone: the scripts suite's
 `drafts gate budget on <OS>, judging bash <command>: <seconds> s of the <budget> second budget ...
 (#4328)` is a row named budget-<the command's file name>, held to that budget; where the note goes
 on with `; yardstick <n> wall samples <samples>, at <s> s a sample on the personal MacBook, ...`
@@ -82,8 +82,8 @@ and which way it is held, one row a line ("case<TAB>share<TAB>within|past"), wit
 never filled (its first reading is of another case) has "unfilled" for its share, and a row
 printed twice in the run or one with no limit has no line. A budget note it cannot read, or whose
 yardstick cannot place a limit, has no line either, is named on stderr, and makes it exit 4 once
-the other rows are printed. The main suite's cost lines, where its
-log shows them, stand in for its two notes, never for another suite's note. judge holds every row
+the other rows are printed. The cost suites' cost lines, where a
+log shows them, each stand in for their note's row of the same case, never for another suite's note. judge holds every row
 to THE ONE RULE (#4370, #4619) over lines of "run<TAB>case<TAB>share<TAB>within|past", each with the
 fourth field shares gives where it gives one, newest run
 first, a run with no row at all being its name alone on a line: the middle share of the newest
@@ -343,7 +343,7 @@ def other_suites(raw):
 
 
 def records(text):
-    """(the main suite's cost lines, its two notes, the other suites' notes): the records of one
+    """(the cost suites' cost lines, their two kinds of note, the other suites' notes): the records of one
     run's text, each in the order printed."""
     lines, notes, others = [], [], []
     for raw, recs in kept(text):
@@ -357,8 +357,8 @@ def records(text):
 
 
 def run_records(text):
-    """A run's records: the main suite's cost lines in place of its two notes where the log shows
-    them (they carry the same readings), and every other suite's note either way."""
+    """A run's records: the cost suites' cost lines, a note's row for each case no cost line shows
+    (they carry the same readings), and every other suite's note either way."""
     lines, notes, others = records(text)
     shown = {r["case"] for r in lines}
     return lines + [r for r in notes if r["case"] not in shown] + others
@@ -380,7 +380,7 @@ def kept(text):
 
 
 def note_records(raw):
-    """The records of one of the main suite's two notes; none when the line is neither."""
+    """The records of one of the cost suites' two kinds of note; none when the line is neither."""
     m = COLD_NOTE.search(raw.rstrip())
     if m:
         return [body_fields("suite-cold", m.group(1), m.group(2))]

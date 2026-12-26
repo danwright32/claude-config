@@ -6,6 +6,7 @@
   exit 1
 }
 suite_deadline_arm || exit $?
+unset HOOK_TESTS_RUNNING HOOK_TIME_TESTED HOOK_TIME_OFF _SC_SUPERVISED PS_READING
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 passed=0; failed=0
@@ -34,6 +35,9 @@ make_gate killed-gate.sh 'cat > /dev/null; exec sleep 30'
 make_gate group-gate.sh 'cat > /dev/null; sleep 30'
 make_gate child-gate.sh 'cat > /dev/null; sleep 0.5; ps -A -o ppid= -o command= | awk -v p=$$ '"'"'$1 == p && /hook-time[.]pl/'"'"' > "$KIDS"'
 make_gate inner-gate.sh 'cat > /dev/null; exit 0'
+make_gate suite-run-gate.sh 'cat > /dev/null; exit 0'
+make_gate after-inner.sh 'cat > /dev/null; exit 0'
+make_gate after-suite-run.sh 'cat > /dev/null; exit 0'
 LOG="$T/home/state/hook-times.tsv"
 
 wait_line() {
@@ -90,10 +94,17 @@ echo "hook-time: a run a hook starts of itself is not recorded twice (#5688)"
 printf '%s' '{}' | PS_READING=second:1 "$T/home/hooks/inner-gate.sh"
 printf '%s' '{}' | PS_READING=first:1 "$T/home/hooks/inner-gate.sh"
 printf '%s' '{}' | _SC_SUPERVISED=1 "$T/home/hooks/inner-gate.sh"
-printf '%s' '{}' | "$T/home/hooks/plain-gate.sh"
-wait_line plain-gate.sh
+printf '%s' '{}' | "$T/home/hooks/after-inner.sh"
+if wait_line after-inner.sh; then pass; else fail "the run after the inner ones left no line, so their absence shows nothing"; fi
 sleep 1
 if grep -q "	inner-gate.sh	" "$LOG"; then fail "a hook's own inner run was recorded"; else pass; fi
+
+echo "hook-time: a run inside the hooks' own suites is not recorded (#5688)"
+printf '%s' '{}' | HOOK_TESTS_RUNNING=1 "$T/home/hooks/suite-run-gate.sh"
+printf '%s' '{}' | "$T/home/hooks/after-suite-run.sh"
+if wait_line after-suite-run.sh; then pass; else fail "the run after the suite's left no line, so its absence shows nothing"; fi
+sleep 1
+if grep -q "	suite-run-gate.sh	" "$LOG"; then fail "a run the hooks' suites made was recorded among the real ones"; else pass; fi
 
 echo "hook-time: the time counts from the hook's own start, not the recorder's (#5688)"
 sleep 3 &

@@ -201,9 +201,9 @@ zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 lib/merge-file-word-harness.sh|test-merge-file-word.sh test-merge-file-word-cost.sh test-merge-file-word-untried.sh test-merge-file-word-zsh.sh test-merge-file-word-gates.sh
 lib/gh-merge-gates-harness.sh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 bin/gh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh
-pr-review-gate.sh|test-merge-script-route.sh
-require-changelog-tag.sh|test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh
+block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-script-route-lost.sh
+pr-review-gate.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
+require-changelog-tag.sh|test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
@@ -229,9 +229,14 @@ if [ -n "$ROOT5690" ] && [ -f "$ROOT5690/claude-sync" ]; then
   { grep -E '^tests/test-[^/]*\.sh$' "$A/tree"; echo payload/hooks/test-slack-drafts-only-gate-tools-cache.sh; } > "$A/paths"
   echo claude-sync > "$A/changed"
   touched_suites_pick "$A" "$ROOT5690" "this change"; rc=$?
-  missed="$( { echo payload/hooks/test-slack-drafts-only-gate-tools-cache.sh; cd "$ROOT5690" && grep -lE '^[^#]*exec bash [^#]*/test-claude-sync\.sh' tests/test-*.sh; } | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(cut -f1 "$A/chosen") | tr '\n' ' ')"
+  sync_parts="$(cd "$ROOT5690" && grep -lE '^[^#]*exec bash [^#]*/test-claude-sync\.sh' tests/test-*.sh)"
+  n="$(printf '%s\n' "$sync_parts" | grep -c .)"
+  check "#5690 the suites that become claude-sync's own suite are found" "[ '$n' -ge 16 ]" "$n found"
+  missed="$(printf '%s\n' payload/hooks/test-slack-drafts-only-gate-tools-cache.sh "$sync_parts" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(cut -f1 "$A/chosen") | tr '\n' ' ')"
   check "#5690 a change to claude-sync chooses every part of its suite, and the suite that builds its path from a list" \
     "[ $rc -eq 0 ] && [ -z '$missed' ]" "rc=$rc; not chosen: $missed"
+else
+  echo "SUITE-PART-UNMEASURED #5690: these hooks sit in no checkout that holds claude-sync, so which suites a change to it chooses was not asked"
 fi
 
 # 7. the merge helper reads its picking from this library, never a copy of its own

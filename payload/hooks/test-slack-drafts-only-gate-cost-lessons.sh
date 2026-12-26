@@ -37,7 +37,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -206,7 +206,7 @@ if len(names) < 500:
     wrong.append("only %d names were compared" % len(names))
 print("; ".join(wrong) or "ok")
 PY
-  counted_work() {  # <the gate's Python file>: work.py's answer
+  counted_work() {
     HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/work.py" "$1" "$CS" 2>&1
   }
   work="$(counted_work "$DIR/slack_drafts_only_gate.py")"
@@ -266,7 +266,7 @@ PY
   cost_case "three claude-sync lessons in one line are judged within $(within three-lessons "66 units of the yardstick") (#2784, #4054)" "$cost" "#4054"
   frozen_reads three-lessons "$(dirname "$three_cache")" "$DIR"
   ref_off
-  replay_ref() {  # <percent> <the changed list's lines after the checkout, or none, or @ and a list made by cost_changed_list> <the judgements, a JSON list> [<the checkout>]
+  replay_ref() {
     local d
     d="$(mktemp -d "$T/replay.XXXXXX")" && mkdir "$d/cache" || { echo "no folder to replay in"; return; }
     printf '%s\n' "$3" > "$d/judgements.json"
@@ -282,7 +282,7 @@ PY
       python3 -B "$T/cost.py" "${replay_hook-$HOOK}" "$CS" 66 L174 L290 L656 2>&1
     sed 's/^/logged: /' "$d/cost.log" 2>/dev/null
   }
-  answers() {  # <the check's name> <a pattern its answer must match> <the answer>
+  answers() {
     # shellcheck disable=SC2254
     case "$3" in
       $2) check "$1" ok ;;
@@ -439,7 +439,7 @@ PY
     check "a made repository for the list of what a change touches (#4054)" "git could not make one at $probe"
   fi
   mkdir -p "$T/planted" && awk 'BEGIN { for (i = 1; i <= 4000; i++) printf "printf \"%%s\\n\" line%d | tr a-z A-Z\n", i }' > "$T/planted/big.sh"
-  planted_run() {  # <the changed path> [<the script judged, big.sh>] [<the checkout the path is in>] [<the gate judged>]: cost.py's answer
+  planted_run() {
     printf '%s\0%s\0%s\0' "${3:-$T/planted}" "a made commit" "$1" > "$T/planted-changed.txt"
     SLACK_GATE_COST_REFERENCE_HOOK="$HOOK" SLACK_GATE_COST_REFERENCE_LINE=true SLACK_GATE_COST_OVER_REFERENCE=13 SLACK_GATE_COST_CHANGED="$T/planted-changed.txt" \
       SLACK_GATE_COST_GATE_DIR="$DIR" \
