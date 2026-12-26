@@ -97,6 +97,21 @@ class UnseenNeed(unittest.TestCase):
         self.assertIn("HTTP 502", line["need"]["why"])
         self.assertEqual(self.latest(9)["passed"], True)
 
+    def test_an_answer_that_is_not_text_leaves_the_merges_after_it_judged(self):
+        self.merged(8, t.T0 + t.DAY, DOCS)
+        self.merged(9, t.T0 + 2 * t.DAY, DOCS)
+        read = self.gh
+
+        def gh(args):
+            if args[:3] == ["pr", "view", "8"]:
+                b"\xff".decode("utf-8")
+            return read(args)
+        self.gh = gh
+        self.assertEqual(self.count()["ok"], True)
+        self.assertEqual(self.latest(8)["need"]["decision"], "unread")
+        self.assertIn("UnicodeDecodeError", self.latest(8)["need"]["why"])
+        self.assertEqual(self.latest(9)["passed"], True)
+
     def test_an_answer_about_another_head_than_the_one_that_merged_is_no_answer(self):
         self.merged(8, t.T0 + t.DAY, DOCS)
         self.head_now[8] = t.OLD

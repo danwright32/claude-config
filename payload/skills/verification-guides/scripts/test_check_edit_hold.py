@@ -79,6 +79,7 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
         out = self.f.judge()
         self.assertEqual(tm.kinds(out), ["failing-record"])
         self.assertIn("takes C1 out", out["problems"][0]["message"])
+        self.assertNotIn("Fix the app", out["problems"][0]["message"])
 
     def test_he_is_never_asked_while_another_check_fails(self):
         rec = failing()
@@ -109,6 +110,14 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
         said = self.f.judge()["problems"][0]["message"]
         self.assertIn("fails the new wording of C1", said)
         self.assertIn("Fix the app", said)
+
+    def test_new_wording_that_did_not_pass_either_still_names_the_step_that_mends_the_check(self):
+        for result, blame, step in (("fail", "code", "Fix the app"), (tm.v.UNREACHED, None, "give the run a way to reach it")):
+            with self.subTest(result):
+                rec = failing(result=result)
+                rec["checks"][0].update(result=result, blame=blame)
+                self.f.comments = [tm.comment(rec)]
+                self.assertIn(step, self.f.judge()["problems"][0]["message"])
 
     def test_wording_changed_after_the_run_is_run_again_before_he_is_asked(self):
         self.said(sha=tm.OLD)
@@ -141,6 +150,15 @@ class WhatNeedSays(tm.Need):
         self.assertEqual((out["decision"], out["run_areas"], out["passing_at_head"]), ("unverified", [], []))
         self.assertIn("Dan", out["say"])
         self.assertIn("in either mode", out["say"])
+        self.assertNotIn("first settle", out["say"])
+
+    def test_with_something_else_owed_it_says_to_settle_that_before_the_merge_is_sent(self):
+        self.post(failing())
+        self.files.append({"filename": "nobody/owns/this.ts", "status": "added"})
+        out = self.need()
+        self.assertEqual(out["held_areas"], ["invoices"])
+        self.assertIn("nobody/owns/this.ts", out["say"])
+        self.assertIn("first settle everything else", out["say"])
 
     def test_wording_changed_since_the_run_needs_a_run(self):
         self.f.receipt(tm.RID_OLD, tm.OLD)

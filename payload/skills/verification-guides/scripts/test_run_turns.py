@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import fcntl
 import json
 import os
 import subprocess
@@ -56,6 +57,35 @@ class RunsTakeTurns(RunFixture):
         rid = json.loads(out)["receipt_id"]
         self.assertNotEqual(rid, first)
 
+    def test_a_live_run_holding_its_own_checkouts_lock_alone_is_waited_for_from_every_worktree(self):
+        sha = self.commit()
+        second = self.worktree()
+        locks = os.path.join(run_session.egress.kept_root(self.home), "locks")
+        os.makedirs(locks)
+        with open(os.path.join(locks, run_session.repo_key(os.path.realpath(self.repo)) + ".lock"), "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            held.write("run-before-the-install")
+            held.flush()
+            waiting = self.waiting(second, sha)
+            self.assertIn("waiting for run run-before-the-install", waiting.stderr.readline())
+        out, err = waiting.communicate(timeout=60)
+        self.assertEqual(waiting.returncode, 0, err)
+        self.assertIn("receipt_id", json.loads(out))
+
+    def test_a_start_whose_caller_is_gone_leaves_the_line_and_starts_no_run(self):
+        sha = self.commit()
+        first = json.loads(self.start(sha).stdout)["receipt_id"]
+        kept, self.tie = self.tie, os.pipe()
+        self.addCleanup(os.close, self.tie[0])
+        waiting = self.waiting(self.worktree(), sha)
+        self.assertIn(first, waiting.stderr.readline())
+        os.close(self.tie[1])
+        self.tie = kept
+        _out, err = waiting.communicate(timeout=60)
+        self.assertEqual(waiting.returncode, 5, err)
+        self.assertIn("left by its caller", err)
+        self.assertEqual(os.listdir(os.path.join(self.home, "receipts")), [first])
+
     def test_two_checkouts_of_one_project_have_one_lock_and_two_projects_have_two(self):
         self.commit()
         other = os.path.join(os.path.dirname(self.repo), "other")
@@ -89,6 +119,7 @@ class Turn(unittest.TestCase):
         with mock.patch.object(run_session.fcntl, "flock", flock), \
                 mock.patch.object(run_session, "nap", lambda s: None), \
                 mock.patch.object(run_session, "project_of", lambda repo: repo), \
+                mock.patch.object(run_session, "checkouts", lambda repo: {repo}), \
                 mock.patch.object(run_session, "say", said.append), \
                 mock.patch.object(run_session.os, "pread", lambda fd, n, at: ahead(len(tries))):
             try:

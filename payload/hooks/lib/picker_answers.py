@@ -41,7 +41,7 @@ class Answers:
         unread = []
         try:
             asks = approval().answered_asks(transcript, session, self.source, self.yes, unread)
-        except Exception as e:  # a transcript or a library that cannot be read covers nothing
+        except Exception as e:
             return [], "", type(e).__name__
         answers = [p for p in (self.picker(a) for a in asks) if p is not None]
         return answers, "; ".join(sorted(set(w for _, w in unread))), ""

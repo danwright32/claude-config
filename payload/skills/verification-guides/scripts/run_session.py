@@ -155,9 +155,6 @@ for. So a disk that hangs delays the end by seconds.
 A run with no lifeline whose stop hangs anywhere else
 is still not ended by anything; `stop` reports it as supervisor-hung.
 
-One run per project at a time: the supervisor also holds a lock keyed by the checkout's path, so a
-second `start` is refused with the live run's receipt id rather than fighting it for the port.
-
 The receipt (verification-receipt/1, read through verification.py) records what the harness
 measured: the machine, the head and the commit actually checked out, when serve started, became
 ready and stopped and why, the build stamp the project's optional stamp command printed, and every
@@ -2653,14 +2650,16 @@ def take_turn(home, repo, limit_s, give_up):
         while True:
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return lock_fd
+                ahead = run_of_one_checkout(home, repo)
+                if ahead is None:
+                    return lock_fd
             except BlockingIOError:
                 ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
             if ahead != first:
                 waited, first = 0, ahead
             if give_up():
-                v.fail("run-busy", "told to stop while waiting for run %s of the same project as %s, so no run was"
-                       " started" % (ahead or "unknown", repo))
+                v.fail("run-busy", "told to stop, or left by its caller, while waiting for run %s of the same project"
+                       " as %s, so no run was started" % (ahead or "unknown", repo))
             if waited >= limit_s:
                 v.fail("run-busy", "a verification run of the same project as %s is live (receipt %s), and this one"
                        " waited %d minutes for it, the longest one run may take: see how it is with run_session.py"
@@ -2674,6 +2673,26 @@ def take_turn(home, repo, limit_s, give_up):
     except BaseException:
         os.close(lock_fd)
         raise
+
+
+def checkouts(repo):
+    listed = git(repo, "worktree", "list", "--porcelain", "-z").stdout.split("\0")
+    return {repo} | {line[len("worktree "):] for line in listed if line.startswith("worktree ")}
+
+
+def run_of_one_checkout(home, repo):
+    for path in sorted(checkouts(repo)):
+        held = holder_of(os.path.join(egress.kept_root(home), "locks", repo_key(path) + ".lock"))
+        if held is not None:
+            return held
+    return None
+
+
+def caller_gone(lifeline):
+    if lifeline is None:
+        return False
+    ready, _w, _x = select.select([lifeline], [], [], 0)
+    return bool(ready) and os.read(lifeline, 1) == b""
 
 
 def older_lock(home, repo):
@@ -2692,8 +2711,12 @@ def held_by_an_older_run(home, repo):
     What is under the lock's name is the served app's to leave, so it is opened as a file alone,
     never waited on, and what it holds is quoted and decides nothing: a held lock refuses a start
     and nothing else. Anything there but a file is no lock a harness made, and holds nothing."""
+    return holder_of(older_lock(home, repo))
+
+
+def holder_of(path):
     try:
-        fd = os.open(older_lock(home, repo), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError as e:
@@ -2879,7 +2902,7 @@ def start(repo, sha, areas_csv, scripts_of=None, base=None, give_up=lambda: Fals
     lifeline = caller_lifeline()
 
     home = v.verification_home()
-    lock_fd = take_turn(home, repo, run_longest_s(doc["timeouts"]), give_up)
+    lock_fd = take_turn(home, repo, run_longest_s(doc["timeouts"]), lambda: give_up() or caller_gone(lifeline))
     try:
         older = held_by_an_older_run(home, repo)
     except OSError as e:

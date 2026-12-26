@@ -913,8 +913,9 @@ The runner's brief:
 >    could not get to see at all; it carries no blame, and its note says what stopped you. Never call
 >    that a `fail`, and never call something you saw go wrong `unreached`.
 >    A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
->    For `guide`, write the new check and why; where the pull request already edits that check, its
->    edit is filled in for you, so leave it out of `guide_edits`. Judge every done when item too.
+>    For `guide`, write the new check and why. Where the pull request already edits that check and
+>    the app passes its wording, that edit is filled in for you, so leave it out of `guide_edits`;
+>    where its wording did not pass, write your own. Judge every done when item too.
 > 5. Pictures, when `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shots <scratch>/areas.json --areas <a,b>`
 >    lists any: shoot the head's before you stop it,
 >    `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`.
@@ -1067,7 +1068,8 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
   merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
   `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
-  wording of a check, so send the merge and ask him with the picker its refusal gives.
+  wording of a check. Settle everything else `say` names first, since the refusal gives no picker
+  until then, then send the merge and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the

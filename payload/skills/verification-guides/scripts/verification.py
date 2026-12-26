@@ -1488,16 +1488,6 @@ def load_drives(receipt_id, home=None):
 
 # ---------------------------------------------------------------------------------------------
 # the warn tally (claude-config#1529)
-#
-# In `mode: warn` the merge check appends its verdict here whether it lets the merge go ahead or
-# holds it for a run, one line per judgment, keyed by pull request; the latest line for a pull
-# request is its verdict. A main session
-# hook asks Dan whether to switch a repository to block when the pass rate moves (claude-config#5226):
-# over the last TALLY_WINDOW pull requests judged, by TALLY_MOVE_POINTS or more since he was last
-# asked, or held at TALLY_HOLD_POINTS or more across the last TALLY_HOLD_DAYS. Never on a count of
-# merges alone: at a pass rate that does not move, the answer cannot change, so the question is not
-# asked again. Kept under VERIFICATION_HOME, never ~/.claude, because the sync mirrors ~/.claude to a
-# public repository and these lines name work repositories.
 
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
@@ -1603,8 +1593,6 @@ def _take(latest, e):
 
 
 def _window(events, at=None):
-    """The latest verdict of each of the last TALLY_WINDOW pull requests judged by `at` (all when
-    None), oldest first; None while fewer than TALLY_WINDOW have been judged."""
     latest = {}
     for t, e in events:
         if at is not None and t > at:
@@ -1620,7 +1608,6 @@ def _rate(window):
 
 
 def tally_rate(slug, home=None, at=None):
-    """The pass rate over the last TALLY_WINDOW pull requests judged by `at`, or None."""
     return _rate(_window(tally_summary(slug, home)["events"], at))
 
 
@@ -1871,9 +1858,6 @@ def tally_due(home=None, mark=False, now=None):
 
 
 def _kept_guide(receipt_id, area, home=None, proposed=False):
-    """The guide of one of a run's areas, or with `proposed` the branch's own text of it, parsed from
-    the copy the runner kept at start. A run that kept none is refused by name: the copy beside its
-    receipt is the served app's to rewrite, and the checks a record lists are never read from it."""
     import egress
     name = egress.kept_proposal(area) if proposed else egress.kept_guide(area + ".md")
     path = _kept_path(receipt_id, name, home)
@@ -1963,7 +1947,8 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             # below refuses it as record-bad-guide-edit rather than this lookup crashing.
             cid = e.get("check_id") if isinstance(e.get("check_id"), str) else None
             edits.append({"check_id": cid, "old": gtext.get(cid, ""), "new": e.get("new"), "why": e.get("why")})
-        own = {c["id"]: c["new"] for c in edited if c["old"] and c["new"]}
+        own = {c["id"]: c["new"] for c in edited
+               if c["old"] and c["new"] and by_id.get(c["id"], {}).get("result") == "pass"}
         for c in checks:
             if c.get("blame") == "guide" and c["id"] in own and c["id"] not in [e["check_id"] for e in edits]:
                 edits.append({"check_id": c["id"], "old": gtext[c["id"]], "new": own[c["id"]],

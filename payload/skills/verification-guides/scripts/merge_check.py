@@ -61,7 +61,7 @@ CLI: merge_check.py verdict <bundle> [--final]
   and asks again,
   since one answer can call for another, and the last time
   with --final, where anything still missing is GitHub unreadable. {"approval": {"edits": [{area, id,
-  old, new}]}} asks for Dan's word on checks the pull request rewrites (#5686): the hook writes
+  old, new, was}]}} asks for Dan's word on checks the pull request rewrites (#5686): the hook writes
   approval.json, {"verdict": covered, refuse or unasked, "reason"}, and asks again. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "ownership" {unowned, ambiguous,
@@ -929,6 +929,7 @@ class _Verdict:
         self.attempted.add(name)
         if not rec["passed"]:
             edits, why = rewritten(rec)
+            settled = settled_by_its_note(rec)
             if edits and how == "older":
                 gpath = next(a["guide"] for a in areas["areas"] if a["name"] == name)
                 same = self.head_wording(name, gpath, edits)
@@ -947,7 +948,7 @@ class _Verdict:
                 bad = [c for c in rec["checks"] + rec["done_when"] if cause(c) == kind]
                 if bad:
                     told = "".join(why.get(c["id"], "") for c in bad)
-                    if any(c["id"] not in why for c in bad):
+                    if any(c["id"] not in settled for c in bad):
                         told += ". " + step
                     self.add(kind, name, "%s %s %s: %s%s" % (
                         at, says, ", ".join(c["id"] for c in bad),
@@ -1667,6 +1668,10 @@ def cause(item):
     return "guide-fault" if item.get("blame") == "guide" else "failing-record"
 
 
+def settled_by_its_note(rec):
+    return {p["id"] for p in rec.get("proposed") or [] if p["new"] is None or p["result"] == "pass"}
+
+
 def rewritten(rec):
     fails = [c for c in rec["checks"] if c["result"] != "pass"]
     tried = {p["id"]: p for p in rec.get("proposed") or []}
@@ -2057,8 +2062,10 @@ def need(slug, number, gh=_gh, home=None):
     if out["held_areas"]:
         then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
                  " new wording, so the merge check"
-                 " holds the merge in either mode until Dan approves that wording: send the merge, and ask him the"
-                 " question its refusal gives." % _named(out["held_areas"]))
+                 " holds the merge in either mode until Dan approves that wording: %ssend the merge, and ask him the"
+                 " question its refusal gives." % (_named(out["held_areas"]), "first settle everything else named here,"
+                                                    " since no question is given until then, and only then "
+                                                    if owed or out["run_areas"] else ""))
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
@@ -2244,6 +2251,8 @@ def _unseen_need(slug, m, gh, home):
         got = need(slug, m["pr"], gh=gh, home=home)
     except v.VerificationError as e:
         return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "; ".join(said for _k, said in e.problems)}}
+    except (OSError, UnicodeError, ValueError, TypeError) as e:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "%s: %s" % (type(e).__name__, e)}}
     if got["head"] != m["head"]:
         return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": (
             "GitHub answered about the head %s, and %s is the one that merged" % (got["head"][:7], m["head"][:7]))}}

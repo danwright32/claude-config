@@ -153,6 +153,18 @@ class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
         checks[0].update(result="fail", note="by date now", blame="guide")
         self.assertFalse(self.record(self.draft(checks=checks))["passed"])
 
+    def test_wording_the_run_did_not_pass_is_never_filled_in_as_the_edit_that_mends_the_guide(self):
+        checks = [{"id": c["id"], "result": "pass", "note": "seen"} for c in self.checks]
+        checks[0].update(result="fail", note="by date now", blame="guide")
+        mended = "The list shows sent invoices by date."
+        for result in ("fail", v.UNREACHED):
+            with self.subTest(result):
+                tried = [{"id": "C1", "result": result, "note": "oldest is on top"}]
+                self.assertIn("record-guide-blame-without-edit", self.refused(self.draft(checks=checks, proposed=tried)))
+                rec = self.record(self.draft(checks=checks, proposed=tried, guide_edits=[
+                    {"check_id": "C1", "new": mended, "why": "it is ordered by date"}]))
+                self.assertEqual([e["new"] for e in rec["guide_edits"]], [mended])
+
     def test_a_check_blamed_on_the_guide_carries_the_branchs_own_edit_when_it_proposes_one(self):
         checks = [{"id": c["id"], "result": "pass", "note": "seen"} for c in self.checks]
         checks[0].update(result="fail", note="by date now", blame="guide")

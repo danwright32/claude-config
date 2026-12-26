@@ -110,8 +110,8 @@ for d in due:
     unseen = mc.unseen_said(d["unseen"])
     if d["kinds"].get(v.TALLY_UNSEEN):
         unseen = (" %s is a pull request merged with no merge check, %s: it counts as would have been refused"
-                  " unless it could have merged as it was: it needed a run and had none, had a file or a guide no"
-                  " run settles, or could not be read.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
+                  " unless it could have merged as it was. It could not where it needed a run and had none, had a"
+                  " file or a guide no run settles, or could not be read.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
     if d["unseen"]["state"] == "uncounted":
         rec = ("Recommended: Keep warn, until those merges are counted: the count is tried again every %d minutes, and"
                " this is asked again once the rate that holds them moves." % (v.TALLY_UNSEEN_RETRY_S // 60))

@@ -122,12 +122,6 @@ deny() {
   exit 0
 }
 
-# THE RECORD OF HIS ANSWERS IS THIS GATE'S TO WRITE (claude-config#3583). An Edit, Write, MultiEdit
-# or NotebookEdit of a file in its folder is refused: by where the path lands on disk once .., a
-# doubled slash, another case, a linked folder and a linked file are followed. A line put there any
-# other way is never believed (lib/lesson-merge.py, A LINE ON THE RECORD IS A POINTER), so this is
-# a tripwire that says so at the write, not the thing that keeps a forged line from counting.
-#
 # THE READINGS OF SCRIPT FILES ARE THE MERGE GATES' TO WRITE, AND SO IS THEIR KEY (claude-config#4337).
 # The same calls are refused the folder of the readings and the key beside it, followed on disk the
 # same way. A reading put there any other way is not taken either: a gate takes only one that ends
@@ -233,12 +227,6 @@ if command -v jq >/dev/null 2>&1; then
   agent_id="$(printf '%s' "$payload" | jq -r '.agent_id // "" | strings' 2>/dev/null)"
 fi
 
-# The record of his answers is this gate's to write. A line put there any other way is never
-# believed (lib/lesson-merge.py, A LINE ON THE RECORD IS A POINTER), so what follows is a tripwire
-# that says so at the write, not the thing that keeps a forged line from counting.
-#
-# A shell command naming the folder, in any case and with a doubled slash or a dot between its two
-# names, which on a Mac's file system are all the same folder (claude-config#3583).
 named="$command"
 while :; do case "$named" in *//*) named="${named//\/\///}" ;; */./*) named="${named//\/.\///}" ;; *) break ;; esac; done
 shopt -s nocasematch

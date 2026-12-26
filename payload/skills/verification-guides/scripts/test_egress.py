@@ -1,7 +1,8 @@
 """Unit tests for egress.py, the egress monitor (claude-config#1571), on any platform.
 
-The end to end cases (a real sandbox, a real report stream, a real merge check) are EgressTests in
-test_run_session_egress.py and run only on a Mac. These drive the monitor's reader and judgment with a
+The end to end cases (a real sandbox, a real report stream, a real merge check) are in
+test_run_session_egress.py, test_run_session_egress_drive.py and test_run_session_setup.py, and run only
+on a Mac. These drive the monitor's reader and judgment with a
 report stream written here, so the rules hold wherever the suite runs.
 """
 
@@ -327,8 +328,8 @@ class ConnectionsToThisMachine(unittest.TestCase):
     monitor cannot tell it from a report for a connection off this machine that had already closed
     while the process held another one, to this machine, on the same port. So it stays unnamed and
     not clean, and the record says what lsof saw. A connection that had closed before lsof could
-    read it keeps its own words. The same rule against a real sandbox is EgressTests in
-    test_run_session_egress.py."""
+    read it keeps its own words. The same rule against a real sandbox is DriveTests in
+    test_run_session_egress_drive.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

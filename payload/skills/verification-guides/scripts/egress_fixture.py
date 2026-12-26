@@ -233,8 +233,6 @@ os.execv("/usr/bin/log", ["log"] + sys.argv[1:])
 '''
 
 
-# The helper browser's executable file name, written out here and never read from egress.py: the
-# cases below must fail if the rule is ever aimed at another name (L721).
 BROWSER = "chrome-headless-shell"
 
 # One connect per "<address>,<port>" argument (UDP) or "<address>,<port>,tcp", saying whether the
@@ -599,19 +597,6 @@ class EgressRun(RunFixture):
             f.write("#!%s -I\n%s" % (sys.executable, FAKE_LOG_DROPPING))
         os.chmod(fake_log, 0o755)
         self.extra_env = dict(self.extra_env, VERIFICATION_EGRESS_LOG=fake_log, FAKE_LOG_DROPS=which)
-
-    # The one refusal (claude-config#3319).
-    # The helper browser a drive call starts asks, before its first address lookup, whether a fixed
-    # public IPv6 address could be reached: a UDP connect to port 443 that sends nothing and that the
-    # monitor could never name, so every run with a browser was not clean. The drive profile refuses
-    # that one kind of connection for that one executable, and each refusal is written into the record.
-    # 198.51.100.1 is TEST-NET-2 and 192.0.2.1 TEST-NET-1: reserved, so no real host is contacted.
-    #
-    # These runs go through the real sandbox too, so they read by the same rule as the four above
-    # (claude-config#3576): what the kernel DID to a connection (the program's own words, in
-    # drive-out) is asserted on every Mac, since no report is needed for it. What the run READ is
-    # asserted in full where every report the monitor asked for arrived, and on a Mac whose receipt
-    # shows one withheld it is unmeasured, or not-clean for whatever was seen, and never clean.
 
     def named_program(self, name):
         """A real executable whose file is called `name` (a copy of perl), and the script it runs."""

@@ -601,7 +601,7 @@ def drive_profile_text(tag, ledger=None):
     machine, TCP and UDP, by the helper browser and by any other program, so a helper that opens a
     page served here never reads clean (claude-config#3700); macOS 26.6.2 reports none of them.
     With the line last this machine is left alone as under serve's profile, the refusal still
-    refuses, and every other route off this machine is still reported. EgressTests in
+    refuses, and every other route off this machine is still reported. DriveTests in
     test_run_session_egress_drive.py pins both halves against a real sandbox."""
     return refusing_profile_text(HELPER_BROWSER_PATH, tag, ledger)
 
