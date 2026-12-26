@@ -125,6 +125,9 @@ FS_CALLS="$SB/gh-calls"; : > "$FS_CALLS"
 cat > "$SB/bin/gh" <<STUBSYNC
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$FS_CALLS"
+case "\${FS_RATE:-}:\$*" in
+  1:*check-runs*) echo "gh: API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1 ;;
+esac
 case "\$*" in
   *check-runs*) echo success ;;
   */status*) echo read ;;
@@ -175,6 +178,10 @@ check "status names the helper that did not load as why the verdict and the clon
 o="$(sync_as "$SCRIPT" B sync SYNC_IN_WATCH=1)"
 check "the same tick from a claude-sync whose floor loads reads the verdict and applies the green head" \
   "grep -q check-runs '$FS_CALLS' && applied one" "$o"
+publish two
+o="$(sync_as "$SCRIPT" B sync SYNC_IN_WATCH=1 FS_RATE=1)"
+check "a tick whose floor loads but whose verdict read is rate limited still tells the person Nothing needs fixing on this Mac" \
+  "! applied two && grep -q 'rate limit' <<< \"\$o\" && grep -q 'Nothing needs fixing on this Mac' <<< \"\$o\"" "$o"
 
 echo ""
 echo "PASS=$pass FAIL=$fail"
