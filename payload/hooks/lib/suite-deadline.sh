@@ -246,10 +246,9 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
 # gives for a suite this shell may not signal, under a sandbox that refuses signals. Could not tell
 # is taken as still running: the suite is watched on to its deadline and its folder is kept, and a
 # suite that has gone still reads as gone, since kill -0 of a pid nobody holds says so even there.
-# A copy with no pid-lock.sh beside it reads a refusal as gone.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  # shellcheck source=pid-lock.sh
-  . "$_suite_deadline_dir/pid-lock.sh" 2>/dev/null
+  # shellcheck source=recorded-pid.sh
+  . "$_suite_deadline_dir/recorded-pid.sh" 2>/dev/null
   command -v pid_running >/dev/null 2>&1 || pid_running(){ kill -0 "$1" 2>/dev/null || return 1; }
   _suite_deadline_not_gone(){ pid_running "$1"; [ "$?" -ne 1 ]; }
 fi
@@ -272,11 +271,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
   # the default poll of 2. Not tied to the poll, which tests shorten (claude-config#1454).
   grace=40
   [ -n "$pidfile" ] && printf '%s\n' "$$" > "$pidfile"
-  # The shared rule for a process seen moments ago whose command line cannot vouch for it
-  # (claude-config#1909). A copy of this file with no recorded-pid.sh beside it, as some fixtures
-  # make, matches by command line alone, which kills less and never more.
-  # shellcheck source=recorded-pid.sh
-  . "$_suite_deadline_dir/recorded-pid.sh" 2>/dev/null
   command -v recorded_pid_young >/dev/null 2>&1 || recorded_pid_young(){ return 1; }
   table(){ ps -axo pid=,ppid=,command= 2>/dev/null; }
   # "pid<TAB>command" for every descendant of $1, read from the process table on stdin.
