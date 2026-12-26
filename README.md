@@ -15472,8 +15472,15 @@ They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections ou
 
 They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
 run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
-once they had left. A new suite starts as the seven do, and the main suite's checks of its own
-source find it by the line that reads `claude-sync-suite-alone.sh`.
+once they had left. `tests/test-drafts-gate-suite-steps.sh` counts those steps in every full run and
+fails past 45,000, naming the files the steps went to, largest first. The ceiling
+leaves 2,070 steps, about a twentieth, for ordinary changes, and stands 3,952 short of the count
+that put main past its cost line on 2026-12-24 (the row `suite-live` of tools/gate-cost-rows.py), so
+the pull request that makes such growth fails before main does. When it fails, move sections of
+the main suite to one of the seven or to a new suite on `claude-sync-suite-alone.sh`, trim
+`claude-sync`, or, where the growth is wanted, set the ceiling again from a new count. A new suite
+starts as the seven do, and the main suite's checks of its own source find it by the line that
+reads `claude-sync-suite-alone.sh`.
 
 The main suite fans its sections out across up to `SUITE_JOBS` processes, four when started by
 hand, and fewer when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82

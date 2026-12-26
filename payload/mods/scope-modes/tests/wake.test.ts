@@ -340,7 +340,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
     expect(p).toMatch(/never left only in the report/)
     expect(p).toMatch(/A picker that comes back unanswered \(dismissed, closed by itself or refused\) is not dropped: keep that item and put it to him again the next time he writes in this session\./)
   })
-  test('a session that does not offer the night\'s proposals says nothing of them', () => {
+  test('a session that does not take up the night\'s proposals says nothing of them', () => {
     expect(p).not.toContain('1.1 ')
     expect(p).not.toContain('2.1 ')
     expect(p).not.toMatch(/No issue or lesson was proposed/)
@@ -353,7 +353,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
   test('none of it uses a dash as punctuation', () => {
     expect(p).not.toMatch(DASHES)
   })
-  test('the session offering the proposals is sent to the report for its own questions too, when the notes could not be read (lessons review)', () => {
+  test('the session taking up the proposals is sent to the report for its own questions too, when the notes could not be read (lessons review)', () => {
     const u = morningPrompt({ worker: true, issues: [], lessons: [], unread: 'EACCES' })
     expect(u).toMatch(/so any question this session noted for Dan is not listed here/)
     expect(u).toMatch(/The night's proposed issues and lessons could not be read \(EACCES\)/)

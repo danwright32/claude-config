@@ -24,8 +24,9 @@
 #      in the night's notes and in the worker's own report rendered from them (#835, #905, #1287).
 #   6. /wake ends it: the record moved aside, the Mac let go, the worker's report finished, the
 #      waking session opening nothing and never naming a report (#4613), and the morning
-#      instruction submitted as a turn of its own, offering the proposed issue (#837) and telling
-#      the session to read the whole night's report, which exists, and judge it for Dan (#4613).
+#      instruction submitted as a turn of its own, giving the session the proposed issue to
+#      file (#837) and telling it to read the whole night's report, which exists, and
+#      judge it for Dan (#4613).
 #
 # The model is a scripted stand-in (tests/sleep-real-engine-model.py, reached through
 # ANTHROPIC_BASE_URL with a key that is not a real one), the way the engine spike answered its error
@@ -626,8 +627,8 @@ MORNING="$(python3 -c "$MORNING_prog" "$HOME/.claude/projects" "$S3" </dev/null)
 [ -n "$MORNING" ] && check "/wake submits the morning instruction as a turn of its own (#837)" ok \
   || check "/wake submits the morning instruction as a turn of its own (#837)" "no turn holding 'Dan is up' in the waking session's transcript; results: $(head -c 300 "$WORK/s3.jsonl.summary")"
 grep -q '1.1 danwright32/sleepdemo: Add goodbye.txt' <<<"$MORNING" \
-  && check "and it offers the worker's proposed issue to the session that files it" ok \
-  || check "and it offers the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
+  && check "and it gives the worker's proposed issue to the session that files it" ok \
+  || check "and it gives the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
 # Dan never reads the report, so the morning has the waking session read the whole night's report
 # and judge it for him (#4613); the file it names exists and holds the night.
 NIGHT_REPORT="${NOTES%.jsonl}.report.md"

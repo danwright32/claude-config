@@ -339,16 +339,6 @@ ps_has_override "$cmd" SKIP_LINUX_CHECK && exit 0
 base="$(ps_base_ref)" || exit 0
 git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || exit 0
 
-# 0 is a pass or an honest nothing-to-do, and 2 is the audit refusing to answer, which is its own
-# problem and not evidence about this push. Only 1 means a section ran on Linux and failed, and 4
-# that the prelude before it failed while no check of its own failed.
-#
-# An exit 0 that says UNMEASURED is neither: the runner could not run, so nothing about this push
-# was judged on Linux. That must be SAID. Measured on 2026-09-21 while timing what a push waits on
-# (claude-config#523): docker is installed on this Mac and its daemon is not running, so this gate
-# returned in 1.5 seconds, silently, on every push, and a push nobody had checked on Linux read
-# exactly like one that passed (L98, L557). The push is still not blocked on a question this
-# machine cannot ask.
 # THE RECORD of how often Linux actually judged a push here (claude-config#529). A gate that stands
 # down on most pushes is close to not being there, and nothing knew: this one judged nothing at all
 # on this Mac between 2026-09-07 and 2026-09-21, because docker was installed and its daemon was
@@ -467,8 +457,9 @@ case "$rc" in
     exit 0 ;;
 esac
 if [ "$rc" -ne 1 ]; then
+  _ls_parts="$(printf '%s\n' "$out" | sed -n 's/^SUITE-PART-UNMEASURED /  /p')"
   case "$out" in
-    *UNMEASURED*)
+    *"That is UNMEASURED, not a pass."*)
       _ls_seen="$(_ls_record stood-down || true)"
       _ls_say "$({
         echo "linux-sections-before-push: nothing in this push was judged on Linux, and that is not a pass."
@@ -481,7 +472,9 @@ if [ "$rc" -ne 1 ]; then
         echo "CI will still ask the question. To ask it here, start Docker Desktop and push again."
       })" ;;
     *"ran on their own and passed"*|*"ran on its own and passed"*)
-      _ls_record judged >/dev/null || true ;;
+      _ls_record judged >/dev/null || true
+      [ -z "$_ls_parts" ] || _ls_say "linux-sections-before-push: the changed sections passed on Linux, except for what they could not measure there:
+$_ls_parts" ;;
   esac
   exit 0
 fi
