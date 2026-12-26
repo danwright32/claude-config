@@ -389,6 +389,8 @@ export type Opts = {
   claims?: string
   /** What `sleep-queue.sh work` prints for each issue, its branch tip and its worktree's checkout (#844, #1119). */
   work?: Record<number, string>
+  commits?: Record<string, number | 'unread'>
+  commitsFail?: string
   /** What pmset says this Mac is drawing power from (#844), or how it fails (#1545). */
   power?: 'ac' | 'battery' | { fails: string }
   /** Another session records the next power change, with this source, just before this one's ln of it (#1545). */
@@ -468,7 +470,7 @@ export type Opts = {
   /** gh issue edit failing, with its stderr (#1279: checking an answered question off). */
   editFails?: string
   /** This session's background agents as Claude Code lists them (#2511): none unless said, or a list that cannot be read. */
-  agents?: { id: string; status: string }[] | { throws: string }
+  agents?: { id: string; status: string; cwd?: string }[] | { throws: string }
   /** The job watcher's job list (#2511), none unless said, or a list it refuses. */
   jobs?: Record<string, unknown>[] | { throws: string }
   /** The running agents the job watcher judged quiet past twenty minutes (#2511), none unless said, or a refusal. */
@@ -608,6 +610,7 @@ export const world = (on: On, o: Opts = {}) => {
     released: [] as string[][],
     releasedBy: [] as string[],
     workAsked: [] as string[],
+    commitsAsked: [] as string[][],
     caffeinated: [] as string[],
     killed: [] as string[],
     /** How many times pmset was asked what the Mac draws from (#1545). */
@@ -900,6 +903,14 @@ export const world = (on: On, o: Opts = {}) => {
         w.workAsked.push(a.slice(2).join(' '))
         return ok(o.work?.[Number(a[3])] ?? 'branch\t\nworktree\t\n')
       }
+      if (a[1] === 'commits') {
+        const folders = a.slice(2)
+        w.commitsAsked.push(folders)
+        if (o.commitsFail) return fail(2, o.commitsFail)
+        const read = folders.flatMap(f => (o.commits?.[f] === undefined ? [] : [{ f, at: o.commits[f] }]))
+        const times = read.flatMap(x => (typeof x.at === 'number' ? [x.at] : []))
+        return ok([...read.filter(x => x.at === 'unread').map(x => `unread\t${x.f}\n`), ...(times.length ? [`commit\t${Math.max(...times)}\n`] : [])].join(''))
+      }
       if (a[1] === 'release') {
         w.released.push(a.slice(2))
         w.releasedBy.push(String(e.init?.env?.SLEEP_NOTE_BY_DRIVER))
@@ -1044,7 +1055,7 @@ export const world = (on: On, o: Opts = {}) => {
       return ok(o.linkedWorktree ? '/main/.git/worktrees/repo\n/main/.git\n' : '/repo/.git\n/repo/.git\n')
     }
     // The wake check's reads (#834): a quiet night unless a test gives one of them its own answer.
-    const said = o.night?.[argv.join(' ')]
+    const said = o.night?.[`GH_TOKEN=${e.init?.env?.GH_TOKEN} ${argv.join(' ')}`] ?? o.night?.[argv.join(' ')]
     if (said !== undefined) return typeof said === 'string' ? ok(said) : fail(1, said.fails)
     if (cmd === 'gh' && a[0] === 'api' && a[1] === 'user') {
       w.order.push('github')
