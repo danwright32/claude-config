@@ -74,9 +74,13 @@ _given_quiet="$(harness_given quiet)"; _given_slow="$(harness_given 0.2)"
   || check "#5677 the harness gives the gate call its 7 s deadline on a quiet Mac and 35 s under a yardstick reading five times slower" "quiet gave ${_given_quiet:-nothing}, five times slower gave ${_given_slow:-nothing}"
 
 NOYARD="$TMPROOT/no-yardstick"; mkdir -p "$NOYARD/lib"
-cp "$DIR/lib/scanners-suite-harness.sh" "$DIR/lib/bounded-run.sh" "$DIR/lib/whole-number.sh" "$DIR/lib/hook-notice.sh" "$DIR/lib/hang-wait.sh" "$NOYARD/lib/"
 printf '%s\n' '#!/usr/bin/env bash' '. "$(dirname "$0")/lib/scanners-suite-harness.sh" || exit 3' "printf 'SUITE-RESULT passed=1 failed=0\n'" > "$NOYARD/test-no-yardstick.sh"
-oNoYard="$(env -u TMPROOT bash "$NOYARD/test-no-yardstick.sh" 2>&1)"; cNoYard=$?
+if oNoYard="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOYARD/lib" scanners-suite-harness.sh 2>&1)"; then
+  rm -f "$NOYARD/lib/wall-yardstick.sh"
+  oNoYard="$(env -u TMPROOT bash "$NOYARD/test-no-yardstick.sh" 2>&1)"; cNoYard=$?
+else
+  cNoYard="none, lib/install-hook-libs.py could not install the harness: $oNoYard"
+fi
 [ "$cNoYard" = 1 ] && grep -q '^FAIL: test-no-yardstick.sh: lib/wall-yardstick.sh is missing' <<< "$oNoYard" \
   && grep -q '^SUITE-RESULT passed=0 failed=1$' <<< "$oNoYard" && ! grep -q 'passed=1' <<< "$oNoYard" \
   && check "#5677 a suite whose harness cannot source lib/wall-yardstick.sh fails loudly rather than running unscaled" ok \
