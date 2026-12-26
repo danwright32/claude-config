@@ -74,6 +74,7 @@ tests/test-moved-to-local.sh
 tests/test-payload-secret-scan.sh
 tests/test-readme-line-length.sh
 tests/test-readme-mods-table.sh
+tests/test-receive-touched-suites.sh
 tests/test-stat-order.sh
 tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh

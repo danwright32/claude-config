@@ -16,6 +16,11 @@ MA="${MERGE_AHEAD_UNDER_TEST:-$DIR/lib/merge-ahead.sh}"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$DIR/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so no wait here has a ceiling. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 sweep_consumed(){
   consumed; put GET "repos/$R/actions/runs?head_sha=$MSQ&event=push&per_page=10" '{"workflow_runs":[{"id":801,"status":"completed"}]}'
@@ -74,19 +79,17 @@ orphan_running; check "#4976 the sweep of an old branch with no entry cancels it
 kill_each "the sweep canceling the run of an old branch with no entry" orphan_running sweep_aged both_entries 1
 check "#4976 the sweep canceling the run of an old branch with no entry is killed at least once" "1" "$([ "$kills" -gt 0 ] && echo 1)"
 
-seen(){ local n="$1" i=0; shift; until "$@"; do [ "$i" -lt "$n" ] || return 1; sleep 0.1; i=$((i + 1)); done; }
-waiting_on_notes(){ ls "$LD"/sweep-unsaid.lock.[0-9]* >/dev/null 2>&1; }
 sweep_wasted
 rm -f "$WORKDIR/hold" "$WORKDIR/hold.held"
 ( MERGE_AHEAD_SWEEP_HOLD="$WORKDIR/hold" sweep > "$WORKDIR/first.out" ) & first=$!
-seen 100 test -e "$WORKDIR/hold.held"
+hang_wait '[ -e "$WORKDIR/hold.held" ]'
 check_eq "#4976 the first sweep stands between its list and its clear" "0" "$?"
 refs '[{"ref":"refs/heads/merge-line/abc","object":{"sha":"'"$T2"'"}}]'
 put GET "repos/$R/git/commits/$T2" '{"committer":{"date":"2033-05-18T03:00:00Z"}}'
 put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" '{"workflow_runs":[{"id":555,"head_branch":"merge-line/abc","status":"completed"}]}'
 put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
 ( SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep > "$WORKDIR/second.out" ) & second=$!
-seen 50 waiting_on_notes
+hang_wait 'ls "$LD"/sweep-unsaid.lock.[0-9]* >/dev/null 2>&1'
 check_eq "#4976 the second sweep stands waiting on the notes the first holds" "0" "$?"
 : > "$WORKDIR/hold"
 wait "$first"; wait "$second"

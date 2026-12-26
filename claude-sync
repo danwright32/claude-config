@@ -15144,7 +15144,7 @@ COVERS
            # Said out loud rather than passed over. The coverage ratchet is what GATES an uncovered
            # hook; what this must not do is publish one having run nothing and read the same as a
            # send whose suites all passed (L98).
-           printf 'U\t-\t%s\n' "$base"
+           printf 'U\t%s\t%s\n' "$f" "$base"
          fi ;;
     esac
   done > "$pairs" 2>/dev/null <<LOOP_INPUT
@@ -15202,7 +15202,7 @@ $loop_input
 LOOP_INPUT
   printf '%s' "$rn_more" | grep . >> "$pairs" 2>/dev/null || true
 
-  uncovered="$(awk -F'\t' '$1=="U"{print $3}' "$pairs" 2>/dev/null | sort -u | tr '\n' ' ')"
+  uncovered="$(awk -F'\t' '$1=="U"{u[$2]=$3} $1=="D"{s[$2]=1} $1=="C"{c[$2,$3]=1} END{for(k in c){split(k,p,SUBSEP); if(!(p[1] in s)) delete u[p[2]]} for(k in u) print u[k]}' "$pairs" 2>/dev/null | sort -u | tr '\n' ' ')"
 
   # Taken BEFORE anything is held back, because holding back rewrites the index, and the verdict
   # has to be remembered against what was actually judged.

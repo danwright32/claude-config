@@ -1511,7 +1511,7 @@ out_c1="$(HOOK_TESTS_ROOT="$CK" HOOK_TESTS_TIMINGS="$CKSTORE" HOOK_TESTS_BUDGET=
   && check "#219 a first run, with no counts to compare against, passes" ok \
   || check "#219 a first run, with no counts to compare against, passes" "exit=$code_c1 out=$out_c1"
 case "$out_c1" in
-  *"check counts compared against the last run for 0 of 2 suite(s)"*)
+  *"check counts compared against their records for 0 of 2 suite(s)"*)
     check "#219 and it says it had no stored count for any of them" ok ;;
   *)
     check "#219 and it says it had no stored count for any of them" "out=$out_c1" ;;
@@ -1532,7 +1532,7 @@ out_c2="$(HOOK_TESTS_ROOT="$CK" HOOK_TESTS_TIMINGS="$CKSTORE" HOOK_TESTS_BUDGET=
   && check "#219 a drop is reported, not failed: counts legitimately fall when tests are deleted" ok \
   || check "#219 a drop is reported, not failed: counts legitimately fall when tests are deleted" "exit=$code_c2 out=$out_c2"
 case "$out_c2" in
-  *"check counts compared against the last run for 2 of 2 suite(s)"*)
+  *"check counts compared against their records for 2 of 2 suite(s)"*)
     check "#219 and the second run says it had a count for both" ok ;;
   *)
     check "#219 and the second run says it had a count for both" "out=$out_c2" ;;
@@ -1568,7 +1568,7 @@ out_c4="$(HOOK_TESTS_ROOT="$CK" HOOK_TESTS_TIMINGS= HOOK_TESTS_BUDGET=4 bash "$R
   && check "#219 an empty HOOK_TESTS_TIMINGS turns the comparison off and the run still passes" ok \
   || check "#219 an empty HOOK_TESTS_TIMINGS turns the comparison off and the run still passes" "exit=$code_c4 out=$out_c4"
 case "$out_c4" in
-  *"check counts compared against the last run for 0 of 2 suite(s)"*)
+  *"check counts compared against their records for 0 of 2 suite(s)"*)
     check "#219 and a run with the store off says it compared nothing" ok ;;
   *)
     check "#219 and a run with the store off says it compared nothing" "out=$out_c4" ;;
@@ -1589,11 +1589,40 @@ case "$order_c5" in "test-shrinker.sh "*) c5_ok=1 ;; esac
   && check "#219 a record written before counts existed still orders the launches by its seconds" ok \
   || check "#219 a record written before counts existed still orders the launches by its seconds" "exit=$code_c5 launch order was '$order_c5'"
 case "$out_c5" in
-  *"check counts compared against the last run for 0 of 2 suite(s)"*)
+  *"check counts compared against their records for 0 of 2 suite(s)"*)
     check "#219 and it carries no count, so nothing is compared against it" ok ;;
   *)
     check "#219 and it carries no count, so nothing is compared against it" "out=$out_c5" ;;
 esac
+
+CKP="$TMPROOT/checks-part"
+CKPSTORE="$TMPROOT/checks-part-store"
+mkdir -p "$CKP/suites" "$CKPSTORE"
+parted_drop(){   # parted_drop <checks> <part>... -> what the run says of a drop
+  local n="$1" p; shift
+  { printf '#!/usr/bin/env bash\n'
+    for p in "$@"; do printf 'echo "SUITE-PART-UNMEASURED %s"\n' "$p"; done
+    printf 'echo "SUITE-RESULT passed=%s failed=0"\n' "$n"; } > "$CKP/suites/test-parted.sh"
+  chmod +x "$CKP/suites/test-parted.sh"
+  HOOK_TESTS_ROOT="$CKP" HOOK_TESTS_TIMINGS="$CKPSTORE" HOOK_TESTS_BUDGET=4 bash "$RUNNER" "$CKP/suites" 2>&1 \
+    | sed -n 's/.*\(ran fewer checks than its record: [0-9]* now, [0-9]* then\).*/\1/p'
+}
+ckp_first="$(parted_drop 30 "#1 the case no Mac here runs, at a load of 4.2")"
+ckp_drop="$(parted_drop 12 "#1 the case no Mac here runs, at a load of 11.9")"
+ckp_after="$(parted_drop 12 "#1 the case no Mac here runs, at a load of 3")"
+[ "$ckp_first|$ckp_drop|$ckp_after" = "|ran fewer checks than its record: 12 now, 30 then|" ] \
+  && check "#5664 a suite that leaves the same part unmeasured every run says its drop once" ok \
+  || check "#5664 a suite that leaves the same part unmeasured every run says its drop once" "it said '$ckp_first', '$ckp_drop' and '$ckp_after'"
+ckp_more="$(parted_drop 5 "#1 the case no Mac here runs, at a load of 3" "#2 the case no Mac here runs, at a load of 3")"
+ckp_still="$(parted_drop 5 "#1 the case no Mac here runs, at a load of 3" "#2 the case no Mac here runs, at a load of 3")"
+[ "$ckp_more|$ckp_still" = "ran fewer checks than its record: 5 now, 12 then|ran fewer checks than its record: 5 now, 12 then" ] \
+  && check "#5664 one that leaves another part unmeasured too keeps the recorded count" ok \
+  || check "#5664 one that leaves another part unmeasured too keeps the recorded count" "it said '$ckp_more' and '$ckp_still'"
+ckp_fewer="$(parted_drop 4)"
+ckp_whole="$(parted_drop 4)"
+[ "$ckp_fewer|$ckp_whole" = "ran fewer checks than its record: 4 now, 12 then|" ] \
+  && check "#5664 and one that measured everything replaces it" ok \
+  || check "#5664 and one that measured everything replaces it" "it said '$ckp_fewer' and '$ckp_whole'"
 
 # ---------------------------------------------------------------------------
 # A timing that measured a REFUSAL is not a measurement (claude-config#229).

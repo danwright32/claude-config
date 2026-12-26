@@ -101,7 +101,9 @@ q_pick(){ printf '%s\n' "$1" > "$Q/changed"; touched_suites_pick "$Q" "$Q/root" 
 q_said(){ awk -F'\t' -v s="$1" '$1 == s { print $2 }' "$Q/chosen"; }
 q_check(){ check "$1" "[ $q_rc -eq 0 ] && [ \"\$(q_said '$2')\" = '$3' ]" "rc=$q_rc; $(cat "$Q/chosen")"; }
 : > "$Q/tree"; : > "$Q/paths"
-printf 'timer(){ bash "$LIB/timer.sh"; }\n' | q_file hooks/lib/all-load.sh
+printf 'timer(){ bash "$LIB/timer.sh"; }\n. "${BASH_SOURCE[0]%%all-load.sh}./under.sh" 2>/dev/null || exit 1\n' | q_file hooks/lib/all-load.sh
+printf '. "$HERE/lib/under-that.sh"\n. "$HERE/lib/under-gone.sh"\n' | q_file hooks/lib/under.sh
+printf 'echo under that\n' | q_file hooks/lib/under-that.sh
 printf 'echo gated\n' | q_file hooks/gated.sh
 printf 'echo timer\n' | q_file hooks/lib/timer.sh
 printf 'echo tool\n' | q_file tool
@@ -110,6 +112,15 @@ printf 'echo deep\n' | q_file hooks/lib/deep.sh
 printf '# bash "$HERE/gated.sh" is what this helps with\nsay(){ echo "gated.sh, lib/gated.sh and hooks/gated.sh are named here"; }\n' | q_file hooks/lib/notes.sh
 printf '. "$HERE/lib/harness.sh"\n' | q_suite hooks/test-harness.sh
 printf 'H="$HERE/lib/harness.sh"\nsource "$H"\n' | q_suite hooks/test-by-variable.sh
+printf '. "${BASH_SOURCE[0]%%strip.sh}./harness.sh" 2>/dev/null || {\n  echo "strip.sh"\n}\n' | q_file hooks/lib/strip.sh
+printf '. "$HERE/lib/strip.sh"\n' | q_suite hooks/test-by-strip.sh
+printf 'load(){\n  local said="" lib="${BASH_SOURCE[0]%%second.sh}./harness.sh"\n  . "$lib" || echo "gone.sh"\n}\n' | q_file hooks/lib/second.sh
+printf '. "$HERE/lib/second.sh"\n' | q_suite hooks/test-by-second.sh
+printf 'L="$HERE/lib/harness.sh"\nout="$(bash -c \047. "$1"; . "$2" && say\047 _ "$HERE/lib/notes.sh" "$L")"\n' | q_suite hooks/test-by-argument.sh
+printf 'bash -c \047. "$1" && say "it stands"\047 _ "$HERE/lib/harness.sh" "$HERE/lib/notes.sh"\n' | q_suite hooks/test-by-first-argument.sh
+printf 'out="$(bash -c \047. "$1" && say\047 _ "$HERE/lib/notes.sh" "$HERE/lib/harness.sh")"\n' | q_suite hooks/test-unsourced-argument.sh
+printf 'cat > "$BIN/tool" <<\047EOS\047\n. "$HANDED"\nEOS\nHANDED="$HERE/lib/harness.sh" bash "$BIN/tool"\n' | q_suite hooks/test-by-later-variable.sh
+printf '. "$(cd "$(dirname "$HERE/notes.sh")" && pwd)/lib/har""ness.sh"\n' | q_suite hooks/test-by-folder.sh
 printf 'for l in notes harness; do\n  . "$HERE/lib/$l.sh"\ndone\n' | q_suite hooks/test-by-loop.sh
 printf '# . "$HERE/lib/harness.sh"\necho "lib/harness.sh is not loaded here"\n' | q_suite hooks/test-comment.sh
 printf '. "$HERE/lib/notes.sh"\n' | q_suite hooks/test-notes.sh
@@ -118,6 +129,7 @@ printf 'SUITE_PART=2 exec bash "$here/test-tool.sh"\n' | q_suite tests/test-tool
 printf 'echo "bash test-tool.sh"\n' | q_suite tests/test-tool-said.sh
 printf 'for f in claude other/tool; do\n  run "bash $REPO/$f"\ndone\n' | q_suite hooks/test-tool-by-loop.sh
 printf 'bash "$HERE/lib/all-load.sh" 5\n' | q_suite hooks/test-all-load.sh
+printf 'bash -c \047. "$1"; timer\047 _ "$HERE/lib/all-load.sh"\n' | q_suite hooks/test-all-load-handed.sh
 : > "$Q/root/other"
 
 q_pick hooks/gated.sh
@@ -125,6 +137,13 @@ q_check "#5690 a suite that drives a changed hook through a library it sources i
   hooks/test-harness.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
 q_check "#5690 and one that sources the library by a variable" hooks/test-by-variable.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
 q_check "#5690 and one that sources it from a list" hooks/test-by-loop.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 and one whose library strips its own name off its path to source it" hooks/test-by-strip.sh "reaches hooks/gated.sh through hooks/lib/strip.sh"
+q_check "#5690 and one whose library sources it by the second variable a line sets" hooks/test-by-second.sh "reaches hooks/gated.sh through hooks/lib/second.sh"
+q_check "#5690 and one that sources it from a folder worked out from another script's name" hooks/test-by-folder.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 and one that sources it in a script it hands the path to" hooks/test-by-argument.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 and one whose handed script opens by sourcing it" hooks/test-by-first-argument.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+q_check "#5690 but not one whose script is handed it and sources another" hooks/test-unsourced-argument.sh ""
+q_check "#5690 and one that sets the variable after the line that sources it" hooks/test-by-later-variable.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
 q_check "#5690 a suite that only names the library in a comment and a message is not" hooks/test-comment.sh ""
 q_check "#5690 nor one whose library only names the hook in a comment and a message" hooks/test-notes.sh ""
 q_pick hooks/lib/deep.sh
@@ -138,9 +157,17 @@ q_check "#5690 one that only says that suite's name is not" tests/test-tool-said
 q_check "#5690 a path built from a list that holds the file is a mention of it" hooks/test-tool-by-loop.sh "names tool"
 q_pick hooks/lib/timer.sh
 check "#5690 what a library every suite loads runs chooses no suite" "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen")"
+q_pick hooks/lib/under-that.sh
+check "#5690 nor does what that library sources, which is listed beside it instead, with what that sources" \
+  "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ] && [ \"\$(LC_ALL=C sort '$Q/everywhere.sources' | tr '\n' ' ')\" = 'hooks/lib/under-that.sh hooks/lib/under.sh ' ]" "$(cat "$Q/chosen" "$Q/everywhere.sources" 2>&1)"
+{ cat "$Q/tree"; echo hooks/lib/under-gone.sh; } > "$Q/tree.base"; echo hooks/lib/under-gone.sh > "$Q/deleted"
+q_pick hooks/lib/under-that.sh
+check "#5690 a file the change deletes and a library there still sources is listed too" \
+  "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ] && grep -qx hooks/lib/under-gone.sh '$Q/everywhere.sources'" "$(cat "$Q/chosen" "$Q/everywhere.sources" 2>&1)"
+: > "$Q/deleted"
 q_pick hooks/lib/all-load.sh
-check "#5690 and a change to that library chooses only the suite that tests it" \
-  "[ $q_rc -eq 0 ] && [ \"\$(cut -f1 '$Q/chosen')\" = hooks/test-all-load.sh ]" "$(cat "$Q/chosen")"
+check "#5690 and a change to that library chooses only the suites that test it, by running it or in a script handed its path" \
+  "[ $q_rc -eq 0 ] && [ \"\$(cut -f1 '$Q/chosen' | tr '\n' ' ')\" = 'hooks/test-all-load-handed.sh hooks/test-all-load.sh ' ]" "$(cat "$Q/chosen")"
 cp "$Q/paths" "$Q/paths.all"; printf 'hooks/test-harness.sh\n' > "$Q/paths"
 q_pick hooks/lib/timer.sh
 check "#5690 which library every suite loads is told from every suite there is, not the ones asked about" \
@@ -226,6 +253,9 @@ while read -r f; do
   check "#5662 #5659 #5690 a change to $f chooses every suite known to test it" "[ -z '$missed' ]" "not chosen: $missed"
 done < "$R/changed"
 check "#5690 the library every suite loads is found, and only it" "[ \"\$(cat '$R/everywhere')\" = lib/suite-deadline.sh ]" "$(cat "$R/everywhere")"
+for f in lib/suite-isolation.sh lib/whole-number.sh lib/load-average.sh lib/recorded-pid.sh; do
+  check "#5690 $f, which it sources, is listed beside it" "grep -qx '$f' '$R/everywhere.sources'" "$(cat "$R/everywhere.sources" 2>&1)"
+done
 n="$(awk -F'\t' '$2 == "lib/suite-deadline.sh"' "$R/got" | grep -c .)"
 check "#5690 and a change to it chooses only the few suites that run it" "[ '$n' -le 40 ]" "$n chosen"
 check "#5690 every library a suite sources here could be read" "[ ! -s '$R/unread' ]" "$(cat "$R/unread")"

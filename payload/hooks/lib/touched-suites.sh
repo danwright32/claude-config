@@ -14,38 +14,80 @@ touched_suites_keys(){
 
 touched_suites_facts(){
   tr '\n' '\0' | LC_ALL=C xargs -0 awk -v root="${2%/}/" '
-    function sh_name(s) { return match(s, /[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\.sh/) ? substr(s, RSTART, RLENGTH) : "" }
+    function word(s,   n, i, c, st, top, opened) {
+      n = length(s); st = ""; opened = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1); top = substr(st, length(st), 1)
+        if (top == "\047") { if (c == "\047") st = substr(st, 1, length(st) - 1); continue }
+        if (c == "\\") { i++; continue }
+        if (c == "\"" && top == "\"") { st = substr(st, 1, length(st) - 1); continue }
+        if (c == "\"" || (c == "\047" && top != "\"")) { if (st == "") opened = i; st = st c; continue }
+        if (c == "$" && substr(s, i + 1, 1) == "(") { if (st == "") opened = i; st = st ")"; i++; continue }
+        if (c == "$" && substr(s, i + 1, 1) == "{") { if (st == "") opened = i; st = st "}"; i++; continue }
+        if (c == "(" && top == ")") { st = st ")"; continue }
+        if (c != "" && c == top) { st = substr(st, 1, length(st) - 1); continue }
+        if (st == "" && c ~ /[ \t;&|()<>]/) break
+      }
+      took = (st != "" && opened > 1) ? opened - 1 : i - 1; s = substr(s, 1, took)
+      gsub(/[$][{][^{}%#:]*[%#][^{}]*[}]/, "", s); gsub(/["\047\\]/, "", s)
+      return s
+    }
+    function sh_name(s,   name) {
+      name = ""
+      while (match(s, /[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*\.sh/)) { name = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
+      return name
+    }
     function say(kind, what) { if (!((kind, what) in said)) { said[kind, what] = 1; print kind "\t" me "\t" what } }
-    function edges_for(kind, name, tail,   n, i, w) {
-      if (!(name in words)) return
-      n = split(words[name], w, " ")
+    function edges_from(kind, list, tail,   n, i, w) {
+      n = split(list, w, " ")
       for (i = 1; i <= n; i++) if ((w[i] tail) ~ /\.sh$/) say(kind, w[i] tail)
     }
-    function edge(kind, rest,   tok, name, tail) {
-      if (match(rest, /^["\047]?[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?["\047]?([ \t;)&|]|$)/) \
-          || match(rest, /^[^ \t]*\/[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?(\.sh)?["\047]?([ \t;)&|]|$)/)) {
-        tok = substr(rest, 1, RLENGTH); tail = (tok ~ /\.sh/) ? ".sh" : ""
+    function edges_for(kind, name, tail) { wanted[name, kind, tail] = 1; if (name in words) edges_from(kind, words[name], tail) }
+    function gives(name, list,   k, w) {
+      words[name] = words[name] " " list
+      for (k in wanted) { split(k, w, SUBSEP); if (w[1] == name) edges_from(w[2], list, w[3]) }
+    }
+    function edge(kind, rest,   tok, n, name) {
+      tok = word(rest)
+      if (tok !~ /^[$][{]?[0-9]+[}]?$/) { point(kind, tok); return }
+      gsub(/[^0-9]/, "", tok); n = index(rest, "\047"); if (!n) return
+      rest = substr(rest, n + 1)
+      for (n = 0; n <= tok + 0; n++) { sub(/^[ \t]+/, "", rest); name = word(rest); if (!took) return; rest = substr(rest, took + 1) }
+      point(kind, name)
+    }
+    function point(kind, tok,   name, tail) {
+      if (tok ~ /(^|\/)[$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?(\.sh)?$/) {
+        tail = (tok ~ /\.sh$/) ? ".sh" : ""
         while (match(tok, /[$][{]?[A-Za-z_][A-Za-z0-9_]*/)) { name = substr(tok, RSTART, RLENGTH); tok = substr(tok, RSTART + RLENGTH) }
         gsub(/[${]/, "", name); edges_for(kind, name, tail); return
       }
-      tok = sh_name(rest)
+      tok = sh_name(tok)
       if (tok != "") say(kind, tok)
     }
     FILENAME == ARGV[1] { split($0, f, "\t"); if (f[2] != "") { key[++nk] = "/" f[2] }; next }
-    FNR == 1 { me = substr(FILENAME, length(root) + 1); split("", said); split("", words) }
+    FNR == 1 { me = substr(FILENAME, length(root) + 1); split("", said); split("", words); split("", wanted) }
     { code = ($0 !~ /^[ \t]*#/); sources = 0 }
     code && match($0, /(^|[ \t;])for [A-Za-z_][A-Za-z0-9_]* in /) {
       list = substr($0, RSTART + RLENGTH); name = substr($0, RSTART, RLENGTH)
       sub(/^.*for /, "", name); sub(/ in $/, "", name); sub(/;.*$/, "", list); gsub(/["\047]/, "", list)
-      words[name] = words[name] " " list
+      gives(name, list)
     }
-    code && index($0, ".sh") && match($0, /(^|[ \t;(])[A-Za-z_][A-Za-z0-9_]*=/) {
-      name = substr($0, RSTART, RLENGTH); gsub(/[ \t;(=]/, "", name); list = sh_name(substr($0, RSTART + RLENGTH))
-      if (list != "") words[name] = words[name] " " list
+    code && index($0, ".sh") {
+      rest = $0
+      while (match(rest, /(^|[ \t;(])[A-Za-z_][A-Za-z0-9_]*=/)) {
+        name = substr(rest, RSTART, RLENGTH); gsub(/[ \t;(=]/, "", name); rest = substr(rest, RSTART + RLENGTH)
+        if (!index(rest, ".sh")) break
+        list = sh_name(word(rest))
+        if (list != "") gives(name, list)
+      }
     }
     code && (index($0, ". ") || index($0, "source")) {
       rest = $0
-      while (match(rest, /(^|[;&|{( \t])(\.|source)[ \t]+/)) { sources = 1; rest = substr(rest, RSTART + RLENGTH); edge("sources", rest) }
+      while (match(rest, /(^|[;&|{( \t]|[ \t]-[a-z]*c[ \t]+["\047])(\.|source)[ \t]+/)) {
+        handed = (substr(rest, RSTART, RLENGTH) ~ /["\047]/); rest = substr(rest, RSTART + RLENGTH)
+        if (!handed && word(rest) !~ /^[$][{]?[0-9]+[}]?$/) sources = 1
+        edge("sources", rest)
+      }
     }
     code && index($0, "exec") {
       rest = $0
@@ -78,7 +120,7 @@ touched_suites_pick(){
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
   awk -v why="changed by $by" 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\t" why }' "$d/changed" "$d/paths" > "$d/chosen" || return 4
-  : > "$d/scan"; : > "$d/absent"; : > "$d/unread"; : > "$d/everywhere"; : > "$d/pairs"
+  : > "$d/scan"; : > "$d/absent"; : > "$d/unread"; : > "$d/everywhere"; : > "$d/everywhere.sources"; : > "$d/pairs"
   awk 'NF && (FILENAME == ARGV[1] || /\.sh$/) && !seen[$0]++' "$d/paths" "$d/tree" > "$d/read" || return 4
   while IFS= read -r s; do
     if [ -r "$root$s" ]; then printf '%s\n' "$root$s" >> "$d/scan"; else printf '%s\n' "$s" >> "$d/absent"; fi
@@ -90,13 +132,29 @@ touched_suites_pick(){
     : > "$d/facts"
   fi
   awk -F'\t' -v d="$d" -v by="$by" '
-    function resolve(name,   c, n, i, j, suf) {
+    function hold(ends, p,   c, n, i, suf) {
+      n = split(p, c, "/"); suf = ""
+      for (i = n; i >= 1; i--) { suf = c[i] (suf == "" ? "" : "/" suf); ends[suf] = ends[suf] (ends[suf] == "" ? "" : "\t") p }
+    }
+    function resolve(ends, name,   c, n, i, j, suf) {
       n = split(name, c, "/")
       for (i = 1; i <= n; i++) {
         suf = c[i]; for (j = i + 1; j <= n; j++) suf = suf "/" c[j]
         if (suf in ends) return ends[suf]
       }
       return ""
+    }
+    function under(q,   todo, head, tail, p, n) {
+      todo[1] = q; head = 1; tail = 1
+      while (head <= tail) {
+        p = todo[head++]
+        for (n = 1; n <= out[p]; n++) if (!((p, n) in walked)) {
+          walked[p, n] = 1; todo[++tail] = target[p, n]
+          if (!(target[p, n] in everywhere)) listed[target[p, n]] = 1
+        }
+        n = split(missing[p], gone_too, "\t")
+        for (; n >= 1; n--) listed[gone_too[n]] = 1
+      }
     }
     function is_suite(p) { return p ~ /(^|\/)test-[^\/]*\.sh$/ && p !~ /(^|\/)[^\/]*fixtures\// }
     function why(i) { return file[i] (gone[i] ? ", which " by " deletes" : "") }
@@ -121,14 +179,16 @@ touched_suites_pick(){
       }
     }
     FILENAME == d "/tree" { if (is_suite($0)) suite[$0] = 1
-      if ($0 ~ /\.sh$/) { n = split($0, c, "/"); suf = ""; for (i = n; i >= 1; i--) { suf = c[i] (suf == "" ? "" : "/" suf); ends[suf] = ends[suf] (ends[suf] == "" ? "" : "\t") $0 } }
+      if ($0 ~ /\.sh$/) hold(ends, $0)
       next }
+    FILENAME == d "/keys" && $3 == "deleted" { hold(lost, $1) }
     FILENAME == d "/keys" { if ($2 != "") { nk++; file[nk] = $1; gone[nk] = ($3 == "deleted"); at[$1] = nk }; next }
     FILENAME == d "/absent" { absent[$0] = 1; delete suite[$0]; next }
     FILENAME == d "/chosen" { done[$1] = 1; next }
     FILENAME == d "/facts" {
       if ($1 != "sources" && $1 != "becomes") { fact[$1, $2, $3] = 1; next }
-      n = split(resolve($3), r, "\t")
+      n = split(resolve(ends, $3), r, "\t")
+      if (!n && (list = resolve(lost, $3)) != "") missing[$2] = missing[$2] (missing[$2] == "" ? "" : "\t") list
       for (i = 1; i <= n; i++) {
         if (r[i] == $2 || (($2, r[i]) in linked) || ($1 == "becomes" && !is_suite(r[i]))) continue
         linked[$2, r[i]] = 1; target[$2, ++out[$2]] = r[i]
@@ -138,6 +198,8 @@ touched_suites_pick(){
     FILENAME == d "/paths" && !counted {
       counted = 1; for (s in suite) total++
       for (q in loads) if (total > 1 && loads[q] * 10 >= total * 9) { everywhere[q] = 1; print q > (d "/everywhere") }
+      for (q in everywhere) under(q)
+      for (q in listed) print q > (d "/everywhere.sources")
     }
     $0 != "" { judge($0) }
   ' "$d/tree" "$d/keys" "$d/absent" "$d/chosen" "$d/facts" "$d/paths" > "$d/picked" || return 4

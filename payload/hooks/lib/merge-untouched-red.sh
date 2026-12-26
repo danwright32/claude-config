@@ -17,29 +17,6 @@
 #
 # Sourced. Defines functions and their state, and runs nothing.
 
-# A RED THE PULL REQUEST DID NOT CAUSE (claude-config#4777). The stop on a behind head with a failed
-# job also catches reds no commit on the branch can fix: a flaky suite, or a base broken since fixed.
-# So a red is read as not this pull request's, and the head updated past it (or, up to date, its
-# failed jobs rerun once, see untouched_rerun), only when every one of these holds, and stops as
-# before otherwise:
-#   - every failed job FAILED (never timed out or failed to start), its run's latest attempt has no
-#     job timed out, and the job has exactly one failed step;
-#   - every canceled job of that attempt carries GitHub's note that a newer run of its concurrency
-#     group superseded it, and no note that it reached its time limit (GitHub may report a job that
-#     reached its time limit as canceled, so a cancel with any other note is read as not knowing);
-#   - every failed job carries the runner's note naming its failed suites, or the fan in's note that
-#     it is red only because a part of the same run was, beside a job of that run carrying the first
-#     (lib/suites-failed-note.sh); a note naming anything but a suite is not knowing;
-#   - main's latest finished run of each workflow concerned passed (a canceled or skipped run is
-#     passed over), so main is green for every suite, the named ones included;
-#   - none of the suites is one the pull request touches, read by the one rule the untested step
-#     uses (lib/touched-suites.sh) against the head's tree, fetched into a clone of its own, and
-#     every file it changes or deletes is one a suite could name (a file the rule cannot key leaves
-#     what it touches unread);
-#   - the pull request has not had that kind of pass already (see uc_spent).
-# Nothing here ever merges: block-red-merge.sh judges the newest run of every check, as always.
-# Judged once per head. Returns 0 (sets uc_said, uc_runs, uc_suites), 1 (sets uc_why), or 5 when
-# GitHub paused this session's reads, which decides nothing.
 uc_for=""; uc_rc=1; uc_why=""; uc_said=""; uc_runs=""; uc_suites=""; uc_pass_for=""
 uc_no(){ uc_why="$1"; uc_rc=1; uc_for="$head"; uc_cleanup; return 1; }
 uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 to look again, or uc_no
@@ -169,10 +146,10 @@ untouched_red(){
     uc_no "this pull request touches $(awk -F'\t' '{ n = split($1, p, "/"); print p[n] " (" $2 ")" }' "$uc_dir/chosen" | uc_join)"
     return 1
   fi
-  loaded="$(awk 'FILENAME == ARGV[1] { every[$0] = 1; next } ($0 in every)' "$uc_dir/everywhere" "$uc_dir/changed" "$uc_dir/deleted")" \
-    || { uc_no "whether #$pr changes a library nearly every suite sources could not be read at ${head:0:7}"; return 1; }
+  loaded="$(awk 'FILENAME == ARGV[1] || FILENAME == ARGV[2] { every[$0] = 1; next } ($0 in every)' "$uc_dir/everywhere" "$uc_dir/everywhere.sources" "$uc_dir/changed" "$uc_dir/deleted")" \
+    || { uc_no "whether #$pr changes a library nearly every suite sources, itself or through another, could not be read at ${head:0:7}"; return 1; }
   if [ -n "$loaded" ]; then
-    uc_no "this pull request changes $(printf '%s\n' "$loaded" | uc_join), which nearly every suite sources, so the red may be its own"
+    uc_no "this pull request changes $(printf '%s\n' "$loaded" | uc_join), which nearly every suite sources, itself or through another library, so the red may be its own"
     return 1
   fi
   if [ -s "$uc_dir/cannot" ]; then

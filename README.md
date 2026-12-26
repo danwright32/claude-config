@@ -6518,7 +6518,9 @@ A job canceled because a newer run of its concurrency group superseded it, as Gi
 job says, is not a stop. Anything else stops as before: a job timed out or failed to start, a job
 of the run canceled for any other reason (GitHub may report a job that reached its time limit as
 canceled), a job with no note or more than one failed step, a note naming anything but a suite,
-main red, a suite the pull request touches, a changed file no suite can name alone, or a pull
+main red, a suite the pull request touches, a change to a library nearly every suite sources or to
+one that library sources in turn (`lib/suite-deadline.sh` and what it loads), a library a failed
+suite sources that could not be read, a changed file no suite can name alone, or a pull
 request that has had its update or rerun, and the stop names which. Nothing here merges:
 `block-red-merge.sh` still needs every check green. Each update or rerun past such a red is also
 written to the merge timings record (`untouched_red`, with its runs and suites, FLAKY marks kept),
@@ -13324,7 +13326,9 @@ the gate follows each suite into what it names; when the line started one suite,
 66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
-standard deviation over three, since nine runs make a single window). A row with no line yet can be
+standard deviation over three, since nine runs make a single window). Those nine runs judged the
+line that started the one suite, before its cost cases were split into three more, and none of them
+judged the line of four. A row with no line yet can be
 put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
 reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
@@ -15447,7 +15451,10 @@ time measured at a larger share than the recorded one does not replace it, unles
 fewer checks than the record, as it does once a suite is split: that run is recorded at its own time
 (#5664). A run that failed, or left a part unmeasured, can count fewer checks too: it is held to the
 rule like any other and leaves the recorded count as it was, so the next clean run still sees the
-drop. A larger share only keeps the figure within
+drop. A suite that leaves the same part unmeasured on every run here would otherwise be held to its
+old count for good, so a record also names the parts its run left unmeasured (a checksum of each,
+with the numbers in its text left out), and a run that passed and left only those parts unmeasured is
+recorded like a clean one. A larger share only keeps the figure within
 what it proves: more slots never make a suite slower, so the figure is at least the new time, read
 as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
 `r`, so the figure is at most the new time, read as one second more than its reading, times that

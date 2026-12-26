@@ -19820,8 +19820,9 @@ check "#5690 and the library is published" "grep -q timed '$SLR/payload/hooks/li
 mv "$SLH/hooks/lib/gated-harness.sh" "$SLH/hooks/lib/gated-moved.sh"
 out_5690c="$(sl_send)"
 dbg "#5690 send of a renamed library: $out_5690c"
-check "#5690 (fixture) the rename is published as one" "git -C '$SLR' log -1 -M --name-status --format= | grep -q '^R.*lib/gated-harness.sh.*lib/gated-moved.sh'"
+check "#5690 (fixture) the rename is published as one" "git -C '$SLR' log -1 -M --name-status --format= > '$WORK/5690-renamed' && grep -q '^R.*lib/gated-harness.sh.*lib/gated-moved.sh' '$WORK/5690-renamed'"
 check "#5690 a renamed library runs the suite that reached its old name through another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5690 and is not said to have no suite covering it" "! line_has \"\$out_5690c\" 'NO SUITE covers' 'gated-moved.sh'"
 printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-moved.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
 sl_send > /dev/null
 touch "$WORK/sendlib-outer-fails"
@@ -20076,13 +20077,6 @@ SYNC_NO_HOOK_TESTS=1
 
 
 section "== a send runs the whole tree scans its changes fall under (claude-config#809) =="
-# The send gate picks a suite by whether it NAMES a changed hook, so a scan over every hook (no
-# short circuiting pipes, every hook registered, every hook naming its repository) names none of
-# them and was never run. Measured on 2026-10-05: 16 of the 18 red runs on main between 2026-09-08
-# and 2026-10-05 that came from "sync from <host>" commits failed exactly such a scan, the other 2
-# were flakes, and none was a Linux only defect. So a suite, or one section of a suite, declares
-# what it scans with a `# send-gate: scans <paths>` line, and a send touching those paths runs it,
-# holding back the files in its scope when it fails, under the same remembered verdict as #269.
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 WTB="$WORK/wholetree-bare.git"; git init -q --bare "$WTB"
@@ -20107,6 +20101,7 @@ out_809a="$(wt_send)"
 dbg "#809 first send: $out_809a"
 check "#809 a clean hook publishes with the scan green" "[ -f '$WTR/payload/hooks/fine.sh' ]"
 check "#809 and the scan really ran for it, naming no hook" "[ \"\$(wt_runs scan)\" -ge 1 ]"
+check "#5690 a hook only such a scan ran for is still said to have no suite covering it" "line_has \"\$out_809a\" 'NO SUITE covers' 'fine.sh'"
 
 # The defect: a changed hook that no suite NAMES, failing a scan over every hook.
 printf '#!/usr/bin/env bash\necho BAD\n' > "$WTH/hooks/fine.sh"

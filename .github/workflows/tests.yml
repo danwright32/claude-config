@@ -783,12 +783,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      # THE COLD COST READING, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#3863).
-      # A part whose log holds no such line keeps nothing and uploads
-      # nothing: an empty record would read as a run with a reading that could not be read. Neither
-      # step can turn a part red. Priced on 2026-11-28: a grep of one log on every part, and one
-      # upload of about a kilobyte from one part of each full run, on a Linux runner (multiplier 1,
-      # free on this public repository).
       - name: Keep this part's cold cost reading
         if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
         continue-on-error: true

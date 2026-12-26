@@ -6140,7 +6140,9 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   has no job timed out, and no job canceled for any reason but the one below; every note names
   only suites; main's latest finished run of the workflow passed (a canceled or skipped run is
   passed over); the pull request touches none of the suites, by the same rule the untested step
-  uses (`lib/touched-suites.sh`) against the head's tree; and every file it changes or deletes is
+  uses (`lib/touched-suites.sh`) against the head's tree; every library those suites source could be
+  read there; it changes or deletes no library nearly every suite sources, nor one such a library
+  sources in turn, which the pick chooses no suite for; and every file it changes or deletes is
   one a suite could name. A file the rule gives no key, such as `DESIGN.md` beside
   `payload/skills/production-ready/DESIGN.md`, leaves what the change touches unread, so it stops.
   Main is judged by its run's conclusion rather than suite by suite, so a main red in some other
