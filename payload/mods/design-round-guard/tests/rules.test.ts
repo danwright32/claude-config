@@ -133,6 +133,7 @@ import {
   heredocFile,
   importedFiles,
   scriptsRunIn,
+  ADDED_TEXT_MAX,
   type ScriptIo,
   MODULES_MAX,
 } from '../hooks/rules.ts'
@@ -3184,6 +3185,40 @@ test('#3214: neverSetVariable names the variable a script word is spelled throug
     expect({ word, command, v: neverSetVariable(word, command) }).toEqual({ word, command, v: undefined })
 })
 
+test('lessons review of 6464191 (#5755): scriptsRunIn reads the filled lines in the order their words stand until they hold more than ADDED_TEXT_MAX characters in all, so a long line is read for its first loop words and no further, and a short one for every word', async () => {
+  const disk: Record<string, string> = { '/n/a.sh': 'ls\n', '/n/b.sh': 'ls\n', '/n/c.sh': 'ls\n' }
+  const io: ScriptIo = {
+    pipeline: async (command, cwd) => pipelineIn(command, cwd, '/h'),
+    writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+    stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+    read: async p => disk[p] as string,
+  }
+  const looped = 'for f in a.sh b.sh c.sh; do bash /n/$f; done; f=x'
+  const read = async (command: string) => (await scriptsRunIn(io, command, '/w', '/h')).map(r => `${r.word}${r.added ? ' added' : ''}`)
+  expect(await read(looped)).toEqual(['/n/a.sh added', '/n/b.sh added', '/n/c.sh added'])
+  const padded = (length: number) => `cat <<'EOF' > /dev/null\n${`${'x'.repeat(99)}\n`.repeat(Math.ceil((length - looped.length - 30) / 100))}EOF\n${looped}`
+  const long = padded(Math.floor(ADDED_TEXT_MAX / 2.5))
+  expect([long.length * 2 <= ADDED_TEXT_MAX, long.length * 3 > ADDED_TEXT_MAX]).toEqual([true, true])
+  expect(await read(long)).toEqual(['/n/a.sh added', '/n/b.sh added'])
+  expect(await read(padded(Math.floor(ADDED_TEXT_MAX / 3.5)))).toEqual(['/n/a.sh added', '/n/b.sh added', '/n/c.sh added'])
+})
+
+test('lessons review of 6464191 (#5755): the fillings of the command as typed are read before those of a script it runs, though the script stands first, so a long script with a loop of its own never uses up the characters the typed loop is read within', async () => {
+  const loopIn = 'for g in b.sh c.sh; do bash /n/${g}; done\n'
+  const big = `cat <<'EOF' > /dev/null\n${`${'x'.repeat(99)}\n`.repeat(Math.ceil(ADDED_TEXT_MAX / 150))}EOF\n${loopIn}`
+  expect([big.length <= ADDED_TEXT_MAX, big.length * 2 > ADDED_TEXT_MAX]).toEqual([true, true])
+  const disk: Record<string, string> = { '/n/big.sh': big, '/n/a.sh': 'ls\n', '/n/b.sh': 'ls\n', '/n/c.sh': 'ls\n' }
+  const io: ScriptIo = {
+    pipeline: async (command, cwd) => pipelineIn(command, cwd, '/h'),
+    writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+    stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+    read: async p => disk[p] as string,
+  }
+  const read = async (command: string) => (await scriptsRunIn(io, command, '/w', '/h')).map(r => `${'path' in r ? r.path : r.word}${r.added ? ' added' : ''}`)
+  expect(await read('bash /n/big.sh; for f in a.sh; do bash /n/${f}; done')).toEqual(['/n/big.sh', '/n/a.sh added', '/n/b.sh added'])
+  expect(await read('bash /n/big.sh')).toEqual(['/n/big.sh', '/n/b.sh added'])
+})
+
 test('#3214: scriptsRunIn gives a script spelled through a variable the command never sets as unread, saying which', async () => {
   const disk: Record<string, string> = { '/n/gen.py': "open('/w/app/page.tsx', 'w').write('x')\n", '/n/outer.sh': 'python3 "$TOOLS/gen.py"\n', '/n/set.sh': 'TOOLS=/n\npython3 "$TOOLS/gen.py"\n' }
   const io: ScriptIo = {
@@ -3201,10 +3236,9 @@ test('#3214: scriptsRunIn gives a script spelled through a variable the command 
   expect(await said('N=/n; python3 $N/gen.py')).toEqual(['$N/gen.py: python'])
   expect(await said('python3 /n/gen.py')).toEqual(['/n/gen.py: python'])
   expect(await said('bash /n/set.sh')).toEqual(['/n/set.sh: shell', '$TOOLS/gen.py, which /n/set.sh runs,: python'])
-  // As before, not read and not given: a variable the command sets another way, a loop's, and one a
-  // shell script the command runs never sets in its own text (a file it sources, or what runs it, may).
   expect(await said('N=$(pwd); python3 $N/gen.py')).toEqual([])
-  expect(await said('for d in /n; do python3 "$d/gen.py"; done')).toEqual([])
+  expect(await said('for d in $(ls /); do python3 "$d/gen.py"; done')).toEqual([])
+  expect(await scriptsRunIn(io, 'for d in /n; do python3 "$d/gen.py"; done', '/w', '/h')).toEqual([{ word: '/n/gen.py', path: '/n/gen.py', lang: 'python', folder: '/w', text: disk['/n/gen.py'], added: true }])
   expect(await said('bash /n/outer.sh')).toEqual(['/n/outer.sh: shell'])
 })
 

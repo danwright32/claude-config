@@ -6804,7 +6804,7 @@ test('#3620: such a word typed whole is still held where it spells or names a sc
   expect(w.ran).toEqual([])
 })
 
-test('#2855: a script named through a variable the command sets is read; one a loop names is not', withKit, async ($, on) => {
+test('#2855: a script named through a variable the command sets is read, and since #5755 one a loop names by a word written out is too', withKit, async ($, on) => {
   const w = world($, on, { files: { ...WITH_SCRATCH, [`${NOTES}/gen.py`]: WRITE_PAGE_PY, [`${NOTES}/keys.py`]: REWRITE_KEYS, [`${NOTES}/data.py`]: WRITE_DATA_PY } })
   for (const command of [`N=${NOTES}; python3 "$N/gen.py"`, `N=${NOTES} && python3 "\${N}/gen.py" --dry`, `export N=${NOTES}\npython3 "$N/gen.py"`]) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -6815,10 +6815,9 @@ test('#2855: a script named through a variable the command sets is read; one a l
   expect(refusalOf(await call($, { tool: 'Bash', command: `N=${NOTES}; python3 "$N/keys.py"` }))).toContain('was undone')
   expect(w.files[KEYS]).toBe(KEYS_TEXT)
   w.ctl.shell = {}
-  // Left out, as it cannot be judged precisely: a loop's variable (most of the 313 script words not
-  // followed over 14 days of this Mac's commands). A variable only the environment holds was left
-  // out with it until #3214, which holds it, below.
-  const commands = [`N=${NOTES}; python3 "$N/data.py"`, `for d in ${NOTES}; do python3 "$d/gen.py"; done`]
+  const looped = `for d in ${NOTES}; do python3 "$d/gen.py"; done`
+  expect({ command: looped, held: refusalOf(await call($, { tool: 'Bash', command: looped })).includes(SKIP_QUESTION) }).toEqual({ command: looped, held: true })
+  const commands = [`N=${NOTES}; python3 "$N/data.py"`, `for d in ${NOTES}; do python3 "$d/data.py"; done`, `for d in $(ls ${NOTES}); do python3 "$d/gen.py"; done`]
   for (const command of commands) expect({ command, why: refusalOf(await call($, { tool: 'Bash', command })) }).toEqual({ command, why: '' })
 })
 

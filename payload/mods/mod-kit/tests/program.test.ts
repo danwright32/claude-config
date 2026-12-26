@@ -270,10 +270,20 @@ describe('program: a second reading of what a shell is handed, added to the firs
     for (const name of ['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0'])
       expect(read(`bash ${name} < x.sh`)).toEqual([
         { words: ['bash', name, '<', 'x.sh'], script: { files: [name] } },
-        { words: ['bash', '-s', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: [name] },
+        { words: ['bash', '-s', '--', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: [name] },
       ])
     expect(read("printf 'git push' | sh /dev/stdin a")).toEqual([{ words: ['printf', 'git push'] }, { words: ['sh', '/dev/stdin', 'a'], script: { files: ['/dev/stdin'] } }, { words: ['git', 'push'], behind: ['/dev/stdin', 'sh'] }])
     expect(read('python3 /dev/stdin < x.py')).toEqual([{ words: ['python3', '/dev/stdin', '<', 'x.py'], script: { files: ['/dev/stdin'] } }])
+  })
+  test('lessons review of 6464191: what stands after the name of standard input is the script\'s own arguments, so one that starts with a dash is never read as an option of the shell, and the file or the text fed there is still read as what the shell runs', () => {
+    for (const name of ['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0'])
+      expect(read(`bash ${name} -c release < x.sh`).at(-1)).toEqual({ words: ['bash', '-s', '--', '-c', 'release', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: [name] })
+    expect(read('bash -x /dev/stdin -x -- -c < x.sh').at(-1)).toEqual({ words: ['bash', '-x', '-s', '--', '-x', '--', '-c', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: ['/dev/stdin'] })
+    expect(read("printf 'git push' | sh /dev/stdin -c release").at(-1)).toEqual({ words: ['git', 'push'], behind: ['/dev/stdin', 'sh'] })
+    expect(read("bash /dev/stdin -c release <<'EOF'\ngit push\nEOF").at(-1)).toEqual({ words: ['git', 'push'], behind: ['/dev/stdin', 'bash'] })
+    expect(read("bash /dev/stdin -c release <<< 'git push'").at(-1)).toEqual({ words: ['git', 'push'], behind: ['/dev/stdin', 'bash'] })
+    expect(read("bash /dev/stdin -c release 3<<'EOF' <<'END'\nmake\nEOF\ngit push\nEND").at(-1)).toEqual({ words: ['git', 'push'], behind: ['/dev/stdin', 'bash'] })
+    expect(read('bash -c release /dev/stdin < x.sh').some(c => c.behind?.includes('/dev/stdin'))).toBe(false)
   })
   test('#5759: a shell handed a process substitution that is a cat of files written out runs those files, each read as its script', () => {
     expect(read('bash <(cat x.sh)').slice(1)).toEqual([{ words: ['bash', '<(cat x.sh)'], script: { files: ['<(cat x.sh)'] } }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['<(cat x.sh)'] }])

@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ADDED_READS_MAX, LOOP_FILLS_MAX, SKIP_QUESTION, goesBack, loopFills, scriptFolderGone } from '../hooks/rules.ts'
+import { ADDED_READS_MAX, ADDED_TEXT_MAX, LOOP_FILLS_MAX, SKIP_QUESTION, filledLine, goesBack, loopFills, scriptFolderGone } from '../hooks/rules.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 const run = async ($: Parameters<typeof call>[0], path: string) => refusalOf(await call($, { tool: 'Bash', command: `bash ${path}` }))
@@ -1023,29 +1023,36 @@ test('#5755: a filled reading is placed by the whole command, so a folder variab
   expect(w.ran.length).toBe(runs.length)
 })
 
-test('#5755: a command is read once more for at most ADDED_READS_MAX loop words in all, in the order they stand, so a script among them is held and one past them is read as on main, where it runs unasked', withKit, async ($, on) => {
+const PAIRED_LOOPS = Math.ceil((ADDED_READS_MAX + 1) / LOOP_FILLS_MAX)
+const PAIRED_SIDE = Math.sqrt(LOOP_FILLS_MAX)
+const pairedWords = (last: string) => [...Array.from({ length: PAIRED_SIDE - 1 }, (_, n) => `${n}`), last].join(' ')
+const pairedLoop = (loop: number, script: readonly [string, string]) => `for a${loop} in ${pairedWords(script[0])};do for b${loop} in ${pairedWords(script[1])};do sh tools/\${a${loop}}\${b${loop}}.sh;done;done`
+const pairedLoops = (script: (loop: number) => readonly [string, string]) => Array.from({ length: PAIRED_LOOPS }, (_, loop) => pairedLoop(loop, script(loop))).join(';')
+
+test('#5755: a line is read once more for at most ADDED_READS_MAX fillings of its loop words in all, in the order they stand, so a script among them is held and one past them is read as on main, where it runs unasked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
-  const loops = Math.ceil((ADDED_READS_MAX + 1) / LOOP_FILLS_MAX)
-  const names = (loop: number, last: string) => [...Array.from({ length: LOOP_FILLS_MAX - 1 }, (_, n) => `tools/none${loop}x${n}.sh`), last]
-  const line = (script: (loop: number) => string) => `${Array.from({ length: loops }, (_, loop) => `for v${loop} in ${names(loop, script(loop)).join(' ')}; do bash $v${loop}; done`).join('; ')}; v0=x`
+  const loops = PAIRED_LOOPS
+  const line = pairedLoops
+  expect(Number.isInteger(PAIRED_SIDE)).toBe(true)
   expect(loops * LOOP_FILLS_MAX).toBeGreaterThan(ADDED_READS_MAX)
   expect((loops - 1) * LOOP_FILLS_MAX).toBeLessThanOrEqual(ADDED_READS_MAX)
-  const within = line(loop => (loop === loops - 2 ? 'tools/writes.sh' : `tools/last${loop}.sh`))
+  const within = line(loop => (loop === loops - 2 ? ['writ', 'es'] : ['last', `${loop}`]))
+  expect((within.length + 16) * ADDED_READS_MAX).toBeLessThan(ADDED_TEXT_MAX)
   expect((await heldOf($, within)).held).toBe(true)
   expect(w.ran).toEqual([])
-  const past = line(loop => (loop === loops - 1 ? 'tools/writes.sh' : `tools/last${loop}.sh`))
+  const past = line(loop => (loop === loops - 1 ? ['writ', 'es'] : ['last', `${loop}`]))
   expect((await saidOf($, past)).said).toBe('')
   expect(w.ran.length).toBe(1)
 })
 
-test('lessons review of #5762: the bound on loop words counts loop words only, so a script run behind noglob on a line whose loops hold more words than the bound is still read and held, and the same line without it runs unasked', withKit, async ($, on) => {
+test('lessons review of #5762: the bound on loop words counts loop words only, so a script run behind noglob on a line whose loops hold more fillings than the bound is still read and held, and the same line around a script that writes no screen file runs unasked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
-  const loops = Math.ceil((ADDED_READS_MAX + 1) / LOOP_FILLS_MAX)
-  const looped = `${Array.from({ length: loops }, (_, loop) => `for v${loop} in ${Array.from({ length: LOOP_FILLS_MAX }, (_, n) => `tools/none${loop}x${n}.sh`).join(' ')}; do bash $v${loop}; done`).join('; ')}; v0=x`
+  const looped = pairedLoops(loop => ['last', `${loop}`])
+  expect(PAIRED_LOOPS * LOOP_FILLS_MAX).toBeGreaterThan(ADDED_READS_MAX)
   for (const command of [`${looped}; noglob bash tools/writes.sh`, `noglob bash tools/writes.sh; ${looped}`, `${looped}; bash - tools/writes.sh`]) expect((await heldOf($, command)).held).toBe(true)
   expect(w.ran).toEqual([])
-  for (const command of [looped, `${looped}; noglob bash tools/counts.sh`]) expect((await saidOf($, command)).said).toBe('')
-  expect(w.ran.length).toBe(2)
+  expect((await saidOf($, `${looped}; noglob bash tools/counts.sh`)).said).toBe('')
+  expect(w.ran.length).toBe(1)
 })
 
 test('lessons review of #5762: a script run only inside a substitution of a reading this change adds, and a variable set only inside one, never let a line run that main holds, so a screen file handed to a syntax check is still held with either on the same line, while a substitution main reads itself lets its line run as before', withKit, async ($, on) => {
@@ -1071,6 +1078,79 @@ test('#5762, #5755: a script read only by a reading this change adds never lets 
   expect(w.ran.length).toBe(runs.length)
 })
 
+const LOOP_FILES = { ...RUN_FORM_FILES, '/w/slate/tools/gen.py': "open('app/page.tsx', 'w').write('a{}')\n", '/w/slate/tools/count.py': 'print(1)\n' }
+const MADE = "cat > /w/slate/tools/made.sh <<'EOF'\nprintf 'a{}' > app/page.tsx\nEOF\n"
+const TYPED_AND_LOOPED: [string, string][] = [
+  ['./tools/writes.sh', 'for f in writes.sh; do ./tools/$f; done'],
+  ['./tools/writes.sh', 'for f in writes.sh; do ./tools/$f; done; f=x'],
+  ['./tools/writes.sh', 'for f in tools/writes.sh; do ./$f; done'],
+  ['python3 -u tools/gen.py', 'for f in -u; do python3 $f tools/gen.py; done'],
+  ['python3 tools/gen.py', 'for f in gen.py; do python3 tools/$f; done'],
+  ['bash -s < tools/writes.sh', 'for f in -s; do bash $f < tools/writes.sh; done'],
+  ["bash -s <<'EOF'\nbash tools/writes.sh\nEOF", "for f in -s; do bash $f <<'EOF'\nbash tools/writes.sh\nEOF\ndone"],
+  ['cat tools/writes.sh | bash', 'for f in writes.sh; do cat tools/$f | bash; done'],
+  [`${MADE}bash -x /w/slate/tools/made.sh`, `${MADE}for f in -x; do bash $f /w/slate/tools/made.sh; done`],
+  ['bash /dev/stdin -c release < tools/writes.sh', 'for f in -c; do bash /dev/stdin $f release < tools/writes.sh; done'],
+]
+test('lessons review of 6464191 (#5755): a loop word is filled into the whole line, so each command the loop variable stands in is judged as the same words typed are: a script run by its own path, python handed the variable as an option or in the name of its script, a shell fed a file or a heredoc on its standard input, the text a cat pipes to a shell, a script the line writes first from a heredoc, and a script fed on standard input whose first argument starts with a dash', withKit, async ($, on) => {
+  const w = world($, on, { files: LOOP_FILES })
+  for (const [typed, looped] of TYPED_AND_LOOPED) expect([await heldOf($, typed), await heldOf($, looped)]).toEqual([{ command: typed, held: true }, { command: looped, held: true }])
+  expect(w.ran).toEqual([])
+})
+
+test('lessons review of 6464191 (#5759, #5755): a filled reading carries the cd back that stands before it on the line, so a script a loop word names, or one run with a loop word, after cd - or popd is refused as the same words typed are, and one named from the root, or a loop that runs no script, runs as on main', withKit, async ($, on) => {
+  const w = world($, on, { files: LOOP_FILES })
+  for (const command of [
+    'cd -; for f in -x; do bash $f tools/writes.sh; done',
+    'cd -; for f in tools/writes.sh; do source $f; done',
+    'cd -; for f in writes.sh; do ./tools/$f; done',
+    'popd; for f in -u; do python3 $f tools/gen.py; done',
+    'for f in -x; do cd -; bash $f tools/counts.sh; done',
+  ]) {
+    const { said } = await saidOf($, command)
+    expect({ command, refused: said.includes(GONE_BACK) }).toEqual({ command, refused: true })
+  }
+  expect(w.ran).toEqual([])
+  const runs = ['cd -; for f in -x; do bash $f /w/slate/tools/counts.sh; done', 'cd -; for f in 1 2; do echo $f; done', '(cd -); for f in counts.sh; do ./tools/$f; done']
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('lessons review of 6464191 (#5755): the same loops around a script that writes no screen file run unasked, and a /bin/bash -n check stays a check beside a loop and in a loop mod-kit itself writes out, as on main, while one only the filling spells, its variable in braces, named again or standing as the -n, is held as the same loop without its -n is, which the rows of #5709 ask for, unless the line as typed holds the same check, which stayed one', withKit, async ($, on) => {
+  const w = world($, on, { files: LOOP_FILES })
+  const runs = [
+    'for f in counts.sh; do ./tools/$f; done',
+    'for f in -u; do python3 $f tools/count.py; done',
+    'for f in count.py; do python3 tools/$f; done',
+    'for f in -s; do bash $f < tools/counts.sh; done',
+    'for f in counts.sh; do cat tools/$f | bash; done',
+    'for f in 1 2; do echo $f; done',
+    '/bin/bash -n tools/writes.sh; for f in 1 2; do echo $f; done',
+    'for f in 1 2; do echo $f; done; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh',
+    'for f in 1 2; do /bin/bash -n tools/writes.sh; echo $f; done',
+    'for f in tools/counts.sh; do /bin/bash -n "$f"; done',
+    'for f in tools/writes.sh tools/counts.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done',
+    'for f in -n; do /bin/bash $f tools/writes.sh; done; /bin/bash -n tools/writes.sh',
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+  for (const command of ['for f in tools/writes.sh; do /bin/bash -n ${f}; done', 'for f in tools/writes.sh tools/counts.sh; do /bin/bash -n "$f"; done; f=x', 'for f in tools/writes.sh; do /bin/bash -n ${f} | sh; done; /bin/bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh; for f in tools/writes.sh; do /bin/bash -n ${f}; done', 'for f in -n; do /bin/bash $f tools/writes.sh; done', 'for f in -n; do /bin/bash $f tools/writes.sh | sh; done; /bin/bash -n tools/writes.sh'])
+    expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('lessons review of 6464191 (#5755): the line is read once for each word a loop writes out, however many commands its variable stands in, so a loop of LOOP_FILLS_MAX words whose variable five commands hold leaves room under ADDED_READS_MAX for a second loop, whose script is held', withKit, async ($, on) => {
+  const w = world($, on, { files: LOOP_FILES })
+  const words = Array.from({ length: LOOP_FILLS_MAX }, (_, n) => `tools/none${n}.sh`).join(' ')
+  expect(LOOP_FILLS_MAX * 5).toBeGreaterThan(ADDED_READS_MAX)
+  const command = `for f in ${words}; do echo $f; ls $f; wc -l $f; head -1 $f; bash $f; done; for g in tools/writes.sh; do bash $g; done`
+  expect((await heldOf($, command)).held).toBe(true)
+  expect(w.ran).toEqual([])
+  expect((await saidOf($, command.replace('tools/writes.sh', 'tools/counts.sh'))).said).toBe('')
+  expect(w.ran.length).toBe(1)
+})
+
 test('#5759, #5755, left for Dan and so as on main: a script after a cd to a folder only a variable names, a loop whose words only the shell can work out, a script a value names after a cd back, and a cd back inside a script the command runs, run unasked', withKit, async ($, on) => {
   const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/back.sh': 'cd -\nbash tools/counts.sh\n' } })
   const runs = ['cd "$DIR" && bash tools/writes.sh', 'for f in $(ls tools); do bash "$f"; done', 'for f in tools/*.sh; do bash "$f"; done; f=x', 'cd -; bash "$(pwd)/tools/writes.sh"', 'bash tools/back.sh']
@@ -1086,12 +1166,13 @@ test('#5759: goesBack is a cd to the folder before (-, ~-, $OLDPWD) and a popd, 
   expect(scriptFolderGone('tools/x.sh')).toBe(`tools/x.sh could not be read for the files its own code writes (${GONE_BACK.replace('goes back', 'the command goes back')})`)
 })
 
-test('#5755: loopFills gives a command once for each word written out in a for loop of the line whose variable one of its words holds, bare or in braces, and joins the words of two loops over one name', () => {
+test('#5755: loopFills gives, for a command, each word written out in a for loop of the line whose variable one of its words holds, bare or in braces, joins the words of two loops over one name, and pairs the words of two variables the command holds', () => {
   const line = [{ words: ['for', 'f', 'in', '-x', 'tools/a.sh'] }, { words: ['for', 'g', 'in', 'b.sh'] }, { words: ['for', 'f', 'in', 'c.sh'] }]
-  expect(loopFills(line, { words: ['bash', '$f', 'x.sh'] })).toEqual([['bash', '-x', 'x.sh'], ['bash', 'tools/a.sh', 'x.sh'], ['bash', 'c.sh', 'x.sh']])
-  expect(loopFills(line, { words: ['bash', 'dir/${g}', '$g'] })).toEqual([['bash', 'dir/b.sh', 'b.sh']])
-  expect(loopFills(line, { words: ['bash', '$g', '$f'] })).toEqual([['bash', 'b.sh', '-x'], ['bash', 'b.sh', 'tools/a.sh'], ['bash', 'b.sh', 'c.sh']])
-  expect(loopFills(line, { words: ['$g', 'x.sh'] })).toEqual([['b.sh', 'x.sh']])
+  expect(loopFills(line, { words: ['bash', '$f', 'x.sh'] })).toEqual([[['f', '-x']], [['f', 'tools/a.sh']], [['f', 'c.sh']]])
+  expect(loopFills(line, { words: ['bash', 'dir/${g}', '$g'] })).toEqual([[['g', 'b.sh']]])
+  expect(loopFills(line, { words: ['bash', '$g', '$f'] })).toEqual([[['f', '-x'], ['g', 'b.sh']], [['f', 'tools/a.sh'], ['g', 'b.sh']], [['f', 'c.sh'], ['g', 'b.sh']]])
+  expect(loopFills(line, { words: ['$g', 'x.sh'] })).toEqual([[['g', 'b.sh']]])
+  expect(loopFills(line, { words: ['echo', '$g'] })).toEqual([[['g', 'b.sh']]])
 })
 
 test('#5755: loopFills gives nothing for a word that holds no loop variable, a longer name, a variable the shell leaves as written, a loop whose words only the shell can work out, a loop with no in, and more readings than it makes', () => {
@@ -1103,4 +1184,12 @@ test('#5755: loopFills gives nothing for a word that holds no loop variable, a l
   const many = Array.from({ length: LOOP_FILLS_MAX + 1 }, (_, n) => `t${n}.sh`)
   expect(loopFills([{ words: ['for', 'f', 'in', ...many] }], { words: ['bash', '$f'] })).toEqual([])
   expect(loopFills([{ words: ['for', 'f', 'in', ...many.slice(1)] }], { words: ['bash', '$f'] }).length).toBe(LOOP_FILLS_MAX)
+})
+
+test('lessons review of 6464191 (#5755): filledLine writes each word in place of its variable wherever the line names it, bare or in braces, in every command, a heredoc and a quoted text alike, and leaves a longer name, the loop\'s own header and the rest of the line as written', () => {
+  const line = "cd -; for f in -x a.sh; do bash $f tools/${f}; cat tools/$f | bash; bash -c 'bash $f' <<EOF\nbash $f $file ${fx} $g\nEOF\ndone; f=x"
+  expect(filledLine(line, [['f', 'a.sh']])).toBe("cd -; for f in -x a.sh; do bash a.sh tools/a.sh; cat tools/a.sh | bash; bash -c 'bash a.sh' <<EOF\nbash a.sh $file ${fx} $g\nEOF\ndone; f=x")
+  expect(filledLine(line, [['f', '-x'], ['g', 'b.sh']])).toBe("cd -; for f in -x a.sh; do bash -x tools/-x; cat tools/-x | bash; bash -c 'bash -x' <<EOF\nbash -x $file ${fx} b.sh\nEOF\ndone; f=x")
+  expect(filledLine('bash $f', [['f', '$&-$1']])).toBe('bash $&-$1')
+  expect(filledLine(line, [])).toBe(line)
 })

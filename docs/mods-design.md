@@ -4739,8 +4739,11 @@ What is read now. Each is a line that ran unasked before where the script change
   them and past the runners the reader already knows, that command is a second reading. Past 16
   the second reading is given as unread, saying so.
 - A shell handed its own standard input by name (`bash /dev/stdin < x.sh`, `/dev/fd/0`,
-  `/proc/self/fd/0`): read a second time as the same shell given `-s`, so the file or the piped
-  text fed there is what it runs, judged as `bash < x.sh` always was.
+  `/proc/self/fd/0`): read a second time as the same shell given `-s --`, so the file or the
+  piped text fed there is what it runs, judged as `bash < x.sh` always was. The `--` ends the
+  shell's options there, since every word after the name is an argument of the script: until
+  the second lessons review a bare `-s` stood in its place, `bash /dev/stdin -c release < x.sh`
+  was read as `bash -s -c release`, and the file fed in was dropped for the text `release`.
 - A shell handed a process substitution that is a plain `cat` of file names written out
   (`bash <(cat x.sh)`, zsh's `=(cat x.sh)`): one second reading for each file, as the script.
   Since the lessons review of this change, `source` and `.` handed one (`source <(cat x.sh)`)
@@ -4748,11 +4751,25 @@ What is read now. Each is a line that ran unasked before where the script change
   read the same way, by the one reading of such a cat (program.ts `catRead`).
 - In the guard alone, a loop variable mod-kit leaves as written (`for f in -x; do bash $f x.sh;
   done`, a loop followed by a setting of its variable, `$s x.sh` with the shell as the loop's
-  word). `scriptsRunIn` reads the command once more for each word the loop writes out (rules.ts
-  `loopFills`), at most 64 readings for one command and 256 for a call, and nothing past either.
-  The two bounds count loop words alone. Every second reading the reader gives is read, however
-  many loop words the line holds: until the lessons review both shared the 256, and a script
-  behind `noglob` after 256 loop words was dropped with nothing said.
+  word, `./tools/$f`, `python3 $f gen.py`). `scriptsRunIn` reads the whole line once more for
+  each word the loop writes out for a variable one of its commands holds (rules.ts `loopFills`),
+  with the word written in place of the variable wherever the line names it (`filledLine`). The
+  filled line is read from its start for the scripts it runs, so what stands before the filled
+  command counts as it does when the same words are typed: a cd back, a script the line wrote
+  first from a heredoc, a pipe, a redirect, a heredoc. A file a shell, python or node is fed on
+  its standard input in the filled line is read as the script it is (`fedScript`). The bounds:
+  64 readings for one command (a command holding two loop variables is read for each pair of
+  their words), 256 readings and 131,072 characters of filled lines for a call, and nothing
+  past any of them. The fillings of the command as typed are counted first, in the order its
+  commands stand, then those of each script it runs, whose line is the script's whole text, so
+  a long script with loops of its own cannot use up what the typed loop is read within. The
+  characters are the bound on cost: a filled line costs about 3 microseconds of processor time
+  a character (below), where a reading of one command cost next to nothing. A line is read
+  once for one filling however many of its commands hold the variable. The bounds count
+  filled lines alone. Every
+  second reading the reader gives is read, however many loop words the line holds: until the
+  first lessons review both shared the 256, and a script behind `noglob` after 256 loop words
+  was dropped with nothing said.
   A word only the shell can work out (`$(ls)`, a pattern) gives no reading, and the reading of
   the variable as written is kept either way: Dan's answer on #3230 (2026-11-21), that a value
   the guard cannot read is not held for that alone, stands.
@@ -4817,6 +4834,37 @@ inside a second reading. The first probe missed them because none of its 20 form
 substitution or a setting inside the text a second reading runs. The probe below has 26 more
 forms that do, and run on f048de4da it finds 35 lines main holds that ran there.
 
+The second lessons review (6464191) found the loop reading a second class reading in three
+ways, all read from the code and each then seen in the guard's test world before the fix.
+That commit read one command again for a loop word, alone, in a reading of its own, and only
+where the command was a shell's or began with a variable.
+
+- The command alone carried nothing of the line. `cd -; bash -x tools/writes.sh` was refused and
+  `cd -; for f in -x; do bash $f tools/writes.sh; done` ran, and a script the line wrote first
+  from a heredoc was read from disk, where it was not yet.
+- A script run by its own path (`for f in writes.sh; do ./tools/$f; done`) and a python or node
+  script (`for f in -u; do python3 $f gen.py; done`) got no reading at all.
+- Rebuilt from its words, each quoted, the command lost its redirects, its heredocs and its
+  pipe, so `for f in -s; do bash $f < tools/writes.sh; done` ran.
+
+All three are one fault, so the fix is one: the line itself is read again with the word in
+place, and whatever a typed line is judged by is there. Two things differ from the words typed,
+both on purpose. A script reached this way is marked `added`, as every script of a second
+reading is, so it never lets a line run. And a `/bin/bash -n` check in the filled line stays a
+check only where it stays one as the filled line is typed and the line as it was typed held the
+same words as a check that stayed one (`stayedAsTyped`). That is what a loop mod-kit itself
+writes out gives (`for f in a.sh b.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done`, which
+#5709 lets run and which is filled only for its `echo`). A check only the filling spells
+(`/bin/bash -n ${f}`, a variable the line names again, `/bin/bash $f x.sh` with `-n` as the
+loop's word) is read as a run, since #5709's rows on main ask that such a check get the verdict
+of the same line without its `-n`. One oddity follows and is pinned by a row: with the same
+check also typed plainly on the line, the filled one stays a check too.
+
+#2855 had left a loop's variable out as one it could not judge precisely, and its row pinned
+`for d in /w/notes/2845; do python3 "$d/gen.py"; done` as running. #5755 asks for the reverse
+where the loop writes its words out, so that row now expects the hold, and a loop whose words
+only the shell can work out still runs beside it.
+
 Measured, 2026-12-26.
 
 - A probe of 2,160 lines (20 forms around 4 scripts in 12 settings, with and without a screen
@@ -4843,6 +4891,22 @@ Measured, 2026-12-26.
   The scripts count, rerun over 134,510 distinct commands: 302 touched, the first pass the same
   as main's in all 302, 14 gain scripts read from disk (13 loops and the probe); the one in 20
   sample of the others was not drawn again.
+- After the second lessons review, the same day. The probe with 18 more forms built around
+  loops, 6,861 lines, and 29 loop lines beside it: no line held on main runs here, 1,226 that
+  ran are asked, 158 that ran are refused, 38 that were asked are refused. Against 6464191, 8
+  lines that were asked there run again, as they do on main: each is `/bin/bash $f x.sh` with
+  `-n` as the loop's word beside the same check typed plainly, which runs nothing in a real
+  shell. The reader's count, rerun: 188,816 recorded calls, 151,855 distinct, 151,853 read the
+  same, the same 2 gain readings, none changed, in either reader. The scripts count, rerun over
+  135,560 distinct commands and now counting every command a loop word stands in: 3,437
+  touched, the first pass the same as main's in all 3,437, and 14 gain scripts read from disk,
+  84 scripts in all, the same 14 and 84 that 6464191 gives against the same disk. What a
+  filled line costs, in processor time and the middle of five runs on a loaded Mac: a line
+  that runs three of this repository's suites, typed plainly with no loop, 202 ms on main and
+  477 ms here, since each suite's own loops are now filled into its whole text; the most a
+  call can add is 131,072 characters of reading, 386 ms for five loops of 64 words each. With
+  the bound first set at 524,288 characters the same typed line cost 1,014 ms, which is why
+  the bound is where it is.
 
 Not measured: the verdict of the whole guard on the recorded commands. It needs the engine and
 each checkout as it stood, so what was counted is everything a verdict is built from. And no
@@ -4857,7 +4921,12 @@ handed to python or node, one feeding a group (`{ bash; } < <(cat x.sh)`), and z
 on standard input (`zsh < =(cat x.sh)`), whose words the reader splits; a
 `cd -N` and a `pushd` with no folder, which mod-kit places at the home folder, so the cd hold
 never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
-one command or 256 for a call; a script behind one of these forms with a `cd` after it on the
+one command, or 256 readings or 131,072 characters of filled lines for a call, which a script
+of 20,000 characters reaches at its seventh filling; what a filled
+line writes itself, read by the write reader from the line as typed alone, so a text a loop word
+makes a shell read (`for f in -s; do bash $f <<'EOF'` with a write in the heredoc) is read only
+for the scripts it runs; a git move, a typed array and every other reading of the register,
+which see the line as typed; a script behind one of these forms with a `cd` after it on the
 same line; and a script after a `cd` to a folder only a value names. Two more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name

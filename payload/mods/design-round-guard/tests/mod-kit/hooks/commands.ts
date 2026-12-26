@@ -1840,7 +1840,12 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const head = pastBuiltin(words)
   const sources = words[head] === 'source' || words[head] === '.'
   const readAlso = () => {
-    for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : [])]) addReading(a.words, a.words.length === words.length ? fed : [], { ...feed, behind: [...(feed.behind ?? []), a.by] }, out, opts)
+    for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : [])]) {
+      const moved = a.words.length - words.length
+      const after = a.after
+      const fedNow = moved === 0 ? fed : after === undefined ? [] : fed.map(f => (f.word > after ? { ...f, word: f.word + moved } : f))
+      addReading(a.words, fedNow, { ...feed, behind: [...(feed.behind ?? []), a.by] }, out, opts)
+    }
   }
   if (kind === 'shell' && program && 'text' in program) {
     const inner: Feed = program.stdin ? { stdin: { unreadable: 'fed the rest of the script the shell reads' } } : { pipedFrom: feed.pipedFrom, stdin }
@@ -1896,7 +1901,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const roots = findRoots(words)
   for (const inner of execsOf(words)) {
     const b = begins(inner, inner.map(() => -1))
-    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]), second: feed.second }), found: roots, ...(feed.added ? { added: feed.added } : {}), ...(feed.deep ? { deep: feed.deep } : {}) }, out, opts)
+    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]), second: feed.second }), found: roots, ...(feed.added ? { added: feed.added } : {}) }, out, opts)
   }
   readAlso()
   const past = lookPast(words, fed, feed)

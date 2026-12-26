@@ -2906,6 +2906,14 @@ describe('the words a shell runs the next command behind, each read as written a
     expect(deep.map(c => c.words.length)).toEqual([42, 26])
     expect(deep.at(-1)?.unread).toBe('run behind more words that only run the next command than this reader looks past, so what it runs cannot be read')
   })
+  test('lessons review of 6464191: what a find -exec runs is read from its start, with the words looked past counted from there, since a find is never what a second reading is made of: sixteen such words in a find -exec are read to the shell at the end, behind one more such word outside the find as without it, and a find behind such a word is left as the program it was read as', () => {
+    const found = `find . -exec ${'- '.repeat(16)}bash x.sh ';'`
+    const dashes = Array.from({ length: 16 }, () => '-')
+    expect(read(`bash -c "${found}"`).at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['bash', 'find', ...dashes] })
+    expect(read(`noglob bash -c "${found}"`).filter(c => c.words.length === 2)).toEqual([{ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob', 'bash', 'find', ...dashes] }])
+    expect(read(`bash -c "find . -exec ${'- '.repeat(17)}bash x.sh ';'"`).map(c => c.unread).filter(Boolean)).toEqual(['run behind more words that only run the next command than this reader looks past, so what it runs cannot be read'])
+    for (const cmd of [`noglob ${found}`, `- ${found}`, "noglob find . -exec bash x.sh ';'"]) expect(read(cmd).map(c => c.words[0])).toEqual([cmd.split(' ')[0]])
+  })
   test('each reading added, and each command read inside one, says it is a second reading, and no reading the reader gave before does, so a guard that lets a line run by what it reads can leave the added ones out', () => {
     const marks = (cmd: string) => pipeline(cmd).map(c => c.second === true)
     const SECOND: [string, boolean[]][] = [

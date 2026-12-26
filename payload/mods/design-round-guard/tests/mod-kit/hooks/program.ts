@@ -104,7 +104,7 @@ const emulationSplits = (mode: string | undefined): boolean => mode !== 'zsh' &&
 const OUTPUT = /^(?:\d*|&)>>?\|?&?(.*)$/
 const INPUT = /^\d*(?:<<<|<<-?|<)(.*)$/
 
-export type AlsoRead = { words: string[]; by: string }
+export type AlsoRead = { words: string[]; by: string; after?: number }
 /**
  * What a command runs as its program or script file, by its language's options, given what its
  * standard input holds. `module`, for python -m (#1682): the module's name and the index in `words`
@@ -124,7 +124,7 @@ const alsoRead = (words: readonly string[], seen: Seen): AlsoRead[] => {
   const operand = words[at] as string
   if (operand === '-') return seen.dashed ? [{ words: words.map((w, i) => (i === at ? '--' : w)), by: '-' }] : []
   if (seen.shellC) return []
-  if (STDIN_NAMES.has(operand)) return [{ words: words.map((w, i) => (i === at ? '-s' : w)), by: operand }]
+  if (STDIN_NAMES.has(operand)) return [{ words: [...words.slice(0, at), '-s', '--', ...words.slice(at + 1)], by: operand, after: at }]
   return catRead(words, at)
 }
 

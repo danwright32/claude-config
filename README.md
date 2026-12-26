@@ -19751,8 +19751,10 @@ interpreter behind a word that only runs the next command (zsh's `-`, `noglob`, 
 `repeat`, `coproc`, `jobs -x`, a shell named `=bash`), fed to a shell named its own standard
 input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a process
 substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
-and named by a loop variable mod-kit leaves as written, where the command is read
-once more for each word the loop writes out, while a script named by a relative path after `cd -`,
+and run through a loop variable mod-kit leaves as written, where the whole line is read
+once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
+node script, one run by its own path or fed on standard input), while a script named by a relative
+path after `cd -`,
 `cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
 added to the ones made before, and a script read only that way is judged for what it writes and
 never lets a line run, so no command held before runs (docs/mods-design.md under #5762 says how,
