@@ -604,7 +604,7 @@ when measured (#5274): a line names the process, its pid, both ports and the int
 second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
 lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
 ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
-and whatever a drive call started, from a record of the process table it keeps for the whole run,
+and whatever a drive call started, from a record it keeps of the process table as the run goes,
 so a child that has exited can still be tied to its parent. A line by a process that is alive
 under no sandbox is some other program's, since everything a run starts is under the monitor's,
 and so is one by anything such a program started. The exception is a program that started during
@@ -613,7 +613,18 @@ served app can have launchd start one, and it then runs under no sandbox, so bei
 rules it out of nothing. A process under no sandbox is ruled out only when its line of parents
 leads to a process that was there before the run. Each monitor's own short programs (a canary,
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
-other run on the Mac, whose log shows them too. Two rules follow.
+other run on the Mac, whose log shows them too.
+
+The record of processes does not grow with the length of the run (#5685). A process that ended is
+forgotten once 180 seconds have passed in which nothing led to it: no process still there and no
+connection line kept to be judged has it in its line of parents. Serve, setup and the processes
+from before the run that are still there are never forgotten. A line about a forgotten process can
+be neither tied to the run nor ruled out, so it never reads as clean. The receipt's
+`egress.processes` holds `seen`, how many processes were on record during the run, those there
+at its start included, and `most_kept`, the most on record at once; it is null where the process
+table was never read. More than 400,000 on record at once makes the run `unmeasured`.
+
+Two rules follow.
 
 - A connection in that log by one of the run's processes is judged like a report, on every Mac
   and whatever else the log could show: the monitor names it with `lsof` by the one socket that
