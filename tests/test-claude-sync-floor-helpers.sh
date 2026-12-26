@@ -16,8 +16,6 @@ suite_deadline_arm || exit $?
 HERE="$_suite_root/tests"
 SCRIPT="$_suite_root/claude-sync"
 export SCRIPT
-
-section "== claude-sync keeps the GitHub allowance floor only when its helper loads, and says so when it does not (claude-config#5757) =="
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
 export SYNC_CLAUDE_BIN="$WORK/no-such-claude" SYNC_GH="$WORK/no-such-gh" SYNC_RTK_BIN="$WORK/no-such-rtk"
 export SYNC_TEMP_ROOTS="/no-such-temp-root-exists-here"
@@ -25,6 +23,10 @@ export SYNC_LOG_FILE="$WORK/sync.log"
 export SYNC_CLONE_REGISTRY="$WORK/clone-registry"; : > "$SYNC_CLONE_REGISTRY"
 export SYNC_ZSHRC="$WORK/zshrc" SYNC_HOLD_FILE="$WORK/hold" SYNC_RETIRED_FILE="$WORK/retired"
 export SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 SYNC_NO_NOTIFY=1
+export SYNC_REPO_SLUG="acme/widgets" SYNC_SEND_ROUTE=direct SYNC_RECONCILE_RETRY=0 SYNC_OWN_PUSH_ASK_EVERY=0
+export SYNC_WATCH_PID_FILE="$WORK/watch.pid" SYNC_LAUNCHAGENTS="$WORK/no-agents"
+
+section "== claude-sync keeps the GitHub allowance floor only when its helper loads, and says so when it does not (claude-config#5757) =="
 
 STUB="$WORK/gh"
 cat > "$STUB" <<STUBGH
@@ -110,8 +112,6 @@ check "with neither there each read goes to gh as it always did" \
   "line_has \"\$lifted\" 'gha_gh=no' 'first=0' 'second=0' 'calls=2 '"
 
 SB="$WORK/sync"; mkdir -p "$SB/bin"
-export SYNC_REPO_SLUG="acme/widgets" SYNC_SEND_ROUTE=direct SYNC_RECONCILE_RETRY=0 SYNC_OWN_PUSH_ASK_EVERY=0
-export SYNC_WATCH_PID_FILE="$WORK/watch.pid" SYNC_LAUNCHAGENTS="$WORK/no-agents"
 printf '{"prependPlugins": []}\n' > "$SYNC_MANAGED_SETTINGS"
 unset CLAUDECODE
 FS_CALLS="$SB/gh-calls"; : > "$FS_CALLS"
