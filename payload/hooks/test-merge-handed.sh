@@ -345,6 +345,29 @@ named "say $MERGE 7" "say" "a merge's bare words handed to a program not on the 
 named "say() { printf '%s\\n' \"\$*\"; }; say $MERGE 7" "say" "a merge's words handed to a function that prints them, bare"
 still "print -r -- $MERGE 7" "a merge's bare words handed to print behind its options"
 named "print() { \"\$@\"; }; print $MERGE 7" "print" "a merge handed to a function named print"
+echo "merge-handed: a function or an alias anywhere in the command, worked out for each reading (#5708)"
+named "echo $MERGE 7; echo() { \"\$@\"; }" "echo" "a merge handed to echo, a function named echo defined after it"
+named "grep git push origin HEAD:main; grep() { \"\$@\"; }" "grep" "a push handed to grep, a function named grep defined after it"
+named "printf $MERGE 7; alias printf='sh -c'" "printf" "a merge handed to printf, an alias defined after it"
+named "true; g() { :; }; wc $MERGE 7; wc() { \"\$@\"; }; h() { :; }" "wc" "a merge handed to wc among other functions, one of them named wc"
+still_script "alias echo='sh -c'"$'\n'"echo $MERGE 7" "left unread: a merge handed to echo beside an alias, which a script does not expand"
+still_script "echo $MERGE 7"$'\n'"echo() { \"\$@\"; }" "left unread: a merge handed to echo, a script's own function named echo defined after it"
+ps__forget
+named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
+ps__forget
+still "true; echo $MERGE 7" "a merge's bare words handed to echo, read at the same place after the readings are dropped"
+ps__forget
+named "cat() { \"\$@\"; }; cat $MERGE 7" "cat" "a merge handed to a function named cat, first read after the readings are dropped"
+ps__forget
+still "true() { :; }; cat $MERGE 7" "a merge's bare words handed to cat, read at the same place after the readings are dropped"
+ps__forget
+still "true() { :; }; echo $MERGE 7" "a merge's bare words handed to echo beside a function named true, first read after the readings are dropped"
+ps__forget
+named "echo() { :; }; echo $MERGE 7" "echo" "a merge handed to a function named echo, read at the same place after the readings are dropped"
+ps__forget
+still "true; grep git push origin HEAD:main" "a push's bare words handed to grep, first read after the readings are dropped"
+ps__forget
+named "alias grep='sh -c'; grep git push origin HEAD:main" "grep" "a push handed to grep beside an alias, read at the same place after the readings are dropped"
 # A name added to, or given an element, is set a second time.
 named "X=echo; X+=x; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then added to"
 named "X=echo; X[0]=arch; \$X git push origin HEAD:main" "\$X" "a push handed to a variable set and then given an element"

@@ -53,13 +53,13 @@ case "$_PC_LIB" in /*) _PC_RUNNER="$_PC_LIB/run-with-limit.sh" ;; *) _PC_RUNNER=
 # to declare -F as it loads that library, and test-gates-fail-closed.sh fails on a call it lacks.
 # ps_base_ref is the last function that library defines, so asking for it also covers, by where it
 # sits, the helpers the others call; the same suite fails when it stops being the last.
-PC_PS_NEEDS=(ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
+PC_PS_NEEDS=(ps_git_read ps_read_payload ps_both_readings ps_parse_payload ps_is_git_push ps_repo_dir ps_has_override ps_commit_in_chain ps_pending_files ps_pending_base ps_merged_apart ps_base_ref)
 
-# Never shown to a judge: generated, locked, minified or binary content, which says nothing about
-# the change and spends the budget. One list for every gate (it was two copies).
 PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
-  ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.svg'
-  ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif')
+  ':(exclude)*.min.js' ':(exclude)*.min.css' ':(exclude)*.[sS][vV][gG]'
+  ':(exclude)*.[pP][nN][gG]' ':(exclude)*.[jJ][pP][gG]' ':(exclude)*.[jJ][pP][eE][gG]' ':(exclude)*.[gG][iI][fF]'
+  ':(exclude)*.[wW][eE][bB][pP]' ':(exclude)*.[iI][cC][oO]' ':(exclude)*.[hH][eE][iI][cC]')
+PC_DIFF_AS_WRITTEN=(--src-prefix=a/ --dst-prefix=b/ --no-color --text --no-ext-diff --no-textconv)
 
 # ---- which files the push carries ----
 # The files added, copied, modified or renamed between $1 (a commit or tree) and HEAD, one per line,
@@ -67,7 +67,7 @@ PC_EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
 # pc_resolve and for the tests a branch pushed earlier, which the test gate reads since
 # claude-config#2153.
 pc_files_since() {   # $1 = commit or tree
-  git diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
+  ps_git_read diff --name-only --diff-filter=ACMR "$1" HEAD 2>/dev/null
 }
 
 # pc_resolve: run in the directory the push runs in (ps_repo_dir's answer). Sets:
@@ -143,7 +143,7 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # directory the command runs in, because the paths its git add names are relative to it.
   PC_WIDENED=0; PC_PENDING_ALL=""
   if [ "$PC_COMMIT_IN_CHAIN" -eq 1 ]; then
-    pending="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
+    pending="$(ps_git_read diff --cached --name-only --diff-filter=ACMR 2>/dev/null)" \
       || PC_LIST_FAILED="${PC_LIST_FAILED:+$PC_LIST_FAILED, and }the staged files the commit in this command takes"
     pending_list="$(ps_pending_files "$1")"
     [ "${pending_list%%$'\n'*}" = "WIDENED" ] && PC_WIDENED=1
@@ -243,7 +243,7 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
   # awk as a variable: one input file, so nothing has to tell two files apart.
   # At most PC_BASE_JUDGED_MAX commits, so the variable stays far inside what a command line may
   # carry (about 83 bytes a commit); a longer base is "not judged", the side that reads more.
-  if ! commits="$(git log --format='%H %T' -n "$((PC_BASE_JUDGED_MAX + 1))" "$2..$1" 2>/dev/null)"; then
+  if ! commits="$(ps_git_read log --format='%H %T' -n "$((PC_BASE_JUDGED_MAX + 1))" "$2..$1" 2>/dev/null)"; then
     PC_BASE_JUDGED_WHY="git could not read the base's own commits"; return 1
   fi
   if [ -z "$commits" ]; then
@@ -304,8 +304,7 @@ pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range sta
 # passed. Anything else judges again: no record, a file or a line that cannot be read, a line older
 # than PC_PASSED_DAYS, another branch, a detached HEAD, a range of more than PC_BASE_JUDGED_MAX
 # commits, git failing any of the readings, or anything after the passed commit changing or
-# removing lines of a test file (pc__passed_tests_changed). And a gate records no pass it knows to
-# be partial: the test gate leaves out one made over code no reading was shown whole.
+# removing lines of a test file (pc__passed_tests_changed).
 PC_PASSED_NAME="passed-pushes.tsv"
 # Days a line is believed. A setting, not measured: longer than a branch is usually under review,
 # short enough that the file stays small and a pass is not relied on for ever.
@@ -332,7 +331,7 @@ pc__passed_start() {
   pc__passed_scope || return 0
   # Children before parents, so the first commit found is the one that skips the most. One more
   # than the cap is asked for, so a range past it is seen to be past it.
-  commits="$(git log --topo-order --format='%H%x09%T %P' -n "$((PC_BASE_JUDGED_MAX + 1))" "$PC_MB..HEAD" 2>/dev/null)" || return 0
+  commits="$(ps_git_read log --topo-order --format='%H%x09%T %P' -n "$((PC_BASE_JUDGED_MAX + 1))" "$PC_MB..HEAD" 2>/dev/null)" || return 0
   [ -n "$commits" ] || return 0
   [ "$(printf '%s\n' "$commits" | awk 'END { print NR }')" -le "$PC_BASE_JUDGED_MAX" ] || return 0
   now="$(date +%s)"; cutoff=$(( now - PC_PASSED_DAYS * 86400 ))
@@ -389,10 +388,10 @@ pc__passed_tests_changed() {   # $1 = the passed commit
   # Each reading goes into a variable, so its exit status is its own and no child outlives the
   # loop. git quotes a path holding a tab, a newline, a quote or a backslash, which no test name
   # matches as written, so such a path counts as a test: unread, it judges again.
-  numstat="$(git -c core.quotePath=false diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
+  numstat="$(ps_git_read diff --no-renames --numstat "$1" HEAD 2>/dev/null)" \
     || { PC__PASSED_TEST_WHY="it could not tell whether what comes after changes a test (git could not read those commits)"; return 0; }
   if [ "${PC_COMMIT_IN_CHAIN:-0}" = 1 ]; then
-    worktree="$(git -c core.quotePath=false diff --no-renames --numstat HEAD 2>/dev/null)" \
+    worktree="$(ps_git_read diff --no-renames --numstat HEAD 2>/dev/null)" \
       || { PC__PASSED_TEST_WHY="it could not tell whether the commit this command makes changes a test (git could not read the working tree)"; return 0; }
     numstat="$numstat
 $worktree"
@@ -429,7 +428,7 @@ pc_passed_record() {   # $1 = outcome
     head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
     key="$key $head"
   else
-    key="$(git log -1 --format='%T %P' HEAD 2>/dev/null)" || return 0
+    key="$(ps_git_read log -1 --format='%T %P' HEAD 2>/dev/null)" || return 0
   fi
   key="${key% }"
   [ -n "$key" ] || return 0
@@ -492,22 +491,22 @@ pc_diff() {   # $@ = pathspecs (a path, ".", or ":(exclude)..." items)
   local -a ctx=()
   [ -n "${PC_DIFF_CONTEXT:-}" ] && ctx=("-U$PC_DIFF_CONTEXT")
   if [ -n "${PC_FROM:-}" ]; then
-    git diff ${ctx[@]+"${ctx[@]}"} "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
+    ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" "$PC_FROM" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 3
   fi
   [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] || return 0
-  git diff ${ctx[@]+"${ctx[@]}"} HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
+  ps_git_read diff ${ctx[@]+"${ctx[@]}"} "${PC_DIFF_AS_WRITTEN[@]}" HEAD -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null || return 4
   # One join against PC_FILES rather than a search per untracked file: a tree can hold hundreds of
   # untracked files the push has nothing to do with. The list goes in through the environment, never
   # as a first file, so an empty list cannot be mistaken for the stream (test-two-file-awk.sh). It is
   # read into a variable first, so a failed listing is seen rather than lost on the left of a pipe.
   local untracked loop_input
-  untracked="$(git ls-files --others --exclude-standard --full-name -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null)" || return 5
+  untracked="$(ps_git_read ls-files --others --exclude-standard --full-name -- "$@" "${PC_EXCLUDES[@]}" 2>/dev/null)" || return 5
   loop_input="$(PC_WANT="$PC_FILES" awk 'BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 } ($0 in want)' <<< "$untracked")" || true
   while IFS= read -r u; do
     [ -f "$u" ] || continue
     # --no-index exits 1 when the files differ, which against /dev/null they always do; only above
     # 1 is git failing.
-    git diff --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
+    ps_git_read diff "${PC_DIFF_AS_WRITTEN[@]}" --no-index -- /dev/null "$u" 2>/dev/null; rc=$?
     [ "$rc" -le 1 ] || return 6
   done <<LOOP_INPUT
 $loop_input
@@ -536,29 +535,11 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # Each gate prints the note right under the subjects it shows (pc_subjects_note), so the wording has
 # one home.
 #
-# The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
-# own file lists name only test and source files, so a script, a template or a deleted file past the
-# cut is named by its subject alone, and a note resting on the code shown would tell the judge to
-# disregard that change. So the judge is given every path of the range judged (pc_paths), and the note
-# says a subject is context only where its work is in none of them. Each sentence has to be true
-# whenever the note is printed, so where that list cannot be built whole, or cannot be true of the
-# push and of the code read at once, the gate prints no note and no list, and the judge reads
-# exactly what it read before there was a note.
 # The list is as right as git's reading of the range: a local merge driver that keeps an edit out
 # of the code keeps its path out of the list too (claude-config#3908). The last sentence of
 # PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
 # judge ask for, and never what the judge reads in the paths.
 PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
-# What each gate adds, since they show different parts of the push. The test gate shows the tests and
-# the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
-# The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
-# shows the judge that word. Its sentences state facts only. They never say how to count a path
-# whose changes are not shown, as tested or as untested: told to count it as untested, a judge
-# refuses a long push for a migration or a template past the cut that it passed before there was a
-# note. The intent is that it judges what it is shown, as it did then; whether a judge reads these
-# sentences that way is not something a suite with a stand in can show. The first sentence says
-# what may be so and never that something is missing: on a push that fits and holds no path left
-# out by rule, every listed path is shown whole.
 PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
@@ -605,18 +586,18 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
     tree="$(pc_push_tree)"
     [ -n "$tree" ] || return 12
     if [ -n "$from" ]; then
-      seen="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+      seen="$(ps_git_read diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
     else
       from=HEAD
     fi
-    net="$(git diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
-    part="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
+    net="$(ps_git_read diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
+    part="$(ps_git_read diff --cached --name-status --no-renames 2>/dev/null)" || return 4
     seen="$seen"$'\n'"$part"
-    part="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
+    part="$(ps_git_read diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
     seen="$seen"$'\n'"$part"
   else
     [ -n "$from" ] || return 8
-    net="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+    net="$(ps_git_read diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
   fi
   # The one listing, then a line holding no tab, then what the code is read from. Every path of the
   # second part, and of PC_FILES, must be in the first. PC_FILES goes in through the environment, as
@@ -741,7 +722,7 @@ pc_messages() {
   local m
   local -a not=()
   [ -n "${PC_MERGED:-}" ] && not=("^$PC_MERGED")
-  m="$(git log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
+  m="$(ps_git_read log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
   printf '%s' "${m:0:4000}"
 }
 
@@ -898,19 +879,13 @@ except Exception:
 # on: a blocked chain and an override of the same content after the commit was made on its own
 # carried different HEADs, and two different chains from one commit carried the same one. The tree
 # is the same content either way (pc_push_tree).
-#
-# The outcomes are this list and nothing else, so the report and the gates spell them one way:
-#   override   SKIP_*_CHECK=1 on the push
-#   nosource   no source file in the push, nothing to judge (a correct, silent pass)
-#   empty      the push carries nothing judgeable
-#   docsonly   the test gate: every changed source line is a comment or blank
-#   untested   the test gate: source with no test at all, refused without a model
-#   pass       the judge passed it
-#   block      the judge refused it
-#   cantjudge  refused as could not judge: the test gate's judge said untested over test changes it
-#              could not see all of, or either gate ran out of time before its deadline (#4969)
-#   failopen   the gate wanted to decide and could not; the detail says why
 PC_OUTCOMES="override nosource empty docsonly untested pass block cantjudge failopen"
+PC_TIME_CUTS=(
+  "ran out of time while"
+  "The gate ran out of time before its first reading"
+  "The first reading was cut short at the gate's deadline"
+  "The first reading ran to the gate's deadline"
+)
 PC_LEDGER_NAME="push-gates.tsv"
 
 pc_ledger_path() {
@@ -940,20 +915,21 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   repo="$(git rev-parse --show-toplevel 2>/dev/null)"
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   now="$(date +%s)"
-  # A range that started at a stacked branch's base says so on its line (claude-config#3444), ahead
-  # of the gate's own detail, so the cut below takes from that detail first: the record of a gate
-  # that read less must say what it read. It says where the range STARTED, never that it was
-  # judged, since an override, a fail open or an empty push records the same prefix and judged
-  # nothing. pc_base_judged reads the outcome and the tree columns, never this text.
-  # So is a range that started after a commit the gate passed on an earlier push (claude-config#4555).
+  local why="" cut room
+  if [ "$outcome" = cantjudge ]; then
+    for cut in "${PC_TIME_CUTS[@]}"; do
+      case "$detail" in "$cut"*) why="$detail"; detail="" ;; esac
+    done
+  fi
   [ -n "${PC_PASSED:-}" ] && detail="range started after ${PC_PASSED:0:9}, passed on an earlier push of this branch${detail:+; $detail}"
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
-  # A judge that read the commit subjects with no note is said the same way, and for the same
-  # reason: the record of a gate that showed the judge less must say so (claude-config#3901). It
-  # goes in front of the stacked start, so of the two it is the one the cut never reaches: behind
-  # it a stacked start with a very long branch name loses its end, and the gate's own detail
-  # loses as many characters more.
   [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
+  if [ -n "$why" ] && [ -n "$detail" ]; then
+    room=$(( 398 - ${#detail} )); [ "$room" -ge 100 ] || room=100
+    detail="$(printf '%s' "$why" | tr '\t\n\r' '   ' | cut -c "1-$room"); $detail"
+  elif [ -n "$why" ]; then
+    detail="$why"
+  fi
   detail="$(printf '%s' "$detail" | tr '\t\n\r' '   ' | cut -c 1-400)"
   local model="" wall="" ms="" cost="" bytes="" start="$now"
   if [ "$judged" = judged ]; then

@@ -41,6 +41,10 @@ LEDGERS = tempfile.TemporaryDirectory()
 os.environ["VERIFICATION_EGRESS_LEDGER"] = LEDGERS.name
 
 
+WALL_CLOCKS = (("the same as the kernel's", 0.0), ("a year ahead of the kernel's", 365 * 86400.0),
+               ("a day behind the kernel's", -86400.0))
+
+
 def stamped(at):
     """A moment as `log stream` stamps a line, or no stamp at all for None."""
     if at is None:
@@ -811,6 +815,32 @@ class SetupStep(unittest.TestCase):
             setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])).judge()
         self.assertEqual(allowed["verdict"], "clean", allowed)
         self.assertEqual([(d["allowed"], d["when"]) for d in allowed["destinations"]], [(True, "after")])
+
+    def placed_with_the_wall_clock(self, ahead, at):
+        self.now[0] = 1000.0
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        m.clock = lambda: self.now[0] + ahead
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "1010.0"}):
+            out = self.set_up([report(300, 443, m.setup_tag, at=at)], {300: [REGISTRY]}, m=m).judge()
+        return [(d["by"], d["when"]) for d in out["destinations"]]
+
+    def test_a_report_stamped_while_setup_ran_is_setups_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words):
+                self.assertEqual(self.placed_with_the_wall_clock(ahead, 1005.0), [("setup", "during")])
+
+    def test_a_report_stamped_after_setup_ended_is_the_apps_whatever_the_wall_clock_reads(self):
+        for words, ahead in WALL_CLOCKS:
+            with self.subTest(wall_clock=words):
+                self.assertEqual(self.placed_with_the_wall_clock(ahead, 1012.5), [("setup", "after")])
+
+    def test_a_report_is_given_no_time_and_is_never_clean_where_the_systems_clock_cannot_be_read(self):
+        self.now[0] = 1000.0
+        m = self.monitor(setup_allow=list(v.EGRESS_LOCAL_HOSTS) + [REGISTRY])
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.set_up([report(300, 443, m.setup_tag, at=1005.0)], {300: [REGISTRY]}, m=m).judge()
+        self.assertEqual([(d["by"], d["when"]) for d in out["destinations"]], [("setup", "unknown")])
+        self.assertEqual(out["verdict"], "not-clean", out)
 
     def test_a_connection_made_as_setup_ended_is_still_setups(self):
         out = self.set_up([report(300, 443, self.m.setup_tag, at=1010.0)], {300: [REGISTRY]}).judge()
@@ -3157,12 +3187,16 @@ class KernelFixture(unittest.TestCase):
         self.begin_reader()
 
     allow, monitor_args = v.EGRESS_LOCAL_HOSTS, {}
+    wall_ahead = 0.0
+
+    def wall(self):
+        return self.now[0] + self.wall_ahead
 
     def begin_reader(self):
         """A reader that begins now, on this Mac as it stands, before the beat program and serve start."""
         self.table.procs = dict(BASE)
         self.k = self.m.kernel = egress.Kernel(self.m, table=self.table, settings=lambda: dict(self.settings),
-                                               routes6=self.routes, clock=lambda: self.now[0], me=ME,
+                                               routes6=self.routes, clock=self.wall, me=ME,
                                                reading=lambda: dict(self.reading))
         self.k.begin()
         self.k.attached = True
@@ -4430,6 +4464,41 @@ class KernelRule(KernelFixture):
 
 
 SETUP = 180  # setup's own process in these tables, which leads its group
+
+
+class KernelStampsWithTheWallClockApart:
+    def test_a_line_is_timed_by_the_kernels_own_stamp_though_the_wall_clock_reads_another_time(self):
+        self.spawn(270, SERVE, name="curl")
+        then = self.now[0]
+        self.exits(270)
+        self.now[0] += 120
+        self.spawn(270, 160, name="make", free=True)
+        stamp = datetime.datetime.fromtimestamp(then, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "%.6f" % self.now[0]}):
+            out = self.judged(self.withheld() + [line])
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+    def test_a_line_is_timed_as_read_now_where_the_systems_clock_cannot_be_read(self):
+        self.spawn(270, SERVE, name="curl")
+        stamp = datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f%z")
+        line = json.dumps({"eventMessage": kernel_connect(270, 443, process="curl", protocol="tcp"),
+                           "timestamp": stamp}).encode() + b"\n"
+        with mock.patch.dict(os.environ, {"OS_CLOCK_NOW": "not a time"}):
+            out = self.judged(self.withheld() + [line])
+        self.assertNotIn("could not be handled", json.dumps(out))
+        self.assertEqual(out["verdict"], "not-clean", out)
+        self.assertEqual([k["process"] for k in out["kernel"]["unreported"]], ["curl"])
+
+
+class KernelStampsWithTheWallClockAYearAhead(KernelStampsWithTheWallClockApart, KernelFixture):
+    wall_ahead = 365 * 86400.0
+
+
+class KernelStampsWithTheWallClockADayBehind(KernelStampsWithTheWallClockApart, KernelFixture):
+    wall_ahead = -86400.0
 
 
 class KernelSetup(KernelFixture):

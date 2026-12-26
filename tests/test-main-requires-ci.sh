@@ -256,11 +256,10 @@ code="$(sed 's/[[:space:]]#.*$//; s/^#.*$//' "$WORKFLOW" 2>/dev/null)"
 job="$(awk '$0 == "  suite:" { on = 1; next } on && /^  [A-Za-z0-9_-]+:$/ { on = 0 } on { print }' <<<"$code")"
 if holds "$job" "needs: [deal, parts]" && holds "$job" 'if: ${{ always() && '; then ok
 else no "the job suite in .github/workflows/tests.yml is not the fan in (it does not need the deal and the parts, or does not run whatever they did), so a status it posts would not speak for the suites: [${job:0:200}]"; fi
-# The name the fan in posts under, read from the one step of the whole file that sets one.
 posted_as="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<<"$code" | sed 's/[[:space:]]*$//')"
 in_fanin="$(sed -n 's/^[[:space:]]*CONTEXT:[[:space:]]*//p' <<<"$job" | sed 's/[[:space:]]*$//')"
-if [ -n "$check" ] && [ "$posted_as" = "$check" ] && [ "$in_fanin" = "$check" ]; then ok
-else no "the status the tool requires ($check) is not the one name the tests workflow posts a status under, from its fan in (the file posts under [$posted_as], the fan in under [$in_fanin]), so main would require a status nothing posts and hold every pull request"; fi
+if [ -n "$check" ] && [ "$(grep -c -x -F -e "$check" <<<"$posted_as")" = 1 ] && [ "$(tail -1 <<<"$in_fanin")" = "$check" ]; then ok
+else no "the status the tool requires ($check) is not posted once in the tests workflow, by the last step of its fan in that posts one (the file posts under [$posted_as], the fan in under [$in_fanin]), so main would require a status nothing posts, or one two steps post"; fi
 # It is the fan in's last step: a step after it that failed would leave a pass standing on a head
 # whose fan in is red.
 last_step="$(grep -n -E '^      - ' <<<"$job" | tail -1 | cut -d: -f1)"

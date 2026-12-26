@@ -398,6 +398,9 @@ export const decisionComment = (question: string, answer: string, date: string, 
     `Answer: ${answer}`,
   ].join('\n')
 
+export const settledComment = (question: string, answer: string, date: string) =>
+  [`**Settled without asking Dan, ${date} (ET)**, by the session that took up the morning: its own choice, or what had happened since the question was noted.`, '', ...question.split('\n').map(l => `> ${l}`), '', `Settled on: ${answer}`].join('\n')
+
 /** A decision read back from an issue's comment: the question it quotes, the answer, and the comment's own date (ET). */
 export type Decision = { question: string; answer: string; date: string }
 

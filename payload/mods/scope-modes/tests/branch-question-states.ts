@@ -1,8 +1,16 @@
-// The states the winding down questions are drawn from, at three sets of lengths, for the rows that
-// measure whether a question fits the dialog. Callers can rely on this: every state here is one
-// readBranchState can return, and the paths and names are made up at the lengths given.
-
-import type { BranchState, PrFact, Unread } from '../hooks/branchasked.ts'
+import {
+  BRANCH_ANSWERS,
+  CLEANUP_ANSWERS,
+  PR_ANSWERS,
+  branchQuestion,
+  cleanupQuestion,
+  isUnread,
+  prQuestion,
+  type BranchState,
+  type Drawn,
+  type PrFact,
+  type Unread,
+} from '../hooks/branchasked.ts'
 
 export type Lengths = { title: string; branch: string; repo: string; main: string; worktree: string; pr: number }
 
@@ -100,3 +108,59 @@ export const statesOf = (l: Lengths): [string, BranchState][] =>
 
 /** A reason of `n` characters in words of ordinary length. */
 export const reasonOf = (n: number): string => 'its work is merged and nothing else is on it, so '.repeat(8).slice(0, n).trimEnd().padEnd(n, 'x')
+
+export const UNREAD_NEW = { unread: 'error: cannot lock ref and some more words of a reason that runs to eighty chars' }
+
+export const PLACES = [['the main folder', 'main'], ['a worktree', 'worktree']] as const
+
+export const DIALOG_CUT = 2000
+
+export const READS: [string, { on: string | { unread: string }; exists: false | { unread: string } }][] = [
+  ['read', { on: 'main', exists: false }],
+  ['the folder not read', { on: LONG_WHY, exists: false }],
+  ['neither read', { on: LONG_WHY, exists: UNREAD_NEW }],
+]
+
+export type Ask = [string, (reason: string) => Drawn<unknown>]
+
+export const asksAt = (l: Lengths): Ask[] => {
+  const branch = statesOf(l).flatMap(([title, state]) =>
+    BRANCH_ANSWERS.map((recommend): Ask => [
+      `leave_branch, ${title}, recommending "${recommend}"`,
+      reason => branchQuestion({ branch: l.branch, repo: l.repo, state, own: isUnread(state.uncommitted) ? [] : state.uncommitted, recommend, reason }),
+    ]),
+  )
+  const pr = sidesOf(l).flatMap(([title, side]) =>
+    (['OPEN', 'CLOSED'] as const).flatMap(state =>
+      PR_ANSWERS[state].map((recommend): Ask => [
+        `leave_pr_open, ${state}, ${title}, recommending "${recommend}"`,
+        reason =>
+          prQuestion({
+            pr: `PR #${l.pr} in ${l.repo}`,
+            number: l.pr,
+            state,
+            head: 'aaa1111222233334444',
+            branch: l.branch,
+            branchState: { ...side, pr: { number: l.pr, state } },
+            ...(state === 'CLOSED' ? { closedAs: `PR #${l.pr + 1} superseded it` } : {}),
+            recommend,
+            reason,
+          }),
+      ]),
+    ),
+  )
+  const cleanup = READS.flatMap(([title, state]) =>
+    PLACES.flatMap(([place, root]) =>
+      [[OWN_FILE], ...[5, 10, 20, 40].map(ownFiles)].flatMap(files =>
+        CLEANUP_ANSWERS.map((recommend): Ask => [
+          `open_cleanup_branch, ${title}, ${place}, naming ${files.length}, recommending "${recommend}"`,
+          reason => cleanupQuestion({ branch: l.branch, root: l[root], files, state, recommend, reason }),
+        ]),
+      ),
+    ),
+  )
+  return [...branch, ...pr, ...cleanup]
+}
+
+export const mainSentence = (branch: string, files: readonly string[], said: string) =>
+  `Open the branch ${branch} to commit ${files.join(', ')} (${said})? Winding down lets it start for these files only, and finishes it like any other PR.`

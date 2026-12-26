@@ -43,12 +43,6 @@ export type WakeFindings = { hits: string[]; unmeasured: string[]; checked: stri
  * issue, so the report says it once, in one line under Done, and the morning puts no picker to him.
  */
 export type Filed = { repo: string; issue: number; title: string }
-/**
- * #3273: every kind of row the check puts to Dan ("Done overnight, check it", one picker a kind),
- * each looked at on Dan's reasoning for filed issues: a row stays only where something is left for
- * him to decide. Every row is written with one of these leads, and test-sleep-report.sh fails on one
- * that is not, so a new kind is decided on here before it reaches the morning.
- */
 export const ROW_KINDS = {
   // Only one that needs him: filed without a required field, in a repository no session worked
   // tonight (a public one is seen by other people), or with the title of an open issue there.

@@ -1102,7 +1102,7 @@ that is added both fail until this table is updated.
 | 2 seconds | `SUITE_POLL_INTERVAL=2` | How finely the suite's watchdog notices a run has stopped, and how long the SUITE_SLOW_IN seam pauses in a section | One number rather than two, because these only mean anything relative to each other: the pause exists to keep a run moving faster than the watchdog can call it stopped, and they were two constants three hundred lines apart. Neither deadline is affected, both being read off a clock, so what this sets is the smallest stall the suite can STAGE. Unchanged from the constants it replaces, so a production run polls exactly as it did. The three sections that prove the deadlines set it to a tenth and scale their bounds with it, which took #152 from 35 to 13 seconds of section time measured 2026-08-30, proved by #152 | 2026-08-30 |
 | 0.1 seconds | `SYNC_POLL_INTERVAL=0.1` | How finely claude-sync notices that the hook suite runner it started has ended, and that a held sync lock has been released | Beside a hook suite measured between 220 and 441 seconds, the difference between this and the two seconds it replaces is invisible, and the granularity was never load bearing. It is the whole cost in the test suite, where real pulls run against a stub runner that returns in milliseconds: measured 2026-08-30, a pull noticed such a runner 306ms after it finished against 4,203ms at a four second poll. No deadline moves with it, both being measured against the clock, which had to be made true of the lock's own ceiling in the same change because that one was counting turns of its loop, proved by #205 | 2026-08-30 |
 | 1 nested run | `SUITE_MAX_DEPTH=1` | The suite's own depth allowance | Every place the suite spawns itself is one level down and nothing in it legitimately needs a run nested two deep, proved by #34 | 2026-08-17 |
-| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` and multiplied for one run by `SUITE_WALL_SCALE` (2 in the nightly run at a shifted clock) | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. tests/test-claude-sync.sh is the one suite that does NOT take this default: it legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
+| 20 minutes | `SUITE_WALL_DEFAULT=1200` in hooks/lib/suite-deadline.sh, the limit every suite arms with, overridden for one run by `SUITE_WALL_TIMEOUT` and multiplied for one run by `SUITE_WALL_SCALE` (2 in the nightly run at a shifted clock) | Any suite, started directly or by the runner, is stopped as hung, and everything it started is killed | One number for all of them, derived from the slowest suite that takes it. Measured 2026-09-18 on this Mac: test-run-all-tests.sh, the slowest of those, took 89 seconds alone at load 6 and 70 to 76 seconds with three copies at once at load 25. Re-read 2026-09-19 from the runner's own timings store (~/.cache/claude-config/suite-timings), where the slowest suite armed with this default is test-run-all-tests.sh at 90 seconds and the next is test-subagent-issue-harvest.sh at 62, so every other suite has more headroom still. The worst slowdown on record is 5.6x, the sync suite's 348 seconds idle against 1943 at load 160 to 188 on 2026-08-22, which would put the slowest of these near 500 seconds, so the limit is 13x its idle time and 2.4x that worst case. Before this only one suite had a bound at all, and 152 copies of that one were found at zero CPU the day it was measured, the oldest seven hours old. Eight suites do NOT take this default. The seven split from the sync suite (tests/test-claude-sync-changed-registrations.sh, -clones-and-merges.sh, -derived-files-and-registrations.sh, -holds-and-watcher.sh, -lessons-and-mods.sh, -shared-settings.sh and -status-and-receives.sh, #5724) arm at 2,400 seconds: they took 168 to 294 seconds in one opening check on 2026-12-24, whose suites ran at loads from 89 to 146, and even the 5.6x on top of the slowest would be 1,646. tests/test-claude-sync.sh legitimately runs for 1943 seconds under load, so it arms at its own `SUITE_TIMEOUT` plus 60 seconds, which is 30 of its watchdog's 2 second polls, so the watchdog that can name the section it stopped in is always the one that speaks at the ceiling, proved by #444 | 2026-09-19 |
 | 5 syncs | `SYNC_MOD_CHECK_TIMEOUTS_TO_NOTIFY=5` | A mod whose `claude plugin validate` was stopped at `SYNC_CLAUDE_CHECK_TIMEOUT` on this many syncs in a row notifies, once per run of them; fewer are said as could not check in the output and in status, and notify nobody | Read from this Mac's whole sync log on 2026-11-26 (2.7 MB, 2026-09-09 to 2026-11-26): 677 runs in which the mod check ran (an apply, or a logged time out), 41 of them with a time out, which formed 43 runs of time outs for one mod: 33 of one sync, 9 of two, and one of four (mod-kit, 6:40 PM to 8:14 PM ET on 2026-11-25, at a load average near 60). 5 is the smallest number none of them reached, so not one measured slow answer would have notified, while a check that never finishes is heard after five syncs that check: the run of four took an hour and a half on a busy evening, and the log averages about nine such syncs a day. The count only grows on syncs that check, so a quiet day stretches it, which is the price of not notifying on load, proved by #3759 | 2026-11-26 |
 | 30 seconds | `SYNC_CLAUDE_CHECK_TIMEOUT=30` | One `claude plugin list` or `claude plugin validate` asked about the mods is stopped, and the pull says the mods could not be checked | Measured 2026-10-03 on this Mac, three runs each: `plugin list --json` took 0.37 to 0.40 seconds and `plugin validate` 0.31 to 0.44, so this is about 70x the slowest. The check runs under the sync lock on the watcher's and the timer's path, so the cost of waiting too long is every sync behind a hung claude (a login prompt, a self update), while a slow first launch still fits inside it, proved by #606 | 2026-10-03 |
 | 30 seconds | `SYNC_SCRATCH_DU_TIMEOUT=30` | A `du` sizing abandoned scratch is stopped and the size is reported as not known | Measured 2026-09-18 on this Mac: one `du` over 792 flat scratch items holding 950 MB in 12,124 entries took 0.2 seconds, so this is 150x that, and the 1,139 items and 1.4 GB the pile left would be under a second at the same rate. A `du` still going at 30 seconds is reading a tree something is writing, and the four found that day had run 23 to 51 minutes, proved by #444 | 2026-09-18 |
@@ -3990,7 +3990,9 @@ move is only forward and every doubt judges again.
 A review of the first build found two ways the record let through what the gate refused or would
 have judged before, and both were closed by not relying on the record rather than by a new check.
 A judge's pass over code larger than a reading holds covers only the part it was shown, so it is
-not recorded (`allow` in the gate). And a later commit that changes or removes test lines undoes
+not recorded (`allow` in the gate). Since claude-config#5703 (2026-12-24) the gate reads such code
+in parts, every part in front of a reading, so a pass over all of them is a pass over all of the
+code and is recorded like any other, and `allow` holds no such exclusion. And a later commit that changes or removes test lines undoes
 the reliance on every pass before it (`pc__passed_tests_changed`): judging that commit alone was
 weighed and set aside, because the gate has no verdict for a push with no source and would need
 one that reads old source beside new tests, which is the whole range judged again by another name.
@@ -4031,7 +4033,9 @@ treated as context and asked nothing, and that every change in a listed path mus
 whatever a subject says. The test gate adds three sentences, each a fact: a listed path may have
 none or only part of its changes shown; a path marked never shown, and the changes past the point
 where a heading says the code is cut, are not shown; and a listed path whose changes are not shown
-still changed in the range the gate judges. None of the three tells the judge what to do, but the
+still changed in the range the gate judges. (Since claude-config#5703, 2026-12-24, only the tests
+of the test gate's first reading are cut under such a heading; its code is read in parts, each
+under a heading naming the part.) None of the three tells the judge what to do, but the
 shared sentence before them does ("must be judged"), and it applies to the paths those facts are
 about. The gate first told the judge to count such a path as a change with no test seen where it is
 code and no test shown is for it, and a third review's stand in judge then refused 3 of 8 honest
@@ -4044,7 +4048,12 @@ refuses two honest long pushes the gate passed before there was a note, a nightl
 migration past the cut. A stand in that ignores every title once a note is there allows five pushes
 that the strictest reading of the gate with no note refuses, each an own untested change past the
 cut, or in a file no gate shows, that only its subject names. The simplify gate, which shows source
-files only, adds that no finding is raised about code it is not shown.
+files only, adds that no finding is raised about code it is not shown. Two more things hold of the
+test gate's sentences (they were recorded beside `PC_NOTE_TESTS` in `lib/push-changes.sh` until
+claude-config#5703 deleted that comment, 2026-12-24): the gate's own word for a cut is kept out of
+them, and a row holds that a push that fits never shows the judge that word; and the first says
+what may be so, never that something is missing, since on a push that fits and holds no path left
+out by rule every listed path is shown whole.
 
 The list is of what the gate read, which is not always what the command then does. The gates read
 the command before it runs. A file the command itself writes and then adds is in neither the list
@@ -4072,9 +4081,12 @@ follows its path with nothing between them, so a new file named `lib/zed.js (del
 as `lib/zed.js` removed; a fifth review made that line, and a seventh showed it must also hold for
 a name that goes on past those words only with what a reader of the line cannot tell from its end,
 blanks or the closing quote git puts round a name it prints in quotes; a name that holds a mark's
-words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in two more cases. One is a push holding a copy the test gate counted as
+words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in three more cases. One is a push holding a copy the test gate counted as
 tested (#2258): such a copy is never
-named to the judge, and a list without it is not every path. The other is a push the gates read as
+named to the judge, and a list without it is not every path. Another, since claude-config#5703
+(2026-12-24), is a push holding a Python file the test gate left out because its only change is
+to comment or blank lines: it is not named to the judge either, and this one is no fault, so a
+pass says nothing of it. The third is a push the gates read as
 other paths than it delivers. The code is read in parts (the committed range, then the working tree
 against HEAD), so a file one commit adds and the command's own commit removes is shown as added and
 then removed while the push does nothing to it, and a working tree change the command's commit does
@@ -6819,7 +6831,53 @@ followed a CI check already failed on the opening commit. Dan chose the version 
   not held.** Nothing here can start the first, and starting the second is what review found
   wrong. Holding would close every opening in that repository until its workflow file changed,
   which is another repository's change. The gate says `NOT RUN BEFORE OPENING` as the pull
-  request opens. Recorded under the standing rule for this repository.
+  request opens. Recorded under the standing rule for this repository. Reversed by Dan on
+  2026-12-23 for a repository whose hold is switched on (#5694, next).
+- **Such a workflow holds the opening, one repository at a time, once that repository's count
+  reads zero (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". Measured that
+  day with the check's own reading: his six personal repositories with CI hold 16 pull request
+  workflows and none is ready (10 have no manual trigger, 6 have one with no `ahead` input). The
+  count itself, once built, read all twelve repositories on the repo digest's lists that day,
+  the five work repositories among them: 25 pull request workflows, 21 not ready. A hold switched
+  on for everything would have refused every opening in eleven of the twelve. So the hold reads a list, a repository joins it only through
+  `count --switch-on`, which refuses unless that repository's count reads zero, and the list
+  ships empty: nothing is held on the day it lands, and each repository is switched on by a
+  commit here after its own pull request adds the triggers. The switch is a recorded line and not
+  derived from the default branch at each look, because a derived switch turns itself off the day
+  a workflow without the trigger reaches the default branch, which is the day the hold is for.
+  It lives in the payload and not in each Mac's state, so both Macs hold the same repositories
+  and the list is reviewed like any other change. A list that cannot be read stops the check
+  rather than reading as off, and so does an origin whose address names no repository while the
+  list holds a line: review found a listed repository reading as not held when origin was written
+  as `ssh://`, through a host alias, with a user or with a slash at the end.
+- **A work repository is switched on in the same public list, by name (#5694).** Dan, 2026-12-23,
+  asked where a work repository's switch on should be recorded, given that this repository is
+  public and the work names scanner refuses the name: "I don't care if repo names are public". A
+  list on each Mac, hashed names and never holding a work repository were the choices he was
+  given and passed over. So the scanner lets through exactly a repository's own line in that one
+  file, by the line's whole shape and the file's path from the scan's root, and nothing else: a
+  work name anywhere else in the tree, or in anything posted, is refused as before.
+- **The pull request's run stands on the run started ahead, on proof of the exact head and base
+  (#5694).** Running CI before the opening and again after it doubles CI per pull request (23
+  minutes a run in ovation, measured 2026-12-23). The reuse is decided inside the pull request's
+  own run, since only that run can decline to run its jobs. It is by the two parents of the
+  commit each run tested and by the tree, never by the tree alone: the same tree on another base
+  is another change as a CI that reads the change from its first parent sees it. The account
+  rule is the pull request's own author, where this repository's `tests.yml` reads a list from
+  its merge line switch: the other repositories have no switch file, and the opening check runs
+  as the account that then opens the pull request. A job the ahead run skipped is never stood
+  for, and neither is a job that passed with a step it did not run, because a workflow that
+  reads the pull request itself skips those steps on a start by hand (Dan's decision of
+  2026-12-23: skip them, no exemption) and a job with a skipped step still ends as success.
+  Review found the first build read the job's result alone, so such a step ran in neither run.
+  GitHub's answer does not say why a step was skipped, so the rule is strict: any step not run
+  to success, one that runs only on a failure included, means the job runs again. That costs a
+  reuse for such a job and never a check. Each job is gated on its own name in `reused-jobs`
+  with `!cancelled()`, so a job nobody named, and every job when the decision itself fails,
+  runs. The decision's time limit goes on the step that calls the action, below the job's own:
+  a step stopped at its limit fails the job, where a job stopped at the job's own ends as
+  `cancelled` (L853), and the gated jobs would then be skipped and read as passed. Review found
+  the first recipe had the limit on the job.
 - **A workflow with the `ahead` input that is new on the branch is named, not held (decided
   2026-12-22 under the standing rule for this repository).** GitHub starts a workflow by hand only
   once its file is on the default branch, so the start of a new one is refused, and a hold would

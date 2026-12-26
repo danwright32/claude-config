@@ -151,12 +151,6 @@ worked=$(python3 "$SELF_DIR/turn-worked.py" "$transcript" 2>/dev/null)
 [ "$worked" = "yes" ] || { _rv_end=no_work; exit 0; }
 _rv_mark spool_key
 
-# Findings harvested from subagents that finished for this project (see
-# subagent-issue-harvest.sh). Fetched BEFORE the cooldown is judged, because a
-# pending finding has to beat it: a batch of agents finishing together would
-# otherwise get one review between them, and the rest of what they found would
-# sit unread until the window reopened, by which point the session is usually
-# over. Reading does not consume the spool; only filing does.
 # The session's own transcript path is handed to every spool call. It is what
 # keys the spool, so that an agent working in a repo nested inside this folder
 # lands where this review will actually look: keying each side on its own
@@ -170,13 +164,6 @@ SPOOL_LIB="$SELF_DIR/lib/issue-spool.sh"
 # and the review would simply stop happening, with nothing anywhere to say why.
 pending=""
 urgent="no"
-# WHICH RECORDS THIS RENDER READ go to a stamp file, written by the same read that produces
-# `pending` (claude-config#381). The clear line written below names it, and files only those records,
-# so anything a finishing agent appends while the picker is open stays pending for the next review.
-# It starts in a throwaway file and is moved into place only when a clear line is actually written,
-# because this hook can still exit on its cooldown after rendering, and a stamp left where a clear
-# line points would describe a render nobody was shown.
-# Removed on the way out by _rv_finish, the one EXIT trap.
 render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)" || render_stamp=""
 # WHERE THE FINDINGS AND THE STAMP GO, worked out before the render rather than after it, because the
 # render also reads the SEEN LEDGER that sits beside the stamp (#1011): the marks a clear could not
@@ -311,12 +298,6 @@ if [ -f "$SPOOL_LIB" ]; then
   _rv_mark pending
   pending=$(CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" pending "$proj" "$transcript" "$render_stamp" "$seen_ledger" 2>/dev/null) || pending=""
   _rv_mark has_findings
-  # Only a real FINDING earns the cooldown bypass. A harvest that FAILED is
-  # reported whenever the review next speaks, but does not itself make it speak:
-  # a recurring failure keeps the spool permanently non-empty, which would fire
-  # the review on every single turn and teach us both to ignore it. Nor does a
-  # finding this session has already been shown and cannot settle (#1011): the
-  # render will not show it again, so it must not make a review fire either.
   if CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" has-findings "$proj" "$transcript" "$seen_ledger" >/dev/null 2>&1; then urgent="yes"; fi
 fi
 
@@ -444,8 +425,6 @@ if [ -n "$pending" ]; then
   _matcher="$SELF_DIR/lib/match-open-issues.py"
   _match_deadline=""
   [ -n "$RTM_LIMIT_SECONDS" ] && _match_deadline=$(( _rv_epoch + RTM_LIMIT_SECONDS - MATCH_RESERVE_SECONDS ))
-  # The open issue list is kept for a few minutes beside the stamp, where the clear this review writes
-  # removes it, so an issue filed from the picker is read at the next review (#4478).
   _issue_lists=""
   [ -f "$SPOOL_LIB" ] && { _issue_lists="$(bash "$SPOOL_LIB" issue-list-dir "$stamp_file" 2>/dev/null)" || _issue_lists=""; }
   if [ -f "$_matcher" ]; then
@@ -470,14 +449,6 @@ if [ -n "$pending" ]; then
   # Quoted with shell_word (below), so a path holding a space is still one argument when the line is
   # run verbatim, and a path holding a character outside ASCII is still READABLE (#1020).
   #
-  # AND THE STAMP, as its third argument (claude-config#381). Named per SESSION, like the findings
-  # file: two sessions in one project each have a picker open at times, and one render overwriting the
-  # other's stamp would hand the first clear a record of records it never showed.
-  #
-  # When the stamp cannot be put in place there is deliberately NO clear line. A line without one is
-  # the old command, which files every record under the key including any harvested while the picker
-  # is open, so the honest answer is that these cannot be filed from this review and will come back
-  # at the next one (L173, L11).
   #
   # SPENT BOOKKEEPING IS REMOVED FIRST (#1019). Each session that is shown findings leaves a stamp,
   # and a clear that could not rewrite the spool leaves a seen ledger beside it; nothing removed
@@ -501,7 +472,7 @@ if [ -n "$pending" ]; then
         "$(shell_word "$SELF_DIR/lib/issue-spool.sh")" "$(shell_word "$proj")" \
         "$(shell_word "$transcript")" "$(shell_word "$stamp_file")" >> "$findings_file" 2>/dev/null || true
     else
-      printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the picker is open. There is nothing to run; they stay pending and come back at the next review.\n' \
+      printf '\nTHESE cannot be filed from this review: the record of which spool records it read could not be written, and filing without it would also file anything harvested while the review was filing. There is nothing to run; they stay pending and come back at the next review.\n' \
         >> "$findings_file" 2>/dev/null || true
     fi
   fi
@@ -538,17 +509,6 @@ if [ -n "$payload" ]; then
   printf '%s' "$payload"
   _rv_end=blocked
   _rv_mark settle
-  # The spool text really went out with this review, so the records nobody can act
-  # on are settled here rather than riding along on every future review (#85). A
-  # HARVEST FAILED line has no action attached to it: being told once is the whole
-  # of its value, and it could never be cleared, because clearing is what happens
-  # after a picker is answered and a spool holding only failures produces no
-  # picker. Findings are untouched and still wait for the picker.
-  #
-  # The condition is the findings FILE, not the pending text. The text is only
-  # reported once it has been written somewhere Claude can open and counted in a
-  # reason Dan can read; a write that failed leaves findings_file empty, and
-  # settling then would file failures nobody was ever shown.
   if [ -n "$findings_file" ] && [ -f "$SPOOL_LIB" ]; then
     CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-errors "$proj" "$transcript" >/dev/null 2>&1 || true
   fi

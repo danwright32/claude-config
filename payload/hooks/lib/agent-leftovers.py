@@ -62,6 +62,10 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import os_clock  # noqa: E402
+
 PS_SECONDS = 5
 MAX_REFUSALS = 2
 SLACK = 2.0          # seconds either side of a call: a start time is whole seconds
@@ -121,18 +125,10 @@ def run_ps(args, none_is_empty=False):
 
 
 def parse_started(words):
-    """`Wed Nov 25 10:18:10 2026` as ps prints lstart under LC_ALL=C, to seconds."""
-    try:
-        return time.mktime(time.strptime(' '.join(words), '%a %b %d %H:%M:%S %Y'))
-    except ValueError:
-        return None
+    return os_clock.lstart(' '.join(words))
 
 
 def read_table():
-    """[(pid, ppid, pgid)], and a function giving {pid: (started, command)} for chosen pids.
-
-    AGENT_LEFTOVERS_PS names a file standing in for the table, in the shape
-    `ps -axo pid=,ppid=,pgid=,lstart=,command=` prints: a suite never starts a real stray."""
     stand_in = os.environ.get('AGENT_LEFTOVERS_PS')
     full = {}
     if stand_in is not None:
@@ -158,10 +154,15 @@ def read_table():
         def detail(pids):
             out = {}
             text = run_ps(['-o', 'pid=,lstart=,command=', '-p', ','.join(str(p) for p in pids)], none_is_empty=True)
+            try:
+                ahead = os_clock.ahead(now())
+            except os_clock.Unread as e:
+                raise Unread(str(e))
             for line in text.splitlines():
                 w = line.split()
                 if len(w) >= 6 and w[0].isdigit():
-                    out[int(w[0])] = (parse_started(w[1:6]), ' '.join(w[6:]))
+                    started = parse_started(w[1:6])
+                    out[int(w[0])] = (None if started is None else started + ahead, ' '.join(w[6:]))
             return out
     if not rows:
         raise Unread('the process table held no row that could be read')

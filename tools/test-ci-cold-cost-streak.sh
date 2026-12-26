@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tools/ci-cold-cost-streak.sh turns main red when the drafts gate's cold cost case was unmeasured
+# tools/ci-cold-cost-streak.sh turns the cost trend alarm red when the drafts gate's cold cost case was unmeasured
 # on each of main's last STREAK trees, says green when one of them measured it, and says unmeasured,
 # never green, when it cannot read enough of main's history (claude-config#3406).
 #
@@ -433,7 +433,7 @@ over_line(){ python3 -c 'import sys; print("%.3f" % (11 * (float(sys.argv[1]) + 
 # them well inside the 11 second budget (0.600 to 0.764), the middle at 7.5 s (0.682). Each later
 # push adds a run a little slower (0.009 to 0.082 of the budget past the row's line), as a change
 # that adds a little each time does, and once five runs have passed the line the middle one has
-# too and main is red, while every run alone passes.
+# too, while every run alone passes.
 make_case rise "$(rep M 18)"
 readings rise 80.0 "${HEALTHY[@]}" "${HEALTHY[@]}"
 RISE=()
@@ -457,8 +457,8 @@ case "$first" in
   *) check "#4370 a planted rise in one row, nine runs each well inside its limit, is green while the middle is under its line" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-600)" ;;
 esac
 [ "$red_at" = 5 ] \
-  && check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" ok \
-  || check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, main is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
+  && check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, the alarm is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" ok \
+  || check "#4370 as the rise goes on, each run at most $RISE_TOP of the 11 seconds, the alarm is red within nine pushes: at the fifth, when the middle passes its line of $budget_line" "red at push '${red_at:-never}': $(tr '\n' '|' <<< "$got" | cut -c1-600)"
 drifted "#4370 and that red names the row and its runs, and only that row as past its line" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: the middle one of the last 9 runs with a reading took $RISE_MID of its limit, past its line of $budget_line (newest first: c000000001 (run 1001) $RISE_TOP*Within their line: suite-cold $HMID_S (line $cold_line)." rise
 
 # A row in the middle of its limit stays green beside a cold row that is green too.
@@ -567,8 +567,8 @@ n="$(grep -c '^run download' "$TMPROOT/transition/calls" || true)"
   || check "#4370 and it reads no further than the window's $DRIFT_WINDOW trees, looking for the newer row's readings" "it downloaded the records of $n runs"
 
 # WARN ONLY (#4991, Dan's decisions of 2026-12-14). The rows above use a budget note for a stand-in
-# command, a row the rule judges as every row is judged, so they show the other rows fail main
-# exactly as before. A row on warn only is watched until nine runs of main carry a reading of it,
+# command, a row the rule judges as every row is judged, so they show the other rows still turn
+# the cost trend alarm red. A row on warn only is watched until nine runs of main carry a reading of it,
 # and the second check stays green on the other rows; with nine it is red, so it cannot stay warn
 # only for good. No row is on warn only now, so the tool is run from a folder whose reader puts
 # own-suite-folder back on it with no line of its own. The real budget row, bash
@@ -600,7 +600,7 @@ check "#4991 and a watched row raises no warning" "$(! grep -q "^${WARN_MARK}" "
 make_case warn-ended "$(rep M 9)"
 readings warn-ended 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-ended "$n" 25.2; done
-drifted "#4991 once nine runs of main carry a reading of the folder row and it is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-ended
+drifted "#4991 once nine runs of main carry a reading of the folder row and it is still on warn only, the second check is red, saying apart from any row run close to its limit that its line is to be fitted" red "1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before the cost trend alarm clears. own-suite-folder: its warn only has ended*fit its line*WARN_ONLY*Within their line: suite-cold $HMID_S (line $cold_line)." warn-ended
 case "$(run_case warn-ended)" in
   *"ran close to their limit"*) check "#4991 and never counts that row among rows that ran close to their limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
   *) check "#4991 and never counts that row among rows that ran close to their limit" ok ;;
@@ -609,7 +609,7 @@ esac
 make_case warn-and-rise "$(rep M 9)"
 readings warn-and-rise 80.0 "${HEALTHY[@]}"
 for n in 1 2 3 4 5 6 7 8 9; do folder_row warn-and-rise "$n" 25.2; budget_row warn-and-rise "$n" "$(over_line 50)"; done
-drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before main is green again. own-suite-folder: its warn only has ended*" warn-and-rise
+drifted "#4991 a row past its line beside a row whose warn only ended is red, each counted in its own sentence" red "1 of the drafts gate's cost rows ran close to their limit over main's last runs. budget-test-stand-in: *1 of the drafts gate's cost rows has ended its warn only, so its line is to be fitted before the cost trend alarm clears. own-suite-folder: its warn only has ended*" warn-and-rise
 case "$(run_case warn-ended)" in
   *"fails a pull request"*|*"One run passes alone"*) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" "answered: $(run_case warn-ended | tr '\n' '|' | cut -c1-600)" ;;
   *) check "#4991 that red gives the row's own instruction, not the advice for a row that ran close to its limit" ok ;;
@@ -781,8 +781,7 @@ case "$got" in
 esac
 waited_answer "#4523 main's commits that cannot be listed leave the runner wait unmeasured too" unmeasured "could not list main's commits*" no-commits
 
-# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured answer leaves main green, so a check
-# that stopped answering would look healthy for ever. `settle` is run after every walk: it counts
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). `settle` is run after every walk: it counts
 # the pushes to main in a row on which the second check gave no green or red answer, from the count
 # the push before kept (STREAK_RECORD, which the workflow carries from run to run), and at
 # DRIFT_UNANSWERED of them the answer is red.
@@ -815,7 +814,7 @@ rec="$TMPROOT/kept-fill.txt"; rm -f "$rec"
 first="$(settled "$W8" "$W8_RC" "$rec")"
 # shellcheck disable=SC2254
 case "$first" in
-  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is 1 push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED. Nothing was kept from an earlier push, so the count starts here."$'\n'"runner-wait="*$'\n'"exit 0")
+  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is 1 push(es) to main in a row with no green or red answer from this check; the cost trend alarm turns red at $UNANSWERED. Nothing was kept from an earlier push, so the count starts here."$'\n'"runner-wait="*$'\n'"exit 0")
     check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" ok ;;
   *) check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-900) stderr: $(tr '\n' '|' < "$TMPROOT/settle.err" | cut -c1-300)" ;;
 esac
@@ -828,7 +827,7 @@ while [ "$k" -lt $((UNANSWERED - 1)) ]; do
   got="$(settled "$W8" "$W8_RC" "$rec" | drift_of)"
   # shellcheck disable=SC2254
   case "$got" in
-    "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is $k push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED."$'\n'"exit 0") ;;
+    "cost-drift=unmeasured"$'\n'"cost-drift-why=1 of the drafts gate's cost rows had fewer than the 9 runs"*" That is $k push(es) to main in a row with no green or red answer from this check; the cost trend alarm turns red at $UNANSWERED."$'\n'"exit 0") ;;
     *) bad="$bad push $k answered $(tr '\n' '|' <<< "$got" | cut -c1-300);" ;;
   esac
 done
@@ -838,7 +837,7 @@ done
 at="$(settled "$W8" "$W8_RC" "$rec")"
 # shellcheck disable=SC2254
 case "$at" in
-  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row, and at $UNANSWERED main turns red"*"On this push: 1 of the drafts gate's cost rows had fewer than the 9 runs"*"suite-cold: only 8 runs had a reading"*$'\n'"exit 0")
+  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row, and at $UNANSWERED the cost trend alarm turns red"*"On this push: 1 of the drafts gate's cost rows had fewer than the 9 runs"*"suite-cold: only 8 runs had a reading"*$'\n'"exit 0")
     check "#3863 at the setting it is red, naming the count and what this push found, and the first check's answer is as the walk gave it" ok ;;
   *) check "#3863 at the setting it is red, naming the count and what this push found, and the first check's answer is as the walk gave it" "answered: $(tr '\n' '|' <<< "$at" | cut -c1-900)" ;;
 esac
@@ -924,8 +923,8 @@ gone_at="$(in_a_row "$WGREEN" "$WGREEN_RC" "$rec" $((UNANSWERED - 1)) | drift_of
 # shellcheck disable=SC2254
 case "$gone_at" in
   "cost-drift=red"$'\n'"cost-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row"*"budget-test-stand-in"*$'\n'"exit 0")
-    check "#4370 and it is still held on every push after, so main turns red at the setting" ok ;;
-  *) check "#4370 and it is still held on every push after, so main turns red at the setting" "answered: $(tr '\n' '|' <<< "$gone_at" | cut -c1-500)" ;;
+    check "#4370 and it is still held on every push after, so the cost trend alarm turns red at the setting" ok ;;
+  *) check "#4370 and it is still held on every push after, so the cost trend alarm turns red at the setting" "answered: $(tr '\n' '|' <<< "$gone_at" | cut -c1-500)" ;;
 esac
 printf 'garbage\n' > "$TMPROOT/walk-garbage.out"
 settled "$TMPROOT/walk-garbage.out" 124 "$rec" > /dev/null
@@ -942,7 +941,7 @@ forgot="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
   && check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" ok \
   || check "#4370 with the kept record gone (its cache deleted, as the words say), the row is let go" "answered: $(tr '\n' '|' <<< "$forgot" | cut -c1-300)"
 
-# EACH WAY THE READINGS CAN STOP turns main red at the setting and not one push before, and the red
+# EACH WAY THE READINGS CAN STOP turns the cost trend alarm red at the setting and not one push before, and the red
 # says what that push found and what to read.
 # stops <check name> <walk file> <the walk's exit status> <the cause, as the answer words it> <what it says to read>
 stop_n=0
@@ -982,12 +981,12 @@ grep -qE "^[[:space:]]+name:[[:space:]]*runner-wait[[:space:]]*$" "$WORKFLOW" &&
 
 # The keep step found no line, or the upload failed: each new tree has no reading.
 WNONE="$TMPROOT/walk-none.out"; WNONE_RC="$(walk_kept drift-none "$WNONE")"
-stops "#3863 trees that stopped handing back a reading (the keep step found no line, or its upload failed) turn main red at the setting, naming the two steps to read" \
+stops "#3863 trees that stopped handing back a reading (the keep step found no line, or its upload failed) turn the cost trend alarm red at the setting, naming the two steps to read" \
   "$WNONE" "$WNONE_RC" "none of main's newest * commits had a drafts gate cost row with a reading (9 without one: c000000001, *, c000000009)" \
   "For a tree without one, read the steps \"$KEEP_STEP\" and \"$HAND_STEP\" in the parts of the run that proved it."
 # The reader fails on every note.
 WBROKEN="$TMPROOT/walk-broken.out"; WBROKEN_RC="$(walk_kept drift-reader-broken "$WBROKEN")"
-stops "#3863 a reader that fails on every note turns main red at the setting, naming what the reader said and the record to read" \
+stops "#3863 a reader that fails on every note turns the cost trend alarm red at the setting, naming what the reader said and the record to read" \
   "$WBROKEN" "$WBROKEN_RC" "none of main's newest * commits had a drafts gate cost row with a reading (0 without one), and on 9 the reader failed on its lines (c000000001, *, c000000009: it exited 2, " \
   "For a tree the reader failed on, read its run's part-cost-rows record against tools/gate-cost-rows.py."
 # python3 is not on the runner. The walk is run with a PATH holding every program it and the fake gh
@@ -998,7 +997,7 @@ for prog in bash jq awk sed grep find mktemp tr cut sort cat rm mkdir dirname ta
 done
 WNOPY="$TMPROOT/walk-nopy.out"
 FAKE="$TMPROOT/drift-healthy" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" PATH="$TMPROOT/nopy" "$TMPROOT/nopy/bash" "$TOOL" > "$WNOPY" 2> "$TMPROOT/walk-nopy.err"; WNOPY_RC=$?
-stops "#3863 a runner with no python3 turns main red at the setting, naming python3 and the reader" \
+stops "#3863 a runner with no python3 turns the cost trend alarm red at the setting, naming python3 and the reader" \
   "$WNOPY" "$WNOPY_RC" "python3 is not installed, so no run's cost rows could be read" \
   "The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job."
 grep -q '^cold-streak=green$' "$WNOPY" \
@@ -1006,7 +1005,7 @@ grep -q '^cold-streak=green$' "$WNOPY" \
   || check "#3863 and with no python3 the first check, which needs no reader, still answers" "the walk said: $(tr '\n' '|' < "$WNOPY" | cut -c1-300) stderr: $(tr '\n' '|' < "$TMPROOT/walk-nopy.err" | cut -c1-300)"
 # The walk ran past the seconds the workflow gives it: timeout stops it with 124, and it left nothing.
 : > "$TMPROOT/walk-cut.out"
-stops "#3863 a walk stopped for running past its seconds turns main red at the setting, in those words" \
+stops "#3863 a walk stopped for running past its seconds turns the cost trend alarm red at the setting, in those words" \
   "$TMPROOT/walk-cut.out" 124 "the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124), so they were not read." \
   "Read this step's log in the deal job."
 got="$(settled "$TMPROOT/walk-cut.out" 124 "$TMPROOT/kept-cut-streak.txt")"
@@ -1017,17 +1016,17 @@ case "$got" in
 esac
 # The walk exited non zero for any other reason, with half an answer printed.
 printf 'cold-streak=green\ncold-streak-why=half an answer\n' > "$TMPROOT/walk-died.out"
-stops "#3863 a walk that exited non zero turns main red at the setting, naming its exit status, whatever it had printed" \
+stops "#3863 a walk that exited non zero turns the cost trend alarm red at the setting, naming its exit status, whatever it had printed" \
   "$TMPROOT/walk-died.out" 2 "the walk over main's recent runs itself exited 2, so they were not read." \
   "Read this step's log in the deal job."
 # The walk exited 0 and its answer is not one of the three.
 printf 'cold-streak=green\ncold-streak-why=fine\ncost-drift=\ncost-drift-why=\n' > "$TMPROOT/walk-blank.out"
-stops "#3863 a walk that exited 0 with no answer for the second check turns main red at the setting" \
+stops "#3863 a walk that exited 0 with no answer for the second check turns the cost trend alarm red at the setting" \
   "$TMPROOT/walk-blank.out" 0 "the walk over main's recent runs exited 0 and left no answer this tool can read, so they were not read." \
   "Read this step's log in the deal job."
 # Main's history could not be read at all.
 WNOC="$TMPROOT/walk-no-commits.out"; WNOC_RC="$(walk_kept no-commits "$WNOC")"
-stops "#3863 main's commits that cannot be listed, push after push, turn main red at the setting" \
+stops "#3863 main's commits that cannot be listed, push after push, turn the cost trend alarm red at the setting" \
   "$WNOC" "$WNOC_RC" "could not list main's commits (the commits API call failed)." \
   "Read this step's log in the deal job."
 

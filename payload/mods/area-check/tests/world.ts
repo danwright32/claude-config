@@ -190,8 +190,11 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     github?: string
     namedDiff?: number
     scanDiff?: number
+    agents: Record<string, string>
+    agentsFail?: string
   } = {
     cwdAsked: 0,
+    agents: { a1: 'general-purpose' },
     folders: [APP, `${APP}/src`, `${APP}/src/lib`, `${APP}/src/pay`, `${APP}/docs`, `${APP}/lib`],
     statFails: [],
     links: {},
@@ -215,6 +218,10 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     return { value: APP } as never
   })
   on('session.repo', () => ({ value: { root: APP, remote: 'git@github.com:dan/app.git' } }) as never)
+  on('agent.list', () => {
+    if (ctl.agentsFail) return { deny: ctl.agentsFail } as never
+    return { value: Object.entries(ctl.agents).map(([id, type]) => ({ id, type, description: 'a task', status: 'running' })) } as never
+  })
   on('fs.exists', ($, e) => {
     if (ctl.existsFails.includes(e.path)) return { deny: `EACCES: permission denied, access '${e.path}'` } as never
     return { value: files[e.path] !== undefined || ctl.folders.includes(e.path) || ctl.statFails.includes(e.path) || ctl.links[e.path] !== undefined } as never
