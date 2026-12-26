@@ -106,6 +106,22 @@ check "and calls its picking" \
 check "and holds no copy of the key reading (ut_keys)" \
   "! grep -q '^ut_keys()' '$DIR/lib/merge-when-ready.sh'"
 
+R5659="$WORK/real-5659"; mkdir -p "$R5659"; : > "$R5659/deleted"
+( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R5659/tree"
+while IFS='|' read -r changed suites; do
+  printf '%s\n' "$changed" > "$R5659/changed"
+  printf '%s\n' $suites > "$R5659/paths"
+  touched_suites_pick "$R5659" "$DIR" "this change"; rc=$?
+  for s in $suites; do
+    got="$(awk -F'\t' -v s="$s" -v why="names $changed" '$1 == s && $2 == why { print "chosen" }' "$R5659/chosen")"
+    check "#5659 a change to $changed selects $s, which tests it through its harness" \
+      "[ $rc -eq 0 ] && [ '$got' = chosen ]" "rc=$rc; chosen: $(tr '\t' ' ' < "$R5659/chosen")"
+  done
+done <<'PAIRS'
+payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
+lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
+PAIRS
+
 echo ""
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

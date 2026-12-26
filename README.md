@@ -1525,8 +1525,13 @@ anything but those six readers names.
 `hooks/test-payload-write-gate-text-table.sh` holds each case let through beside a twin that
 stays refused, on stand in files, and asks the table of the gate as it runs: with a row taken
 out, that row's text is read again by every reading.
-`hooks/test-payload-write-gate-text-forms.sh` does the same for the three rows of #5149, and
-also runs a draft of each row that asks less, to show that the twin it guards then gets through.
+Five suites do the same for the three rows of #5149, on one shared fixture,
+`hooks/lib/payload-write-gate-text-forms-harness.sh` (#5659: on 2026-12-22 the single suite took 605
+seconds on a loaded Mac, past the 600 second suite cost ceiling): `hooks/test-payload-write-gate-text-forms.sh`
+(a Python file cat writes and python3 then runs), `-copies` and `-copy-places` (a body cat copies,
+and where that copy may go and what may stand before it), `-sed` (the expression of sed -i) and
+`-between-and-table` (a reader or copy between two sed -i, then the table asked of the gate as it
+runs, with a draft of each row that asks less, to show that the twin it guards then gets through).
 
 One reading of the whole call is being built beside those rows (#5081, phase 1). The gate does
 not take its verdict from it yet. `hooks/lib/call-reading.py` reads a call once into its
