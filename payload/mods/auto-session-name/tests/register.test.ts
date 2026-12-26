@@ -14,12 +14,10 @@ type Rename = 'set' | 'refused' | 'refused-for-mod' | 'unknown' | 'throws'
 // The repository the session runs in, as $.session.repo() answers it: none by default, so the
 // tests about naming itself see the name alone; 'throws' is a repository that cannot be read.
 type Repo = { root: string; remote: string | null } | null | 'throws'
-type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean }
+type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string }
+type Account = { accountUuid: string; organizationUuid: string }
+type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number }
 
-// mod-kit, standing in: a mod cannot import another mod's files, and a plugin in a test runs in its
-// own environment, so its repository reader asks the world (`__modkit`), which reads with a byte for
-// byte copy of mod-kit's reader under tests/mod-kit (#951). The kit's other members are never
-// reached here: each refuses by name if one ever is.
 const modKit: { name: string; register: Register } = {
   name: 'mod-kit',
   register: on => {
@@ -64,8 +62,11 @@ const modKit: { name: string; register: Register } = {
         hold: async () => { throw new Error("mod-kit's hold is not stood in by these tests") },
         release: async () => { throw new Error("mod-kit's release is not stood in by these tests") },
         pythonText: async () => { throw new Error("mod-kit's pythonText is not stood in by these tests") },
-        login: async () => { throw new Error("mod-kit's login is not stood in by these tests") },
-        account: async () => { throw new Error("mod-kit's account is not stood in by these tests") },
+        login: async () => undefined,
+        account: async () => {
+          const r = await built.process.run(['__modkit', 'account'])
+          return JSON.parse(r.stdout) as Account
+        },
       }
       // #1299: a mod-kit loaded before it had a member, named by a plugin in the fold,
       // kit-lacks-<member in kebab case>, since this plugin runs apart from the test's module; the
@@ -78,9 +79,24 @@ const modKit: { name: string; register: Register } = {
     })
   },
 }
+const switcher: { name: string; register: Register } = {
+  name: 'switcher',
+  register: on => {
+    on('tool.call', { tool: 'Bash' }, async ($, e) => {
+      await $.modkit.login({ account: JSON.parse(String((e as { command?: string }).command)) as never })
+      return { deny: 'raised' }
+    })
+  },
+}
 const withKit = { plugins: [modKit] }
+const withSwitch = { plugins: [modKit, switcher] }
 // #1299: the same, with a mod-kit loaded before it had isDans.
 const withOldKit = { plugins: [modKit, { name: 'kit-lacks-is-dans', register: (() => undefined) as Register }] }
+
+const WORK: Account = { accountUuid: 'work', organizationUuid: 'org' }
+const OTHER: Account = { accountUuid: 'other', organizationUuid: 'org' }
+const HOME = `${'/Users'}/x`
+const RECORDS = `${HOME}/.claude/sessions`
 
 const exchange = (): Msg[] => [
   { role: 'user', text: 'Build the auto session name mod from issue 635', toolUses: [] },
@@ -98,11 +114,38 @@ const world = (on: On, o: Opts = {}) => {
     messages: o.messages ?? exchange(),
     repo: o.repo ?? null,
     repoReads: 0,
+    live: o.live as LiveRecord | 'junk' | undefined,
+    account: o.account ?? WORK,
+    accountReads: 0,
+    id: 's1',
+    leftBehind: { sessionId: 'someone-else', bridgeSessionId: 'entry-of-another' } as Record<string, string>,
+    store: o.store ?? ({} as Record<string, unknown>),
     // Whether the opening messages were sent through prompt.submit yet (start does it once).
     isOpened: false,
   }
   const clock = mock.clock(on, { now: T0 })
-  on('session.id', () => ({ value: 's1' }) as never)
+  mock.env(on, { HOME })
+  on('fs.list', ($, e) => {
+    if (e.path !== RECORDS || w.live === undefined) return { deny: `ENOENT: no such folder, '${e.path}'` } as never
+    return { value: ['7.json', '7.abc.key', '41.json'].map(name => ({ name, kind: 'file', size: 1, mtimeMs: name === '41.json' ? 5 : 1 })) } as never
+  })
+  on('fs.read', ($, e) => {
+    if (e.path === `${RECORDS}/7.json`) return { value: JSON.stringify(w.leftBehind) } as never
+    if (e.path !== `${RECORDS}/41.json` || w.live === undefined) return { deny: `ENOENT: no such file, '${e.path}'` } as never
+    return { value: w.live === 'junk' ? '{"sessionId":' : JSON.stringify({ sessionId: w.id, ...w.live }) } as never
+  })
+  on('store.get', ($, e) => (o.storeFails ? { deny: 'the store is locked' } : { value: w.store[e.key] }) as never)
+  on('store.set', ($, e) => {
+    w.store[e.key] = e.value
+    return { value: undefined } as never
+  })
+  on('store.keys', () => ({ value: Object.keys(w.store) }) as never)
+  on('store.delete', ($, e) => {
+    delete w.store[e.key]
+    return { value: undefined } as never
+  })
+  on('session.id', () => ({ value: w.id }) as never)
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
   // Read from w on each call, so a test can move the session to another repository part way.
   on('session.repo', () => {
     w.repoReads++
@@ -112,6 +155,11 @@ const world = (on: On, o: Opts = {}) => {
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   // mod-kit's repository reader, as the stand-in above asks it: mod-kit's own copy (#951).
   on('process.run', ($, e) => {
+    if (e.argv[0] === '__modkit' && e.argv[1] === 'account') {
+      w.accountReads += 1
+      if (w.accountReads === o.accountFailsAt) return { deny: 'the login file is busy' } as never
+      return { value: { exitCode: 0, stdout: JSON.stringify(w.account), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    }
     if (e.argv[0] === '__modkit' && e.argv[1] === 'isDans') {
       const { origin } = JSON.parse(e.argv[2] as string) as { origin: never }
       return { value: { exitCode: 0, stdout: JSON.stringify(isDans(origin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
@@ -667,7 +715,7 @@ const waitSpy: { name: string; register: Register } = {
   },
 }
 
-test('a reload waits only for what is left of the ten minutes', { plugins: [waitSpy] }, async ($, on) => {
+test('a reload waits only for what is left of the ten minutes', { plugins: [modKit, waitSpy] }, async ($, on) => {
   const w = world(on)
   await start($, w)
   await w.clock.advance(6 * MIN)
@@ -702,6 +750,7 @@ test('a state write that fails at the ten minute mark is said in one line, not l
   const s = failingState(on)
   const w = world(on)
   await start($, w)
+  await w.clock.settle()
   s.failing = true
   await w.clock.advance(10 * MIN)
   await w.clock.settle()
@@ -860,6 +909,7 @@ test('a session whose ten minute write failed is named at the next idle point on
   const s = failingState(on)
   const w = world(on)
   await start($, w)
+  await w.clock.settle()
   s.failing = true
   await w.clock.advance(10 * MIN)
   await w.clock.settle()
@@ -873,7 +923,6 @@ test('a session whose ten minute write failed is named at the next idle point on
   expect(w.logs.length).toBe(1)
 })
 
-// #945: every name this mod sets starts with the repository the session runs in, in brackets.
 const CONFIG_WORKTREE = { root: `${'/Users'}/x/Apps/claude-config/.claude/worktrees/agent-1`, remote: 'git@github.com:danwright32/claude-config.git' }
 const OVERTURE = { root: `${'/Users'}/x/Apps/Overture`, remote: 'https://github.com/danwright32/Overture.git' }
 
@@ -1036,4 +1085,568 @@ test('a subagent turn ending does not end the main turn, so nothing is queued (#
   await turnEnds($)
   await w.clock.settle()
   expect(w.renames.map(r => r.args)).toEqual(['Auto session name mod'])
+})
+
+const LOOKS = 60_000
+const named = async ($: T, w: World) => {
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  w.live = { ...(w.live as LiveRecord), name: w.renames.at(-1)?.args ?? '', nameSource: 'user' }
+}
+const looks = async (w: World) => {
+  await w.clock.advance(LOOKS)
+  await w.clock.settle()
+}
+const opens = (w: World, entry: string, more: LiveRecord = {}) => {
+  w.live = { ...(w.live as LiveRecord), bridgeSessionId: entry, ...more }
+}
+const args = (w: World) => w.renames.map(r => r.args)
+
+test('a new entry under another account gets a fresh name from the work, once it is open (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name', 'Third name'] })
+  await named($, w)
+  expect(args(w)).toEqual(['First name'])
+  w.account = OTHER
+  w.live = { name: 'First name', nameSource: 'user' }
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+  expect(w.prompts.length).toBe(2)
+  expect(w.logs).toEqual([])
+})
+
+test('R1: a name Dan typed is set again on the new entry word for word, with no Haiku call (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, repo: { root: '/repo', remote: 'git@github.com:danwright32/claude-config.git' } })
+  await start($, w)
+  await $.command.run({ command: 'rename', args: 'My own words' } as never)
+  opens(w, 'e1', { name: 'My own words', nameSource: 'user' })
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['My own words', 'My own words'])
+  expect(w.prompts.length).toBe(0)
+})
+
+test('R2: one entry is named once however often the mod reloads, and a second new entry is named too (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name', 'Third name'] })
+  await named($, w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  opens(w, 'e2', { name: 'Second name' })
+  await start($, w)
+  await looks(w)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+  w.account = WORK
+  opens(w, 'e3')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name', 'Third name'])
+  expect(w.prompts.length).toBe(3)
+})
+
+test('R4: a new entry seen during a turn is named when the turn ends (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await turnStarts($)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name', 'Second name'])
+  expect(w.prompts.length).toBe(2)
+})
+
+test('a new entry seen during a turn is named by the next message, which still shows the old name (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await turnStarts($)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect((await prompt($, { session_title: 'First name' })).sessionTitle).toBe('Second name')
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name'])
+})
+
+test('a rename Dan makes while the fresh name waits wins over it (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await turnStarts($)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  await $.command.run({ command: 'rename', args: 'Mine' } as never)
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name', 'Mine'])
+  expect((await prompt($, { session_title: 'Mine' })).sessionTitle).toBeUndefined()
+})
+
+test('a reconnect on the same account that kept its name changes nothing (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' } })
+  await named($, w)
+  opens(w, 'e2')
+  await looks(w)
+  expect(w.renames.length).toBe(1)
+  expect(w.prompts.length).toBe(1)
+})
+
+test('an entry whose session lost its name gets the known name back, with no Haiku call (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'repo-7f', nameSource: 'derived' } })
+  await $.classic.SessionStart({ source: 'resume', session_title: '(garden) seed order' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['(garden) seed order'])
+  expect(w.prompts.length).toBe(0)
+})
+
+test('a session resumed under another account gets a fresh name where the mod had named it and Dan has written since (#5752)', withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Mod made this', nameSource: 'user' },
+    account: OTHER,
+    replies: ['Fresh name'],
+    store: { 'session:s1': { account: 'work:org', made: 'Mod made this' } },
+  })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Mod made this' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Fresh name'])
+})
+
+test('a switch with nothing to make a name from sets the current name again (#5752)', withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Mod made this', nameSource: 'user' },
+    account: OTHER,
+    messages: [],
+    store: { 'session:s1': { account: 'work:org', made: 'Mod made this' } },
+  })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Mod made this' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Mod made this'])
+  expect(w.prompts.length).toBe(0)
+})
+
+test('R3: a fresh name that fails costs one Haiku call, and the current name is set again instead (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', { failed: 'api-error' }] })
+  await named($, w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  await turnEnds($)
+  await w.clock.settle()
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name', 'First name'])
+  expect(w.prompts.length).toBe(2)
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('It keeps the current name')
+})
+
+const switches = async ($: unknown, w: World, to: Account) => {
+  w.account = to
+  await ($ as { tool: { call: (e: never) => Promise<unknown> } }).tool.call({ tool: 'Bash', command: JSON.stringify(to) } as never)
+  await w.clock.settle()
+}
+
+for (const [how, live] of [['cannot be read', 'junk'], ['never names an entry', {}]] as const) {
+  test(`a session record that ${how} still gets the session named at the switch, said once (#5752)`, withSwitch, async ($, on) => {
+    const w = world(on, { live, replies: ['First name', 'Second name', 'Third name'] })
+    await start($, w)
+    await w.clock.advance(10 * MIN)
+    await prompt($, { session_title: 'First name' })
+    await switches($, w, OTHER)
+    await looks(w)
+    expect(args(w)).toEqual(['First name', 'Second name'])
+    await prompt($, { session_title: 'Second name' })
+    await switches($, w, WORK)
+    await looks(w)
+    expect(args(w)).toEqual(['First name', 'Second name', 'Third name'])
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain('Remote Control entry')
+  })
+}
+
+test('a switch while Remote Control is reconnecting waits for the entry, and names it once (#5752)', withSwitch, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name', 'Third name'] })
+  await named($, w)
+  w.live = { name: 'First name', nameSource: 'user' }
+  await switches($, w, OTHER)
+  await looks(w)
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+  expect(w.logs).toEqual([])
+})
+
+test('a claude -p run never looks for an entry (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'x', nameSource: 'derived' } })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Kept' } as never)
+  await start($, w, false)
+  await looks(w)
+  expect(w.renames.length).toBe(0)
+})
+
+test('an entry seen once and gone again is not acted on, only one still there at the next look (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await w.clock.advance(15_000)
+  await w.clock.settle()
+  opens(w, 'e3')
+  await w.clock.advance(15_000)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name'])
+  await w.clock.advance(15_000)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('only the newest 2,000 sessions are remembered (#5752)', withKit, async ($, on) => {
+  const old = Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`session:old-${i}`, { account: 'work:org' }]))
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, store: { other: 1, ...old } })
+  await start($, w)
+  await looks(w)
+  const kept = Object.keys(w.store)
+  expect(kept.length).toBe(2_001)
+  expect(kept).toContain('other')
+  expect(kept).toContain('session:s1')
+  expect(kept.includes('session:old-0')).toBe(false)
+})
+
+test('a /rename that answers nothing is confirmed by the session record, so an idle session is still named at the next switch (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, rename: 'unknown', replies: ['First name', 'Second name'] })
+  await named($, w)
+  await looks(w)
+  expect(w.store['session:s1']).toEqual({ account: 'work:org', made: 'First name' })
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+  opens(w, 'e2', { name: 'Second name' })
+  await looks(w)
+  expect((await prompt($, { session_title: 'Second name' })).sessionTitle).toBeUndefined()
+})
+
+test('a message that already shows the name just set still records it as made by the mod (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, rename: 'unknown', replies: ['First name', 'Second name'] })
+  await named($, w)
+  expect((await prompt($, { session_title: 'First name' })).sessionTitle).toBeUndefined()
+  await looks(w)
+  expect(w.store['session:s1']).toEqual({ account: 'work:org', made: 'First name' })
+})
+
+test('R1: a name Dan just typed is not reworded when the session record cannot be read at the switch (#5752)', withSwitch, async ($, on) => {
+  const w = world(on, { live: 'junk', replies: ['First name', 'Second name'] })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await prompt($, { session_title: 'First name' })
+  await $.command.run({ command: 'rename', args: 'My own words' } as never)
+  await switches($, w, OTHER)
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'My own words', 'My own words'])
+  expect(w.prompts.length).toBe(1)
+})
+
+test('R1: a rename of Dan whose words are not known is left as it is when the record cannot be read (#5752)', withSwitch, async ($, on) => {
+  const w = world(on, { live: 'junk', replies: ['First name', 'Second name'] })
+  await start($, w)
+  await $.command.run({ command: 'rename', args: '' } as never)
+  await switches($, w, OTHER)
+  await looks(w)
+  expect(args(w)).toEqual([''])
+  expect(w.prompts.length).toBe(0)
+})
+
+test('an idle session named by the mod gets that name back when a reconnect loses it (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  opens(w, 'e2', { name: 'repo-7f', nameSource: 'derived' })
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'First name'])
+  expect(w.prompts.length).toBe(1)
+})
+
+test('a message that shows no title does not lose the name a reconnect would need (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await prompt($, {})
+  opens(w, 'e2', { name: 'repo-7f', nameSource: 'derived' })
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'First name'])
+})
+
+for (const rename of ['refused-for-mod', 'unknown'] as const) {
+  test(`the same words set again and answered ${rename} wait for the next message, as the record already shows them (#5752)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, rename })
+    await start($, w)
+    await $.command.run({ command: 'rename', args: 'My own words' } as never)
+    opens(w, 'e1', { name: 'My own words', nameSource: 'user' })
+    await looks(w)
+    w.account = OTHER
+    opens(w, 'e2')
+    await looks(w)
+    await looks(w)
+    expect((await prompt($, { session_title: 'My own words' })).sessionTitle).toBe('My own words')
+    expect((await prompt($, { session_title: 'My own words' })).sessionTitle).toBeUndefined()
+  })
+}
+
+test('a switch is still named when an earlier name was never confirmed (#5752)', withSwitch, async ($, on) => {
+  const w = world(on, { live: 'junk', rename: 'unknown', replies: ['First name', 'Second name'] })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await w.clock.settle()
+  await switches($, w, OTHER)
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('a switch that lands while a name is being set is named once that is done (#5752)', withSwitch, async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world(on, { live: 'junk', holdRename: held, replies: ['First name', 'Second name'] })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await switches($, w, OTHER)
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+  release()
+  await w.clock.settle()
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('a look that keeps failing is said once in the transcript (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, storeFails: true })
+  await start($, w)
+  await looks(w)
+  await looks(w)
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain('the store is locked')
+  expect(w.logs[0]).toContain('/rename sets it')
+})
+
+test('a session resumed under another account shows its current name at once, with no words of Dan to name it from (#5752)', withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Mod made this', nameSource: 'user' },
+    account: OTHER,
+    replies: ['Fresh name'],
+    store: { 'session:s1': { account: 'work:org', made: 'Mod made this' } },
+  })
+  w.isOpened = true
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Mod made this' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Mod made this'])
+  expect(w.prompts.length).toBe(0)
+  expect(w.store['session:s1']).toEqual({ account: 'other:org', made: 'Mod made this' })
+})
+
+test("a title Claude Code gave does not stop the fresh name that is replacing it (#5752)", withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'Auto title', nameSource: 'auto' }, replies: ['Fresh name'] })
+  await start($, w)
+  await prompt($, { session_title: 'Auto title' })
+  await looks(w)
+  await turnStarts($)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect((await prompt($, { session_title: 'Auto title' })).sessionTitle).toBe('Fresh name')
+})
+
+test("a title Claude Code gave is set again when there is nothing to make a fresh name from (#5752)", withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Auto title', nameSource: 'auto' },
+    account: OTHER,
+    messages: [],
+    store: { 'session:s1': { account: 'work:org' } },
+  })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Auto title' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Auto title'])
+  expect(w.store['session:s1']).toEqual({ account: 'other:org', made: 'Auto title' })
+})
+
+test('a switch whose one check fails is checked again and still named (#5752)', withSwitch, async ($, on) => {
+  const w = world(on, { live: 'junk', replies: ['First name', 'Second name'], accountFailsAt: 2 })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  await prompt($, { session_title: 'First name' })
+  await switches($, w, OTHER)
+  await looks(w)
+  expect(w.accountReads).toBe(3)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('after /clear the new session is not named by itself, and is named at the next new entry under another account (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  w.id = 's2'
+  opens(w, 'e1', { name: 'repo-7f', nameSource: 'derived' })
+  await send($, 'Something new to work on')
+  await looks(w)
+  await w.clock.advance(20 * MIN)
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual(['First name'])
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('after /clear a name Dan typed is still kept word for word at the next new entry under another account (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  w.id = 's2'
+  opens(w, 'e1', { name: 'My own words', nameSource: 'user' })
+  await $.classic.SessionStart({ source: 'clear', session_title: 'My own words' } as never)
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'My own words'])
+  expect(w.prompts.length).toBe(1)
+})
+
+test('the account is remembered from the start, so a resume under another one counts as a switch (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: {} })
+  await start($, w)
+  await looks(w)
+  expect(w.store['session:s1']).toEqual({ account: 'work:org' })
+})
+
+test('the name the record shows is noted, so it comes back when a reconnect loses it (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  opens(w, 'e1', { name: 'Named from the phone', nameSource: 'user' })
+  await looks(w)
+  opens(w, 'e2', { name: 'repo-7f', nameSource: 'derived' })
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Named from the phone'])
+})
+
+test('a record left by a killed run of the same session is passed over for the live one (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'Kept', nameSource: 'user' } })
+  w.leftBehind = { sessionId: 's1', bridgeSessionId: 'dead', name: 'repo-7f', nameSource: 'derived' }
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Kept' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual([])
+})
+
+test('after /clear a name Dan types before the next look is kept word for word (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  w.id = 's2'
+  w.live = { bridgeSessionId: 'e1' }
+  await $.command.run({ command: 'rename', args: 'Typed at once', origin: TYPED } as never)
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'Typed at once', 'Typed at once'])
+  expect(w.prompts.length).toBe(1)
+})
+
+test('a conversation resumed inside the running session is still looked after (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await $.session.end({ sessionId: 's1', reason: 'resume' } as never)
+  w.id = 's2'
+  opens(w, 'e1', { name: 'An older talk', nameSource: 'user' })
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name', 'An older talk'])
+  expect(w.store['session:s2']).toEqual({ account: 'other:org' })
+})
+
+test('a session that ends is not looked at again (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', 'Second name'] })
+  await named($, w)
+  await looks(w)
+  await $.session.end({ sessionId: 's1', reason: 'prompt_input_exit' } as never)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  expect(args(w)).toEqual(['First name'])
+})
+
+test('a rename from the phone in the first ten minutes stops the first naming (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await start($, w)
+  await w.clock.advance(5 * MIN)
+  opens(w, 'e1', { name: 'Named from the phone', nameSource: 'user' })
+  await w.clock.advance(10 * MIN)
+  await turnEnds($)
+  await w.clock.settle()
+  expect(args(w)).toEqual([])
+  expect(w.prompts.length).toBe(0)
+})
+
+test('a rename from the phone while Haiku is answering wins over the name it returns (#5752)', withKit, async ($, on) => {
+  let answer = () => {}
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], holdHaiku: new Promise<void>(done => { answer = done }) })
+  await start($, w)
+  await w.clock.advance(10 * MIN)
+  opens(w, 'e1', { name: 'Named from the phone', nameSource: 'user' })
+  answer()
+  await w.clock.settle()
+  expect(w.prompts.length).toBe(1)
+  expect(args(w)).toEqual([])
+})
+
+test('a rename from the phone replaces the same words still waiting to be set again (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'Kept', nameSource: 'user' }, rename: 'unknown' })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Kept' } as never)
+  await start($, w)
+  await looks(w)
+  opens(w, 'e2', { name: 'repo-7f', nameSource: 'derived' })
+  await looks(w)
+  opens(w, 'e2', { name: 'Named from the phone', nameSource: 'user' })
+  await looks(w)
+  opens(w, 'e3', { name: 'repo-7f', nameSource: 'derived' })
+  await looks(w)
+  expect(args(w)).toEqual(['Kept', 'Named from the phone'])
+})
+
+test('a record left by a killed run gives way once the live one names the session (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { sessionId: 'not-yet' } })
+  w.leftBehind = { sessionId: 's1', bridgeSessionId: 'dead', name: 'Kept', nameSource: 'user' }
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Kept' } as never)
+  await start($, w)
+  await looks(w)
+  w.live = { bridgeSessionId: 'e2', name: 'repo-7f', nameSource: 'derived' }
+  await looks(w)
+  expect(args(w)).toEqual(['Kept'])
+})
+
+test('a switch where the conversation cannot be read sets the current name again (#5752)', withKit, async ($, on) => {
+  const w = world(on, {
+    live: { bridgeSessionId: 'e9', name: 'Mod made this', nameSource: 'user' },
+    account: OTHER,
+    messagesThrow: true,
+    store: { 'session:s1': { account: 'work:org', made: 'Mod made this' } },
+  })
+  await $.classic.SessionStart({ source: 'resume', session_title: 'Mod made this' } as never)
+  await start($, w)
+  await looks(w)
+  expect(args(w)).toEqual(['Mod made this'])
+  expect(w.prompts.length).toBe(0)
 })

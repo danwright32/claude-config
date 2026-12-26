@@ -16,12 +16,6 @@ const LONG_DASH = new RegExp('[\\u2012\\u2013\\u2014\\u2015\\u2212]', 'g')
 // Straight, curly and angle quotes, backticks and markdown emphasis around a name.
 const WRAPPERS = new RegExp('^[\\s"\'`*_\\u2018\\u2019\\u201c\\u201d\\u00ab\\u00bb]+|[\\s"\'`*_\\u2018\\u2019\\u201c\\u201d\\u00ab\\u00bb]+$', 'g')
 
-// The repository prefix every name this mod sets starts with (#945): `(claude-config) Fix export`.
-// Only this repository's own label is ever taken off the front, so it is never doubled. No shape
-// tells another repository's name from the name's own bracket ((v2), (q3), (wip), (overture) all
-// look alike), so none is guessed at: losing a word of the name is worse than a second bracket,
-// which /rename can take off (#948 review). This mod never makes a stale prefix itself: the name
-// Haiku made is kept without one, and the repository is read when the name is set.
 const LEAD_IN = /^\(([^()]+)\)(?:\s+|$)/
 // Room for the name: a label is cut to this, so with `(` and `) ` at least 26 of the 60 characters
 // stay the name's.
@@ -64,11 +58,6 @@ export const repoLabel = (name: string | null): string | null => {
   return label || null
 }
 
-/**
- * The name as this mod sets it: `(label) name`. This repository's prefix already there is never
- * doubled, any other bracket is the name's own, and with no label the name goes alone. The prefix
- * counts toward the 60 character cap, and the name is what is shortened, at a word where one fits.
- */
 export const withRepo = (label: string | null, name: string): string => {
   if (!label) return name.trim()
   const rest = unprefixed(name, label)
