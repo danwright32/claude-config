@@ -225,6 +225,8 @@ fi
 MERGED_PRS_LOADED=""
 if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
   MERGED_PRS_LOADED=1
+elif [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; then
+  echo "claude-sync: lib/merged-prs.sh is missing from $SYNC_SELF_PAYLOAD/hooks or would not load, and it is what loads lib/gh-allowance.sh here, so this run reads GitHub without the allowance floor kept for merges (claude-config#4841). Restore it with git checkout -- payload/hooks/lib/merged-prs.sh" >&2
 fi
 [ -n "$GHA_RUN_NAMED" ] || export -n GHA_RUN
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac

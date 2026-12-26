@@ -366,7 +366,7 @@ everyday_steps() {
     lib/issue-spool.sh) echo 1400 ;;          # 924; 996 before #5757, 996 after
     lib/suite-deadline.sh) echo 1800 ;;       # 1160; 1799 before #5757, 1522 after
     lib/push-scope.sh) echo 5200 ;;           # 3416; 3559 before #5757, 3559 after
-    claude-sync) echo 25400 ;;                # 16903; 25389 before #5757, 24181 after
+    claude-sync) echo 25400 ;;                # 16903; 25389 before #5757, 24184 after
     tools/load-window.sh) echo 2300 ;;        # 1506; 1839 before #5757, 1839 after
     tests/test-claude-sync.sh) echo 61700 ;;  # 41099; 43220 before #5757, 42001 after
   esac
@@ -503,7 +503,7 @@ everyday_repeats() {
 }
 reads5757="$T/reads-5757"; reads5757_made=""
 mkdir -p "$reads5757" && cp "$HOOK" "$reads5757/" && cp -RL "$DIR/lib" "$reads5757/lib" \
-  && sed -e 's/^            where = reading or judge.walking or "the command line"$/            where = ("read\\t%s\\t%s" % (sys._getframe(1).f_code.co_name, reading)) if reading else (judge.walking or "the command line")/' \
+  && sed -e 's/^            where = reading or judge.walking or "the command line"$/            where = ("read\\t%s\\t%s" % (sys._getframe(1).f_code.co_name, os.path.realpath(reading))) if reading else (judge.walking or "the command line")/' \
        "$DIR/slack_drafts_only_gate.py" > "$reads5757/slack_drafts_only_gate.py"
 if [ "$(grep -c '^            where = reading or judge.walking or "the command line"$' "$DIR/slack_drafts_only_gate.py" 2>/dev/null)" = 1 ] \
     && [ "$(grep -c '^            where = ("read' "$reads5757/slack_drafts_only_gate.py" 2>/dev/null)" = 1 ]; then
@@ -521,8 +521,8 @@ repeat_reads() {
   rc=$?
   if [ "$rc" != 0 ]; then check "$name" "the counting copy of the gate did not let it through inside $3 steps (exit $rc): $(head -c 300 "$log.out")"; return; fi
   if ! grep -q $'^steps\t[0-9]*\tread script ' "$log"; then check "$name" "the phase log names no walk of any file, so nothing was counted: $(head -c 300 "$log")"; return; fi
-  got="$(awk -F'\t' -v pre="${DIR%/*}/" '$1 == "steps" && index($3, "read script ") == 1 {
-      p = substr($3, 13); while (sub(/\/\.\//, "/", p)) {}
+  got="$(awk -F'\t' -v pre="$(cd "${DIR%/*}" && pwd -P)/" '$1 == "steps" && index($3, "read script ") == 1 {
+      p = substr($3, 13)
       if (index(p, pre) == 1) p = substr(p, length(pre) + 1)
       n[p] += $2 }
     END { for (p in n) if (n[p] > 1) print p, n[p] }' "$log" | sort | tr '\n' ' ')"
@@ -544,11 +544,18 @@ if [ -n "$reads5757_made" ]; then
   printf '%s\n' '_Y="${BASH_SOURCE[0]%/*}"' '. "$_Y/x.sh"' 'y_fn(){ x_fn; }' > "$T/rep5757/lib/y.sh"
   printf '%s\n' 'L="${BASH_SOURCE[0]%/*}/lib"' '. "$L/x.sh"' '. "$L/y.sh"' 'y_fn' > "$T/rep5757/twice.sh"
   printf '%s\n' 'L="${BASH_SOURCE[0]%/*}/lib"' '. "$L/x.sh"' 'x_fn' > "$T/rep5757/once.sh"
+  printf '%s\n' 'L="${BASH_SOURCE[0]%/*}/lib"' '. "$L/x.sh"' '. "$L/../lib/x.sh"' 'x_fn' > "$T/rep5757/spelled.sh"
+  real5757="$(cd "$T" && pwd -P)/rep5757/lib/x.sh"
   got="$(pass=0; fail=0; repeat_reads "bash $T/rep5757/twice.sh" "a tool loading one library twice" 1000 ""; echo "counted $pass $fail")"
   case "$got" in
-    "FAIL: a tool loading one library twice "*"walked more than once: '$T/rep5757/lib/x.sh 2'"*$'\n'"counted 0 1") got=ok ;;
+    "FAIL: a tool loading one library twice "*"walked more than once: '$real5757 2'"*$'\n'"counted 0 1") got=ok ;;
   esac
   check "a tool whose walk reads one library twice fails the case, naming the file and its count (#5757)" "${got//$'\n'/ | }"
+  got="$(pass=0; fail=0; repeat_reads "bash $T/rep5757/spelled.sh" "a tool loading one library by two spellings" 1000 ""; echo "counted $pass $fail")"
+  case "$got" in
+    "FAIL: a tool loading one library by two spellings "*"walked more than once: '$real5757 2'"*$'\n'"counted 0 1") got=ok ;;
+  esac
+  check "one library reached as lib/x.sh and lib/../lib/x.sh is counted as one file read twice (#5757)" "${got//$'\n'/ | }"
   got="$(pass=0; fail=0; repeat_reads "bash $T/rep5757/once.sh" "a tool loading one library once" 1000 ""; echo "counted $pass $fail")"
   [ "$got" = "counted 1 0" ] && got=ok
   check "the same library loaded once passes the case (#5757)" "${got//$'\n'/ | }"
