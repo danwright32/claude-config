@@ -1038,10 +1038,7 @@ describe('an issue filed overnight is put to Dan only when it needs him (#3273)'
   })
 })
 
-// #3273, its last point: every other kind of row the check puts to Dan was looked at on the same
-// reasoning, and each one kept is held in ROW_KINDS with why. On a night producing every kind, a row
-// the check writes outside that list fails, as does a kind listed that the check no longer writes.
-describe('every kind of row the check puts to Dan is one that was decided (#3273)', () => {
+describe('every kind of row the check hands to the morning is one that was decided (#3273)', () => {
   test('a night with one of each kind gives exactly the kinds ROW_KINDS holds', async () => {
     const r = await check({
       'gh api users/dan/events?per_page=100&page=1': ok(JSON.stringify([{ type: 'PushEvent', created_at: AFTER, repo: { name: 'o/r' } }])),

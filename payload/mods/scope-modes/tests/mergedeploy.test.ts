@@ -503,7 +503,7 @@ describe('what a command does, by effect', () => {
   // #1251: the merge helper is found by mod-kit's reading alone, so the judge reads that reading,
   // never the command's words. A command with no helper reading runs no helper the judge can see: the
   // #961 decision for the helper is kept where the reading is asked, a reading mod-kit cannot give
-  // refusing the call (register.test.tsx, "a merge helper reading mod-kit cannot give").
+  // refusing the call (register-night.test.tsx, "a merge helper reading mod-kit cannot give").
   test('the merge helper is a merge wherever mod-kit finds it, never by the mod matching its name itself (#1251)', () => {
     const [run] = readCommands('bash ./run-it.sh 12 --repo o/r')
     const found = { ...(run as Cmd), mergeHelper: mergeHelperArgs({ words: ['merge-when-ready.sh', '12', '--repo', 'o/r'] }) as ModKitGh }
