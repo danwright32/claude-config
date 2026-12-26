@@ -22,6 +22,9 @@ sys.path.insert(0, HERE)
 import shoot_native as n  # noqa: E402
 import children  # noqa: E402
 
+sys.path.append(os.path.join(HERE, "..", "..", "..", "hooks", "lib"))
+import wall_yardstick as wy  # noqa: E402
+
 tearDownModule = children.end_of_suite
 
 ARGS = ["screenshot-native", "AppHostedTests/VerificationScreens", "invoice-list", "1440", "dark",
@@ -265,9 +268,10 @@ class Shooting(Base):
         self.assertEqual(self.run_mode("wide", args=argv), 0)
 
     def test_a_test_that_runs_past_its_deadline_is_stopped_and_not_shot(self):
-        started = time.monotonic()
+        started = wy.begin("shoot-native-deadline")
         self.assertEqual(self.run_mode("sleep", env={"SHOOT_NATIVE_TIMEOUT_S": "0.5"}), 1)
-        self.assertLess(time.monotonic() - started, 20, "the stub sleeps 60 s; the deadline stopped it")
+        ok, said = wy.within(started, 20, 60, "a test stopped at its deadline")
+        self.assertTrue(ok, "the stub sleeps 60 s; the deadline stopped it: " + said)
         self.assertFalse(os.path.exists(self.out()))
 
     def test_a_deadline_that_is_not_a_number_is_a_usage_fault(self):

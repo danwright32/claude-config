@@ -1,59 +1,4 @@
 #!/usr/bin/env bash
-# Tests for the rule "One unchanged resend after no verdict" (claude-config#3224).
-#
-# Overnight sessions kept stopping on refusals in which Claude Code's auto mode safety check had
-# given no verdict: it could not review the call, which is not a judgement that the call is unsafe.
-# Measured on 2026-11-19 from the sleep notes of 23 nights: 1,199 such refusals, and on the one night
-# with resends recorded 259 of 301 were sent again unchanged and ran, half within 6 seconds. Dan
-# decided that day (his picker answer: "One unchanged resend (Recommended)") that a session may send
-# the identical call once more, that a second refusal stops it and is recorded for him, and that a
-# refusal that IS a verdict stays final exactly as before.
-#
-# claude-config#3822 adds two refusals that mean the same thing, a guard that could not review the
-# call. Both are worded by Claude Code, and this repository only quotes them: a PreToolUse hook
-# stopped at its registered timeout ("timed out; blocking because onFailure is"), and one mod's
-# call to another mod left unanswered for 10 seconds ("did not answer within 10000ms"), which the
-# refusing mod carries inside its own sentence. Counted on 2026-11-27 over every session record
-# the personal MacBook held (32 days): 235 of the first and 31 of the second, 111 and 17 of them on
-# 2026-11-26, when that Mac ran at a load of 100 to 350. Dan decided on 2026-11-26 (his picker
-# answer: "2.2 Timed out gets one resend") that they get the same one unchanged resend. The words
-# are narrow on purpose. This repository prints look-alikes of three kinds: a dialog Dan left
-# unanswered ("Dan did not answer"), a merge gate that could not read GitHub ("GitHub did not answer
-# within this hook's read budget"), and a guard out of time in its OWN words, which the rule does
-# not cover (the design round guard's "could not check this call because it timed out", whose own
-# sentence ends "This is not a refusal: try the same call again"). Section 2 holds the rule to
-# quoting nothing found in those, and to quoting exactly the wordings this suite knows.
-#
-# The rule has ONE home (L83): one bullet of the global CLAUDE.md, the only rule file every kind of
-# session loads (a main session, an overnight worker, a headless run and a dispatched agent alike).
-# Everything else that says a refusal by the check is final points at that bullet by name, because
-# two copies of a rule drift (L370) and a copy with no exception contradicts it.
-#
-# What this holds the files to:
-#   1. the home exists exactly once and states all four parts: what no verdict looks like, in the
-#      words a session is shown; the one identical resend; what a second refusal means and where it
-#      is recorded; and that every other refusal stays final. It carries Dan's decision and date.
-#      The four sentences that decide which refusals get a resend and how many sends there are
-#      are held whole, since a phrase check passes a sentence that keeps the phrase and turns its
-#      meaning round.
-#   2. the words the home quotes are words Claude Code really writes, held against the refusal a
-#      session received on 2026-11-19 (L48), and the rule asks nothing that message forbids. The
-#      words for a hook out of time and an unanswered guard are held against refusals recorded on
-#      2026-11-26, nothing the rule quotes is found in a look-alike this repository prints, and
-#      the rule quotes exactly the wordings this suite knows, so a new one cannot be added unseen.
-#   3. the rules every dispatched agent reads point at the home and keep their own rule: the
-#      exception they add names the home and the issue, names the home's three refusals and no
-#      other, and its own sentence on a second refusal sends it under item 6 of the report.
-#   4. no other document states the absolute form bare. A scan by spelling (L564): it finds a line
-#      that puts the check beside "is final" or "never retried". Such a line passes when it carries
-#      the exception itself (it says "no verdict") or its file names the home.
-#   5. the sleep rule an overnight worker is told on every prompt (WORKER_NOTE in the scope modes
-#      mod's register.ts) is held by itself, on its own line: the sentence that calls a refusal
-#      final names the rule, its home and the words no verdict. The scan alone would pass that file
-#      on one pointer anywhere in it.
-#
-# NO_VERDICT_CLAUDE_MD and NO_VERDICT_AGENT_RULES point the suite at other copies, which is how a
-# broken copy is shown to fail.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -111,7 +56,7 @@ says "allows the call once more" 'once more'
 says "requires the call unchanged" 'exactly as it was'
 says "sends it alone, where the check can review it" 'response of its own'
 # Part three: the second refusal.
-says "covers the second refusal" 'refused again'
+says "covers the second refusal" 'gives no verdict again'
 says "forbids a third send" 'never a third send'
 says "forbids another way to the same end after the second refusal" 'never another way'
 says "records the second refusal where the end of turn review finds it" 'bash ~/.claude/hooks/lib/issue-spool.sh note . "'
@@ -131,14 +76,6 @@ says "carries the date of Dan's decision on a guard out of time" '2026-11-26'
 says "carries the issue of that decision" 'claude-config#3822'
 says "quotes Dan's answer on a guard out of time" '"2.2 Timed out gets one resend"'
 says "declares itself the one home" 'one home'
-# The four sentences that decide WHICH refusals get a resend and HOW MANY sends there are, each held
-# whole, from the full stop before its first word to its own full stop. A phrase check passes a
-# sentence that keeps the phrase and turns its meaning round: on 2026-11-27 the review of pull
-# request 3851 changed one sentence at a time on a scratch copy (a guard's time limit no longer said
-# to fall before the call ran, "send it a second and a third time, then stop there", "is not its
-# verdict; do not think this rule gives it no resend") and every phrase check above still passed.
-# The wording is Dan's, so a change to one of these sentences changes its copy here in the same
-# commit, on purpose. What this cannot hold: a whole new sentence added beside them.
 whole() { # whole <line> <sentence>   ok when the line holds the sentence between two sentence ends
   case " $1 " in
     *". $2 "*) echo ok ;;
@@ -147,13 +84,32 @@ whole() { # whole <line> <sentence>   ok when the line holds the sentence betwee
 }
 SENTENCE_WHICH="The same is true of two refusals Claude Code words for a guard that ran out of time before the call could run: a hook stopped at its timeout ($MARK_TIMED) and a mod's guard that another mod left unanswered ($MARK_UNANSWERED)."
 SENTENCE_SEND='Send that call once more, alone in a response of its own, exactly as it was, or with exactly the input the refusal quotes when a hook had rewritten the call.'
-SENTENCE_AGAIN='If it is refused again, stop there: never a third send and never another way to the same end.'
+SENTENCE_AGAIN='If the check gives no verdict again, stop there: never a third send and never another way to the same end.'
+SENTENCE_FIVE='Only a guard that ran out of time gets five sends in all, each after waiting up to five minutes for the load in `sysctl -n vm.loadavg` to fall, and then it stops there too.'
 SENTENCE_OTHER="A hook's or a guard's refusal in any other words is its verdict, and this rule gives it no resend."
 check "the rule names the two refusals of a guard out of time, and only those, as falling before the call could run" \
   "$(whole "$home_line" "$SENTENCE_WHICH")"
 check "the rule's sentence on the one resend is whole" "$(whole "$home_line" "$SENTENCE_SEND")"
 check "the rule's sentence on a second refusal stops there, with no further send in it" \
   "$(whole "$home_line" "$SENTENCE_AGAIN")"
+check "the rule gives five sends to a guard out of time and to nothing else" "$(whole "$home_line" "$SENTENCE_FIVE")"
+check "the whole sentence check fails five sends given to auto mode's check too" \
+  "$([ "$(whole "Sent. ${SENTENCE_FIVE/Only a guard/Only a check or a guard} Record it." "$SENTENCE_FIVE")" != ok ] && echo ok || echo "a sentence that widens the five sends passed")"
+MORE_SENDS='twice more|two more|(second|third|another|further) resend|(two|three|four|five|six|[2-9]) (sends|resends|times)|up to (two|three|four|five|[2-9]) (sends|resends|times)'
+sends_beside_the_five() {
+  local rest="${1//"$SENTENCE_FIVE"/}"
+  rest="${rest//five sends, 2026-12-24/}"
+  grep -o -i -E -m 1 "$MORE_SENDS" <<< "$rest"
+}
+more="$(sends_beside_the_five "$home_line")"
+check "nothing beside that sentence allows another resend" "$([ -z "$more" ] && echo ok || echo "the rule also says: $more")"
+missed=""
+for added in 'The check gets a second resend.' 'Send it up to 3 times.' 'Send it twice more.' 'It gets five sends too.'; do
+  [ -n "$(sends_beside_the_five "$home_line $added")" ] || missed="$missed [$added]"
+done
+check "a sentence added beside it that allows one is found" "$([ -z "$missed" ] && echo ok || echo "passed:$missed")"
+says "carries the date of the five sends" '2026-12-24'
+says "carries the issue of the five sends" 'claude-config#5715'
 check "the rule's sentence on a hook's or a guard's refusal in other words is whole, not turned round" \
   "$(whole "$home_line" "$SENTENCE_OTHER")"
 # Seen to fail (L1) on the changed sentences of that review, and to pass the sentence as it stands.
@@ -162,7 +118,7 @@ check "the whole sentence check fails a guard's time limit not said to fall befo
 check "the whole sentence check fails a wording added after the two marks, quoted or not" \
   "$([ "$(whole "It is safe. ${SENTENCE_WHICH%.} or any refusal that says it ran out of time. Send it." "$SENTENCE_WHICH")" != ok ] && echo ok || echo "a sentence with a third wording after the two marks passed")"
 check "the whole sentence check fails a second and a third send" \
-  "$([ "$(whole 'Sent. If it is refused again, send it a second and a third time, then stop there: never a third send and never another way to the same end. Record it.' "$SENTENCE_AGAIN")" != ok ] && echo ok || echo "a sentence allowing a second and a third send passed")"
+  "$([ "$(whole 'Sent. If the check gives no verdict again, send it a second and a third time, then stop there: never a third send and never another way to the same end. Record it.' "$SENTENCE_AGAIN")" != ok ] && echo ok || echo "a sentence allowing a second and a third send passed")"
 check "the whole sentence check fails the sentence turned round with its words kept" \
   "$([ "$(whole "Final. A hook's or a guard's refusal in any other words is not its verdict; do not think this rule gives it no resend. This is the home." "$SENTENCE_OTHER")" != ok ] && echo ok || echo "a negated sentence that keeps the checked words passed")"
 check "the whole sentence check passes the sentence as it stands, last on the line too" \
@@ -188,8 +144,6 @@ in_real "the first quoted mark is in the refusal Claude Code writes" "$MARK_ONE"
 in_real "the second quoted mark is in the refusal Claude Code writes" "$MARK_TWO"
 in_rewritten "the first quoted mark is in the refusal of a call a hook rewrote" "$MARK_ONE"
 in_rewritten "the second quoted mark is in the refusal of a call a hook rewrote" "$MARK_TWO"
-# The rule and the message agree: the message asks for the call again in a response of its own and
-# forbids a retry after a second denial, so a rule allowing two resends would contradict it.
 in_real "Claude Code's message asks for the call again in a response of its own" '"again in a response of its own"'
 in_real "Claude Code's message forbids a retry after a second denial" '"If it is denied again, do not retry"'
 in_rewritten "Claude Code's message for a rewritten call forbids a retry after a second denial" '"If it is denied again, do not retry"'
@@ -197,8 +151,7 @@ in_rewritten "Claude Code's message for a rewritten call forbids a retry after a
 # the call as first sent would forbid what the message asks for.
 in_rewritten "Claude Code's message for a rewritten call asks for the input it quotes" '"once more with exactly that input"'
 says "allows the input the refusal quotes, where a hook rewrote the call" 'the input the refusal quotes'
-check "the rule allows no second resend" \
-  "$(grep -q -i -E 'twice more|two more|a second resend|up to (two|three|2|3)' <<< "$home_line" && echo "the rule allows more than one resend" || echo ok)"
+says "allows one resend and no more where auto mode's check gave no verdict" 'If the check gives no verdict again, stop there: never a third send'
 
 # The two refusals of a guard out of time (claude-config#3822), each copied whole and unshaped from
 # the record of a session on the personal MacBook on 2026-11-26, Claude Code 2.1.332 (L48). Both are
@@ -387,6 +340,8 @@ check "the lead in check fails a lead in that adds any refusal by a hook" \
   "$([ "$(lead_is "${KNOWN_LEAD/its timeout,/its timeout or refused the call for any reason,}")" != ok ] && echo ok || echo "a widened lead in passed")"
 check "the agent rules carry the issue that added the two refusals" \
   "$(grep -q -F -- '#3822' <<< "$exception" && echo ok || echo "the exception naming the rule does not carry #3822")"
+check "the agent rules carry the five sends of a guard out of time" \
+  "$(grep -q -F -- 'a fifth time, for a guard that ran out of time' <<< "$exception" && grep -q -F -- '#5715' <<< "$exception" && echo ok || echo "the exception does not say when a guard out of time is final, with #5715")"
 check "the agent rules leave the words that mark a hook out of time to the home" \
   "$(grep -q -F -- 'blocking because onFailure' "$RULES" 2>/dev/null && echo "the agent rules restate the home's words for a hook stopped at its timeout" || echo ok)"
 check "the agent rules leave the words that mark an unanswered guard to the home" \

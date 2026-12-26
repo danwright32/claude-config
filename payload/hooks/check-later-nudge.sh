@@ -1,29 +1,4 @@
 #!/usr/bin/env bash
-# Global Stop hook: when a turn leaves work waiting on a later day, send the session to the
-# /check-later skill, so the check reaches Dan's Slack list without his having to remember the
-# command (claude-config#2079). Dan, 2026-11-02: "I'd love for you to just automatically run
-# /check-later without me having to remember anytime something like that comes up for the future."
-#
-# WHAT FIRES IT is lib/check-later-signals.py: a one shot CronCreate for a later day, a project
-# memory naming a date ahead, or the assistant's own promise to check again on a later day. That
-# file says why each is in and what is deliberately left out.
-#
-# IT ONLY POINTS. The reason names the skill file and what was spotted; the skill's own picker
-# (step 6) still shows every row before anything is written, and its step 5 leaves out silently
-# anything the list already holds. This hook writes nothing anywhere.
-#
-# ONE STOP, NOT THREE. Claude Code runs every Stop hook on the same stop and hands back every
-# reason together as one continuation, so this rides the same refusal as the session reflection and
-# the issue review rather than adding one. The reason asks for the check-later rows first, so their
-# questions come before the reflection's and the review's pickers. On that continuation
-# stop_hook_active is set and all three stand down.
-#
-# FAILS LOUD. A transcript that cannot be read is never "nothing to check" (L98): the hook still
-# refuses the stop, says it could not read the turn, and asks Claude to judge the turn itself,
-# since Claude has the conversation even when the file is gone.
-#
-# Stands down where its siblings do: a detached headless run, sleep mode, its own continuation, and
-# a conversation whose Stop hooks are switched off with `touch <transcript>.skip-stop-hooks`.
 
 set -uo pipefail
 

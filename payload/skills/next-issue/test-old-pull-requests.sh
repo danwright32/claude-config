@@ -23,6 +23,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$DIR/old-pull-requests.py"
 SKILL="$DIR/SKILL.md"
 CHECKER="$DIR/../slack-alerts/check_alert.py"
+. "$DIR/../../hooks/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/../../hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0; fail=0
 check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
@@ -376,9 +377,8 @@ slept(){ tr '\n' ' ' < "$G/slept" | sed 's/ $//'; }
 reset
 prs prs.json '{"number":61}' '{"number":63}' '{"number":64}' '{"number":65}' '{"number":66}' '{"number":67}'
 printf '[{"mergeable":"UNKNOWN"},{"mergeable":"MERGEABLE"}]\n' > "$G/replies-61.json"
-SECONDS=0
+wall_begin old-prs-settle
 run check 61 --now "$NOW"
-took=$SECONDS
 same "settle: UNKNOWN then MERGEABLE merges" 0 "$code"
 has "settle: saying so" "MERGE #61 it has no conflict and every check on it is green" "$out"
 same "settle: asked once more" 2 "$(views 61)"
@@ -391,7 +391,7 @@ has "settle: saying GitHub has not said" "NOT MERGED #63 is in the ask bucket: G
 has "settle: and how hard it was asked" "though it was asked again 4 times over 22 seconds" "$out"
 same "settle: asked at most 4 more times" 5 "$(views 63)"
 same "settle: each wait twice the last, up to the ceiling, inside the budget" "2 4 8 8" "$(slept)"
-if [ "$took" -le 5 ]; then check "settle: no test waits on a real clock (took ${took}s)" ok; else check "settle: no test waits on a real clock" "took ${took}s"; fi
+if wall_within 5 22; then check "settle: no test waits on a real clock ($WALL_SAID)" ok; else check "settle: no test waits on a real clock" "$WALL_SAID"; fi
 
 printf '[{"mergeable":"UNKNOWN"},{"mergeable":"UNKNOWN"},{"mergeable":"CONFLICTING"}]\n' > "$G/replies-64.json"
 run check 64 --now "$NOW"
@@ -767,14 +767,14 @@ has "mine: one that could not be read is said, never read as closed" "FAILED	o/x
 has "mine: each is read in its own repository" "pr view 21 --repo o/r" "$(calls)"
 # Set here, not measured: each call would take 10 seconds, 3 are allowed a call and 5 the whole reading.
 printf '10\n' > "$G/slow"
-SECONDS=0
+wall_begin old-prs-mine-deadline
 OLD_PRS_GH_TIMEOUT=3 run mine --pr o/r#21 --pr o/r#23 --pr o/r#14 --deadline 5
-took=$SECONDS
+wall_within 25 30; mine_in_rc=$?; mine_said="$WALL_SAID"
 rm -f "$G/slow"
 same "mine: a GitHub that does not answer exits 2" 2 "$code"
 has "mine: the pull request being read is said unread, with why" "FAILED	o/r#21	gh did not answer within 3 seconds" "$out"
 has "mine: one not reached is said apart, since nothing was asked about it" "LATER	o/r#14	the 5 seconds allowed ran out before it was read" "$out"
-if [ "$took" -le 25 ]; then check "mine: and the whole reading stops at its time allowed, not once per call (took ${took}s)" ok; else check "mine: and the whole reading stops at its time allowed, not once per call" "took ${took}s"; fi
+if [ "$mine_in_rc" = 0 ]; then check "mine: and the whole reading stops at its time allowed, not once per call ($mine_said)" ok; else check "mine: and the whole reading stops at its time allowed, not once per call" "$mine_said"; fi
 same "mine: once the time allowed has run out, GitHub is asked nothing more" 0 "$(grep -c 'pr view 14' "$G/calls")"
 # Whether the pull request's base branch asks for verification runs (claude-config#5284), so the
 # end of turn check can name the step that asks whether this one needs a run.

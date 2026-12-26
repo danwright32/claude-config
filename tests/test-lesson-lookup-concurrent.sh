@@ -3,8 +3,7 @@
 #
 # A lookup by id has to hash every entry to find the one it names, which is what the sweep issues
 # cite. Eight such lookups run together here against a fixture lessons file several times the size
-# of the repository's own, so the cost at the size the file grows to is measured too, and the suite
-# fails naming every lookup that has not returned by the deadline.
+# of the repository's own, so the cost at the size the file grows to is measured too.
 #
 # The ids are worked out here from the rule words the fixture was written with, never read from the
 # tool, so the check cannot agree with a scan that hashes the wrong bytes. Everything runs against a
@@ -39,6 +38,8 @@ DEADLINE=60
 id_of(){ printf '%s' "$1" | { shasum -a 256 2>/dev/null || sha256sum; } | awk '{ print substr($1, 1, 10) }'; }
 
 # ---- the fixture: as many lines to an entry as the real file, rules wrapped with mixed whitespace ----
+. "$HERE/../payload/hooks/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/../payload/hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$HERE/../payload/hooks/lib/hang-wait.sh" || { echo "FAIL: $HERE/../payload/hooks/lib/hang-wait.sh could not be read, so its waits have no ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$HERE/../payload/hooks/lib/whole-number.sh" && declare -F whole_above_zero >/dev/null || {
   echo "FAIL: $(basename "$0"): lib/whole-number.sh is missing, so the size of the real lessons file cannot be read."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -88,32 +89,26 @@ WANT_TEXT+=("$t"); WANT_ID+=("$(id_of "$t")")
 by_num="$(lookup lesson "L$((N - 1))" 2>&1)"
 check "control: lesson L$((N - 1)) by number prints the id worked out from its words (${WANT_ID[6]})" has "$by_num" "id: ${WANT_ID[6]} "
 
-# ---- the eight at once ----
+wall_begin eight-lookups
 i=0
 while [ "$i" -lt 8 ]; do
   lookup lesson "${WANT_ID[$i]}" > "$OUT/$i.out" 2> "$OUT/$i.err" &
   LOOKUP_PIDS+=("$!")
   i=$((i + 1))
 done
-start="$(date +%s)"
-while :; do
-  running=0
-  for p in "${LOOKUP_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && running=$((running + 1)); done
-  [ "$running" -eq 0 ] && break
-  [ $(( $(date +%s) - start )) -ge "$DEADLINE" ] && break
-  sleep 0.2
-done
-took=$(( $(date +%s) - start ))
+lookups_running(){ local p; for p in "${LOOKUP_PIDS[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
+hang_wait '! lookups_running' 0.2
+wall_within "$DEADLINE"; within_rc=$?; took="$WALL_TOOK"
+check "the 8 lookups started together all returned within ${DEADLINE} s of a quiet Mac's work ($WALL_SAID)" [ "$within_rc" -eq 0 ]
 
 i=0
 while [ "$i" -lt 8 ]; do
   p="${LOOKUP_PIDS[$i]}"
   if kill -0 "$p" 2>/dev/null; then
-    check "lookup $((i + 1)) of 8 (lesson ${WANT_ID[$i]}) returned within ${DEADLINE}s of starting with seven others" false
+    check "lookup $((i + 1)) of 8 (lesson ${WANT_ID[$i]}) returned before the hang ceiling, started with seven others" false
     kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
   else
     wait "$p"; rc=$?
-    check "lookup $((i + 1)) of 8 (lesson ${WANT_ID[$i]}) returned within ${DEADLINE}s of starting with seven others" true
     out="$(cat "$OUT/$i.out")"
     check "lookup $((i + 1)) of 8 exited 0 (got $rc: $(head -c 300 "$OUT/$i.err"))" [ "$rc" -eq 0 ]
     check "lookup $((i + 1)) of 8 printed the id it was asked for" has "$out" "id: ${WANT_ID[$i]} "

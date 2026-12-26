@@ -39,12 +39,6 @@ const queueSaid = (q: QueueLeft, stopped: boolean): string[] => {
   return said
 }
 
-/**
- * What /wake-here answers once the session is out of the night. `already` is a session that had
- * left before this call, which is told so and has only what was left undone tried again; `queue`
- * is given for a session the record names a night worker; `held` is how many things it held
- * overnight that are put to Dan now.
- */
 export const hereSaid = (o: { until: number; now: number; already: boolean; queue?: QueueLeft; held: number; trouble?: { queue?: string; shown?: string; held?: string } }): string =>
   [
     o.already ? 'This session is already out of sleep mode.' : 'This session is out of sleep mode: it asks and delivers again.',
@@ -52,8 +46,8 @@ export const hereSaid = (o: { until: number; now: number; already: boolean; queu
     ...(o.queue ? queueSaid(o.queue, !o.already) : []),
     ...(o.trouble?.queue !== undefined ? [`Whether it was working the night's queue could not be settled (${o.trouble.queue}); type /wake-here again to try once more.`] : []),
     ...(o.trouble?.shown !== undefined ? [`The band and the held card could not be drawn again (${o.trouble.shown}).`] : []),
-    ...(o.held ? [`What it held overnight (${o.held === 1 ? 'one thing' : `${o.held} things`}) is put to you now.`] : []),
-    ...(o.trouble?.held !== undefined ? [`What it held overnight could not be put to you (${o.trouble.held}); type /wake-here again to have it put to you, or it comes with this session's morning when sleep mode ends.`] : []),
+    ...(o.held ? [`What it held overnight (${o.held === 1 ? 'one thing' : `${o.held} things`}) is taken up now, and you are asked only what needs you.`] : []),
+    ...(o.trouble?.held !== undefined ? [`What it held overnight could not be taken up (${o.trouble.held}); type /wake-here again to try once more, or it comes with this session's morning when sleep mode ends.`] : []),
   ].join(' ')
 
 const whyOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -71,9 +65,8 @@ export const hereNote = (until: number, now: number, worker: boolean) =>
 /** What /sleep answers in a session that left the night still running: `where` is startedWhere's words. */
 export const sleepWhileHere = (where: string) => `Sleep mode is already on: ${where}. This session left it with /wake-here and stays out of it until the night ends; /sleep does not put it back. Nothing changed.`
 
-/** Said when the turn putting to Dan what the session held could not start. */
 export const hereUndelivered = (why: string) =>
-  `This session is out of sleep mode, but what it held overnight could not be put to you (${why}). Type /wake-here again to have it put to you; otherwise it comes with this session's morning when sleep mode ends.`
+  `This session is out of sleep mode, but what it held overnight could not be taken up (${why}). Type /wake-here again to try once more; otherwise it comes with this session's morning when sleep mode ends.`
 
 // ---- The mark ----
 
@@ -192,7 +185,6 @@ export type HereIo = {
   queue: (record: SleepRecord, fresh: boolean) => Promise<QueueLeft | undefined>
   /** The band, the held card and this session's reminder, drawn again for a session that is out. */
   shown: (record: SleepRecord) => Promise<void>
-  /** Starts putting to Dan what this session held in that night and has not yet been put to him: how many things. */
   held: (night: string) => Promise<number>
 }
 /** `left` is whether this call took the session out, the only case acknowledged as a switch; `out` is the night it is out of, by this call or an earlier one. */
@@ -235,31 +227,26 @@ export const leaveNight = async (io: HereIo): Promise<HereOutcome> => {
 
 type Held = HeldDelivery & { why?: string; banned?: true }
 
-/**
- * The turn that puts to Dan what the session held overnight, and only that: what it would have
- * handed him, the merges the night's lists held and the actions refused as banned, in the morning's
- * own words for each, under an opening line that says the night goes on.
- */
+export const hereRows = (held: readonly Held[]) => ({
+  merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
+  banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),
+})
+
 export const herePrompt = (held: readonly Held[]): string =>
   morningPrompt({
     lead:
-      "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Put to him only what this session held overnight, as set out below. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
+      "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Take up only what this session held overnight, as set out below, and ask him only what needs him. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
     worker: false,
     offers: false,
+    uncheckedHeld: true,
+    summaryLater: true,
     issues: [],
     lessons: [],
     held: held.filter(h => h.why === undefined && !h.banned),
-    merges: held.filter((h): h is Held & { why: string } => h.why !== undefined && !h.banned),
-    banned: held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })),
+    ...hereRows(held),
   })
 
-/** What /wake-here put to Dan from a session's held list, by the night it was held in. */
 export type PutHere = { generation: string; calls: string[] }
 
-/**
- * What is still to be put to Dan in a night's morning: the held list less what /wake-here already
- * put to him that same night. A record from another night takes nothing away, since the same call
- * can be held again on a later night.
- */
 export const notPutHere = <H extends { call: string }>(put: PutHere | null, generation: string | null, held: readonly H[]): H[] =>
   put && put.generation === generation ? held.filter(h => !put.calls.includes(h.call)) : [...held]
