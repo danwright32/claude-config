@@ -2923,6 +2923,47 @@ describe('the words a shell runs the next command behind, each read as written a
     ]
     for (const [cmd, expected] of SECOND) expect({ cmd, marks: marks(cmd) }).toEqual({ cmd, marks: expected })
   })
+  const INSIDE: [string, string[]][] = [
+    ["noglob bash -c 'echo $(bash x.sh)'", ['1 noglob bash -c echo $(bash x.sh)', '2 $ bash x.sh', '2 echo $(bash x.sh)']],
+    ['noglob bash <<EOF\necho $(bash x.sh)\nEOF', ['1 $ bash x.sh', '1 noglob bash <<EOF', '2 $ bash x.sh', '2 echo $(bash x.sh)']],
+    ["bash /dev/stdin <<'EOF'\necho $(bash x.sh)\nEOF", ['1 bash /dev/stdin <<EOF', '2 $ bash x.sh', '2 echo $(bash x.sh)']],
+    ["bash /dev/stdin <<< 'echo `bash x.sh`'", ['1 bash /dev/stdin <<< echo `bash x.sh`', '2 $ bash x.sh', '2 echo `bash x.sh`']],
+    ["noglob bash -c 'X=1; ls'", ['1 noglob bash -c X=1; ls', '2 X=1', '2 ls']],
+    ["bash /dev/stdin <<< 'X=1'", ['1 bash /dev/stdin <<< X=1', '2 X=1']],
+    ["bash -c 'X=1; ls'", ['1 X=1', '1 ls']],
+    ['echo $(noglob bash x.sh); ls', ['1 $ noglob bash x.sh', '1 echo $(noglob bash x.sh)', '1 ls', '2 $ bash x.sh']],
+    ['echo $(echo $(noglob bash x.sh)); ls', ['1 $ noglob bash x.sh', '1 $ echo $(noglob bash x.sh)', '1 echo $(echo $(noglob bash x.sh))', '1 ls', '2 $ bash x.sh']],
+    ['cat <<EOF\n$(noglob bash x.sh)\nEOF\nls', ['1 $ noglob bash x.sh', '1 cat <<EOF', '1 ls', '2 $ bash x.sh']],
+    ["find . -exec bash - x.sh ';'; ls", ['1 find . -exec bash - x.sh ;', '1 bash - x.sh', '1 ls', '2 bash -- x.sh']],
+    ["find . -exec noglob bash x.sh ';'; ls", ['1 find . -exec noglob bash x.sh ;', '1 noglob bash x.sh', '1 ls', '2 bash x.sh']],
+    ["source /dev/stdin <<'EOF'\nnoglob bash x.sh\nEOF\nls", ['1 source /dev/stdin <<EOF', '1 noglob bash x.sh', '1 ls', '2 bash x.sh']],
+    ["trap 'noglob bash x.sh' EXIT; trap 'ls' INT; p1", ['1 trap noglob bash x.sh EXIT', '1 trap ls INT', '1 p1', '1 noglob bash x.sh', '1 ls', '2 bash x.sh']],
+  ]
+  const shown = (cmd: string) => pipeline(cmd, { assignments: true }).map(c => `${c.second ? '2' : '1'} ${c.substitution ? '$ ' : ''}${c.words.join(' ')}`)
+  for (const [cmd, expected] of INSIDE)
+    test(`lessons review of #5762: ${JSON.stringify(cmd)} gives each command read inside a second reading as a second reading, a substitution, a heredoc's body and a command that only sets variables included, and each second reading after every command of the line, from wherever in the line it was found`, () => {
+      expect(shown(cmd)).toEqual(expected)
+    })
+  test('lessons review of #5762: in a line that nests such forms in one another every second reading still stands after every command the line gave without them', () => {
+    const NESTED = [
+      "noglob bash -c 'echo $(noglob bash x.sh)'; ls",
+      "echo $(find . -exec bash - x.sh ';'); ls",
+      "bash -c 'trap \"noglob bash x.sh\" EXIT; p1'; ls",
+      "noglob bash -c 'source /dev/stdin <<< \"noglob bash x.sh\"; p1'; ls",
+      "find . -exec bash -c 'echo $(noglob bash x.sh)' ';'; ls",
+      'echo `noglob bash x.sh` | bash - y.sh; ls',
+      'for f in a b; do echo $(noglob bash $f); done; ls',
+      'noglob bash x.sh & ls',
+    ]
+    for (const cmd of NESTED) {
+      const marks = pipeline(cmd, { assignments: true }).map(c => c.second === true)
+      expect({ cmd, seconds: marks.filter(Boolean).length > 0, after: marks.slice(marks.indexOf(true)).every(Boolean) }).toEqual({ cmd, seconds: true, after: true })
+    }
+  })
+  test('lessons review of #5762: a substitution the line reads a second time, from a quote the two shells read differently, gives the second reading inside it once', () => {
+    const seconds = pipeline("echo $(noglob bash x.sh; p1 $$'a\\'b'); ls").filter(c => c.second)
+    expect(seconds.map(c => c.words)).toEqual([['bash', 'x.sh']])
+  })
 })
 
 describe('the readings the design round guard builds on, kept as they were (#5755, #5759)', () => {

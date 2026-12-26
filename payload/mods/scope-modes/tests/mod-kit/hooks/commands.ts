@@ -6,7 +6,7 @@
 // or interpreter runs as its program (program.ts) and judges inline code (code.ts), so a shell fed
 // its script on standard input is read as the commands it runs, as a shell's -c always was.
 import { codeVerdict, type CodeVerdict } from './code.ts'
-import { SHELLS, STDIN_NAMES, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
+import { SHELLS, STDIN_NAMES, catRead, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
 
 export { SHELLS }
 // NAME+=value is a setting too: the shell adds the value to what the name holds and runs the
@@ -1837,8 +1837,10 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const stdin = ownStdin(words, fed) ?? feed.stdin
   const kind = kindOf(words[0])
   const { program, script, splits: emulated, also } = kind ? readProgram(words, stdin) : ({} as Reading)
+  const head = pastBuiltin(words)
+  const sources = words[head] === 'source' || words[head] === '.'
   const readAlso = () => {
-    for (const a of also ?? []) addReading(a.words, a.words.length === words.length ? fed : [], { ...feed, behind: [...(feed.behind ?? []), a.by] }, out, opts)
+    for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : [])]) addReading(a.words, a.words.length === words.length ? fed : [], { ...feed, behind: [...(feed.behind ?? []), a.by] }, out, opts)
   }
   if (kind === 'shell' && program && 'text' in program) {
     const inner: Feed = program.stdin ? { stdin: { unreadable: 'fed the rest of the script the shell reads' } } : { pipedFrom: feed.pipedFrom, stdin }
@@ -1863,8 +1865,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   // `source` or `.` handed its own standard input as the script (#3496, SOURCE_UNREAD): the text
   // there, where it can be read, is run by the shell itself.
   // `builtin source` runs source itself, so it is read past builtin, as unreadOf reads it.
-  const head = pastBuiltin(words)
-  const sourced = (words[head] === 'source' || words[head] === '.') && STDIN_NAMES.has(words[head + 1] ?? '')
+  const sourced = sources && STDIN_NAMES.has(words[head + 1] ?? '')
   const sourcedText = sourced && stdin && 'text' in stdin ? stdin.text : undefined
   const unread = feed.unread ?? unreadOf(words, { unexpanded, bare: splits, arithmetic: feed.arithmetic }) ?? feed.stops ?? (sourced && sourcedText === undefined ? SOURCE_UNREAD : undefined)
   out.push({
@@ -1887,7 +1888,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   })
   // What source runs from its standard input, after the source command itself, each command fed
   // the rest of that text as a shell's script's commands are.
-  if (sourcedText !== undefined) out.push(...readLine(sourcedText, opts, { stdin: { unreadable: 'fed the rest of the script source reads' }, ...carried(feed) }))
+  if (sourcedText !== undefined) out.push(...readLine(sourcedText, opts, { stdin: { unreadable: 'fed the rest of the script source reads' }, ...carried(feed), ...(feed.added ? { added: feed.added } : {}) }))
   // Its {} stands for each thing find finds, which this reader writes as the folder find starts
   // from, so the command carries those folders as `found`: what it changes at one of them is that
   // folder and everything under it (#760: `find src -exec rm {} \;` was read as removing src alone),
@@ -1895,7 +1896,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const roots = findRoots(words)
   for (const inner of execsOf(words)) {
     const b = begins(inner, inner.map(() => -1))
-    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]), second: feed.second }), found: roots }, out, opts)
+    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]), second: feed.second }), found: roots, ...(feed.added ? { added: feed.added } : {}), ...(feed.deep ? { deep: feed.deep } : {}) }, out, opts)
   }
   readAlso()
   const past = lookPast(words, fed, feed)
@@ -2505,7 +2506,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   const begun = read.map(r => begins(r.words, r.starts, (w, at) => /[$`]/.test(w) && !unexpanded.has(at)))
   // A substitution runs in the shell running the line, so it splits words as that shell does, and
   // is run with that shell's settings, behind what that shell is (#3093).
-  const subFeed: Feed = { within: true, ...(outer.pipedFrom ? { pipedFrom: outer.pipedFrom } : {}), ...(outer.stdin ? { stdin: outer.stdin } : {}), ...(outer.splits ? { splits: true } : {}), ...(outer.env ? { env: outer.env } : {}), ...(outer.behind ? { behind: outer.behind } : {}) }
+  const subFeed: Feed = { within: true, ...(outer.pipedFrom ? { pipedFrom: outer.pipedFrom } : {}), ...(outer.stdin ? { stdin: outer.stdin } : {}), ...(outer.splits ? { splits: true } : {}), ...(outer.env ? { env: outer.env } : {}), ...(outer.behind ? { behind: outer.behind } : {}), ...(outer.second ? { second: true } : {}) }
   // Each substitution, by the command it sits in: the last one starting at or before it.
   const ran = new Map<number, Line[]>()
   const place = (at: number, sub: Line) => {
@@ -2522,15 +2523,18 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   // heredoc's body that starts after it included. A substitution whose own text is read past one
   // (DOUBTED) may end elsewhere than read here, so the quote stands for the line too, at the
   // substitution, and the substitutions are read once more from there.
-  const feedPast = (from: number | undefined, at: number): Feed => (from !== undefined && at > from ? { ...subFeed, unread: SHELLS_UNREAD } : subFeed)
+  const feedPast = (from: number | undefined, at: number, kept: Line): Feed => ({ ...subFeed, ...(from !== undefined && at > from ? { unread: SHELLS_UNREAD } : {}), added: kept })
   // Each substitution in the line's own text is read from its text with the heredoc lines dropped
   // from within it put back (#2141), so a heredoc it holds feeds the command there, and is read once:
   // by where it stands, for the words it sits in.
-  const readSubs = (from: number | undefined) =>
-    ranged(text, false).map(s => {
+  const readSubs = (from: number | undefined) => {
+    const kept: Line = []
+    const subs = ranged(text, false).map(s => {
       const whole = restored(text, removed, s.from, s.to)
-      return { ...s, line: readLine(s.tick ? unticked(whole) : whole, nested, feedPast(from, s.from)) }
+      return { ...s, line: readLine(s.tick ? unticked(whole) : whole, nested, feedPast(from, s.from, kept)) }
     })
+    return { subs, kept }
+  }
   // Quoted text is passed over (quotedText) in a text read from its first character as a line of
   // its own, up to the first heredoc closed in it. A substitution's text, and a heredoc's lines, are
   // searched as written, as the line holding them searches them: that line's scan stops at a
@@ -2538,10 +2542,10 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   const written = shellsDiffer(text, outer.within ? -1 : Math.min(...heredocs.map(h => h.at)))
   const own = outer.unread === SHELLS_UNREAD ? -1 : written === undefined ? braces[0] : Math.min(written, braces[0] ?? written)
   const firstSubs = readSubs(own)
-  const inside = firstSubs.find(s => DOUBTED.has(s.line) && (own === undefined || s.at < own))
+  const inside = firstSubs.subs.find(s => DOUBTED.has(s.line) && (own === undefined || s.at < own))
   const doubt = inside ? inside.at : own
-  const subs = inside ? readSubs(doubt) : firstSubs
-  const feedAt = (at: number): Feed => feedPast(doubt, at)
+  const { subs, kept: subAdded } = inside ? readSubs(doubt) : firstSubs
+  const feedAt = (at: number): Feed => feedPast(doubt, at, subAdded)
   for (const s of subs) place(s.at, s.line)
   // A heredoc's body inside a substitution is read with it, so only the rest are read here.
   const inSub = (at: number) => subs.some(s => s.from <= at && at < s.to)
@@ -2641,7 +2645,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   // a trap's text themselves each read `trap -- text` their own way. It is read as it is written,
   // in the shell that set it; where the shell expands it first, the trap is unread too (unreadOf).
   const later: string[][] = [[]]
-  const laterFeed: Feed = { ...carried(outer), ...(outer.splits ? { splits: true } : {}) }
+  const laterFeed: Feed = { ...carried(outer), ...(outer.splits ? { splits: true } : {}), added }
   const runLater = (texts: string[]) => {
     for (const t of texts) out.push(...readLine(t, nested, laterFeed))
   }
@@ -2724,7 +2728,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
       // given whoever asks, as the words read, since what follows it was read into them.
       const sets = r.words.filter(w => ASSIGNMENT.test(w))
       if (stop !== undefined) out.push({ words: r.words, ...carried({ ...marksOf(b, outer), unread: b.unread ?? outer.unread ?? stop }) })
-      else if (opts.assignments && sets.length) out.push({ words: sets, ...(tests && arithmetic.has(k) ? { arithmetic: true as const } : {}) })
+      else if (opts.assignments && sets.length) out.push({ words: sets, ...(tests && arithmetic.has(k) ? { arithmetic: true as const } : {}), ...(outer.second ? { second: true as const } : {}) })
       return
     }
     let feed: Feed = {}
@@ -2752,6 +2756,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
     if (r.background) for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
   })
   for (const texts of later.reverse()) runLater(texts)
+  if (subAdded.length) added.push({ sub: subAdded })
   if (!outer.added) out.push(...added)
   if (doubt !== undefined) DOUBTED.add(out)
   return out

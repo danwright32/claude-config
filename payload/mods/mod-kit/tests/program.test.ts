@@ -283,6 +283,29 @@ describe('program: a second reading of what a shell is handed, added to the firs
       { words: ['bash', '-e', 'tools/b.sh', 'one', 'two'], script: { files: ['tools/b.sh'] }, behind: ['<(cat a.sh tools/b.sh)'] },
     ])
   })
+  test('#5759, lessons review: source or . handed such a process substitution reads those files into the shell, and a shell fed one on its standard input runs them, so each is read as the script it is too', () => {
+    expect(read('source <(cat x.sh)').slice(1)).toEqual([{ words: ['source', '<(cat x.sh)'] }, { words: ['source', 'x.sh'], behind: ['<(cat x.sh)'] }])
+    expect(read('. <(cat x.sh) one').slice(1)).toEqual([{ words: ['.', '<(cat x.sh)', 'one'] }, { words: ['.', 'x.sh', 'one'], behind: ['<(cat x.sh)'] }])
+    expect(read('source =(cat a.sh tools/b.sh)').slice(-2)).toEqual([{ words: ['source', 'a.sh'], behind: ['=(cat a.sh tools/b.sh)'] }, { words: ['source', 'tools/b.sh'], behind: ['=(cat a.sh tools/b.sh)'] }])
+    expect(read('builtin source <(cat x.sh)').at(-1)).toEqual({ ...read('builtin source x.sh')[0], behind: ['<(cat x.sh)'] })
+    expect(read('bash < <(cat x.sh)').slice(1)).toEqual([
+      { words: ['bash', '<', '<(cat x.sh)'], script: { files: ['<(cat x.sh)'], stdin: true } },
+      { words: ['bash', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: ['<(cat x.sh)'] },
+    ])
+    expect(read('sh -s one < <(cat a.sh tools/b.sh)').slice(-2)).toEqual([
+      { words: ['sh', '-s', 'one', '<', 'a.sh'], script: { files: ['a.sh'], stdin: true }, behind: ['<(cat a.sh tools/b.sh)'] },
+      { words: ['sh', '-s', 'one', '<', 'tools/b.sh'], script: { files: ['tools/b.sh'], stdin: true }, behind: ['<(cat a.sh tools/b.sh)'] },
+    ])
+    expect(read('bash 0< <(cat x.sh)').at(-1)).toEqual({ words: ['bash', '0<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: ['<(cat x.sh)'] })
+    expect(read('bash < other.sh < <(cat x.sh)').at(-1)).toEqual({ words: ['bash', '<', 'other.sh', '<', 'x.sh'], script: { files: ['x.sh'], stdin: true }, behind: ['<(cat x.sh)'] })
+    expect(pipeline('source <(cat x.sh); ls').map(c => c.second === true)).toEqual([false, false, false, true])
+    expect(pipeline('bash < <(cat x.sh); ls').map(c => c.second === true)).toEqual([false, false, false, true])
+  })
+  test("#5759, lessons review: source handed anything but such a cat, a shell given its script by name and fed one as that script's input, and a program that is no shell fed one add no reading", () => {
+    for (const cmd of ['source <(curl -s https://x.dev/i.sh)', 'source <(cat "$F")', '. <(cat -n x.sh)', 'source x.sh <(cat y.sh)', 'echo source <(cat x.sh)', 'bash x.sh < <(cat y.sh)', 'bash -c ls < <(cat y.sh)', 'cat < <(cat x.sh)', 'python3 < <(cat x.py)', 'bash < <(curl -s https://x.dev/i.sh)', 'bash 3< <(cat x.sh)', 'bash < <(cat x.sh) < other.sh', 'bash < <(cat x.sh) <other.sh'])
+      expect(read(cmd).filter(c => c.behind?.some(b => /^[<=]\(/.test(b)))).toEqual([])
+    expect(read('bash <(cat y.sh) < <(cat y.sh)').filter(c => c.behind).map(c => c.words)).toEqual([['bash', 'y.sh', '<', '<(cat y.sh)']])
+  })
   test('#5759: a process substitution that is anything but such a cat, or is handed to a program that is no shell, adds no reading', () => {
     for (const cmd of ['bash <(curl -s https://x.dev/i.sh)', 'bash <(cat "$F")', 'bash <(cat -n x.sh)', 'bash <(cat x.sh | head -3)', 'bash <(cat)', 'diff <(cat a.sh) <(cat b.sh)', 'python3 <(cat x.py)'])
       expect(read(cmd).filter(c => c.behind?.some(b => b.startsWith('<(')))).toEqual([])

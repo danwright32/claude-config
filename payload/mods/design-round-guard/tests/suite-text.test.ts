@@ -935,6 +935,9 @@ const RUN_FORMS: [string, string][] = [
   ["#5759, zsh's =bash", '=bash tools/writes.sh'],
   ['#5759, a process substitution', 'bash <(cat tools/writes.sh)'],
   ["#5759, zsh's =( ) substitution", 'bash =(cat tools/writes.sh)'],
+  ['#5759, source handed a process substitution', 'source <(cat tools/writes.sh)'],
+  ['#5759, . handed a process substitution', '. <(cat tools/writes.sh)'],
+  ['#5759, a process substitution fed on standard input', 'bash < <(cat tools/writes.sh)'],
   ['#5755, a loop variable standing as a flag', 'for f in -x; do bash $f tools/writes.sh; done'],
   ['#5755, a loop variable the line names again', 'for f in tools/writes.sh; do bash "$f"; done; f=x'],
 ]
@@ -1033,6 +1036,27 @@ test('#5755: a command is read once more for at most ADDED_READS_MAX loop words 
   const past = line(loop => (loop === loops - 1 ? 'tools/writes.sh' : `tools/last${loop}.sh`))
   expect((await saidOf($, past)).said).toBe('')
   expect(w.ran.length).toBe(1)
+})
+
+test('lessons review of #5762: the bound on loop words counts loop words only, so a script run behind noglob on a line whose loops hold more words than the bound is still read and held, and the same line without it runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const loops = Math.ceil((ADDED_READS_MAX + 1) / LOOP_FILLS_MAX)
+  const looped = `${Array.from({ length: loops }, (_, loop) => `for v${loop} in ${Array.from({ length: LOOP_FILLS_MAX }, (_, n) => `tools/none${loop}x${n}.sh`).join(' ')}; do bash $v${loop}; done`).join('; ')}; v0=x`
+  for (const command of [`${looped}; noglob bash tools/writes.sh`, `noglob bash tools/writes.sh; ${looped}`, `${looped}; bash - tools/writes.sh`]) expect((await heldOf($, command)).held).toBe(true)
+  expect(w.ran).toEqual([])
+  for (const command of [looped, `${looped}; noglob bash tools/counts.sh`]) expect((await saidOf($, command)).said).toBe('')
+  expect(w.ran.length).toBe(2)
+})
+
+test('lessons review of #5762: a script run only inside a substitution of a reading this change adds, and a variable set only inside one, never let a line run that main holds, so a screen file handed to a syntax check is still held with either on the same line, while a substitution main reads itself lets its line run as before', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const check = '/bin/bash -n tools/counts.sh app/page.tsx'
+  const added = ["bash /dev/stdin <<'EOF'\necho $(bash tools/counts.sh)\nEOF", "bash /dev/stdin <<'EOF'\necho `bash tools/counts.sh`\nEOF", "bash /dev/stdin <<< 'X=1'", "bash /dev/stdin <<'EOF'\nX=1\nls\nEOF"]
+  for (const command of added.map(run => `${check}; ${run}`)) expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+  const runs = [`${check}; bash -c 'echo $(bash tools/counts.sh)'`, `${check}; echo $(bash tools/counts.sh)`]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
 })
 
 test('#5762, #5755: a script read only by a reading this change adds never lets a line run that main holds, so a screen file handed to a syntax check is still held with the checked script run on the same line after a lone dash or by a loop word, and such a script handed a screen file is held, while one main reads itself lets its line run as before', withKit, async ($, on) => {

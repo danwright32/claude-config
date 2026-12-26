@@ -125,7 +125,11 @@ const alsoRead = (words: readonly string[], seen: Seen): AlsoRead[] => {
   if (operand === '-') return seen.dashed ? [{ words: words.map((w, i) => (i === at ? '--' : w)), by: '-' }] : []
   if (seen.shellC) return []
   if (STDIN_NAMES.has(operand)) return [{ words: words.map((w, i) => (i === at ? '-s' : w)), by: operand }]
-  if (!/^[<=]\(/.test(operand)) return []
+  return catRead(words, at)
+}
+
+export const catRead = (words: readonly string[], at: number): AlsoRead[] => {
+  if (!/^[<=]\(/.test(words[at] ?? '')) return []
   let end = at
   while (!(words[end] as string).endsWith(')') && end < words.length - 1 && end - at < SUBSTITUTION_WORDS) end++
   const text = words.slice(at, end + 1).join(' ')
@@ -133,10 +137,16 @@ const alsoRead = (words: readonly string[], seen: Seen): AlsoRead[] => {
   return files.map(file => ({ words: [...words.slice(0, at), file, ...words.slice(end + 1)], by: text }))
 }
 
+const fedRead = (words: readonly string[], reading: Reading): AlsoRead[] => {
+  const fed = reading.script?.stdin ? reading.script.files[0] : undefined
+  for (let i = words.length - 2; fed !== undefined && i > 0; i--) if (/^0?<$/.test(words[i] as string) && words[i + 1] === fed) return catRead(words, i + 1)
+  return []
+}
+
 export const readProgram = (words: readonly string[], stdin: Stdin | undefined): Reading => {
   const seen: Seen = {}
   const reading = readOnce(words, stdin, seen)
-  const also = kindOf(words[0]) === 'shell' ? alsoRead(words, seen) : []
+  const also = kindOf(words[0]) === 'shell' ? [...alsoRead(words, seen), ...fedRead(words, reading)] : []
   return also.length ? { ...reading, also } : reading
 }
 

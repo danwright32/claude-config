@@ -4743,10 +4743,16 @@ What is read now. Each is a line that ran unasked before where the script change
   text fed there is what it runs, judged as `bash < x.sh` always was.
 - A shell handed a process substitution that is a plain `cat` of file names written out
   (`bash <(cat x.sh)`, zsh's `=(cat x.sh)`): one second reading for each file, as the script.
+  Since the lessons review of this change, `source` and `.` handed one (`source <(cat x.sh)`)
+  and a shell fed one on its standard input (`bash < <(cat x.sh)`, `sh -s a < <(cat x.sh)`) are
+  read the same way, by the one reading of such a cat (program.ts `catRead`).
 - In the guard alone, a loop variable mod-kit leaves as written (`for f in -x; do bash $f x.sh;
   done`, a loop followed by a setting of its variable, `$s x.sh` with the shell as the loop's
   word). `scriptsRunIn` reads the command once more for each word the loop writes out (rules.ts
   `loopFills`), at most 64 readings for one command and 256 for a call, and nothing past either.
+  The two bounds count loop words alone. Every second reading the reader gives is read, however
+  many loop words the line holds: until the lessons review both shared the 256, and a script
+  behind `noglob` after 256 loop words was dropped with nothing said.
   A word only the shell can work out (`$(ls)`, a pattern) gives no reading, and the reading of
   the variable as written is kept either way: Dan's answer on #3230 (2026-11-21), that a value
   the guard cannot read is not held for that alone, stands.
@@ -4763,7 +4769,15 @@ it: `git <&- <&3 merge origin/feat`, held by the place of its two halves (rules.
 it as a substitution lost its folder on every line holding a `cd`. So the reader gives every
 command it gave before, in the same order and with the same words, and puts each second reading
 after the last of them, marked `second` and carrying in `behind` the word it was found by (`-`,
-`noglob`, `/dev/stdin`, the substitution's text), so no mod reads it as a command typed plain. A
+`noglob`, `/dev/stdin`, the substitution's text), so no mod reads it as a command typed plain.
+That holds wherever in the line the second reading was found. One found inside a command
+substitution, a heredoc's body, what `find -exec` runs, the text `source` reads from its
+standard input or a trap's text is collected by the line that holds it and stands after every
+command of the whole call, one from a substitution still marked `substitution`. And every
+command read inside a second reading is marked `second` too: the commands of a substitution or
+a heredoc's body in its text, and a command that only sets variables. Until the lessons review
+those three came out unmarked, and a second reading inside a substitution or a `find -exec`
+stood in the middle of the line. A
 second reading takes the folder the line ends in, which is wrong only where a `cd` follows the
 command. A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
 `noglob git merge x`, `- ./x.sh`) is read exactly as it was, so the #3496 decision and the
@@ -4782,7 +4796,26 @@ out `closedScripts`, the text `madeTemp` reads, and whether a check stays a chec
 first pass alone. An added script is judged for what it writes and never lets anything run. The
 cost is one inconsistency: `bash - tools/counts.sh app/page.tsx` is held where `bash
 tools/counts.sh app/page.tsx` runs, since the script that cannot write its argument was read
-only by an added reading.
+only by an added reading. The same rule has a second cost, measured 2026-12-26: a temp folder
+made inside an added reading earns no relief, so `noglob bash -c 'T=$(mktemp -d); bash
+tools/counts.sh "$T"'` is refused as a write the guard could not check, where `bash -c` with the
+same text runs.
+
+The lessons review of the first commit (f048de4da) found the two passes leaking in two places,
+both reproduced before the fix. Main holds each of these lines, and that commit ran them:
+
+- `/bin/bash -n tools/counts.sh app/page.tsx; bash /dev/stdin <<< 'echo $(bash tools/counts.sh)'`.
+  The reader read the substitution inside the second reading with a feed that dropped the mark,
+  so its `bash tools/counts.sh` came out as a first reading, the first pass read counts.sh, and
+  it was found closed.
+- `/bin/bash -n tools/counts.sh app/page.tsx; bash /dev/stdin <<< 'X=1'`. A command that only
+  sets variables was given without the mark, the guard counted it among the settings that stop
+  a syntax check counting as one, and the checked script was then read as run and found closed.
+
+The reader now marks both, and its suite has a row for each place a line's text is read from
+inside a second reading. The first probe missed them because none of its 20 forms put a
+substitution or a setting inside the text a second reading runs. The probe below has 26 more
+forms that do, and run on f048de4da it finds 35 lines main holds that ran there.
 
 Measured, 2026-12-26.
 
@@ -4801,6 +4834,15 @@ Measured, 2026-12-26.
   the first pass gives exactly the scripts main gives. 13 gain scripts read from disk, 69 in
   all: 12 are loops running suites and checks one after another, 1 is the probe. Each such
   script is judged as the same script run plainly is.
+- After the lessons review, the same day. The probe with 26 more forms, 4,920 lines: no line
+  held on main runs here, 1,012 that ran are asked, 110 that ran are refused (after a cd back,
+  inside a substitution after a `cd`, where main refuses the plain spelling too, or with a temp
+  folder made inside an added reading), 22 that were asked are refused. On f048de4da it finds 35
+  lines main holds that ran. The reader's count, rerun: 187,610 recorded calls, 151,019
+  distinct, 151,017 read the same, the same 2 gain readings, none changed, in either reader.
+  The scripts count, rerun over 134,510 distinct commands: 302 touched, the first pass the same
+  as main's in all 302, 14 gain scripts read from disk (13 loops and the probe); the one in 20
+  sample of the others was not drawn again.
 
 Not measured: the verdict of the whole guard on the recorded commands. It needs the engine and
 each checkout as it stood, so what was counted is everything a verdict is built from. And no
@@ -4810,10 +4852,16 @@ own measurements and the shells' manuals.
 
 What is still not read, said so it is not claimed: a script run by its own name behind these
 words (`noglob ./x.sh`, `- tools/x.sh`), and any command behind them that is no shell and no
-interpreter; a process substitution that is anything but a plain `cat` of names written out; a
+interpreter; a process substitution that is anything but a plain `cat` of names written out, one
+handed to python or node, one feeding a group (`{ bash; } < <(cat x.sh)`), and zsh's `=( )` fed
+on standard input (`zsh < =(cat x.sh)`), whose words the reader splits; a
 `cd -N` and a `pushd` with no folder, which mod-kit places at the home folder, so the cd hold
 never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
-one command or 256 for a call; and a script after a `cd` to a folder only a value names.
+one command or 256 for a call; a script behind one of these forms with a `cd` after it on the
+same line; and a script after a `cd` to a folder only a value names. Two more that main does
+not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
+source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
+(`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

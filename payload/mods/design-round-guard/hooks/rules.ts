@@ -2368,19 +2368,27 @@ export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder:
  *   SHELL_DEPTH, its variables read from its own text;
  * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
  * - a script the same command writes first from a heredoc, read as the text it writes.
+ * Two readings are added after those, each script they reach marked `added` so that nothing lets a
+ * line run by it (#5762, #5759, #5755): every command mod-kit gives as a second reading, all of
+ * them, and each command a for loop's variable fills, read once more for each word the loop writes
+ * out, up to LOOP_FILLS_MAX for one command and ADDED_READS_MAX in all. Past either bound the
+ * loop word is not filled in, and the first reading of the command stands alone.
  * A script the command names through a variable it never sets cannot be found, and since #3214 is
  * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
  * script named through a variable set another way (a command's output, two values), or by a
  * shell script the command runs through a variable that script's text never sets, a pattern or a
  * command's output, a relative name where the folder is unknown, one not there, one larger than
- * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read.
+ * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read. A
+ * relative name where the folder is unknown because the command went back to an earlier folder
+ * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
  * `word` says which file, and for a module or a script a shell script runs, which script brought it
  * in.
  */
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
-  const later: (() => Promise<void>)[] = []
+  const seconds: (() => Promise<void>)[] = []
+  const fills: (() => Promise<void>)[] = []
   let adding = false
   const give = (run: ScriptRun) => out.push(adding ? { ...run, added: true } : run)
   let modules = 0
@@ -2442,7 +2450,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         give({ word: lost.word, unread: scriptFolderGone(lost.word) })
       }
       if (scriptOf(c)?.shell || /^\$/.test(c.words[0] ?? ''))
-        for (const words of loopFills(cmds, c)) later.push(() => visit(words.map(quotedWord).join(' '), folder ?? UNPLACED, depth, via, self, { line: whole }))
+        for (const words of loopFills(cmds, c)) fills.push(() => visit(words.map(quotedWord).join(' '), folder ?? UNPLACED, depth, via, self, { line: whole }))
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
       // be read: given as unread, once for each spelling, for the guard to hold as could not check.
       // Only in the command itself (`via` undefined). One a shell script the command runs names so is
@@ -2474,13 +2482,14 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
     }
     for (const c of cmds) {
-      if (c.second && !adding) later.push(() => read(c))
+      if (c.second && !adding) seconds.push(() => read(c))
       else await read(c)
     }
   }
   await visit(command, cwd, 1, undefined, undefined)
   adding = true
-  for (let n = 0; n < later.length && n < ADDED_READS_MAX; n++) await (later[n] as () => Promise<void>)()
+  for (let n = 0; n < seconds.length; n++) await (seconds[n] as () => Promise<void>)()
+  for (let n = 0; n < fills.length && n < ADDED_READS_MAX; n++) await (fills[n] as () => Promise<void>)()
   return out
 }
 
