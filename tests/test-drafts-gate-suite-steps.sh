@@ -89,6 +89,9 @@ echo $? > "$W/clock/rc"
 check "on the real clock the same command is answered the same and no steps are recorded" \
   "$(cmp -s "$W/clock/rc" "$W/counted/rc" && cmp -s "$W/clock/out" "$W/counted/out" && cmp -s "$W/clock/err" "$W/counted/err" \
     && grep -q '^phases: ' "$W/clock/phases" && ! grep -q '^steps' "$W/clock/phases" && echo ok || echo "exit $(cat "$W/clock/rc"), log: $(head -c 200 "$W/clock/phases")")"
+unread="$(within clock "$W/small")"
+check "a judgement that recorded no steps is said to be unmeasured, never within the ceiling" \
+  "$([[ "$unread" == "the gate recorded no steps, so nothing was measured"* ]] && echo ok || echo "it said: $unread")"
 
 tree grown-tree
 awk -v n="$((SUITE_STEPS / 2))" 'BEGIN { for (i = 0; i < n; i++) print "echo grown" }' >> "$W/grown-tree/$SUITE"

@@ -3101,7 +3101,7 @@ lesson_check_records(){   # $1 = the full lessons file
     function classify(t,    body, m, targets, parts, np, p, x, reason, words) {
       if (t ~ /^NO CHECK:/) {
         reason = t; sub(/^NO CHECK:[[:space:]]*/, "", reason)
-        words = split(reason, x, /[[:space:]]+/)
+        words = split(reason, parts, /[[:space:]]+/)
         if (words < 3) { bad("has a NO CHECK: line giving no reason, and it should read NO CHECK: <why no check can hold it>"); return }
         kind = "nocheck"; detail = reason; return
       }
