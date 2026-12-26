@@ -40,6 +40,7 @@ payload/hooks/test-os-clock.sh
 payload/hooks/test-payload-filter-shape.sh
 payload/hooks/test-pipefail-shortcircuit.sh
 payload/hooks/test-push-changes.sh
+payload/hooks/test-push-gate-git-reads.sh
 payload/hooks/test-python-bad-bytes.sh
 payload/hooks/test-python-c-ascii.sh
 payload/hooks/test-repo-files.sh

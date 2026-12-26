@@ -5,9 +5,7 @@
 
 Reads a git diff of Python files on stdin and writes the same diff back, line for line, with each
 added or removed line that lies wholly inside a docstring rewritten as a '#' comment ('+#' or '-#'
-followed by the line as it was). require-tests-before-push.sh pipes a Python file's diff through this
-before diff_docs_only, which already reads a '#' line as documentation, so a reworded docstring
-passes the way a reworded comment does and no second classifier exists.
+followed by the line as it was).
 
 WHAT IS A DOCSTRING. What Python itself calls one: the first statement of a module, class or
 function (async ones too) when that statement is a plain string, so `ast` finds it, not a pattern.
