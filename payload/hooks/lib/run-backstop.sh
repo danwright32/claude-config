@@ -77,7 +77,7 @@ while alive; do
     if [ ! -e "$work/$idx.stopped" ]; then
       pids="$(pgrep -P "$lpid" 2>/dev/null | tr '\n' ' ')"
       [ -e "$work/$idx.ended" ] && continue
-      [ -n "${pids// /}" ] || continue
+      case "$pids" in *[0-9]*) ;; *) continue ;; esac
       printf '%s\n' "$pids" > "$work/$idx.stop-pids"
       name="${suite##*/}"
       ran=""

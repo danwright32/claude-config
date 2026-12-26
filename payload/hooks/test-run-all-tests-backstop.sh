@@ -81,10 +81,11 @@ REAL_SLEEP="$(command -v sleep)"; REAL_CAT="$(command -v cat)"
 FROZEN="$TMPROOT/frozen-bin"; mkdir -p "$FROZEN"
 cat > "$FROZEN/sleep" <<EOF
 #!/bin/sh
-if ps -o args= -p "\$PPID" 2>/dev/null | grep -q 'lib/run-backstop.sh'; then
+parent="\$(ps -o args= -p "\$PPID" 2>/dev/null)"
+case "\$parent" in *lib/run-backstop.sh*)
   printf 'FAKETIME=%s FAKETIME_DONT_FAKE_MONOTONIC=%s FAKE_UTIME=%s LD_PRELOAD=%s\n' "\${FAKETIME-unset}" "\${FAKETIME_DONT_FAKE_MONOTONIC-unset}" "\${FAKE_UTIME-unset}" "\${LD_PRELOAD-unset}" > "$TMPROOT/backstop-env"
-  [ -z "\${FAKETIME:-}" ] || exec "$REAL_SLEEP" "\${FROZEN_SLEEP_S:-60}"
-fi
+  [ -z "\${FAKETIME:-}" ] || exec "$REAL_SLEEP" "\${FROZEN_SLEEP_S:-60}" ;;
+esac
 exec "$REAL_SLEEP" "\$@"
 EOF
 chmod +x "$FROZEN/sleep"
