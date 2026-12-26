@@ -2995,7 +2995,7 @@ suites that run it by its path, never one that only names it. A deleted or renam
 library could not be read is named, and a send that can make no scratch folder to pick them in stops
 and says so. So a send that touches no hook runs nothing, and most hook edits run a few suites rather
 than the whole set, which is what makes holding the lock across it acceptable.
-A changed `test-*.sh` is its own relevant suite. A changed hook that NO suite names is still sent,
+A changed `test-*.sh` is its own relevant suite. A changed hook that NO suite names or reaches is still sent,
 with a line saying plainly that nothing verified it, since the coverage ratchet is what gates an
 uncovered hook and a send that ran nothing must not read like one whose suites all passed.
 
@@ -22557,7 +22557,7 @@ checks those mods of the folder, each exactly as in a whole run, and refuses a n
 mod there). The deal reads every mod from disk and gives each to the part with the fewest seconds so
 far, by the measured seconds in `tests/mods-real-tree-seconds.tsv` (a mod it does not name counts as
 5). The first deal, into three parts, read 67, 64 and 60 seconds on the work MacBook on 2026-11-25,
-against 168 for one run. No part can be cheaper than the one dearest mod's `claude plugin test`: `scope-modes`, at 201.8
+against 168 for one run. The slowest part can be no cheaper than the one dearest mod's `claude plugin test`: `scope-modes`, at 201.8
 seconds in that file, whose hooks module the engine builds afresh for each of its register tests.
 
 The mods' tests grew, and by 2026-12-22 parts 2 and 3 were recorded at 907 and 966 seconds in a full

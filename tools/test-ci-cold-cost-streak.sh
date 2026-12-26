@@ -673,7 +673,7 @@ drifted "#4370 a control well past its limit is green" green "*slow-reader 1.900
 miss=""
 # shellcheck disable=SC2016
 grep -qF "printf 'drafts gate on %s, bash tests/test-claude-sync.sh%s from an empty cache: %s (#3167)'" "$GATE_SUITE" \
-  || miss="$miss the drafts suite no longer prints the cold note in these words;"
+  || miss="$miss the drafts gate's cost sync suite no longer prints the cold note in these words;"
 grep -qF 'python3 -B tools/gate-cost-rows.py keep "$RUNNER_TEMP/run-all-tests.log"' "$DIR/../.github/workflows/tests.yml" \
   || miss="$miss the workflow does not keep what tools/gate-cost-rows.py keep picks out of the part's log;"
 real="$TMPROOT/real-note.txt"
@@ -685,8 +685,8 @@ make_case drift-real "$(rep M 9)"
 for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/drift-real/dl-$((1000 + n))/part-cost-rows-4"; cp "$real" "$TMPROOT/drift-real/dl-$((1000 + n))/part-cost-rows-4/cost-rows.txt"; done
 # The real note is read as 0.855 whatever the line: green under a line of 0.855 or more, red past it.
 case "$(run_case drift-real)" in *"cost-drift=green"*"suite-cold 0.855 (line $cold_line)"*|*"cost-drift=red"*"took 0.855 of its limit, past its line of $cold_line"*) ;; *) miss="$miss nine trees holding that real note were not read as 0.855 of the limit each;" ;; esac
-[ -z "$miss" ] && check "#3863 #4370 the second check reads the lines the drafts suite prints and the workflow keeps, a real one included" ok \
-  || check "#3863 #4370 the second check reads the lines the drafts suite prints and the workflow keeps, a real one included" "${miss# }"
+[ -z "$miss" ] && check "#3863 #4370 the second check reads the lines the drafts gate's cost sync suite prints and the workflow keeps, a real one included" ok \
+  || check "#3863 #4370 the second check reads the lines the drafts gate's cost sync suite prints and the workflow keeps, a real one included" "${miss# }"
 
 # The words it finds the case by are the words the suite prints and run-all-tests records (L100):
 # cost_case prints "SUITE-PART-UNMEASURED <issue>: <check name>: ...", the cold case passes #3406 and
@@ -699,14 +699,14 @@ miss=""
 [ "$suite_name" = "$(basename "$GATE_SUITE")" ] || miss="$miss the tool's SUITE is '$suite_name';"
 cold_call="$(grep -F 'cost_case "bash tests/test-claude-sync.sh is judged within $cold_within on' "$GATE_SUITE" || true)"
 grep -qF '"$cost" "#3406"' <<< "$cold_call" \
-  || miss="$miss the drafts suite's cold case is not reported through cost_case under #3406;"
+  || miss="$miss the drafts gate's cost sync suite's cold case is not reported through cost_case under #3406;"
 # shellcheck disable=SC2016
 grep -qF '"unmeasured: "*) echo "SUITE-PART-UNMEASURED ${3:-#3170}: $1: ${2#unmeasured: }"' "$GATE_HARNESS" \
   || miss="$miss cost_case does not print SUITE-PART-UNMEASURED <issue>: <name>: <why>;"
 grep -qF "sed -n 's/^SUITE-PART-UNMEASURED //p'" "$RUNNER" \
   || miss="$miss run-all-tests no longer records the line after SUITE-PART-UNMEASURED;"
-[ -z "$miss" ] && check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" ok \
-  || check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" "${miss# }"
+[ -z "$miss" ] && check "#3406 the tool finds the case by the words the drafts gate's cost sync suite prints and run-all-tests records" ok \
+  || check "#3406 the tool finds the case by the words the drafts gate's cost sync suite prints and run-all-tests records" "${miss# }"
 
 # THE RUNNER WAIT (#4523). Each full run keeps its slowest job's wait for a runner (the runner-wait
 # artifact, from the fan in), and over main's newest nine trees that kept one the middle wait is

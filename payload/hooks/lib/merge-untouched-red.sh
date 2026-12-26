@@ -53,7 +53,7 @@ uc_get(){   # uc_get <what is read> <API path>: 0 with the answer in ut_ans, 5 t
 uc_join(){ awk 'NF { a[++n] = $0 } END { for (i = 1; i <= n; i++) printf "%s%s", a[i], (i == n ? "" : (i == n - 1 ? " and " : ", ")) }'; }
 untouched_red(){
   local rows id run name result runs="" jobs n_jobs listed bad steps notes msg entries rc wid attempt wf
-  local b mains="" main_id main_c elsewhere="" named="" tip paths missing s cid cname superseded=""
+  local b mains="" main_id main_c elsewhere="" named="" tip paths missing s cid cname superseded="" loaded
   [ "$uc_for" = "$head" ] && return "$uc_rc"
   uc_why=""; uc_said=""; uc_runs=""; uc_suites=""
   rows="$(failed_verdicts | jq -r '"\(.url | capture("/job/(?<i>[0-9]+)").i)\t\(.url | capture("/runs/(?<r>[0-9]+)/").r)\t\(.result)\t\(.name)"' 2>/dev/null)"
@@ -167,6 +167,12 @@ untouched_red(){
   fi
   if [ -s "$uc_dir/chosen" ]; then
     uc_no "this pull request touches $(awk -F'\t' '{ n = split($1, p, "/"); print p[n] " (" $2 ")" }' "$uc_dir/chosen" | uc_join)"
+    return 1
+  fi
+  loaded="$(awk 'FILENAME == ARGV[1] { every[$0] = 1; next } ($0 in every)' "$uc_dir/everywhere" "$uc_dir/changed" "$uc_dir/deleted")" \
+    || { uc_no "whether #$pr changes a library nearly every suite sources could not be read at ${head:0:7}"; return 1; }
+  if [ -n "$loaded" ]; then
+    uc_no "this pull request changes $(printf '%s\n' "$loaded" | uc_join), which nearly every suite sources, so the red may be its own"
     return 1
   fi
   if [ -s "$uc_dir/cannot" ]; then

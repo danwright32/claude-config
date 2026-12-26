@@ -14852,7 +14852,7 @@ send_hook_name_pattern(){   # $1 = a hook basename -> an ERE matching it as a wh
   printf '(^|[^A-Za-z0-9_-])%s([^A-Za-z0-9_-]|$)' "$esc"
 }
 
-# THE WHOLE TREE SCANS (claude-config#809). A suite is picked above by NAMING a changed hook, and a
+# THE WHOLE TREE SCANS (claude-config#809). A
 # scan over every hook (no short circuiting pipes, every hook registered, every hook naming its
 # repository) names none, so it never ran on a send. Measured on 2026-10-05: 16 of the 18 red runs
 # on main from "sync from <host>" commits between 2026-09-08 and 2026-10-05 failed such a scan, the

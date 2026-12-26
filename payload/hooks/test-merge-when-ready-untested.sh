@@ -1036,6 +1036,21 @@ out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#5690 red in a suite that reaches the changed library through one it sources stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
 check "#5690 naming the suite, the changed library and the one it is reached through" "touches test-b.sh (reaches hooks/lib/b-deep.sh through hooks/lib/b-code.sh)" "$out"
 
+UC_ALL_LOAD='git checkout -q main; echo "echo all" > hooks/lib/all-load.sh; for n in d e f g h i; do printf "#!/usr/bin/env bash\necho %s\n" "$n" > "tests/test-$n.sh"; done; printf "#!/usr/bin/env bash\necho j\n" > tests/test-j.sh; for s in hooks/test-a.sh tests/test-[b-i].sh; do echo ". \"\$HERE/lib/all-load.sh\"" >> "$s"; done; git add -A; git commit -qm loads; git checkout -q -B feat/x;'
+ut_fixture uc-everywhere "$UC_ALL_LOAD"' echo "echo more" >> hooks/lib/all-load.sh'
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 a red where the pull request changes a library nine in ten suites source stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5690 naming that library and why the red may be its own" "this pull request changes hooks/lib/all-load.sh, which nearly every suite sources, so the red may be its own" "$out"
+ut_fixture uc-everywhere-kept "$UC_ALL_LOAD"' echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 the same tree with that library unchanged is still updated past the red" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+
 # A restart of the helper, or a later run of it, reads that record: one update past a red the pull
 # request did not cause is the most it gets, so the next such red stops as before.
 ut_fixture uc-capped 'echo d > docs.txt'

@@ -87,6 +87,7 @@ put GET "repos/$R/actions/runs?head_sha=$T2&per_page=20" '{"workflow_runs":[{"id
 put DELETE "repos/$R/git/refs/heads/merge-line/abc" ''
 ( SWEEP_NOW=$(( $(jq -rn '"2033-05-18T03:00:00Z" | fromdateiso8601') + 30001 )) sweep > "$WORKDIR/second.out" ) & second=$!
 seen 50 waiting_on_notes
+check_eq "#4976 the second sweep stands waiting on the notes the first holds" "0" "$?"
 : > "$WORKDIR/hold"
 wait "$first"; wait "$second"
 check "#4976 the first sweep's answer carries its own deletion and not the second's" "deleted=1 canceled=0 kept=0 orphans=0" "$(cat "$WORKDIR/first.out")"

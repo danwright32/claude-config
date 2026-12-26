@@ -2092,8 +2092,7 @@ LAUNCH
   # records are looked up by the paths of the suites this run actually found, and a run over ONE
   # named directory legitimately mentions almost none of them. Deleting whatever a run did not
   # mention would turn every narrow run into a purge of everything else (L211).
-  # What this run ran, and what the LAST one ran, both read before a single record is rewritten
-  # (claude-config#219). The order matters and is the whole of it: the write below replaces the
+  # The order matters and is the whole of it: the write below replaces the
   # record this comparison is against, so reading afterwards would compare every suite with itself
   # and no drop could ever be seen (L105).
   # wall_now is the wall clock THIS run read for the suite, and nothing else: the only figure the
@@ -2681,7 +2680,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         printf '          note: ...and %s more line(s) this suite marked, not shown\n' "$(( n_notes - SUITE_NOTE_MAX ))"
       fi
     fi
-    # Fewer checks than last time, said where the verdict is read (claude-config#219). Under both
+    # Under both
     # branches, because a suite can lose checks and go red in the same change and the drop is then
     # the more useful half of the two.
     #
