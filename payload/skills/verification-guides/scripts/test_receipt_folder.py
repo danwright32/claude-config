@@ -1327,7 +1327,7 @@ ELSEWHERE = {
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
-           "v.parse_guide", "v.parse_guide_of_either_kind", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
+           "v.parse_guide", "v.parse_guide_of_either_kind", "v.proposed_checks", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
            "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "v.read_capped", "shots.parse_block",
            "shots.ui_areas", "shots.required_shots", "shots.label", "os_clock.Unread")
 # What says where every receipt folder is, with the only functions that may ask: a path built from

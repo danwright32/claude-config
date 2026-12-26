@@ -996,10 +996,11 @@ def _check_items(p, rec, key, id_re, need_blame):
     return [it for it in items if isinstance(it, dict)]
 
 
-def proposed_checks(judged, own):
-    was, now = ({c["id"]: c["text"] for c in g["checks"]} for g in (judged, own))
+def proposed_checks(judged, own, forked):
+    was, now, then = ({c["id"]: c["text"] for c in checks} for checks in (judged, own, forked))
     return [{"id": cid, "old": was.get(cid), "new": now.get(cid)}
-            for cid in sorted(set(was) | set(now), key=lambda c: int(c[1:])) if was.get(cid) != now.get(cid)]
+            for cid in sorted(set(was) | set(now), key=lambda c: int(c[1:]))
+            if now.get(cid) not in (was.get(cid), then.get(cid))]
 
 
 def _proposed_problems(items):
@@ -1014,9 +1015,9 @@ def _proposed_problems(items):
             continue
         ids.add(cid)
         old, new = it.get("old"), it.get("new")
-        if not {"old", "new"} <= set(it) or old == new or not all(t is None or one_line(t) for t in (old, new)):
-            p.append(("record-bad-proposed", "%s needs one line old and new that differ, or null for the side that has"
-                      " no such check" % where))
+        if not {"old", "new", "result", "note"} <= set(it) or old == new or not all(t is None or one_line(t) for t in (old, new)):
+            p.append(("record-bad-proposed", "%s needs old, new, result and note, with one line old and new that differ,"
+                      " or null for the side that has no such check" % where))
         said = (it.get("result"), it.get("note"))
         if said != (None, None) if new is None else (
                 said[0] not in RESULTS or not one_line(said[1]) or len(said[1]) > NOTE_MAX):
@@ -1857,9 +1858,9 @@ def tally_due(home=None, mark=False, now=None):
     return due
 
 
-def _kept_guide(receipt_id, area, home=None, proposed=False):
+def _kept_guide(receipt_id, area, home=None):
     import egress
-    name = egress.kept_proposal(area) if proposed else egress.kept_guide(area + ".md")
+    name = egress.kept_guide(area + ".md")
     path = _kept_path(receipt_id, name, home)
     try:
         return parse_guide_of_either_kind(_kept_text(receipt_id, name, home))
@@ -1909,8 +1910,7 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
                       " leave it out of the run and follow SKILL.md's Model check guides steps" % name))
             continue
         gtext = {c["id"]: c["text"] for c in guide["checks"]}
-        edited = proposed_checks(guide, _kept_guide(rid, name, home, proposed=True)) \
-            if name in (receipt.get("guides_proposed") or []) else []
+        edited = (receipt.get("guides_proposed") or {}).get(name, [])
         not_lists = [k for k in ("checks", "done_when", "screenshots", "guide_edits", "proposed")
                      if not isinstance(a.get(k, []), list)]
         if not_lists:

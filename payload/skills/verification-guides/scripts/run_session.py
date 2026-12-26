@@ -2882,6 +2882,20 @@ def text_at(repo, sha, path):
     return git(repo, "show", "%s:%s" % (sha, path)).stdout
 
 
+def checks_at_the_fork(repo, base, sha, path, judged):
+    fork = git(repo, "merge-base", base, sha, check=False)
+    text = text_at(repo, fork.stdout.strip(), path) if fork.returncode == 0 else None
+    try:
+        return judged if text is None else v.parse_guide_of_either_kind(text)["checks"]
+    except v.VerificationError:
+        return judged
+
+
+def proposal_shown(name, edits):
+    return "# What the pull request changes in the checks of %s\n\n%s\n" % (name, "\n".join(
+        "- [%s] %s" % (e["id"], "(taken out)" if e["new"] is None else e["new"]) for e in edits))
+
+
 def guides_from_base(repo, base, sha, doc, wanted):
     held = text_at(repo, base, v.AREAS_PATH)
     try:
@@ -2900,14 +2914,15 @@ def guides_from_base(repo, base, sha, doc, wanted):
         mine = v.parse_guide_of_either_kind(own)
         text = text_at(repo, base, on_base[name]) if name in on_base else None
         if text is None:
-            out[name] = {"from": None, "judge": own, "proposed": None}
+            out[name] = {"from": None, "judge": own, "proposed": []}
             continue
         try:
             checks = v.parse_guide_of_either_kind(text)["checks"]
         except v.VerificationError as e:
             v.fail("base-guide-invalid", "the guide of %s at the base commit %s, %s, is malformed: %s"
                    % (name, base[:7], on_base[name], "; ".join(m for _, m in e.problems[:3])))
-        out[name] = {"from": base, "judge": text, "proposed": own if mine["checks"] != checks else None}
+        out[name] = {"from": base, "judge": text, "proposed": v.proposed_checks(
+            checks, mine["checks"], checks_at_the_fork(repo, base, sha, area["guide"], checks))}
     return out
 
 
@@ -2994,13 +3009,12 @@ def start(repo, sha, areas_csv, scripts_of=None, base=None, give_up=lambda: Fals
         # With timeouts filled, so the supervisor reads one shape.
         write_whole(kept(rdir, AREAS), json.dumps(doc, indent=2), 0o600)
         guides = guides_from_base(repo, base, sha, doc, wanted)
-        proposed = {name: g["proposed"] for name, g in guides.items() if g["proposed"] is not None}
-        egress.keep_guides(rdir, {**{egress.kept_guide(name + ".md"): g["judge"] for name, g in guides.items()},
-                                  **{egress.kept_proposal(name): text for name, text in proposed.items()}})
+        proposed = {name: g["proposed"] for name, g in guides.items() if g["proposed"]}
+        egress.keep_guides(rdir, {egress.kept_guide(name + ".md"): g["judge"] for name, g in guides.items()})
         egress.leave_guides(rdir, {**{name + ".md": g["judge"] for name, g in guides.items()},
-                                   **{name + ".proposed.md": text for name, text in proposed.items()}})
+                                   **{name + ".proposed.md": proposal_shown(name, edits) for name, edits in proposed.items()}})
         update_receipt(rdir, guides_from={name: g["from"] for name, g in guides.items()},
-                       guides_proposed=sorted(proposed))
+                       guides_proposed=proposed)
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
         log = os.fdopen(egress.open_shown(rdir, "supervisor.log"), "ab")

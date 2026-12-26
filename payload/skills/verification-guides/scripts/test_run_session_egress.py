@@ -102,7 +102,7 @@ class EgressTests(EgressRun):
             return self.assert_nothing_found_on_a_mac_that_withheld(rid, sha, egress_field, merge=False)
         self.assertEqual(egress_field["verdict"], "clean", egress_field)
 
-    # The four runs below go through the real sandbox, and what each must read depends on the Mac
+    # The runs below go through the real sandbox, and what each must read depends on the Mac
     # (claude-config#3576). Where every report the monitor asked for arrived, the run reads as it
     # always did. Where one did not, a run in which nothing outside was SEEN reads unmeasured,
     # never clean, and a run in which something outside was seen still reads not-clean. Which Mac

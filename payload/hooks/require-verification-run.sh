@@ -16,9 +16,10 @@
 # BASE, NOT HEAD. areas.json (the ownership rules, which are the areas command, #1528) and every
 # guide are read from the base commit GitHub reports for the pull request, so a pull request cannot
 # edit what judges it: a record run against a guide the pull request changed does not count, and a
-# file no area owns needs an owner merged first. One narrow case reads the head (claude-config#5263):
-# a file the pull request itself adds may be owned by a pattern its own areas.json adds to an area
-# the base already has, never by a new area or an exemption.
+# file no area owns needs an owner merged first. Two narrow cases read the head. A file the pull
+# request itself adds may be owned by a pattern its own areas.json adds to an area the base already
+# has, never by a new area or an exemption (claude-config#5263). And a guide is read there only to
+# see that it still words a check as an older run tried it: it judges nothing (#5686).
 #
 # WHAT PASSES. Every changed file lands in exactly one bucket, and each touched area's newest record
 # at the head (or at an earlier commit since which this pull request's own patch leaves the area
@@ -376,7 +377,7 @@ LOOP_INPUT
 }
 
 ask_dan(){
-  local why session transcript args
+  local why session transcript args mend="Reinstall the hooks with claude-sync pull"
   session="$(printf '%s' "$payload" | jq -r '.session_id // empty' 2>/dev/null)"
   transcript="$(printf '%s' "$payload" | jq -r '.transcript_path // empty' 2>/dev/null)"
   args=(judge --repo "$api_slug" --pr "$number" --edits "$WORK/edits.json" --record-dir "$RECORD_DIR"
@@ -392,8 +393,9 @@ ask_dan(){
       return 0
     fi
     why="$(awk 'NF { last = $0 } END { print last }' "$WORK/rule.err" 2>/dev/null | cut -c1-300)"
+    [ ! -f "$HOOK_DIR/lib/check-edit-merge.py" ] || mend="Put right what that names, then send the merge again. The record of his answers is $RECORD_DIR"
   fi
-  jq -nc --arg why "Whether he has approved it could not be read (${why:-check-edit-merge.py gave no answer}). Reinstall the hooks with claude-sync pull" \
+  jq -nc --arg why "Whether he has approved it could not be read (${why:-check-edit-merge.py gave no answer}). $mend" \
     '{verdict: "refuse", reason: $why}' > "$WORK/approval.json"
 }
 

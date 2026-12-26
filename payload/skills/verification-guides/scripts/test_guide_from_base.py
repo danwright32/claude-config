@@ -19,7 +19,11 @@ tearDownModule = children.end_of_suite
 
 GUIDE_PATH = ".claude/verification/guides/invoices.md"
 EDITED = GUIDE.replace("An invoice opens.", "An invoice opens in a new tab.")
+NEW_TAB = {"id": "C2", "old": "An invoice opens.", "new": "An invoice opens in a new tab."}
 ADDED = EDITED.replace("- [C3] A draft sends.", "- [C3] A draft sends.\n- [C4] A draft is deleted.")
+ANOTHER = {"id": "C4", "old": None, "new": "A draft is deleted."}
+SHOWN = ("# What the pull request changes in the checks of invoices\n\n- [C2] An invoice opens in a new tab.\n"
+         "- [C4] A draft is deleted.\n")
 BASE_SHA = "c" * 40
 
 
@@ -63,22 +67,35 @@ class WhichGuideJudges(unittest.TestCase):
 
     def test_an_edited_guide_judges_nothing_and_is_kept_as_what_the_branch_proposes(self):
         self.commit(EDITED)
-        self.assertEqual(self.judged(), {"invoices": {"from": self.base, "judge": GUIDE, "proposed": EDITED}})
+        self.assertEqual(self.judged(), {"invoices": {"from": self.base, "judge": GUIDE, "proposed": [NEW_TAB]}})
 
     def test_a_branch_whose_guide_is_behind_the_bases_is_judged_by_the_bases(self):
         newer = self.commit(EDITED)
         git(self.repo, "checkout", "-q", self.base)
         got = self.judged(base=newer)["invoices"]
-        self.assertEqual((got["from"], got["judge"]), (newer, EDITED))
+        self.assertEqual((got["from"], got["judge"], got["proposed"]), (newer, EDITED, []))
+
+    def test_a_branch_behind_the_base_proposes_only_the_checks_it_changed_itself(self):
+        newer = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", self.base)
+        self.commit(GUIDE.replace("- [C3] A draft sends.", "- [C3] A draft sends.\n- [C4] A draft is deleted."))
+        self.assertEqual(self.judged(base=newer)["invoices"]["proposed"], [ANOTHER])
+
+    def test_a_check_both_sides_changed_is_proposed_against_what_the_base_says_now(self):
+        newer = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", self.base)
+        self.commit(GUIDE.replace("An invoice opens.", "An invoice opens at once."))
+        self.assertEqual(self.judged(base=newer)["invoices"]["proposed"],
+                         [{"id": "C2", "old": "An invoice opens in a new tab.", "new": "An invoice opens at once."}])
 
     def test_a_guide_edited_outside_its_checks_proposes_nothing(self):
         self.commit(GUIDE.replace("Seed data.", "Seed the demo data."))
-        self.assertEqual(self.judged()["invoices"], {"from": self.base, "judge": GUIDE, "proposed": None})
+        self.assertEqual(self.judged()["invoices"], {"from": self.base, "judge": GUIDE, "proposed": []})
 
     def test_an_area_the_base_does_not_have_is_judged_by_its_own_guide_and_says_no_base(self):
         self.commit(GUIDE, names=("invoices", "clients"))
         self.assertEqual(self.judged(("invoices", "clients"))["clients"],
-                         {"from": None, "judge": GUIDE, "proposed": None})
+                         {"from": None, "judge": GUIDE, "proposed": []})
 
     def test_a_guide_the_branch_does_not_hold_is_refused_by_its_path(self):
         os.remove(os.path.join(self.repo, GUIDE_PATH))
@@ -109,12 +126,11 @@ class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
         self.checks = v.parse_guide(tv.GUIDE)["checks"]
         first = self.checks[0]
         self.old, self.new = first["text"], "The list shows every sent invoice, newest first."
-        tv.stopped_receipt(self.home, guides_from={"invoices": BASE_SHA}, guides_proposed=["invoices"])
-        tv.write(os.path.join(tv.kept_dir(self.home), "guide.invoices.md"), tv.GUIDE)
-        self.propose(tv.GUIDE.replace(self.old, self.new))
+        self.propose({"id": "C1", "old": self.old, "new": self.new})
 
-    def propose(self, text):
-        tv.write(os.path.join(tv.kept_dir(self.home), "proposed.invoices.md"), text)
+    def propose(self, *edits):
+        tv.stopped_receipt(self.home, guides_from={"invoices": BASE_SHA}, guides_proposed={"invoices": list(edits)})
+        tv.write(os.path.join(tv.kept_dir(self.home), "guide.invoices.md"), tv.GUIDE)
 
     def draft(self, **over):
         area = {"area": "invoices",
@@ -172,9 +188,10 @@ class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
         self.assertEqual((edit["check_id"], edit["old"], edit["new"]), ("C1", self.old, self.new))
 
     def test_a_proposed_check_that_leaves_a_side_out_is_refused_by_name(self):
-        for gone in ("old", "new"):
+        self.propose({"id": "C1", "old": self.old, "new": None})
+        for gone in ("old", "new", "result", "note"):
             with self.subTest(gone):
-                rec = self.record(self.draft())
+                rec = self.record(self.draft(proposed=[]))
                 del rec["proposed"][0][gone]
                 with self.assertRaises(v.VerificationError) as cm:
                     v.validate_record(rec)
@@ -187,14 +204,10 @@ class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
 
     def test_a_check_the_branch_takes_out_is_shown_and_asks_for_no_result(self):
         last = self.checks[-1]
-        self.propose(tv.GUIDE.replace("- [%s] %s\n" % (last["id"], last["text"]), "- [C9] A new one.\n"))
+        self.propose({"id": last["id"], "old": last["text"], "new": None}, {"id": "C9", "old": None, "new": "A new one."})
         got = self.record(self.draft(proposed=[{"id": "C9", "result": "pass", "note": "seen"}]))["proposed"]
         self.assertEqual([(p["id"], p["old"], p["new"], p["result"]) for p in got],
                          [(last["id"], last["text"], None, None), ("C9", None, "A new one.", "pass")])
-
-    def test_a_run_that_says_it_kept_a_proposal_and_did_not_is_refused(self):
-        os.remove(os.path.join(tv.kept_dir(self.home), "proposed.invoices.md"))
-        self.assertEqual(self.refused(self.draft()), ["run-not-kept"])
 
 
 class TheMergeCheck(unittest.TestCase):
@@ -245,9 +258,9 @@ class AWholeRun(RunFixture):
         rid = json.loads(r.stdout)["receipt_id"]
         self.assertEqual(self.run_cli("stop", rid).returncode, 0)
         rec = self.receipt(rid)
-        self.assertEqual((rec["guides_from"], rec["guides_proposed"]), ({"invoices": base}, ["invoices"]))
+        self.assertEqual((rec["guides_from"], rec["guides_proposed"]), ({"invoices": base}, {"invoices": [NEW_TAB, ANOTHER]}))
         rdir = os.path.join(self.home, "receipts", rid)
-        for name, text in (("invoices.md", GUIDE), ("invoices.proposed.md", ADDED)):
+        for name, text in (("invoices.md", GUIDE), ("invoices.proposed.md", SHOWN)):
             with open(os.path.join(rdir, "guides", name)) as f:
                 self.assertEqual(f.read(), text)
         with open(run_session.kept(rdir, "guide.invoices.md")) as f:

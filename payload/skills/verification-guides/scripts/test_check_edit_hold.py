@@ -110,6 +110,19 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
         self.f.comments = [tm.comment(rec)]
         self.assertEqual(self.f.judge(), {"approval": {"edits": [dict(EDIT, was=tm.v.UNREACHED)]}})
 
+    def test_he_is_not_asked_while_another_area_of_the_merge_needs_a_new_run(self):
+        self.f.areas["mode"] = "warn"
+        other = dict(failing(), area="clients")
+        other["checks"] = [dict(c) for c in other["checks"]]
+        other["checks"][1].update(result="fail", blame="code")
+        self.f.files = [{"filename": "src/invoices/list.ts"}, {"filename": "src/clients/list.ts"}]
+        self.f.view["changedFiles"] = 2
+        self.f.comments = [tm.comment(failing()), tm.comment(other)]
+        out = self.f.judge(final=True)
+        self.assertNotIn("approval", out)
+        self.assertEqual(out["decision"], "refuse")
+        self.assertIn("once nothing else holds this merge", out["text"])
+
     def test_he_is_not_asked_while_missing_pictures_refuse_the_merge(self):
         self.f.areas["mode"] = "warn"
         self.f.areas["areas"][0]["screens"] = [{"name": "list", "path": "/invoices", "seed": "made-up"}]

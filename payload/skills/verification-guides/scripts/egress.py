@@ -985,10 +985,6 @@ def kept_guide(name):
     return "guide." + name
 
 
-def kept_proposal(area):
-    return "proposed." + area + ".md"
-
-
 def keep_guides(rdir, guides):
     """Write each guide of `guides`, {the name the run keeps it under: its text}, into what the run
     keeps for itself.

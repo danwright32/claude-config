@@ -904,7 +904,7 @@ The runner's brief:
 >    refuses, report its line word for word and stop: nothing is running.
 > 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, which is the base branch's
 >    copy and the one you judge by. Where `<receipt folder>/guides/<area>.proposed.md` is there too,
->    the pull request edits that guide's checks: read it for what it proposes. Read the PR's `## Done when`
+>    the pull request edits that guide's checks: it lists each one it words anew, adds or takes out. Read the PR's `## Done when`
 >    (`gh pr view <n> --json body --jq .body > <scratchpad>/verify-<n>/body.md`).
 > 3. Drive only through `python3 ~/.claude/skills/verification-guides/scripts/run_session.py drive <receipt id> --area <area> -- <helper arguments>`.
 >    Set up the guide's state, reach the area, and judge each check yourself from what you see.

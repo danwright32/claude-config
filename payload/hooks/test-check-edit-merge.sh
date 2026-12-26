@@ -136,7 +136,7 @@ refused "asleep" "Dan is asleep"
 : > "$WORK/a-file"
 RECORD="$WORK/a-file/record"
 merge "$(session)"
-refused "a record that cannot be read" "could not be read"
+refused "a record that cannot be read" "could not be read" "The record of his answers is $RECORD"
 
 echo "check-edit-merge: a run at an older commit is asked about only while the head still holds the wording it tried"
 fresh "$(spec warn ',"older":true,"since":["docs/a.md"],"files":["src/invoices/list.ts","docs/a.md"]')"

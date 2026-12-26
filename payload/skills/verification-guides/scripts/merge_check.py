@@ -718,7 +718,7 @@ class _Verdict:
         return asked or self.finish(mode, touched)
 
     def hold(self, mode, touched):
-        kinds, held, untried = [kind for kind, _, _ in CAUSES], [], False
+        kinds, held = [kind for kind, _, _ in CAUSES], []
         for name, edits in self.edits.items():
             mine = [p for p in self.problems if p["area"] == name]
             first, *others = [p for p in mine if p["kind"] in kinds]
@@ -728,12 +728,13 @@ class _Verdict:
                 first["kind"] = "check-edit-unapproved"
                 held.append((first, edits))
             else:
-                first["kind"], untried = "check-edit-untried", True
+                first["kind"] = "check-edit-untried"
                 first["message"] += ". This run has another fault, so Dan is not asked to approve that wording on" \
                                     " it: run %s again at %s" % (name, self.head[:7])
         if not held:
             return None
         rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
+        untried = any(p["kind"] == "check-edit-untried" for p in rest)
         if (rest and mode == "block") or untried or self.pictures_refuse() or any(self.run_owed(touched)):
             for p, _ in held:
                 p["message"] += ". Dan is asked to approve that wording once nothing else holds this merge"
