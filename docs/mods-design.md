@@ -4797,8 +4797,18 @@ command read inside a second reading is marked `second` too: the commands of a s
 a heredoc's body in its text, and a command that only sets variables. Until the lessons review
 those three came out unmarked, and a second reading inside a substitution or a `find -exec`
 stood in the middle of the line. A
-second reading takes the folder the line ends in, which is wrong only where a `cd` follows the
-command. A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
+second reading takes the folder left by everything before it on that flat line. The first one
+starts in the folder the first readings end in, which is wrong where a `cd` follows the
+command. Each later one is moved again by any `cd` in a second reading that stands before it,
+its own earlier siblings included, since nothing ends a second reading's `cd` at that reading's
+edge: in `noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` the second reading of
+`tools/writes.sh` is placed in `/tmp` (the reader's output, 2026-12-26), the script is not
+found there, and the line runs unasked, as it does on main, which reads nothing behind
+`noglob` (15 such lines of a 213 line probe run on both trees, and no line held on main runs
+here). A substitution inside
+a second reading is placed as a substitution of the line is, in the folder the call began in,
+or in none where a first reading changes folder. Giving each second reading a folder of its
+own is listed under #5800. A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
 `noglob git merge x`, `- ./x.sh`) is read exactly as it was, so the #3496 decision and the
 guard's own #3990 reading do not move.
 
@@ -5006,7 +5016,11 @@ mark on an added reading. Beside them, found while measuring those: a `cd` insid
 `bash -c` text, which main reads as one of the line itself. And one the review after it named,
 also for #5800: a `cd` inside an added reading is not applied to that reading's own
 substitutions, which are placed in the session's folder
-(`noglob bash -c 'cd app; echo $(bash writes.sh)'` runs on main and here). Two more that main does
+(`noglob bash -c 'cd app; echo $(bash writes.sh)'` runs on main and here). And its other
+side, named by the review after that, for #5800 too: a `cd` inside an added reading moves
+every added reading after it on the line, so a script or a write in a later one is looked for
+in the wrong folder (`noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` runs on main and
+here). Two more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
 (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).

@@ -432,8 +432,12 @@ export type ModKitCommand = {
    * or `.` is handed, or a shell is fed on its standard input, as a process substitution that is a
    * plain cat. Every one stands after all the commands of the call, wherever in it the reading was
    * found (a substitution, a find -exec, a trap's text), the first readings left as they were and
-   * where they were, placed in the folder the line ends in, and carries in `behind` the word it
-   * was found by. They are there to be judged as well as the
+   * where they were, and carries in `behind` the word it was found by. Each is placed in the
+   * folder left by everything before it on that flat line: the folder the first readings end in,
+   * moved again by any `cd` in a second reading that stands before it, since nothing ends one
+   * second reading's `cd` at that reading's edge (#5800). A command of a substitution inside one
+   * is placed as a substitution of the line is, in the folder the call began in, or in none where
+   * a first reading changes folder. They are there to be judged as well as the
    * first readings. A guard that lets a line run because of what a command is read as must leave
    * them out of that, or a line held before could run.
    */
