@@ -160,11 +160,6 @@ declare module 'claude-code' {
       wakeHeld: { label: string; call: string; why?: string }[]
       // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
       morningPicker: unknown
-      /**
-       * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
-       * once the record is gone: whether it worked that night, and whether it takes up the night's
-       * proposals (the session that ended sleep does). Null once its morning went in.
-       */
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null
       /**
        * The last morning this session put to Dan (#1383): its night's generation and the held calls
@@ -181,7 +176,6 @@ declare module 'claude-code' {
       markedHere: string | null
       /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
       markReported: string | null
-      /** Whether this session's morning turn left a question unanswered, or ended before finishing what it was given, carried on Dan's next message (#1285). */
       morningUnanswered: boolean
       /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
       reportUnread: string | null

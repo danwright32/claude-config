@@ -24,8 +24,9 @@
 #      in the night's notes and in the worker's own report rendered from them (#835, #905, #1287).
 #   6. /wake ends it: the record moved aside, the Mac let go, the worker's report finished, the
 #      waking session opening nothing and never naming a report (#4613), and the morning
-#      instruction submitted as a turn of its own, offering the proposed issue (#837) and telling
-#      the session to read the whole night's report, which exists, and judge it for Dan (#4613).
+#      instruction submitted as a turn of its own, giving the session the proposed issue to
+#      file (#837) and telling it to read the whole night's report, which exists, and
+#      judge it for Dan (#4613).
 #
 # The model is a scripted stand-in (tests/sleep-real-engine-model.py, reached through
 # ANTHROPIC_BASE_URL with a key that is not a real one), the way the engine spike answered its error
