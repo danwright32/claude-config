@@ -83,6 +83,7 @@ touched_suites_pick(){
   while IFS= read -r s; do
     if [ -r "$root$s" ]; then printf '%s\n' "$root$s" >> "$d/scan"; else printf '%s\n' "$s" >> "$d/absent"; fi
   done < "$d/read"
+  awk 'FILENAME == ARGV[1] { gone[$0] = 1; next } NF && ($0 in gone) { exit 1 }' "$d/absent" "$d/paths" || return 4
   if [ -s "$d/keys" ] && [ -s "$d/scan" ]; then
     touched_suites_facts "$d/keys" "$root" < "$d/scan" > "$d/facts" || return 4
   else
@@ -142,4 +143,8 @@ touched_suites_pick(){
   ' "$d/tree" "$d/keys" "$d/absent" "$d/chosen" "$d/facts" "$d/paths" > "$d/picked" || return 4
   cat "$d/picked" >> "$d/chosen" || return 4
   LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
+}
+
+touched_suites_unsure(){
+  awk -F'\t' 'FILENAME == ARGV[1] { chosen[$1] = 1; next } $1 != "" && !($1 in chosen) && !said[$1]++ { print $1 "\t" $2 }' "$1/chosen" "$1/unread"
 }

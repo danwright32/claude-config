@@ -34,5 +34,9 @@ while IFS= read -r h; do
     done
   done
 done <<< "$merge_gates"
+for x in 'gh pr merge 7 --squash -t "a b"' 'gh pr merge 7 --squash --subject "a b"'; do
+  out="$(gate block-red-merge.sh "$FEAT" "$x")"
+  if refused "$out"; then pass; else fail "control: block-red-merge.sh passed a merge of a red pull request typed bare, [$x], so the rows above compare that merge with nothing: $out"; fi
+done
 
 mpr_harness_result

@@ -16,10 +16,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# The helpers every case is driven through, copied as they are into each of the six suites: the
-# gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
-# #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
-# unknown program running that command, and refuse a plain run of this suite.
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }

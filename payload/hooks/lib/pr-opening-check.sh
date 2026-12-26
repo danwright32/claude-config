@@ -1497,9 +1497,8 @@ over_ceiling(){
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0
 }
-# touched_suites_pick in one folder, with what it could not name said as a note.
-pick_in(){   # $1 = the clone, $2 = the folder
-  local rc=0 s gone l
+pick_in(){
+  local rc=0 s gone l unsure
   touched_suites_pick "$2" "$1" "this branch" || rc=$?
   case "$rc" in
     0) ;;
@@ -1514,6 +1513,13 @@ pick_in(){   # $1 = the clone, $2 = the folder
     else l="Which suites read $s could not be told: another file in the tree has a path ending the same way, so no suite can name it alone."; fi
     notes+="$l"$'\n'; say "$l"
   done < "$2/cannot"
+  unsure="$(touched_suites_unsure "$2")" || { touched_why="the suites whose libraries could not be read at $short could not be listed"; return 1; }
+  while IFS=$'\t' read -r s gone; do
+    [ -n "$s" ] || continue
+    l="$s loads $gone, which could not be read at $short, so whether it reads what this branch changes is not known."
+    case $'\n'"$notes" in *$'\n'"$l"$'\n'*) continue ;; esac
+    notes+="$l"$'\n'; say "$l"
+  done <<< "$unsure"
 }
 # A SUITE THAT READS A WHOLE FOLDER (claude-config#5482), such as every mod under payload/mods, names
 # no file a branch changes, so no pick above sees it, and the branch's builder has no file name

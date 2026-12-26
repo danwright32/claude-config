@@ -820,16 +820,6 @@ suite_key(){   # suite_key <suite path> -> the record's file name, or nothing
 # Every record on disk the day this ships holds seconds alone, so the second field is OPTIONAL on
 # the way in and the first is read the same way either way. A reader of one field that refused a
 # record carrying two would have turned the next run into a cold start (L255).
-#
-# The third field is the SHARE the first was measured at, the slots that suite was granted
-# (claude-config#3388), and the first is no longer simply the last wall clock: it is the time at the
-# smallest share the suite has been measured at, kept within what later runs prove. Lane 1 grants
-# the largest share, and a suite that divides its own work by it finishes there in a fraction of its
-# time anywhere else: the sync suite took about 7 minutes in lane 1 and 23 to 27 outside it on the
-# 18 core Mac. Recording the last wall clock alone gave that suite lane 1 on every other run, because
-# each run that gave it the lane recorded it as quick (nine runs in a row on 2026-11-20 and 21, #2589).
-# A record without the third field says nothing about its share and is replaced by the next
-# measurement, the way every record was before. See rank_figure below for the rule.
 suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and _rec_share, each a whole number or empty
   _rec_sec=""; _rec_checks=""; _rec_share=""
   [ -n "$TIMINGS" ] || return 0
@@ -1703,12 +1693,6 @@ if [ "$ran" -gt 0 ]; then
   #
   # Nothing here learns WHICH suite is slow from a list anybody maintains. The record is written
   # by the run itself, at the bottom of this file, from the clock (L96).
-  #
-  # What it ranks by is each suite's time at the smallest share it has been measured at, never the
-  # last wall clock alone (claude-config#3388, rank_figure). Lane 1's grant makes a suite that
-  # divides its work by its share look quick, and ranking by that time gave the sync suite lane 1 on
-  # every other run, which cost about 5 minutes of every other run at a budget of 12 (measured
-  # 2026-11-20 and 2026-11-21, #2589).
   # THE LIVE SPOOL, before anything runs. No suite may write into Dan's real
   # store of subagent findings, and for weeks one did: test-blank-check-cost.sh
   # sourced the spool library and only then set the override, so the location had
@@ -2108,13 +2092,6 @@ LAUNCH
   # (claude-config#219). The order matters and is the whole of it: the write below replaces the
   # record this comparison is against, so reading afterwards would compare every suite with itself
   # and no drop could ever be seen (L105).
-  #
-  # And from the same read, the figure each suite will be ranked by from now on (claude-config#3388):
-  # rank_figure of its record and this run's measurement for a suite whose run counts (it measured a
-  # whole number of seconds and left a result line, the same test the writer below applies), or the
-  # figure its record already holds for one that does not. Worked out whether or not the store is
-  # on, because the check further down that names a wrong lead asks the same question the launch
-  # order does and must get the same answer (L261).
   # wall_now is the wall clock THIS run read for the suite, and nothing else: the only figure the
   # cost ceiling below may judge (claude-config#3575). Not rank_now, which rank_figure may keep
   # above the reading when the record names a smaller share: right for the launch order, and not
@@ -2754,7 +2731,7 @@ if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
     _li=$((_li + 1))
   done
   if [ -n "$_lead_first" ] && [ -n "$_lead_slowest" ] && [ "$_lead_first" != "$_lead_slowest" ]; then
-    echo "run-all-tests: the suite launched first is not the one that costs the most: it led with $_lead_first and $_lead_slowest costs more (${_lead_top}s against ${_lead_fig}s, each at the smallest share it has been measured at)."
+    echo "run-all-tests: the suite launched first is not the one that costs the most: it led with $_lead_first and $_lead_slowest costs more (${_lead_top}s against ${_lead_fig}s, each the figure it is ranked by)."
     echo "  Lane 1 carries the largest share of the budget and is whatever launches first, so this run spent the machine on the wrong suite."
     echo "  The order comes from $TIMINGS. A record there that measured a refusal rather than a run is how this happens (#229)."
   fi

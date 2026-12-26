@@ -43,7 +43,8 @@ says "median of", the median of EVERY sample the case took (the cold case off ma
 reading. So a verdict taken from any figure printed beside it fails here, and a record mixing the
 two, naming one and dividing by the other, or holding a median of fewer samples than were taken
 (a provisional figure), fails too. Which cases may name
-the median is held by the drafts gate suite, from its cost_unit.
+the median is held by the drafts gate's three cost suites, from cost_unit in the harness they share
+(hooks/lib/slack-drafts-gate-cost-harness.sh).
 
 verdicts counts, over the runs named, each case that was held to a reference gate (#4054): a
 record of one says "by the unit limit alone, <limit>, inside" or "past", what the limit in units the

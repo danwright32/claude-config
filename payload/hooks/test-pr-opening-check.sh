@@ -606,6 +606,20 @@ check "it names the suite that names it as failed, by its path" "FAILED: tests/t
 check "and the one that reaches it through a pattern" "FAILED: tests/test-runs-pattern.sh:" "$OUT"
 check_not "a bare test-*.sh pattern picks nothing" "test-every-suite.sh" "$OUT"
 
+echo "a suite that loads a library the head holds and nothing can read is said, never left out in silence (claude-config#5661)"
+mk unreadlib
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves tests/test-lost.sh "$(printf '%s\n' '#!/usr/bin/env bash' '. "$ROOT/payload/hooks/lib/gone.sh"' 'printf "SUITE-RESULT passed=1 failed=0\n"')"
+G fetch -q origin; G checkout -q -B main origin/main
+ln -s missing.sh "$REPO/payload/hooks/lib/gone.sh"; G add -A; G commit -q -m "a library that leads nowhere"
+git -C "$ORIGIN" fetch -q "$REPO" main:main 2>/dev/null
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it names the suite and the library it could not read" "tests/test-lost.sh loads payload/hooks/lib/gone.sh, which could not be read at $(G rev-parse HEAD | cut -c1-7), so whether it reads what this branch changes is not known" "$OUT"
+check "and still runs the suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
 echo "with nothing the branch changes read by a suite the gate does not list, only the listed suites run"
 mk noreaders
 main_moves tests/test-runs-all.sh "$runs_all"

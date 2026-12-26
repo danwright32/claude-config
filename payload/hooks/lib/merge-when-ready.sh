@@ -1447,6 +1447,11 @@ untested_step(){
     if [ -n "$gone" ]; then say "Could not tell which suites test $s, which this pull request deletes: another file in the tree it was deleted from has a path ending the same way, so no suite can name it alone."
     else say "Could not tell which suites test $s: another file in the tree has a path ending the same way, so no suite can name it alone."; fi
   done <<< "$cannot"
+  cannot="$(touched_suites_unsure "$ut_dir")" || ut_refuse "the suites whose libraries could not be read at $h7 could not be listed."
+  while IFS=$'\t' read -r s gone; do
+    [ -n "$s" ] || continue
+    say "Could not tell whether ${s##*/} reads what this pull request changes: it loads $gone, which could not be read at $h7, so it is not run here for that."
+  done <<< "$cannot"
   k="$(grep -c . "$ut_dir/chosen" || true)"; k="${k:-0}"
   if [ "$k" -eq 0 ]; then
     say "None of the $(ut_plural "$(grep -c . "$ut_dir/names")" suite) the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here."

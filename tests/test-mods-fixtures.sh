@@ -6,10 +6,6 @@
 #
 # The claude binary is a stub for every case here: a test must never start a real Claude Code (L2).
 # The real tree is checked with the real binary in tests/test-mods.sh alone.
-#
-# One of the three suites tests/test-mods.sh was cut into by measured cost (claude-config#3622,
-# L315), sharing the harness tests/mods-harness.sh, which says what each holds. A comment saying
-# "above" or "below", or naming a case by its number, means in whichever of the three holds it.
 # Run at the opening check whenever a branch changes a file under payload/mods, which this suite
 # reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
 OPENING_CHECK_WHEN_CHANGED="payload/mods/"

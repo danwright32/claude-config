@@ -31,7 +31,7 @@ if [ -f "$T/cost.log" ]; then
     check "every row marked a control reads past its ceiling, and the notes hold at least one (#4370)" "${held_past:-ok}"
     held="$(python3 -B "$REPO/tools/gate-cost-rows.py" check "$T/cost.log" 2>&1)"
     check "every cost case is judged by its least reading, each its seconds over the yardstick sample its record names, the least or the median of those taken by then, never a figure printed beside it (#3170, #3406)" "$held"
-    units_named() {  # <cost log>: ok, or each record whose unit is not the one cost_unit gives it
+    units_named() {
       local cold
       cold="$(cost_unit suite-cold)"
       python3 -B - "$1" "$cold" <<'PY' 2>&1

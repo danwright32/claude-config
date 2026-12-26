@@ -1,9 +1,3 @@
-# The seconds each real mod's `claude plugin test` took, read by mods_real_deal in
-# tests/mods-harness.sh to deal the mods to the real tree's parts (#3622, #5661). Measured on the
-# work MacBook on 2026-12-23 with Claude Code 2.1.357, by a wrapper timing each call tools/check-mods.sh
-# made: one run over every mod (load average 19 rising to 96), then a second run of the six heaviest
-# but scope-modes (load average 36 to 31), whose figure is the mean of its two. Only the ratios matter
-# to the deal; the busy Mac stretches every figure.
 # A mod not named here is dealt as 5 s. A line for a mod that is gone fails tests/test-mods-fixtures.sh.
 # mod	seconds
 scope-modes	201.8

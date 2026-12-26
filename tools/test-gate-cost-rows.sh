@@ -85,8 +85,6 @@ printf 'cost measured (#2918): %s\n' "$SC" >> "$WORK/both.txt"
 out="$(python3 -B "$TOOL" rows "$WORK/both.txt" 2>&1)"
 got="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "both.txt" { print $2 }' | sort | paste -s -d ' ' -)"
 check "a file holding cost lines and notes gives each case once, the note's short-budget beside the two lines" "$([ "$got" = "one-lesson short-budget suite-cold" ] && echo ok || echo "rows for '$got': $out")"
-# #5659: the cost cases are dealt across three suites, so a red run's log holds the cost lines of a
-# suite that failed beside the notes of one that passed. The cases only the notes carry are rows too.
 {
   printf 'cost measured (#2918): %s\n' "$GOOD"
   printf '  ok    payload/hooks/test-slack-drafts-only-gate-cost-startup.sh   20 passed   40s\n'
@@ -355,7 +353,7 @@ out="$(python3 -B "$TOOL" shares "$WORK/bare.log" 2>&1)"; rc=$?
 check "#4370 shares exits 1 on a run holding no cost line" "$([ "$rc" = 1 ] && [[ "$out" == *"holds no drafts gate cost line"* ]] && echo ok || echo "exit $rc: $out")"
 { printf 'cost measured (#2918): %s\n' "$GOOD"; printf '%s\n%s\n' "$BUDGET_NOTE" "$LONG_NOTE"; } > "$WORK/marked.txt"
 out="$(python3 -B "$TOOL" shares "$WORK/marked.txt" 2>&1)"
-check "#4370 a run whose log shows the main suite's cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"
+check "#4370 a run whose log shows the drafts cost suites' cost lines still gives the budget row and both long lines rows" "$([[ "$out" == *"budget-test-pr-review"$'\t'* ]] && [[ "$out" == *"long-lines-outside"$'\t'* ]] && [[ "$out" == *"long-lines-binds"$'\t'* ]] && echo ok || echo "$out")"
 
 # THE ONE RULE (#4370, #4619): over the newest runs that have a reading of a row, the middle share
 # of RUNS of them against that row's line. A row held within its limit is red past its line, a

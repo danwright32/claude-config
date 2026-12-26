@@ -15028,15 +15028,20 @@ push scanners do not read it.
 ### Which pre-command check ran long (#5688)
 
 When Claude Code ends a hook at its limit it says only "[command hook 38]: timed out", a place in
-its own list of hooks that names no file. So every hook registered before a Bash command sources
-`hooks/lib/hook-time.sh` on its second line, and each run adds one line to
+its own list of hooks that names no file. So every hook registered before a Bash command but one
+sources `hooks/lib/hook-time.sh` near its top. The one is `rtk-rewrite.sh`: rtk holds its text to
+the checksum in `hooks/.rtk-hook.sha256` and refuses to run when they differ, so it is left as it
+is, and a timeout in it is still recorded under no name. Each run adds one line to
 `~/.claude/state/hook-times.tsv`: when it started, the hook's file name, how long it ran in
 milliseconds counted from the hook process's own start, the strictest timeout settings.json gives
 it, and the one minute load average when it ended. The command is never written. The timing runs
 in a separate Perl process the hook does not wait on, which ends when the hook's process does,
 killed or not. The file is moved to `hook-times.tsv.1` past 256 KB, so the two hold the last few
 thousand runs. Nothing is recorded where no settings.json sits above the hooks folder (the
-repository's `payload/`), or with `HOOK_TIME_OFF=1`. To see which checks come near their limit:
+repository's `payload/`), with `HOOK_TIME_OFF=1`, in a run the hooks' own suites make
+(`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
+starts of itself (`_SC_SUPERVISED` or `PS_READING` set), whose first process is already timed. To
+see which checks come near their limit:
 
 ```bash
 perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
@@ -15044,7 +15049,8 @@ perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
 longest run passed a third of its limit. `test-hook-time.sh` refuses a hook registered for Bash
-that does not source the helper. `test-hook-time-supervised.sh` drives the two gates that supervise
+that does not source the helper, registered for some commands only or for all, and exempts
+`rtk-rewrite.sh` alone, by name. `test-hook-time-supervised.sh` drives the two gates that supervise
 their own run (`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and
 refuses one that hangs or answers differently with it on.
 

@@ -79,11 +79,6 @@ GH
 chmod +x "$TMPROOT/bin/gh"
 
 # make_case <name> <spec>: one commit per letter, newest first, two parts per run.
-#   U  the cold case was unmeasured      M  it was measured (no line for it)
-#   W  only the cached twin's line       O  the cold case's words, under another suite
-#   N  no live green record of the tree  I  one record of unmeasured parts for two parts
-#   X  past its limit, untouched         L  this tree's copy past its unit limit, untouched
-#   B  both X's line and L's
 make_case(){
   local c="$TMPROOT/$1" spec="$2" i=0 letter sha tree run first=1
   mkdir -p "$c"

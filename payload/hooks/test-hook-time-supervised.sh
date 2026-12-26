@@ -19,7 +19,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 unset HOOK_TIME_OFF _SC_SUPERVISED PS_READING; export HOOK_TIME_TESTED=1
 INSTALLED="$TMPROOT/installed"
 mkdir -p "$INSTALLED/hooks"
-if ! cp -R "$DIR/lib" "$INSTALLED/hooks/lib" || ! cp "$DIR/scanners-before-push.sh" "$INSTALLED/hooks/" \
+if ! cp -RL "$DIR/lib" "$INSTALLED/hooks/lib" || ! cp "$DIR/scanners-before-push.sh" "$INSTALLED/hooks/" \
   || [ ! -f "$INSTALLED/hooks/lib/hook-time.sh" ] || [ ! -f "$INSTALLED/hooks/lib/hook-time.pl" ] \
   || [ ! -f "$INSTALLED/hooks/lib/gate-budget.sh" ] || [ ! -f "$INSTALLED/hooks/lib/own-group.sh" ]; then
   echo "FAIL: $(basename "$0"): the hooks could not be copied beside a settings.json, so no run here would be timed. Refusing to run."

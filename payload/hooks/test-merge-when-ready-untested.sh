@@ -585,6 +585,11 @@ out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change it cannot judge still merges" "0" "$rc"
 check "#3312 saying which file it could not tell about, and why" "Could not tell which suites test notes.txt: another file in the tree has a path ending the same way, so no suite can name it alone" "$out"
 
+ut_fixture unread 'git checkout -q main; ln -s missing.sh hooks/lib/gone.sh; echo ". \"\$HERE/lib/gone.sh\"" >> tests/test-b.sh; git add -A; git commit -qm lost; git checkout -q -B feat/x; echo three >> mods/one/register.ts'
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5661 a suite whose library cannot be read does not stop the merge" "0" "$rc"
+check "#5661 and is said, with the library, as one whose reach is not known" "Could not tell whether test-b.sh reads what this pull request changes: it loads hooks/lib/gone.sh, which could not be read at ${UT_HEAD:0:7}" "$out"
+
 # A suite that fails refuses the merge, with the runner's own lines.
 ut_fixture fail 'echo "echo more" >> hooks/test-a.sh'
 printf fail > "$ST/runner-mode"

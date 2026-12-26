@@ -4,12 +4,6 @@
 # The merge helper picks the suites the checks left untested that a pull request touches (#3312), and
 # claude-sync's receive picks the installed suites the files a pull wrote touch. Both read the same
 # rule from this library, so the two can never decide differently about one change (L370).
-#
-# This suite holds the rule itself on small trees: a suite whose own file changed, a suite naming a
-# changed file by the shortest end of its path no other file has, a name followed by more of a name
-# is not a mention, a deleted file named against the tree it was deleted from, and a file no suite
-# can name alone (its whole path ends another's, or it is not in the tree at all) said, never passed
-# over.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -157,7 +151,19 @@ mv "$Q/root/hooks/lib/harness.sh" "$Q/harness.kept"
 q_pick hooks/lib/deep.sh
 check "#5690 a library that could not be read is listed with the suite that sources it" \
   "[ $q_rc -eq 0 ] && grep -qxF \"\$(printf 'hooks/test-harness.sh\thooks/lib/harness.sh')\" '$Q/unread'" "$(cat "$Q/unread")"
+check "#5661 and is given as one whose reach is not known, the pick having left it out" \
+  "[ \"\$(touched_suites_unsure '$Q')\" = \"\$(printf 'hooks/test-harness.sh\thooks/lib/harness.sh')\" ]" "$(touched_suites_unsure "$Q" 2>&1)"
+q_pick hooks/test-harness.sh
+check "#5661 but not once the pick chose it for another reason" \
+  "[ $q_rc -eq 0 ] && [ -s '$Q/chosen' ] && [ -s '$Q/unread' ] && unsure=\"\$(touched_suites_unsure '$Q')\" && [ -z \"\$unsure\" ]" "$(touched_suites_unsure "$Q" 2>&1)"
 mv "$Q/harness.kept" "$Q/root/hooks/lib/harness.sh"
+mv "$Q/root/hooks/test-harness.sh" "$Q/suite.kept"
+q_pick hooks/gated.sh
+check "#5661 a suite asked about that could not be read returns 4, never a pick without it" "[ $q_rc -eq 4 ]" "rc=$q_rc; $(cat "$Q/chosen")"
+printf 'hooks/test-by-loop.sh\n' > "$Q/paths"
+q_pick hooks/gated.sh
+q_check "#5661 control: one that could not be read and was not asked about stops no pick" hooks/test-by-loop.sh "reaches hooks/gated.sh through hooks/lib/harness.sh"
+mv "$Q/suite.kept" "$Q/root/hooks/test-harness.sh"
 
 R="$WORK/real"; mkdir -p "$R"; : > "$R/deleted"
 ( cd "$DIR" && find . -name __pycache__ -prune -o -type f -print | sed 's|^\./||' | LC_ALL=C sort ) > "$R/tree"
@@ -201,9 +207,9 @@ zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 lib/merge-file-word-harness.sh|test-merge-file-word.sh test-merge-file-word-cost.sh test-merge-file-word-untried.sh test-merge-file-word-zsh.sh test-merge-file-word-gates.sh
 lib/gh-merge-gates-harness.sh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 bin/gh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-script-route-lost.sh
+block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-gates.sh test-merge-push-route-gates-front.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 pr-review-gate.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
-require-changelog-tag.sh|test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh test-merge-script-route-lost.sh
+require-changelog-tag.sh|test-merge-push-route-gates.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh

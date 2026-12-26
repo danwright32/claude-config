@@ -21,7 +21,7 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mpr_tests_through "$HOOK_DIR/bin/gh" "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/lib/gh-stdin-words.txt" "$HOOK_DIR/lib/merge-selector.py" "$HOOK_DIR/block-red-merge.sh" "$HOOK_DIR/check-work-names-merge.sh" "$HOOK_DIR/pr-review-gate.sh" "$HOOK_DIR/require-changelog-tag.sh" "$HOOK_DIR/require-verification-run.sh" "$HOOK_DIR/work_names_publish_gate.py"
 gmg_world
 
-echo "gh-merge-gates: a merge in a file, on standard input or behind a gh alias is refused (#4360)"
+echo "gh-merge-gates: a merge in a file is refused when typed (#4360)"
 
 gmg_doc_files
 if [ "$(wc -c < "$FEAT/deep.json" | tr -d ' ')" -ge 800000 ] && grep -q mergePullRequest "$FEAT/deep.json"; then pass; else fail "control: the deeply nested request body was not written, so the rows that send it ask about another file"; fi
