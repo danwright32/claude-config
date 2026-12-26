@@ -1752,7 +1752,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   failed keeps nothing, so the next minute asks again. A minute's check that finds nothing left
   reads afresh before winding down ends, so a kept reading (a push since Dan chose to leave a PR
   open, say) never finishes it. For three open PRs with two issues each that
-  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register.test.tsx` counts them),
+  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register-winddown.test.tsx` counts them),
   and nothing at all once each is merged with its issues closed.
 - Held while away: opening anything (`open`, BBEdit), AppleScript that types, clicks or brings an app
   forward, cliclick and Peekaboo. Since the milestone audit (#702) also an AppleScript dialog
@@ -2498,8 +2498,8 @@ is still asked once at bedtime and closed if unanswered.
   GitHub at wake by the checks each entry was let through with, for each not already recorded as
   failed or ended, inside the one budget the report's reads of GitHub share, with what was held
   after a failure and what was let past it; before wake it asks GitHub nothing. A failed deploy, one
-  still unconfirmed at wake, and a record of deploys that could not be read are also rows of what
-  the morning puts to Dan (`needs.json`), ahead of every other row, since he reads the night there
+  still unconfirmed at wake, and a record of deploys that could not be read are also rows of
+  the morning (`needs.json`), asked only where one needs him (#5715), ahead of every other row, since he reads the night there
   and not in the report. A deploy check skipped beside a check that failed is a failed row. A
   repository's record that could not be read is a row naming that repository, ahead of the rest.
   A live deploy, a merge that deployed nothing and a merge GitHub shows unmerged are detail in the
@@ -2634,7 +2634,8 @@ is still asked once at bedtime and closed if unanswered.
 ### Sleep mode phase 9: waking (#837), built
 
 Dan's decisions of 2026-10-07: only `/wake` or "I'm up" ends sleep, in every session, and the
-morning offers what the night proposed, filing nothing he has not picked.
+morning offers what the night proposed. Since 2026-12-24 the waking session files those worth
+filing itself and says which it left (#5715).
 
 - Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
   2026-12-07: "I literally never need to read this"). Each render also writes the whole night's
@@ -2643,9 +2644,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   put to Dan, in pickers after it or as steps card items, only what needs him and was not already
   put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
   not run, work that stopped partway. A limit at 100% and a lasting save held for Dan are each also
-  a Needs a look row, so they reach the one picker deterministically. A morning with no pickers of
-  its own counts as asking only once the judgment asks one (`asksOwn`), so an unanswered one is
-  asked again and an empty one says nothing.
+  a Needs a look row, asked only where a reason needs him and otherwise settled (#5715). A morning with no pickers of
+  its own and no proposed issue to file counts as having work left only once the judgment asks one
+  (`asksOwn`), so an unanswered one is asked again and an empty one says nothing.
   The mod watches that morning turn: a successful Read tool result on that exact path marks it
   judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
   keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
@@ -2661,20 +2662,20 @@ morning offers what the night proposed, filing nothing he has not picked.
   once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
-  (kept with its reason, 4.n), each asked of him (since #4561 as a row of the one morning picker,
-  below), and an unanswered picker kept for the
-  next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
-  about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
-  repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
+  (kept with its reason, 4.n), those that need him asked as rows of the one morning picker (#4561,
+  below) and the rest settled on the session's recommendation and told to him (#5715), and an
+  unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
+  about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
+  own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
   in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
-  by a wake or its noon end, also offers the lessons (`_lessons`) and what names no repository
-  (`_unattributed`). Each key is claimed for the night by linking a file at
+  by a wake or its noon end, also offers the lessons (`_lessons`) and takes up what names no repository
+  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him. Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
-  offers it, and a session's own earlier claim is still its own when its morning is asked again; a
-  claim that cannot be written offers nothing and is logged. A repository with no session open when
+  takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
+  claim that cannot be written takes up nothing and is logged. A repository with no session open when
   the night ends keeps its proposals: a session started there reads, once while awake, the notes of
-  the last 14 days' nights (by the time in their generation) and offers its repository's unclaimed
-  issues, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
+  the last 14 days' nights (by the time in their generation) and takes up its repository's
+  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
   only a fresh claim, so it never repeats what this session's own morning offered. The session that
   ended sleep says nothing was proposed only where nothing was, never where another session holds
   the claim. A session with nothing of
@@ -2694,9 +2695,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   that names no session or whose session has closed is handed over by the session that ended sleep,
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
-  asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
-  command keeps nothing. Every row and action is in the one data block, and since #4561 each is a row
-  of the one morning picker (below), where until then each was its own picker. A needs file
+  taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
+  command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
+  the one morning picker (#4561, below), and the tool settles the others (#5715). A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.
   Every morning also says that anything a session kept for Dan outside the notes is delivered too.
 - One morning picker (#4561; Dan, 2026-12-06: "there are far too many prompts that I have to deal
@@ -2711,11 +2712,11 @@ morning offers what the night proposed, filing nothing he has not picked.
   no answer record nothing and are asked again. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
   a tick records one and no tick the other, each recorded and posted as a single answer is
-  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  (`questionAnswered`). A 3.n question that needs him, noted with more or fewer than two choices, is refused as
   a row and is still its own picker (on a night with no other row the tool builds no call and
   answers with which to ask),
-  as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
-  file cannot be read. Rows past the four questions go on a page the tool writes at
+  as are the proposed lessons (2.n) and the paths taken when the notes or the needs file cannot be
+  read. The session files the proposed issues (1.n) itself, with no picker (#5715). Rows past the four questions go on a page the tool writes at
   `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
   is: Dan ticks there, the page copies one line ("Morning ticks <id>: ..."), he pastes it, and a
   second picker reads the ticks back. Only his "Record these ticks" there acts on them. The call is
@@ -2750,13 +2751,21 @@ morning offers what the night proposed, filing nothing he has not picked.
   every session writes in the same minute and a write replaces the whole file. The next night's
   report sums the files and says the count, as a Needs a look row when one session asked more than
   two, a file cannot be read, or the record of a night that may be the one before cannot be read
-  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
+  where it carries `needs`, a reason on the short list picker manners holds every question to
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
+  one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
+  the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
+  of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
+  `how: 'settled'` and posted by `settledComment`, whose heading `decisionIn` never reads as Dan's
+  decision. With no row left to ask, no call is built. While an interview he started is running, or
+  where that cannot be read, every 3.n question is asked. Proposed issues (1.n) are filed by the session,
+  and the ones it leaves out go in `unfiled`, which records them as left unfiled by a session. `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
-  then the proposed issues in the end of turn issue review's multi select picker (each option ending
-  with its proposed priority, labels and milestone) and each proposed lesson in the durable lesson
-  picker. Notes that could not be read are said, and the proposals offered from the report instead.
+  then the proposed issues, which the session files itself since #5715, and each proposed lesson in the durable lesson
+  picker. Notes that could not be read are said, and the issues filed and lessons offered from the report instead.
   Since #3245 each lesson is asked the rungs first, as steps 3 to 5 of
   `hooks/durable-lesson-check.sh` describe, and its picker carries the check line the morning
   session arrives at. That line is never read from the night's notes: the block of overnight text
@@ -9085,7 +9094,7 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   `hooks/lib/area-check-review.mjs` under `node --experimental-strip-types`, which imports the pure
   `payload/mods/area-check/hooks/weekly.ts`. The cooldown is read above the spool, because the
   runner has to run before the spool is read for a note it makes to show in the same review. An
-  urgent review (findings waiting) skips the cooldown, but the runner still waits for it, so the
+  urgent review (a new finding waiting, never only `kept` ones) skips the cooldown, but the runner still waits for it, so the
   node start is paid at most once per cooldown window per project.
 - **The weekly line.** `weeklyLine(log, errors, now)` counts the last 7 days: sessions loaded, first
   writes judged and held, decisions by kind and those let through by Dan's standing answer,

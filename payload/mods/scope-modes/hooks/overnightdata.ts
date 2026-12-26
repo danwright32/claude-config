@@ -28,7 +28,7 @@ export const neutralise = (s: string): string => s.replace(SPELLED, NAME_REMOVED
 
 /**
  * Overnight text as one delimited block, after the sentence saying what it holds, who wrote it,
- * that it is data, and `offer`: the only way it may reach Dan, naming the pickers, or saying none.
+ * that it is data, and `offer`: the only ways it may be acted on or reach Dan.
  */
 export const overnightData = (o: { holds: string; offer: string; lines: string[] }): string =>
   [

@@ -1,14 +1,14 @@
 ---
 name: architecture-pass
 disable-model-invocation: true
-description: Use when Dan types /architecture-pass to look over one repository for structural problems no single pull request could see (chains every new job must edit, helpers each caller drives by hand, one fact in two homes, multi step writes made safe several ways), and to propose issues for them.
+description: Use when Dan types /architecture-pass to look over one repository for structural problems no single pull request could see (chains every new job must edit, helpers each caller drives by hand, one fact in two homes, multi step writes made safe several ways), and to file issues for them.
 trigger: /architecture-pass
 ---
 
 # /architecture-pass
 
-A read only pass over one repository that finds structural problems nobody has filed, and proposes
-issues for them. It changes no code. It files only what Dan picks.
+A read only pass over one repository that finds structural problems nobody has filed, and files
+issues for them. It changes no code.
 
 It exists because a pass run by hand on two work repos on 2026-10-22 found problems no pull request
 could see, the largest with no issue at all. The area check mod (#1506) only knows what has been
@@ -75,7 +75,7 @@ finding. Two kinds need reading before they count:
 **A hot file is not a finding.** In `hotspots.json`, a file is a candidate only when a recurring
 kind lands in it or one of the four shapes below is found in it. When its `pure_addition_share` is
 0.5 or more, or its `net_growth_share` is near 1.0 (it was born or doubled in the window), its
-change count is growth, and no proposal may cite that count as breakage.
+change count is growth, and no issue may cite that count as breakage.
 
 ## 4. Look for the four shapes directly
 
@@ -104,47 +104,37 @@ Each agent's brief, filled in per shape:
 ## 5. Spot check every claim
 
 An agent's claim is a lead, not a finding: in the manual pass one inflated metric was caught only
-because an agent re-derived it. For every claim, before it can be proposed:
+because an agent re-derived it. For every claim, before it can be filed:
 
 1. Open each cited `path:line` and confirm the code says what the claim says.
 2. Re-run each count with the command given, and use your number, not the agent's.
 3. Drop a claim that does not hold, and say how many were dropped in the report.
 
-Note in each proposal what was checked, so the issue carries its own evidence.
+Note in each issue what was checked, so the issue carries its own evidence.
 
 ## 6. Look across repos
 
 A good pattern in one repo can be the fix for another (one work repo's shared alert dispatcher
 answers the other's per monitor glue). For each finding that survived, search the other repos
 checked out on this Mac (listed under this Mac's heading in `~/.claude/CLAUDE.md`, Projects) for a
-mechanism that already solves the shape, and cite it by repo and path as the fix direction. The
-reverse counts too: a pattern found here that another repo lacks is a proposal for that repo.
+mechanism that already solves the shape, and cite it by repo and path in the report as the fix direction. The
+reverse counts too: a pattern found here that another repo lacks is a finding to file in that repo, as steps 7 and 8 say.
 Read only, in every repo.
 
 ## 7. Drop what is already filed
 
-Read the repo's open issues whole (no `--search`, which reads a stale index):
+Follow "Already filed, or already turned down" in `~/.claude/skills/milestone/NAMING.md`, with the
+label `architecture`, in every repository you are about to file in, this one or another.
 
-```bash
-gh issue list --repo "<owner/name>" --state open --limit 1000 --json number,title,body > <scratch>/open-issues.json
-```
+## 8. File what held up
 
-If it returns exactly 1000, the list is truncated: say so. A finding an open issue already covers
-is not proposed; name that issue in the report instead.
+File each finding worth filing yourself, strongest first, without asking Dan (claude-config#5715).
+You found these, so you choose each one's priority and milestone by the rules in
+`~/.claude/skills/milestone/NAMING.md` (not restated here), and its "In a public repository" says
+which finding waits for Dan and what a public issue may not name. In the report, list what you filed under
+"Decided for you", each with its priority and milestone, so he can change any of them.
 
-## 8. Propose, and file only what Dan picks
-
-Propose each finding to Dan with AskUserQuestion, one question per call, strongest first. The
-question names the repo, the issue title and one sentence of evidence. You found these, so you
-choose each proposal's priority and milestone by the rules in `~/.claude/skills/milestone/NAMING.md`
-(not restated here) and show them in the options:
-
-- **File it**: the description says the repo, priority, milestone and labels.
-- **File it at p3**: the same, one step less urgent.
-- **Skip**: nothing is filed.
-
-Never file before his answer, and file only what Dan picks. For each one picked, resolve the
-milestone and labels, then file with the body written to a file first:
+For each one, resolve the milestone and labels, then file with the body written to a file first:
 
 ```bash
 bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"
@@ -175,5 +165,5 @@ python3 ~/.claude/skills/architecture-pass/measure.py record-pass <repo>
 
 Record it whether or not anything was filed: a pass that found nothing still happened. Then tell
 Dan, in plain words: the window and ref read, the recurring kinds, how many agent claims were
-dropped at the spot check, each issue filed with its link, what he skipped, and anything the pass
+dropped at the spot check, each issue filed with its link, what you left out and why, and anything the pass
 could not read.

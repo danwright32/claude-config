@@ -4,6 +4,7 @@ import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { MORNING_QUESTIONS } from './mod-kit/morningpicker.ts'
+import { NEEDS, isNeedsKind, isRisk, untrueReason } from './mod-kit/needsdan.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -70,6 +71,11 @@ export const unreadRefusal = (unread: { what: string; fault: string }, question:
   return `${unread.what} would not reach Dan as written: ${unread.fault}. His answer to a question naming an issue is written onto ${where} as settled by him, and it covers only words he could read whole, so nothing was asked and nothing is recorded. ${how}`
 }
 
+export const PREFILLED = 'Ask Dan without answers already filled in: only his choice in the dialog is his answer.'
+
+export const prefilled = (answers: unknown): boolean =>
+  answers !== undefined && (typeof answers !== 'object' || answers === null || Object.keys(answers).length > 0)
+
 /**
  * Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal.
  * `morning` is whether the call is, to the letter, the morning picker scope modes built (#4561):
@@ -80,19 +86,6 @@ export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; so
   if (ctx.quiet && ctx.source === 'next-issue') return 'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.'
   return undefined
 }
-
-export const NEEDS = {
-  'cannot-be-undone': 'it deletes, overwrites or changes something that cannot be put back',
-  'message-to-people': 'it decides what other people are sent or shown',
-  security: 'it changes who or what is allowed in, or a check that protects something',
-  spending: 'it adds a new cost',
-  design: 'it settles how something looks or reads to the people who use it',
-  'which-issues': 'it settles which issues are filed, at what level, or worked next',
-  'other-database': 'it writes to a database he gave no standing answer for',
-  'only-dan-knows': 'it asks for a fact, a goal or a preference only he has',
-  plan: 'it approves the plan of a piece of work before its first change',
-  'he-asked': 'he asked in this session to choose this himself',
-} as const
 
 const HELD_CALL_SOURCES = ['area-check', 'ask-before-saving', 'bigger-is-better', 'bigger-is-better-owed', 'design-round-guard']
 
@@ -105,7 +98,6 @@ const WORDED_SOURCES = [
   'design-rounds-slack',
   'design-settled',
   'durable-lesson',
-  'issue-review',
   'lesson-merge',
   'merge-quiz',
   'next-issue',
@@ -113,21 +105,97 @@ const WORDED_SOURCES = [
 
 const wordedElsewhere = (source: string): boolean => WORDED_SOURCES.includes(source) || HELD_CALL_SOURCES.some(guard => source.startsWith(`${guard}:`) && source.length > guard.length + 1)
 
-const NEEDS_LINE =/^Needs you: +(\S.*)$/m
+const REASON_SENTENCE = /^Needs you: +(\S.*?[.?!](?<!\b(?:e\.g|i\.e|approx|incl|est|vs|Dr|Mrs?|Ms)\.)(?=\s+[^\s\p{Ll}]|\s*$)|\S.*$)[ \t]*/mu
 const NEEDS_WORDS_MIN = 4
 
-export const withoutNeeds = (question: string): string => question.replace(new RegExp(`\\n*${NEEDS_LINE.source}`, 'm'), '').trim()
+export const withoutNeeds = (question: string): string => question.replace(REASON_SENTENCE, '').trim()
 
-export const needsFault = (questions: readonly unknown[], metadata: unknown): string | undefined => {
-  const { source, needs } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown }
+const GRILLS = /\bgrill|\bstress[ -]?test/i
+const INTERVIEWS: Readonly<Record<string, RegExp>> = {
+  'feature-discovery': /\bfeature[ -]discovery\b/i,
+  'grill-me': GRILLS,
+  'grill-with-docs': GRILLS,
+  grilling: GRILLS,
+  'plan-council': /\bplan[ -]council\b/i,
+  'plan-lite': /\bplan[ -]lite\b/i,
+  'reel-plan': /\breel[ -]plan\b/i,
+  'writing-prds': /\bprds?\b/i,
+}
+const INTERVIEW_ME = /\binterview me\b/i
+const ASKED_LATELY = 3
+const JOB_STARTS = ['claim', 'cover', 'dispatch', 'exempt', 'pairing', 'release', 'urgent'].map(tool => `mcp__bigger-is-better__${tool}`)
+const DOCS_ONLY = 'notes or docs only'
+
+const interviewNamed = (skill: unknown): RegExp | undefined => {
+  const name = typeof skill === 'string' ? skill.replace(/^\/|^.*:/, '') : ''
+  return Object.hasOwn(INTERVIEWS, name) ? INTERVIEWS[name] : undefined
+}
+export const isInterview = (skill: unknown): boolean => interviewNamed(skill) !== undefined
+export const asksToBeInterviewed = (skill: unknown, said: readonly string[]): boolean => {
+  const named = interviewNamed(skill)
+  return named !== undefined && said.slice(-ASKED_LATELY).some(words => named.test(words) || INTERVIEW_ME.test(words))
+}
+export const startsJob = (call: { tool?: unknown; reason?: unknown; exempt?: unknown; asking?: unknown }): boolean => {
+  const nested = (call.exempt as { reason?: unknown } | null | undefined)?.reason
+  return typeof call.tool === 'string' && JOB_STARTS.includes(call.tool) && ![call.reason, nested].includes(DOCS_ONLY) && call.asking === undefined
+}
+
+const SAID_KEPT = 200
+const SAID_LONGEST = 4000
+
+export const withSaid = (said: readonly string[], text: string): readonly string[] => {
+  const his = text.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/g, '\n').trim().slice(0, SAID_LONGEST)
+  return his === '' ? said : [...said, his].slice(-SAID_KEPT)
+}
+
+const withoutLabels = (given: string, labels: readonly string[]): string =>
+  [...labels]
+    .sort((a, b) => b.length - a.length)
+    .reduce((rest, label) => (label === '' ? rest : rest.split(`, ${label}, `).join(', ')), `, ${given}, `)
+    .replace(/^[,\s]+|[,\s]+$/g, '')
+
+export const typedIn = (given: unknown, labels: readonly string[]): string[] =>
+  (Array.isArray(given) ? given : [given])
+    .filter((answer): answer is string => typeof answer === 'string')
+    .map(answer => withoutLabels(answer, labels))
+    .filter(words => words !== '')
+
+const optionsOf = (question: unknown): { label: string; description: string }[] => {
+  const options = (question as { options?: unknown } | undefined)?.options
+  return Array.isArray(options) ? options.map((o: { label?: unknown; description?: unknown } | null) => ({ label: String(o?.label ?? ''), description: String(o?.description ?? '') })) : []
+}
+
+const RECOMMENDED = /\(recommended\)/i
+const RECOMMENDS_IN_WORDS = /\bI(?:['\u2019]d| would)? recommend\b/i
+const isRecommended = (o: { label: string; description: string }): boolean => RECOMMENDED.test(o.label) || /^\W*recommended\b/i.test(o.description)
+const bareLabel = (label: unknown): string => (typeof label === 'string' ? label.replace(RECOMMENDED, '').trim().toLowerCase() : '')
+
+export const needsFault = (questions: readonly unknown[], metadata: unknown, said: readonly string[] = []): string | undefined => {
+  const { source, needs, quote, does } = (typeof metadata === 'object' && metadata !== null ? metadata : {}) as { source?: unknown; needs?: unknown; quote?: unknown; does?: unknown }
   if (typeof source === 'string' && wordedElsewhere(source)) return undefined
   const question = String((questions[0] as { question?: unknown } | undefined)?.question ?? '')
-  const reason = NEEDS_LINE.exec(question)?.[1]?.trim() ?? ''
-  if (typeof needs === 'string' && Object.hasOwn(NEEDS, needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) return undefined
+  const reason = REASON_SENTENCE.exec(question)?.[1]?.trim() ?? ''
+  if (isNeedsKind(needs) && reason.split(/\s+/).length >= NEEDS_WORDS_MIN) {
+    const options = optionsOf(questions[0])
+    const asked = withoutNeeds(question)
+    if (!asked) return 'Nothing was asked: the whole question is on its "Needs you:" line. Keep only the reason there, and put the question itself outside that sentence.'
+    const marked = options.some(isRecommended)
+    const doer = bareLabel(does) === '' ? undefined : options.find(o => bareLabel(o.label) === bareLabel(does))
+    const untrue = untrueReason(needs, {
+      recommends: marked || RECOMMENDS_IN_WORDS.test(asked),
+      ...(doer === undefined ? {} : { does: { text: `${doer.label}\n${doer.description}`, taken: !marked || isRecommended(doer) } }),
+      question: asked,
+      labels: options.map(o => o.label), whole: [asked, ...options.flatMap(o => [o.label, o.description])].join('\n'), reason, quote, said,
+    })
+    if (untrue === undefined && isRisk(needs) && doer === undefined)
+      return `Nothing was asked: "${needs}" needs the answer that does it, given as "does" beside "needs", its label word for word. Where the answer you recommend does not do it, take that answer and list it under "Decided for you" in your reply.`
+    if (untrue === undefined) return undefined
+    return `Nothing was asked: "${needs}" is not true of this question. ${untrue} List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.`
+  }
   const kinds = Object.entries(NEEDS).map(([kind, means]) => `"${kind}" (${means})`)
   return (
-    'Nothing was asked: this question does not say why it needs Dan. Where the choice can be undone, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ' +
-    `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`
+    'Nothing was asked: this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ' +
+    `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, with "does" beside it naming the answer that does it where the kind is a risk (${Object.keys(NEEDS).filter(k => isNeedsKind(k) && isRisk(k)).join(', ')}), and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`
   )
 }
 
