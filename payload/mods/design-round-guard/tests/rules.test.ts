@@ -5085,7 +5085,7 @@ test('#5709: checksRespelled ends on every input: a carriage return, a form feed
   expect(wrong).toEqual([])
 })
 
-test('#5709: checksRespelled returns on random text, bytes and shell marks alike, within its own step bound (a walk that stops moving throws, it never spins), and what it returns is the text it was given with nothing changed but /bin/ written before a bash, the same when read again', () => {
+test('#5709: checksRespelled returns on random text, bytes and shell marks alike, within its own step bound (a walk that stops moving throws, it never spins) and in no more than three counted steps a character, and what it returns is the text it was given with nothing changed but /bin/ written before a bash, the same when read again', () => {
   const seeded = (seed: number) => () => {
     seed = (seed + 0x6d2b79f5) | 0
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -5119,12 +5119,14 @@ test('#5709: checksRespelled returns on random text, bytes and shell marks alike
   let untouched = 0
   for (const text of texts) {
     let got: string
+    const counted = { steps: 0 }
     try {
-      got = checksRespelled(text)
+      got = checksRespelled(text, counted)
     } catch (err) {
       wrong.push(`${JSON.stringify(text)} threw: ${String(err)}`)
       continue
     }
+    if (counted.steps > 3 * text.length || (text.length > 0 && counted.steps === 0)) wrong.push(`${JSON.stringify(text)} took ${counted.steps} steps for ${text.length} characters`)
     if (!onlyRespelled(text, got)) wrong.push(`${JSON.stringify(text)} gave ${JSON.stringify(got)}`)
     else if (checksRespelled(got) !== got) wrong.push(`${JSON.stringify(got)} is respelled again when read again`)
     if (got === text) untouched++
@@ -5162,34 +5164,47 @@ test('#5709: checksRespelled respells a plain bash only where its option cluster
   for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
 })
 
-test('#5709: checksRespelled reads an option cluster once however long it is: a run of n with no blank after it takes about as long as a check of the same length that is respelled, each timed in the same run before and after it and never against a figure in seconds, and what is respelled is what the pattern this reading replaced matched', () => {
+test('#5709: checksRespelled counts the steps its own loops take, with no clock read: a run of n with no blank after it is read once to look for a check and once as a word, never again from each n and never by a pattern that counts nothing, no long text costs more than three steps a character, and what is respelled is what the pattern this reading replaced matched', () => {
   const N = 40_000
-  const yard = `bash -${'x'.repeat(N - 1)}n t.sh`
-  const timed = (text: string, want: string) => {
-    const start = performance.now()
-    const got = checksRespelled(text)
-    const took = performance.now() - start
-    if (got !== want) throw new Error(`a text of ${text.length} characters was not read as it should be`)
-    return took
+  const walked = (text: string) => {
+    const counted = { steps: 0 }
+    return { respelled: checksRespelled(text, counted) !== text, steps: counted.steps }
   }
-  const yardstick = () => [0, 1, 2].map(() => timed(yard, `/bin/${yard}`)).sort((a, b) => a - b)[1] as number
-  yardstick()
-  const subjects: [string, string][] = [
-    ['a run of n to the end', `bash -${'n'.repeat(N)}`],
-    ['a run of n before a semicolon', `bash -${'n'.repeat(N)};`],
-    ['a run of n before a letter that is no option', `bash -${'n'.repeat(N)}s t.sh`],
-    ['a cluster of x, then a run of n to the end', `bash -x -${'n'.repeat(N)}`],
+  const runs: [name: string, text: string, respelled: boolean][] = [
+    ['a run of n to the end', `bash -${'n'.repeat(N)}`, false],
+    ['a run of n before a semicolon', `bash -${'n'.repeat(N)};`, false],
+    ['a run of n before a letter that is no option', `bash -${'n'.repeat(N)}s t.sh`, false],
+    ['a cluster of x, then a run of n to the end', `bash -x -${'n'.repeat(N)}`, false],
+    ['a cluster that ends in n before a script', `bash -${'x'.repeat(N - 1)}n t.sh`, true],
   ]
-  const read: { name: string; timesTheYardstick: number; within: boolean }[] = []
-  for (const [name, text] of subjects) {
-    const before = yardstick()
-    const took = Math.min(...[0, 1, 2].map(() => timed(text, text)))
-    const after = yardstick()
-    expect(Math.min(before, after)).toBeGreaterThan(0)
-    const slower = Math.max(before, after)
-    read.push({ name, timesTheYardstick: Math.round((took / slower) * 10) / 10, within: took <= 20 * slower })
+  for (const [name, text, respelled] of runs) {
+    const got = walked(text)
+    expect({ name, respelled: got.respelled, steps: got.steps, onceToLookAndOnceToWalk: got.steps >= 2 * N && got.steps <= 2 * N + 40 }).toEqual({ name, respelled, steps: expect.any(Number), onceToLookAndOnceToWalk: true })
   }
-  expect(read).toEqual(subjects.map(([name]) => ({ name, timesTheYardstick: expect.any(Number), within: true })))
+  const fill = (piece: string) => piece.repeat(Math.ceil(N / piece.length))
+  const long: [name: string, text: string][] = [
+    ['less than signs', fill('<')],
+    ['here document starts', fill('<< ')],
+    ['here document words in quotes left open', fill("<<'")],
+    ['here documents, each ended', fill('<<a\na\n')],
+    ['here documents never ended', fill('cat <<EOF\n')],
+    ['a single quote left open', `'${fill('a')}`],
+    ['a double quote left open', `"${fill('a')}`],
+    ['backslashes', fill('\\')],
+    ['dollar quotes', fill("$'")],
+    ['comments', fill('#\n')],
+    ['bash as a command word', fill(';bash ')],
+    ['bash before a cluster with no n', fill(';bash -x ')],
+    ['one bash before many clusters', `bash${fill(' -x')} t.sh`],
+    ['one bash before many blanks', `bash${fill(' ')}x`],
+    ['checks', fill('bash -n x.sh\n')],
+    ['carriage returns', fill('\r')],
+    ['non-breaking spaces', fill('\u00a0 ')],
+  ]
+  for (const [name, text] of long) {
+    const got = walked(text)
+    expect({ name, steps: got.steps, counted: got.steps > 0, withinThreeACharacter: got.steps <= 3 * text.length }).toEqual({ name, steps: expect.any(Number), counted: true, withinThreeACharacter: true })
+  }
   const replaced = /^bash(?=(?:[ \t]+-[eux]+)*[ \t]+-[enux]*n[enux]*[ \t])/
   let seed = 5709
   const next = () => {
@@ -5213,7 +5228,7 @@ test('#5709: checksRespelled reads an option cluster once however long it is: a 
   expect(6000 - respelled).toBeGreaterThan(300)
 })
 
-test('#5709: subscriptIsLive reads a word once, start to end, and answers as the pattern it replaced did on every word: a backtick anywhere, or a dollar sign with an opening square bracket after it on the same line', () => {
+test('#5709: subscriptIsLive reads a word once, start to end, in one counted step a character and never more, and answers as the pattern it replaced did on every word: a backtick anywhere, or a dollar sign with an opening square bracket after it on the same line', () => {
   const rows: [string, boolean][] = [
     ['', false],
     ['x.sh', false],
@@ -5254,12 +5269,17 @@ test('#5709: subscriptIsLive reads a word once, start to end, and answers as the
     let word = ''
     for (let k = Math.floor(next() * 12); k >= 0; k--) word += next() < 0.02 ? '`' : (marks[Math.floor(next() * marks.length)] as string)
     if (subscriptIsLive(word) !== replaced.test(word)) wrong.push(JSON.stringify(word))
+    const counted = { steps: 0 }
+    subscriptIsLive(word, counted)
+    if (counted.steps > word.length || (word.length > 0 && counted.steps === 0)) wrong.push(`${JSON.stringify(word)} took ${counted.steps} steps`)
     if (subscriptIsLive(word)) live++
   }
   expect(wrong.slice(0, 5)).toEqual([])
   expect(live).toBeGreaterThan(1000)
   expect(6000 - live).toBeGreaterThan(1000)
-  expect(subscriptIsLive('$'.repeat(200_000))).toBe(false)
+  const counted = { steps: 0 }
+  expect(subscriptIsLive('$'.repeat(200_000), counted)).toBe(false)
+  expect(counted.steps).toBe(200_000)
   expect(subscriptIsLive(`${'$'.repeat(200_000)}[`)).toBe(true)
 })
 

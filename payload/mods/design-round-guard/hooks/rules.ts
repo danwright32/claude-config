@@ -1984,9 +1984,11 @@ const REAIMS = new Set([
 const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
 const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
 const ENDS_A_LINE = '\n\r\u2028\u2029'
-export const subscriptIsLive = (word: string): boolean => {
+export type Counted = { steps: number }
+export const subscriptIsLive = (word: string, counted?: Counted): boolean => {
   let afterDollar = false
   for (let i = 0; i < word.length; i++) {
+    if (counted) counted.steps++
     const ch = word[i] as string
     if (ch === '`' || (ch === '[' && afterDollar)) return true
     if (ch === '$') afterDollar = true
@@ -2045,15 +2047,23 @@ export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefine
 
 const CHECK_LETTERS = 'enux'
 const INLINE_BLANK = ' \t'
-const startsPlainCheck = (text: string, from: number): boolean => {
+const startsPlainCheck = (text: string, from: number, counted?: Counted): boolean => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
   let i = from
   while (i < text.length) {
     const blanks = i
-    while (i < text.length && INLINE_BLANK.includes(text[i] as string)) i++
+    while (i < text.length && INLINE_BLANK.includes(text[i] as string)) {
+      step()
+      i++
+    }
     if (i === blanks || text[i] !== '-') return false
+    step()
     const letters = ++i
     let holdsN = false
     while (i < text.length && CHECK_LETTERS.includes(text[i] as string)) {
+      step()
       if (text[i] === 'n') holdsN = true
       i++
     }
@@ -2071,7 +2081,10 @@ const readAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | nu
   pattern.lastIndex = at
   return pattern.exec(text)
 }
-export const checksRespelled = (command: string): string => {
+export const checksRespelled = (command: string, counted?: Counted): string => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
   let out = ''
   let atCommand = true
   const bodies: { end: string; tabs: boolean }[] = []
@@ -2080,12 +2093,14 @@ export const checksRespelled = (command: string): string => {
     return to
   }
   for (let i = 0; i < command.length; ) {
+    step()
     const at = i
     const ch = command[i] as string
     if (ch === '\n') {
       i = copyTo(i + 1, i)
       for (const body of bodies.splice(0)) {
         while (i < command.length) {
+          step()
           const stop = command.indexOf('\n', i)
           const line = command.slice(i, stop < 0 ? command.length : stop)
           i = copyTo(stop < 0 ? command.length : stop + 1, i)
@@ -2115,24 +2130,31 @@ export const checksRespelled = (command: string): string => {
     } else {
       const start = i
       do {
+        step()
         const c = command[i] as string
         if (c === '\\') i += 2
         else if (c === '$' && command[i + 1] === "'") {
           i += 2
-          while (i < command.length && command[i] !== "'") i += command[i] === '\\' ? 2 : 1
+          while (i < command.length && command[i] !== "'") {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
           i++
         } else if (c === "'") {
           const stop = command.indexOf("'", i + 1)
           i = stop < 0 ? command.length : stop + 1
         } else if (c === '"') {
           i++
-          while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
+          while (i < command.length && command[i] !== '"') {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
           i++
         } else i++
       } while (i < command.length && !ENDS_A_WORD.includes(command[i] as string))
       i = Math.min(i, command.length)
       const word = command.slice(start, i)
-      out += atCommand && word === 'bash' && startsPlainCheck(command, i) ? '/bin/bash' : word
+      out += atCommand && word === 'bash' && startsPlainCheck(command, i, counted) ? '/bin/bash' : word
       atCommand = atCommand && LEADS_A_COMMAND.has(word)
     }
     if (i <= at) throw new Error(`the respelling stopped moving at character ${at} of ${command.length}`)

@@ -4681,14 +4681,33 @@ ended, comments, long option clusters) the respelling took 0 to 82 ms, read once
 Those 20 shapes missed one, which the next review found: the pattern for a plain check could
 match its required n at any n of a cluster, so a run of n with no blank after it was read again
 from each n, in time that grew with the square of its length. rules.ts `startsPlainCheck` now
-reads each cluster once, noting whether it holds an n, in place of the pattern. Its row judges no
-figure in seconds: a run of 40,000 n in four places is timed against a check of the same length
-that is respelled, the yardstick, read before and after it in the same run, and must take no
-more than 20 times the slower reading. On the pattern it took 120 to 215 times the yardstick; on
-the one pass reading 0.74 to 1.0 times, over 40 readings at a load average of 29 to 39. This follows
-the pattern of payload/hooks/lib/wall-yardstick.sh, which is a shell helper and is not called
-from a mod's tests. What is respelled is what the pattern matched, on 6,000 seeded random texts
-with the pattern kept in the test as the reference.
+reads each cluster once, noting whether it holds an n, in place of the pattern. Timed on 2026-12-25
+against a check of the same length that is respelled, read before and after it in the same run,
+a run of 40,000 n took 120 to 215 times as long on the pattern and 0.74 to 1.0 times on the one
+pass reading (40 readings, load average 29 to 39). What is respelled is what the pattern
+matched, on 6,000 seeded random texts with the pattern kept in the test as the reference.
+
+The cost is guarded by counting, with no clock read (2026-12-26). The row that first guarded it
+held a span to a multiple of another, which payload/hooks/test-wall-clock-rows.sh (#5677) does
+not let a test do, since a busy Mac fails such a row with nothing broken. So `checksRespelled`
+and `subscriptIsLive` take an optional counter and add one to it at each turn of a loop of their
+own, and the rows judge that count:
+
+- A run of 40,000 n in four places, and a check of that length, takes between twice its length
+  in steps and 40 more: once to look ahead for a check and once to walk the word (measured:
+  80,010 to 80,017). Fewer means something that counts nothing read the cluster, which is how
+  the row fails with the pattern put back (40,008). More means it was read again: 120,012 with
+  the look ahead made twice, 2,100,010 with the cluster read again from every 400th letter.
+- 17 long texts of 40,000 characters (shapes like those timed above) and the 4,500 random texts
+  take no more than three steps a character, and never none (measured: 2.33 at most).
+- `subscriptIsLive` takes one step a character and never more: 200,000 on 200,000 `$`, and none
+  with its pattern put back.
+
+What a count cannot see, said so it is not claimed: the work inside the engine's own calls that
+the walk makes (`indexOf`, `startsWith`, `slice`, and the one pattern left, which reads the word
+of a here document). Each is handed text the walk then steps past. That pattern was timed, not
+in a test, on ten here document shapes at 100,000 and 400,000 characters: four times the text
+took 3.9 to 4.7 times as long (the least of 5 runs at each size).
 
 The 4 recorded commands, replayed through the whole guard in its test world with this tree's
 text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:
