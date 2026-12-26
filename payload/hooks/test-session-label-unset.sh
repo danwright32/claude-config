@@ -2,6 +2,13 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm 120 || exit $?
+
 HOOK="$HERE/session-label-unset.sh"
 SETTINGS="$HERE/../settings.hooks.json"
 LABEL=CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX
