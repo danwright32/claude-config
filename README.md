@@ -18891,28 +18891,35 @@ turn, and the name made is kept for an attempt that takes over from one a reload
 hook. It names a session again when the session gets a new Remote Control entry, the one its phone
 and claude.ai list shows (#5752). It reads the session's own record under `~/.claude/sessions`
 every 15 seconds and acts on an entry id (`bridgeSessionId`) once two looks in a row have seen it,
-so the entry is open before `/rename` runs. What it does depends on the account the session is on
-(`$.modkit.account`). Under another account, a name this mod or Claude Code made is replaced by a
-fresh one from the work, with one Haiku call and no retry; a name Dan typed is set again word for
-word, and so is the current name when a fresh one cannot be made. That name shows on this Mac only:
-Claude Code sends no title for a conversation that belongs to the account signed out of, so the list
-of the account signed in to shows "Chat on" and the computer's name (measured on 2.1.358). On the
-same account the name
-carries over by itself (measured on 2.1.358), so nothing is done unless the record shows a
-placeholder where the session had a name (`nameSource` is `derived`), and then the known name is
-set again. A running turn holds all of this back as it does the first name. The same look is what
+so the entry is open before `/rename` runs. After an account switch Claude Code sends the new entry
+no title, since the conversation belongs to the account signed out of, and the app shows "Chat on"
+and a prefix, the computer's name unless `CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX` says otherwise. So at every look the mod sets that variable, in its own session's process, to the
+session's name, and the next entry opens as "Chat on kitchen-shelf-paint-order" (Claude Code lower
+cases it and puts hyphens between the words; measured on 2.1.358 on 2026-12-26). The first message
+in a new entry would replace that title with one made from the message, unless the session's name
+has changed since the entry opened, so the mod sets the name again on every new entry with one
+space doubled, or single again the next time (a one word name gains or loses a full stop). The same
+words set again do not hold the title (measured). It does this on the same account too: a
+conversation that came from another account gets a new entry at every reconnect, and nothing on this
+Mac says which account a conversation belongs to. A message that arrives before the mod has seen
+the new entry carries the name itself. An entry that opened before the label was set (a session
+resumed under another account) is left alone, since the title made from its first message says more
+than the computer's name. The name is made fresh, with one Haiku call and no retry, only for a
+session that has none at a switch. Where the record shows a placeholder where the session had a
+name (`nameSource` is `derived`), the known name is set again as it was. A label Claude Code refuses
+is said once. A session with no name clears the label it was started with, and
+`hooks/session-label-unset.sh` (SessionStart, tests in `hooks/test-session-label-unset.sh`) keeps it
+out of every Bash command, so a Claude session started from another one's command never opens under
+that one's name. A running turn holds all of this back as it does the first name. The same look is what
 records the session's name and account, so a rename from the phone is picked up within 15 seconds,
 and stops a first name still to come. The session after a `/clear`, or one resumed inside a running
 session, is followed from its first event; it is still not named by itself, only at its next new
 entry under another account. The entry and account last handled are kept in the session's state,
-and the account and the name this mod made in its store for the newest 2,000 sessions, so a session
-resumed under another account counts as switched; until Dan writes in it there are no words of his
-to name it from, so it shows its current name. Where the record cannot be read, or has never named
-an entry, it names the session 45 seconds after `modkit.login` instead and says so once. A name it
-gave before #5752 reads as Dan's own. On 2.1.358 the built in `/rename` gives a mod no answer text,
-so the record is also what confirms a new name took. The same words set again cannot be confirmed
-that way (the record's `nameSince` does not move, measured), so Dan's next message carries them
-once more. Checks that keep failing are said once.
+and the account in its store for the newest 2,000 sessions, so a session resumed under another
+account counts as switched. Where the record cannot be read, or has never named
+an entry, it names the session 45 seconds after `modkit.login` instead and says so once. On
+2.1.358 the built in `/rename` gives a mod no answer text, so the record is also what confirms a new
+name took. Checks that keep failing are said once.
 
 </td><td>
 

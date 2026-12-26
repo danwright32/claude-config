@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
-import { accountKey, automaticTitle, liveOf, planFor, titleOf, type Live, type Seen } from './entry.ts'
+import { accountKey, automaticTitle, isInPlace, labelAfter, labelText, liveOf, planFor, respaced, titleOf, type Live, type Seen } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 
 const MOD = 'auto-session-name'
@@ -60,7 +60,7 @@ const fresh = (sessionId: string, now: number, isInteractive: boolean | null, kn
   dans: { words: [], imageTurns: 0 },
 })
 
-type Remembered = { account?: string; made?: string }
+type Remembered = { account?: string }
 const KEPT = 'session:'
 const debug = ($: EngineInterface, line: string) => $.ui.log(`${MOD}: ${line}`, { to: 'debug' })
 
@@ -77,7 +77,7 @@ const remember = async ($: EngineInterface, id: string, more: Remembered) => {
     const kept = (await $.store.keys()).filter(k => k.startsWith(KEPT))
     for (const old of kept.slice(0, Math.max(0, kept.length - REMEMBERED_MAX))) await $.store.delete(old)
   } catch (err) {
-    debug($, `could not remember this session's name and account (${errText(err)})`)
+    debug($, `could not remember this session's account (${errText(err)})`)
   }
 }
 
@@ -85,23 +85,14 @@ const withoutReplaced = (cur: Rec, title: string) => (title && title === cur.rep
 
 const fail = async ($: EngineInterface, why: string, mine: (cur: Rec | null) => boolean) => {
   let owned = false
-  let keeps = false
   const rec = await update($, cur => {
-    keeps = false
     owned = mine(cur)
     if (!cur || !owned) return undefined
     const failures = cur.failures + 1
-    if (failures >= 2 && cur.replaces) {
-      keeps = true
-      return { ...cur, failures, claim: null, madeName: cur.replaces, isVerbatim: true }
-    }
     return { ...cur, failures, claim: null, outcome: failures >= 2 ? 'gave-up' : 'waiting' }
   })
   if (!owned) return
-  if (keeps) {
-    $.ui.log(`${WHO} couldn't make a fresh name after the account switch: ${why}. It keeps the current name.`)
-    $.clock.after(0, () => void inBackground($, () => attempt($)))
-  } else if (rec?.outcome === 'waiting') $.ui.log(`${WHO} couldn't name this session: ${why}. It will try once more when the session is next idle.`)
+  if (rec?.outcome === 'waiting') $.ui.log(`${WHO} couldn't name this session: ${why}. It will try once more when the session is next idle.`)
   else $.ui.log(`${WHO} couldn't name this session: ${why}. It won't try again, so /rename names it.`)
 }
 
@@ -222,7 +213,6 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   await update($, cur =>
     cur && mine(cur) ? { ...cur, outcome: 'named', claim: null, pendingTitle: outcome === 'set' ? null : name, replaces: outcome === 'set' ? null : cur.replaces, knownTitle: outcome === 'set' ? name : cur.knownTitle } : undefined,
   )
-  if (outcome === 'set' && !claimed.isVerbatim) await remember($, claimed.sessionId, { made: name })
   $.ui.log(`${MOD}: /rename answered ${outcome} (${detail}); ${outcome === 'set' ? 'named' : 'will set sessionTitle on the next message'}`, { to: 'debug' })
 }
 
@@ -238,24 +228,25 @@ const readLive = async ($: EngineInterface): Promise<Live | null> => {
   return null
 }
 
-const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | null, now: Seen): Promise<boolean> => {
-  const known = rec.knownTitle || rec.pendingTitle || rec.replaces || ''
-  const automatic = automaticTitle(live)
-  const shown = titleOf(live, known) || automatic
-  const { made } = await remembered($, rec.sessionId)
-  const unconfirmed = rec.isVerbatim ? null : rec.pendingTitle
+const knownOf = (rec: Rec) => rec.knownTitle || rec.pendingTitle || rec.replaces || ''
+
+const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | null, now: Seen, isForMessage = false): Promise<boolean> => {
+  const known = knownOf(rec)
+  const shown = titleOf(live, known) || automaticTitle(live)
   const isNameOnItsWay = rec.outcome === 'waiting' && !!rec.pendingTitle
   let plan = isNameOnItsWay
     ? 'none'
-    : planFor({ live, seen: rec.seen, account: now.account, known, made: [made, unconfirmed].filter(n => !!n) as string[], isWaiting: rec.outcome === 'waiting', isByHand: rec.isRenamedByHand })
+    : planFor({ live, seen: rec.seen, account: now.account, known, isLabeled: isInPlace(rec.label, now.entry), isWaiting: rec.outcome === 'waiting', isByHand: rec.isRenamedByHand })
   const at = await $.clock.now()
   if (plan === 'fresh') {
     const messages = await $.session.messages().catch(err => {
-      debug($, `the conversation could not be read (${errText(err)}), ${shown ? 'so the current name is set again' : 'and there is no current name to set again'}`)
+      debug($, `the conversation could not be read (${errText(err)}), and there is no current name to set again`)
       return []
     })
-    if (!hasExchange(messages, rec.dans ?? NO_DANS)) plan = shown ? 'again' : 'none'
+    if (!hasExchange(messages, rec.dans ?? NO_DANS)) plan = 'none'
   }
+  const isLost = live?.source === 'derived' && now.account === rec.seen.account
+  const again = plan === 'again' ? (isLost ? shown : respaced(shown)) : null
   let isTaken = false
   await update($, cur => {
     isTaken = false
@@ -264,7 +255,6 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
     if (cur.outcome !== rec.outcome || cur.pendingTitle !== rec.pendingTitle || cur.knownTitle !== rec.knownTitle || cur.isRenamedByHand !== rec.isRenamedByHand) return undefined
     isTaken = true
     if (plan === 'none') return { ...cur, seen: now }
-    const isVerbatim = plan === 'again'
     return {
       ...cur,
       seen: now,
@@ -272,17 +262,17 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
       failures: 1,
       isDue: true,
       claim: null,
-      pendingTitle: null,
+      pendingTitle: again,
       knownTitle: '',
       isRenamedByHand: false,
-      madeName: isVerbatim ? shown : null,
-      isVerbatim,
+      madeName: again,
+      isVerbatim: again !== null,
       replaces: shown || null,
     }
   })
   if (!isTaken) return false
-  await remember($, rec.sessionId, { account: now.account, ...(automatic && plan !== 'none' ? { made: automatic } : {}) })
-  if (plan !== 'none') await inBackground($, () => attempt($))
+  await remember($, rec.sessionId, { account: now.account })
+  if (plan !== 'none' && !isForMessage) await inBackground($, () => attempt($))
   return true
 }
 
@@ -312,20 +302,51 @@ const noteAccount = async ($: EngineInterface, rec: Rec) => {
 
 const confirm = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<boolean> => {
   const name = rec.pendingTitle
-  if (!name || rec.isVerbatim || rec.outcome !== 'named' || !live || titleOf(live, '') !== name) return false
+  if (!name || name === rec.replaces || rec.outcome !== 'named' || !live || titleOf(live, '') !== name) return false
   await update($, cur => (cur?.pendingTitle === name && cur.outcome === 'named' ? { ...cur, pendingTitle: null, replaces: null, knownTitle: name } : undefined))
-  await remember($, rec.sessionId, { made: name })
   return true
+}
+
+let toldNoLabel = false
+const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
+  const wanted = name || undefined
+  let why: string | undefined
+  try {
+    if (((await $.env.get('CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX')) || undefined) === wanted) return true
+    why = (await $.env.set('CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX', wanted)).deny
+  } catch (err) {
+    why = errText(err)
+  }
+  if (why === undefined) return true
+  if (!toldNoLabel) {
+    toldNoLabel = true
+    $.ui.log(`${WHO} could not give Claude Code this session's name for its next Remote Control entry (${why}), so after an account switch the app may show "Chat on" and the computer's name.`)
+  }
+  return false
+}
+
+const noteLabel = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<Rec | null> => {
+  const name = labelText(titleOf(live, knownOf(rec)) || automaticTitle(live))
+  const isSet = await setLabel($, name)
+  return update($, cur => {
+    if (!cur) return undefined
+    const next = labelAfter(cur.label, isSet ? name : '', live?.entry ?? null)
+    return cur.label?.name === next.name && cur.label.during === next.during ? undefined : { ...cur, label: next }
+  })
 }
 
 let opening: string | null = null
 const look = async ($: EngineInterface) => {
   const here = (await read($)).rec ?? (await update($, cur => cur ?? undefined))
   if (here?.isInteractive !== true) return
-  if (!hasSeen(here)) return noteAccount($, here)
   const live = await readLive($)
+  if (!hasSeen(here)) {
+    await noteLabel($, here, live)
+    return noteAccount($, here)
+  }
   if (await confirm($, here, live)) return
-  const rec = await noteName($, here, live)
+  const noted = await noteName($, here, live)
+  const rec = noted && (await noteLabel($, noted, live))
   if (!hasSeen(rec)) return
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
@@ -337,6 +358,19 @@ const look = async ($: EngineInterface) => {
   }
   const account = accountKey(await $.modkit.account())
   if (account) await take($, rec, live, { entry: live.entry, account })
+}
+
+const takeForMessage = async ($: EngineInterface) => {
+  try {
+    const { rec } = await read($)
+    if (!hasSeen(rec)) return
+    const live = await readLive($)
+    if (!live?.entry || live.entry === rec.seen.entry) return
+    const account = accountKey(await $.modkit.account())
+    if (account) await take($, rec, live, { entry: live.entry, account }, true)
+  } catch (err) {
+    debug($, `could not check for a new Remote Control entry before this message (${errText(err)})`)
+  }
 }
 
 let toldNoEntry = false
@@ -441,11 +475,10 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.source === 'sdk') return result
     const shown = (e.session_title ?? '').trim()
+    await takeForMessage($)
     let apply: string | null = null
-    let took: string | null = null
-    const rec = await update($, cur => {
+    await update($, cur => {
       apply = null
-      took = null
       if (!cur) return undefined
       const title = withoutReplaced(cur, shown)
       const n: Rec = { ...cur, knownTitle: title || (cur.outcome === 'waiting' ? '' : cur.knownTitle) }
@@ -453,7 +486,6 @@ export const register: Register = on => {
         n.pendingTitle = null
         n.replaces = null
         if (!title) apply = cur.pendingTitle
-        if (!title || title === cur.pendingTitle) took = cur.pendingTitle
         if (apply) n.knownTitle = apply
         if (cur.outcome === 'waiting') n.outcome = !title || title === cur.pendingTitle ? 'named' : 'left'
       } else if (title && cur.outcome === 'waiting' && cur.claim === null) {
@@ -461,7 +493,6 @@ export const register: Register = on => {
       }
       return n
     })
-    if (took && rec && !rec.isVerbatim) await remember($, rec.sessionId, { made: took })
     if (apply) {
       $.ui.log(`${MOD}: named by sessionTitle on this message`, { to: 'debug' })
       return { ...result, sessionTitle: apply }
@@ -514,8 +545,7 @@ export const register: Register = on => {
       if (took && !(origin?.kind === 'plugin' && origin.name === MOD)) {
         try {
           const typed = (e.args ?? '').trim()
-          const rec = await update($, cur => (cur ? { ...cur, isRenamedByHand: true, knownTitle: typed, pendingTitle: null, replaces: null, outcome: cur.outcome === 'waiting' ? 'left' : cur.outcome } : undefined))
-          if (rec) await remember($, rec.sessionId, { made: '' })
+          await update($, cur => (cur ? { ...cur, isRenamedByHand: true, knownTitle: typed, pendingTitle: null, replaces: null, outcome: cur.outcome === 'waiting' ? 'left' : cur.outcome } : undefined))
         } catch (err) {
           $.ui.log(`${MOD}: could not record Dan's /rename (${errText(err)})`, { to: 'debug' })
         }
