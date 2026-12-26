@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L949. Content that appears when a field loses focus must not move the button being pressed: the press lands where the button was and the click is lost.
 - L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.
 - L909. A ticking elapsed count must sit outside any alert or live region, or a screen reader reads the whole message again on every tick.
 - L898. An error boundary over code split bundles reloads once by itself on a failed chunk download, guarded against a loop, instead of asking for a refresh.
