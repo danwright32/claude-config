@@ -249,7 +249,7 @@ describe('needsFault', () => {
     for (const q of ['A command that lists the buckets was refused. It only reads. Run it now?', 'Should I run the query again? It changes nothing.']) expect(asked(q, ['Run it', ''])).toContain('only reads')
     for (const q of ['Give the vendor a key? It only reads.', 'Let the vendor run this command? It only reads.', 'The command only reads. Run it without the guard?', 'Turn on the sharing command? It changes nothing in the records.', 'May the vendor run this query? It only reads.', 'Make the lead lookup public? It changes nothing.', 'Should I run the command that makes the listing public? It changes nothing in the records.']) expect(asked(q, ['Yes', ''])).toBeUndefined()
   })
-  test('a question with no reason is refused, told to decide what can be undone and how to ask what cannot', () => {
+  test('a question with no reason is refused, told to take its recommendation unless it is one of the listed kinds, and how to ask one that is', () => {
     const why = needsFault([RETENTION], undefined)
     expect(why).toContain('take the one you recommend')
     expect(why).toContain('"Decided for you"')

@@ -3101,7 +3101,7 @@ lesson_check_records(){   # $1 = the full lessons file
     function classify(t,    body, m, targets, parts, np, p, x, reason, words) {
       if (t ~ /^NO CHECK:/) {
         reason = t; sub(/^NO CHECK:[[:space:]]*/, "", reason)
-        words = split(reason, x, /[[:space:]]+/)
+        words = split(reason, parts, /[[:space:]]+/)
         if (words < 3) { bad("has a NO CHECK: line giving no reason, and it should read NO CHECK: <why no check can hold it>"); return }
         kind = "nocheck"; detail = reason; return
       }
@@ -9221,7 +9221,7 @@ KEEP
     # payload copy git wrote before it, older than the next version git writes. A file left alone
     # can be OLDER than a payload copy git rewrote with the same bytes; that function returns early
     # on identical content, and an untouched old release is still judged stale once the repo moves
-    # on (both held in the #638 section of tests/test-claude-sync.sh, #790).
+    # on (#790).
     # kex is anchored paths here (held back files, new mod folders, refused skills), plus skills'
     # bare names, which mirror_rsync_add_any_depth keeps to the skills tree.
     mirror_rsync_add_any_depth "$d" "$(apply_source_dir "$d")" ${kex[@]+"${kex[@]}"}
@@ -17858,7 +17858,7 @@ report_account_limits_app(){
 # it level while it is behind.
 #
 # PRECONDITION, and it is what makes the missing commit case readable: this runs AFTER
-# pull_from_repo_or_die, from do_pull and from nowhere else. test-claude-sync.sh pins that, because
+# pull_from_repo_or_die, from do_pull and from nowhere else. Held to that, because
 # a caller added before the pull would make every message below claim something it had not
 # measured (L407, L11).
 #
@@ -18556,7 +18556,7 @@ case "$SYNC_SCRATCH_MAX_AGE" in
 esac
 # Overridable so a test can point the scan at names of its own. It is not a knob anybody needs in
 # normal use: the default IS the list of every prefix this tool creates.
-SYNC_SCRATCH_NAMES="${SYNC_SCRATCH_NAMES:-claude-sync-applied. claude-sync-selftest. claude-sync-work. claude-sync-expand. claude-sync-run. claude-sync-suite-work. claude-sync-suite-section. claude-sync-suite-run. claude-sync-work-names. claude-sync-secret-scan.}"
+SYNC_SCRATCH_NAMES="${SYNC_SCRATCH_NAMES:-claude-sync-applied. claude-sync-selftest. claude-sync-work. claude-sync-expand. claude-sync-run. claude-sync-suite-work. claude-sync-suite-section. claude-sync-suite-run. claude-sync-work-names. claude-sync-secret-scan. claude-sync-ci-err.}"
 
 # ---------- a directory of the tool's own, inside the temp root (#116) ----------
 # The sweep above globs the temp root, and that root belongs to the whole machine: 113,912 entries

@@ -196,9 +196,6 @@ export const namePrompt = (messages: readonly SessionMessage[], d: Dans): string
   ].join('\n')
 }
 
-// The built-in /rename's answers in the 2.1.289 build. Matched on the shape of the SUCCESS text, so
-// an error that happens to mention a name is never read as one (L156). Anything else, or no text,
-// is unknown: the next message's session_title says whether it took.
 export const renameOutcome = (text: string | undefined): 'set' | 'refused' | 'unknown' => {
   const t = (text ?? '').trim()
   if (/^Session renamed to: /.test(t) || /^Session is named: /.test(t)) return 'set'

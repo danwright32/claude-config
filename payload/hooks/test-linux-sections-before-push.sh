@@ -184,6 +184,25 @@ case "$o9b" in *"judged 1 of the 2"*) check "and a push it did judge counts as j
   && check "and each repository has its own record" ok \
   || check "and each repository has its own record" "records: $(ls "$STATE" 2>/dev/null | tr '\n' ' ')"
 
+R9P="$(mkrepo countedpart 0)"
+cat > "$R9P/tests/audit-changed-sections.sh" <<'AUDIT'
+#!/usr/bin/env bash
+echo "SUITE-PART-UNMEASURED the locked folder: this runs as root"
+echo "  ok: a run that could not start is UNMEASURED rather than a pass"
+echo "audit-changed-sections: audited 1 section(s) changed against ${1:-}, on Linux, and each one ran on its own and passed."
+exit 0
+AUDIT
+chmod +x "$R9P/tests/audit-changed-sections.sh"
+runrec "$R9P" 'git push'; o9p="$OUT"
+case "$o9p" in *"nothing in this push was judged"*) check "#5724 a section that passed with one part unmeasured is not said to be unjudged" "it said: [$o9p]" ;;
+  *) check "#5724 a section that passed with one part unmeasured is not said to be unjudged" ok ;; esac
+case "$o9p" in *"passed on Linux"*"the locked folder: this runs as root"*) check "#5724 and the part Linux could not measure is named" ok ;;
+  *) check "#5724 and the part Linux could not measure is named" "it said: [$o9p]" ;; esac
+cp "$R9/tests/audit-changed-sections.sh" "$R9P/tests/audit-changed-sections.sh"
+runrec "$R9P" 'git push'; o9q="$OUT"
+case "$o9q" in *"judged 1 of the 2"*) check "#5724 and that push counts as judged" ok ;;
+  *) check "#5724 and that push counts as judged" "it said: [$o9q]" ;; esac
+
 # A push with nothing to judge (no section changed) is NOT a stand down, or the count would say
 # the gate is failing on every push that touches no test.
 R10="$(mkrepo nothingtodo 0)"
