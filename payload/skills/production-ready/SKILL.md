@@ -1,13 +1,13 @@
 ---
 name: production-ready
-description: Audit a project against a broad production-readiness checklist before sharing it: many parallel specialist auditor agents grade security, data/privacy, testing, reliability, observability, deployment, DR, cost, accessibility, and docs; serious findings are adversarially verified; produces a severity-ranked advisory report and, on approval, files prioritized GitHub issues in the audited repo. User-invoked only (spawns many agents).
+description: Audit a project against a broad production-readiness checklist before sharing it: many parallel specialist auditor agents grade security, data/privacy, testing, reliability, observability, deployment, DR, cost, accessibility, and docs; serious findings are adversarially verified; produces a severity-ranked advisory report and files prioritized GitHub issues in the audited repo. User-invoked only (spawns many agents).
 disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Bash, WebFetch, AskUserQuestion, Workflow, Agent
 ---
 
 # production-ready
 
-A heavyweight, user-invoked production-readiness auditor. A panel of independent specialist agents each grade one domain against the real codebase; serious gaps are adversarially verified; the result is a severity-ranked **advisory** report (no ship/no-ship gate) that, on your approval, becomes GitHub issues in the audited repo.
+A heavyweight, user-invoked production-readiness auditor. A panel of independent specialist agents each grade one domain against the real codebase; serious gaps are adversarially verified; the result is a severity-ranked **advisory** report (no ship/no-ship gate), filed as GitHub issues in the audited repo and listed under "Decided for you".
 
 Gates marked (user) require the user before continuing.
 
@@ -18,7 +18,7 @@ In conversation with the user, establish:
 - Any **known focus or exclusions** (e.g. "skip accessibility, it's an internal API"). A focus becomes the workflow's `focus` argument: it adds weight to every auditor and never removes a checklist item.
 - **Which systems outside this repo email, text or call the product's consumers**: CRM templates, marketing or automation tools, a dialer. Ask this every time. The code cannot show them, and on 2026-10-24 an audit graded a consumer site as sending no email (so CAN-SPAM was never checked) because the repo itself sent none, while three outside systems emailed consumers daily. Pass the names as `outsideSystems`; an empty answer is a real answer.
 
-Take a quick read of the repo (CLAUDE.md, manifest) so you can confirm the project type you expect. Then present the plan: "I'll run 19 domain auditors, as many at a time as this session's agent cap allows, verify the serious findings, and produce an advisory report", and get a go-ahead with **AskUserQuestion**. This is heavy and spawns many agents, so confirm before launching.
+Take a quick read of the repo (CLAUDE.md, manifest) so you can confirm the project type you expect. Then present the plan: "I'll run 19 domain auditors, as many at a time as this session's agent cap allows, verify the serious findings, produce an advisory report, and file its findings as issues in the audited repo (in a public one, except those NAMING.md holds back)", and get a go-ahead with **AskUserQuestion**. This is heavy and spawns many agents, so confirm before launching.
 
 ## 2. Run the audit (Workflow engine)
 First copy the workflow script into this session's scratchpad, because the Workflow tool refuses a script under `~/.claude`: it accepts only a path it returned itself or a file inside the working directory, a directory added to the session, or the scratchpad. Run, with the scratchpad directory your system prompt names:
@@ -50,11 +50,11 @@ The workflow runs no more agents at once than `agentCap`, the session's agent ca
 ## 3. Save the report
 Render a markdown report from the return value (executive summary, what's solid, top risks, severity counts, the N/A domains with reasons, then the full backlog grouped by domain with status/severity/evidence/remediation/effort, and a **Lawsuit risk: <law>** line on every item with a `law`). Then three sections that are never left out, each saying "none" when empty: **Not inspected** (`notInspected`: each system or setting nobody could look at, with why; an outside sender listed here was not checked for CAN-SPAM or TCPA at all), **Not audited** (`unauditedDomains`: a domain whose auditor died, so it was not checked, which is not the same as clean), and **Law tags lost** (`lawTagsLost`: laws a finding named that no backlog item carries, so add them back by hand from the domain's findings). Save it to `docs/production-readiness/<date>-report.md` in the **target** repo. Do NOT commit it: tell the user it's there for review.
 
-## 4. Present  (user)
+## 4. Present
 Give a plain-language summary for a product manager: how many critical/high/medium/low gaps, which laws they expose the business to, what's already solid, the top risks, any domains skipped as N/A (with why), and everything under Not inspected and Not audited, so a system nobody looked at is never read as one that passed. If the profile suggests grounding was partial (repo unreadable), say so. Advisory only: do not declare anything ship-blocking.
 
-## 5. File issues  (user)
-Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audited repo. On approval:
+## 5. File issues
+File the backlog as GitHub issues in the audited repo, with no picker, and list them under "Decided for you". "In a public repository" in `~/.claude/skills/milestone/NAMING.md` says which findings wait for the user instead: follow it before the first one is filed. So does "Already filed, or already turned down" in the same file, with the label `production-readiness`: drop what it says to drop, and name those issues in the report.
 1. Ensure labels exist (create missing ones), one per domain key, plus the shared priority labels:
 
        bash ~/.claude/skills/milestone/ensure-priority-labels.sh "<owner/name>"
@@ -71,7 +71,7 @@ Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audi
 
    The scale and the rest of the rules live in `~/.claude/skills/milestone/NAMING.md`.
 
-2. **Resolve the milestone BEFORE filing anything.** Every issue belongs to a milestone, and a gate blocks any `gh issue create` without one. **The rule for which milestone lives in `~/.claude/skills/milestone/NAMING.md`, and it is not restated here.** It used to be, and the copy went stale: this skill said a milestone may never be opened from an audit while the file it cited had already been changed to allow it, so whoever read the skill got one rule and whoever read the file got the other (2026-09-02). Read NAMING.md and follow it. In short, three choices in this order: an existing open milestone when the finding ships with that feature, a NEW milestone when 2 or more findings would go into it at once (which an audit sweep produces often, since it reports clusters), or the catch-all `Ungrouped`. A new one needs the user's approval and is enforced by the helper, which refuses to create without `--for-issues <n>` and refuses a count of 1.
+2. **Resolve the milestone BEFORE filing anything.** Every issue belongs to a milestone, and a gate blocks any `gh issue create` without one. **The rule for which milestone lives in `~/.claude/skills/milestone/NAMING.md`, and it is not restated here.** It used to be, and the copy went stale: this skill said a milestone may never be opened from an audit while the file it cited had already been changed to allow it, so whoever read the skill got one rule and whoever read the file got the other (2026-09-02). Read NAMING.md and follow it. In short, three choices in this order: an existing open milestone when the finding ships with that feature, a NEW milestone when 2 or more findings would go into it at once (which an audit sweep produces often, since it reports clusters), or the catch-all `Ungrouped`. NAMING.md says when a new one needs the user's approval, and the helper refuses to create without `--for-issues <n>` and refuses a count of 1.
 
    Read what the repo already holds first, so the choice is made against the backlog rather than against milestone titles alone. This prints the open milestones with their descriptions and any findings already sitting in the catch-all that share words with this one:
 
@@ -81,7 +81,7 @@ Offer, via **AskUserQuestion**, to file the backlog as GitHub issues in the audi
 
        bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<existing milestone title>"   # reuse only
        bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "Ungrouped"                    # the catch-all, no approval
-       bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<new feature name>" --create-approved --for-issues <n>   # after approval, n >= 2
+       bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<new feature name>" --create-approved --for-issues <n>   # a real cluster, n >= 2
 
    Use the exact title it reports on the `MILESTONE-TITLE` line: `gh` matches milestones by name, so a case variant will not be found.
 

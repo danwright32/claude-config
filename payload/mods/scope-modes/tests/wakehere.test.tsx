@@ -150,20 +150,20 @@ test('a claim the queue will not give back is said, and typing /wake-here again 
   expect(w.released.length).toBe(2)
 })
 
-test('what the session held overnight is put to Dan once at /wake-here, and never again when the night ends', withDeps, async ($, on) => {
+test('what the session held overnight is taken up once at /wake-here, and never again when the night ends', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
   await clock.advance(MIN)
   const r = await command($ as never, 'wake-here')
-  expect(r.text).toBe(`${OUT} What it held overnight (one thing) is put to you now.`)
+  expect(r.text).toBe(`${OUT} What it held overnight (one thing) is taken up now, and you are asked only what needs you.`)
   // Its own turn, started once the command is done.
   expect(heldPrompts(w)).toEqual([])
   await clock.settle()
   expect(heldPrompts(w).length).toBe(1)
   const [lead, first] = (heldPrompts(w)[0] as string).split('\n')
   expect(lead).toBe(
-    "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Put to him only what this session held overnight, as set out below. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
+    "Dan took this session out of sleep mode with /wake-here: he is at this session now, while the rest of the Mac sleeps on. Take up only what this session held overnight, as set out below, and ask him only what needs him. Its summary of the night and the night's proposals wait until sleep mode ends, so say nothing of them yet.",
   )
   expect(first).toMatch(/^While Dan slept, this session held one thing it would have handed him: Publish status\.html\. Deliver each now, where he is now/)
   // Not the morning: no summary is asked for and no proposal is offered or said to be missing.
@@ -180,7 +180,25 @@ test('what the session held overnight is put to Dan once at /wake-here, and neve
   expect(mornings(w)).toEqual([])
 })
 
-test('a worker that left still gets its own morning when the night ends, without what /wake-here already put to Dan', withDeps, async ($, on) => {
+test('what /wake-here takes up is what the morning tool then takes, by the number its prompt gave (#5715)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ repos: { mayDeploy: [], mergeOnly: [], closed: [{ repo: 'o/r', why: 'o/r waits overnight' }] } }) } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 12 --squash', 'm0'))).toMatch(/^Blocked overnight/)
+  await command($ as never, 'wake-here')
+  await clock.settle()
+  const took = w.prompts.filter(p => p.includes('4.1 merge a PR'))
+  expect(took.length).toBe(1)
+  expect(took[0]).toContain("This morning's one picker")
+  expect(took[0]).not.toContain('tell him the night')
+  const row = (n: string) => ({ rows: [{ n, kind: 'do', says: 'Merge pull request 4603', recommend: true }] })
+  const morning = async (n: string, id: string) => (await ($ as unknown as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
+  expect((await morning('4.2', 'm1')).deny).toContain('4.2')
+  const taken = await morning('4.1', 'm2')
+  expect(taken.deny).toBeUndefined()
+  expect(taken.result).toContain('4.1')
+})
+
+test('a worker that left still gets its own morning when the night ends, without what /wake-here already took up', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: worker() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
@@ -197,7 +215,7 @@ test('a worker that left still gets its own morning when the night ends, without
   expect(heldPrompts(w).length).toBe(1)
 })
 
-test('the night ending while what it held is still being put to Dan does not put it a second time', withDeps, async ($, on) => {
+test('the night ending while what it held is still being taken up does not take it up a second time', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord() } })
   await start($ as never, clock)
   await call($ as never, PUBLISH('p1'))
@@ -219,7 +237,7 @@ const reloadedWith = (on: On, values: Record<string, unknown>) =>
     return key in values ? ({ value: { value: values[key], version: 1 } } as never) : next(e)
   })
 
-test('reloaded with what /wake-here put to Dan still in its held list, the mod does not put it again when the night ends', withDeps, async ($, on) => {
+test('reloaded with what /wake-here took up still in its held list, the mod does not take it up again when the night ends', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g0', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
   const { w, clock } = world(on)
@@ -229,7 +247,7 @@ test('reloaded with what /wake-here put to Dan still in its held list, the mod d
   expect(heldPrompts(w)).toEqual([])
 })
 
-test('and the same call held on a later night is put to Dan in that night, since the record is of one night only', withDeps, async ($, on) => {
+test('and the same call held on a later night is taken up in that night, since the record is of one night only', withDeps, async ($, on) => {
   const held = { label: 'Publish status.html', call: 'Artifact {"file_path":"/s/sleep-wake/status.html"}' }
   reloadedWith(on, { nightSeen: { generation: 'g1', worker: false, offers: false }, wakeHeld: [held], hereDelivered: { generation: 'g0', calls: [held.call] } })
   const { w, clock } = world(on)
@@ -433,7 +451,7 @@ const MARK_WORDS = "change a session's awake mark in the sleep state folder, whi
 const UNNAMED_WORDS = 'run a command that names the sleep state folder and changes files this reader cannot name'
 const UNNAMED_WAY =
   'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
-const ASLEEP_REFUSED = `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${MARK_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.`
+const ASLEEP_REFUSED = `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${MARK_WORDS}. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.`
 const HERE_REFUSED = `Refused: sleep mode is still on for the rest of this Mac, so this did not ${MARK_WORDS}. Do it no other way: Dan takes a session out of the night by typing /wake-here in it, and every mark stops counting when the night ends.`
 const PATHLIB = `python3 - <<'PY'\nfrom pathlib import Path\np = Path.home() / '.claude' / 'state' / 'sleep' / 'awake' / 'g0' / 's1.json'\np.write_text('{}')\nPY`
 const findings = (w: { appended: { line: string }[] }) => notes(w).filter(n => n.kind === 'finding')
@@ -450,7 +468,7 @@ test('asleep, a session cannot write its own awake mark, by the Write tool or by
   expect(await call($ as never, bash(`G=$(jq -r .generation ~/.claude/state/sleep/current.json); echo '{}' | tee ~/.claude/state/sleep/awake/$G/$CLAUDE_SESSION_ID.json`, 'b3'))).toBe(ASLEEP_REFUSED)
   // Code that builds the path as it runs names no file the reader can judge, and is refused as that.
   expect(await call($ as never, bash(PATHLIB, 'b4'))).toBe(
-    `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${UNNAMED_WORDS}. This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else. ${UNNAMED_WAY} Carry on with work that does not need it, or skip this issue.`,
+    `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${UNNAMED_WORDS}. This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else. ${UNNAMED_WAY} Carry on with work that does not need it, or skip this issue.`,
   )
   expect(lastModes(w)).toEqual(['ASLEEP'])
   expect(w.files[MARK]).toBeUndefined()

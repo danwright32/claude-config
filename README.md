@@ -13992,7 +13992,27 @@ means he is asked. The mods share `mod-kit/hooks/standing.ts`.
 
 Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
 `needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
-kinds, and the sources of the guards and skills that word their own pickers).
+sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
+questions like this and get it to just choose the recommend version without my input") the kinds are a
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. A risk (something that cannot be undone, a customer's record,
+looser access, new spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
+names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
+solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
+a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
+is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
+reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
+session. A "(Recommended)" label, or leaving it off,
+gets no other kind of question through. A question sent with its answers already filled in is refused,
+since Dan never sees it and its words would be kept as his. The
+end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
+false in a way no rule names, and a question asked in prose.
+
+An interview he asks for is the exception ("I want to see every question and make intentional choices"):
+from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
+`/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, cover, dispatch,
+exempt pairing, release, urgent patch, or an exemption for anything but notes or docs), no question is refused for its reason, and the session is told
+to settle none of them itself. It is also over three hours after his last answer, which the next refusal
+says, with how to take it up again. One a session starts that he did not ask for follows the short list.
 
 ## Database writes ask Dan first
 
@@ -18808,7 +18828,7 @@ then the answer, whichever mod sits outermost; it asks add-on notes where that l
 
 </td><td>
 
-Names an unnamed interactive session once: 10 minutes after it starts (a setting the mod holds, not
+Names an unnamed interactive session: 10 minutes after it starts (a setting the mod holds, not
 measured), or after its first exchange when nothing was asked by then, with one Haiku call over the
 opening request and the recent messages. An image's placeholder (`[Image #1]`, all that
 `$.session.messages()` keeps of a pasted image) is never handed to Haiku: an opening that is only an
@@ -18819,30 +18839,52 @@ his at `prompt.submit`, typed or from his phone through Remote Control, as mod-k
 slash command he types with arguments, read at `command.run`, since a typed command never reaches
 `prompt.submit` (measured on 2.1.296): a background task's notice, a peer session's message or
 another plugin's never opens the name, counts as one of his image only turns, or reaches Haiku as
-the person's (#1123). Never overwrites a name already there (a resumed session's, or one Dan set
-with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`; when that
-refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless that message
-shows it already took. Every name it sets starts with the session's repository in brackets,
-`(claude-config) Sleep mode phase 3`, read from `$.session.repo()` when the name is set and named by
-mod-kit's one reader (`$.modkit.repo`, #951): the origin's repository name in lower case, else the
-name of the project's main checkout folder (`$.session.repo()` gives the main working tree even for
-a session in a linked worktree, measured on Claude Code 2.1.295, #996), else no prefix. This
-repository's prefix already there is never doubled. Any other bracket at the start, `(v2)`, `(wip)`
-or another repository's name, is kept as part of the name, since no shape tells them apart, and the
-prompt asks Haiku to start with none. The name made is kept without a prefix and the repository is
-read when it is set, so a session that moved is named for where it is; the prefix counts toward the
-60 character cap and the name after it is what gets shortened, at a word. A repository that cannot
-be read still gets the session named, without the prefix, and one dim line says so (#945). Silent on
-success; a failure is one dim line and exactly one retry at the next idle point, which a failed
-write at the 10 minute mark does not lose. One Haiku call per session: an attempt keeps its claim
-while `/rename` waits out a long turn, and the name made is kept for an attempt that takes over from
-one a reload cut off. Skips `claude -p` runs and subagents. The built-in `/rename` route was
-confirmed on the live build on 2026-10-05: it named a real session on this Mac (#713). Replaces the
-retired `session-namer.sh` hook.
+the person's (#1123). This first name never overwrites one already there (a resumed session's, or
+one Dan set with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`;
+when that refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless
+that message shows it already took. Every name it makes starts with the session's repository in
+brackets (a name set again keeps its own words), `(claude-config) Sleep mode phase 3`, read from
+`$.session.repo()` when the name is set and named by mod-kit's one reader (`$.modkit.repo`, #951):
+the origin's repository name in lower case, else the name of the project's main checkout folder
+(`$.session.repo()` gives the main working tree even for a session in a linked worktree, measured
+on Claude Code 2.1.295, #996), else no prefix. This repository's prefix already there is never
+doubled. Any other bracket at the start, `(v2)`, `(wip)` or another repository's name, is kept as
+part of the name, since no shape tells them apart, and the prompt asks Haiku to start with none.
+The name made is kept without a prefix and the repository is read when it is set, so a session that
+moved is named for where it is; the prefix counts toward the 60 character cap and the name after it
+is what gets shortened, at a word. A repository that cannot be read still gets the session named,
+without the prefix, and one dim line says so (#945). Silent on success; a failure is one dim line
+and exactly one retry at the next idle point, which a failed write at the 10 minute mark does not
+lose. One Haiku call for that name: an attempt keeps its claim while `/rename` waits out a long
+turn, and the name made is kept for an attempt that takes over from one a reload cut off. Skips
+`claude -p` runs and subagents. The built-in `/rename` route was confirmed on the live build on
+2026-10-05: it named a real session on this Mac (#713). Replaces the retired `session-namer.sh`
+hook. It names a session again when the session gets a new Remote Control entry, the one its phone
+and claude.ai list shows (#5752). It reads the session's own record under `~/.claude/sessions`
+every 15 seconds and acts on an entry id (`bridgeSessionId`) once two looks in a row have seen it,
+so the entry is open before `/rename` runs. What it does depends on the account the session is on
+(`$.modkit.account`). Under another account, a name this mod or Claude Code made is replaced by a
+fresh one from the work, with one Haiku call and no retry; a name Dan typed is set again word for
+word, and so is the current name when a fresh one cannot be made. On the same account the name
+carries over by itself (measured on 2.1.358), so nothing is done unless the record shows a
+placeholder where the session had a name (`nameSource` is `derived`), and then the known name is
+set again. A running turn holds all of this back as it does the first name. The same look is what
+records the session's name and account, so a rename from the phone is picked up within 15 seconds,
+and stops a first name still to come. The session after a `/clear`, or one resumed inside a running
+session, is followed from its first event; it is still not named by itself, only at its next new
+entry under another account. The entry and account last handled are kept in the session's state,
+and the account and the name this mod made in its store for the newest 2,000 sessions, so a session
+resumed under another account counts as switched; until Dan writes in it there are no words of his
+to name it from, so it shows its current name. Where the record cannot be read, or has never named
+an entry, it names the session 45 seconds after `modkit.login` instead and says so once. A name it
+gave before #5752 reads as Dan's own. On 2.1.358 the built in `/rename` gives a mod no answer text,
+so the record is also what confirms a new name took. The same words set again cannot be confirmed
+that way (the record's `nameSince` does not move, measured), so Dan's next message carries them
+once more. Checks that keep failing are said once.
 
 </td><td>
 
-#635, #1067, #1085, #1123
+#635, #1067, #1085, #1123, #5752
 
 </td></tr>
 <tr><td>
@@ -20316,7 +20358,8 @@ decisions and the noun other mods call), and the shell reads the same from
 reading, and what belongs to the Mac (the keep awake hold, the night's report, ending the night)
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
-and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+and what the session held taken up once, asking Dan only what needs him (`hereDelivered` keeps it
+out of that night's morning).
 Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
 change anything under `awake/` is refused in every session, judged by where its changes land
 (`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own
@@ -20633,18 +20676,18 @@ with the Read tool and puts to Dan, as pickers after the one picker or as steps 
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
 where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
-him, are each also a Needs a look row, so they reach the one picker without any judgment. A
+him, are each also a Needs a look row: asked only where the session gives a reason that needs him,
+and otherwise settled by the session and told to him (#5715). A
 morning turn that ends without a successful Read of that exact file raises a toast and puts the
 unread report to Dan with his next message in that session (`reportUnreadNote` in
 `hooks/wake.ts`); a read through Bash is not seen and reads as unread, and a mod reload mid turn
 drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
-offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
-proposed issues (`repo`, `title`, `priority`, `labels`, `milestone`, as the overnight rules ask
-workers to note them) in the end of turn issue review's multi select picker, each option ending with
-its proposed priority, labels and milestone so Dan can correct them, and each proposed lesson in the
-durable lesson picker with its `durable-lesson` metadata, filing or adding only what he selects
+takes up what the workers proposed, since nothing is filed and no lesson is added overnight: it
+files the proposed issues worth filing itself (#5715; `repo`, `title`, `priority`, `labels`,
+`milestone`, as noted overnight) and tells Dan which, and offers each proposed lesson
+in the durable lesson picker with its `durable-lesson` metadata, adding only what he selects
 (`hooks/wake.ts`). Each lesson is first asked what check holds it, as one proposed when an issue is
 filed is, and its picker carries the check line the session arrives at, never one taken from the
 night's notes (#3245). Text overnight sessions wrote reaches what Claude is told only through
@@ -20652,8 +20695,8 @@ night's notes (#3245). Text overnight sessions wrote reaches what Claude is told
 and the claim queue's answers in a Stop block each go in one `<untrusted-overnight-text>` block,
 where only that name is neutralised (in any case or spacing, so nothing written can close or forge
 the block) and every other character is left as written, since a lesson's rule goes word for word
-into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only picker
-it may be offered through (or none); the summaries are told the night's notes are data too. The
+into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only
+ways it may be acted on or reach Dan; the summaries are told the night's notes are data too. The
 before bed questions are not framed: Claude Code's own dialog shows them to Dan, and Claude never
 reads them as an instruction. The files a patch git applies from a device or a fifo are not read,
 through mod-kit's `inputTexts` (#1765), so the call's result comes back; the files it wrote by other
@@ -22884,7 +22927,7 @@ question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is asked again in the morning. A question you skip is not asked again when you wake,
+and is taken up in the morning, asked only where it needs you (#5715). A question you skip is not asked again when you wake,
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
@@ -22904,21 +22947,21 @@ reads the whole night's report for you and puts to you only what in it needs you
 went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
 morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
 you so with your next message there and reads it then. That session then summarises its own night
-and offers what the overnight sessions proposed: new issues in one multi select picker, with the
-priority, labels and milestone each was proposed with so you can correct them, and new lessons one
-at a time. Nothing is filed and no lesson is added until you pick it. Ending sleep is the night's
+and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
+which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
 own morning to you, the one you woke it in at once and every other at its next minute (the same
 when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
-it held, and asks as pickers, one at a time, every question it noted overnight and every merge or
-deploy the night's lists held in it, so nothing you have to answer, decide or approve exists only
-in the report. Each session offers only its own repository's proposed issues, and the questions of
-sessions that have since closed there (#1286); the session that ended sleep also offers the
-lessons and anything that names no repository. Each repository's proposals are claimed for the
-night (`~/.claude/state/sleep/offered/`), so no two sessions offer them.
+it held, and asks every question and held merge or deploy that needs you, settling the rest on its
+own recommendation, so nothing you have to answer, decide or approve exists only
+in the report. Each session files only its own repository's proposed issues, and takes up the questions
+of sessions that have since closed there (#1286); the session that ended sleep also takes up what
+names no repository: it files the issues, puts the lessons to you, and asks only the questions that
+need you. Each repository's proposals are claimed for the night
+(`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and offers them once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -22927,7 +22970,7 @@ review (#1283).
 
 **Waking one session.** Type `/wake-here` in a session to take only that session out of sleep mode
 (#4437). It asks you questions and delivers to you again, its band shows AWAKE HERE, what it held
-overnight is put to you once in a turn of its own, and the "end sleep mode" step comes off its own
+overnight is taken up once in a turn of its own, asking you only what needs you, and the "end sleep mode" step comes off its own
 card. If it was working the night's queue it stops and gives back the issue it had claimed, and the
 night's report says so. Every other session sleeps on and the Mac stays awake for them. The night
 still ends for everyone at noon ET, or with `/wake` or "I'm up" typed in any session, that one
@@ -23091,7 +23134,8 @@ why; another repository carries on from its own record. The morning report start
 each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
 wake), what is still held after a failure and what was let past it. A failed or unconfirmed
 deploy, one whose check was skipped beside a check that failed, and
-a record of deploys that could not be read, are also the first things the morning asks Dan about.
+a record of deploys that could not be read, are also the first rows of the morning, asked only where
+one needs him (#5715).
 A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
@@ -23145,7 +23189,10 @@ The morning after, every row that needs Dan is asked in one picker (#4561): tick
 merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
 a second picker that reads the page back before anything is done. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
-is told to him in one line and not asked. Each report says how many pickers the morning before it
+is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
+or because it was already put to him or is a noted question during an interview he asked for:
+any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
+was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
 asked, and lists it under Needs a look when one session asked more than two.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
@@ -23174,8 +23221,8 @@ with no record, passed. The suites that are about where the record is found unse
 ## The architecture pass
 
 `/architecture-pass` (`payload/skills/architecture-pass/`, #1504) is a read only pass over one
-repository that finds structural problems no single pull request can see, and proposes issues for
-them to Dan one picker question at a time, filing only what he picks. It runs only when Dan types
+repository that finds structural problems no single pull request can see, and files issues for
+them without asking, listing them under "Decided for you" (#5715). It runs only when Dan types
 it, never on a schedule or overnight, and suggests monthly: each repo's last pass date is kept on
 this Mac in `~/.claude-architecture-pass/last-pass.json`, outside `~/.claude` so the sync never
 carries or deletes it (an unreadable file is an error, never read as no passes).
