@@ -307,7 +307,7 @@ const confirm = async ($: EngineInterface, rec: Rec, live: Live | null): Promise
   return true
 }
 
-let toldNoLabel = false
+const toldNoLabel = new Set<'set' | 'drop'>()
 const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
   const wanted = name || undefined
   let why: string | undefined
@@ -318,8 +318,9 @@ const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
     why = errText(err)
   }
   if (why === undefined) return true
-  if (!toldNoLabel) {
-    toldNoLabel = true
+  const step = name ? 'set' : 'drop'
+  if (!toldNoLabel.has(step)) {
+    toldNoLabel.add(step)
     $.ui.log(
       name
         ? `${WHO} could not give Claude Code this session's name for its next Remote Control entry (${why}), so after an account switch the app may show "Chat on" and the computer's name.`

@@ -18908,21 +18908,21 @@ this Mac says which account a conversation belongs to. A message that arrives be
 seen the new entry carries the name itself. An entry that opened before the label was set (a
 session resumed under another account) is left alone, since the title made from its first message
 says more than the computer's name. The name is made fresh, with one Haiku call and no retry, only
-for a session that has none at a switch. Where the record shows a placeholder where the session had
-a name (`nameSource` is `derived`), the known name is set again as it was. A label Claude Code
-refuses is said once. A session with no name clears the label it was started with, and
-`hooks/session-label-unset.sh` (SessionStart, tests in `hooks/test-session-label-unset.sh`) keeps
-it out of every Bash command, so a Claude session started from another one's command never opens
-under that one's name. A running turn holds all of this back as it does the first name. The same
-look is what records the session's name and account, so a rename from the phone is picked up within
-15 seconds, and stops a first name still to come. The session after a `/clear`, or one resumed
-inside a running session, is followed from its first event; it is still not named by itself, only
-at its next new entry under another account. The entry and account last handled are kept in the
-session's state, and the account in its store for the newest 2,000 sessions, so a session resumed
-under another account counts as switched. Where the record cannot be read, or has never named an
-entry, it names the session 45 seconds after `modkit.login` instead and says so once. On 2.1.358
-the built in `/rename` gives a mod no answer text, so the record is also what confirms a new name
-took. Checks that keep failing are said once.
+for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
+in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
+Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
+started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
+`hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
+started from another one's command never opens under that one's name. A running turn holds all of
+this back as it does the first name. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
+The session after a `/clear`, or one resumed inside a running session, is followed from its first
+event; it is still not named by itself, only at its next new entry under another account. The entry
+and account last handled are kept in the session's state, and the account in its store for the
+newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
+record cannot be read, or has never named an entry, it names the session 45 seconds after
+`modkit.login` instead and says so once. On 2.1.358 the built in `/rename` gives a mod no answer
+text, so the record is also what confirms a new name took. Checks that keep failing are said once.
 
 </td><td>
 

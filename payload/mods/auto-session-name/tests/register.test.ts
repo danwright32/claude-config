@@ -1267,6 +1267,17 @@ test('an inherited name that cannot be dropped is said as what it is (#5752)', w
   expect(w.logs[0]).toContain('could not drop the name of the session this one was started from')
 })
 
+test('a name refused after an inherited one could not be dropped is said too, each once (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1', name: 'repo-7f', nameSource: 'derived' }, label: 'The outer session', labelFails: true })
+  await start($, w)
+  await looks(w)
+  w.live = { bridgeSessionId: 'e1', name: 'Kitchen shelf paint order', nameSource: 'user' }
+  await looks(w)
+  await looks(w)
+  expect(w.logs.length).toBe(2)
+  expect(w.logs[1]).toContain("could not give Claude Code this session's name")
+})
+
 test('a claude -p run leaves the label alone (#5752)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1', name: 'x', nameSource: 'user' }, label: 'The outer session' })
   await start($, w, false)
@@ -1561,6 +1572,27 @@ test('after /clear the new session is not named by itself, and is named at the n
   opens(w, 'e2')
   await looks(w)
   expect(args(w)).toEqual(['First name', 'Second name'])
+})
+
+test('R3: a fresh name that fails at a switch costs one Haiku call and is not tried again (#5752)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name', { failed: 'api-error' }, 'Third name'] })
+  await named($, w)
+  w.id = 's2'
+  opens(w, 'e1', { name: 'repo-7f', nameSource: 'derived' })
+  await send($, 'Something new to work on')
+  await looks(w)
+  w.account = OTHER
+  opens(w, 'e2')
+  await looks(w)
+  for (let k = 0; k < 2; k++) {
+    await turnEnds($)
+    await w.clock.settle()
+  }
+  await looks(w)
+  expect(w.prompts.length).toBe(2)
+  expect(args(w)).toEqual(['First name'])
+  expect(w.logs.length).toBe(1)
+  expect(w.logs[0]).toContain("It won't try again")
 })
 
 test('after /clear a name Dan typed is still kept word for word at the next new entry under another account (#5752)', withKit, async ($, on) => {
