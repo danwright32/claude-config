@@ -209,7 +209,10 @@ LOOK
 reset; mkdir -p "$D"; printf 'until %s\nwhy boom\n' "$((T + 100))" > "$D/breaker"
 check_eq "#5757 lib/merge-line-breaker.sh reads a breaker by itself, with none of what runs the line's script" \
   "standing|$((T + 100))|$DAY|Its breaker file records this reason: boom.|" "$(bash "$WORKDIR/look.sh" "$DIR/lib/merge-line-breaker.sh" "$MWR_LINE_DIR" "$T" 2>&1)"
-mkdir -p "$WORKDIR/alone"; cp "$DIR/lib/merge-ahead-call.sh" "$WORKDIR/alone/"
+mkdir -p "$WORKDIR/alone"
+installed="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORKDIR/alone" merge-ahead-call.sh 2>&1)"; irc=$?
+check_eq "#5757 the helper installs with what it sources: ${installed:0:300}" "0" "$irc"
+rm "$WORKDIR/alone/merge-line-breaker.sh"
 check_eq "#5757 the helper refuses to load without it, so a run says the line cannot be run" "99" "$(bash "$WORKDIR/look.sh" "$WORKDIR/alone/merge-ahead-call.sh" "$MWR_LINE_DIR" "$T" >/dev/null 2>&1; echo $?)"
 
 # =================================================================================================

@@ -595,7 +595,10 @@ check_eq "#4830 Python: ... for the same reset" "562 after 1|" "$(sleeps)"
 #     leaves nothing that is read as an answer.
 # =================================================================================================
 check_eq "#5757 a reader that keeps no checkpoint loads none of its code, nor the pid lock it takes" "" "$(run_sh 'declare -F gha_checkpoint_open gha_checkpoint_release take_pid_lock pid_running')"
-mkdir -p "$WORKDIR/alone"; cp "$CKPT_LIB" "$WORKDIR/alone/"
+mkdir -p "$WORKDIR/alone"
+installed="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORKDIR/alone" gh-allowance-checkpoint.sh 2>&1)"; irc=$?
+check_eq "#5757 the checkpoint installs with what it sources: ${installed:0:300}" "0" "$irc"
+rm "$WORKDIR/alone/gh-allowance.sh"
 check_eq "#5757 the checkpoint refuses to load with no floor beside it" "99" "$(RUN_LIB="$WORKDIR/alone/gh-allowance-checkpoint.sh" run_sh 'gha_checkpoint_open k k' >/dev/null; echo $?)"
 RUN_LIB="$CKPT_LIB"
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]' $'core 3998 5000 1796938557 -\t[3]'
