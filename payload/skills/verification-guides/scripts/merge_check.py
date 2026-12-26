@@ -2103,7 +2103,7 @@ def need(slug, number, gh=_gh, home=None, merged_at=None):
                  " %ssend the merge, and ask him the"
                  " question its refusal gives." % (_named(out["held_areas"]), "first settle everything else named here,"
                                                     " since no question is given until then, its pictures included where it needs them, and only then "
-                                                    if owed or out["run_areas"] else ""))
+                                                    if out["run_areas"] or (owed and out["mode"] == "block") else ""))
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"

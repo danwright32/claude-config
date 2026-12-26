@@ -824,10 +824,12 @@ It says nothing about the app and is never a pass. The builder gives the run a w
 rewords the check, and runs again. What the run did see and found wrong is a `fail`, however little
 of the check was left to see.
 
-The merge check refuses all three and the tally counts them apart (claude-config#5697): a check or a
+In `mode: block` the merge check refuses all three; in `mode: warn` it names them and merges, except
+where a check this pull request rewrites waits on Dan (`held_areas`, below). The tally counts them
+apart either way (claude-config#5697): a check or a
 done when item the app fails is `failing-record`, a check blamed on the guide is `guide-fault`, and
-one the run could not reach is `check-unreached`. Each refusal names its own checks and the step that
-mends it.
+one the run could not reach is `check-unreached`. Each names its own checks and the step that mends
+it.
 
 A check keeps its number when it is edited, a new check takes the next free number, and retiring a
 check is a pull request of its own saying why. When code moves, its area's `owns` patterns move
@@ -1070,9 +1072,10 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
   merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
   `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
-  wording of a check. Settle everything else `say` names first, since the refusal gives no picker
-  until then (missing pictures count where `screenshots.mode` is block), then send the merge and ask
-  him with the picker its refusal gives.
+  wording of a check. The refusal gives no picker while something else holds the merge: in `mode:
+  block` anything else `say` names, in `mode: warn` a run still owed, and in both pictures that are
+  missing where `screenshots.mode` is block. Settle that first, then send the merge and ask him with
+  the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the

@@ -186,13 +186,23 @@ class WhatNeedSays(tm.Need):
         self.assertIn("in either mode", out["say"])
         self.assertNotIn("first settle", out["say"])
 
-    def test_with_something_else_owed_it_says_to_settle_that_before_the_merge_is_sent(self):
+    def test_in_block_mode_with_something_else_owed_it_says_to_settle_that_before_the_merge_is_sent(self):
         self.post(failing())
+        self.areas["mode"] = "block"
         self.files.append({"filename": "nobody/owns/this.ts", "status": "added"})
         out = self.need()
         self.assertEqual(out["held_areas"], ["invoices"])
         self.assertIn("nobody/owns/this.ts", out["say"])
         self.assertIn("first settle everything else", out["say"])
+
+    def test_in_warn_mode_what_does_not_hold_the_merge_is_not_said_to_come_first(self):
+        self.post(failing())
+        self.areas["mode"] = "warn"
+        self.files.append({"filename": "nobody/owns/this.ts", "status": "added"})
+        out = self.need()
+        self.assertEqual((out["mode"], out["held_areas"]), ("warn", ["invoices"]))
+        self.assertIn("nobody/owns/this.ts", out["say"])
+        self.assertNotIn("first settle everything else", out["say"])
 
     def test_wording_changed_since_the_run_needs_a_run(self):
         self.f.receipt(tm.RID_OLD, tm.OLD)
