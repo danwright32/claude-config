@@ -4,11 +4,6 @@ import { AREA_DIR_ENV, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, SETTLE_MINUTES,
 import { SWEEP_MS } from '../hooks/rules.ts'
 import { APP, DIR, ERRORS, KIT, LOG, REASON, SLACK, T0, bash, decide, decidedLine, edit, ghLists, refusal, said, world, type R } from './world.ts'
 
-// The area check line a pull request description carries (#1510): every file decided on the branch
-// (and merge base) the pull request is made from has one line, `Area check: <file>: <decision>,
-// <reason>`, checked on gh pr create, gh pr edit and gh pr merge. The decisions come from this Mac's
-// log and the decision files its rotation keeps (#2143); a log that cannot be read is said, never read as none.
-
 const A = 'Area check: src/a.ts: proceed, it only renames one local variable inside a function'
 const B = 'Area check: src/b.ts: fold, Refs #41'
 const seedAB = (w: ReturnType<typeof world>) => {
