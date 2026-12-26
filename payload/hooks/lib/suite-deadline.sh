@@ -165,8 +165,10 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   local limit="${SUITE_WALL_TIMEOUT-${1:-$SUITE_WALL_DEFAULT}}" poll="${SUITE_WALL_POLL:-2}" started="${SUITE_WALL_STARTED:-}"
   local isolated="" scale
   local pidfile="${SUITE_WALL_PIDFILE:-}" record="${SUITE_WALL_RECORD:-}"
+  [ "${SUITE_WALL_RECORD_OF:-}" = "$0" ] || record=""
   scale="$(suite_deadline_scale)" || return 2
-  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE SUITE_WALL_RECORD
+  unset SUITE_WALL_TIMEOUT SUITE_WALL_POLL SUITE_WALL_STARTED SUITE_WALL_PIDFILE SUITE_WALL_SCALE SUITE_WALL_RECORD \
+    SUITE_WALL_RECORD_OF
   _suite_deadline_label="$(basename "$0")"
   # Refused rather than guessed at. This decides whether a suite is killed, and an unreadable value
   # must not quietly mean either "never" or "at once" (L50).

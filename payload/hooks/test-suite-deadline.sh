@@ -109,7 +109,7 @@ mk_armed "$TMPROOT/overrun.sh" "out=\"\$(bash '$HOLDER' '$TMPROOT/overrun.child'
 # On a quiet machine, so what this judges is the deadline and never how busy the Mac running it is.
 LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
 SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/overrun.wd" \
-SUITE_WALL_RECORD="$TMPROOT/overrun.watch" \
+SUITE_WALL_RECORD="$TMPROOT/overrun.watch" SUITE_WALL_RECORD_OF="$TMPROOT/overrun.sh" \
   bash "$TMPROOT/overrun.sh" > "$TMPROOT/overrun.out" 2>&1 &
 ov=$!
 ALL_PIDS="$ALL_PIDS $ov"
@@ -574,7 +574,11 @@ case "$bl_out" in
   *) check "#444 and the refusal names the value" "out=$bl_out" ;;
 esac
 # 0 is off, and off means no watchdog at all rather than one that never fires.
-off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" SUITE_WALL_RECORD="$TMPROOT/off.watch" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" SUITE_WALL_RECORD="$TMPROOT/off.watch" SUITE_WALL_RECORD_OF="$TMPROOT/quick.sh" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+SUITE_WALL_TIMEOUT=0 SUITE_WALL_RECORD="$TMPROOT/other.watch" SUITE_WALL_RECORD_OF="$TMPROOT/the-suite-that-started-it.sh" bash "$TMPROOT/quick.sh" > /dev/null 2>&1
+[ ! -e "$TMPROOT/other.watch" ] \
+  && check "#5699 a suite never writes a watchdog record handed to the suite that started it" ok \
+  || check "#5699 a suite never writes a watchdog record handed to the suite that started it" "it wrote: $(cat "$TMPROOT/other.watch")"
 [ "$off_rc" -eq 0 ] && [ ! -e "$TMPROOT/off.wd" ] \
   && check "#444 a limit of 0 turns the deadline off and starts no watchdog" ok \
   || check "#444 a limit of 0 turns the deadline off and starts no watchdog" "exit=$off_rc out=$off_out pidfile=$(cat "$TMPROOT/off.wd" 2>/dev/null)"

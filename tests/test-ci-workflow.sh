@@ -2347,6 +2347,7 @@ wf_number(){ # wf_number <lines> <name> -> the whole number a `name: N` line set
 }
 shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t<ok, or why not>" per rule
   local code deal parts triggers missing="" line first secs cap mins scale wall wall_default st stall rst rstall o
+  local sc_copy_suffix="\${{ matrix.copy > 1 && format('-copy-{0}', matrix.copy) || '' }}"
   code="$(code_of "$1")"
   deal="$(wf_job_block "$1" deal)"
   parts="$(wf_job_block "$1" parts)"
@@ -2490,6 +2491,7 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
     && grep -qF 'SUITES: ${{ inputs.suites }}' <<< "$deal" && grep -qF 'COPIES: ${{ inputs.copies }}' <<< "$deal" \
     && grep -qF 'copies: ${{ steps.deal.outputs.copies }}' <<< "$deal" \
     && grep -qF 'copy: ${{ fromJSON(needs.deal.outputs.copies) }}' <<< "$parts" \
+    && [ "$(grep -cF -e "$sc_copy_suffix" <<< "$parts")" -ge 3 ] \
     && grep -qE '^[[:space:]]+suites:[[:space:]]*$' <<< "$o" && grep -qE '^[[:space:]]+copies:[[:space:]]*$' <<< "$o" \
     && printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tok\n' \
     || printf '#5699 run by hand it runs the named suites alone as one part, in as many copies as asked\tthe suites or copies input, the named deal, or the copy in the matrix is missing\n'
@@ -2528,7 +2530,7 @@ shifted_clock_rules(){ # shifted_clock_rules <workflow> <tests.yml> -> "<rule>\t
      && grep -qF 'RUN_ID: ${{ github.event.workflow_run.id }}' <<< "$rjob" \
      && grep -qF 'bash tools/report-shifted-clock.sh failed "$RUNNER_TEMP/shifted-clock-report"' <<< "$rjob" \
      && ! grep -qE 'shifted-clock\.sh (run|suites|build)|run-all-tests|tests/test-|/test-' <<< "$rcode" \
-     && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}.md' <<< "$parts" \
+     && grep -qF 'SHIFTED_CLOCK_REPORT: ${{ runner.temp }}/shifted-clock-report/part-${{ matrix.part }}${{ matrix.copy > 1 && format('"'"'-copy-{0}'"'"', matrix.copy) || '"''"' }}.md' <<< "$parts" \
      && grep -qF 'name: shifted-clock-report-${{ matrix.part }}' <<< "$parts"; then
     printf '#4987 a failing night on main is reported into one issue, by a workflow that writes to issues alone and runs no suite\tok\n'
   else
@@ -2573,6 +2575,8 @@ else
   }
   sed '/shifted-clock.sh named /d' "$SHIFTED" > "$TMPROOT/sc-nonamed.yml"
   sc_refuses "a run by hand with no named deal" "$TMPROOT/sc-nonamed.yml" "runs the named suites alone"
+  sed "s/\${{ matrix.copy > 1 && format('-copy-{0}', matrix.copy) || '' }}//" "$SHIFTED" > "$TMPROOT/sc-samecopy.yml"
+  sc_refuses "copies whose summaries and outputs share one name" "$TMPROOT/sc-samecopy.yml" "runs the named suites alone"
   sed '/shifted-clock.sh left /d' "$SHIFTED" > "$TMPROOT/sc-noleft.yml"
   sc_refuses "a part that keeps nothing of what was left running" "$TMPROOT/sc-noleft.yml" "keeps every suite's output"
   awk '{ print } /^on:[[:space:]]*$/ { print "  push:" }' "$SHIFTED" > "$TMPROOT/sc-push.yml"

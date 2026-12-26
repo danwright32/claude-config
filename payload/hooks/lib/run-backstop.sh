@@ -2,7 +2,7 @@
 set -uo pipefail
 
 runner="${1:-}"; work="${2:-}"; after="${3:-}"; poll="${4:-}"; reserve="${5:-}"; what="${6:-}"
-kill_tree="${7:-}"; pidfile="${8:-}"
+kill_tree="${7:-}"; pidfile="${8:-}"; at="${9:-}"
 case "$runner:$after:$reserve" in
   *[!0-9:-]*|:*|*::*|*:) echo "run-backstop: needs the runner's pid, the seconds until it fires and the reserve, as whole numbers (got '$runner' '$after' '$reserve')" >&2; exit 2 ;;
 esac
@@ -17,6 +17,7 @@ nap(){ sleep "$poll" < /dev/null > /dev/null 2>&1; }
 
 run_clock 2>/dev/null || { echo "run-all-tests: the backstop could not read the run clock, $RUN_CLOCK_FILE, so no suite will be stopped before the deadline." >&2; exit 1; }
 fire_at=$(( _rc_now + after ))
+case "$RUN_CLOCK_KIND:$at" in file:[0-9]*) case "$at" in *[!0-9]*) ;; *) fire_at="$at" ;; esac ;; esac
 while alive; do
   if run_clock 2>/dev/null && [ "$_rc_now" -ge "$fire_at" ]; then break; fi
   nap
@@ -25,18 +26,19 @@ alive || exit 0
 : > "$work/backstop.fired"
 
 watch_sentence(){
-  local rec="" clock="" started="" limit="" fired="" now
+  local rec="" clock="" read_at="" started="" limit="" fired="" now
   [ -s "$2" ] && rec="$(cat "$2" 2>/dev/null)"
   if [ -z "$rec" ]; then
     printf '%s armed no wall clock of its own, so nothing else would have stopped it.' "$1"
     return
   fi
-  clock="$(printf '%s' "$rec" | sed -n 's/.*clock=\([0-9]*\).*/\1/p')"
+  read_at="$(printf '%s' "$rec" | sed -n 's/.*clock=\([0-9]*\).*/\1/p')"
+  clock="$(stat -c %Y "$2" 2>/dev/null || stat -f %m "$2" 2>/dev/null)"
   started="$(printf '%s' "$rec" | sed -n 's/.*started=\([0-9]*\).*/\1/p')"
   limit="$(printf '%s' "$rec" | sed -n 's/.*limit=\([0-9]*\).*/\1/p')"
   case "$rec" in *fired*) fired=1 ;; esac
   now="$(date +%s)"
-  case "$clock$started$limit" in
+  case "$clock$read_at$started$limit" in
     ''|*[!0-9]*) printf 'its own wall clock'"'"'s watchdog left a record this could not read: %s' "$rec"; return ;;
   esac
   if [ "$limit" -eq 0 ]; then
@@ -44,7 +46,7 @@ watch_sentence(){
   elif [ -n "$fired" ]; then
     printf 'the watchdog of its own %ss wall clock fired %ss ago, and the suite is still running.' "$limit" "$(( now - clock ))"
   else
-    printf 'the watchdog of its own %ss wall clock last read the clock %ss ago, %ss into that limit.' "$limit" "$(( now - clock ))" "$(( clock - started ))"
+    printf 'the watchdog of its own %ss wall clock last read the clock %ss ago, %ss into that limit.' "$limit" "$(( now - clock ))" "$(( read_at - started ))"
   fi
 }
 
@@ -69,10 +71,14 @@ while alive; do
   for lane in "$work"/*.lane; do
     [ -e "$lane" ] || continue
     idx="${lane##*/}"; idx="${idx%.lane}"
-    [ -e "$work/$idx.rc" ] && continue
+    [ -e "$work/$idx.ended" ] && continue
     IFS="$(printf '\t')" read -r lpid began suite < "$lane" || continue
     case "$lpid" in ''|*[!0-9]*) continue ;; esac
     if [ ! -e "$work/$idx.stopped" ]; then
+      pids="$(pgrep -P "$lpid" 2>/dev/null | tr '\n' ' ')"
+      [ -e "$work/$idx.ended" ] && continue
+      [ -n "${pids// /}" ] || continue
+      printf '%s\n' "$pids" > "$work/$idx.stop-pids"
       name="${suite##*/}"
       ran=""
       run_clock 2>/dev/null && case "$began" in ''|*[!0-9]*) ;; *) ran=", $(( _rc_now - began ))s after it started" ;; esac
@@ -80,7 +86,13 @@ while alive; do
       echo "run-all-tests: BACKSTOP: $name was still running ${reserve}s before $what, so it was stopped$ran, and the run reports it as failed rather than being cancelled with no word. $(watch_sentence "$name" "$work/$idx.watch") What it was running:"
       tree "$lpid" | sed 's/^/    /'
     fi
-    [ -f "$kill_tree" ] && bash "$kill_tree" "$lpid" 2>/dev/null
+    pids=""; read -r pids < "$work/$idx.stop-pids" 2>/dev/null
+    for p in $pids; do
+      case "$p" in ''|*[!0-9]*) continue ;; esac
+      kill -STOP "$p" 2>/dev/null
+      [ -f "$kill_tree" ] && bash "$kill_tree" "$p" 2>/dev/null
+      kill -9 "$p" 2>/dev/null
+    done
   done
   nap
 done

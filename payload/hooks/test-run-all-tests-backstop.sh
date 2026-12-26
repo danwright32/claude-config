@@ -77,6 +77,51 @@ bp="$(cat "$R/backstop.pid" 2>/dev/null)"
 check "the backstop recorded its pid" "$(case "$bp" in (''|*[!0-9]*) echo "it recorded '$bp'" ;; (*) echo ok ;; esac)"
 case "$bp" in ''|*[!0-9]*) ;; *) check "the backstop is gone once the run has ended" "$(kill -0 "$bp" 2>/dev/null && echo "pid $bp is still running" || echo ok)" ;; esac
 
+REAL_SLEEP="$(command -v sleep)"; REAL_CAT="$(command -v cat)"
+FROZEN="$TMPROOT/frozen-bin"; mkdir -p "$FROZEN"
+cat > "$FROZEN/sleep" <<EOF
+#!/bin/sh
+if ps -o args= -p "\$PPID" 2>/dev/null | grep -q 'lib/run-backstop.sh'; then
+  printf 'FAKETIME=%s FAKETIME_DONT_FAKE_MONOTONIC=%s FAKE_UTIME=%s LD_PRELOAD=%s\n' "\${FAKETIME-unset}" "\${FAKETIME_DONT_FAKE_MONOTONIC-unset}" "\${FAKE_UTIME-unset}" "\${LD_PRELOAD-unset}" > "$TMPROOT/backstop-env"
+  [ -z "\${FAKETIME:-}" ] || exec "$REAL_SLEEP" "\${FROZEN_SLEEP_S:-60}"
+fi
+exec "$REAL_SLEEP" "\$@"
+EOF
+chmod +x "$FROZEN/sleep"
+R="$TMPROOT/preload"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
+  PATH="$FROZEN:$PATH" FAKETIME=-1d FAKETIME_DONT_FAKE_MONOTONIC=1 FAKE_UTIME=1)"; code=$?
+has "under the shifted clock's settings, whose sleep in the backstop never returns, the backstop still stops the suite" "run-all-tests: BACKSTOP: test-hangs.sh was still running" "$out"
+check "... before it finished its work" "$([ ! -e "$R/hangs-finished" ] && echo ok || echo "the fixture wrote its marker, so the backstop never fired")"
+has "... because the backstop runs with none of the shifted clock's settings" "FAKETIME=unset FAKETIME_DONT_FAKE_MONOTONIC=unset FAKE_UTIME=unset LD_PRELOAD=unset" "$(cat "$TMPROOT/backstop-env" 2>/dev/null)"
+
+SLOWCAT="$TMPROOT/slow-cat-bin"; mkdir -p "$SLOWCAT"
+cat > "$SLOWCAT/cat" <<EOF
+#!/bin/sh
+case "\$*" in *.stopped*) "$REAL_SLEEP" "\${SLOW_CAT_S:-2}" ;; esac
+exec "$REAL_CAT" "\$@"
+EOF
+chmod +x "$SLOWCAT/cat"
+R="$TMPROOT/race"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
+  HOOK_TESTS_RESULTS="$R/results" PATH="$SLOWCAT:$PATH")"
+has "the backstop stops only the suite, never the lane's own work after it, so the stop line still reaches the kept output" \
+  "STOPPED BY THE RUN: test-hangs.sh" "$(cat "$R"/results/*test-hangs.sh.out 2>/dev/null)"
+
+R="$TMPROOT/recheck"; C="$R/clock"; mkdir -p "$R"
+printf '100.00 5.00\n' > "$C"
+mk_hanging "$R/suites" hangs "$C" "$R/hangs-finished"
+printf '#!/usr/bin/env bash\nprintf x >> "%s"\nprintf "FAIL: it fails\\nSUITE-RESULT passed=0 failed=1\\n"\nexit 1\n' "$R/fails-ran" > "$R/suites/test-fails.sh"
+chmod +x "$R/suites/test-fails.sh"
+out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=150 \
+  HOOK_TESTS_BUDGET=2 HOOK_TESTS_JOBS=2 HOOK_TESTS_FLAKE_RECHECK=1)"
+check "no flake recheck starts once the backstop has fired" "$([ "$(cat "$R/fails-ran" 2>/dev/null)" = x ] && echo ok || echo "test-fails.sh ran '$(cat "$R/fails-ran" 2>/dev/null)' times by mark: ${out:0:1500}")"
+has "... and the suite not rechecked says why" "not rechecked: the run's backstop had fired" "$out"
+
 R="$TMPROOT/watched"; C="$R/clock"; mkdir -p "$R"
 printf '100.00 5.00\n' > "$C"
 mk_hanging "$R/suites" watched "$C" "$R/watched-finished" arm
@@ -105,6 +150,15 @@ has "... saying so" "the work folder '$TMPROOT/no-such-work' is not there" "$out
 W="$TMPROOT/gone-runner"; mkdir -p "$W"; printf '100.00 5.00\n' > "$W/clock"
 sh -c 'exit 0' & gone=$!; wait "$gone"
 out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x 2>&1)"; code=$?
+. "$DIR/lib/hang-wait.sh"
+W2="$TMPROOT/late-start"; mkdir -p "$W2"; printf '5000.00 5.00\n' > "$W2/clock"
+"$REAL_SLEEP" 300 & holder=$!
+HOOK_TESTS_RUN_CLOCK="$W2/clock" bash "$DIR/lib/run-backstop.sh" "$holder" "$W2" 850 0.1 150 x x "" 950 > /dev/null 2>&1 &
+late=$!
+hang_wait '[ -e "$W2/backstop.fired" ] || ! kill -0 "$late" 2>/dev/null'
+check "a backstop that starts after the run clock has moved past the firing time the runner set still fires" \
+  "$([ -e "$W2/backstop.fired" ] && echo ok || echo "it did not fire: $(ls "$W2")")"
+kill "$late" "$holder" 2>/dev/null; wait "$late" "$holder" 2>/dev/null
 check "lib/run-backstop.sh whose runner has already ended stops nothing and ends" "$([ "$code" -eq 0 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code, fired: $(ls "$W")")"
 
 echo "  $pass passed, $fail failed"

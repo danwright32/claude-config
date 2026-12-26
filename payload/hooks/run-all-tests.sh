@@ -451,9 +451,9 @@ if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-r
 suite_start(){
   [ -z "$GHR_CHECK" ] || ghr_arm "$1" "$4"
   if [ "${5:-}" = recheck ]; then
-    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="$3.watch" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="$3.watch" SUITE_WALL_RECORD_OF="$1" bash "$1" > "$3" 2>&1
   else
-    HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="${3%.out}.watch" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="${3%.out}.watch" SUITE_WALL_RECORD_OF="$1" bash "$1" > "$3" 2>&1
   fi
 }
 
@@ -2050,8 +2050,11 @@ LIVECOPY
   [ -z "$GHR_CHECK" ] || ghr_named "${suites[@]}"
   if [ -n "$RUN_DEADLINE" ] && [ -n "$BACKSTOP_TOLD" ]; then
     _bs_after=$(( RUN_DEADLINE - $(run_now) - BACKSTOP_RESERVE ))
-    ( set -m; HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_FILE" bash "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" \
-        "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$BACKSTOP_PIDFILE" < /dev/null &
+    _bs_at=""
+    [ "$RUN_CLOCK_KIND" != file ] || { run_clock 2>/dev/null && _bs_at=$(( _rc_now + _bs_after )); }
+    ( set -m; env -u LD_PRELOAD -u FAKETIME -u FAKETIME_DONT_FAKE_MONOTONIC -u FAKE_UTIME \
+        HOOK_TESTS_RUN_CLOCK="$RUN_CLOCK_FILE" bash "$SELF_DIR/lib/run-backstop.sh" "$$" "$WORK" "$_bs_after" \
+        "$BACKSTOP_POLL" "$BACKSTOP_RESERVE" "$DEADLINE_WHAT" "$RUNNER_KILL_TREE" "$BACKSTOP_PIDFILE" "$_bs_at" < /dev/null &
       echo "$!" > "$WORK/backstop.pid" )
     echo "run-all-tests: the backstop stops every suite still running ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, and starts none after that, so a suite that outlives its own wall clock fails by name before the run is cut off."
   fi
@@ -2102,6 +2105,7 @@ LIVECOPY
     ( run_clock; _run_at="$_rc_now"
       printf '%s\t%s\t%s\n' "$(exec sh -c 'echo $PPID')" "$_run_at" "$suite" > "$WORK/$idx.lane"
       suite_start "$suite" "${LANES[$lane]}" "$WORK/$idx.out" "$WORK/$idx.ghrec"; _src=$?
+      : > "$WORK/$idx.ended"
       [ ! -e "$WORK/$idx.stopped" ] || cat "$WORK/$idx.stopped" >> "$WORK/$idx.out"
       # Less any time it said it spent waiting for a lock another run held (#1297): that is the
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
@@ -2591,6 +2595,8 @@ run-all-tests: this suite left no exit status, so it was killed or never started
       _fl_skip=""
       if [ "$FLAKE_RECHECK" = "1" ] && [ -n "$stopped_by_backstop" ]; then
         _fl_skip=" (not rechecked: the run's backstop stopped it)"
+      elif [ "$FLAKE_RECHECK" = "1" ] && [ -e "$WORK/backstop.fired" ]; then
+        _fl_skip=" (not rechecked: the run's backstop had fired ${BACKSTOP_RESERVE}s before $DEADLINE_WHAT, so no suite is started)"
       elif [ "$FLAKE_RECHECK" = "1" ] && [ -n "$RUN_DEADLINE" ]; then
         _fl_left=$(( RUN_DEADLINE - DEADLINE_RESERVE - $(run_now) ))
         if [ "$_fl_left" -le 0 ]; then
