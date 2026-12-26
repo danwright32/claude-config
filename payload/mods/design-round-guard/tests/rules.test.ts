@@ -5162,6 +5162,57 @@ test('#5709: checksRespelled respells a plain bash only where its option cluster
   for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
 })
 
+test('#5709: checksRespelled reads an option cluster once however long it is: a run of n with no blank after it takes about as long as a check of the same length that is respelled, each timed in the same run before and after it and never against a figure in seconds, and what is respelled is what the pattern this reading replaced matched', () => {
+  const N = 40_000
+  const yard = `bash -${'x'.repeat(N - 1)}n t.sh`
+  const timed = (text: string, want: string) => {
+    const start = performance.now()
+    const got = checksRespelled(text)
+    const took = performance.now() - start
+    if (got !== want) throw new Error(`a text of ${text.length} characters was not read as it should be`)
+    return took
+  }
+  const yardstick = () => [0, 1, 2].map(() => timed(yard, `/bin/${yard}`)).sort((a, b) => a - b)[1] as number
+  yardstick()
+  const subjects: [string, string][] = [
+    ['a run of n to the end', `bash -${'n'.repeat(N)}`],
+    ['a run of n before a semicolon', `bash -${'n'.repeat(N)};`],
+    ['a run of n before a letter that is no option', `bash -${'n'.repeat(N)}s t.sh`],
+    ['a cluster of x, then a run of n to the end', `bash -x -${'n'.repeat(N)}`],
+  ]
+  const read: { name: string; timesTheYardstick: number; within: boolean }[] = []
+  for (const [name, text] of subjects) {
+    const before = yardstick()
+    const took = Math.min(...[0, 1, 2].map(() => timed(text, text)))
+    const after = yardstick()
+    expect(Math.min(before, after)).toBeGreaterThan(0)
+    const slower = Math.max(before, after)
+    read.push({ name, timesTheYardstick: Math.round((took / slower) * 10) / 10, within: took <= 20 * slower })
+  }
+  expect(read).toEqual(subjects.map(([name]) => ({ name, timesTheYardstick: expect.any(Number), within: true })))
+  const replaced = /^bash(?=(?:[ \t]+-[eux]+)*[ \t]+-[enux]*n[enux]*[ \t])/
+  let seed = 5709
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const pieces = [' ', ' ', '\t', ' -', ' -', '-', 'e', 'n', 'n', 'u', 'x', 'y', ';', ' -n ', ' -x ', ' -eu ', ' t.sh']
+  const wrong: string[] = []
+  let respelled = 0
+  for (let k = 0; k < 6000; k++) {
+    let text = 'bash'
+    for (let j = Math.floor(next() * 9); j >= 0; j--) text += pieces[Math.floor(next() * pieces.length)] as string
+    const got = checksRespelled(text).startsWith('/bin/bash')
+    if (got !== replaced.test(text)) wrong.push(JSON.stringify(text))
+    if (got) respelled++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(respelled).toBeGreaterThan(300)
+  expect(6000 - respelled).toBeGreaterThan(300)
+})
+
 test('#5709: subscriptIsLive reads a word once, start to end, and answers as the pattern it replaced did on every word: a backtick anywhere, or a dollar sign with an opening square bracket after it on the same line', () => {
   const rows: [string, boolean][] = [
     ['', false],

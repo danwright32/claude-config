@@ -4614,6 +4614,19 @@ is given without the way and the failure is logged, never a pass and never the g
 could not check refusal: the guard suite makes each fail (the test world's `kitFails`) for the
 main session, a subagent and a check with no call id. What is held and what runs do not change.
 
+Only a pass outright earns the way (2026-12-25). A judgement can pass and still not be the end
+of it: a pass carrying `auto` runs only once `judge` has kept its record, and one carrying
+`watch` runs and is then judged by what a mod's hook file holds once it ran, undone and held
+where that changed what the mod draws. Neither is known before the respelled command is sent, so
+neither is promised, and the way says "runs unasked" only of a pass that carries neither. The
+build before gave the way on any pass, measured in the test world: a restore of changed words
+beside `bash -n tools/says.sh`, held only because its record could not be kept, was told to
+respell, and the respelled command was held for the same record; and a `sed` to a mod's hook file
+beside a check ran when respelled, was undone and was held. Three cases left without the way,
+each a row: a hold that is only for a record that could not be kept, a respelled command whose
+pass needs a record (it runs when sent respelled if the record is kept), and one whose pass
+reads a mod's hook file again.
+
 The walk ends on every input (2026-12-25). Only a space, a tab and a new line are blanks, as the
 shell reads them: a carriage return, a form feed, a vertical tab, a non-breaking space and the
 other 18 characters JavaScript calls white space are characters of a word. The build before
@@ -4642,6 +4655,18 @@ at 50,000, 4,952 at 100,000 and 20,716 at 200,000. `subscriptIsLive` reads the w
 words and 6,000 seeded random ones, the pattern kept in the test as the reference, so nothing it
 decides changes. On 200,000 characters of 20 other shapes (unclosed quotes, here documents never
 ended, comments, long option clusters) the respelling took 0 to 82 ms, read once each.
+
+Those 20 shapes missed one, which the next review found: the pattern for a plain check could
+match its required n at any n of a cluster, so a run of n with no blank after it was read again
+from each n, in time that grew with the square of its length. rules.ts `startsPlainCheck` now
+reads each cluster once, noting whether it holds an n, in place of the pattern. Its row judges no
+figure in seconds: a run of 40,000 n in four places is timed against a check of the same length
+that is respelled, the yardstick, read before and after it in the same run, and must take no
+more than 20 times the slower reading. On the pattern it took 120 to 215 times the yardstick; on
+the one pass reading 0.74 to 1.0 times, over 40 readings at a load average of 29 to 39. This follows
+the pattern of payload/hooks/lib/wall-yardstick.sh, which is a shell helper and is not called
+from a mod's tests. What is respelled is what the pattern matched, on 6,000 seeded random texts
+with the pattern kept in the test as the reference.
 
 The 4 recorded commands, replayed through the whole guard in its test world with this tree's
 text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:

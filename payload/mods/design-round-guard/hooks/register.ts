@@ -3110,7 +3110,8 @@ const withRespelling = async ($: EngineInterface, asks: SecondAsk, tool: string,
     const read = (line: string): Promise<readonly RunCommand[]> => kitPipeline($, asks, { command: line, cwd: at.cwd, home: at.home })
     const checks = respelledChecks(await read(command), await read(sent))
     if (checks.length === 0) return v
-    return 'pass' in (await judged($, asks, tool, { ...input, command: sent })) ? { missing: { ...v.missing, unread: [...v.missing.unread, respellWay(checks)] } } : v
+    const respelled = await judged($, asks, tool, { ...input, command: sent })
+    return 'pass' in respelled && !respelled.auto && !respelled.watch ? { missing: { ...v.missing, unread: [...v.missing.unread, respellWay(checks)] } } : v
   } catch (err) {
     $.ui.log(`design-round-guard: whether the command would run with its checks spelled /bin/bash could not be read, so the refusal does not say: ${message(err)}`, { to: 'debug' })
     return v

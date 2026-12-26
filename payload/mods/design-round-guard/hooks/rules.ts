@@ -2043,7 +2043,25 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
-const PLAIN_BASH_CHECK = /bash(?=(?:[ \t]+-[eux]+)*[ \t]+-[enux]*n[enux]*[ \t])/y
+const CHECK_LETTERS = 'enux'
+const INLINE_BLANK = ' \t'
+const startsPlainCheck = (text: string, from: number): boolean => {
+  let i = from
+  while (i < text.length) {
+    const blanks = i
+    while (i < text.length && INLINE_BLANK.includes(text[i] as string)) i++
+    if (i === blanks || text[i] !== '-') return false
+    const letters = ++i
+    let holdsN = false
+    while (i < text.length && CHECK_LETTERS.includes(text[i] as string)) {
+      if (text[i] === 'n') holdsN = true
+      i++
+    }
+    if (i === letters || i >= text.length || !INLINE_BLANK.includes(text[i] as string)) return false
+    if (holdsN) return true
+  }
+  return false
+}
 const LEADS_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
 const HEREDOC_START = /<<(-?)[ \t]*((?:\\[^\n]|'[^']*'|"[^"]*"|[^ \t\n;&|<>()'"\\])+)/y
 const SHELL_BLANK = ' \t\n'
@@ -2114,7 +2132,7 @@ export const checksRespelled = (command: string): string => {
       } while (i < command.length && !ENDS_A_WORD.includes(command[i] as string))
       i = Math.min(i, command.length)
       const word = command.slice(start, i)
-      out += atCommand && word === 'bash' && readAt(PLAIN_BASH_CHECK, command, start) ? '/bin/bash' : word
+      out += atCommand && word === 'bash' && startsPlainCheck(command, i) ? '/bin/bash' : word
       atCommand = atCommand && LEADS_A_COMMAND.has(word)
     }
     if (i <= at) throw new Error(`the respelling stopped moving at character ${at} of ${command.length}`)
