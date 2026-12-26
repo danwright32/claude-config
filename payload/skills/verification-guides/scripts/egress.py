@@ -584,7 +584,7 @@ def refusal_rule(path_regex, tag):
     port let through with NO report, where every other route is still reported. With the second
     line after it, every route by every other program is reported as under profile_text alone. So
     what a compiled profile reports cannot be read off its text. The whole table of routes is
-    pinned by EgressTests in test_run_session_egress.py, and every run proves the one that broke with a
+    pinned by DriveTests in test_run_session_egress_drive.py, and every run proves the one that broke with a
     canary under this exact shape (CANARY_PARTS)."""
     who = '(process-path-regex "%s")' % path_regex
     return ('(deny network-outbound (require-all %s (remote udp "*:%d")) (with message "%s%s"))\n'
@@ -602,7 +602,7 @@ def drive_profile_text(tag, ledger=None):
     page served here never reads clean (claude-config#3700); macOS 26.6.2 reports none of them.
     With the line last this machine is left alone as under serve's profile, the refusal still
     refuses, and every other route off this machine is still reported. EgressTests in
-    test_run_session_egress.py pins both halves against a real sandbox."""
+    test_run_session_egress_drive.py pins both halves against a real sandbox."""
     return refusing_profile_text(HELPER_BROWSER_PATH, tag, ledger)
 
 
@@ -974,7 +974,7 @@ def leave_guides(rdir, guides):
         for name, text in guides.items():
             with os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=inside),
                            "wb") as out:
-                out.write(text.encode("utf-8"))
+                out.write(text.encode("utf-8", "strict"))
     finally:
         os.close(inside)
 
@@ -996,7 +996,7 @@ def keep_guides(rdir, guides):
     folder are the served app's to rewrite. Raises OSError when a copy is already there."""
     for name, text in guides.items():
         with os.fdopen(in_kept(rdir, name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), "wb") as out:
-            out.write(text.encode("utf-8"))
+            out.write(text.encode("utf-8", "strict"))
 
 
 QUOTED_MOST = v.QUOTED_LOG_MOST

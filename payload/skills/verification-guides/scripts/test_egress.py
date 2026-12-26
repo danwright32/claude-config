@@ -546,7 +546,7 @@ class SetupStep(unittest.TestCase):
     """The project's setup command (claude-config#5343): it runs to its end before serve, under a
     profile tagged apart, and what it reaches is judged against egress.setup_allow, never against
     the app's egress.allow. The app is judged against egress.allow alone, as it was. The same rules
-    against a real sandbox are SetupTests in test_run_session_egress.py."""
+    against a real sandbox are SetupTests in test_run_session_setup.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -921,7 +921,7 @@ class Refusals(unittest.TestCase):
     """The one connection the sandbox refuses (claude-config#3319): a UDP connect to port 443 off this
     machine by the helper browser a drive call starts. A refusal is written into the record, counted
     apart from a connection that left, and never hides one. The same rules against a real sandbox,
-    and a real browser, are EgressTests in test_run_session_egress.py."""
+    and a real browser, are DriveTests in test_run_session_egress_drive.py."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

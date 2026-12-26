@@ -27,7 +27,7 @@ import egress  # noqa: E402
 import run_session  # noqa: E402
 import screenshots as shots  # noqa: E402
 import run_fixture as runs  # noqa: E402
-import test_run_session_egress as forged  # noqa: E402
+import egress_fixture as forged  # noqa: E402
 import verification as v  # noqa: E402
 import children  # noqa: E402
 import permissions  # noqa: E402
