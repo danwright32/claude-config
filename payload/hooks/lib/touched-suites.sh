@@ -61,23 +61,23 @@ touched_suites_pick(){
     touched_suites_keys "$d/tree.base" "$d/deleted" deleted >> "$d/keys" || return 3
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
-  cat "$d/paths" "$d/changed" > "$d/concerned" || return 4
-  cat "$d/tree" > "$d/tree.was" || return 4
+  cat "$d/paths" "$d/changed" > "$d/pick.concerned" || return 4
+  cat "$d/tree" > "$d/pick.tree-was" || return 4
   if [ -s "$d/deleted" ]; then
-    cat "$d/deleted" >> "$d/concerned" || return 4
-    cat "$d/deleted" >> "$d/tree.was" || return 4
+    cat "$d/deleted" >> "$d/pick.concerned" || return 4
+    cat "$d/deleted" >> "$d/pick.tree-was" || return 4
   fi
-  touched_suites_parts "$d/tree.was" "$d/concerned" > "$d/parts" || return 4
-  { cat "$d/paths" && touched_suites_beside "$d/tree" "$d/paths"; } > "$d/judged" || return 4
-  awk -v why="changed by $by" '$0 != "" { print $0 "\t" why }' "$d/changed" > "$d/hits" || return 4
+  touched_suites_parts "$d/pick.tree-was" "$d/pick.concerned" > "$d/pick.parts" || return 4
+  { cat "$d/paths" && touched_suites_beside "$d/tree" "$d/paths"; } > "$d/pick.judged" || return 4
+  awk -v why="changed by $by" '$0 != "" { print $0 "\t" why }' "$d/changed" > "$d/pick.hits" || return 4
   if [ -s "$d/deleted" ]; then
-    awk -F'\t' -v why="deleted by $by" 'FILENAME == ARGV[1] { part[$1] = 1; next } ($0 in part) { print $0 "\t" why }' "$d/parts" "$d/deleted" >> "$d/hits" || return 4
+    awk -F'\t' -v why="deleted by $by" 'FILENAME == ARGV[1] { part[$1] = 1; next } ($0 in part) { print $0 "\t" why }' "$d/pick.parts" "$d/deleted" >> "$d/pick.hits" || return 4
   fi
   : > "$d/scan"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     grep -qxF -- "$s" "$d/changed" || printf '%s\n' "$root$s" >> "$d/scan"
-  done < "$d/judged"
+  done < "$d/pick.judged"
   if [ -s "$d/scan" ]; then
     tr '\n' '\0' < "$d/scan" | xargs -0 awk -F'\t' -v root="$root" -v by="$by" '
       FILENAME == ARGV[1] { if ($2 != "") { key[++nk] = "/" $2; file[nk] = $1 ($3 == "deleted" ? ", which " by " deletes" : "") }; next }
@@ -90,8 +90,8 @@ touched_suites_pick(){
             if (nx !~ /[A-Za-z0-9_.-]/) { print substr(FILENAME, length(root) + 1) "\tnames " file[i]; done = 1; break }
             line = substr(line, at + 1)
           }
-        } }' "$d/keys" >> "$d/hits" || return 4
+        } }' "$d/keys" >> "$d/pick.hits" || return 4
   fi
-  touched_suites_whole "$d/parts" "$d/hits" "$d/paths" > "$d/chosen" || return 4
+  touched_suites_whole "$d/pick.parts" "$d/pick.hits" "$d/paths" > "$d/chosen" || return 4
   LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
 }

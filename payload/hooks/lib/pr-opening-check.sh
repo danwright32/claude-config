@@ -1490,19 +1490,6 @@ runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, be
     NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
     END { if (got != want) exit 3 }' "$1" "$2.all" > "$2"
 }
-# WHAT READS THE BRANCH'S CHANGES (claude-config#5515). The push gate lists the suites that scan the
-# whole tree. CI runs every other suite on the head as well, and nothing else is certain to have
-# run one of them on this head first, so the listed suites are joined by every suite the head's
-# runner deals that the branch changes, and every one that names a file the branch changes or
-# deletes, by lib/touched-suites.sh's rule. Whether main changed the suite makes no difference: a
-# suite main changed since the branch was cut is one of them, read as the merged head holds it.
-# Two more picks join them for what naming a file cannot see: a suite that reaches a suite the
-# branch changes through a pattern of suite names, and a suite marked to run when a folder the
-# branch changes does (folder_pick, A SUITE THAT READS A WHOLE FOLDER).
-# What the branch changes is read from where it left the base it now holds, so a file the merge
-# brought in from main is not the branch's.
-# Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
-# what could not be read.
 touched_n=0; touched_why=""; k_listed=0
 # The head's deal: the suites the gate lists and those that read what the branch changes. A pick
 # that could not be read fails the check by name and leaves the listed suites to run, so every

@@ -543,6 +543,7 @@ out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#5668 a change the suite file of an untested part names merges" "0" "$rc"
 check "#5668 after running that part, which runs with the suite file naming the change" "test-d-part2.sh (runs with tests/test-d.sh, a part of the same suite, which names mods/two/register.ts)" "$out"
 check_eq "#5668 the part runs as part 1, alone, since the checks left only it untested" "$(printf '1\ttests/test-d-part2.sh')" "$(cut -f1,2 "$ST/runner-deal" 2>/dev/null | awk '$1 == 1')"
+check_not "#5668 the pick is not stopped by the folder named parts the records were fetched into" "could not be read to tell which of them name a file" "$out"
 ut_fixture two 'echo more >> mods/two/register.ts'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change no untested suite is touched by merges" "0" "$rc"

@@ -7165,6 +7165,23 @@ passing result. The choices:
 - **A part red on main too is not held against the branch.** `MAIN IS RED` is the rule for every
   suite, and a part is under it like any other: the failure is said, and the branch can be ready
   to open with it. Left as it is.
+- **The pick's working files are named `pick.<something>`.** The pick writes into its caller's
+  folder. Its first version here kept which files are parts in a file named `parts`, and the
+  merge helper's folder already holds a folder of that name, the one `gh run download` fetches
+  each part's record into. The write failed, the pick returned 4, and the helper would have
+  refused every merge that had records to read. The push gate's lessons review found it before
+  the branch was pushed; the suite that drives that step is one a session cannot run alone, so
+  no run here had shown it. The names `keys`, `cannot`, `chosen` and `scan` are older than this
+  change and no caller uses them for anything else. A row holds every other name to the prefix.
+- **Figures the merge helper's comment held, kept here now that the comment is gone.** Measured
+  over the 80 pull requests merged 2026-11-17 to 11-20 against the 44 suites workflow run
+  44826519963 left a part of untested, with the rule as it was before parts: a median of 3
+  suites a pull request, 10 at the 90th percentile, 44 for the one that changed
+  `lib/suite-deadline.sh`, and none for 20 of the 80. A mention in a fixture counts (README.md
+  is named by two of the 44 that way), which runs more. Those were measured before deleted
+  files counted, so they are a floor: of the 106 commits on main in those days, 2 deleted any
+  file (2 files in #3193, 34 in #3169). What the rule cannot see is a suite that reaches code
+  without naming it, and a file whose path ends the same way as another's all the way up.
 
 Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
 to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the

@@ -3,17 +3,7 @@
 #
 # A whole run of the installed suites can outlast the receive's limit on a busy Mac (DESIGN.md), so a
 # receive runs only the installed suites the files it wrote touch, picked by the rule the merge
-# helper shares (lib/touched-suites.sh), and the nightly full run checks every suite. This suite
-# holds:
-#   1. A pull that changes one library runs only the suite that names it, and the record and the
-#      closing line say it ran that one of all the suites, and which.
-#   2. A pull writing a file the rule cannot place (one missing from the config's own list of files)
-#      runs every suite.
-#   3. A suite the last run did not pass is run again by the next receive whatever that receive
-#      touches, so a run of a few suites never hides a failure the last run found.
-#   4. A pull no suite names runs nothing, says so, and leaves the record as it was.
-#   5. A run of a few suites keeps its results beside its own output, never in the folder a full
-#      run holds the slot for, which a run without the slot could empty under it.
+# helper shares (lib/touched-suites.sh), and the nightly full run checks every suite.
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, the repository
 # is a git repository so its list of files can be read, and the REAL runner and its library are

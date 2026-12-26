@@ -4,12 +4,6 @@
 # The merge helper picks the suites the checks left untested that a pull request touches (#3312), and
 # claude-sync's receive picks the installed suites the files a pull wrote touch. Both read the same
 # rule from this library, so the two can never decide differently about one change (L370).
-#
-# This suite holds the rule itself on small trees: a suite whose own file changed, a suite naming a
-# changed file by the shortest end of its path no other file has, a name followed by more of a name
-# is not a mention, a deleted file named against the tree it was deleted from, and a file no suite
-# can name alone (its whole path ends another's, or it is not in the tree at all) said, never passed
-# over.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -184,6 +178,22 @@ check "#5668 a suite whose every other part was deleted is still chosen for them
 printf '%s\n' hooks/lib/z.sh > "$Q/deleted"
 touched_suites_pick "$Q" "$Q/root" "this pull" 2>/dev/null
 check "#5668 a deleted file that is no part of any suite chooses none of it" "[ ! -s '$Q/chosen' ]" "$(cat "$Q/chosen" 2>&1)"
+
+K="$WORK/helper"; mkdir -p "$K/parts/part-unmeasured-1" "$K/root/hooks/lib" "$K/root/tests"
+printf 'test-big-part2.sh\tno Chrome\n' > "$K/parts/part-unmeasured-1/unmeasured.tsv"
+printf '%s\n' hooks/lib/a.sh tests/test-big.sh tests/test-big-part2.sh > "$K/tree"
+printf '#!/usr/bin/env bash\ncase "${SUITE_PART:-1}" in 2) . "$HERE/../hooks/lib/a.sh" ;; esac\n' > "$K/root/tests/test-big.sh"
+printf '#!/usr/bin/env bash\nSUITE_PART=2 exec bash "$HERE/test-big.sh"\n' > "$K/root/tests/test-big-part2.sh"
+printf '%s\n' tests/test-big-part2.sh > "$K/paths"; printf '%s\n' hooks/lib/a.sh > "$K/changed"; : > "$K/deleted"
+said="$(touched_suites_pick "$K" "$K/root" "this pull request" 2>&1)"; rc=$?
+check "#5668 a pick in the merge helper's folder, which holds the fetched records in a folder named parts, succeeds" "[ $rc -eq 0 ]" "rc=$rc
+$said"
+check "#5668 and chooses the untested part by the suite file it runs" \
+  "grep -qxF -- \"\$(line tests/test-big-part2.sh 'runs with tests/test-big.sh, a part of the same suite, which names hooks/lib/a.sh')\" '$K/chosen'" "$(cat "$K/chosen" 2>&1)"
+check "#5668 and the fetched records are as they were" \
+  "[ \"\$(cat '$K/parts/part-unmeasured-1/unmeasured.tsv' 2>&1)\" = \"\$(printf 'test-big-part2.sh\tno Chrome')\" ]" "$(ls -l "$K/parts" 2>&1)"
+check "#5668 every working file the pick adds to a caller's folder is named pick.<something>, so it takes no name a caller uses" \
+  "[ -z \"\$(ls '$K' | grep -v -x -E 'tree|paths|changed|deleted|root|parts|keys|cannot|chosen|scan|pick\\..*')\" ]" "$(ls "$K" 2>&1)"
 
 echo ""
 echo "PASS=$pass FAIL=$fail"
