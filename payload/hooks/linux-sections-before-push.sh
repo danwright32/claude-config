@@ -467,7 +467,8 @@ case "$rc" in
     exit 0 ;;
 esac
 if [ "$rc" -ne 1 ]; then
-  case "$out" in
+  _ls_parts="$(printf '%s\n' "$out" | sed -n 's/^SUITE-PART-UNMEASURED /  /p')"
+  case "$(printf '%s\n' "$out" | sed '/^SUITE-PART-UNMEASURED /d')" in
     *UNMEASURED*)
       _ls_seen="$(_ls_record stood-down || true)"
       _ls_say "$({
@@ -481,7 +482,9 @@ if [ "$rc" -ne 1 ]; then
         echo "CI will still ask the question. To ask it here, start Docker Desktop and push again."
       })" ;;
     *"ran on their own and passed"*|*"ran on its own and passed"*)
-      _ls_record judged >/dev/null || true ;;
+      _ls_record judged >/dev/null || true
+      [ -z "$_ls_parts" ] || _ls_say "linux-sections-before-push: the changed sections passed on Linux, except for what they could not measure there:
+$_ls_parts" ;;
   esac
   exit 0
 fi
