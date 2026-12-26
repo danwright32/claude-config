@@ -3037,7 +3037,7 @@ rss_var(){ sed -n -E "s/^declare -x $1=\"(.*)\"\$/\\1/p" "$2"; }
 if [ -f "$RSS/seen/env.1" ] && [ -f "$RSS/seen/env.2" ]; then
   # The recheck's named overrides (run-all-tests.sh, suite_start), and nothing else, may differ.
   rss_unnamed="$(diff "$RSS/seen/env.1" "$RSS/seen/env.2" | sed -n 's/^[<>] //p' | rss_names \
-    | grep -v -x -E 'HOOK_TESTS_FLAKE_RECHECK|SUITE_LOCK_WAIT|GH_CALL_RECORD')"
+    | grep -v -x -E 'HOOK_TESTS_FLAKE_RECHECK|SUITE_LOCK_WAIT|GH_CALL_RECORD|SUITE_WALL_RECORD')"
   [ -z "$rss_unnamed" ] \
     && check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" ok \
     || check "#5102 a suite's recheck sees what its first run saw, but for the recheck's named overrides" \

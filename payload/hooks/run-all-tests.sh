@@ -451,7 +451,7 @@ if [ -f "$SELF_DIR/lib/gh-call-record-run.sh" ]; then . "$SELF_DIR/lib/gh-call-r
 suite_start(){
   [ -z "$GHR_CHECK" ] || ghr_arm "$1" "$4"
   if [ "${5:-}" = recheck ]; then
-    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" bash "$1" > "$3" 2>&1
+    HOOK_TESTS_FLAKE_RECHECK=0 SUITE_LOCK_WAIT=0 HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="$3.watch" bash "$1" > "$3" 2>&1
   else
     HOOK_TESTS_SLOTS="$2" SUITE_WALL_RECORD="${3%.out}.watch" bash "$1" > "$3" 2>&1
   fi

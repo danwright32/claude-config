@@ -190,7 +190,7 @@ named(){   # named <file> <copies> <suite>...
     rm -f "$all"
     return 1
   fi
-  printf '%s\n' "$@" | awk -F'\t' 'NR == FNR { want[$0] = 1; next } NF >= 2 { $1 = ($2 in want) ? 1 : 2; print }' OFS='\t' - "$all" > "$out"
+  awk -F'\t' -v list="$*" 'BEGIN { n = split(list, w, " "); for (i = 1; i <= n; i++) want[w[i]] = 1 } NF >= 2 { $1 = ($2 in want) ? 1 : 2; print }' OFS='\t' "$all" > "$out"
   rm -f "$all"
   echo "count=2"
   echo "parts=[1]"

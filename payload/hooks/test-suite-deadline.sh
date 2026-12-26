@@ -109,6 +109,7 @@ mk_armed "$TMPROOT/overrun.sh" "out=\"\$(bash '$HOLDER' '$TMPROOT/overrun.child'
 # On a quiet machine, so what this judges is the deadline and never how busy the Mac running it is.
 LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
 SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/overrun.wd" \
+SUITE_WALL_RECORD="$TMPROOT/overrun.watch" \
   bash "$TMPROOT/overrun.sh" > "$TMPROOT/overrun.out" 2>&1 &
 ov=$!
 ALL_PIDS="$ALL_PIDS $ov"
@@ -132,6 +133,11 @@ esac
 case "$(cat "$TMPROOT/overrun.out")" in
   *finished*) check "#444 and nothing after the blocked step ran" "out=$(cat "$TMPROOT/overrun.out")" ;;
   *) check "#444 and nothing after the blocked step ran" ok ;;
+esac
+case "$(cat "$TMPROOT/overrun.watch" 2>/dev/null)" in
+  "clock="[0-9]*" started=$(( now - 1000 )) limit=60 fired")
+    check "#5699 its watchdog recorded its last clock reading, and that it fired" ok ;;
+  *) check "#5699 its watchdog recorded its last clock reading, and that it fired" "record=$(cat "$TMPROOT/overrun.watch" 2>/dev/null)" ;;
 esac
 if [ -n "$ov_child" ] && wait_gone "$ov_child"; then
   check "#444 and the child it was blocked on went with it" ok
@@ -568,10 +574,13 @@ case "$bl_out" in
   *) check "#444 and the refusal names the value" "out=$bl_out" ;;
 esac
 # 0 is off, and off means no watchdog at all rather than one that never fires.
-off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
+off_out="$(SUITE_WALL_TIMEOUT=0 SUITE_WALL_PIDFILE="$TMPROOT/off.wd" SUITE_WALL_RECORD="$TMPROOT/off.watch" bash "$TMPROOT/quick.sh" 2>&1)"; off_rc=$?
 [ "$off_rc" -eq 0 ] && [ ! -e "$TMPROOT/off.wd" ] \
   && check "#444 a limit of 0 turns the deadline off and starts no watchdog" ok \
   || check "#444 a limit of 0 turns the deadline off and starts no watchdog" "exit=$off_rc out=$off_out pidfile=$(cat "$TMPROOT/off.wd" 2>/dev/null)"
+grep -qE '^clock=[0-9]+ started=[0-9]+ limit=0$' "$TMPROOT/off.watch" 2>/dev/null \
+  && check "#5699 and it records that it set no limit, so a reader can tell off from a watchdog gone quiet" ok \
+  || check "#5699 and it records that it set no limit, so a reader can tell off from a watchdog gone quiet" "record=$(cat "$TMPROOT/off.watch" 2>/dev/null)"
 
 # The seams describe ONE run. A suite started by an armed suite must not read the injected start or
 # pidfile as its own (L169), or every nested suite would inherit a deadline that has already passed.

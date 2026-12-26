@@ -26,13 +26,14 @@ mk_hanging() {
   {
     printf '#!/usr/bin/env bash\n'
     printf '# %s\n' "$(printf 'pad%.0s' $(seq 1 400))"
+    printf '. "%s/lib/hang-wait.sh"\n' "$DIR"
     if [ "${5:-}" = arm ]; then
       printf 'rec="${SUITE_WALL_RECORD:-}"\n'
       printf '. "%s/lib/suite-deadline.sh" && SUITE_WALL_POLL=0.2 SUITE_WALL_TIMEOUT=900 suite_deadline_arm\n' "$DIR"
-      printf 'n=0; while [ ! -s "$rec" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done\n'
+      printf "hang_wait '[ -s \"\$rec\" ]'\n"
     fi
     printf 'printf "5000.00 5.00\\n" > "%s"\n' "$3"
-    printf 'n=0; while [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done\n'
+    printf "hang_wait '[ -e \"%s.never\" ]'\n" "$4"
     printf ': > "%s"\n' "$4"
     printf 'printf "SUITE-RESULT passed=1 failed=0\\n"\n'
   } > "$1/test-$2.sh"
@@ -51,7 +52,7 @@ run_fixture() {
     -u GITHUB_ACTIONS -u GITHUB_WORKFLOW_REF -u GITHUB_JOB -u GITHUB_WORKSPACE \
     HOOK_TESTS_ROOT="$root" HOOK_TESTS_TIMINGS="$root/store" HOOK_TESTS_RUN_CLOCK="$clock" \
     HOOK_TESTS_FLAKY_OUTPUT= HOOK_TESTS_SLOT=0 HOOK_TESTS_BUDGET=1 HOOK_TESTS_JOBS=1 \
-    HOOK_TESTS_BACKSTOP_POLL=0.2 "$@" bash "$RUNNER" "$root/suites" 2>&1
+    HOOK_TESTS_BACKSTOP_POLL=0.2 SUITE_HANG_SECONDS=30 "$@" bash "$RUNNER" "$root/suites" 2>&1
 }
 
 R="$TMPROOT/stop"; C="$R/clock"; mkdir -p "$R"
@@ -97,6 +98,14 @@ lacks "... and leaves the backstop to that run" "the backstop stops every suite"
 out="$(run_fixture "$R" "$C" HOOK_TESTS_NOW=1000 HOOK_TESTS_DEADLINE=2000 HOOK_TESTS_BACKSTOP_RESERVE=soon)"; code=$?
 check "a backstop reserve that is not a whole number is refused" "$([ "$code" -eq 1 ] && echo ok || echo "exit $code")"
 has "... saying so" "HOOK_TESTS_BACKSTOP_RESERVE='soon' is not a whole number of seconds" "$out"
+
+out="$(bash "$DIR/lib/run-backstop.sh" "$$" "$TMPROOT/no-such-work" 10 1 150 x x 2>&1)"; code=$?
+check "lib/run-backstop.sh with no work folder keeps no backstop" "$([ "$code" -eq 2 ] && echo ok || echo "exit $code")"
+has "... saying so" "the work folder '$TMPROOT/no-such-work' is not there" "$out"
+W="$TMPROOT/gone-runner"; mkdir -p "$W"; printf '100.00 5.00\n' > "$W/clock"
+sh -c 'exit 0' & gone=$!; wait "$gone"
+out="$(HOOK_TESTS_RUN_CLOCK="$W/clock" bash "$DIR/lib/run-backstop.sh" "$gone" "$W" 0 0.1 150 x x 2>&1)"; code=$?
+check "lib/run-backstop.sh whose runner has already ended stops nothing and ends" "$([ "$code" -eq 0 ] && [ ! -e "$W/backstop.fired" ] && echo ok || echo "exit $code, fired: $(ls "$W")")"
 
 echo "  $pass passed, $fail failed"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
