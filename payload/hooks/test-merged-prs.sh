@@ -85,23 +85,22 @@ check_eq "of two merged PRs of one branch, the one holding HEAD decides" "landed
 
 # --- the allowance floor kept for merges (gh-allowance.sh, #4841); last, since a stop holds for
 # the rest of this shell's run ---
-# A caller that has not asked for the floor is never held: a merge reads these lists too.
-check_eq "sourcing the lists never asks for the floor by itself, whatever the caller's shell held" "[]" \
-  "$(MERGED_PRS_FLOOR=1; . "$DIR/lib/merged-prs.sh"; echo "[$MERGED_PRS_FLOOR]")"
+check_eq "#5757 the lists bring no floor of their own: the caller hands them the gh to ask" "" "$(declare -F gha_gh)"
 printf 'fix/1-feature\t%s\t7\n' "$last" >"$GH_OUT"
 : >"$GH_CALLS"
 export GHA_FAKE_ALLOWANCE="graphql 100"
 merged_prs "$TMP/bin/gh" 400 >/dev/null; open_prs "$TMP/bin/gh" 400 >/dev/null; rc=$?
-check_eq "a caller that did not ask for the floor has every list asked under it" "0 2" "$rc $(grep -c . "$GH_CALLS")"
+check_eq "a caller handing them plain gh, as a merge does, has every list asked under the floor" "0 2" "$rc $(grep -c . "$GH_CALLS")"
 unset GHA_FAKE_ALLOWANCE
-# A bulk caller asks for it, after sourcing.
-MERGED_PRS_FLOOR=1
+check_eq "#5757 a gh that is nowhere is could not ask, never none merged" 1 "$(merged_prs no_such_gh_5757 400 >/dev/null; echo $?)"
+. "$DIR/lib/gh-allowance.sh"
+floor_gh(){ GH_ALLOWANCE_GH="$TMP/bin/gh" gha_gh "$@"; }
 : >"$GH_CALLS"
-list="$(GHA_FAKE_ALLOWANCE="graphql 100" merged_prs "$TMP/bin/gh" 400)"; rc=$?
+list="$(GHA_FAKE_ALLOWANCE="graphql 100" merged_prs floor_gh 400)"; rc=$?
 check_eq "the list that showed the floor is still read whole" "0 $(cat "$GH_OUT")" "$rc $list"
-open_prs "$TMP/bin/gh" 400 >/dev/null; rc=$?
+open_prs floor_gh 400 >/dev/null; rc=$?
 check_eq "a list asked under the floor is could not ask, never none open" 1 "$rc"
-closed_prs "$TMP/bin/gh" 400 >/dev/null; rc=$?
+closed_prs floor_gh 400 >/dev/null; rc=$?
 check_eq "for every list" 1 "$rc"
 check_eq "and GitHub is not asked again" 1 "$(grep -c . "$GH_CALLS")"
 
