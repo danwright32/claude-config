@@ -462,7 +462,7 @@ mkdir -p "$SLEEPDIR/notes"
   # The driver's circuit breaker ended o/r#22 as failed while a subagent finished it; once a
   # merged pull request closed it, the queue let the holder's done land over that end (#1119).
   echo '{"v":1,"kind":"claim","at":1791444800000,"by":"aaaa1111","repo":"o/r","issue":22,"generation":"g6"}'
-  echo '{"v":1,"kind":"failed","at":1791444900000,"by":"aaaa1111","repo":"o/r","issue":22,"text":"circuit breaker: 22 minutes of active time with no new commit, claim or note","driver":true,"generation":"g6"}'
+  echo '{"v":1,"kind":"failed","at":1791444900000,"by":"aaaa1111","repo":"o/r","issue":22,"text":"circuit breaker: 22 minutes of active time with no new commit, merge, claim or note","driver":true,"generation":"g6"}'
   echo '{"v":1,"kind":"done","at":1791445000000,"by":"aaaa1111","repo":"o/r","issue":22,"text":"closed by merged PR #40 after it was ended failed","replaces":"failed","pr":40,"generation":"g6"}'
   # A plain done after another session's failure is no replacement GitHub confirmed: the failure stands.
   echo '{"v":1,"kind":"failed","at":1791445100000,"by":"bbbb2222","repo":"o/r","issue":23,"text":"tests would not build","generation":"g6"}'

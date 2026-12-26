@@ -724,7 +724,7 @@ check_has "the same reading" "$(printf 'worktree\t1')" "$out"
 # closed by a merged pull request, the holder's release of done lands over that end, so the
 # report shows the issue done rather than failed. Only then, and only for the session that held it.
 sleep_claim "$ROOT" 42 s10 >/dev/null
-SLEEP_NOTE_BY_DRIVER=1 sleep_release "$ROOT" 42 s10 failed "circuit breaker: 22 minutes of active time with no new commit, claim or note" >/dev/null
+SLEEP_NOTE_BY_DRIVER=1 sleep_release "$ROOT" 42 s10 failed "circuit breaker: 22 minutes of active time with no new commit, merge, claim or note" >/dev/null
 printf '1111\n' > "$FX/closer-42"
 out="$(sleep_release "$ROOT" 42 s10 done "merged PR #1111")"; rc=$?
 check_eq "done lands over the breaker's failed once a merged pull request closed the issue" 0 "$rc"

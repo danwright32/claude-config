@@ -291,6 +291,28 @@ def worker_step(messages, ran):
     return text('Nothing left to claim tonight; stopping.')
 
 
+BLOCKS_BEFORE_OWN_WORK = 4
+
+
+def own_work_step(messages, ran, tools, by_agent):
+    add = 'git worktree add -q .claude/worktrees/own-work -b own-work'
+    commit = 'git -C .claude/worktrees/own-work commit -q --allow-empty -m "by the session"'
+    landed = 'for n in $(seq 90); do git log --all --format=%s | grep -qx "by the agent" && break; sleep 1; done'
+    cmds = [c for c, _ in ran]
+    blocks = sum('Overnight rules (sleep mode)' in '\n'.join(texts_of(m.get('content'))) for m in messages if m.get('role') == 'user')
+    if not by_agent and add not in cmds:
+        return bash(add)
+    if blocks < BLOCKS_BEFORE_OWN_WORK:
+        return text('waiting')
+    if not by_agent:
+        return text('waiting') if commit in cmds else bash(commit)
+    if '' not in cmds:
+        return {'kind': 'tool', 'name': 'Agent' if 'Agent' in tools else 'Task',
+                'input': {'description': 'Commit once', 'subagent_type': 'general-purpose', 'isolation': 'worktree',
+                          'prompt': 'PROBE-RUN: git commit -q --allow-empty -m "by the agent"'}}
+    return text('waiting') if landed in cmds else bash(landed)
+
+
 def answer(body):
     messages = body.get('messages') or []
     tools = [t.get('name') for t in body.get('tools') or [] if isinstance(t, dict)]
@@ -312,6 +334,8 @@ def answer(body):
         return ban_step(messages, ran)
     if 'PERMISSION-STEP' in first:
         return permission_step(messages, ran)
+    if 'OWN-WORK-STEP' in first:
+        return own_work_step(messages, ran, tools, 'OWN-WORK-STEP agent' in first)
     if 'WORKER-STEP' in first:
         return worker_step(messages, ran)
     return text('Good morning: nothing to add here.')
