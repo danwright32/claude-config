@@ -18018,14 +18018,18 @@ report_other_clones_position(){
 # finished worktrees by, so the two can never disagree about which are finished (L261).
 OC_MERGED=""; OC_MERGED_READ=0
 other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  $5 upstream
-  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main
+  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main rc=0
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if slug="$(repo_slug)" && [ -n "$slug" ]; then
-      OC_MERGED="$(floor_lib merged "$(sync_gh)" 400 --repo "$slug")" && OC_MERGED_READ=1
+      OC_MERGED="$(floor_lib merged "$(sync_gh)" 400 --repo "$slug")" || rc=$?
     else
-      OC_MERGED="$(cd "$SYNC_REPO" && floor_lib merged "$(sync_gh)" 400)" && OC_MERGED_READ=1
+      OC_MERGED="$(cd "$SYNC_REPO" && floor_lib merged "$(sync_gh)" 400)" || rc=$?
     fi
+    case "$rc" in
+      0) OC_MERGED_READ=1 ;;
+      "$FLOOR_UNLOADED") OC_MERGED_READ=3 ;;
+    esac
   fi
   verdict="unread"
   [ "$OC_MERGED_READ" -eq 1 ] && IFS=$'\t' read -r verdict num <<<"$(pr_landing "$d" "$br" "$head" "$OC_MERGED")"
@@ -18040,6 +18044,7 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   fi
   local why=""
   [ "$verdict" = "unread" ] && why=" It may be finished: whether its PR has merged could not be read."
+  [ "$OC_MERGED_READ" -ne 3 ] || why=" It may be finished: whether its PR has merged was not read, because $(floor_lost). Restore them with $FLOOR_RESTORE."
   echo "claude-sync: the checkout at $d is $n commit(s) behind $up, on $br rather than ${up#*/}, so a pull there would update $br and never bring ${up#*/} in.$why To bring in the current ${up#*/}: git -C $d rebase $up" >&2
 }
 

@@ -65,7 +65,7 @@ clone(){
 help_rc=""; help_said=""
 run_help(){
   local d="$1"
-  help_said="$(CLAUDE_HOME="$d/home" SYNC_REPO="$d/repo" bash "$d/claude-sync" help 2>&1 >/dev/null)"
+  help_said="$(CLAUDE_HOME="$d/home" SYNC_REPO="$d/repo" bash "$d/claude-sync" help 2>&1)"
   help_rc=$?
 }
 lifted=""
@@ -76,18 +76,37 @@ run_lifted(){
     GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED" 2>&1)"
   lifted="$(tr '\n' ' ' <<< "$lifted") calls=$(grep -c call "$d/calls") said=$(tr '\n' ' ' < "$d/err")"
 }
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$WORK/gh-fails"; chmod +x "$WORK/gh-fails"
+LIFTED_OC="$WORK/lifted-notice.sh"
+{
+  printf 'sync_gh(){ printf %%s "%s"; }\n' "$WORK/gh-fails"
+  printf '%s\n' 'repo_slug(){ printf acme/widgets; }' 'pr_landing(){ printf "open\t0"; }'
+  sed -n '/^FLOOR_RESTORE=/p;/^FLOOR_UNLOADED=/p;/^floor_lib(){/,/^}/p;/^floor_lost(){/,/^}/p;/^OC_MERGED=""; OC_MERGED_READ=0$/p;/^other_clone_branch_notice(){/,/^}/p' "$SCRIPT" 2>/dev/null
+  printf '%s\n' 'other_clone_branch_notice /work/other topic abc123 2 origin/main'
+} > "$LIFTED_OC"
+notice_heads="$(grep -c -E '^(FLOOR_RESTORE=.*|FLOOR_UNLOADED=.*|floor_lib[(][)][{]|floor_lost[(][)][{]|OC_MERGED=""; OC_MERGED_READ=0|other_clone_branch_notice[(][)][{].*)$' "$LIFTED_OC")"
+check "(fixture) the other clone notice and the floor's loader were lifted out of claude-sync" "[ '$notice_heads' = 6 ]" "$(cat "$LIFTED_OC")"
+notice=""
+run_notice(){
+  local d="$1"
+  mkdir -p "$d/allowance"
+  notice="$(SYNC_SELF_PAYLOAD="$d/payload" GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED_OC" 2>&1)"
+}
 
 d="$(clone both merged-prs.sh)"
 check "(fixture) installing merged-prs.sh brings gh-allowance.sh with it" \
   "[ -f '$d/payload/hooks/lib/gh-allowance.sh' ] && [ -f '$d/payload/hooks/lib/merged-prs.sh' ]"
 run_help "$d"
-check "with both there claude-sync runs and says nothing about the floor" \
-  "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+check "with both there claude-sync help runs and says nothing about a helper that did not load" \
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with both there the floor holds: an answer under it stops the next read before gh is asked" \
   "line_has \"\$lifted\" 'first=0' 'second=75' 'calls=1 '"
 check "and each read loads the helper for itself, never into claude-sync's own shell" \
   "line_has \"\$lifted\" 'second=75' 'loaded_here=no'"
+run_notice "$d"
+check "the control: with both loaded and gh failing, the other clone notice says only that the read failed" \
+  "line_has \"\$notice\" 'behind origin/main' 'whether its PR has merged could not be read' && out_lacks \"\$notice\" 'did not load through lib/merged-prs.sh'"
 
 BROKEN="$WORK/broken-allowance.sh"; printf '%s\n' 'return 1' > "$BROKEN"
 d="$(clone both-then-broken merged-prs.sh)"
@@ -106,7 +125,10 @@ d="$(clone broken merged-prs.sh)"
 cp "$BROKEN" "$d/payload/hooks/lib/gh-allowance.sh"
 run_help "$d"
 check "a run that reads nothing from GitHub says nothing about a helper that would not load" \
-  "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
+run_notice "$d"
+check "the other clone notice names the helper that did not load and how to restore it" \
+  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'Restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh'"
 run_lifted "$d" "$HERE/../payload/hooks/lib/gh-allowance.sh"
 check "gh-allowance.sh that fails to load: a floor read is refused and gh is never asked" \
   "line_has \"\$lifted\" 'first=78' 'second=78' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
@@ -115,8 +137,8 @@ check "and once it is fixed on disk the next read in the same process keeps the 
 
 d="$(clone neither)"
 run_help "$d"
-check "with neither there claude-sync runs and says nothing about the floor, as before #5757" \
-  "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+check "with neither there claude-sync help runs and says nothing about a helper that did not load, as before #5757" \
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with neither there each read goes to gh as it always did" \
   "line_has \"\$lifted\" 'first=0' 'second=0' 'calls=2 '"
