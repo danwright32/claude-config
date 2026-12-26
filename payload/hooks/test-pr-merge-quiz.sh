@@ -23,6 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/pr-merge-quiz.sh"
 
 pass=0
@@ -838,22 +839,22 @@ esac
 SH
 chmod +x "$SLOW/gh"
 slow_payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":"gh pr merge 42 --squash"},"cwd":sys.argv[1]}))' "$FIXTURE/repo")"
-t0=$SECONDS
+wall_begin quiz-label-deadline
 # On the real clock, without the suite's fixed one, since the deadline is what this row is about.
 slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
-took=$((SECONDS - t0))
+wall_within 4 15; took_rc=$?
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: a label read past its deadline still fires the quiz (got: ${slow_out:0:200})"; fi
-if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout (took ${took}s)"; fi
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout ($WALL_SAID)"; fi
 if holds "$slow_out" 'could not be read in time'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the quiz says the label could not be read in time"; fi
 saw label-timeout 1 "a label read past its deadline"
 saw started 1 "a hook run that reached the label gate"
 forget_verdicts
 NO_GROUP="$FIXTURE/hook-no-own-group"; mkdir -p "$NO_GROUP"
 cp "$HOOK" "$NO_GROUP/"; cp -RL "$DIR/lib" "$NO_GROUP/lib"; rm -f "$NO_GROUP/lib/own-group.sh"
-t0=$SECONDS
+wall_begin quiz-no-own-group
 slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$NO_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
-took=$((SECONDS - t0))
-if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, the hook answers without waiting on the label read (took ${took}s)"; fi
+wall_within 2 30; took_rc=$?
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, the hook answers without waiting on the label read ($WALL_SAID)"; fi
 if holds "$slow_out" 'PR MERGE QUIZ DID NOT RUN: pr-merge-quiz.sh could not load lib/own-group.sh'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, the hook says it did not run, naming the library, as for its other libraries (got: ${slow_out:0:200})"; fi
 saw started 0 "#5163 a hook run with lib/own-group.sh missing, which stops before the label gate"
 forget_verdicts
@@ -862,10 +863,10 @@ cp "$HOOK" "$REFUSED_GROUP/"; cp -RL "$DIR/lib" "$REFUSED_GROUP/lib"
 printf '%s\n' 'eval "og__real_$(declare -f og_start)"' \
   "og_start() { shift; og__real_og_start '$FIXTURE/no-such-folder/said' \"\$@\"; local rc=\$?; echo \"\$rc\" > '$FIXTURE/og-refused.rc'; return \$rc; }" >> "$REFUSED_GROUP/lib/own-group.sh"
 rm -f "$FIXTURE/og-refused.rc"
-t0=$SECONDS
+wall_begin quiz-own-group-refused
 slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$REFUSED_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
-took=$((SECONDS - t0))
-if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with og_start refused (no file for what bash says), a label read past its deadline is still cut at it (took ${took}s)"; fi
+wall_within 3 30; took_rc=$?
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with og_start refused (no file for what bash says), a label read past its deadline is still cut at it ($WALL_SAID)"; fi
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 and with og_start refused the quiz still fires (got: ${slow_out:0:200})"; fi
 saw label-timeout 1 "#5163 a label read past its deadline with og_start refused"
 refused_rc="$(cat "$FIXTURE/og-refused.rc" 2>/dev/null)"

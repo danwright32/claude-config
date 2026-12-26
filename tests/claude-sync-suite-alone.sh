@@ -9,6 +9,7 @@ suite_alone_refuse(){
 . "$_alone_root/payload/hooks/lib/hang-wait.sh" || suite_alone_refuse "lib/hang-wait.sh is missing, so this suite's waits have no ceiling"
 _alone_kill_tree="$_alone_root/payload/hooks/lib/kill-tree.sh"
 [ -f "$_alone_kill_tree" ] || suite_alone_refuse "lib/kill-tree.sh is missing, so nothing would stop what this suite starts"
+. "$_alone_root/payload/hooks/lib/wall-yardstick.sh" || suite_alone_refuse "lib/wall-yardstick.sh is missing, so this suite's timed rows have no yardstick"
 
 export SYNC_WATCH_LOOP_MAX=1000000
 SUITE_SCRATCH_HOME="${SUITE_SCRATCH_HOME:-${TMPDIR:-/tmp}/claude-sync}"

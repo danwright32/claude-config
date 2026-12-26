@@ -25,6 +25,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 GATE="$DIR/fresh-worktree-base-gate.sh"
 . "$DIR/lib/settings-file.sh"
 SETTINGS="$(hook_settings_file "$DIR/..")"
@@ -203,11 +204,10 @@ mkdir -p "$WORK/bin"
 REALGIT="$(command -v git)"
 printf '#!/bin/bash\ncase " $* " in *" fetch "*) sleep 30 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$WORK/bin/git"
 chmod +x "$WORK/bin/git"
-start=$SECONDS
+wall_begin fresh-worktree-hung-fetch
 # The agent worktree is current on the local ref, so the only thing that can decide is the fetch.
 PATH="$WORK/bin:$PATH" FRESH_WORKTREE_FETCH_SECONDS=1 run_gate Edit "$WORK/repo/.claude/worktrees/agent/c1.txt" s7
-took=$((SECONDS - start))
-[ "$took" -le 10 ] && check "hang bounded" ok || check "a hanging fetch should be cut off near its 1 second bound" "took ${took}s"
+wall_within 5 30 && check "hang bounded" ok || check "a hanging fetch should be cut off near its 1 second bound" "$WALL_SAID"
 [ "$RC" -eq 0 ] && check "hang does not block" ok || check "a fetch cut off at its bound should not block the edit" "exit $RC: $ERR"
 case "$OUT" in *"could not"*) check "hang says it could not check" ok ;; *) check "a hanging fetch should be reported as could not check" "$OUT" ;; esac
 
