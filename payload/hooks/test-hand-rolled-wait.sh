@@ -54,7 +54,7 @@ mkdir -p "$TMPROOT/payload/hooks"
   # for loop over seq.
   printf 'n=0; %s [ ! -e "$f" ] && [ "$n" -lt 300 ]; do %s 0.1; n=$((n + 1)); done\n' "$_W" "$_S"
   printf 'ticks=0\n%s [ "$ticks" -lt "$(( $2 * 10 ))" ]; do\n  [ -e "$f" ] && break\n  %s 0.1; ticks=$((ticks + 1))\ndone\n' "$_W" "$_S"
-  printf 't0=$SECONDS; %s [ -e "$f" ] || [ $((SECONDS - t0)) -ge 5 ]; do %s 0.1; done\n' "$_U" "$_S"
+  printf 't0=$SECONDS; %s [ -e "$f" ] || [ $((SECO''NDS - t0)) -ge 5 ]; do %s 0.1; done\n' "$_U" "$_S"
   printf 'end=$(( $(date +%%s) + 20 )); %s [ "$(date +%%s)" -lt "$end" ]; do [ -e "$f" ] && break; %s 1; done\n' "$_W" "$_S"
   printf '%s _ in $(seq 1 200); do [ -s "$f" ] && break; %s 0.05; done\n' "$_F" "$_S"
   # And nine that are not.
@@ -71,7 +71,7 @@ mkdir -p "$TMPROOT/payload/hooks"
   printf '%s _ in 1 2 3 4 5; do [ -s "$f" ] && break; perl -e %s; done\n' "$_F" "'select(undef,undef,undef,0.1)'"
   printf '%s _ in $(seq 1 200); do printf .; %s 0.1; done\n' "$_F" "$_S"
   printf "python3 - <<'PY'\nimport os, time\nt0 = time.time()\n"
-  printf '%s not os.path.exists(p) and time.time() - t0 < 60:\n    time.%s(0.05)\n' "$_W" "$_S"
+  printf '%s not os.path.exists(p) and time.ti''me() - t0 < 60:\n    time.%s(0.05)\n' "$_W" "$_S"
   printf '%s _ in range(200):\n    time.%s(0.1)\nPY\n' "$_F" "$_S"
   # And a stand in written by printf, its loop after a newline escape (found in test-merge-target.sh).
   printf '%s\n' "printf '#!/bin/bash\\nk=0\\n${_W} [ -d \"\$1\" ] && [ \"\$k\" -lt 50 ]; do ${_S} 0.1; k=\$((k + 1)); done\\n' > stub"

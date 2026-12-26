@@ -16,6 +16,19 @@ const compare = require(path.join(__dirname, 'announce-compare.js'));
 
 let passed = 0;
 let failed = 0;
+const WY = path.join(__dirname, 'wall_yardstick.py');
+function wallBegin(name) {
+  const r = childProcess.spawnSync('python3', ['-B', WY, 'begin', name], { encoding: 'utf8', env: process.env });
+  return { name, reading: r.status === 0 ? String(r.stdout).trim().split(' ') : null, err: r.stderr };
+}
+function wallWithin(started, ceiling, fault) {
+  if (!started.reading || started.reading.length !== 2) return { ok: false, said: 'the yardstick could not begin: ' + started.err };
+  const r = childProcess.spawnSync('python3', ['-B', WY, 'within', started.reading[0], started.reading[1], String(ceiling), String(fault)],
+    { encoding: 'utf8', env: Object.assign({}, process.env, { WALL_YARDSTICK_NAME: started.name }) });
+  const said = String(r.stdout).trim();
+  if (r.status === 3) console.log('SUITE-PART-UNMEASURED ' + started.name + ': ' + said + ', a ceiling that reaches the ' + fault + ' s the fault it guards takes (claude-config#5677)');
+  return { ok: r.status === 0 || r.status === 3, said: said || 'the yardstick could not judge it: exit ' + r.status + ' ' + r.stderr };
+}
 function check(ok, what, got) {
   if (ok) { passed++; return; }
   failed++;
@@ -261,13 +274,13 @@ if (typeof claimed === 'function') {
     fs.mkdirSync(slow);
     fs.writeFileSync(path.join(slow, 'python3'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
     const slowEnv = Object.assign({}, env, { PATH: slow + path.delimiter + process.env.PATH });
-    const began = Date.now();
+    const began = wallBegin('claimed-listing-unanswered');
     const r = childProcess.spawnSync(process.execPath, [LIB, 'claimed', '--repo', 'acme/widget', '--pr', '7', '--within-ms', '300'], { input: POST, encoding: 'utf8', env: slowEnv });
-    const took = Date.now() - began;
+    const took = wallWithin(began, 12, 15);
     let slowJson = null;
     try { slowJson = JSON.parse(r.stdout); } catch (e) { slowJson = null; }
     check(r.status === 0 && slowJson && slowJson.state === 'unread' && /did not answer within 300 ms/.test(slowJson.why), 'a listing that did not answer in the time given was not answered unread, saying so', JSON.stringify({ status: r.status, out: r.stdout, err: r.stderr }));
-    check(took < 12000, 'the listing was waited on past the time given, as long as its own 15 seconds', took + ' ms');
+    check(took.ok, 'the listing was waited on past the time given, as long as its own 15 seconds', took.said);
 
     // A record the size of the one measured on 2026-12-08 (claude-config#4723): about 10,000 lines
     // of about 335 bytes, 13 of them about announcements and the rest picker notes. Its whole

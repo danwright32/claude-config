@@ -190,10 +190,11 @@ chmod +x "$PSBIN/ps"
 R3357k="$(mkrepo hardstopnokey)"; HOLD3357k="$TMPROOT/hold3357k"; : > "$HOLD3357k"
 add_held_scanner "$R3357k" lam3357 "$HOLD3357k" 0; commit_all "$R3357k"
 TMP3357k="$TMPROOT/tmp3357k"; mkdir -p "$TMP3357k"
+kill3357k="$(wall_deadline 50)"
 _t0="$(date +%s)"
 o3357k="$(TMPDIR="$TMP3357k" H="$NK3357/scanners-before-push.sh" PATH="$PSBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/nokey-3357-state" \
            SCANNERS_BUDGET_SECONDS=20 SCANNERS_BUDGET_ENDS_WHEN="$(budget_ready "$R3357k")" SCANNERS_BUDGET_ENDS_NOT_BEFORE=2 \
-           SCANNERS_STOP_GRACE_SECONDS=3 FIRE_DEADLINE=50 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+           SCANNERS_STOP_GRACE_SECONDS=3 FIRE_DEADLINE="$kill3357k" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
            fire "$R3357k" "git push")"; c3357k=$?
 _took3357k=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3357: a gate stuck stopping a run without a key, with a stop at 23 seconds, returned in ${_took3357k}s (exit $c3357k)"

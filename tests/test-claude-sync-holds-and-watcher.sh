@@ -590,12 +590,11 @@ check "#1863 and each session's release lifts its own" "[ ! -e '$H63_HOLD' ]"
   printf '%s %s %s session=%s B holds on\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "somehost" "$H63_B"
 } > "$H63_HOLD"
 printf '%s\n' "$$" > "$H63_HOLD.lock"
-t63_0="$(date +%s)"
+wall_begin status-under-held-lock
 out_63l="$(h63_a SYNC_HOLD_LOCK_WAIT=60 bash "$SCRIPT" status 2>&1 || true)"
-t63_1="$(date +%s)"
+wall_within 30 60; t63_rc=$?
 rm -f "$H63_HOLD.lock"
-dbg "#1863 status under a held lock took $(( t63_1 - t63_0 ))s"
-check "#1863 status under a held hold lock does not wait out the lock's minute" "[ $(( t63_1 - t63_0 )) -lt 60 ]"
+check "#1863 status under a held hold lock does not wait out the lock's minute ($WALL_SAID)" "[ $t63_rc = 0 ]"
 check "#1863 and still lists the live hold" "line_has \"\$out_63l\" 'watcher hold' 'B holds on'"
 check "#1863 and leaves the expired line for a later reading to clear" "grep -q 'A ran out again' '$H63_HOLD'"
 h63_b bash "$SCRIPT" release >/dev/null 2>&1 || true
@@ -1034,9 +1033,9 @@ wr_lines(){ local n; n="$(grep -c . "$1" 2>/dev/null)"; printf '%s' "${n:-0}"; }
 # A NEWER COPY THAT RUNS: exit cleanly, after the lock, and without waiting on fswatch.
 wr_fresh; WR_OLD="$(wr_sha "$WR_SELF")"
 wr_fake newer linger
-wr_t0="$(date +%s)"
+wall_begin wr-restart
 out_wr_a="$(wr_watch)"; rc_wr_a=$?
-wr_secs=$(( $(date +%s) - wr_t0 ))
+wall_within 15 20; wr_in_rc=$?; wr_secs="$WALL_TOOK"; wr_said="$WALL_SAID"
 WR_NEW="$(wr_sha "$WR_SELF")"
 dbg "#1569 restart: rc=$rc_wr_a secs=$wr_secs: $out_wr_a"
 check "#1569 the fixture really moved the file under the running daemon" "[ '$WR_OLD' != '$WR_NEW' ]"
@@ -1046,9 +1045,7 @@ check "#1569 the log says it is restarting, from which script to which" \
   "line_has \"\$out_wr_a\" 'claude-sync watch: restarting' 'from claude-sync $WR_OLD to $WR_NEW'"
 check "#1569 it released the sync lock before it exited" "[ ! -e '$WR/clone/.sync-lock' ]"
 check "#1569 and removed its pid file, so the watcher launchd starts next is not refused" "[ ! -e '$WR/watch.pid' ]"
-# The real fswatch writes only when a file changes, so a daemon that left fswatch to die of its next
-# write would sit there, exited in its own log and running in fact, until somebody saved something.
-check "#1569 it ends fswatch itself rather than waiting for its next event" "[ '$wr_secs' -lt 15 ]"
+check "#1569 it ends fswatch itself rather than waiting for its next event ($wr_said)" "[ $wr_in_rc = 0 ]"
 check "#1569 and the stand in for fswatch is no longer running" \
   "! kill -0 \"\$(cat '$WR/fs.pid' 2>/dev/null || echo 999999)\" 2>/dev/null"
 check "#1569 it leaves a record for the next watcher of what it restarted from" "[ -s '$WR/clone/.watch-restarted' ]"

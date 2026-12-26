@@ -755,21 +755,12 @@ done
   && check "#4355 the parts of an auto deal between them run every suite once" ok \
   || check "#4355 the parts of an auto deal between them run every suite once" "ran: $ran_all"
 
-# ---------------------------------------------------------------------------
-# #3575: a part fails when a suite it ran cost more than half the wall limit every suite is stopped at.
-# ---------------------------------------------------------------------------
-# Two suites each took most of the 1,200 second limit on 2026-11-24 and were stopped there on a slow
-# runner, with no failing check until they crossed it (L315). The part judges the wall clock THIS run
-# read for each suite, never the figure it writes for the next deal and never the store a pull
-# request restores, which can be hours and several splits old. The limit is read from lib/suite-deadline.sh, so this drives a copy
-# of the runner whose copy of that file says 4 seconds: a ceiling of 2, crossed by a 3 second sleep,
-# and no real wait near 600 seconds.
 CG="$TMPROOT/cost-tree"
 mkdir -p "$CG/t" "$CG/hooks" "$CG/store"
 cp "$RUNNER" "$CG/hooks/run-all-tests.sh"
 cp -R "$DIR/../payload/hooks/lib" "$CG/hooks/lib"
 sed 's/^SUITE_WALL_DEFAULT=[0-9][0-9]*$/SUITE_WALL_DEFAULT=4/' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"
-printf '#!/usr/bin/env bash\nsleep 3\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
+printf '#!/usr/bin/env bash\nsleep "${COST_SLEEP:-3}"\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-slow.sh"
 printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=1 failed=0"\n' > "$CG/t/test-quick.sh"
 # Slow too, but it leaves no result line, so the runner records no time for it: its cost is not
 # known, and it is named as unmeasured rather than failed or passed as zero (L90, L411).
@@ -784,6 +775,21 @@ cost_run(){ # cost_run <runner> <store, or empty> [deal file] -> output in cost_
   fi
 }
 HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal.tsv" 2>/dev/null
+mkdir -p "$CG/seconds" && printf '3\n' > "$CG/seconds/t%2Ftest-slow.sh"
+export WALL_YARDSTICK_UNIT=0.07 SUITE_WALL_TIMEOUT=5 HOOK_TESTS_SUITE_SECONDS="$CG/seconds" COST_SLEEP=0
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
+{ [ "$cost_rc" -eq 0 ] && grep -qE 'over the 2s ceiling but inside the 4s it scales to on this run, which was 1\.75 times slower .* t/test-slow\.sh \(3s\)' <<< "$cost_out" \
+    && ! grep -qE '^  t/test-slow\.sh took' <<< "$cost_out"; } \
+  && check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" ok \
+  || check "#5677 a suite over half the wall limit on a run its yardstick reads as 1.75 times slower is judged against the ceiling scaled to it, and named" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick' <<< "$cost_out" | tr '\n' ' ')"
+export WALL_YARDSTICK_UNIT=0.1
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
+{ [ "$cost_rc" -eq 0 ] && grep -qF 'cost NOT MEASURED this run for the suites over the 2s ceiling: this run was 2.50 times slower' <<< "$cost_out" \
+    && grep -qE '^  t/test-slow\.sh took 3s$' <<< "$cost_out"; } \
+  && check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" ok \
+  || check "#5677 and on a run so slow the scaled ceiling reaches the wall limit, the suite is named as not measured, never failed or passed" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|yardstick|MEASURED' <<< "$cost_out" | tr '\n' ' ')"
+unset SUITE_WALL_TIMEOUT HOOK_TESTS_SUITE_SECONDS COST_SLEEP
+export WALL_YARDSTICK_UNIT=0.040
 cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { [ "$cost_rc" -ne 0 ] \
     && grep -qE '^  t/test-slow\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out" \
@@ -794,6 +800,13 @@ cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal.tsv"
 { grep -qE 'cost NOT MEASURED.*t/test-prose\.sh' <<< "$cost_out" && ! grep -qE '^  t/test-prose\.sh took' <<< "$cost_out"; } \
   && check "#3575 a suite this run measured no time for is named as unmeasured, never failed for its cost" ok \
   || check "#3575 a suite this run measured no time for is named as unmeasured, never failed for its cost" "$(grep -iE 'prose|NOT MEASURED' <<< "$cost_out" | tr '\n' ' ')"
+git -C "$CG" mv t/test-slow.sh "t/test-slow two.sh"
+HOOK_TESTS_ROOT="$CG" HOOK_TESTS_TIMINGS= HOOK_TESTS_DEAL=1 bash "$CG/hooks/run-all-tests.sh" > "$CG/deal-spaced.tsv" 2>/dev/null
+cost_run "$CG/hooks/run-all-tests.sh" "" "$CG/deal-spaced.tsv"
+{ [ "$cost_rc" -ne 0 ] && grep -qE '^  t/test-slow two\.sh took [3-9]s, over the 2s ceiling' <<< "$cost_out"; } \
+  && check "#5677 a suite over the ceiling whose path holds a space is named whole, with its own time" ok \
+  || check "#5677 a suite over the ceiling whose path holds a space is named whole, with its own time" "rc=$cost_rc: $(grep -iE 'ceiling|wall limit|SUITES|test-slow' <<< "$cost_out" | tr '\n' ' ')"
+git -C "$CG" mv "t/test-slow two.sh" t/test-slow.sh
 # A run on a Mac deals nothing, and its figures move with the machine's load, so it is never failed
 # for a suite's cost: the same slow tree passes there.
 cost_run "$CG/hooks/run-all-tests.sh" ""
@@ -877,6 +890,7 @@ for _sw in abc 0 1.5; do
     || check "#4987 a factor of '$_sw' fails rather than judging nothing" "rc=$cost_rc: $(grep -iE 'ceiling|JUDGED|FAILED' <<< "$cost_out" | tr '\n' ' ')"
 done
 unset SUITE_WALL_SCALE
+unset WALL_YARDSTICK_UNIT
 # The limit has ONE home. A copy of the deadline library that no longer says it leaves the part
 # unable to judge anything, and that is a red, never a quiet pass (L98).
 grep -v '^SUITE_WALL_DEFAULT=' "$DIR/../payload/hooks/lib/suite-deadline.sh" > "$CG/hooks/lib/suite-deadline.sh"
