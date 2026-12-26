@@ -20480,8 +20480,8 @@ GitHub. An enrolled session with a goal is kept working overnight (#844): each S
 the overnight rules, which carry its goal and tell it to claim only the goal's issues (or its
 milestone's open issues) with `next`, or, for a goal naming no issue, to work the task in a worktree
 of its own and note each step as `progress`, counted by its own counter on disk, until a circuit
-breaker (3 blocks or 20 active minutes with no new commit, merge, claim or note), the night's cap, the
-weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
+breaker (3 blocks or 20 active minutes with no new commit, merge, claim or note), the night's cap,
+the weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
 it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
 own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no

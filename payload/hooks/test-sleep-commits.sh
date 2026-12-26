@@ -61,6 +61,11 @@ at 700 -C "$A" pull -q --ff-only "$ROOT" b
 check_eq "the pull did bring the commit in" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$A" rev-parse HEAD)"
 check_eq "a pull that only moves forward is no commit either" "$(made 100)" "$(read_commits "$A")"
 at 710 -C "$A" reset -q --hard main
+at 712 -C "$A" branch -q --set-upstream-to=b
+at 714 -C "$A" pull >/dev/null 2>&1
+check_eq "a plain pull is recorded with no words of its own" "pull: Fast-forward" "$(git -C "$A" reflog show -1 --format=%gs HEAD)"
+check_eq "nor is a plain pull that only moves forward" "$(made 100)" "$(read_commits "$A")"
+at 716 -C "$A" reset -q --hard main
 at 720 -C "$A" rebase -q b
 check_eq "nor is a rebase with nothing of its own to replay" "$(made 100)" "$(read_commits "$A")"
 
@@ -73,6 +78,10 @@ git -C "$B" add file
 at 1000 -C "$B" commit -q -m "a file"
 at 1100 -C "$A" cherry-pick b >/dev/null
 check_eq "a cherry pick is one" "$(made 1100)" "$(read_commits "$A")"
+git -C "$ROOT" worktree add -q "$WORK/ff" -b ff b~1
+at 1150 -C "$WORK/ff" cherry-pick --ff b >/dev/null
+check_eq "a cherry pick that only moves forward did move" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$WORK/ff" rev-parse HEAD)"
+check_eq "and is no commit" "" "$(read_commits "$WORK/ff")"
 at 1200 -C "$A" revert --no-edit HEAD >/dev/null
 check_eq "a revert is one" "$(made 1200)" "$(read_commits "$A")"
 echo two > "$ROOT/other"

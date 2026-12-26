@@ -567,7 +567,7 @@ _sq_commit_times() {
   local log
   log="$(git -C "$1" reflog show --date=unix --format='%gd%x09%gs' HEAD 2>/dev/null)" || return 1
   printf '%s\n' "$log" | awk -F '\t' '
-    $2 ~ /^(merge|pull|cherry-pick)[ :].*: [Ff]ast-forward$/ || $2 ~ /^cherry-pick: fast-forward/ { next }
+    $2 ~ /^(merge|pull|cherry-pick)( .*)?: [Ff]ast-forward$/ { next }
     { step = match($2, /\([a-z]+\)/) ? substr($2, RSTART + 1, RLENGTH - 2) : "" }
     $2 ~ /^(rebase|pull)/ && step != "" && step !~ /^(pick|reword|edit|squash|fixup|continue)$/ { next }
     $2 ~ /^(commit|merge |cherry-pick|revert|pull|am:)/ || ($2 ~ /^rebase/ && step != "") {
