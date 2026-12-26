@@ -153,8 +153,8 @@ tree_batch="${MERGE_GAP_TREE_BATCH:-100}"; [[ "$tree_batch" =~ ^[1-9][0-9]*$ ]] 
 # helper's notices (a wait, a retry) reach stderr through descriptor 4, since gh's own messages are
 # kept from it.
 TOOLS_DIR="${BASH_SOURCE[0]%/*}"; [ "$TOOLS_DIR" != "${BASH_SOURCE[0]}" ] || TOOLS_DIR=.
-. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance.sh" || {
-  echo "merge-gap-report: payload/hooks/lib/gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing." >&2
+. "$TOOLS_DIR/../payload/hooks/lib/gh-allowance-checkpoint.sh" || {
+  echo "merge-gap-report: payload/hooks/lib/gh-allowance-checkpoint.sh or gh-allowance.sh could not be loaded, so the report could not keep the allowance floor and asked GitHub nothing." >&2
   exit 3
 }
 export GH_ALLOWANCE_WAIT="${GH_ALLOWANCE_WAIT:-1}"

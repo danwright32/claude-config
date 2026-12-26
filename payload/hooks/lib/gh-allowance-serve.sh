@@ -2,15 +2,15 @@
 # gh-allowance-serve.sh DIR: the one helper gh_allowance.py starts for the life of a Python process,
 # answering every call it sends, each one as `gh-allowance.sh COMMAND` would (claude-config#4977).
 # Starting bash and reading gh-allowance.sh costs more than most of a call, so the Python twin pays
-# it once. The allowance rules are gh-allowance.sh's alone: this file only carries requests to its
-# gha__command and the answers back.
+# it once. The allowance rules are gh-allowance.sh's alone: this file only carries requests to
+# gha_checkpoint_command and the answers back.
 #
 # It is a file of its own, never part of gh-allowance.sh, because it sets environment variables the
 # caller names: a shell reader that sources gh-allowance.sh must not carry that, or nothing reading
 # the reader could tell what any variable holds after it.
 #
 # Each request runs in a subshell of the helper, which starts from the helper's state as
-# gh-allowance.sh left it, takes the caller's environment and folder, and runs gha__command.
+# gh-allowance.sh left it, takes the caller's environment and folder, and runs gha_checkpoint_command.
 #
 # The helper is started with its requests on standard input, its answers on standard output, and
 # the Python process's own standard input as its standard error, since those are the descriptors a
@@ -35,8 +35,8 @@
 # and a GH_ALLOWANCE_KILL_AT kill ends that call and never the helper. When the Python process ends
 # its requests end, and any call still going is killed, since nobody will read its answer.
 
-# shellcheck source=gh-allowance.sh
-. "${BASH_SOURCE[0]%/*}/gh-allowance.sh" || exit 70
+# shellcheck source=gh-allowance-checkpoint.sh
+. "${BASH_SOURCE[0]%/*}/gh-allowance-checkpoint.sh" || exit 70
 
 # A field is read into GHA__F and a list into GHA__LIST, and the caller copies each where it goes.
 gha__serve_field(){ IFS= read -r -d '' -u 3 GHA__F; }
@@ -83,7 +83,7 @@ gha__serve_one(){
   printf '%s go\n' "$GHA__ID" >&4
   # Let go of the answers' pipe, so it ends with the helper, whatever a call still holds.
   exec 4>&-
-  gha__command "${GHA__ARGS[@]}"
+  gha_checkpoint_command "${GHA__ARGS[@]}"
   printf '%s\n' "$?" > "$GHA__DIR/$GHA__ID.rc"
 }
 gha__serve_said(){   # WHAT

@@ -35,18 +35,6 @@
 #   reuse-off "since <epoch second>": a run read that the repository's reuse is switched off, and
 #             said so. Made by the first run to read it, removed by a run that stood on its ahead test
 #
-#   mah_init <owner/repo> <script> <bound in seconds>
-#                             1, with MAH_DIR empty, for a name that is not exactly an owner and a
-#                             name, so nothing is ever kept outside the line's folder
-#   mah_breaker_look <breaker file> <now>
-#                             what that file says at that time, changing nothing, so a reader that
-#                             must write nothing (claude-sync status) reads a breaker by the rule
-#                             the helper acts on. MAH_BREAKER_LOOK is none (no such file), standing
-#                             or ended (MAH_UNTIL is its end) or unread (it is there and holds no
-#                             end that can be believed, so MAH_UNTIL is empty); MAH_WHY is the reason
-#                             it holds, or nothing
-#   mah_why_said              prints MAH_WHY as the one sentence every place that says a standing
-#                             breaker gives for it: the reason as the file's, or that it records none
 #   mah_breaker <now>       0 while a breaker stands, with MAH_UNTIL and MAH_WHY; 1 when none does.
 #                             MAH_BREAKER says what was found: none, standing, ended (it was removed,
 #                             MAH_UNTIL is when it ended) or rewritten (it could not be believed, so
@@ -91,6 +79,8 @@
 
 # Its own folder by parameter expansion, never dirname (claude-config#1104, test-lib-self-locate.sh).
 _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_LIB=.
+# shellcheck source=merge-line-breaker.sh
+. "$_MAH_LIB/merge-line-breaker.sh" || return 1
 # shellcheck source=bounded-run.sh
 . "$_MAH_LIB/bounded-run.sh" 2>/dev/null
 # shellcheck source=pid-lock.sh
@@ -100,66 +90,13 @@ _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_
 # many failed reads running of a switch that was on are worth a note, and how long a run waits for
 # the lock on the switch's record, which another run holds only for the moment it takes to write it.
 MAH_FAULTS=3
-MAH_BREAKER_SECONDS=86400
 MAH_SWITCH_FAILS=3
 MAH_LOCK_SECONDS=10
 
-MAH_ROOT=""; MAH_DIR=""; MAH_SCRIPT=""; MAH_BOUND=""
-MAH_ANS=""; MAH_FAULT=""; MAH_COUNT=""; MAH_TRIPPED=""; MAH_UNTIL=""; MAH_WHY=""; MAH_BREAKER=""
-MAH_BREAKER_LOOK=""
+MAH_ANS=""; MAH_FAULT=""; MAH_COUNT=""; MAH_TRIPPED=""; MAH_BREAKER=""
 MAH_LAST_CLEAN=""; MAH_SWITCH_LOST=""; MAH_SWITCH_UNKEPT=""
 
-mah_init(){
-  MAH_ROOT="${MWR_LINE_DIR:-$HOME/.claude/state/merge-line}"
-  MAH_DIR=""; MAH_SCRIPT="$2"; MAH_BOUND="$3"
-  # The same test lib/merge-ahead.sh puts to its --repo, so the two keep one folder or none.
-  [[ "$1" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
-  case "/$1/" in */./*|*/../*) return 1 ;; esac
-  MAH_DIR="$MAH_ROOT/${1%%/*}/${1#*/}"
-}
-
 _mah_one_line(){ printf '%s' "${1//$'\n'/ }"; }
-
-# The first line of a file that starts with a word, less that word. Read by the shell itself, with
-# no pipeline whose reader could close early (test-pipefail-shortcircuit.sh).
-_mah_field(){
-  local line
-  [ -f "$1" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in "$2 "*) printf '%s' "${line#"$2 "}"; return 0 ;; esac
-  done < "$1" 2>/dev/null
-  return 0
-}
-# A whole number of at most $2 digits with no leading zero, or nothing.
-_mah_whole(){
-  case "$1" in ''|*[!0-9]*|0?*) return 0 ;; esac
-  [ "${#1}" -le "$2" ] || return 0
-  printf '%s' "$1"
-}
-
-mah_breaker_look(){
-  local f="$1" t="$2" u
-  MAH_BREAKER_LOOK=none; MAH_UNTIL=""; MAH_WHY=""
-  [ -e "$f" ] || return 0
-  u="$(_mah_whole "$(_mah_field "$f" until)" 12)"
-  MAH_WHY="$(_mah_field "$f" why)"
-  # A stored end is believed only as a whole number no later than one full breaker from now.
-  if [ -z "$u" ] || [ "$u" -gt $(( t + MAH_BREAKER_SECONDS )) ]; then
-    MAH_BREAKER_LOOK=unread
-    return 0
-  fi
-  MAH_UNTIL="$u"
-  if [ "$t" -ge "$u" ]; then MAH_BREAKER_LOOK=ended; else MAH_BREAKER_LOOK=standing; fi
-  return 0
-}
-
-# A breaker file holds its end and a reason, and nothing of how many faults wrote it: one written
-# again from a file that could not be read was written by none. So the sentence gives the reason as
-# the file's own and claims no more.
-mah_why_said(){
-  if [ -n "$MAH_WHY" ]; then printf 'Its breaker file records this reason: %s.' "${MAH_WHY%.}"
-  else printf 'Its breaker file records no reason.'; fi
-}
 
 mah_breaker(){
   local t="$1" f="$MAH_DIR/breaker" u

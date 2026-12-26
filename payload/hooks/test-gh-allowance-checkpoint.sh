@@ -20,7 +20,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB="$DIR/lib/gh-allowance.sh"
+LIB="$DIR/lib/gh-allowance-checkpoint.sh"
 . "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
   echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
   printf 'SUITE-RESULT passed=0 failed=1\n'

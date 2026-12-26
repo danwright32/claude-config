@@ -322,8 +322,8 @@ need_value(){ [ "$2" -ge 2 ] || die "$1 needs a value after it."; }
 for t in jq gh; do command -v "$t" >/dev/null 2>&1 || die "$t is not on PATH."; done
 
 LIB_DIR="${BASH_SOURCE[0]%/*}"; [ "$LIB_DIR" != "${BASH_SOURCE[0]}" ] || LIB_DIR=.
-# shellcheck source=gh-allowance.sh
-. "$LIB_DIR/gh-allowance.sh" 2>/dev/null || die "gh-allowance.sh is missing beside this script, so it could not keep the GitHub allowance floor."
+# shellcheck source=gh-allowance-checkpoint.sh
+. "$LIB_DIR/gh-allowance-checkpoint.sh" 2>/dev/null || die "gh-allowance.sh or gh-allowance-checkpoint.sh is missing beside this script, so it could not keep the GitHub allowance floor."
 
 # A run's extra tries are counted for the whole run, which a child shares (price-check runs both
 # prices as children), so this process counts only those made after it started.

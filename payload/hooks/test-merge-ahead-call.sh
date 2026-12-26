@@ -200,6 +200,17 @@ if declare -F mah_why_said >/dev/null; then
 else
   check_eq "#4839 lib/merge-ahead-call.sh has mah_why_said, the one sentence for why a breaker stands" "yes" "no"
 fi
+cat > "$WORKDIR/look.sh" <<'LOOK'
+. "$1" || exit 99
+MWR_LINE_DIR="$2" mah_init acme/widget "" "" || exit 98
+mah_breaker_look "$MAH_DIR/breaker" "$3"
+printf '%s|%s|%s|%s|%s\n' "$MAH_BREAKER_LOOK" "$MAH_UNTIL" "$MAH_BREAKER_SECONDS" "$(mah_why_said)" "$(declare -F mah_run take_pid_lock bounded_run)"
+LOOK
+reset; mkdir -p "$D"; printf 'until %s\nwhy boom\n' "$((T + 100))" > "$D/breaker"
+check_eq "#5757 lib/merge-line-breaker.sh reads a breaker by itself, with none of what runs the line's script" \
+  "standing|$((T + 100))|$DAY|Its breaker file records this reason: boom.|" "$(bash "$WORKDIR/look.sh" "$DIR/lib/merge-line-breaker.sh" "$MWR_LINE_DIR" "$T" 2>&1)"
+mkdir -p "$WORKDIR/alone"; cp "$DIR/lib/merge-ahead-call.sh" "$WORKDIR/alone/"
+check_eq "#5757 the helper refuses to load without it, so a run says the line cannot be run" "99" "$(bash "$WORKDIR/look.sh" "$WORKDIR/alone/merge-ahead-call.sh" "$MWR_LINE_DIR" "$T" >/dev/null 2>&1; echo $?)"
 
 # =================================================================================================
 # 6. The record of the switch's reads: a clean answer is kept as the last clean one, a 404 and a

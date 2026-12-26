@@ -6538,7 +6538,8 @@ wait ever longer than 300 seconds however many retries are set, and then names t
 tries; neither is waited on as if the allowance would reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
 75, never gh's own exit. A reader that sets `GH_ALLOWANCE_WAIT=1` waits for GitHub's reset in place
 of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merge-ahead.sh price`
-do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
+do so by default. A reader that sources `hooks/lib/gh-allowance-checkpoint.sh`, which brings the
+helper with it, can open a checkpoint (`gha_checkpoint_open`, under
 `~/.claude/state/gh-checkpoints`, folders 700 and files 600): each good read's answer is kept,
 written whole and then renamed, and the same reader run again with the same arguments within a day,
 after a stop or a kill, reads those back and asks GitHub only for the rest. A second run with the
@@ -7053,7 +7054,8 @@ inside the bound or anything but its one answer line is said and counted, and th
 would without the line. Each subcommand's faults are counted by themselves, so one that faults in
 every run is not hidden by the switch read answering before it. Three faults running of one
 subcommand in one repository write a breaker
-(`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
+(`hooks/lib/merge-ahead-call.sh`, read by the rule in `hooks/lib/merge-line-breaker.sh`, the file
+`breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
 ends in Eastern time and the reason its file records, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never

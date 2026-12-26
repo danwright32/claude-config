@@ -189,9 +189,12 @@ _HD="$(cd "${_HD:-/}" && pwd)"
   echo "check-stale-worktrees: lib/merged-prs.sh is missing, so whether any work landed cannot be read." >&2
   exit 2
 }
-# The sweep reads every pull request list of the repository, so it keeps the GitHub allowance floor
-# kept for merges. --just-merged is run by a merge, for the one worktree it landed, and is not held.
-[ -n "$ONLY" ] || MERGED_PRS_FLOOR=1
+LIST_GH="$GH"
+floor_gh(){ GH_ALLOWANCE_GH="$GH" gha_gh "$@"; }
+if [ -z "$ONLY" ]; then
+  LIST_GH=floor_gh
+  . "$_HD/lib/gh-allowance.sh" 2>/dev/null || true
+fi
 . "$_HD/lib/agent-lock.sh" || {
   echo "check-stale-worktrees: lib/agent-lock.sh is missing, so whether a locked worktree's agent is still running cannot be read." >&2
   exit 2
@@ -299,7 +302,7 @@ if [ "${#paths[@]}" -gt 0 ]; then
     echo "check-stale-worktrees: no gh on PATH, so whether these branches' PRs merged cannot be read. ${#paths[@]} worktree(s) left unjudged rather than called clean." >&2
     exit 2
   }
-  merged="$(cd "$top" && merged_prs "$GH" "$LIMIT")" || {
+  merged="$(cd "$top" && merged_prs "$LIST_GH" "$LIMIT")" || {
     echo "check-stale-worktrees: could not read the merged pull requests, so ${#paths[@]} worktree(s) are left unjudged rather than called clean." >&2
     exit 2
   }
@@ -310,7 +313,7 @@ fi
 # stderr, which the background runner keeps in its record (lib/stale-worktree-run.py, .last).
 open=""; sleepers=""
 if [ -z "$ONLY" ] && [ "${#paths[@]}" -gt 0 ]; then
-  open="$(cd "$top" && open_prs "$GH" "$OPEN_LIMIT")"; orc=$?
+  open="$(cd "$top" && open_prs "$LIST_GH" "$OPEN_LIMIT")"; orc=$?
   case "$orc" in
     0) ;;
     3) echo "check-stale-worktrees: the open pull request list came back with as many as were asked for ($OPEN_LIMIT), so an open one may be missing from it; ${#paths[@]} worktree(s) left unjudged rather than removed. STALE_WT_OPEN_LIMIT raises it." >&2
@@ -593,7 +596,7 @@ for i in "${!paths[@]}"; do
         if [ "$verdict" = "unmerged" ]; then nopr="has no pull request yet"
         else nopr="holds commits no merged pull request held"; fi
         if [ "$closed_state" = unread ]; then
-          if closed="$(cd "$top" && closed_prs "$GH" "$LIMIT")"; then closed_state=read; else closed_state=failed; closed=""; fi
+          if closed="$(cd "$top" && closed_prs "$LIST_GH" "$LIMIT")"; then closed_state=read; else closed_state=failed; closed=""; fi
         fi
         if [ "$closed_state" = failed ]; then
           echo "  keeping $name [$b]: $pushed, and whether a pull request of it was closed unmerged could not be read, so it is kept as one whose pull request may still be opened"
