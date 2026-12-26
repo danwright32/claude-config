@@ -16,6 +16,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../../hooks/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/../../hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB_SH="$DIR/review-lib.sh"
 CHECK_SH="$DIR/review-check.sh"
 
@@ -272,13 +273,13 @@ new_nonce
 ids="$(awk -F "$S" '$6 == "offerable" && n++ < 2000 { print $1 }' "$H/big.txt")"
 # shellcheck disable=SC2086
 payload "$SID" "$N" 2000 $ids
-start="$(date +%s)"
+wall_begin review-check-2000
 run_check
-took=$(( $(date +%s) - start ))
-echo "  (a selection of 2000 from a scan of $BIG checked in ${took}s)"
+wall_within 30; took_rc=$?
+echo "  (a selection of 2000 from a scan of $BIG checked: $WALL_SAID)"
 check "a selection of 2000 is accepted" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $(head -3 <<< "$OUT_TEXT")")"
 check "and every one is in the plan" "$(eq "$(grep -c '^item ' "$PLAN")" 2000)"
-check "it is checked in under 30 seconds" "$([ "$took" -lt 30 ] && echo ok || echo "${took}s")"
+check "it is checked in under 30 seconds of a quiet Mac's work" "$([ "$took_rc" = 0 ] && echo ok || echo "$WALL_SAID")"
 bad="$(awk -F "$S" '$6 != "offerable" { print $1; exit }' "$H/big.txt")"
 # shellcheck disable=SC2086
 payload "$SID" "$N" 2001 $ids "$bad"

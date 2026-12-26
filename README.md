@@ -14807,7 +14807,9 @@ while the change is fresh (#4987):
   `SUITE_WALL_SCALE` to 2, which doubles each suite's own limit exactly, in that run alone, so a
   limit stays in proportion to the suite it bounds: a suite that arms the default runs under twice the default, one that arms its own
   number under twice that number, one that arms 0 still has none, the sync suite's `SUITE_TIMEOUT`
-  and stall limit are doubled inside it, and the cost ceiling judges half of the doubled default. A night on main that fails opens one issue for Dan, or comments on the one already
+  and stall limit are doubled inside it, and the cost ceiling judges half of the doubled default,
+  scaled again by the run's yardstick as every cost ceiling is. A night on main that fails opens
+  one issue for Dan, or comments on the one already
   open, naming each suite as its part did (`.github/workflows/shifted-clock-report.yml`, which runs
   once the night's run ends, and `tools/report-shifted-clock.sh`); a part that died before its
   suites is named from the run's own list of jobs, and a clean night posts nothing. A night that did
@@ -15950,8 +15952,11 @@ the account's limit is not known; the cap of 16 leaves the deal and the fan in r
 run at a time.
 
 Each part also fails when a suite it ran took more than half the 1,200 second wall limit every suite
-is stopped at (claude-config#3575), naming the suite, its seconds and the ceiling, so the next suite
-to grow is caught on its own pull request rather than stopped on main by a slow runner. It judges
+is stopped at (claude-config#3575), that half scaled by how much slower than a quiet Mac the run's
+yardstick read it (claude-config#5677), naming the suite, its seconds and the ceiling, so the next
+suite to grow is caught on its own pull request rather than stopped on main by a slow runner. On a
+run slow enough that the scaled ceiling reaches the wall limit itself, a suite over the half is said
+not measured rather than failed, since that run cannot tell a slow suite from a slow runner. It judges
 the wall clock this run read for each suite, which is what the wall limit stops a suite on: never
 the figure written for the next deal, which can sit above the reading when a record names a smaller
 share, and never the cache the deal was made from, which a pull request restores from an earlier

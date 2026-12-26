@@ -18,6 +18,7 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/bounded-run.sh" || { echo "FAIL: lib/bounded-run.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0
@@ -32,7 +33,7 @@ esac
 trap ': > "$TMP/release"; rm -rf "$TMP"' EXIT
 
 # Inside the bound: the output, standard error included, and the exit code come back as they were.
-bounded_run 30 sh -c 'echo out; echo err >&2; exit 3'
+bounded_run "$(wall_deadline 30)" sh -c 'echo out; echo err >&2; exit 3'
 check "a command inside its bound hands back what it printed, standard error included" \
   "$([ "$BOUNDED_OUT" = "$(printf 'out\nerr')" ] && echo ok || echo "got: $BOUNDED_OUT")"
 check "and its own exit code" "$([ "$BOUNDED_RC" -eq 3 ] && echo ok || echo "rc $BOUNDED_RC")"
@@ -52,7 +53,7 @@ n=0; while [ ! -e "$TMP/release" ] && [ "\$n" -lt $((HANG_S * 10)) ]; do sleep 0
 echo "should never be printed"
 SH
 chmod +x "$HOLD"
-bounded_run 1 "$HOLD"
+bounded_run "$(wall_deadline 1)" "$HOLD"
 running=""
 for pidfile in "$TMP/parent.pid" "$TMP/child.pid"; do
   p="$(cat "$pidfile" 2>/dev/null || true)"
@@ -83,11 +84,11 @@ for zero in 00 000; do
   rm -f "$TMP/ran"
 done
 # A bound with a leading zero that is not zero is still that many seconds, as perl reads it.
-bounded_run 05 sh -c ": > '$TMP/ran'"
+bounded_run "0$(wall_deadline 5)" sh -c ": > '$TMP/ran'"
 check "and a bound of 05 runs the command" "$([ -e "$TMP/ran" ] && [ "$BOUNDED_RC" -eq 0 ] && echo ok || echo "rc $BOUNDED_RC")"
 rm -f "$TMP/ran"
 # The control on the two above: the same command with a real bound does run (L159).
-bounded_run 30 sh -c ": > '$TMP/ran'"
+bounded_run "$(wall_deadline 30)" sh -c ": > '$TMP/ran'"
 check "and the same command with a real bound does run" "$([ -e "$TMP/ran" ] && [ "$BOUNDED_RC" -eq 0 ] && echo ok || echo "rc $BOUNDED_RC")"
 rm -f "$TMP/ran"
 # Which bounds are zero is lib/whole-number.sh's answer (claude-config#1948). A copy without it

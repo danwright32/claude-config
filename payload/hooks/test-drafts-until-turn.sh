@@ -16,6 +16,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB="$DIR/lib/drafts_until_turn.py"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -192,10 +193,11 @@ check_not_in(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must no
 check_not_in "#5605 any account: and its token is not asked for" "auth token -u alpha" "$(calls)"
 
 reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"; : > "$WORKDIR/hang"
-started=$SECONDS
+wall_begin until-turn-hung-gh
 out="$(read_within 1)"; rc=$?
+wall_within 4 50; within_rc=$?
 check_eq "#5605 within: a gh that does not answer in the time given is unread, exit 2" "2 unread gh did not answer in the 1 second it was given" "$rc $out"
-check_eq "#5605 within: and the read ended long before the stand in's 50 second hang" "yes" "$([ $((SECONDS - started)) -lt 30 ] && echo yes || echo no)"
+check_eq "#5605 within: and the read ended long before the stand in's 50 second hang" "yes" "$([ "$within_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "#5605 within: after the one call" "$CONTENTS" "$(calls)"
 
 reset; printf '{"enabled": true}\n' > "$WORKDIR/switch"

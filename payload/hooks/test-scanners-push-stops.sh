@@ -10,6 +10,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 . "$DIR/lib/scanners-suite-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/scanners-suite-harness.sh is missing, so there are no fixtures or gate calls to run the cases with. Refusing to run."
@@ -17,15 +18,17 @@ H="$DIR/scanners-before-push.sh"
   exit 1
 }
 
+STOP_KILL="$(wall_deadline 40)"
 R1889="$(mkrepo watchdogkill)"; add_scanner "$R1889" alpha 0; commit_all "$R1889"
-_t0="$(date +%s)"
+kill1889="$(wall_deadline 20)"
+wall_begin watchdog-kill
 o1889="$( trap '' TERM
-          SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE=20 \
+          SCANNERS_STATE_DIR="$TMPROOT/watchdog-state" SCANNERS_BUDGET_SECONDS=100 FIRE_DEADLINE="$kill1889" \
             fire "$R1889" "git push")"; c1889=$?
-_took=$(( $(date +%s) - _t0 ))
-[ "$c1889" -eq 0 ] && [ "$_took" -lt 15 ] \
+wall_within 5 20; _took_rc=$?
+[ "$c1889" -eq 0 ] && [ "$_took_rc" = 0 ] \
   && check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" ok \
-  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 took ${_took}s out=$o1889"
+  || check "#1889 the gate stops its watchdog with a kill that cannot be lost, and returns at once" "exit=$c1889 $WALL_SAID out=$o1889"
 
 HANGHOOKS="$TMPROOT/hanghooks"; mkdir -p "$HANGHOOKS"
 cat > "$HANGHOOKS/scanners-before-push.sh" <<EOF
@@ -37,13 +40,13 @@ echo \$! > "$TMPROOT/hang-child.pid"
 wait
 EOF
 chmod +x "$HANGHOOKS/scanners-before-push.sh"
-_t0="$(date +%s)"
+wall_begin hung-gate-deadline
 oHang="$(H="$HANGHOOKS/scanners-before-push.sh" FIRE_DEADLINE=2 FIRE_DEADLINE_LOG="$TMPROOT/selftest-deadlines" \
          fire "$R1889" "git push")"; cHang=$?
-_took=$(( $(date +%s) - _t0 ))
-[ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took" -lt 15 ] \
+wall_within 15 30; _took_rc=$?
+[ "$cHang" -eq 124 ] && grep -q 'FIRE-DEADLINE: the gate did not return within 2 seconds' <<< "$oHang" && [ "$_took_rc" = 0 ] \
   && check "#1889 a gate call that hangs is stopped at its own deadline and says so" ok \
-  || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang took ${_took}s out=$oHang"
+  || check "#1889 a gate call that hangs is stopped at its own deadline and says so" "exit=$cHang $WALL_SAID out=$oHang"
 grep -q '^watchdogkill: git push$' "$TMPROOT/selftest-deadlines" 2>/dev/null \
   && check "#1889 and the call is recorded by fixture and command, for the check at the end" ok \
   || check "#1889 and the call is recorded by fixture and command, for the check at the end" "log=$(cat "$TMPROOT/selftest-deadlines" 2>/dev/null)"
@@ -57,6 +60,32 @@ else
   check "#1889 and nothing the hung call started is still running" ok
 fi
 
+harness_given()(
+  export WALL_YARDSTICK_UNIT="$1" SCANNERS_TEST_FIRE_DEADLINE=7
+  H=/dev/null
+  . "$DIR/lib/scanners-suite-harness.sh" > /dev/null 2>&1 || { echo "the harness could not be sourced"; exit 0; }
+  bounded_run(){ GIVEN="$1"; BOUNDED_OUT=""; BOUNDED_RC=0; }
+  fire /dev/null "git push" > /dev/null
+  printf '%s\n' "${GIVEN:-no deadline}"
+)
+_given_quiet="$(harness_given quiet)"; _given_slow="$(harness_given 0.2)"
+[ "$_given_quiet" = 7 ] && [ "$_given_slow" = 35 ] \
+  && check "#5677 the harness gives the gate call its 7 s deadline on a quiet Mac and 35 s under a yardstick reading five times slower" ok \
+  || check "#5677 the harness gives the gate call its 7 s deadline on a quiet Mac and 35 s under a yardstick reading five times slower" "quiet gave ${_given_quiet:-nothing}, five times slower gave ${_given_slow:-nothing}"
+
+NOYARD="$TMPROOT/no-yardstick"; mkdir -p "$NOYARD/lib"
+printf '%s\n' '#!/usr/bin/env bash' '. "$(dirname "$0")/lib/scanners-suite-harness.sh" || exit 3' "printf 'SUITE-RESULT passed=1 failed=0\n'" > "$NOYARD/test-no-yardstick.sh"
+if oNoYard="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOYARD/lib" scanners-suite-harness.sh 2>&1)"; then
+  rm -f "$NOYARD/lib/wall-yardstick.sh"
+  oNoYard="$(env -u TMPROOT bash "$NOYARD/test-no-yardstick.sh" 2>&1)"; cNoYard=$?
+else
+  cNoYard="none, lib/install-hook-libs.py could not install the harness: $oNoYard"
+fi
+[ "$cNoYard" = 1 ] && grep -q '^FAIL: test-no-yardstick.sh: lib/wall-yardstick.sh is missing' <<< "$oNoYard" \
+  && grep -q '^SUITE-RESULT passed=0 failed=1$' <<< "$oNoYard" && ! grep -q 'passed=1' <<< "$oNoYard" \
+  && check "#5677 a suite whose harness cannot source lib/wall-yardstick.sh fails loudly rather than running unscaled" ok \
+  || check "#5677 a suite whose harness cannot source lib/wall-yardstick.sh fails loudly rather than running unscaled" "exit=$cNoYard out=$oNoYard"
+
 SLOWBIN="$TMPROOT/slowbin"; mkdir -p "$SLOWBIN"
 cat > "$SLOWBIN/shasum" <<EOF
 #!/usr/bin/env bash
@@ -65,15 +94,15 @@ sleep 120
 EOF
 chmod +x "$SLOWBIN/shasum"
 R3357="$(mkrepo hardstop)"; add_scanner "$R3357" alpha 0; commit_all "$R3357"
-_t0="$(date +%s)"
+wall_begin hardstop-key
 o3357="$(PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=2 \
-          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+          SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
-_took3357=$(( $(date +%s) - _t0 ))
-echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, returned in ${_took3357}s (exit $c3357)"
-[ "$c3357" -eq 2 ] && [ "$_took3357" -lt 30 ] \
+wall_within 13 40; _took3357_rc=$?
+echo "MEASURED #3357: a gate stuck working out its key, with a stop at 4 seconds, $WALL_SAID (exit $c3357)"
+[ "$c3357" -eq 2 ] && [ "$_took3357_rc" = 0 ] \
   && check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" ok \
-  || check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" "exit=$c3357 took ${_took3357}s out=$o3357"
+  || check "#3357 a gate stuck before its scanners refuses in its own words before the registered timeout" "exit=$c3357 $WALL_SAID out=$o3357"
 grep -q 'PUSH BLOCKED' <<< "$o3357" && grep -q 'not scanned' <<< "$o3357" \
   && check "#3357 and says the push was not scanned, so nothing went out unscanned" ok \
   || check "#3357 and says the push was not scanned, so nothing went out unscanned" "out=$o3357"
@@ -106,7 +135,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3357s="$(BASH_ENV="$TMPROOT/slowstart.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=2 SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=2 SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3357s=$?
 _took3357s=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3357: with its start held 3 seconds, the gate returned in ${_took3357s}s (exit $c3357s)"
@@ -130,7 +159,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3333e="$(BASH_ENV="$TMPROOT/earlysignal.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3333e=$?
 _took3333e=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with its stop signal handled before its wait began, the gate returned in ${_took3333e}s (exit $c3333e)"
@@ -157,7 +186,7 @@ EOF
 : > "$TMPROOT/slowshim.pids"
 _t0="$(date +%s)"
 o3333k="$(BASH_ENV="$TMPROOT/latekill.sh" PATH="$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" \
-           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 \
+           SCANNERS_BUDGET_SECONDS=1 SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" \
            FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" fire "$R3357" "git push")"; c3333k=$?
 _took3333k=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with the end of its timer held back, the gate returned in ${_took3333k}s (exit $c3333k)"
@@ -185,7 +214,7 @@ EOF
 chmod +x "$PERLBIN/perl"
 _t0="$(date +%s)"
 o3333g="$(PATH="$PERLBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=1 \
-           SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
+           SCANNERS_STOP_GRACE_SECONDS=1 FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
            fire "$R3357" "git push")"; c3333g=$?
 _took3333g=$(( $(date +%s) - _t0 ))
 echo "MEASURED #3333: with a run that had not become a group of its own, the gate returned in ${_took3333g}s (exit $c3333g)"
@@ -201,7 +230,7 @@ gate_in_background(){
   : > "$TMPROOT/nogroup.pids"; rm -f "$TMPROOT/nogroup.gate" "$TMPROOT/$1.rc"
   mkdir -p "$TMPROOT/$1.tmp"
   ( TMPDIR="$TMPROOT/$1.tmp" PATH="${3:-$PERLBIN}:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS=100 \
-      FIRE_DEADLINE=40 FIRE_DEADLINE_LOG="$2" fire "$R3357" "git push" > "$TMPROOT/$1.out" 2>&1
+      FIRE_DEADLINE="$STOP_KILL" FIRE_DEADLINE_LOG="$2" fire "$R3357" "git push" > "$TMPROOT/$1.out" 2>&1
     echo $? > "$TMPROOT/$1.rc" ) &
   _bg3333=$!
   _name3333="$1"

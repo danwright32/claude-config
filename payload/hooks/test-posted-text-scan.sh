@@ -22,6 +22,7 @@
 # file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SCAN="$HERE/lib/posted-text-scan.py"
 LIB="$HERE/lib/work-names.py"
 . "$HERE/lib/suite-deadline.sh" || {
@@ -498,12 +499,13 @@ check "a failure with names already found is still a failure, exit 2 and not 1: 
 # The time budget: a call that outlasts it is stopped, and the run says the budget was spent.
 fixture clean
 echo 30 > "$PAGES/$(key "repos/$REPO/branches?per_page=100").sleep"
-started=$SECONDS
+wall_begin posted-text-budget
 scan "$REPO" --since "$SINCE" --budget 3
+wall_within 10 30; budget_rc=$?
 check "a spent time budget is a failure, exit 2: rc=$rc" [ "$rc" -eq 2 ]
 check "and says the budget was spent: $err" has "$err" "budget"
 check "and never reads as clean: $all" lacks "$all" "none found"
-check "and the run ended near its budget, not at the slow call's end: $((SECONDS - started))s" [ "$((SECONDS - started))" -lt 20 ]
+check "and the run ended near its budget, not at the slow call's end: $WALL_SAID" [ "$budget_rc" -eq 0 ]
 scan "$REPO" --since "$SINCE" --budget soon
 check "a budget that is not a number is refused: rc=$rc" [ "$rc" -eq 2 ]
 
