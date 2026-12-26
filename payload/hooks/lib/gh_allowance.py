@@ -3,7 +3,7 @@ reader stops at so merges and status checks keep room (claude-config#4841).
 
 Every call is answered by the shell helper, so the reading, the floor, the stop and its wording are
 the shell's one rule and never a copy of it (L370). The helper is started once for this process
-(gh-allowance-serve.sh, which runs gh-allowance.sh's own commands) and answers every call after, each one as a command of
+(gh-allowance-serve.sh, which runs the commands of gh-allowance.sh and gh-allowance-checkpoint.sh) and answers every call after, each one as a command of
 its own would, since starting bash and reading the helper cost more than most of a call. A Python
 reader calls GitHub through run() in place of running gh itself:
 
@@ -266,7 +266,7 @@ class _Helper:
                 self.cond.wait(left)
 
     def call(self, words, env, cwd, inmode, data, timeout):
-        """Runs gha__command WORDS in the helper: (returncode, stdout bytes, stderr bytes)."""
+        """Runs gha_checkpoint_command WORDS in the helper: (returncode, stdout bytes, stderr bytes)."""
         limit = _limit()
         rid, pipe, made, fds, pid, reaped, feeder = None, None, [], {}, None, False, None
         try:

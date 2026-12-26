@@ -13,7 +13,7 @@ helpers it imports, including design_file.py from the design rounds skill one fo
 headless-dom.sh Chrome is started through (copied runnable, claude-config#1537), headless_chrome.py,
 which finds the separate build every hidden Chrome runs (claude-config#2191), the shared
 Playwright's settings, the GitHub allowance helper score_github.py imports, gh_allowance.py,
-gh-allowance.sh and gh-allowance-serve.sh from hooks/lib (claude-config#4841, #4977), and this tool itself), then vendor-manifest.json: the sha256 of each file as
+gh-allowance.sh, gh-allowance-checkpoint.sh and gh-allowance-serve.sh from hooks/lib (claude-config#4841, #4977), and this tool itself), then vendor-manifest.json: the sha256 of each file as
 claude-config had it. It copies from the folder this script is in, or from --from, which must be
 claude-config's own copy (the score folder with design_file.py one folder up and the allowance
 helpers in hooks/lib), never another vendored copy. A file in the folder that is not part of the copy is left alone and named.
@@ -66,6 +66,7 @@ FILES = {
     # helper it starts once to run it (#4977).
     "gh_allowance.py": os.path.join("..", "..", "..", "hooks", "lib", "gh_allowance.py"),
     "gh-allowance.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance.sh"),
+    "gh-allowance-checkpoint.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance-checkpoint.sh"),
     "gh-allowance-serve.sh": os.path.join("..", "..", "..", "hooks", "lib", "gh-allowance-serve.sh"),
 }
 INSTALLED = os.path.join("~", ".claude", "skills", "design-rounds", "score")
@@ -127,7 +128,7 @@ def copy(folder, from_dir):
     manifest = {
         "format": FORMAT, "version": VERSION,
         "from": "claude-config payload/skills/design-rounds/score (design_file.py from design-rounds,"
-                " gh_allowance.py, gh-allowance.sh and gh-allowance-serve.sh from payload/hooks/lib)",
+                " gh_allowance.py, gh-allowance.sh, gh-allowance-checkpoint.sh and gh-allowance-serve.sh from payload/hooks/lib)",
         "copiedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "refresh": "python3 %s/vendor-score.py copy <this folder>" % INSTALLED,
         "files": dict(sorted(hashes.items())),

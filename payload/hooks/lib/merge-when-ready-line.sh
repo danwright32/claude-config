@@ -27,7 +27,7 @@ ahead_breaker_said(){ say "The merge line (lib/merge-ahead.sh) is off for $slug 
 ahead_start(){
   if ! declare -F mah_run >/dev/null; then
     ahead_breaker=1
-    say "$MWR_LIB/merge-ahead-call.sh is missing, so the merge line (lib/merge-ahead.sh) cannot be run and this run merges as it would without it. Reinstall the hooks with claude-sync pull."
+    say "$MWR_LIB/merge-ahead-call.sh, or merge-line-breaker.sh beside it, is missing, so the merge line (lib/merge-ahead.sh) cannot be run and this run merges as it would without it. Reinstall the hooks with claude-sync pull."
     return 0
   fi
   if ! mah_init "$slug" "$AHEAD_SCRIPT" "$AHEAD_BOUND"; then
