@@ -4258,6 +4258,467 @@ the reader does not know (`files=( notes.txt app/page.tsx ); mystery "${files[@]
 gives the array's own line as its reason for both, as it does for an array nothing uses. A fix
 has to go on holding the two, and `tests/suite-text.test.ts` holds a test for them.
 
+**A shell's syntax check (#5709), built 2026-12-24 for the design round guard.** Dan picked, that
+day, "Read bash -n as running nothing, and count a screen file name handed to a suite's own
+helper function only where that file exists or is tracked." Both halves were built. On 2026-12-25
+he decided to ship only the first: "Ship only the bash -n half and drop the helper half". What
+follows is the half that shipped, then what was dropped and why.
+
+**Dan's decision: only /bin/bash -n is read as a check (2026-12-25).** The fourth review measured
+that a file named bash, copied into a folder of PATH ahead of /bin, stands in for the shell when
+the line says `bash -n x.sh`, and 8 of the 11 such folders on the personal MacBook are writable.
+Asked which should ship, Dan picked "Only /bin/bash". So the shell word must be exactly
+`/bin/bash`. A plain `bash -n x.sh`, any other path to a bash and every name looked up on PATH
+keep the design round question, as on main. In the paragraphs below a plain `bash -n x.sh` stands
+only in what was measured in a real shell and in lines that are held; a check that is read as
+running nothing is always written `/bin/bash -n x.sh`.
+
+The syntax check. `bash -n x.sh` reads a script and runs none of it, and was read as a run, so
+checking a suite's syntax was held for every file the suite's text writes or hands on. The script
+is no longer read where the shell only checks it (rules.ts `onlyChecksSyntax`, asked by
+`scriptOf`): the shell word is exactly `/bin/bash` and no other (`bash`, `/usr/bin/bash`,
+`./bash`, `tools/bash`, `/opt/homebrew/bin/bash`, `//bin/bash`), with at least one option word
+before the script, every one of them a cluster of the letters e, n, u and x after one `-`, and an
+n among them. A `-n` check by `sh`, `zsh`, `dash` or `ksh` is read as a run, as on main (decided
+2026-12-25 after the third review): each reads startup files of its own, and one shell is one set
+of rules to get right. Every word of the check
+is plain (letters, digits and `_@.,:=+%/-`) or a redirect: a word holding a variable, a space, a
+pattern character, a bracket, a brace or a tilde leaves the command read as a run, since what the
+shell makes of that word can undo the `-n`, name another script or run code
+(`/bin/bash -n $OPT x.sh`,
+zsh's `x.sh*(e:code:)`). Anything else beside the `-n` leaves it read as a run too: `+n`, `-i`,
+`-l`, `-c`, `-s`, `-o`, `-O`, `+O`, `--`, a long option (`--rcfile`, `--login`, `--norc`), a
+redirect before the script, and `-v`. Measured on the personal MacBook on 2026-12-24 (bash 3.2.57,
+zsh 5.9, and its sh, dash and ksh): each of the five ran a one line script without `-n` and did not
+run it with `-n`, and `bash +n x.sh` and `bash -n +n x.sh` both ran it. The reviews measured 105
+more (five shells by nine and then twelve flag forms, on a script that sets `+n` and `+o noexec`,
+holds an EXIT trap and has startup files): none ran anything.
+
+A check runs nothing, and it still prints. On a script that is correct, all five shells printed
+nothing on standard output with `-n`, `-nx`, `-ne`, `-nu` and `-neux`, and the whole script with
+`-nv`, which is why `-v` is left out. On the error stream, ksh prints a warning for some correct
+scripts, and bash and sh print the offending line of a script that has a syntax error: the second
+review measured `bash -n bad.sh 2>&1 | bash` running a line of bad.sh. The guard holds
+`cat x.sh | bash` by reading x.sh, so a check whose output can go on into a shell has to be read
+as the run it was before. The check is therefore read as running nothing only where what it prints
+stays where it is (rules.ts `syntaxChecksStay`, asked by `scriptsRunIn`, the only caller that says
+so), which is every one of these:
+
+- the check redirects nothing, or only to /dev/null in one of a few plain forms (`staysQuiet`):
+  `>`, `>>`, `1>`, `2>`, `2>>`, `&>`, `&>>` or `>&` with /dev/null as the next word, and `2>&1`
+  once its output already goes to /dev/null. Every other redirect word on the check holds it,
+  whichever way it points: a file, another open file (`>&3`, `1>&3`, `2>&3`, `3>&1`), a file
+  opened both ways (`2<>file`), a process substitution, `< file`, a here string. The list says
+  what is allowed, so a form nobody thought of is held;
+- the check is not piped on, does not stand inside a `$( )` or backticks, and is not run behind
+  another program (`timeout 5 /bin/bash -n a.sh`, `env /bin/bash -n a.sh`,
+  `sh -c "/bin/bash -n a.sh"`), whose own redirects and pipe the check's output follows;
+- nothing on the line that can carry another command's output is piped on or redirects anything
+  but in those /dev/null forms: a group, a subshell, a loop, an `if` or `case`, an `exec`, an
+  `eval`, a `trap`, a `source`, a function's definition, or a command run behind another program.
+  Where the line defines a function or reads a file in, no check on it is read as running
+  nothing at all, by the next point but one (a clause that said so here for a loud command
+  beside one was taken out on 2026-12-25: `reaims` holds every line it matched, and no row moved
+  without it). The line holds no `|&` anywhere, and no pipe whose sending side mod-kit does not
+  show as a command of its own (`sh -c "/bin/bash -n a.sh" 2>&1 | bash`);
+- the check stands on the command line itself. A check inside a script the command runs
+  (`bash run-checks.sh`, whose text holds `/bin/bash -n x.sh`) is read as a run of x.sh, as on main,
+  since the shell that runs run-checks.sh starts from files and settings the line does not show;
+- nothing on the line that the shell itself does can change what the word naming the shell runs
+  (`reaims`, below). A program on the line that writes a file named bash into a folder of PATH
+  cannot, since `/bin/bash` is never looked up on PATH (measured, further down).
+
+So `/bin/bash -n a.sh && bash tests/test-a.sh 2>&1 | tail -5` still reads the check as running
+nothing (the `2>&1` is on a plain command of its own, and the suite run after it is judged as any
+run is), and `/bin/bash -n a.sh 2>&1`, `/bin/bash -n a.sh | tail`,
+`{ /bin/bash -n a.sh; } 2>&1 | bash`,
+`{ /bin/bash -n a.sh >/dev/null >&3 2>&1; } 3>&1 | bash`, `/bin/bash -n a.sh 2<>/tmp/x.sh` and
+`exec 2>&1; /bin/bash -n a.sh` are read as runs, as before. A check
+inside a `-c` text stands behind the shell that reads the text, so it is read as a run. This
+applies to every script, suite or not.
+
+What can change what the word `bash` runs, closed on 2026-12-25 (rules.ts `reaims`). The reading
+takes the word for the real shell, and where it is not, the "check" runs whatever stands in for it
+and x.sh is no longer read. The build before this one let these through, each held on main.
+Measured that day on the personal MacBook, a line run by zsh 5.9 or bash 3.2.57, each of these
+made `bash -n x.sh` run x.sh or a stand in for the shell:
+
+- a function named like the shell, defined on the line (`bash(){ sh "$2"; }; bash -n x.sh`), also
+  one named `/bin/bash`, which both shells call for `/bin/bash -n x.sh`, and zsh's
+  `functions[bash]=...`;
+- `PATH` set on the check or before it, `hash -p stub bash` (bash), `hash bash=stub` (zsh), and
+  zsh's `print -v` naming PATH;
+- a setting made inside a loop the check stands in, where the check runs again after it
+  (`while bash -n x.sh; do PATH=...; done`);
+- a file read in before the outer shell starts: `BASH_ENV=defs.sh bash run-checks.sh`, and a
+  `.zshenv` under `ZDOTDIR`, each defining a function named bash, made the `bash -n x.sh` inside
+  run-checks.sh run x.sh, which is why a check inside a script is read as a run again;
+- bash's `jobs -x`, which runs the words after it as a command in the shell itself, a builtin
+  included (`jobs -x . lib.sh`, `jobs -x export PATH=...`, `jobs -x hash -p stub bash`). The third
+  review found it on the build of earlier that day, which held no `jobs`: that build's list was
+  checked only by handing each builtin an assignment, and `jobs -x` sets nothing itself, it runs
+  the builtin that does.
+
+What the narrowing to `/bin/bash` changed in that list, measured on 2026-12-25 on the same Mac
+with the same two shells. With the shell word spelled `/bin/bash`, none of these ran anything:
+PATH set before the check, on it or exported, zsh's `path=(...)`, `hash -p stub bash`,
+`hash -p stub /bin/bash`, `hash bash=stub`, `hash /bin/bash=stub`, `hash -r`, `hash -f`,
+`hash -d`, `rehash`, `unhash bash`, `setopt pathdirs` with PATH, a hash inside a loop, a relative
+PATH after `cd`, and a stand in copied into a folder of PATH. A shell asks PATH and its table of
+looked up names only for a word with no slash. The controls ran: the same lines with a plain
+`bash` ran the stand in. These still made `/bin/bash -n x.sh` run x.sh: a function named
+`/bin/bash` defined on the line, by `eval` or in a file read in (both shells), zsh's
+`functions[/bin/bash]=...` as an assignment, through `typeset`, through `print -v` and through
+`read`, zsh's `galiases[-n]=` before an `eval` of the check, and aliases on earlier lines of a
+script. So the function, alias, file, setting and builtin clauses all stay. Only `hash` and
+`rehash` came off the list of names: they change nothing but that table. Off the list, the two got
+the sweep every builtin off it got: each in both shells with no option and with each of the 56
+option words by the seven argument shapes, and 15 forms of their own (`hash -p file name`,
+`hash name=file`, `hash -d name=value`, `rehash -f`), 4,020 runs with the controls. Neither set
+the variable or ran the program, and the controls did (`jobs -x`, `printf -v`, `command`, zsh's
+`test -t`). `unhash` stays, since zsh's `unhash -f` and `unhash -a` are `unfunction` and
+`unalias`, which are on it.
+
+zsh also assigns a variable where no assignment is written: in a count (`shift PATH++`,
+`exit PATH=5`), in `test -t PATH=5`, in a subscript (`$argv[PATH=5]`), in `${PATH::=v}` wherever a
+word is expanded (a `case` pattern, a loop's list, a redirect's target, a here document whose word
+is not quoted), in a file descriptor's name (`{PATH}>/dev/null`) and in a pattern's qualifier
+(`*(e:code:)`). bash expands the words of `compgen -W`. A setting after the last check did
+nothing, and an alias defined on the line did nothing in a shell run with `-c`; both are held all
+the same, since a loop or a later line can put a check after them.
+
+So no check on a line is read as running nothing where any command on that line, before the check
+or after it:
+
+- is one mod-kit marks as unread (an `eval`, an alias being set, `ssh`, a first word the shell
+  expands, and every place its reading of the line stops: a quote that never closes, a here
+  document that never ends, a quote or a word bash and zsh do not read alike),
+  has a setting in front of it (`X=1 git status`), or is a bare assignment (`X=1`,
+  `path=(/s $path)`, `functions[bash]=...`), which mod-kit gives as a command on a second reading
+  with `assignments`. Any variable holds, since a list of the ones that matter (PATH, BASH_ENV,
+  ENV, ZDOTDIR, fpath) is a list that can miss one;
+- runs behind `command`, `builtin` or `exec`, or starts with a word that is not plain (`[`, `[[`,
+  `{`, `(`, a redirect) or that starts with `=`, which zsh replaces with a program's path;
+- starts with a builtin or reserved word that defines, reads in, sets or looks up a name, or runs
+  its own words as a command (`REAIMS`): alias, unalias, source, `.`, eval, trap, autoload,
+  function, functions, unfunction, zcompile, enable, disable, zmodload, emulate,
+  unhash, set, setopt, unsetopt, shopt, export, declare, typeset, local, private, readonly, float,
+  integer, read, readarray, mapfile, getopts, getln, let, unset, vared, print, printf, wait,
+  zparseopts, zformat, zregexparse, zstyle, select, foreach, case, sched, fc, r, history, builtin,
+  command, exec, noglob, nocorrect, repeat, coproc, `-`, compgen, complete, compopt, bind, test,
+  jobs, zle, bindkey, pushln and nameref; the twelve completion builtins (compctl, compcall,
+  compadd, compset, comparguments, compdescribe, compfiles, compgroups, compquote, comptags,
+  comptry, compvalues); and the builtins zsh's modules add that take a variable's name or run a
+  command (zpty, zftp, ztcp, zsocket, zstat, stat, strftime, zselect, zsystem, sysopen, sysread,
+  sysseek, syswrite, syserror, zcurses, clone, getrandom, pcre_compile, pcre_study, pcre_match,
+  zgetattr, zsetattr, zdelattr, zlistattr, ztie, zuntie, zgdbmpath). A name holds whatever its
+  options (`jobs` alone is held, not only `jobs -x`), since an option letter can hide in a
+  cluster;
+- is `shift`, `break`, `continue`, `return`, `exit`, `bye` or `logout` with anything but digits
+  after it;
+- is a `for` whose variable is anything but one lower case letter followed by `in` (`for PATH in`,
+  `for path in`, `for file in`, zsh's `for f (list)` and its two variable form);
+- holds a round bracket or a brace in any word, quoted or not (a function's definition, a
+  subshell, `$( )`, `$(( ))`, `${ }`, a pattern's qualifier, a file descriptor's name), or a
+  subscript after a `$`, or a backtick, outside single quotes;
+- carries a here document whose word is not quoted and whose body holds a `$` or a backtick.
+
+How the list was checked, in two passes, and what neither covers. The first pass (the build of
+earlier on 2026-12-25) took what each shell reports as its builtins (zsh 102, bash 58) and ran
+every one not in the list with an assignment as its argument, and the plain expansions of a word
+too, 136 runs: 125 set nothing, 6 stopped on an error before the variable could be read back, and
+5 set it, which were the two controls (`shift zzq++`, `return zzq=5`) and zsh's `test -t zzq=5`
+three ways, which is why `test` is in the list. That pass tried no option, so it could not see
+`jobs -x`. The second pass, after the third review, went option by option:
+
+- every builtin in the two manuals installed here (bash 3.2.57, zsh 5.9) was read for an option or
+  an argument that runs a command, reads a file in, or takes a variable's name, and each one found
+  is in the list. bash's were already there but for `jobs -x`: `.`, source, eval, exec, command,
+  builtin, trap, enable (`-f` loads a file), fc (`-e`, `-s`), mapfile and readarray (`-C`), read
+  (`-e`, `-a`), complete and compgen (`-C`, `-F`, `-W`), bind (`-x`), hash (`-p`), wait, coproc,
+  printf (`-v`). `hash` came off the list with the narrowing to `/bin/bash`, above. `time` is
+  looked past by mod-kit, so the command after it is the one judged (`time -p jobs -x ...` is held
+  as `jobs`). zsh's line editor and completion builtins were added
+  (zle, bindkey, pushln and the twelve named above), and so were the builtins of its modules,
+  listed by loading each of the 37 installed modules in a fresh zsh and reading what it added
+  (zsh/zftp does not load here, so `zftp` is from the manual). A fresh zsh answers to none of the
+  module builtins (`strftime`, `zpty`, `zstat` and the rest report as not found until `zmodload`,
+  itself held, and `stat` is the program), and they are held by name all the same. The module
+  builtins left out take no variable's name and run nothing: cap, getcap, setcap, zprof, example,
+  and the file commands of zsh/files (chgrp, chmod, chown, ln, mkdir, mv, rm, rmdir, sync and their
+  `zf_` names), read from the manual and not run. `nameref` and `getrandom` come from the manual of
+  zsh 5.10, which is not installed here;
+- every builtin still not in the list (bash: `:`, bg, caller, cd, dirs, disown, echo, false, fg,
+  help, kill, popd, pushd, pwd, times, true, type, ulimit, umask; zsh adds chdir, echotc, echoti,
+  limit, log, ttyctl, unlimit, whence, where, which) was run with no option and with each of 56
+  option words (`-a` to `-z`, `-A` to `-Z`, `+a`, `+n`, `+x`, `--`), each with seven argument
+  shapes: an assignment, a name and a value, a number then an assignment, `export` then an
+  assignment, a program's path, two assignments, and `.` then a file. `kill` was run in eleven
+  forms that send no signal. 20,770 runs with the controls: none of those builtins set the
+  variable or ran the program, and the controls did (bash's `jobs -x` in all three of its shapes,
+  `printf -v`, `let`, `command`, zsh's `test -t`). `ulimit -n 1` left the shell unable to answer,
+  which is a limit it set on itself. `suspend` was not run (it stops the shell) and takes only
+  `-f`.
+
+Not covered: an option spelled as a word of more than one letter, a builtin of a shell version not
+installed here beyond the two named, and anything a loaded file adds that is not a builtin. The
+list names what is known to re-aim, so a builtin nobody knows of that does it is not held (L96).
+
+What that costs. These would be harmless and are judged as the run of the script they were on
+main, which is a hold wherever main holds that run: a check spelled with a plain
+`bash` (`bash -n x.sh`, which is the spelling of every check in the recorded holds, so a session
+has to write `/bin/bash -n x.sh` to run one unasked), a test before the check
+(`[ -f x.sh ] && /bin/bash -n x.sh`, `test -f`, `[[ ]]`), a `{ }` group, a `case`, a `printf`, a
+loop whose variable is longer than one letter around a check of a script named outright, any word
+with a round bracket or a brace (`echo "SYNTAX (x)"`), a script path holding a space, a `stat` or
+a `jobs` on the line, and a check by any shell but bash (`sh -n x.sh`, `zsh -n x.sh`). Judged as
+on main is not always held. Main does not follow a loop variable longer than one letter to the
+script (`for file in x.sh; do bash "$file"; done` runs on main in the guard's test world,
+recorded for an issue), so a check written that way gets what main gives the run, with the `-n`
+as without it; so does a script path holding a tilde, read as main reads that path; and a check
+with a variable in a word of its own (`/bin/bash -n $OPT x.sh`) is refused as could not check,
+as that run is on main.
+
+What still runs unasked, each measured through the whole guard, and only where the shell word is
+`/bin/bash`: a check alone, with `-e`, `-u` or `-x` beside the `-n`, with the script and any
+further plain words after it but a word naming a screen file (next paragraph); several checks on
+one line; a check with `!` before it or `&` after
+it; a check after or before plain commands joined by `&&`, `||`, `;` or a new line
+(`cd payload/hooks && /bin/bash -n test-x.sh && echo syntax ok`,
+`git status --short; /bin/bash -n x.sh`, `/bin/bash -n x.sh || exit 1`,
+`/bin/bash -n x.sh; echo "rc=$?"`); a check inside `if`, `while` or `until`; a check inside a
+`for` loop over written out words with a one letter variable
+(`for f in a.sh b.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done`); a check after a
+here document whose word is quoted (`python3 - <<'EOF' ... EOF` then `/bin/bash -n x.sh`), where
+the command the here document feeds is judged as it always was; and a check beside `hash` or
+`rehash` (`hash -r; /bin/bash -n x.sh`), which the build before this one held. Every other command
+on such a line is still judged by the rest of the guard as if the check were not there.
+
+A screen file named after the script is held: `/bin/bash -n tools/counts.sh app/page.tsx`. bash
+hands that word to the script as its argument and `-n` runs nothing, so nothing is written, and the
+guard holds it all the same. A check read as running nothing is not handed on as a script the
+command runs, so the guard never reads counts.sh, and a word handed to a script it has not read
+is judged as a write of that file (#1586). This is the one place the change is tighter than main:
+main reads counts.sh, finds it writes nothing it is handed (#2924), and lets
+`bash -n tools/counts.sh app/page.tsx` and `/bin/bash -n tools/counts.sh app/page.tsx` run. Here
+the first still runs, being main's reading, and the second is held. Letting it run would be a
+further loosening after Dan's sign off, so it was left held (lessons review of `35b09bacb`,
+2026-12-25), Dan decided the same day to keep it held, and the guard suite has the row. A word
+after the script that names no screen file (`notes.txt`, `app/other.txt`, `-x`) runs unasked.
+
+What the rule takes as given, said so it is never claimed otherwise (L460):
+
+- the file at `/bin/bash` is the system's shell. The guard does not read it. On the personal
+  MacBook it is owned by root, carries the `restricted` flag, and System Integrity Protection is
+  on (read 2026-12-25), so no command a session runs can replace it;
+- the shell that runs the line starts with no function named `/bin/bash`, no alias for that word
+  and no global alias for `-n`: its startup files and snapshot define none (BASH_ENV, ENV and
+  ZDOTDIR were unset in this session), and no function the session already has defines one when it
+  is called by its plain name on the line. PATH and the shell's table of looked up names are not
+  among the givens any more, since `/bin/bash` asks neither;
+- a file named bash put in a folder of PATH ahead of the real one (the fourth review's
+  `cp fake <PATH folder>/bash; bash -n x.sh`, which ran the stand in in both shells) is no longer
+  taken as given: that line is held, since its `bash` is a plain name, and the same line with
+  `/bin/bash -n x.sh` runs unasked and ran nothing in the review's measurement and in this one;
+- the list of names is a list (L96). A builtin that sets a variable and is not in it, from a newer
+  shell or from a zsh module the session's own setup loaded, is not held.
+
+The `-n` itself, swept on 2026-12-25 across the five shells: with `-n`, nothing ran from a
+`BASH_ENV` or `ENV` file, a `.zshenv` under `ZDOTDIR`, a `-c` text, `-i`, `-l` with a HOME holding
+startup files, bash's `--rcfile` before or after the `-n`, `--login`, `-O`, `+O`, `-o posix`,
+`--`, `-s`, or a `PS4` holding a command under `-nx`. Each control ran without the `-n`, and
+`bash -n +n x.sh` ran the script. Every one of those forms is held all the same, since the only
+option words read as a check are clusters of e, n, u and x. The fourth review measured about 550
+more runs of bash 3.2.57: of 32 option forms before the script only `-n +n` and `-n +o noexec` ran
+it, and both are held; 20 tails after the script (`+n`, `+o noexec`, `-c text`, `-i`, `-s`,
+`--rcfile lib.sh -i`, `--`) by 8 flag sets by 2 spellings of the shell ran nothing, since every
+word after the script is the script's own argument, and those run unasked where the shell word is
+`/bin/bash`; 27 settings the check
+could inherit (BASH_ENV, ENV, SHELLOPTS, BASHOPTS, PS4 and more) ran nothing, and a setting on the
+line is held anyway. Its 69 rows are in the guard's suite.
+
+Not this change's matter, and recorded for an issue: on main a script runs unasked where a loop
+variable the reader leaves unexpanded stands before it or for it
+(`for f in -x; do bash $f x.sh; done`, and a loop followed by an assignment to its variable). The
+same shape undoes a check (`for f in +n; do bash -n $f x.sh; done`), on main as here. The third
+review's rows showed five more shapes main lets run with no check in them, recorded for an issue
+the same way: a redirect before the command word (`>/dev/null bash x.sh`), `cd -; bash x.sh`,
+`bash /dev/stdin < x.sh`, `jobs -x bash x.sh` and zsh's `=bash x.sh`. Each gets the same verdict
+here with the `-n` as without it. The guard suite has a test of its own for the five, with no
+other thing on the line: the first four with `/bin/bash` and with a plain `bash`, and the `=bash`
+shape only as written, since it has one spelling (the 55 row test holds three of
+them, its redirect row beside a setting of PATH). No broken copy of the rule moves that test,
+since the reader finds no script in any of the five, so it carries a control: in the same world
+`/bin/bash -n tools/writes.sh` runs and `/bin/bash tools/writes.sh` is held.
+
+The handed name, built and dropped. The second half left out a screen file name a suite hands a
+function of its own (`removal no "jsx row" a.jsx before after`, the helper writing it under a
+`mktemp -d` folder), where no file on disk or tracked in the checkout has a path ending with that
+name. Five builds and four reviews narrowed it, each review finding more ways a helper that passed
+could change a screen file that is there: a folder variable that is empty or set again, a trap or
+another function changing the helper's local, a suite function named like a real program, a stub
+put first on the path, a harness file read in that the guard cannot read. Held to all of them, the
+relief reached none of the 45 suite files behind the recorded holds as those suites stand
+(counted in their text, 2026-12-25): 39 set a trap, the other 6 have no stop after `mktemp`, and
+every one reads in a harness file by a line the guard does not read. So Dan dropped it, and the
+code, the rows and the doc of that half are gone from this change: the guard reads a name handed
+to a suite's helper exactly as main does. The five builds are commits `213ae61f2` to `2c884f38e` on
+the branch of #5709, for whoever takes the question up again; the way on that the count points
+to is suites written so that they need no relief (a fixture name that is no screen file's), not a
+wider reading.
+
+The count. From the session records the investigation listed (38 files on the personal MacBook,
+read 2026-12-24): 52 refused calls carry the guard's sentence for this rule with their command
+recorded, dated 2026-12-04 to 2026-12-24. 48 are a suite of this repository handing its own
+function a fixture name, 2 are Ovation's `scripts/check-whole-target.sh`, and 2 are a `gh api`
+address ending in a screen file's name. 3 of the 48 only check suites' syntax, 14 checks between
+them, and every one of the 14 stays where it is by `syntaxChecksStay` run over the recorded
+commands, so those 3 calls ran unasked under the rule as it was first built, which read a plain
+`bash`. Under the rule as it shipped they are held, since each is spelled with a plain `bash`
+(the end of this paragraph). The other 45 run a suite and stay held, as do the 4
+that are no suite. The guard's own record keeps no held call, so nothing was replayed through the
+whole guard. Read again on 2026-12-25 for the rule as it then stood (36 files, 61 held calls with a
+recorded command, 59 of them dated 2026-12-24 or earlier, or undated): 4 of the 59 only check
+syntax, 28 checks between them (two are a loop over 10 and over 14 written out files, two are a
+quoted here document that edits a suite followed by 3 checks and by 1), and all 28 stay by
+`syntaxChecksStay` run over the recorded commands with both readings. Run again once the rule read
+only bash and held the wider list of names: the same 28 of 28 stay. Run again once the rule read
+only `/bin/bash` (Dan's decision of 2026-12-25): every one of the 28 recorded checks is spelled
+with a plain `bash`, so 0 of the 28 stay and the 4 commands are held as recorded. Respelled with
+`/bin/bash` and nothing else changed, all 28 stay, so the 4 commands run unasked once a session
+writes the check that way.
+
+The hold says so (2026-12-25). Nothing told a session that spelling, so a held command that would
+run unasked with each plain `bash -n` check spelled `/bin/bash -n` is now told, as a way to try
+before Dan is asked anything: "Before asking Dan anything, send this command again with the check
+spelled `/bin/bash -n tools/x.sh`: only `/bin/bash -n` is read as a syntax check that runs
+nothing, and sent that way this command runs unasked." With several checks it names each, and a
+check inside a loop is named as each check the loop runs.
+
+Where it stands. The first build put the sentence after the whole refusal, where it followed
+"take one of these two ways on and no other" and "Do not make this change ... any other way" for
+the main session, and "Stop this change and report it" for a subagent, and contradicted each
+(lessons review of `02aae0977`). It is now one of the reasons the hold carries, in the words of
+`TRY_FIRST`, the place a refusal already has for a way on that comes before the ways that ask
+Dan (shipped.ts `lineWriteWay` is the other). So the main session reads it before "If it is held
+then too, Dan decides the look, so take one of these two ways on and no other", a subagent before
+"If it is held then too, stop this change and report it to the main session", and a check with
+no call id before "Making the call itself is refused with the two ways on". A subagent gets it
+too, as it gets `lineWriteWay`: the guard itself names the command, and the command is judged
+afresh when it is sent. All four recorded commands ran in worktrees of issue branches, where a
+session's builders work (the records read do not say whose call each was), so a way kept from
+subagents may reach few of the holds it is for. Only a hold that asks for a design round carries
+it. A refusal of any other kind (could not check, the guard's own record, a stale edit) is given
+as it was, which leaves one case out: a plain `bash -n` check sent where the guard cannot tell
+the branch is refused for that, and is not told that `/bin/bash -n` would run (a row of the
+guard suite).
+
+How it is decided, never by matching text. rules.ts `checksRespelled` reads the command a
+character at a time and writes `/bin/bash` only for a `bash` that stands as a command word (at
+the start, after `;`, `&`, `|`, `(`, `)` or a new line, or after `if`, `then`, `else`, `elif`,
+`do`, `while`, `until`, `!`, `{` or `time`) before option clusters of e, n, u and x of which one
+holds an n, which is what the syntax check rule asks. So a `bash -x t.sh`, `bash -e t.sh` or
+`bash -eu t.sh`, which runs its script, keeps its spelling, and the check beside it is still
+named (`bash -x tools/says.sh; bash -n tools/writes.sh`; the build before respelled a `bash`
+before any one cluster, so that line was told no way). It leaves a `bash`
+that is an argument (`echo then bash -n later`), one inside single, double or `$'...'` quotes,
+one after a backslash, one in a comment and one in the body of a here document as they are (the
+first build respelled with one pattern over the whole text, bodies and quoted text included). A
+backslash at a line's end continues the line, so the next line's first word is a command word
+only where the line before left one due (`bash -n a.sh && \` then `bash -n b.sh`), and a `#`
+starts a comment at the start, after a blank and straight after `;`, `&`, `|`, `(` or `)`
+(`ls;# don't`), so an apostrophe in the comment opens no quote.
+Where it cannot be sure, after a redirect or a setting, it respells nothing, so the line gets no
+way. register.ts `withRespelling` then reads both lines with mod-kit and goes on only where the
+two readings differ in nothing but the shell word of commands that are now checks, the bodies of
+their here documents compared too (`respelledChecks`), judges the respelled command as any call
+is judged, and adds the way only where that judgement is a pass. So a held run of a script, a
+check by another shell, a check whose respelling is still held (a setting on the line, output
+piped on, a screen file after the script), and a check inside quoted text handed to another
+shell get the hold as it was. Where the second reading or the second judgement fails, the hold
+is given without the way and the failure is logged, never a pass and never the guard's own
+could not check refusal: the guard suite makes each fail (the test world's `kitFails`) for the
+main session, a subagent and a check with no call id. What is held and what runs do not change.
+
+Only a pass outright earns the way (2026-12-25). A judgement can pass and still not be the end
+of it: a pass carrying `auto` runs only once `judge` has kept its record, and one carrying
+`watch` runs and is then judged by what a mod's hook file holds once it ran, undone and held
+where that changed what the mod draws. Neither is known before the respelled command is sent, so
+neither is promised, and the way says "runs unasked" only of a pass that carries neither. The
+build before gave the way on any pass, measured in the test world: a restore of changed words
+beside `bash -n tools/says.sh`, held only because its record could not be kept, was told to
+respell, and the respelled command was held for the same record; and a `sed` to a mod's hook file
+beside a check ran when respelled, was undone and was held. Three cases left without the way,
+each a row: a hold that is only for a record that could not be kept, a respelled command whose
+pass needs a record (it runs when sent respelled if the record is kept), and one whose pass
+reads a mod's hook file again.
+
+The walk ends on every input (2026-12-25). Only a space, a tab and a new line are blanks, as the
+shell reads them: a carriage return, a form feed, a vertical tab, a non-breaking space and the
+other 18 characters JavaScript calls white space are characters of a word. The build before
+ended a word at any of JavaScript's white space and read past only those three, so one such
+character outside quotes left the walk where it stood for good, inside the guard's own hook
+(measured on that build: a row holding a carriage return was still running after 45 seconds and
+was stopped, and the same row without it was done in half a second). Now every step of the walk
+reads at least one character. A word's first character is taken before its end is looked for,
+the characters that end a word are one list that the earlier branches read in full, and a step
+that did not move throws, so the walk takes at most as many steps as the command has characters
+and can never spin. `withRespelling` reads the respelling inside its try, so that throw would
+give the hold as it was, logged. The same list reads the word of a here document and what a `#`
+must follow to start a comment, so `cat <<EOF` with a carriage return after it ends at the line
+that carries one too, as the shell ends it. Rows: each of the 22 characters in 13 places, and
+4,500 seeded random texts of shell marks, bytes and other characters, each of which must come
+back as the text given with nothing changed but `/bin/` written before a `bash`, and unchanged
+when read again (1,088 of them are respelled). The other text this change walks moves by
+construction: `staysQuiet` and `respelledChecks` step through a list of words.
+
+One pattern this change added ended but took time that grew with the square of a word's length.
+The rule that nothing on the line re-aims `/bin/bash` asked of each word whether a `$` has a `[`
+after it on its line, or the word holds a backtick, with the pattern `/\$.*\[|`/`, which starts
+again from every `$`. Measured on a word of nothing but `$`: 288 ms at 25,000 characters, 1,209
+at 50,000, 4,952 at 100,000 and 20,716 at 200,000. `subscriptIsLive` reads the word once: 0.4,
+0.8, 1.6 and 3.2 ms at the same sizes, each read twice. It answers as the pattern did on 21 named
+words and 6,000 seeded random ones, the pattern kept in the test as the reference, so nothing it
+decides changes. On 200,000 characters of 20 other shapes (unclosed quotes, here documents never
+ended, comments, long option clusters) the respelling took 0 to 82 ms, read once each.
+
+Those 20 shapes missed one, which the next review found: the pattern for a plain check could
+match its required n at any n of a cluster, so a run of n with no blank after it was read again
+from each n, in time that grew with the square of its length. rules.ts `startsPlainCheck` now
+reads each cluster once, noting whether it holds an n, in place of the pattern. Timed on 2026-12-25
+against a check of the same length that is respelled, read before and after it in the same run,
+a run of 40,000 n took 120 to 215 times as long on the pattern and 0.74 to 1.0 times on the one
+pass reading (40 readings, load average 29 to 39). What is respelled is what the pattern
+matched, on 6,000 seeded random texts with the pattern kept in the test as the reference.
+
+The cost is guarded by counting, with no clock read (2026-12-26). The row that first guarded it
+held a span to a multiple of another, which payload/hooks/test-wall-clock-rows.sh (#5677) does
+not let a test do, since a busy Mac fails such a row with nothing broken. So `checksRespelled`
+and `subscriptIsLive` take an optional counter and add one to it at each turn of a loop of their
+own, and the rows judge that count:
+
+- A run of 40,000 n in four places, and a check of that length, takes between twice its length
+  in steps and 40 more: once to look ahead for a check and once to walk the word (measured:
+  80,010 to 80,017). Fewer means something that counts nothing read the cluster, which is how
+  the row fails with the pattern put back (40,008). More means it was read again: 120,012 with
+  the look ahead made twice, 2,100,010 with the cluster read again from every 400th letter.
+- 17 long texts of 40,000 characters (shapes like those timed above) and the 4,500 random texts
+  take no more than three steps a character, and never none (measured: 2.33 at most).
+- `subscriptIsLive` takes one step a character and never more: 200,000 on 200,000 `$`, and none
+  with its pattern put back.
+
+What a count cannot see, said so it is not claimed: the work inside the engine's own calls that
+the walk makes (`indexOf`, `startsWith`, `slice`, and the one pattern left, which reads the word
+of a here document). Each is handed text the walk then steps past. That pattern was timed, not
+in a test, on ten here document shapes at 100,000 and 400,000 characters: four times the text
+took 3.9 to 4.7 times as long (the least of 5 runs at each size).
+
+The 4 recorded commands, replayed through the whole guard in its test world with this tree's
+text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:
+each is held as recorded, each is told the way, naming 3, 10, 1 and 14 checks, the 28, and each
+runs when sent respelled. Not measured: the same in the checkouts they ran in, which the records
+do not keep.
+
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
 decided on, the design round guard 13 and ask before saving 3 (swiftc 8, gh 3, chk 2, swift 1, set

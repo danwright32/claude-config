@@ -8400,3 +8400,54 @@ test('#3144: a pattern spelled through a variable the command sets is judged by 
   }
   expect(w.ran.length).toBe(5)
 })
+
+test('#5709: the way to try first is given only where the respelled command passes outright. One whose pass still needs a record kept, or a mod hook file read again once it ran, is told no way, since neither is known before it is sent, and a hold that is only for a record that could not be kept is told none', withKit, async ($, on) => {
+  const worded = GUARD_TEXT.replace('print a secret.', 'print a secret, and told Dan.')
+  const w = world($, on, {
+    files: { ...DEMO_FILES, [GUARD_HOOK]: GUARD_TEXT, [`${SCRATCH}/.keep`]: '', '/w/slate/tools/says.sh': 'echo ok\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/app/page.tsx': 'x\n' },
+    blobs: { [`/w/slate HEAD:${GUARD_REL}`]: worded },
+  })
+  const WAY = 'send this command again'
+  const TRIED = 'If it is held then too'
+  const PAGE = 'app/page.tsx changes how the screen looks'
+  const saidTo = async (command: string, extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  const checked = async (command: string) => String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? '')
+  const both = [{}, { agentId: 'agent-a1' }]
+  const plain = await saidTo('bash -n tools/writes.sh')
+  expect({ held: plain.includes(PAGE), way: plain.includes('with the check spelled `/bin/bash -n tools/writes.sh`: only') && plain.includes(TRIED) }).toEqual({ held: true, way: true })
+  expect(await saidTo('/bin/bash -n tools/writes.sh')).toBe('')
+  expect(w.ran.length).toBe(1)
+  const RESTORE = `git checkout HEAD -- ${GUARD_REL}`
+  w.ctl.storeSetFailKey = 'auto:'
+  for (const extra of both) {
+    const said = await saidTo(`${RESTORE} && bash -n tools/says.sh`, extra)
+    expect({ extra, heldForTheRecord: said.includes(UNRECORDED), way: said.includes(WAY), triedFirst: said.includes(TRIED) }).toEqual({ extra, heldForTheRecord: true, way: false, triedFirst: false })
+  }
+  expect((await saidTo(`${RESTORE} && /bin/bash -n tools/says.sh`)).includes(UNRECORDED)).toBe(true)
+  w.ctl.storeSetFailKey = undefined
+  for (const extra of both) {
+    const said = await saidTo(`${RESTORE} && bash -n tools/writes.sh`, extra)
+    expect({ extra, held: said.includes(PAGE), way: said.includes(WAY), triedFirst: said.includes(TRIED) }).toEqual({ extra, held: true, way: false, triedFirst: false })
+  }
+  const preview = await checked(`${RESTORE} && bash -n tools/writes.sh`)
+  expect({ held: preview.includes(PAGE), way: preview.includes(WAY) }).toEqual({ held: true, way: false })
+  expect(w.ran.length).toBe(1)
+  expect(autosOf(w)).toEqual([])
+  expect(await saidTo(`${RESTORE} && /bin/bash -n tools/writes.sh`)).toBe('')
+  expect({ ran: w.ran.length, kept: autosOf(w).map(a => a.why.includes('and told Dan')) }).toEqual({ ran: 2, kept: [true] })
+  w.ctl.storeSetFailKey = 'auto:'
+  expect((await saidTo(`${RESTORE} && /bin/bash -n tools/writes.sh`)).includes(UNRECORDED)).toBe(true)
+  w.ctl.storeSetFailKey = undefined
+  expect(w.ran.length).toBe(2)
+  const SED = "sed -i '' 's/bold: true/bold: false/' payload/mods/demo/hooks/card.ts"
+  for (const extra of both) {
+    const said = await saidTo(`${SED}; bash -n tools/writes.sh`, extra)
+    expect({ extra, held: said.includes(PAGE), way: said.includes(WAY), triedFirst: said.includes(TRIED) }).toEqual({ extra, held: true, way: false, triedFirst: false })
+  }
+  expect(w.ran.length).toBe(2)
+  w.ctl.shell = { [LINES]: LINES_TEXT.replace('bold: true', 'bold: false') }
+  const undone = await saidTo(`${SED}; /bin/bash -n tools/writes.sh`)
+  expect({ ran: w.ran.length, undone: undone.includes('payload/mods/demo/hooks/card.ts was undone'), putBack: w.files[LINES] === LINES_TEXT }).toEqual({ ran: 3, undone: true, putBack: true })
+  w.ctl.shell = {}
+  expect(w.logged.filter(l => l.text.includes('could not be read, so the refusal does not say'))).toEqual([])
+})

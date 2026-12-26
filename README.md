@@ -19725,7 +19725,27 @@ tool: `mystery "x \$(a | b) y"` runs), unless it names a look changing file anyw
 where it is judged as before and held, as is a word with no mark or with anything but the reader's
 own `true` for one,
 while what the script itself was handed, passed on to such a program (`mystery "$1"`), is still not
-caught), a patch git apply, git am or patch reads from a file judged
+caught),
+and since #5709 a shell's syntax check of a script (`/bin/bash -n x.sh`, with only `-e`, `-u` or
+`-x` beside the `-n`) read as running nothing where what the check prints stays where it is (the
+check redirects nothing but to /dev/null, is not piped on, stands inside no substitution and
+behind no other program), the shell word is exactly `/bin/bash`,
+the check stands on the command line itself, and nothing on that line can change what that word
+runs (a function, an alias, a file read in, any setting of a variable,
+`jobs`, a bracket or a brace in any word), and a screen file named after the script of such a
+check held (`/bin/bash -n tools/counts.sh app/page.tsx`), the one place the change is tighter:
+before it the guard read the script and let the line run where the script wrote nothing it was
+handed, and the checked script is now left unread, which Dan decided on 2026-12-25 to keep,
+while every other check, a check by a plain `bash`,
+which is looked up on PATH, a check by another shell (`sh -n`, `zsh -n`), a check inside a script
+the command runs, and a screen file name a suite hands a helper of its own, are judged as before,
+and a held command that would run unasked with each plain `bash -n` check spelled `/bin/bash -n`
+is told so in its hold, as a way to try before Dan is asked anything, standing before the ways
+on for the main session and before "stop this change and report it" for a subagent, naming each
+check as to send it, and decided by judging the respelled command, never by matching text
+(Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
+under #5709 says what was built, what was dropped and what still runs unasked),
+a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and
 a look changing file an inline script, or a patch that cannot be read whole or comes on standard
 input, only mentions, and since #3021 one named in the words of a command typed whole that mod-kit
@@ -20072,7 +20092,7 @@ Dan as a change to a message's words.
 
 #978, #1138, #1158, #1191, #1194, #1248, #1275, #1296, #1306, #1322, #1341, #1524, #1576, #1586,
 #1593, #1682, #1773, #1765, #1814, #1815, #1823, #1832, #1841, #1864, #1904, #1911, #1951, #1953,
-#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416
+#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709
 
 </td></tr>
 <tr><td>
