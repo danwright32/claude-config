@@ -4865,6 +4865,41 @@ check also typed plainly on the line, the filled one stays a check too.
 where the loop writes its words out, so that row now expects the hold, and a loop whose words
 only the shell can work out still runs beside it.
 
+The third lessons review (e3b13be) found four things of one class: an added reading is put on
+the same flat line as the commands typed, so it carries none of the structure a shell gives it.
+Each was run in the guard's test world on main's tree and on e3b13be before anything changed.
+One was a loosening and is fixed. The other three let nothing through that main holds, and are
+left for #5800, which rebuilds added readings as lines of their own.
+
+- Loosened, fixed. `writes.ts` leaves the folder of every substitution on a line unknown once
+  any command of the line is a `cd`, a `pushd` or a `popd`, and it counted the commands of added
+  readings among them. So `echo $(bash tools/writes.sh); noglob bash -c 'cd /tmp'`, held on
+  main, ran on e3b13be: the `cd` inside the added reading took the folder from the
+  substitution, and its script was never looked for. An added reading runs in a shell of its
+  own and moves no command of the line, so both folder readings (`lineWrites`, `lineFolders`)
+  now leave commands marked `second` out of that test (`movesTheLine`). A `cd` of the line
+  itself still leaves both unknown, as on main. Main reads a `cd` inside a plain `bash -c` text
+  as one of the line itself, so `echo $(bash tools/writes.sh); bash -c 'cd /tmp'` runs on main
+  and here: that is main's reading, left as it is and recorded for #5800.
+- Left: two loop variables in different commands are never filled into one line together. The
+  twelve nested spellings tried are all held here (ten of them run on main), because a script
+  named through a variable the filled line never sets is held as one the guard could not check.
+- Left: a loop variable used in a setting is not filled, so
+  `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done` runs on main and here.
+- Left: the `&` after a command is not carried to its added readings, so
+  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with no background mark. The first
+  reading keeps its mark as on main, and the two mods that read the mark (the collision guard
+  and the goal box) ask whether any command of the line carries it.
+
+One over hold of the same class was measured and left with them: a loop inside an added reading
+gives its words to the line itself, so `bash $S/writes.sh; noglob bash -c 'for S in tools; do
+:; done'` is asked here and runs on main.
+
+Timing the guard for that review found one cost with no reading behind it. e3b13be worked out a
+line's loop words once for each command on the line, so a line of 6,550 commands read all 6,550
+that many times. They are now worked out once for the line (`loopWordsOf`), and a row counts how
+often a loop's words are read on a line of 100 commands and of 400 and expects the same number.
+
 Measured, 2026-12-26.
 
 - A probe of 2,160 lines (20 forms around 4 scripts in 12 settings, with and without a screen
@@ -4907,6 +4942,26 @@ Measured, 2026-12-26.
   call can add is 131,072 characters of reading, 386 ms for five loops of 64 words each. With
   the bound first set at 524,288 characters the same typed line cost 1,014 ms, which is why
   the bound is where it is.
+- After the third lessons review, the same day. A probe of 418 lines built around a `cd`
+  inside an added reading (15 held forms, 13 moves, both orders) found 96 lines held on main
+  that ran on e3b13be, and finds none here. A second probe of 2,353 lines puts 30 other things
+  an added reading can hold (a setting, a function, an `exit`, a loop, a syntax check) beside
+  13 held forms: no line held on main runs here, and 22 that ran are asked. Both with the two
+  probes of the second review, 9,655 distinct lines: no line held on main runs here, 1,253
+  that ran are asked, 158 that ran are refused, 38 that were asked are refused, and no line of
+  the 6,889 run on e3b13be changed its verdict. The reader's count, rerun over the records as they then stood: 180,770
+  recorded calls, 144,621 distinct, 144,619 read the same, the same 2 gain readings, none
+  changed and no folder changed, in either reader. The scripts count was not rerun.
+- The guard's own time, through the whole guard in its test world, five samples a line in each
+  of two runs a tree, wall time on a Mac whose load average stood between 23 and 86. The 20
+  longest lines of the probe (142 to 151 characters): 3 to 126 ms on main and 5 to 141 ms here
+  once the first call of a run is past. A generated line of 131,070 characters made of 6,550
+  commands and a loop: 2.2 to 7.0 s on main, 2.9 to 4.8 s here, the largest reading on either
+  tree and one main is no faster on. The same length as one heredoc and a loop: under 0.4 s on
+  both. What this change adds shows on a loop of many words: five loops of 64 words each take
+  15 to 226 ms on main and 1.0 to 1.7 s here, a loop of 64 words after 2,000 characters of
+  commands 33 to 298 ms and 1.2 to 1.9 s, and 30,000 characters of commands before a loop of
+  four words 0.5 to 0.8 s and 1.6 to 1.9 s. A mod's guard is cut off at 10 s (#5750).
 
 Not measured: the verdict of the whole guard on the recorded commands. It needs the engine and
 each checkout as it stood, so what was counted is everything a verdict is built from. And no
@@ -4927,7 +4982,11 @@ line writes itself, read by the write reader from the line as typed alone, so a 
 makes a shell read (`for f in -s; do bash $f <<'EOF'` with a write in the heredoc) is read only
 for the scripts it runs; a git move, a typed array and every other reading of the register,
 which see the line as typed; a script behind one of these forms with a `cd` after it on the
-same line; and a script after a `cd` to a folder only a value names. Two more that main does
+same line; and a script after a `cd` to a folder only a value names. Three the third lessons
+review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
+variables in different commands filled together, a loop variable used in a setting, and the `&`
+mark on an added reading. Beside them, found while measuring those: a `cd` inside a plain
+`bash -c` text, which main reads as one of the line itself. Two more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
 (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).

@@ -1023,6 +1023,18 @@ test('#5755: a filled reading is placed by the whole command, so a folder variab
   expect(w.ran.length).toBe(runs.length)
 })
 
+test('lessons review of e3b13be (#5762): a cd inside a reading added to a line moves nothing on the line itself, so a script or a write inside a substitution is still found in the folder main finds it in and held', withKit, async ($, on) => {
+  const w = world($, on, { files: LOOP_FILES })
+  const moves = ["noglob bash -c 'cd /tmp'", "nocorrect bash -c 'pushd /tmp'", "- bash -c 'cd -'", "repeat 1 bash -c 'cd /tmp'", "bash /dev/stdin <<< 'cd /tmp'"]
+  const helds = ['echo $(bash tools/writes.sh)', 'echo `bash tools/writes.sh`', 'X=$(bash tools/writes.sh)', 'cat <(bash tools/writes.sh)', 'echo $(python3 tools/gen.py)', "echo $(printf 'a{}' > app/page.tsx)", "bash -c 'echo $(bash tools/writes.sh)'"]
+  for (const held of helds) for (const move of moves) for (const command of [`${held}; ${move}`, `${move}; ${held}`]) expect([command, (await heldOf($, command)).held]).toEqual([command, true])
+  expect(w.ran).toEqual([])
+  expect((await heldOf($, "echo $(bash tools/writes.sh); noglob bash -c 'cd /tmp' &")).held).toBe(true)
+  expect(w.ran).toEqual([])
+  for (const move of moves) expect((await saidOf($, `echo $(bash tools/counts.sh); ${move}`)).said).toBe('')
+  expect(w.ran.length).toBe(moves.length)
+})
+
 const PAIRED_LOOPS = Math.ceil((ADDED_READS_MAX + 1) / LOOP_FILLS_MAX)
 const PAIRED_SIDE = Math.sqrt(LOOP_FILLS_MAX)
 const pairedWords = (last: string) => [...Array.from({ length: PAIRED_SIDE - 1 }, (_, n) => `${n}`), last].join(' ')

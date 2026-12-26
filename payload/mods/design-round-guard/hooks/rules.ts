@@ -2330,13 +2330,19 @@ const LOOP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const LITERAL_LOOP_WORD = /^[A-Za-z0-9_./@%+,:=-]+$/
 const usesOf = (name: string): RegExp => new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g')
 export type LoopFill = readonly (readonly [name: string, word: string])[]
-export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => {
+type LoopWords = ReadonlyMap<string, readonly string[]>
+const loopWordsOf = (commands: readonly { words: readonly string[] }[]): LoopWords => {
   const values = new Map<string, string[]>()
   for (const { words } of commands) {
     const [lead, name, into, ...listed] = words
     if (lead !== 'for' || into !== 'in' || name === undefined || !LOOP_NAME.test(name)) continue
     values.set(name, [...new Set([...(values.get(name) ?? []), ...listed.filter(v => LITERAL_LOOP_WORD.test(v))])])
   }
+  return values
+}
+export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => fillsOf(loopWordsOf(commands), c)
+const fillsOf = (values: LoopWords, c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => {
+  if (!values.size) return []
   const live = (i: number): boolean => c.unexpanded?.[i] !== true
   const used = [...values].filter(([name, listed]) => listed.length > 0 && c.words.some((w, i) => live(i) && usesOf(name).test(w)))
   if (!used.length || used.reduce((count, [, listed]) => count * listed.length, 1) > LOOP_FILLS_MAX) return []
@@ -2470,6 +2476,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const stays = (c: RunCommand) => !c.second && firstStays(c)
     const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
     const filledAs = new Set<string>()
+    const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
     let wentBack = false
     const read = async (c: RunCommand) => {
       const run = runOf(c, stays(c))
@@ -2481,7 +2488,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         seen.add(`\n${lost.word}`)
         give({ word: lost.word, unread: scriptFolderGone(lost.word) })
       }
-      for (const fill of typed ? [] : loopFills(cmds, c)) {
+      for (const fill of fillsOf(loops, c)) {
         const filled = filledLine(line, fill)
         if (filledAs.has(filled)) continue
         filledAs.add(filled)

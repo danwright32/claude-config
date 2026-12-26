@@ -3219,6 +3219,38 @@ test('lessons review of 6464191 (#5755): the fillings of the command as typed ar
   expect(await read('bash /n/big.sh')).toEqual(['/n/big.sh', '/n/b.sh added'])
 })
 
+test('timing of e3b13be (#5755): scriptsRunIn works out the loop words of a line once for the line, so it reads a loop as often on a line of 400 commands as on one of 100, never once more for each command the line holds', async () => {
+  const disk: Record<string, string> = { '/n/a.sh': 'ls\n' }
+  const loopReads = async (commands: number): Promise<{ reads: number; ran: string[] }> => {
+    let reads = 0
+    const io: ScriptIo = {
+      pipeline: async (command, cwd) =>
+        pipelineIn(command, cwd, '/h').map(c => {
+          if (c.words[0] !== 'for') return c
+          const words = c.words
+          return Object.defineProperty({ ...c }, 'words', {
+            enumerable: true,
+            get: () => {
+              reads++
+              return words
+            },
+          })
+        }),
+      writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+      stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+      read: async p => disk[p] as string,
+    }
+    const ran = (await scriptsRunIn(io, `${'echo one two; '.repeat(commands)}for f in a.sh; do bash /n/\${f}; done`, '/w', '/h')).map(r => `${'path' in r ? r.path : r.word}${r.added ? ' added' : ''}`)
+    return { reads, ran }
+  }
+  const few = await loopReads(100)
+  const many = await loopReads(400)
+  expect(few.ran).toEqual(['/n/a.sh added'])
+  expect(many.ran).toEqual(['/n/a.sh added'])
+  expect(few.reads).toBeGreaterThan(0)
+  expect(many.reads).toBe(few.reads)
+})
+
 test('#3214: scriptsRunIn gives a script spelled through a variable the command never sets as unread, saying which', async () => {
   const disk: Record<string, string> = { '/n/gen.py': "open('/w/app/page.tsx', 'w').write('x')\n", '/n/outer.sh': 'python3 "$TOOLS/gen.py"\n', '/n/set.sh': 'TOOLS=/n\npython3 "$TOOLS/gen.py"\n' }
   const io: ScriptIo = {

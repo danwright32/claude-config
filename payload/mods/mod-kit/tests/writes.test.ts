@@ -199,6 +199,17 @@ describe('pipelineIn: the folder each command runs in', () => {
     expect(folders('(cd /w/other && gh pr merge 12); gh pr merge 13')).toEqual([['(', CWD], ['cd', CWD], ['gh', '/w/other'], [')', '/w/other'], ['gh', CWD]])
     expect(folders('echo "$(cd /w/other && pwd)"; gh pr merge 13').at(-1)).toEqual(['gh', CWD])
   })
+  test('lessons review of e3b13be (#5762): a cd inside a reading added to a line runs in a child shell and moves no command of the line itself, so a substitution on the line keeps the folder main gives it and a write inside one is still placed, while a cd of the line itself leaves both unknown as before', () => {
+    const of = (command: string, program: string) => folders(command).find(c => c[0] === program)
+    for (const move of ["noglob bash -c 'cd /tmp'", "nocorrect bash -c 'pushd /tmp'", "- bash -c 'cd -'", "repeat 1 bash -c 'cd /tmp'", "bash /dev/stdin <<< 'cd /tmp'"]) {
+      for (const command of [`echo $(gh pr merge 12); ${move}`, `${move}; echo $(gh pr merge 12)`, `cat <(gh pr merge 12); ${move}`]) expect([command, of(command, 'gh')]).toEqual([command, ['gh', CWD]])
+      for (const command of [`echo $(printf x > a.txt); ${move}`, `${move}; echo $(printf x > a.txt)`]) expect([command, commandWrites(command, CWD, HOME).files]).toEqual([command, [{ word: 'a.txt', path: `${CWD}/a.txt` }]])
+    }
+    expect(of("echo $(gh pr merge 12); noglob bash -c 'cd /tmp' &", 'gh')).toEqual(['gh', CWD])
+    expect(of('echo $(gh pr merge 12); cd /tmp', 'gh')).toEqual(['gh', null])
+    expect(of("echo $(gh pr merge 12); bash -c 'cd /tmp'", 'gh')).toEqual(['gh', null])
+    expect(commandWrites('echo $(printf x > a.txt); cd /tmp', CWD, HOME).files).toEqual([{ word: 'a.txt' }])
+  })
   test('null where the folder cannot be followed: a variable the command did not set, cd -, a popd', () => {
     expect(folders('cd "$WT" && gh pr merge 12')).toEqual([['cd', CWD], ['gh', null]])
     expect(folders('cd - && gh pr merge 12')).toEqual([['cd', CWD], ['gh', null]])
