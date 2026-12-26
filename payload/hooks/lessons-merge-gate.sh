@@ -122,21 +122,7 @@ deny() {
   exit 0
 }
 
-# THE RECORD OF HIS ANSWERS IS THIS GATE'S TO WRITE (claude-config#3583). An Edit, Write, MultiEdit
-# or NotebookEdit of a file in its folder is refused: by where the path lands on disk once .., a
-# doubled slash, another case, a linked folder and a linked file are followed. A line put there any
-# other way is never believed (lib/lesson-merge.py, A LINE ON THE RECORD IS A POINTER), so this is
-# a tripwire that says so at the write, not the thing that keeps a forged line from counting.
-#
-# THE READINGS OF SCRIPT FILES ARE THE MERGE GATES' TO WRITE, AND SO IS THEIR KEY (claude-config#4337).
-# The same calls are refused the folder of the readings and the key beside it, followed on disk the
-# same way. A reading put there any other way is not taken either: a gate takes only one that ends
-# in a code worked out with the key (lib/merge-reading-share.py). So this too is a tripwire: it
-# reads what a call names, and a path a program builds as it runs is not named.
-#
-# Returns 0 having judged the call (it exits when it refuses), 1 when the payload is not such a
-# call or could not be read as one; a call it returns 1 for goes on to be read as a command.
-lm_write_tool_judged() {  # $1 = the payload
+lm_write_tool_judged() {
   local row tool target folder ran lands
   command -v jq >/dev/null 2>&1 || return 1
   row="$(printf '%s' "$1" | jq -r '[(.tool_name // "" | strings), ((.tool_input.file_path // .tool_input.notebook_path // "") | strings), (.cwd // "" | strings), ((.tool_input.command // "") | tostring | length | tostring)] | join("\u001f")' 2>/dev/null)" || return 1
@@ -168,13 +154,13 @@ else:
     outside) return 0 ;;
     readings) deny "Refusing: this $tool writes $target, which is in $READINGS_DIR, where the gates that guard a pull request's merge keep their readings of script files (claude-config#4337). Only the gates write there. A reading put there any other way could say a script merges nothing when it merges, so no gate takes a reading it cannot prove a gate wrote, and one made by hand counts for nothing. Nothing a session does needs a change there: the gates take away old readings themselves." ;;
     key) deny "Refusing: this $tool writes $target, which is $READINGS_DIR.key. The gates that guard a pull request's merge keep their readings of script files in the folder beside it, and this is the key they sign them with (claude-config#4337). Only the gates write it, and a session neither writes nor reads it: with a key a session knows, a reading could be made by hand and taken as a gate's. Nothing a session does needs a change there." ;;
-    inside) deny "Refusing: this $tool writes $target, which is in $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request (claude-config#3343, #3583). Only lessons-merge-gate.sh writes it, from his own answer in the picker a refused merge names. A line put there any other way would be an approval he never gave, and it would count for nothing: a line is believed only when the session transcript it names holds that answer. To see the record, read it with the Read tool." ;;
+    inside) deny "Refusing: this $tool writes $target, which is in $RECORD_DIR, the record of Dan's answers about lesson entries and rewritten verification checks in a pull request (claude-config#3343, #3583). Only lessons-merge-gate.sh and require-verification-run.sh write it, from his own answer in the picker a refused merge names. A line put there any other way would be an approval he never gave, and it would count for nothing: a line is believed only when the session transcript it names holds that answer. To see the record, read it with the Read tool." ;;
   esac
   # Where it lands could not be followed: a path that names the folder's own word is held.
   shopt -s nocasematch
   case "$target" in
     *lesson-merges*) shopt -u nocasematch
-      deny "Refusing: this $tool writes $target, and whether that is in $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request, could not be followed on disk (python3 follows it, and is not on PATH or failed). Only lessons-merge-gate.sh writes that record, and a line put there any other way would be an approval he never gave (claude-config#3583)." ;;
+      deny "Refusing: this $tool writes $target, and whether that is in $RECORD_DIR, the record of Dan's answers about lesson entries and rewritten verification checks in a pull request, could not be followed on disk (python3 follows it, and is not on PATH or failed). Only lessons-merge-gate.sh and require-verification-run.sh write that record, and a line put there any other way would be an approval he never gave (claude-config#3583)." ;;
   esac
   case "$target" in
     *merge-readings*) shopt -u nocasematch
@@ -233,12 +219,6 @@ if command -v jq >/dev/null 2>&1; then
   agent_id="$(printf '%s' "$payload" | jq -r '.agent_id // "" | strings' 2>/dev/null)"
 fi
 
-# The record of his answers is this gate's to write. A line put there any other way is never
-# believed (lib/lesson-merge.py, A LINE ON THE RECORD IS A POINTER), so what follows is a tripwire
-# that says so at the write, not the thing that keeps a forged line from counting.
-#
-# A shell command naming the folder, in any case and with a doubled slash or a dot between its two
-# names, which on a Mac's file system are all the same folder (claude-config#3583).
 named="$command"
 while :; do case "$named" in *//*) named="${named//\/\///}" ;; */./*) named="${named//\/.\///}" ;; *) break ;; esac; done
 shopt -s nocasematch
@@ -252,8 +232,8 @@ if [ "$named" = readings ]; then
   deny "Refusing: this command names $READINGS_DIR, where the gates that guard a pull request's merge keep their readings of script files, or the key beside it that they sign them with (claude-config#4337). Only the gates write there, and a session neither changes a reading nor reads the key: a reading made by hand could say a script merges nothing when it merges. Nothing a session does needs that folder: the gates take away old readings themselves."
 fi
 if [ -n "$named" ]; then
-  command -v jq >/dev/null 2>&1 || { echo "Refusing: this command names the record of Dan's answers about lesson entries in a pull request, which is written only by lessons-merge-gate.sh." >&2; exit 2; }
-  deny "Refusing: this command names $RECORD_DIR, the record of Dan's answers about lesson entries in a pull request (claude-config#3343). It is written only by lessons-merge-gate.sh, from his own answer in the picker a refused merge names, and a line put there any other way would be an approval he never gave. To see it, read the file with the Read tool."
+  command -v jq >/dev/null 2>&1 || { echo "Refusing: this command names the record of Dan's answers about lesson entries and rewritten verification checks in a pull request, which is written only by lessons-merge-gate.sh and require-verification-run.sh." >&2; exit 2; }
+  deny "Refusing: this command names $RECORD_DIR, the record of Dan's answers about lesson entries and rewritten verification checks in a pull request (claude-config#3343). It is written only by lessons-merge-gate.sh and require-verification-run.sh, from his own answer in the picker a refused merge names, and a line put there any other way would be an approval he never gave. To see it, read the file with the Read tool."
 fi
 
 # A call of a tool that writes a file, whose payload had to be cleaned before it could be read
@@ -265,7 +245,7 @@ if [ -z "$command" ]; then
   if ! command -v jq >/dev/null 2>&1; then
     shopt -s nocasematch
     case "$payload" in *merge-readings*) echo "Refusing: this call names the folder where the gates that guard a pull request's merge keep their readings of script files, and without jq on PATH lessons-merge-gate.sh cannot read whether it writes there. Only the gates write there (claude-config#4337). Install jq." >&2; exit 2 ;; esac
-    case "$payload" in *lesson-merges*) echo "Refusing: this call names the record of Dan's answers about lesson entries in a pull request, and without jq on PATH lessons-merge-gate.sh cannot read whether it writes there. Only that gate writes the record (claude-config#3583). Install jq." >&2; exit 2 ;; esac
+    case "$payload" in *lesson-merges*) echo "Refusing: this call names the record of Dan's answers about lesson entries and rewritten verification checks in a pull request, and without jq on PATH lessons-merge-gate.sh cannot read whether it writes there. Only that gate and require-verification-run.sh write the record (claude-config#3583). Install jq." >&2; exit 2 ;; esac
     shopt -u nocasematch
   fi
 fi
@@ -277,10 +257,12 @@ case "$command" in
   *merge-when-ready*)
     if [ -z "$agent_id" ] && [ -n "$transcript" ] && [ -n "$session_id" ] && command -v python3 >/dev/null 2>&1 \
        && printf '%s' "$command" | python3 "$HOOK_DIR/lib/agent-overrides.py" runs-script merge-when-ready.sh >/dev/null 2>&1; then
-      kept="$(python3 "$RULE" harvest --record-dir "$RECORD_DIR" --transcript "$transcript" --session "$session_id" 2>&1)"; kept_rc=$?
-      if [ "$kept_rc" = 3 ] && command -v jq >/dev/null 2>&1; then
-        deny "Refusing to start the merge helper: Dan's answer about the lesson entries in a pull request could not be kept on this Mac's record ($kept), and the helper reads his answer from that record alone, so it would stop on a merge he approved. Make that folder writable, or send the merge as a typed gh pr merge from this session, which reads his answer here."
-      fi
+      for held in "$RULE:the lesson entries in a pull request" "$HOOK_DIR/lib/check-edit-merge.py:a pull request's new check wording"; do
+        kept="$(python3 "${held%%:*}" harvest --record-dir "$RECORD_DIR" --transcript "$transcript" --session "$session_id" 2>&1)"; kept_rc=$?
+        if [ "$kept_rc" = 3 ] && command -v jq >/dev/null 2>&1; then
+          deny "Refusing to start the merge helper: Dan's answer about ${held#*:} could not be kept on this Mac's record ($kept), and the helper reads his answer from that record alone, so it would stop on a merge he approved. Make that folder writable, or send the merge as a typed gh pr merge from this session, which reads his answer here."
+        fi
+      done
     fi ;;
 esac
 

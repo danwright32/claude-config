@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The RUN harness of the verification-guides skill (claude-config#1528).
 
-    run_session.py start --repo <checkout> --sha <40 hex head> --areas <a,b> [--scripts-of <head receipt id>]
+    run_session.py start --repo <checkout> --sha <40 hex head> --base <40 hex base> --areas <a,b>
+                         [--scripts-of <head receipt id>]
     run_session.py drive <receipt id> --area <name> -- <drive helper arguments>
     run_session.py stop <receipt id>
     run_session.py status <receipt id>
@@ -70,23 +71,6 @@ number read from the run's record. The egress monitor, which runs inside the sup
 signals of its own that do not go through signal_own (egress.py: two in stop_stream, one in
 _end_beat_program); the notes above signal_own say what holds each. What cannot be signalled is
 said in the receipt's stop_detail and left.
-
-What the run started outside those groups is ended with it (claude-config#5444). A program that
-serve, setup or a drive call starts in a session of its own, as a build daemon is, is in no group
-a supervisor leads, so ending the groups does not reach it. The monitor's reader of the process
-table sees each process as it appears and ties it to the run by the parent it had then
-(egress.Kernel.still_running). A stop, once serve's group is dealt with, asks each one still there
-to end, kills what has not gone stop_s later, lists again and kills what is new in the list until
-a list holds nothing new (LIST_TURNS times at most), and records what it ended (`also_ended`) and
-what was still there after the kill (`left_running`, each with why). A cut off kills them without
-asking. `left_running_unread` says why wherever the list was not a whole one: it could not be made
-or made again, what was new in it could not be read, or the run was still starting processes at
-the last list. `left_running` then still names every process known to be running, and is null
-only where none is known. A run that left one running, or whose list was not whole, never records
-the monitor's "clean", and `stop` exits 8 as `left-running` whenever `left_running` names a
-process. Such a process is nobody's child here, so no handle pins its number:
-each of these signals goes to one process and never to a group, and only while the process under
-the number is the one that started when it did (signal_started).
 
 `stop`, finding the supervisor gone with no ending recorded, is the exception: it has no child to
 hold, so a number it signals from the run's record is pinned only by the start time the record
@@ -170,9 +154,6 @@ out, is waited for no longer than DISK_WAIT_S, and those inside the cut off are 
 for. So a disk that hangs delays the end by seconds.
 A run with no lifeline whose stop hangs anywhere else
 is still not ended by anything; `stop` reports it as supervisor-hung.
-
-One run per project at a time: the supervisor also holds a lock keyed by the checkout's path, so a
-second `start` is refused with the live run's receipt id rather than fighting it for the port.
 
 The receipt (verification-receipt/1, read through verification.py) records what the harness
 measured: the machine, the head and the commit actually checked out, when serve started, became
@@ -263,7 +244,7 @@ KILLED_WAIT_S = 30  # how long serve is waited for once it has been killed, befo
 # a cut off gives the rest of serve's group to go after its SIGKILL before it lists what is left.
 COLLECT_S = 5
 COLLECTING_WAIT_S = 1  # how long a signal waits for a Popen that something else is collecting right now
-CUT_OFF_ROOM_S = 60  # how long cutting a run off may take, besides the project's stop command
+CUT_OFF_ROOM_S = 60
 # How long a supervisor waits for one file operation where a wait with no limit would be a supervisor
 # that never ends: removing its file before it ends its children, and every read and log line between
 # a caller that is gone and the supervisor leaving (see within). A disk that hangs raises nothing.
@@ -362,6 +343,8 @@ class SetupFailed(Exception):
 
 SETUP_FAILED = "setup_failed"  # the receipt's stopped_by for a run SetupFailed ended
 SETUP_POLL_S = 0.2  # how often the wait for setup looks for a stop that was asked for meanwhile
+TURN_POLL_S = 5
+TURN_SAY_S = 60
 
 
 def time_scale(name="VERIFICATION_TIME_SCALE"):
@@ -634,25 +617,27 @@ def wait_for_supervisor(rdir, timeout_s):
         f.close()
 
 
+def listing_s(grace_s):
+    return grace_s + PS_MAX_S + (LIST_TURNS + 1) * GONE_POLL_S + LIST_TURNS * (COLLECT_S + PS_MAX_S * 3)
+
+
 def stop_wait_s(timeouts):
-    """How long `stop` and `start` wait for a supervisor's stop: the project's stop command and
-    serve's group, each up to stop_s, what the run started outside its groups, asked (stop_s) and
-    then each list of it killed (COLLECT_S a turn, see end_started), plus settling egress (the end
-    canary and the report stream), with room besides. It is not the longest a working stop can
-    take: one that has to kill serve and then its group takes longer (see stop_longest_s). `stop`
-    then says supervisor-hung while the supervisor goes on and finishes, a gap older than the cut
-    off and not closed by it."""
-    return (timeouts["stop_s"] * 3 + COLLECT_S * LIST_TURNS + 30
+    return (timeouts["stop_s"] * 2 + LAST_WALK_WAIT_S + listing_s(timeouts["stop_s"]) + 30
             + egress.finish_budget_s(timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])))
 
 
 def stop_longest_s(timeouts):
-    """The longest a stop that is still getting somewhere can take, every wait in it at its limit:
-    stop_wait_s, and the things that leaves out, a serve that has to be killed and then waited
-    for (KILLED_WAIT_S), its group, asked and then killed (stop_s each), and collecting serve at
-    the end (COLLECT_S). A stop still going after this is hung, not slow, which is what cutting a
-    run off is for."""
     return stop_wait_s(timeouts) + timeouts["stop_s"] * 2 + KILLED_WAIT_S + COLLECT_S
+
+
+def run_longest_s(timeouts):
+    starting = (egress.CODESIGN_MAX_S + timeouts.get("egress_s", v.TIMEOUT_DEFAULTS["egress_s"])
+                + len(egress.CANARY_PARTS) * egress.CANARY_RUN_MAX_S)
+    return int(starting + timeouts["setup_s"] + timeouts["max_run_s"] + stop_longest_s(timeouts))
+
+
+def cut_off_longest_s(timeouts):
+    return timeouts["stop_s"] + LAST_WALK_WAIT_S + listing_s(0) + CUT_OFF_ROOM_S
 
 
 def record_stop_reason(rdir, reason):
@@ -760,7 +745,7 @@ def requested_reason(rdir, unrecorded="stop"):
 # this, that cut off left with the app running and the file gone, and nothing could ever end the
 # app. Whether an ending is then recorded is for the disk to say. cut_off reads the receipt before
 # it kills, so on a disk still hanging it gets no further than that read: the kill comes from the
-# limit's way out (`out` in cut_off_and_leave), stop_s and CUT_OFF_ROOM_S later, and nothing is
+# limit's way out (`out` in cut_off_and_leave), cut_off_longest_s later, and nothing is
 # written (the sixth #3807 review).
 
 
@@ -1311,18 +1296,22 @@ def still_unread(entries):
     return there
 
 
-def with_starts(entries):
+def with_starts(entries, listed_at=None):
     out = []
     for e in entries:
         if "started" not in e:
+            seen = e.get("seen", listed_at)
             try:
                 started = process_started(e["pid"])
-            except (OSError, ValueError):
+                if started is not None and seen is not None and \
+                        os_clock.on_wall_by(float(started), time.time) > seen + egress.TIE_EARLY_S:
+                    continue
+            except (OSError, ValueError, os_clock.Unread):
                 started = None
             if started is not None:
                 e = dict(e, started=started)
             elif "seen" not in e:
-                e = dict(e, seen=time.time())
+                e = dict(e, seen=time.time() if seen is None else seen)
         out.append(e)
     return out
 
@@ -1331,6 +1320,10 @@ def a_member(entry):
     return (isinstance(entry, dict) and type(entry.get("pid")) is int and entry["pid"] > 1
             and isinstance(entry.get("process"), str) and isinstance(entry.get("started"), str)
             and entry.get("whose") in egress.MARK_PARTS)
+
+
+def machine_clock():
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
 
 
 class Lineage:
@@ -1342,6 +1335,7 @@ class Lineage:
         self.clock = clock
         self.lock = threading.RLock()
         self.members, self.unread, self.why, self.later, self.at = {}, [], None, None, None
+        self.failed_at, self.walked = None, None
         self.dropped, self.written, self.write_failed = set(), None, False
         self._load()
 
@@ -1366,11 +1360,11 @@ class Lineage:
             self.why = LINEAGE_UNREAD % (self.path, "%s: %s" % (type(e).__name__, e))
             return
         self._merge(members, unread)
-        self.at, self.later = said.get("at"), said.get("later")
+        self._merge_walks(said)
 
     def _reread(self):
         try:
-            _, members, unread = self._on_disk()
+            said, members, unread = self._on_disk()
         except FileNotFoundError:
             self.why = None
             return True
@@ -1379,7 +1373,21 @@ class Lineage:
             return False
         self.why = None
         self._merge(members, unread)
+        self._merge_walks(said)
         return True
+
+    def _merge_walks(self, said):
+        walked, failed_at = (said.get(k) if isinstance(said.get(k), (int, float)) else 0.0
+                             for k in ("walked", "failed_at"))
+        if self.walked is None or walked > self.walked:
+            self.walked, self.at = walked, said.get("at")
+        if said.get("later") and (self.later is None or failed_at > self.failed_at):
+            self.later, self.failed_at = said["later"], failed_at
+        self._settle()
+
+    def _settle(self):
+        if self.later is not None and self.walked is not None and self.walked > self.failed_at:
+            self.later, self.failed_at = None, None
 
     def _merge(self, members, unread):
         for m in members:
@@ -1447,12 +1455,12 @@ class Lineage:
                 return
             judged = {pid: member["started"] for pid, member in self.members.items()}
             judged_unread = {(u["pid"], u.get("seen")) for u in self.unread}
-            at = self.clock()
+            at, began = self.clock(), machine_clock()
         try:
             table = self.table()
         except Exception as e:
             with self.lock:
-                self.later = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e))
+                self.later, self.failed_at = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e)), machine_clock()
                 self._write()
             return
         with self.lock:
@@ -1494,7 +1502,10 @@ class Lineage:
             kept_now = {(u["pid"], u.get("seen")) for u in unread}
             self.dropped.update(("unread", u["pid"], u.get("seen")) for u in self.unread
                                 if (u["pid"], u.get("seen")) not in kept_now)
-            self.unread, self.later, self.at = unread, None, v.utc_now()
+            self.unread = unread
+            if self.walked is None or began > self.walked:
+                self.walked, self.at = began, v.utc_now()
+            self._settle()
             self._write()
 
     def _unwritten(self, e):
@@ -1516,7 +1527,8 @@ class Lineage:
                     say("verification: %s, so it was left as it is and not written over" % self.why)
                 self.write_failed = True
                 return False
-            said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later}
+            said = {"members": self.listed(), "unread": self.unread, "at": self.at, "later": self.later,
+                    "failed_at": self.failed_at, "walked": self.walked}
             if said != self.written:
                 write_whole(self.path, json.dumps(said) + "\n", 0o600)
                 self.written = said
@@ -1568,7 +1580,7 @@ def keep_list(rdir, monitor, done):
     last, good, failed, unkept = None, None, False, False
     lineage = lineage_of(rdir)
     while not done.wait(LIST_WRITE_S):
-        pinned, entries = None, None
+        pinned, entries, listed_at = None, None, time.time()
         try:
             pinned, entries, unread, why = pin_started(monitor)
             if pinned is None and good is not None:
@@ -1580,7 +1592,7 @@ def keep_list(rdir, monitor, done):
                 more = unread + [u for u in lineage.unread if u["pid"] not in {e["pid"] for e in unread}]
                 said, made = {"processes": [dict(entries[pid], started=pinned[pid]) for pid in sorted(pinned)],
                               "why": None, "mark_unread": None if marks is None and not more else
-                              with_starts(list(marks or []) + more)}, None
+                              with_starts(list(marks or []) + more, listed_at)}, None
             if said != last:
                 now = v.utc_now()
                 write_whole(kept(rdir, LAST_LIST), json.dumps(dict(said, at=made or now, later_at=made and now))
@@ -1713,24 +1725,27 @@ def command_wrap(rdir, rec):
         raise egress.Unavailable("its profile could not be written out (%s)" % (e.strerror or type(e).__name__))
 
 
-def run_project_command(rdir, rec, cmd, timeout_s):
-    """Run one of the project's own commands in the run's worktree, under the profile of project
-    commands (command_wrap); returns (exit code or a word, output tail). The command comes from
-    the commit under test and runs what serve can edit, so it is never run under no profile on a
-    machine where a profile can be had (claude-config#5369): it is not run, and the reason is
-    what comes back."""
+def run_project_command(rdir, rec, cmd, timeout_s, though_unnamed=False):
     try:
         wrap = command_wrap(rdir, rec)
     except egress.Unavailable as e:
         return "not-run", "it would have run under no profile, so it was not run: %s" % e
     try:
-        p = subprocess.Popen(wrap + ["/bin/sh", "-c", cmd], cwd=rec["worktree"], env=marked_env(rec, "command"),
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        env, gate = marked_env(rec, "command"), Gate()
+        p = start_held(gate, wrap, "command", cmd, cwd=rec["worktree"], env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
     except OSError as e:
         return "not-run", str(e)
     with p:
-        tell_command(rdir, rec, p.pid)
-        tie_root(rdir, p.pid, "command", "a project command")
+        try:
+            tell_command(rdir, rec, p.pid)
+            runs = tie_root(rdir, p.pid, "command", "a project command") or though_unnamed
+            gate.release(runs)
+        finally:
+            gate.release(go=False)
+        if not runs:
+            p.communicate()
+            return "not-run", UNNAMED % "it"
         done = threading.Event()
         walker = threading.Thread(target=keep_lineage, args=(rdir, done), daemon=True)
         walker.start()
@@ -1937,7 +1952,7 @@ def project_stop(rdir, rec, detail):
         STOP_COMMAND[rdir] = None
     elif doc and os.path.isdir(wt):
         STOP_COMMAND[rdir] = "running"
-        stop_exit, out = run_project_command(rdir, rec, doc["commands"]["stop"], stop_s)
+        stop_exit, out = run_project_command(rdir, rec, doc["commands"]["stop"], stop_s, though_unnamed=True)
         STOP_COMMAND[rdir] = stop_exit
         if stop_exit != 0:
             detail = (detail + "; " if detail else "") + "project stop exited %s: %s" % (stop_exit, out[-200:])
@@ -2195,7 +2210,7 @@ def cut_off_and_leave(rdir, reason, why, proc=None, monitor=None, limit_s=None, 
     try:
         if limit_s is None:
             read, timeouts = within(DISK_WAIT_S, run_timeouts, rdir)
-            limit_s = (timeouts if read else v.TIMEOUT_DEFAULTS)["stop_s"] + CUT_OFF_ROOM_S
+            limit_s = cut_off_longest_s(timeouts if read else v.TIMEOUT_DEFAULTS)
         timer = threading.Timer(limit_s, out)
         timer.daemon = True
         timer.start()
@@ -2280,22 +2295,71 @@ def watch_lifeline(rdir, fd, gone, finished, limit_s, holding, wake=wake_main, l
                       % (what, round(limit_s, 1)), proc=proc, monitor=monitor, leave=leave)
 
 
-HELD_START = 'IFS= read -r go || exit 125; [ "$go" = go ] || exit 125; exec /bin/sh -c "$1" </dev/null'
+HELD_START = 'IFS= read -r go < "$1" || exit 125; [ "$go" = go ] || exit 125; shift; exec /bin/sh -c "$@"'
+UNNAMED = "%s was not run: the record of which process started which could not name it"
 
 
-def release(child, go=True):
-    if child.stdin is None or child.stdin.closed:
-        return
-    try:
-        if go:
-            child.stdin.write(b"go\n")
-    except OSError:
-        pass
-    finally:
+class NotNamed(Exception):
+    pass
+
+
+class Gate:
+    def __init__(self):
+        self.waits, self.fd = os.pipe()
+
+    def release(self, go=True):
+        fd, self.fd = self.fd, None
+        if fd is None:
+            return
         try:
-            child.stdin.close()
+            if go:
+                os.write(fd, b"go\n")
         except OSError:
             pass
+        finally:
+            os.close(fd)
+
+
+def start_held(gate, wrap, name, cmd, args=(), *, cwd=None, **popen):
+    try:
+        return subprocess.Popen(list(wrap) + ["/bin/sh", "-c", HELD_START, name, "/dev/fd/%d" % gate.waits, cmd, "sh"]
+                                + list(args), pass_fds=(gate.waits,), cwd=cwd, **popen)
+    except BaseException:
+        gate.release(go=False)
+        raise
+    finally:
+        os.close(gate.waits)
+
+
+def name_serve(rdir, proc, gate, monitor):
+    try:
+        if monitor is not None:
+            monitor.serve_started(proc.pid)
+        update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()),
+                       serve_pid=proc.pid, serve_pgid=proc.pid, serve_started=pinned_start(proc.pid))
+        if not tie_root(rdir, proc.pid, "run", "serve's command"):
+            raise NotNamed(UNNAMED % "serve")
+        gate.release()
+    finally:
+        gate.release(go=False)
+
+
+def run_drive_helper(rdir, wrap, cmd, args, *, cwd, env=None):
+    gate = Gate()
+    helper = start_held(gate, wrap, "drive", cmd, args, cwd=cwd, env=env)
+    with helper:
+        try:
+            named = tie_root(rdir, helper.pid, "run", "a drive helper")
+            gate.release(named)
+            code = helper.wait()
+        except BaseException:
+            helper.kill()
+            raise
+        finally:
+            gate.release(go=False)
+    if not named:
+        v.fail("drive-failed", UNNAMED % "the drive helper")
+    return code
 
 
 def run_setup(rdir, rec, doc, monitor, asked):
@@ -2325,18 +2389,18 @@ def run_setup(rdir, rec, doc, monitor, asked):
         if monitor is not None:
             # As around serve's start: setup's first connections could all fall between two beats.
             monitor.beat_now()
-        child = subprocess.Popen(wrap + ["/bin/sh", "-c", HELD_START, "setup", doc["commands"]["setup"]],
-                                 cwd=rec["worktree"], env=marked_env(rec, "setup"), start_new_session=True,
-                                 stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
+        env, gate = marked_env(rec, "setup"), Gate()
+        child = start_held(gate, wrap, "setup", doc["commands"]["setup"], cwd=rec["worktree"], env=env,
+                           start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     why, gone = None, False
     try:
         if monitor is not None:
             monitor.setup_started(child.pid)
         update_receipt(rdir, setup_pid=child.pid, setup_pgid=child.pid, setup_started=pinned_start(child.pid))
         if tie_root(rdir, child.pid, "setup", "setup's command"):
-            release(child)
+            gate.release()
         else:
-            why = "setup was not run: the record of which process started which could not name it"
+            why = UNNAMED % "setup"
         if monitor is not None:
             monitor.beat_now()
         deadline = time.monotonic() + limit_s
@@ -2355,7 +2419,7 @@ def run_setup(rdir, rec, doc, monitor, asked):
         # However the wait ended, an error on the way included: nothing of setup outlives it. The
         # number leaves the run's record first, since a killed group's number comes free and no
         # later `stop` may go by it.
-        release(child, go=False)
+        gate.release(go=False)
         try:
             update_receipt(rdir, setup_pgid=None)
         finally:
@@ -2497,16 +2561,11 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
                 # two of them (claude-config#3576). The second waits until serve is in the receipt.
                 if not unavailable:
                     monitor.beat_now()
-                proc = subprocess.Popen((wrap or []) + ["/bin/sh", "-c", doc["commands"]["serve"]],
-                                        cwd=rec["worktree"], env=marked_env(rec, "run"), start_new_session=True,
-                                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-                if not unavailable:
-                    # Which process serve is, for the reader of the kernel's connection log, which ties
-                    # a connection to the run by it: told before serve can have connected to anything.
-                    monitor.serve_started(proc.pid)
-                update_receipt(rdir, supervisor_pid=os.getpid(), supervisor_started=pinned_start(os.getpid()),
-                               serve_pid=proc.pid, serve_pgid=proc.pid, serve_started=pinned_start(proc.pid))
-                tie_root(rdir, proc.pid, "run", "serve's command")
+                env, hold = marked_env(rec, "run"), Gate()
+                proc = start_held(hold, wrap or [], "serve", doc["commands"]["serve"], cwd=rec["worktree"], env=env,
+                                  start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
+                                  stderr=subprocess.STDOUT)
+                name_serve(rdir, proc, hold, None if unavailable else monitor)
                 if not unavailable:
                     monitor.beat_now()
             else:
@@ -2572,16 +2631,111 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
 # start
 
 
-def repo_lock(home, repo):
-    """The lock one run at a time holds for a project. Beside what the runs keep for themselves:
-    a lock where a served app could open it is one the app could hold against every later start."""
-    locks = os.path.join(egress.kept_root(home), "locks")
+def repo_lock(home, repo, place=None):
+    locks = os.path.join(egress.kept_root(home), "locks", *([] if place is None else [repo_key(repo) + ".line"]))
     os.makedirs(locks, mode=0o700, exist_ok=True)
-    return os.path.join(locks, repo_key(repo) + ".lock")
+    return os.path.join(locks, repo_key(repo) + ".lock" if place is None else place)
 
 
 def repo_key(repo):
     return hashlib.sha256(repo.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def project_of(repo):
+    return os.path.realpath(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+
+
+def take_place(home, project):
+    name = "%020d-%d-%s" % (time.time_ns(), os.getpid(), secrets.token_hex(3))
+    fd = os.open(repo_lock(home, project, "." + name), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    os.rename(repo_lock(home, project, "." + name), repo_lock(home, project, name))
+    return home, project, name, fd
+
+
+def leave_place(place):
+    home, project, name, fd = place
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(repo_lock(home, project, name))
+    os.close(fd)
+
+
+def someone_ahead(place):
+    home, project, mine, _fd = place
+    line = os.path.dirname(repo_lock(home, project, mine))
+    for name in sorted(n for n in os.listdir(line) if n < mine and not n.startswith(".")):
+        try:
+            fd = os.open(repo_lock(home, project, name), os.O_RDWR)
+        except FileNotFoundError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(repo_lock(home, project, name))
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+    return False
+
+
+def take_turn(home, repo, limit_s, give_up):
+    project = project_of(repo)
+    lock_fd = os.open(repo_lock(home, project), os.O_RDWR | os.O_CREAT, 0o600)
+    place, waited, first, mine = None, 0, None, False
+    try:
+        place = take_place(home, project)
+        while True:
+            ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
+            if not someone_ahead(place):
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    ahead = run_of_one_checkout(home, repo, project)
+                    if ahead is None:
+                        mine = True
+                        return lock_fd
+                except BlockingIOError:
+                    pass
+            if ahead != first:
+                waited, first = 0, ahead
+            if give_up():
+                v.fail("run-busy", "told to stop, or left by its caller, while waiting for run %s of the same project"
+                       " as %s, so no run was started" % (ahead or "unknown", repo))
+            if waited >= limit_s:
+                v.fail("run-busy", "a verification run of the same project as %s is live (receipt %s), and this one"
+                       " waited %d minutes for it, the longest one run may take: see how it is with run_session.py"
+                       " status %s, and stop it only if it is yours"
+                       % (repo, ahead or "unknown", waited // 60, ahead or "<id>"))
+            if waited % TURN_SAY_S == 0:
+                say("verification: %s for run %s, which has this project's app: %d of at most %d minutes so far"
+                    % ("still waiting" if waited else "waiting", ahead or "unknown", waited // 60, limit_s // 60))
+            nap(TURN_POLL_S)
+            waited += TURN_POLL_S
+    finally:
+        if place is not None:
+            leave_place(place)
+        if not mine:
+            os.close(lock_fd)
+
+
+def checkouts(repo):
+    listed = git(repo, "worktree", "list", "--porcelain", "-z").stdout.split("\0")
+    return {repo} | {line[len("worktree "):] for line in listed if line.startswith("worktree ")}
+
+
+def run_of_one_checkout(home, repo, project):
+    for path in sorted(p for p in checkouts(repo) if os.path.realpath(p) != project):
+        held = holder_of(home, path)
+        if held is not None:
+            return held
+    return None
+
+
+def caller_gone(lifeline):
+    if lifeline is None:
+        return False
+    ready, _w, _x = select.select([lifeline], [], [], 0)
+    return bool(ready) and os.read(lifeline, 1) == b""
 
 
 def older_lock(home, repo):
@@ -2600,8 +2754,12 @@ def held_by_an_older_run(home, repo):
     What is under the lock's name is the served app's to leave, so it is opened as a file alone,
     never waited on, and what it holds is quoted and decides nothing: a held lock refuses a start
     and nothing else. Anything there but a file is no lock a harness made, and holds nothing."""
+    return holder_of(home, repo, older=True)
+
+
+def holder_of(home, repo, older=False):
     try:
-        fd = os.open(older_lock(home, repo), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(older_lock(home, repo) if older else repo_lock(home, repo), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError as e:
@@ -2713,9 +2871,81 @@ def end_unready(rdir, t, attempts, last):
     raise v.VerificationError(ready_timeout())
 
 
-def start(repo, sha, areas_csv, scripts_of=None):
+def fetched(repo, sha, what):
+    if git(repo, "cat-file", "-e", sha + "^{commit}", check=False).returncode == 0:
+        return
+    got = git(repo, "fetch", "origin", sha, check=False)
+    if got.returncode != 0:
+        v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so %s"
+               % (sha, repo, got.stderr.strip()[:300], what))
+
+
+def text_at(repo, sha, path):
+    if not git(repo, "ls-tree", sha, "--", path).stdout.strip():
+        return None
+    return git(repo, "show", "%s:%s" % (sha, path)).stdout
+
+
+def checks_at_the_fork(repo, base, sha, area, judged):
+    found = git(repo, "merge-base", base, sha, check=False)
+    if found.returncode != 0:
+        v.fail("fork-not-found", "the commit where %s left the base %s could not be found in %s (%s), so which checks this"
+               " pull request changed cannot be told and no run was started. Fetch the whole history of both: git -C %s"
+               " fetch --unshallow origin, or without --unshallow where that is refused" % (
+                   sha[:7], base[:7], repo, found.stderr.strip()[:300] or "no common commit", repo))
+    fork = found.stdout.strip()
+    held = text_at(repo, fork, v.AREAS_PATH)
+    try:
+        then = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+        text = text_at(repo, fork, then.get(area["name"], area["guide"]))
+        return judged if text is None else v.parse_guide_of_either_kind(text)["checks"]
+    except v.VerificationError as e:
+        v.fail("fork-guide-invalid", "the guide of %s, or %s, does not read at %s, the commit where this pull request left"
+               " the base: %s. So which checks it changed cannot be told and no run was started. Merge the base branch"
+               " into it, which moves that commit forward, and start again" % (
+                   area["name"], v.AREAS_PATH, fork[:7], "; ".join(m for _, m in e.problems[:3])))
+
+
+def proposal_shown(name, edits):
+    return "# What the pull request changes in the checks of %s\n\n%s\n" % (name, "\n".join(
+        "- [%s] %s" % (e["id"], "(taken out)" if e["new"] is None else e["new"]) for e in edits))
+
+
+def guides_from_base(repo, base, sha, doc, wanted):
+    held = text_at(repo, base, v.AREAS_PATH)
+    try:
+        on_base = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+    except v.VerificationError as e:
+        v.fail("base-areas-invalid", "%s at the base commit %s is malformed, so which guide judges this run cannot be"
+               " told: %s" % (v.AREAS_PATH, base[:7], "; ".join(m for _, m in e.problems[:3])))
+    out = {}
+    for area in doc["areas"]:
+        name = area["name"]
+        if name not in wanted:
+            continue
+        own = text_at(repo, sha, area["guide"])
+        if own is None:
+            v.fail("guide-missing", "%s does not exist at %s" % (area["guide"], sha))
+        mine = v.parse_guide_of_either_kind(own)
+        text = text_at(repo, base, on_base[name]) if name in on_base else None
+        if text is None:
+            out[name] = {"from": None, "judge": own, "proposed": []}
+            continue
+        try:
+            checks = v.parse_guide_of_either_kind(text)["checks"]
+        except v.VerificationError as e:
+            v.fail("base-guide-invalid", "the guide of %s at the base commit %s, %s, is malformed: %s"
+                   % (name, base[:7], on_base[name], "; ".join(m for _, m in e.problems[:3])))
+        out[name] = {"from": base, "judge": text, "proposed": v.proposed_checks(
+            checks, mine["checks"], checks_at_the_fork(repo, base, sha, area, checks))}
+    return out
+
+
+def start(repo, sha, areas_csv, scripts_of=None, base=None, give_up=lambda: False):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
+    if not v.SHA_RE.match(base or ""):
+        v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base)
     shared = None if scripts_of is None else running_copy_of(scripts_of)
     repo = os.path.realpath(repo)
     top = git(repo, "rev-parse", "--show-toplevel", check=False)
@@ -2725,6 +2955,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
     if git(repo, "cat-file", "-e", sha + "^{commit}", check=False).returncode != 0:
         v.fail("commit-missing", "commit %s is not in %s; fetch it first: git -C %s fetch origin pull/<number>/head"
                % (sha, repo, repo))
+    fetched(repo, base, "the guide it is judged by could not be read and no run was started")
     shown = git(repo, "show", "%s:%s" % (sha, v.AREAS_PATH), check=False)
     if shown.returncode != 0:
         v.fail("areas-missing", "%s has no %s: this project has not opted in to verification guides"
@@ -2740,14 +2971,7 @@ def start(repo, sha, areas_csv, scripts_of=None):
     lifeline = caller_lifeline()
 
     home = v.verification_home()
-    lock_fd = os.open(repo_lock(home, repo), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        holder = os.read(lock_fd, 200).decode(errors="replace").strip()
-        os.close(lock_fd)
-        v.fail("run-busy", "a verification run of %s is live (receipt %s): stop it with run_session.py stop %s"
-               % (repo, holder or "unknown", holder or "<id>"))
+    lock_fd = take_turn(home, repo, run_longest_s(doc["timeouts"]), lambda: give_up() or caller_gone(lifeline))
     try:
         older = held_by_an_older_run(home, repo)
     except OSError as e:
@@ -2799,11 +3023,13 @@ def start(repo, sha, areas_csv, scripts_of=None):
         doc = v.load_areas(os.path.join(wt, v.AREAS_PATH), root=wt)
         # With timeouts filled, so the supervisor reads one shape.
         write_whole(kept(rdir, AREAS), json.dumps(doc, indent=2), 0o600)
-        guides = {area["name"] + ".md": os.path.join(wt, area["guide"]) for area in doc["areas"] if area["name"] in wanted}
-        for guide in guides.values():
-            v.load_guide(guide)
-        egress.keep_guides(rdir, guides)
-        egress.leave_guides(rdir, guides)
+        guides = guides_from_base(repo, base, sha, doc, wanted)
+        proposed = {name: g["proposed"] for name, g in guides.items() if g["proposed"]}
+        egress.keep_guides(rdir, {egress.kept_guide(name + ".md"): g["judge"] for name, g in guides.items()})
+        egress.leave_guides(rdir, {**{name + ".md": g["judge"] for name, g in guides.items()},
+                                   **{name + ".proposed.md": proposal_shown(name, edits) for name, edits in proposed.items()}})
+        update_receipt(rdir, guides_from={name: g["from"] for name, g in guides.items()},
+                       guides_proposed=proposed)
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
         log = os.fdopen(egress.open_shown(rdir, "supervisor.log"), "ab")
@@ -2935,10 +3161,13 @@ def drive(rid, area, args):
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 
     test_connection("before")
-    r = subprocess.run(list(wrap) + ["/bin/sh", "-c", doc["commands"]["drive"] + ' "$@"', "sh"] + list(args),
-                       cwd=rec["worktree"], env=env)
+    try:
+        code = run_drive_helper(rdir, wrap, doc["commands"]["drive"] + ' "$@"', args, cwd=rec["worktree"], env=env)
+    except v.VerificationError:
+        test_connection("after")
+        raise
     test_connection("after")
-    line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": r.returncode}) + "\n"
+    line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": code}) + "\n"
     # First in the run's own log, which the monitor counts, then in the copy a reader of the receipt
     # folder sees. The helper that just ran can leave a symlink or a pipe under the copy's name,
     # so that one is opened as neither and never waited on, and a copy that cannot be added to is
@@ -2949,8 +3178,8 @@ def drive(rid, area, args):
     except OSError as e:
         say("verification: this drive call is in the run's own log, and the copy of that log beside the receipt,"
             " %s, could not be added to: %s" % (egress.shown(rdir, DRIVES), e.strerror or type(e).__name__))
-    if r.returncode != 0:
-        v.fail("drive-failed", "the drive helper exited %d" % r.returncode)
+    if code != 0:
+        v.fail("drive-failed", "the drive helper exited %d" % code)
     return 0
 
 
@@ -3221,7 +3450,8 @@ def run_base(rid, head, base_sha, wanted, areas):
 
     was = {s: signal.signal(s, on_signal) for s in STOP_SIGNALS}
     try:
-        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid, base=base_sha,
+                              give_up=lambda: phase["signal"] is not None)
         try:
             shoot_and_stop(phase["base"], areas, phase)
         except StopRequested:
@@ -3255,11 +3485,7 @@ def compare(rid, areas_file, slug, pr, base_sha=None, base_rid=None, link=None):
         v.fail("bad-sha", "--base %r is not a full 40 character commit SHA (use the PR's baseRefOid)" % base_sha)
     not_the_head(head, base_sha, "--base")
     repo = head["repo"]
-    if git(repo, "cat-file", "-e", base_sha + "^{commit}", check=False).returncode != 0:
-        fetched = git(repo, "fetch", "origin", base_sha, check=False)
-        if fetched.returncode != 0:
-            v.fail("base-fetch-failed", "commit %s is not in %s and could not be fetched from origin (%s), so no base"
-                   " run was started" % (base_sha, repo, fetched.stderr.strip()[:300]))
+    fetched(repo, base_sha, "no base run was started")
     base_rid = run_base(rid, head, base_sha, wanted, areas)
     try:
         return write_screenshots(rid, areas_file, slug, pr, base_rid, link)
@@ -3300,6 +3526,7 @@ def main(argv):
     s = sub.add_parser("start")
     s.add_argument("--repo", required=True)
     s.add_argument("--sha", required=True)
+    s.add_argument("--base", required=True)
     s.add_argument("--areas", required=True)
     s.add_argument("--scripts-of")
     for name in ("stop", "status"):
@@ -3324,7 +3551,7 @@ def main(argv):
         if argv_drive is not None:
             return drive(argv_drive[1], argv_drive[3], argv_drive[5:])
         if a.cmd == "start":
-            start(a.repo, a.sha, a.areas, a.scripts_of)
+            start(a.repo, a.sha, a.areas, a.scripts_of, a.base)
             return 0
         if a.cmd == "stop":
             return stop(a.receipt_id)

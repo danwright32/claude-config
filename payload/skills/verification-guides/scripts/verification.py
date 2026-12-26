@@ -133,7 +133,9 @@ EGRESS_VERDICTS = ("clean", "not-clean", "unmeasured")
 EGRESS_MEASURE, EGRESS_REFUSE = "measure", "refuse"
 EGRESS_METHODS = (EGRESS_MEASURE, EGRESS_REFUSE)
 MODES = ("warn", "block")
-RESULTS = ("pass", "fail")
+UNREACHED = "unreached"
+RESULTS = ("pass", "fail", UNREACHED)
+RESULTS_SAID = "pass, fail or unreached"
 BLAMES = ("code", "guide")
 
 EXIT_BY_KIND = {
@@ -977,7 +979,7 @@ def _check_items(p, rec, key, id_re, need_blame):
             p.append(("record-bad-field", "%s text must be one non empty line" % where))
         result = it.get("result")
         if result not in RESULTS:
-            p.append(("record-bad-result", "%s result %r is not pass or fail" % (where, result)))
+            p.append(("record-bad-result", "%s result %r is not %s" % (where, result, RESULTS_SAID)))
         note = it.get("note")
         if not one_line(note) or len(note) > NOTE_MAX:
             p.append(("record-bad-note", "%s note must be one non empty line of at most %d characters" % (where, NOTE_MAX)))
@@ -988,7 +990,40 @@ def _check_items(p, rec, key, id_re, need_blame):
                           " (blame: code or guide), not %r" % (where, blame)))
             if result == "pass" and blame is not None:
                 p.append(("record-blame-on-pass", "%s passed, so it carries no blame" % where))
+            if result == UNREACHED and blame is not None:
+                p.append(("record-blame-on-unreached", "%s was not reached, so nothing was learned of the code or the"
+                          " guide and it carries no blame" % where))
     return [it for it in items if isinstance(it, dict)]
+
+
+def proposed_checks(judged, own, forked):
+    was, now, then = ({c["id"]: c["text"] for c in checks} for checks in (judged, own, forked))
+    return [{"id": cid, "old": was.get(cid), "new": now.get(cid)}
+            for cid in sorted(set(was) | set(now), key=lambda c: int(c[1:]))
+            if now.get(cid) not in (was.get(cid), then.get(cid))]
+
+
+def _proposed_problems(items):
+    if not isinstance(items, list):
+        return [("record-bad-field", "proposed must be a list")]
+    p, ids = [], set()
+    for i, it in enumerate(items):
+        where = "proposed[%d]" % i
+        cid = it.get("id") if isinstance(it, dict) else None
+        if not isinstance(cid, str) or not CHECK_ID_RE.match(cid) or cid in ids:
+            p.append(("record-bad-proposed", "%s must name one check, once" % where))
+            continue
+        ids.add(cid)
+        old, new = it.get("old"), it.get("new")
+        if not {"old", "new", "result", "note"} <= set(it) or old == new or not all(t is None or one_line(t) for t in (old, new)):
+            p.append(("record-bad-proposed", "%s needs old, new, result and note, with one line old and new that differ,"
+                      " or null for the side that has no such check" % where))
+        said = (it.get("result"), it.get("note"))
+        if said != (None, None) if new is None else (
+                said[0] not in RESULTS or not one_line(said[1]) or len(said[1]) > NOTE_MAX):
+            p.append(("record-bad-proposed", "%s needs a result of %s and a note of one line of at most %d"
+                      " characters, and neither for a check the branch takes out" % (where, RESULTS_SAID, NOTE_MAX)))
+    return p
 
 
 def validate_record(rec):
@@ -1042,9 +1077,12 @@ def validate_record(rec):
             continue
         edited.add(e["check_id"])
     for c in checks:
-        if c.get("blame") == "guide" and isinstance(c.get("id"), str) and c["id"] not in edited:
+        if c.get("blame") == "guide" and c.get("result") != UNREACHED and isinstance(c.get("id"), str) and c["id"] not in edited:
             p.append(("record-guide-blame-without-edit", "check %s is blamed on the guide, so the record must carry"
                       " the guide edit (old check, new check, why)" % c.get("id")))
+    if rec.get("guide_from") is not None and not (isinstance(rec["guide_from"], str) and SHA_RE.match(rec["guide_from"])):
+        p.append(("record-bad-field", "guide_from %r is malformed" % (rec["guide_from"],)))
+    p.extend(_proposed_problems(rec.get("proposed", [])))
     if p:
         raise VerificationError(p)
     out = dict(rec)
@@ -1136,19 +1174,32 @@ def _cell(s):
     return s.replace("|", "\\|")
 
 
+def _said(result):
+    return "not reached" if result == UNREACHED else result or ""
+
+
 def _render_area(rec):
     n_pass = sum(1 for c in rec["checks"] if c["result"] == "pass")
     lines = ["### %s: %d of %d checks pass" % (rec["area"], n_pass, len(rec["checks"])), "",
              "| Check | Result | Note |", "|---|---|---|"]
     for c in rec["checks"]:
-        res = c["result"] + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
+        res = _said(c["result"]) + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
         lines.append("| %s %s | %s | %s |" % (c["id"], _cell(c["text"]), res, _cell(c["note"])))
+    if rec.get("proposed"):
+        lines += ["", "This pull request edits these checks. The results above are by the base branch's wording. The"
+                  " edited wording was tried too: it passes nothing by itself, and its result decides whether Dan can be"
+                  " asked to approve the edit.", "",
+                  "| Check | Base branch | This pull request | Result by the new wording | Note |", "|---|---|---|---|---|"]
+        for c in rec["proposed"]:
+            lines.append("| %s | %s | %s | %s | %s |" % (
+                c["id"], _cell(c["old"] or "(not there)"), _cell(c["new"] or "(taken out)"), _said(c["result"]),
+                _cell(c["note"] or "")))
     if rec["done_when"]:
         lines += ["", "| Done when | Result | Note |", "|---|---|---|"]
         for d in rec["done_when"]:
-            lines.append("| %s %s | %s | %s |" % (d["id"], _cell(d["text"]), d["result"], _cell(d["note"])))
+            lines.append("| %s %s | %s | %s |" % (d["id"], _cell(d["text"]), _said(d["result"]), _cell(d["note"])))
     if rec["guide_edits"]:
-        lines += ["", "Guide edits, decided by the runner:", "",
+        lines += ["", "Guide edits:", "",
                   "| Check | Old check | New check | Why |", "|---|---|---|---|"]
         for e in rec["guide_edits"]:
             lines.append("| %s | %s | %s | %s |" % (e["check_id"], _cell(e["old"]), _cell(e["new"]), _cell(e["why"])))
@@ -1438,28 +1489,6 @@ def load_drives(receipt_id, home=None):
 
 # ---------------------------------------------------------------------------------------------
 # the warn tally (claude-config#1529)
-#
-# In `mode: warn` the merge check appends its verdict here whether it lets the merge go ahead or
-# holds it for a run, one line per judgment, keyed by pull request; the latest line for a pull
-# request is its verdict. A main session
-# hook asks Dan whether to switch a repository to block when the pass rate moves (claude-config#5226):
-# over the last TALLY_WINDOW pull requests judged, by TALLY_MOVE_POINTS or more since he was last
-# asked, or held at TALLY_HOLD_POINTS or more across the last TALLY_HOLD_DAYS. Never on a count of
-# merges alone: at a pass rate that does not move, the answer cannot change, so the question is not
-# asked again. Kept under VERIFICATION_HOME, never ~/.claude, because the sync mirrors ~/.claude to a
-# public repository and these lines name work repositories.
-#
-# THE MERGES NO HOOK SAW (claude-config#5284). The gate writes a line only for a merge it judges, so
-# one made on the GitHub website, by another tool, or with ALLOW_UNVERIFIED_MERGE=1 at a head the
-# gate had not judged (the override leaves the gate before it judges) would never be here.
-# merge_check.py unseen reads the repository's merged pull requests and appends each such one with
-# the kind TALLY_UNSEEN, and
-# <name>.unseen beside the tally records when that count last started, last finished whole and last
-# failed. It COUNTS AS NOT PASSED, the same as a merge with no record: nothing judged it, so it
-# cannot be said to have passed, and leaving it out would let the rate that unlocks block mode read
-# high while merges skip the check. That counts a merge that would have passed against the rate,
-# which errs toward staying in warn. It has a kind of its own so the question to Dan can tell a
-# merge nobody judged from one judged to have no record.
 
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
@@ -1494,7 +1523,7 @@ def tally_file(slug, home=None):
     return os.path.join(tally_dir(home), owner, name + ".jsonl")
 
 
-def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None):
+def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None, need=None, rejudges=False):
     """One judgment. `merged_at` is GitHub's time of the merge, given for a merge no hook saw: `at`
     stays the time the line was written, so the lines are in the order every reader walks them."""
     path = tally_file(slug, home)
@@ -1502,6 +1531,10 @@ def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None):
              "at": utc_now(), "passed": bool(passed), "kinds": sorted(set(kinds))}
     if merged_at is not None:
         entry["merged_at"] = merged_at
+    if need is not None:
+        entry["need"] = need
+    if rejudges:
+        entry["rejudges"] = True
     line = json.dumps(entry) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # One write to a file opened for append, so two merges judged at once never interleave a line.
@@ -1553,15 +1586,19 @@ def tally_read(slug, home=None):
     return tally_summary(slug, home)["prs"]
 
 
+def _take(latest, e):
+    pr = int(e["pr"])
+    if e.get("rejudges") is not True:
+        latest.pop(pr, None)
+    latest[pr] = e
+
+
 def _window(events, at=None):
-    """The latest verdict of each of the last TALLY_WINDOW pull requests judged by `at` (all when
-    None), oldest first; None while fewer than TALLY_WINDOW have been judged."""
     latest = {}
     for t, e in events:
         if at is not None and t > at:
             continue
-        latest.pop(int(e["pr"]), None)  # re-inserted, so a pull request judged again moves to the end
-        latest[int(e["pr"])] = e
+        _take(latest, e)
     if len(latest) < TALLY_WINDOW:
         return None
     return list(latest.values())[-TALLY_WINDOW:]
@@ -1572,7 +1609,6 @@ def _rate(window):
 
 
 def tally_rate(slug, home=None, at=None):
-    """The pass rate over the last TALLY_WINDOW pull requests judged by `at`, or None."""
     return _rate(_window(tally_summary(slug, home)["events"], at))
 
 
@@ -1629,8 +1665,7 @@ def _held_since(events, since):
             if len(latest) < TALLY_WINDOW or _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
                 return False
             checked = True
-        latest.pop(int(e["pr"]), None)
-        latest[int(e["pr"])] = e
+        _take(latest, e)
         if checked and _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
             return False
     # Nothing judged after `since` leaves the rate then as the rate now.
@@ -1808,7 +1843,7 @@ def tally_due(home=None, mark=False, now=None):
             continue
         counts = {}
         for e in window:
-            for k in e.get("kinds") or []:
+            for k in (e.get("kinds") or []) if e.get("passed") is not True else []:
                 counts[k] = counts.get(k, 0) + 1
         passed = sum(1 for e in window if e.get("passed") is True)
         due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"], "last_at": _iso(last["at"]),
@@ -1824,9 +1859,6 @@ def tally_due(home=None, mark=False, now=None):
 
 
 def _kept_guide(receipt_id, area, home=None):
-    """The guide of one of a run's areas, parsed from the copy the runner kept at start. A run that
-    kept none is refused by name: the copy beside its receipt is the served app's to rewrite, and
-    the checks a record lists are never read from it."""
     import egress
     name = egress.kept_guide(area + ".md")
     path = _kept_path(receipt_id, name, home)
@@ -1847,15 +1879,6 @@ def _shot_is_left(receipt_id, name, home=None):
 
 
 def render_comment(draft, home=None, transcripts=None, pr_body=""):
-    """Turn a runner's draft into the PR comment body, filling every measured field itself.
-
-    The runner supplies only judgments: each check's result, note and blame, each done when item's
-    result and note, screenshot names and guide edits. The head SHA, machine and receipt come from
-    the run's own record; check text and old guide text from the guide copy the run kept at start;
-    done when text from the PR body; the runner's agent id from its own transcript (L161). The
-    record must show serve stopped, so a record can only be written after the run is over. Nothing
-    is taken from the receipt or the guides beside the run, which the app it served can rewrite.
-    """
     if not isinstance(draft, dict) or not isinstance(draft.get("areas"), list) or not draft["areas"]:
         fail("render-bad-draft", "the draft must be an object with receipt_id, nonce and a non empty areas list")
     rid = draft.get("receipt_id")
@@ -1887,7 +1910,8 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
                       " leave it out of the run and follow SKILL.md's Model check guides steps" % name))
             continue
         gtext = {c["id"]: c["text"] for c in guide["checks"]}
-        not_lists = [k for k in ("checks", "done_when", "screenshots", "guide_edits")
+        edited = (receipt.get("guides_proposed") or {}).get(name, [])
+        not_lists = [k for k in ("checks", "done_when", "screenshots", "guide_edits", "proposed")
                      if not isinstance(a.get(k, []), list)]
         if not_lists:
             p.append(("render-bad-draft", "area %s: %s must be a list" % (name, " and ".join(not_lists))))
@@ -1899,6 +1923,14 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             p.append(("render-checks-mismatch", "area %s: the guide's checks are %s, the draft has %s"
                       % (name, ", ".join(gtext), ", ".join(map(str, got)) or "none")))
             continue
+        tried = [c for c in a.get("proposed", []) if isinstance(c, dict)]
+        to_try = [c["id"] for c in edited if c["new"] is not None]
+        if sorted(str(c.get("id")) for c in tried) != sorted(to_try):
+            p.append(("render-proposed-mismatch", "area %s: this pull request's guide proposes %s, and the draft's"
+                      " `proposed` judges %s. Judge the app by each proposed check's own wording too"
+                      % (name, ", ".join(to_try) or "no check", ", ".join(str(c.get("id")) for c in tried) or "none")))
+            continue
+        by_id = {c["id"]: c for c in tried}
         dw = [d for d in a.get("done_when", []) if isinstance(d, dict)]
         if sorted(str(d.get("id")) for d in dw) != sorted(done_text):
             p.append(("render-done-when-mismatch", "area %s: the PR's done when items are %s, the draft has %s"
@@ -1915,6 +1947,12 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             # below refuses it as record-bad-guide-edit rather than this lookup crashing.
             cid = e.get("check_id") if isinstance(e.get("check_id"), str) else None
             edits.append({"check_id": cid, "old": gtext.get(cid, ""), "new": e.get("new"), "why": e.get("why")})
+        own = {c["id"]: c["new"] for c in edited
+               if c["old"] and c["new"] and by_id.get(c["id"], {}).get("result") == "pass"}
+        for c in checks:
+            if c.get("blame") == "guide" and c["id"] in own and c["id"] not in [e["check_id"] for e in edits]:
+                edits.append({"check_id": c["id"], "old": gtext[c["id"]], "new": own[c["id"]],
+                              "why": "this pull request's own edit of the check"})
         rec = {
             "schema": RUN_SCHEMA,
             "area": name,
@@ -1929,6 +1967,8 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
                           for d in sorted(dw, key=lambda d: int(d["id"][1:]))],
             "screenshots": shots,
             "guide_edits": edits,
+            "guide_from": (receipt.get("guides_from") or {}).get(name),
+            "proposed": [dict(c, **{k: by_id.get(c["id"], {}).get(k) for k in ("result", "note")}) for c in edited],
         }
         try:
             validate_record(rec)

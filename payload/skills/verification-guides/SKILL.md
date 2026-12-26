@@ -100,7 +100,9 @@ result, a note or a check's text, is refused as `record-edited` (claude-config#1
              {"id": "C2", "text": "...", "result": "fail", "note": "...", "blame": "code"}],
   "done_when": [{"id": "D1", "text": "<from the PR body>", "result": "pass", "note": "..."}],
   "screenshots": ["invoices-C1-list.png"],
-  "guide_edits": [{"check_id": "C3", "old": "<from the guide>", "new": "...", "why": "..."}]
+  "guide_edits": [{"check_id": "C3", "old": "<from the guide>", "new": "...", "why": "..."}],
+  "guide_from": "<the base commit whose guide judged it, 40 hex, or null>",
+  "proposed": [{"id": "C2", "old": "<the base's text>", "new": "<this branch's>", "result": "pass", "note": "..."}]
 }
 ```
 ````
@@ -160,17 +162,21 @@ run's mark instead: a random word the run keeps in its record and puts in the en
 everything it starts, as `VERIFICATION_RUN_MARK`. The mark ties only a process nothing else does,
 so a program started from outside the run is never ended, whatever its environment holds. Beside
 both, the supervisor keeps a record of which process started which, read with `ps` once a second,
-in `lineage.json` in the run's own folder: serve, setup and each project command go in it as they
-start, so does each process the monitor ties, and from then on so does everything whose parent is
-in it, each pinned by its number and start time. A process stays tied by that record once it has
+in `lineage.json` in the run's own folder: serve, setup, each project command and each drive
+helper go in it before they do anything, so does each process the monitor ties, and from then on so
+does everything whose parent is in it, each pinned by its number and start time. A process stays tied by that record once it has
 cleared its environment or lost its parent, and nothing is ever tied through launchd or through a
 process above the run's own. A process whose start time cannot be read is never in it and never
 signaled; it is named, as below, until it is seen gone or its number is seen to be another
 process's. When a listing fails, the last good record is kept and the failure is written beside
-it. The supervisor and the `start` that runs `ready` and `stamp` both write the record, so each
-write takes a lock, reads the record again and adds what the other wrote. Setup is held at its
-start until the run's record and this one name it, so a supervisor killed in between leaves
-setup's command never run. A project command (`ready`, `stamp`, or the `stop` a later process
+it, where it stands until a listing begun after it succeeds, whichever process made either. The
+supervisor, the `start` that runs `ready` and `stamp`, and each drive call all write the record, so
+each write takes a lock, reads the record again and adds what the others wrote. Everything of the
+project's is held at its start until this record names it, so a supervisor or a drive call killed
+in between leaves its command never run, and one the record could not name is not run and says so:
+setup and serve then end the run, `ready` never succeeds, and a drive call fails with
+`drive-failed`. The `stop` command alone runs all the same, since it ends what nothing else does. A
+project command (`ready`, `stamp`, or the `stop` a later process
 runs once the supervisor is gone) is walked at once, every `COMMAND_WALK_S` (0.2 s) while it runs,
 and once more after it ends, so what it starts is in the record and that stop or a later one ends
 it. A helper whose starter had already exited before a walk is in the record only if the monitor
@@ -204,9 +210,11 @@ appeared under launchd, 4 of them from the same app, so they are named rather th
 `egress` from reading `clean`. A process whose environment could not be read at all is named the
 same way, never taken for one with no mark. A process the run is known to have started but could
 not pin, because its start time could not be read, is never signaled: a stop with the supervisor's
-monitor names it in `left_running` with `why`, and the list the supervisor keeps carries it, so a
-`recovered` stop names it in `mark_unread`. A `recovered` stop names only the processes from that
-list that are still the ones it named. `mark_unread` is
+monitor names it in `left_running` with `why`. The list the supervisor keeps carries it too, and so
+does `lineage.json`, so a `recovered` stop names it in `mark_unread` from the first and in
+`left_running` from the second. It names only those still the process first seen under that number:
+one whose number has since gone to a process that started later is dropped, and never given that
+process's start time. `mark_unread` is
 `null` where no list was made, or where the stop's own listing failed (`left_running_unread` then
 says why), and an empty list where none was found.
 
@@ -485,7 +493,11 @@ record it goes by is in a second folder of the run's own, `~/.claude-verificatio
 id>/` (found from the receipt folder alone, so no variable moves it apart from `VERIFICATION_HOME`):
 `receipt.json`, the run's copy of areas.json, its log of drive calls, its locks, the supervisor's
 `stop-reason` and `recover-by-receipt`. The lock one run at a time holds for a project is beside
-those folders, in `kept/locks`. Every profile refuses both writes and reads under `kept`, since a
+those folders, in `kept/locks`. It is one lock for every worktree of the repository, since they
+share the app's port and database, and `start` waits its turn for it (claude-config#5696): it says
+once a minute on stderr which run is ahead, and when one run ahead has held the app for the longest a
+run may take (its start, `setup_s`, `max_run_s` and its whole stop) it exits 5 with `run-busy`, naming
+that run. Each run that goes ahead of it is given that long anew. Every profile refuses both writes and reads under `kept`, since a
 lock can be taken through a file opened only to read. The `receipt.json` and `drives.jsonl` beside
 the run are copies for a reader, written again from the record after every change. Before the
 receipt is written again it is compared with the record, and one that differs was rewritten by
@@ -596,7 +608,7 @@ when measured (#5274): a line names the process, its pid, both ports and the int
 second line when the connection closes carries the bytes sent. The kernel writes at most 1,000
 lines a minute for each protocol, for the whole Mac, and counts the ones it skips. The monitor
 ties a line to the run by its pid: serve, anything in serve's process group and their descendants,
-and whatever a drive call started, from a record of the process table it keeps for the whole run,
+and whatever a drive call started, from a record it keeps of the process table as the run goes,
 so a child that has exited can still be tied to its parent. A line by a process that is alive
 under no sandbox is some other program's, since everything a run starts is under the monitor's,
 and so is one by anything such a program started. The exception is a program that started during
@@ -605,7 +617,18 @@ served app can have launchd start one, and it then runs under no sandbox, so bei
 rules it out of nothing. A process under no sandbox is ruled out only when its line of parents
 leads to a process that was there before the run. Each monitor's own short programs (a canary,
 the test connection beside a drive call) say their pid in the ledger, for this run and for every
-other run on the Mac, whose log shows them too. Two rules follow.
+other run on the Mac, whose log shows them too.
+
+The record of processes does not grow with the length of the run (#5685). A process that ended is
+forgotten once 180 seconds have passed in which nothing led to it: no process still there and no
+connection line kept to be judged has it in its line of parents. Serve, setup and the processes
+from before the run that are still there are never forgotten. A line about a forgotten process can
+be neither tied to the run nor ruled out, so it never reads as clean. The receipt's
+`egress.processes` holds `seen`, how many processes were on record during the run, those there
+at its start included, and `most_kept`, the most on record at once; it is null where the process
+table was never read. More than 400,000 on record at once makes the run `unmeasured`.
+
+Two rules follow.
 
 - A connection in that log by one of the run's processes is judged like a report, on every Mac
   and whatever else the log could show: the monitor names it with `lsof` by the one socket that
@@ -790,8 +813,24 @@ decides whether the code is wrong or the guide is, and records that as the check
   route that moved). The runner writes the replacement check and why in the record's
   `guide_edits`; the rendered comment shows the old check, the new check and why, side by side.
   The builder applies exactly that text to the guide in the same pull request, puts the same old
-  check, new check and why in the PR body, and runs again at the new head. The failing record stays
-  failing; only a new run at the new head can pass.
+  check, new check and why in the PR body, and runs again at the new head. That run is judged by the
+  base branch's guide still, so it records the check as not passed there and judges the new wording
+  under `proposed`. Where the app meets it, the merge waits for Dan to approve the wording, and the
+  failing record passes nothing by itself.
+
+A check the run never got to see is neither. Its result is `unreached`, with no blame, and its note
+says what stopped the run (a control the drive helper cannot press, a state nothing could set up).
+It says nothing about the app and is never a pass. The builder gives the run a way to reach it, or
+rewords the check, and runs again. What the run did see and found wrong is a `fail`, however little
+of the check was left to see.
+
+In `mode: block` the merge check refuses all three; in `mode: warn` it names them and merges, except
+where a check this pull request rewrites waits on Dan (`check-edit-unapproved`; `held_areas`, below)
+or on a new run (`check-edit-untried`). The tally counts them
+apart either way (claude-config#5697): a check or a
+done when item the app fails is `failing-record`, a check blamed on the guide is `guide-fault`, and
+one the run could not reach is `check-unreached`. Each names its own checks and the step that mends
+it.
 
 A check keeps its number when it is edited, a new check takes the next free number, and retiring a
 check is a pull request of its own saying why. When code moves, its area's `owns` patterns move
@@ -846,7 +885,7 @@ The main session:
    (`verification.py nonce`). Dispatch the runner from the MAIN session, never from a subagent: the
    runner proves its agent id from its own transcript, by the nonce in its brief.
 4. Brief it with the text below, filled in. Read its hand back; for each failing check, act on its
-   blame as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
+   blame, and for each unreached one on what stopped the run, as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
    pull request's description is not known to hold this run's pictures: act on the refusal's own
    words, as Screenshots below says.
 
@@ -860,16 +899,28 @@ The runner's brief:
 > with literal paths, and hand back a report rather than ending your turn to wait on anything. Do
 > not edit, commit or push anything in the checkout, and never edit the PR's description yourself.
 >
-> 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --areas <a,b>`.
+> 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --base <base sha> --areas <a,b>`.
+>    Run it, and `compare` in step 7, as a background command: while another run has the app, each
+>    waits its turn and says so once a minute. Never stop the run it waits for, and never skip a step
+>    because the app is in use.
 >    It serves the head in a detached worktree and prints the receipt id and receipt folder. If it
 >    refuses, report its line word for word and stop: nothing is running.
-> 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, and the PR's `## Done when`
+> 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, which is the base branch's
+>    copy and the one you judge by. Where `<receipt folder>/guides/<area>.proposed.md` is there too,
+>    the pull request edits that guide's checks: it lists each one it words anew, adds or takes out. Read the PR's `## Done when`
 >    (`gh pr view <n> --json body --jq .body > <scratchpad>/verify-<n>/body.md`).
 > 3. Drive only through `python3 ~/.claude/skills/verification-guides/scripts/run_session.py drive <receipt id> --area <area> -- <helper arguments>`.
 >    Set up the guide's state, reach the area, and judge each check yourself from what you see.
->    Name screenshots `<area>-C<n>-<word>.png`.
-> 4. A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
->    For `guide`, write the new check and why. Judge every done when item too.
+>    Name screenshots `<area>-C<n>-<word>.png`. Then judge the app by the wording of each check the
+>    pull request adds or edits as well, from the same app, and put each under `proposed` in the
+>    draft of step 8. Those results decide nothing and never change how you judged the base's check.
+> 4. Each result is `pass`, `fail` or `unreached`. `unreached` is for a check or a done when item you
+>    could not get to see at all; it carries no blame, and its note says what stopped you. Never call
+>    that a `fail`, and never call something you saw go wrong `unreached`.
+>    A failing check gets a blame: `code` when the product is wrong, `guide` when the check is.
+>    For `guide`, write the new check and why. Where the pull request already edits that check and
+>    the app passes its wording, that edit is filled in for you, so leave it out of `guide_edits`;
+>    where its wording did not pass, write your own. Judge every done when item too.
 > 5. Pictures, when `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shots <scratch>/areas.json --areas <a,b>`
 >    lists any: shoot the head's before you stop it,
 >    `python3 ~/.claude/skills/verification-guides/scripts/screenshots.py shoot <receipt id> --side head --areas-file <scratch>/areas.json`.
@@ -887,14 +938,15 @@ The runner's brief:
 >    kept without running it: run that once the refusal before it is dealt with, never a new base
 >    run. After a refusal the description is not known to hold this run's pictures: do not write
 >    them in any other way.
-> 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
+> 8. Write the draft `{"receipt_id", "nonce", "areas": [{"area", "checks": [{"id", "result", "note", "blame"}], "done_when": [{"id", "result", "note"}], "proposed": [{"id", "result", "note"}], "screenshots", "guide_edits": [{"check_id", "new", "why"}]}]}`
 >    to `<scratchpad>/verify-<n>/draft.json`, render it with
 >    `python3 ~/.claude/skills/verification-guides/scripts/verification.py record render --pr-body <scratchpad>/verify-<n>/body.md < <scratchpad>/verify-<n>/draft.json > <scratchpad>/verify-<n>/comment.md`,
 >    and post it: `gh pr comment <n> --repo <owner/repo> --body-file <scratchpad>/verify-<n>/comment.md`.
 >    Render refuses a running receipt, a check list that is not the guide's, done when items that
->    are not the PR's, a missing screenshot and a guide blame with no edit; fix the draft, never
->    the guide.
-> 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, and
+>    are not the PR's, a proposed check with no result, a missing screenshot and a guide blame with
+>    no edit; fix the draft, never the guide.
+> 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, each
+>    unreached one with what stopped you, and
 >    for the pictures of step 7 what it printed or its refusal word for word.
 
 ### Screenshots, when a touched area declares screens
@@ -1019,7 +1071,13 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
 - `unverified`: no run is needed or can help, but something no run mends is owed, which `say`
   names: an owner for a changed file no area owns, a model check area's Model check guides steps,
   or a guide missing on the base. In `mode: warn` the merge goes ahead unverified there and the
-  merge check records it; in `mode: block` the merge check refuses it until that is done.
+  merge check records it; in `mode: block` the merge check refuses it until that is done. An area in
+  `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
+  wording of a check. The refusal gives no picker while something else holds the merge: in `mode:
+  block` anything else `say` names, in `mode: warn` a run still owed, a rewritten check that waits on
+  a new run (`check-edit-untried`) or a merge that does not pin its head, and in both pictures that
+  are missing where `screenshots.mode` is block. Settle that first, then send the merge with
+  `--match-head-commit` and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with
 the file named in `say` as owed. For each such file `owner_hints` and `say` name the area and the
@@ -1032,8 +1090,8 @@ holds, whose owner is a pull request of its own.
 Any exit but 0 is no answer, never "no run needed": 4 is a read GitHub did not answer, a list of
 files GitHub cut short, or an areas.json that does not read, 2 is
 a command written wrongly, and any other is the tool failing. Do not merge on any of them: ask
-again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
-waiting on runs merge one after another.
+again, and say the line to Dan if it fails again. One run at a time per project, so a second run
+waits for the first, and pull requests waiting on runs merge one after another.
 A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
 tell Dan. In `mode: warn` a run that started and ended at its deadline was attempted, so the merge
 goes ahead and the merge check records what is missing; one that refused to start left nothing, so
@@ -1145,7 +1203,22 @@ pull request's BASE commit holds `.claude/verification/areas.json`, through
 [scripts/merge_check.py](scripts/merge_check.py), which reads everything through
 `verification.py`. It reads areas.json and the guides from the base commit, so a pull request
 cannot change what judges it: a file no bucket owns needs an owner merged first, and a guide the
-pull request edits counts only once it has merged. One narrow case reads the pull request's own
+pull request edits counts only once it has merged. A run judges by the same copy (#5686): `start`
+takes the base commit and keeps its guides, so a pull request that edits a guide passes when the app
+meets the base's checks. The record holds the commit those checks came from (`guide_from`, null for
+an area the base has no guide for) and, under `proposed`, each check the pull request edits, adds or
+takes out, with both wordings and how the app did by the new one, which passes nothing by itself.
+
+Where a check did not pass in the base's words (the app failed it, or the run could not reach it) and
+the app meets the pull request's, and nothing else is wrong, the merge waits for Dan in either mode (`check-edit-unapproved`). The refusal gives the exact
+picker to ask him, with both wordings. His yes covers that wording in that pull request alone, is
+read from the session he gave it in (`hooks/lib/check-edit-merge.py`), and is asked for at the merge,
+never before. Wording changed after the run, or a run with another
+fault of its own, is `check-edit-untried` and holds the merge in either mode: run the area again. He is not
+asked while anything else holds the merge, about wording the app fails too, or about a check taken
+out, which merges in a pull request of its own first. When the
+base's guide changes after the run, the refusal is `base-guide-changed`: it names the checks that
+changed, and only that area is run again. One narrow case reads the pull request's own
 areas.json, and only when the pull request changes that file (claude-config#5263): a file the
 pull request itself adds (status `added` in its list of files), which the base gives no bucket,
 is owned by an area the base already has when the head's areas.json puts the file in that area and
@@ -1159,14 +1232,16 @@ pull request's own patch leaves the area alone; a file the base branch alone cha
 the branch since, does not count, claude-config#3574, and a file the pull request changed at the
 run and no longer changes makes the record stale whichever area owns it, claude-config#3838)
 passes every check and done when
-item, with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
+item (or each check that did not pass is one whose new wording the app meets and Dan has approved),
+with its receipt on the merging machine showing serve stopped, a clean egress verdict, a
 build stamp equal to the record's commit, and a successful drive call for the area, and the record
 exactly as `record render` wrote it from that receipt (its fingerprint in `rendered.jsonl`), all of
 it read from the run's own folder and none from the receipt folder the served app can write. The
 merge must pin that head with `--match-head-commit`.
 
-In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found, and the
-full verdict reaches the session. A merge that needs a run (an area `merge_check.py need` would
+In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found (but for a
+check this pull request rewrites that waits on Dan's approval or on a new run, above), and the full verdict reaches the
+session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,
 or cut its list of files short (claude-config#5284). A merge that does not pin the head judged
@@ -1193,15 +1268,17 @@ the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
 no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
 head the gate had not judged (the override leaves the gate before it judges):
-`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began and adds each one the gate did not
-judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
-It counts against the pass rate like a merge with no record, since nothing judged it; a pull
-request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
+`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began
+and adds each one the gate did not judge at the head that merged, once per pull request. `need`
+judges it (claude-config#5748): a pass only where its answer is `merge`, and otherwise not passed, with the
+kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
+either, and the next count asks again, as it does for a merge counted before any was judged. Each
+line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
 would have left it. The notice hook starts that count for each repository every 6 hours, in a
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,
 where that one cannot see the repository, as another signed in one, the active account never
-switched. A failed read (GitHub not answering, more
+switched. A failed read of the list of merges or of an areas.json (GitHub not answering, more
 closed pull requests than the 30 pages one count reads, the GitHub allowance kept for merges)
 adds and removes nothing; it is recorded in `<name>.unseen` beside the tally, and the verdict and
 the question then say the rate may read high, with why. `hooks/verification-tally-notice.sh`
