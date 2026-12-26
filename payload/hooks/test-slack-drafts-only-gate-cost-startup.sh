@@ -68,6 +68,8 @@ says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not s
 echo "slack drafts only: the line that starts test-slack-drafts-only-gate.sh and its cost suites is judged inside the gate's time (claude-config#3255)"
 check "a copy of the gate that holds no reading is made for the checks of #3255 to be seen to fail on" \
   "$(if grep -q '^ONCE = False$' "$unheld_made/slack_drafts_only_gate.py" 2>/dev/null && ! grep -q '^ONCE = True$' "$unheld_made/slack_drafts_only_gate.py"; then echo ok; else echo "slack_drafts_only_gate.py has no line 'ONCE = True' to turn, so the copy at $unheld_made is not a gate that holds nothing"; fi)"
+check "a suite with no case held to the reference gate unpacks none and prints nothing about it (#5659)" \
+  "$(if [ -e "$T/reference" ] || [ -s "$T/reference.out" ]; then echo "it holds $T/reference or printed: $(cat "$T/reference.out" 2>/dev/null)"; else echo ok; fi)"
 own_line=""
 for own_suite in "$DIR/test-slack-drafts-only-gate.sh" "$DIR"/test-slack-drafts-only-gate-cost-*.sh; do
   [ -f "$own_suite" ] && own_line="$own_line${own_line:+ ; }bash $own_suite"

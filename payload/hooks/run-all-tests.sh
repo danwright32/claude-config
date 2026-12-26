@@ -811,7 +811,7 @@ suite_key(){   # suite_key <suite path> -> the record's file name, or nothing
 # usually is not, because the only thing the record decides is the launch ORDER, and being wrong
 # about that costs wall clock and nothing else.
 # A record is `<seconds>`, `<seconds> <checks>` or `<seconds> <checks> <share>`, the last being
-# what every run writes since #3388 (below). It was seconds alone until #219 needed a second
+# what every run writes since #3388. It was seconds alone until #219 needed a second
 # perishable number about the same suite, and one record with two fields is the answer rather than
 # a second store: the two facts are written by the same run, read by the same reader, and switched
 # off by the same empty HOOK_TESTS_TIMINGS. A second store would be a second absence to announce
@@ -2100,7 +2100,7 @@ LAUNCH
   # cost ceiling below may judge (claude-config#3575). Not rank_now, which rank_figure may keep
   # above the reading when the record names a smaller share: right for the launch order, and not
   # what the suite took. Empty where this run read no time.
-  now_checks=(); prev_checks=(); rank_now=(); rank_share=(); wall_now=()
+  now_checks=(); prev_checks=(); kept_checks=(); rank_now=(); rank_share=(); wall_now=()
   _ci=0
   for suite in ${suites[@]+"${suites[@]}"}; do
     now_checks[$_ci]="$(suite_result_checks "$(cat "$WORK/$_ci.out" 2>/dev/null)")"
@@ -2109,14 +2109,17 @@ LAUNCH
     # compared against a stored zero has dropped nothing, so a zero here would hide the one case
     # the comparison exists to catch (L90, L98).
     prev_checks[$_ci]="$_rec_checks"
+    kept_checks[$_ci]="${now_checks[$_ci]}"
     rank_now[$_ci]="$_rec_sec"; rank_share[$_ci]="$_rec_share"
     _rn_sec="$(cat "$WORK/$_ci.sec" 2>/dev/null)"
     case "$_rn_sec:${now_checks[$_ci]}" in
       *[!0-9:]*|:*|*:) ;;
       *)
         _rn_old="$_rec_sec"
-        if [ -n "$_rec_checks" ] && [ "${now_checks[$_ci]}" -lt "$_rec_checks" ] \
-          && suite_ran_whole "$(cat "$WORK/$_ci.out" 2>/dev/null)" "$(cat "$WORK/$_ci.rc" 2>/dev/null)"; then _rn_old=""; fi
+        if [ -n "$_rec_checks" ] && [ "${now_checks[$_ci]}" -lt "$_rec_checks" ]; then
+          if suite_ran_whole "$(cat "$WORK/$_ci.out" 2>/dev/null)" "$(cat "$WORK/$_ci.rc" 2>/dev/null)"; then _rn_old=""
+          else kept_checks[$_ci]="$_rec_checks"; fi
+        fi
         _rn_fig="$(rank_figure "$_rn_old" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
         rank_now[$_ci]="${_rn_fig%% *}"; rank_share[$_ci]="${_rn_fig#* }"; wall_now[$_ci]="$_rn_sec" ;;
     esac
@@ -2136,7 +2139,7 @@ LAUNCH
         # (it was killed, it refused, it comes from outside this repo) records its seconds alone
         # rather than a fabricated zero, so the next run reads no count for it and says it had
         # none, instead of reporting that everything it had is gone (L90).
-        _rc="${now_checks[$_ri]:-}"
+        _rc="${kept_checks[$_ri]:-}"
         _rf="${rank_now[$_ri]:-}"; _rs="${rank_share[$_ri]:-}"
         _ri=$((_ri + 1))
         [ -n "$_rk" ] || continue
@@ -2693,7 +2696,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     _pc="${prev_checks[$((idx - 1))]:-}"
     _nc="${now_checks[$((idx - 1))]:-}"
     if [ -n "$_pc" ] && [ -n "$_nc" ] && [ "$_nc" -lt "$_pc" ]; then
-      printf '          %s ran fewer checks than the last run: %s now, %s then. Deliberate, or did it finish early?\n' \
+      printf '          %s ran fewer checks than its record: %s now, %s then. Deliberate, or did it finish early?\n' \
         "$name" "$_nc" "$_pc"
     fi
 done

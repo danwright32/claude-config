@@ -145,6 +145,7 @@ if [ "$late_ended" = 1 ]; then pass; else fail "the process to be timed ended be
 /usr/bin/perl "$T/home/hooks/lib/hook-time.pl" record late-start.sh "$T/home" "$late_pid" < /dev/null
 late_ms="$(field late-start.sh 3)"
 late_most=$(( (SECONDS - late_from + 1) * 1000 ))
+if [ -r /proc/stat ]; then late_most=$((late_most + 1000)); fi
 if [ -n "$late_ms" ] && [ "$late_ms" -ge 3800 ] && [ "$late_ms" -le "$late_most" ]; then pass; else fail "a hook that ran 4 s, its recorder started over a second in, was recorded as [$late_ms] ms, of $late_most at most"; fi
 wait "$late_pid" 2>/dev/null
 

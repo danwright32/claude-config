@@ -50,6 +50,7 @@ allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
 
+COST_REFERENCE_CASES="one lesson and three lessons"
 . "$DIR/lib/slack-drafts-gate-cost-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-harness.sh is missing, so the cost cases have no limits, no cost.py and no reference gate. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -330,6 +331,8 @@ PY
   reference_unpack 0123456789abcdef0123456789abcdef01234567 "$T/no-reference" "$REPO" "$(dirname "$CS")" > "$T/no-reference.out" 2>&1
   answers "where no checkout holds the reference commit, the run says so in an unmeasured line that names the limits judging in its place (#4054)" \
     "SUITE-PART-UNMEASURED #4054: *no checkout here holds commit 012345678*limit in units*" "$(cat "$T/no-reference.out")"
+  answers "that line names the cases this suite holds to the reference gate, and no other suite's (#5659)" \
+    "*whose gate the one lesson and three lessons cases are held to a share over *so each was held to its limit in units*" "$(cat "$T/no-reference.out")"
   check "where no checkout holds the reference commit there is no reference tree (#4054)" "$([ -z "$ref_tree" ] && echo ok || echo "the reference tree is $ref_tree")"
   if [ -n "$ref_tree_real" ]; then
     reference_unpack "$ref_commit" "$T/cost.py/no-folder-can-be-here" "$REPO" "$(dirname "$CS")" > "$T/no-unpack.out" 2>&1

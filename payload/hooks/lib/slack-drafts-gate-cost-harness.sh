@@ -437,13 +437,14 @@ PY
       if [ -f "$into/claude-sync" ] && [ -f "$into/payload/hooks/slack-drafts-only-gate.sh" ]; then ref_tree="$into"; return 0; fi
     done
     if [ -n "$held" ]; then
-      echo "SUITE-PART-UNMEASURED #4054: the checkout at $held holds commit ${commit:0:9}, whose gate the four cold cost cases are held to a share over, and its tree could not be unpacked into $into with its claude-sync and its gate, so each of the four was held to its limit in units in place of its share over that gate"
+      echo "SUITE-PART-UNMEASURED #4054: the checkout at $held holds commit ${commit:0:9}, whose gate the $COST_REFERENCE_CASES cases are held to a share over, and its tree could not be unpacked into $into with its claude-sync and its gate, so each was held to its limit in units in place of its share over that gate"
     else
-      echo "SUITE-PART-UNMEASURED #4054: no checkout here holds commit ${commit:0:9}, whose gate the four cold cost cases are held to a share over (looked in: ${looked:-no checkout at all}), so each of the four was held to its limit in units in place of its share over that gate; a clone with the whole history holds it"
+      echo "SUITE-PART-UNMEASURED #4054: no checkout here holds commit ${commit:0:9}, whose gate the $COST_REFERENCE_CASES cases are held to a share over (looked in: ${looked:-no checkout at all}), so each was held to its limit in units in place of its share over that gate; a clone with the whole history holds it"
     fi
   }
-  reference_unpack "$ref_commit" "$T/reference" "$REPO" "$(dirname "$CS")" > "$T/reference.out" 2>&1
-  cat "$T/reference.out"
+  ref_tree=""
+  [ -z "${COST_REFERENCE_CASES:-}" ] || reference_unpack "$ref_commit" "$T/reference" "$REPO" "$(dirname "$CS")" > "$T/reference.out" 2>&1
+  [ ! -f "$T/reference.out" ] || cat "$T/reference.out"
   cost_base_of() {
     local base head
     base="$(git -C "$1" merge-base HEAD origin/main 2>/dev/null)" || return 0

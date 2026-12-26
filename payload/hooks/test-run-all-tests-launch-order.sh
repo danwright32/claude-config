@@ -333,15 +333,24 @@ SUITE
 [ "$fewer_clean" = '149 1 4' ] \
   && check "#5664 the control: the same fixture, clean with fewer checks, is recorded at its own time" ok \
   || check "#5664 the control: the same fixture, clean with fewer checks, is recorded at its own time" "it reads '$fewer_clean', expected '149 1 4'"
-[ "$fewer_failed" = '600 2 1' ] \
+[ "$fewer_failed" = '600 3 1' ] \
   && check "#5664 a run that failed with fewer checks does not replace the one slot figure" ok \
-  || check "#5664 a run that failed with fewer checks does not replace the one slot figure" "it reads '$fewer_failed', expected '600 2 1'"
-[ "$fewer_exit" = '600 2 1' ] \
+  || check "#5664 a run that failed with fewer checks does not replace the one slot figure" "it reads '$fewer_failed', expected '600 3 1'"
+[ "$fewer_exit" = '600 3 1' ] \
   && check "#5664 nor does one that exited 1 with no failure counted" ok \
-  || check "#5664 nor does one that exited 1 with no failure counted" "it reads '$fewer_exit', expected '600 2 1'"
-[ "$fewer_part" = '600 2 1' ] \
+  || check "#5664 nor does one that exited 1 with no failure counted" "it reads '$fewer_exit', expected '600 3 1'"
+[ "$fewer_part" = '600 3 1' ] \
   && check "#5664 nor does a pass with a part unmeasured" ok \
-  || check "#5664 nor does a pass with a part unmeasured" "it reads '$fewer_part', expected '600 2 1'"
+  || check "#5664 nor does a pass with a part unmeasured" "it reads '$fewer_part', expected '600 3 1'"
+printf '1200 3 1\n' > "$ST8/$(key only)"
+printf '#!/usr/bin/env bash\necho "FAIL: one"\necho "SUITE-RESULT passed=1 failed=1"\nexit 1\n' > "$FX8/suites/test-only.sh"
+record_after "$FX8" "$ST8" only 4 4 > /dev/null
+printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=2 failed=0"\n' > "$FX8/suites/test-only.sh"
+r="$(record_after "$FX8" "$ST8" only 4 4)"
+case "$r" in
+  '149 2 4') check "#5664 a clean run with fewer checks is recorded at its own time after a failed run counted as few" ok ;;
+  *) check "#5664 a clean run with fewer checks is recorded at its own time after a failed run counted as few" "it reads '$r', expected '149 2 4'" ;;
+esac
 printf '1200 1 1\n' > "$ST4/$(key only)"
 r="$(record_after "$FX4" "$ST4" only 4 4)"
 case "$r" in

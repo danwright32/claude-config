@@ -50,6 +50,7 @@ allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
 
+COST_REFERENCE_CASES="cold claude-sync suite and short budget"
 . "$DIR/lib/slack-drafts-gate-cost-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-harness.sh is missing, so the cost cases have no limits, no cost.py and no reference gate. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
