@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
 import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
+import { ghApiOf, judgeAdminMerge, prEndpoint } from './adminmerge.ts'
+import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, writtenOut } from './ownwork.ts'
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
@@ -14,6 +15,8 @@ import type {
   ScopeModesHeld,
   ScopeModesLeftAsIs,
   ScopeModesLeftBranch,
+  ScopeModesNightMerge,
+  ScopeModesNightTree,
   ScopeModesOpened,
   ScopeModesPlace,
   ScopeModesPushedInto,
@@ -94,6 +97,7 @@ import {
 import {
   LIMITS, SLEEP_START, blockTold, endEvery, overdueClaim, parkedWith, parkedWithUnsaved, stuckWhy, decideFailure, decideStop, driverPath, freshDriver, heldClaim, overnightRules, progressOf, readDriver, releaseTold, resumeDue, resumeWords, sendItselfAsk, startFailBecause, startPrompt, unstartedSaid,
   type ClaimReading, type DriverReading, type DriverRecord, type Note, type Release, type Unstarted, type UnsavedPark,
+  seesProgress,
 } from './driver.ts'
 import { busyNow, noteStartedMonitor } from './busy.ts'
 import { overnightData } from './overnightdata.ts'
@@ -254,6 +258,7 @@ import {
 const MOD = 'scope-modes'
 const MIN = 60_000
 const RUN_MS = 20_000
+const NO_FOLDER = '/dev/null'
 // Each read of a bedtime question's issue state, while Dan waits at /sleep (#2585): one that runs
 // out is said as not checked, never as open or closed.
 const STATE_MS = 8_000
@@ -272,6 +277,8 @@ const targetRef = { plugin: 'scope-modes', key: 'target' } as const
 const justHomeRef = { plugin: 'scope-modes', key: 'justHome' } as const
 const placeSeenRef = { plugin: 'scope-modes', key: 'placeSeen' } as const
 const openedRef = { plugin: 'scope-modes', key: 'opened' } as const
+const nightTreesRef = { plugin: 'scope-modes', key: 'nightTrees' } as const
+const nightMergesRef = { plugin: 'scope-modes', key: 'nightMerges' } as const
 const leftOpenRef = { plugin: 'scope-modes', key: 'leftOpen' } as const
 const branchesRef = { plugin: 'scope-modes', key: 'branches' } as const
 const pushedIntoRef = { plugin: 'scope-modes', key: 'pushedInto' } as const
@@ -3938,6 +3945,89 @@ const refsNow = async ($: EngineInterface, root: string | null, claim: ClaimRead
   return r.exitCode === 0 ? r.stdout : null
 }
 
+const mergedHere = new Map<string, number>()
+const mergeOf = async ($: EngineInterface, pr: { repo: string; number: number }): Promise<OwnWork> => {
+  const endpoint = prEndpoint(pr.repo.toLowerCase(), pr.number)
+  const known = mergedHere.get(endpoint)
+  if (known !== undefined) return { at: known, unread: [] }
+  const r = await ghApiOf(argv => run($, argv))(endpoint)
+  if ('why' in r) return { at: null, unread: [`whether PR #${pr.number} in ${pr.repo} merged could not be read: ${r.why}`] }
+  const at = mergedAtOf(r.json)
+  if (at !== null) mergedHere.set(endpoint, at)
+  return { at, unread: [] }
+}
+
+const untoldWork = new Set<string>()
+const workNow = async ($: EngineInterface, en: Enrolled, driver: DriverReading, fingerprint: string | null): Promise<OwnWork> => {
+  if (driver.state !== 'ok' || seesProgress(driver.record, fingerprint, null, en.now)) return NO_WORK
+  const night = en.record.generation
+  const untold: OwnWork = { at: null, unread: untoldWork.has(night) ? ['this session committed or merged somewhere that could not be told'] : [] }
+  const read = async (what: string, reading: () => Promise<OwnWork>): Promise<OwnWork> => {
+    try {
+      return await reading()
+    } catch (err) {
+      return { at: null, unread: [`${what} could not be read: ${msg(err)}`] }
+    }
+  }
+  const commits = await read('the commits of this session', async () => {
+    const own = await $.modkit.workingTree({ path: await $.session.cwd() })
+    const noted = ((await $.state.get(nightTreesRef)).value ?? []).filter(t => t.night === night).map(t => t.root)
+    const roots = [...new Set([...(own ? [own] : []), ...noted])]
+    const r = await run($, ['bash', queueScript(en.home), 'commits', ...roots])
+    if (r.exitCode !== 0) throw new Error(r.stderr.trim().split('\n')[0] || `sleep-queue.sh commits exited ${r.exitCode}`)
+    return commitsRead(r.stdout)
+  })
+  if (seesProgress(driver.record, fingerprint, commits.at, en.now)) return commits
+  const merges = await read('the merges of this session', async () => {
+    const ran = ((await $.state.get(nightMergesRef)).value ?? []).filter(m => m.night === night)
+    const prs = new Map([...(await openedOf($)), ...ran].map(p => [prEndpoint(p.repo.toLowerCase(), p.number), p]))
+    return newestOf(await Promise.all([...prs.values()].map(p => mergeOf($, p))))
+  })
+  return newestOf([commits, merges, untold])
+}
+
+type WorkFrom = { night: string; home: string; cwd: string | null }
+const workFrom = async ($: EngineInterface, agentId: unknown): Promise<WorkFrom | null> => {
+  let at: Omit<WorkFrom, 'cwd'> | null = null
+  try {
+    const en = await enrolledNow($)
+    if (!en) return null
+    at = { night: en.record.generation, home: en.home }
+    if (agentId === undefined) return { ...at, cwd: await $.session.cwd() }
+    const agent = ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agentId)
+    return { ...at, cwd: typeof agent?.cwd === 'string' ? agent.cwd : null }
+  } catch (err) {
+    $.ui.log(`scope-modes: the folder this call runs in could not be read (${msg(err)})`, { to: 'debug' })
+    return at && { ...at, cwd: null }
+  }
+}
+
+const noteOwnWork = async ($: EngineInterface, raw: string, from: WorkFrom): Promise<void> => {
+  const { night, home, cwd } = from
+  try {
+    const text = writtenOut(raw, home)
+    const commands = await readCommands($, text)
+    const dirs = dirsOf(commands, cwd ?? NO_FOLDER, home, text)
+    const trees: ScopeModesNightTree[] = []
+    for (const dir of new Set(commitFolders(commands, dirs))) {
+      const root = dir === null ? null : await $.modkit.workingTree({ path: dir })
+      if (root) trees.push({ night, root })
+      else untoldWork.add(night)
+    }
+    const merges: ScopeModesNightMerge[] = []
+    for (const m of mergesRun(commands, dirs)) {
+      const repo = m.repo === undefined && m.dir !== null ? await folderRepo($, m.dir) : m.repo
+      if (repo) merges.push({ night, repo: repo.toLowerCase(), number: m.number })
+      else untoldWork.add(night)
+    }
+    await addToList({ get: () => $.state.get(nightTreesRef), set: (l, v) => $.state.set(nightTreesRef, l, { ifVersion: v }) }, trees, (a, b) => a.night === b.night && a.root === b.root)
+    await addToList({ get: () => $.state.get(nightMergesRef), set: (l, v) => $.state.set(nightMergesRef, l, { ifVersion: v }) }, merges, (a, b) => a.night === b.night && a.repo === b.repo && a.number === b.number)
+  } catch (err) {
+    untoldWork.add(night)
+    $.ui.log(`scope-modes: where this call committed or merged could not be noted (${msg(err)}), so the overnight driver may not count it as progress`, { to: 'debug' })
+  }
+}
+
 // Ends a claim through the queue, which writes the matching note (#905): null when ended, else why not.
 const endClaim = async ($: EngineInterface, en: Enrolled, root: string | null, rel: Omit<Release, 'state'> & { state: Release['state'] | 'free' }): Promise<string | null> => {
   if (!root) return 'this session is not in a repository, so the queue cannot name the claim'
@@ -4040,10 +4130,12 @@ const driveStop = ($: EngineInterface, backgroundTasks?: unknown): Promise<{ blo
     const fingerprint = progressOf(notesText, en.self, await refsNow($, where.root, claim, en.home))
     // What this session works toward tonight, as /sleep recorded it (#1242); with none it stops.
     const goal = goalOf(en.record, en.self)
+    const busy = await busyNow($, backgroundTasks)
+    const work = busy === null ? await workNow($, en, driver, fingerprint) : NO_WORK
     const d = decideStop({
       now: en.now, self: en.self, generation: en.record.generation, repo: where.slug, driver, fingerprint, notesText,
       weekly: u.weekly, claim, goal, rules: goal === null ? '' : overnightRules(en.self, where.root, goal), skew: skewMet,
-      busy: await busyNow($, backgroundTasks),
+      busy, workAt: work.at, workUnread: work.unread.join('; '),
     })
     if (d.kind === 'stop') stoppedHere.add(stopKey(en))
     // A rest is for the skew met so far: one met after it, in the turn it starts, is met anew (#1281).
@@ -6773,6 +6865,7 @@ export const register: Register = on => {
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
       const stashed = raw ? await stashedFiles($, raw) : []
+      const working = mayBeOwnWork(raw) ? await workFrom($, input.agentId) : null
       let r: Awaited<ReturnType<typeof next>>
       try {
         r = await next(e)
@@ -6804,6 +6897,7 @@ export const register: Register = on => {
         for (const line of picked) $.ui.log(line)
       }
       if (mayBranch && !r.deny) await noteBranches($, raw, input.agentId)
+      if (working && !r.deny) await noteOwnWork($, raw, working)
       // A call refused here or beneath never ran, so it wrote nothing (#1108).
       if (mayWrite && !r.deny) await noteWritten($, tool, input, raw, stashed)
       // The same call as one the check gave no verdict on tonight (#3158), watched for its result
@@ -7153,6 +7247,8 @@ export const register: Register = on => {
     await $.state.set(scopeRef, null)
     await $.state.set(targetRef, null)
     await $.state.set(openedRef, [] as ScopeModesOpened[])
+    await $.state.set(nightTreesRef, [] as ScopeModesNightTree[])
+    await $.state.set(nightMergesRef, [] as ScopeModesNightMerge[])
     await $.state.set(leftOpenRef, [] as ScopeModesLeftAsIs[])
     await $.state.set(branchesRef, [] as string[])
     await $.state.set(pushedIntoRef, [] as ScopeModesPushedInto[])

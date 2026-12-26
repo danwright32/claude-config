@@ -2,8 +2,8 @@
 //
 // The overnight driver is the scope modes mod's classic.Stop and classic.StopFailure handlers for a
 // session the sleep record names in `workers`. Everything it decides is decided here, from recorded
-// state only (#839): the driver's own counter file, this session's notes, the commits on tonight's
-// sleep/ branches, the claim sleep-queue.sh holds (#842) and the usage reading. Never from the order
+// state only (#839): the driver's own counter file, this session's notes, its own commits and
+// merges (#5787), the claim sleep-queue.sh holds (#842) and the usage reading. Never from the order
 // of its own blocks or from what the model says it did, since after a compaction the model works
 // ahead of its blocks and answers them "already complete".
 //
@@ -19,9 +19,7 @@ const MIN = 60_000
 
 /** The limits, each one place (L428). */
 export const LIMITS = {
-  /** Blocks in a row with no new commit, claim or note before the circuit breaker lets the session stop. */
   breakerBlocks: 3,
-  /** Active minutes with no new commit, claim or note before the breaker trips. */
   breakerMs: 20 * MIN,
   /** Blocks one session may take in a night, whatever else holds. */
   nightCap: 120,
@@ -292,6 +290,8 @@ export type StopDecision =
   | { kind: 'rest'; record: DriverRecord; notes: Note[]; why: string; reload: boolean; release?: undefined }
 
 export type StopInput = {
+  workAt?: number | null
+  workUnread?: string
   now: number
   self: string
   generation: string
@@ -363,6 +363,13 @@ const mins = (ms: number) => `${Math.round(ms / MIN)} minutes`
 /** Why a worker with no goal stops at once (#1242): no goal is no work, never anything open. */
 export const NO_GOAL_WHY = 'no goal was set for this session before bed, so it does no work tonight'
 
+const CLOCK_SLACK_MS = MIN
+const isNewWork = (progressAt: number, workAt: number | null | undefined, now: number): workAt is number =>
+  typeof workAt === 'number' && workAt > progressAt && workAt <= now + CLOCK_SLACK_MS
+
+export const seesProgress = (d: Pick<DriverRecord, 'fingerprint' | 'progressAt'>, fingerprint: string | null, workAt: number | null | undefined, now: number): boolean =>
+  (fingerprint !== null && fingerprint !== d.fingerprint) || isNewWork(d.progressAt, workAt, now)
+
 /**
  * One Stop of an enrolled session while the Mac sleeps. Blocks to keep it working, or lets it stop
  * with a note saying why, or lets it rest. The order is the order of what matters most: an
@@ -385,11 +392,11 @@ export const decideStop = (i: StopInput): StopDecision => {
   d.restDue = false
   d.waitingOn = null
   if (i.weekly !== null) d.weeklyAt = now
-  const progressed = i.fingerprint !== null && i.fingerprint !== d.fingerprint
+  const progressed = seesProgress(d, i.fingerprint, i.workAt, now)
   if (progressed) {
-    d.fingerprint = i.fingerprint
+    d.fingerprint = i.fingerprint ?? d.fingerprint
     d.idleBlocks = 0
-    d.progressAt = now
+    d.progressAt = isNewWork(d.progressAt, i.workAt, now) ? Math.max(now, i.workAt) : now
   }
   const claim = i.claim.state === 'held' ? i.claim.claim : null
   const where = claim ? { repo: claim.repo, issue: claim.issue } : i.repo ? { repo: i.repo } : {}
@@ -454,7 +461,7 @@ export const decideStop = (i: StopInput): StopDecision => {
   const idleMs = activeMs(d.waits, d.progressAt, now)
   const idle = progressed ? 0 : d.idleBlocks
   if (busy === null && (idle >= LIMITS.breakerBlocks || idleMs >= LIMITS.breakerMs)) {
-    const why = `circuit breaker: ${idle >= LIMITS.breakerBlocks ? `${idle} blocks in a row` : `${mins(idleMs)} of active time`} with no new commit, claim or note`
+    const why = `circuit breaker: ${idle >= LIMITS.breakerBlocks ? `${idle} blocks in a row` : `${mins(idleMs)} of active time`} with no new commit, merge, claim or note${i.workUnread ? ` (${i.workUnread})` : ''}`
     return stop(why, endEvery(i.claim, 'failed', why), claim ? [] : [{ kind: 'failed', ...where, text: why }])
   }
 

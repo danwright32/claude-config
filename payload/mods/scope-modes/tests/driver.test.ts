@@ -184,7 +184,7 @@ describe('the circuit breaker (H3)', () => {
       d = ok(r.record as DriverRecord)
     }
     const r = decideStop(input({ driver: d, now: T0 + LIMITS.breakerBlocks * MIN }))
-    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, claim or note`)
+    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note`)
     expect(r.notes.map(n => n.kind)).toEqual(['failed', 'stopped'])
   })
   test('with a claim held, the breaker ends the claim as failed through the queue, which writes that note', () => {
@@ -196,6 +196,34 @@ describe('the circuit breaker (H3)', () => {
     const r = decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks - 1 })), fingerprint: 'notes=1;refs=abc' }))
     expect(r.kind).toBe('block')
     expect(r.record?.idleBlocks).toBe(0)
+  })
+  const nearlyIdle = (o: Partial<DriverRecord> = {}) => ok(after({ idleBlocks: LIMITS.breakerBlocks, progressAt: T0, ...o }))
+  test('a commit or merge of its own since the last progress keeps a session with no claim working (#5787)', () => {
+    const now = T0 + LIMITS.breakerMs
+    const r = decideStop(input({ driver: nearlyIdle(), now, workAt: T0 + MIN }))
+    expect(r.kind).toBe('block')
+    expect(r.record?.idleBlocks).toBe(0)
+    expect(r.record?.progressAt).toBe(now)
+  })
+  test('work it had already done by the last progress is counted once, so the breaker still trips (#5787)', () => {
+    for (const workAt of [T0, T0 - MIN, null, undefined]) expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt })).kind).toBe('stop')
+    const first = decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + MIN + 5_000 }))
+    expect(first.kind).toBe('block')
+    const again = decideStop(input({ driver: ok({ ...(first.record as DriverRecord), idleBlocks: LIMITS.breakerBlocks }), now: T0 + 2 * MIN, workAt: T0 + MIN + 5_000 }))
+    expect(again.kind).toBe('stop')
+  })
+  test('work dated past now, as a clock that is wrong would give, never keeps a session working (#5787)', () => {
+    expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + 60 * MIN })).kind).toBe('stop')
+    expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: Number.NaN })).kind).toBe('stop')
+  })
+  test('its own commit counts even while the notes or the claim cannot be read, and the last reading is kept (#5787)', () => {
+    const r = decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, fingerprint: null, workAt: T0 + 1 }))
+    expect(r.kind).toBe('block')
+    expect(r.record?.fingerprint).toBe('notes=0;refs=')
+  })
+  test('the breaker says which work it could not read, never that there was none (#5787)', () => {
+    const r = decideStop(input({ driver: nearlyIdle(), workUnread: 'the commits in /repo/w could not be read' }))
+    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note (the commits in /repo/w could not be read)`)
   })
   test('a progress reading that cannot be taken is no progress, so the breaker still trips', () => {
     expect(decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks })), fingerprint: null })).kind).toBe('stop')
@@ -226,7 +254,7 @@ describe('the circuit breaker (H3)', () => {
     // Stopped, or hung past the job watcher's quiet time: either way register.ts counts no work.
     for (const busy of [null, undefined]) {
       const r = decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks })), claim: held(), busy }))
-      expect(r.kind === 'stop' && r.releases).toEqual([{ issue: 7, state: 'failed', why: `circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, claim or note` }])
+      expect(r.kind === 'stop' && r.releases).toEqual([{ issue: 7, state: 'failed', why: `circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note` }])
     }
   })
   test('once the background work is over, the breaker counts afresh from the rest, and trips as before (#2511)', () => {
