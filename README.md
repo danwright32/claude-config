@@ -22929,8 +22929,9 @@ it held, and asks every question and held merge or deploy that needs you, settli
 own recommendation, so nothing you have to answer, decide or approve exists only
 in the report. Each session files only its own repository's proposed issues, and takes up the questions
 of sessions that have since closed there (#1286); the session that ended sleep also takes up what
-names no repository, filing the issues and putting the lessons and questions to you. Each repository's proposals are claimed for the
-night (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
+names no repository: it files the issues, puts the lessons to you, and asks only the questions that
+need you. Each repository's proposals are claimed for the night
+(`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
 of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not

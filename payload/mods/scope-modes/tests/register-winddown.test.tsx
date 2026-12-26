@@ -4,9 +4,9 @@ import type { On } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { LINK_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { REPO_FIXTURES } from './mod-kit/tests/repo-fixtures.ts'
-import { asleepRecord, bash, call, closingChecks, command, CURRENT, DIALOG, edit, lastModes, MIN, night, ok, type Opts, say, start, stop, T0, type $T, withDeps, world } from './engine-harness.tsx'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, DIALOG, edit, lastModes, MIN, night, type Opts, say, start, stop, T0, type $T, withDeps, world } from './engine-harness.tsx'
 import { closeDecisionEngine } from './closedecision-engine.ts'
-import { merged, cleaned, WHY, leave, openPr, reloadedWith, noted, madeOwn, stopWith } from './register-shared.ts'
+import { merged, cleaned, WHY, leave, openPr, reloadedWith, madeOwn, stopWith } from './register-shared.ts'
 
 // ---- Winding down's target, as the milestone audit found it (#702) ----
 

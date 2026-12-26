@@ -5,7 +5,7 @@ import type {} from '../types/index.d.ts'
 import { CLAIM_MS, proposalPath } from '../hooks/proposals.ts'
 import { acknowledge, ackOnSaid } from '../hooks/modes.ts'
 import { asleepRecord, bash, BOOT, call, closingChecks, command, CURRENT, DIALOG, lastModes, MIN, type Opts, type Row, say, SESSION, SLEEP, start, T0, type $T, UNTIL, withDeps, world } from './engine-harness.tsx'
-import { ctxOf, PLACE, recordOf, interactive, NIGHT_REPORT, proposal, PROPOSED, PROPOSED_AT, morningOf, readCall, readResult, REPORT_UNREAD, myQuestion, stateWrites, reloadedWith, EARLIER, IN_LEDGER, asked3018, answeredAt, offeredLedger, startBefore, worker, turnStart, turnEnd, picker } from './register-shared.ts'
+import { ctxOf, PLACE, recordOf, interactive, NIGHT_REPORT, proposal, PROPOSED, PROPOSED_AT, morningOf, readCall, readResult, REPORT_UNREAD, myQuestion, stateWrites, reloadedWith, EARLIER, IN_LEDGER, asked3018, answeredAt, offeredLedger, startBefore, turnStart, turnEnd } from './register-shared.ts'
 
 const READ_IT = `read the whole night's report at ${NIGHT_REPORT} with the Read tool`
 
@@ -1482,7 +1482,6 @@ test('the record ends by itself at noon ET: asleep a ms before, awake at noon, a
   // Every session put back where it was before sleep, through the record, with no message (#2099).
   expect(JSON.parse(w.files[PLACE] as string)).toEqual({ v: 1, place: 'home', at: tick, by: 's1', cwd: '/repo', how: 'sleep limit' })
   expect(w.sent).toEqual([])
-  // Only /wake or "I'm up" opens the report and asks for the morning (#837): nobody may be at the Mac at noon.
   expect(w.opened).toEqual([])
   expect(w.prompts).toEqual([])
   // The band is cleared before the overnight check reads GitHub, which may be slow (#834).

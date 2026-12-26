@@ -1376,11 +1376,6 @@ bash "$SPOOL_LIB" note "$REPO" "   " >/dev/null 2>&1 \
   && check "note refuses an empty finding" "it accepted whitespace" \
   || check "note refuses an empty finding" ok
 
-# ---------------------------------------------------------------------------
-# claude-config#19: the pending file is compacted once it grows past a limit.
-# Repeated failures collapse; findings are never touched, because losing one is
-# the single outcome this whole mechanism exists to prevent.
-# ---------------------------------------------------------------------------
 reset_spool
 bash "$SPOOL_LIB" note "$REPO" "an issue that failed to file" "the review" "$PARENT_TRANSCRIPT" kept >/dev/null 2>&1
 contains "an issue that failed to file" "$(bash "$SPOOL_LIB" pending "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" \
