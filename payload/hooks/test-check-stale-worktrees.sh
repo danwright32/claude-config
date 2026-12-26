@@ -755,6 +755,11 @@ GHA_RUN=stopped-run run --remove --just-merged "$JWT/agent-other" "$JREPO"
 check "#4841 a just merged worktree is judged under the floor all the same" "removed agent-other [fix/701-other]: PR #701 merged" "$OUT"
 check_eq "#4841 ... from the merged list, read as ever" 1 "$(grep -c 'pr list --state merged' "$GH_CALLS" || true)"
 unset GH_ALLOWANCE_STATE_DIR
+mkdir -p "$TMP/no-floor"; cp "$SCRIPT" "$TMP/no-floor/"; cp -RL "$DIR/lib" "$TMP/no-floor/lib"; rm "$TMP/no-floor/lib/gh-allowance.sh"
+SCRIPT="$TMP/no-floor/check-stale-worktrees.sh" run "$JREPO"
+check_eq "#5757 a sweep that cannot load the floor is refused" 2 "$RC"
+check "#5757 ... naming the missing file, never GitHub" "lib/gh-allowance.sh is missing" "$OUT"
+check_eq "#5757 ... and asks GitHub nothing" 0 "$(grep -c . "$GH_CALLS" || true)"
 
 # A folder that is not one of the repository's agent worktrees is refused, not reported clean (L98).
 run --remove --just-merged "$JREPO_REAL" "$JREPO"
