@@ -2998,6 +2998,10 @@ case "$SCRATCH_DEFAULT_AGE" in ''|*[!0-9]*) SCRATCH_DEFAULT_AGE="" ;; esac
 # Twice the default and an hour on top, so a fixture is unambiguously past it however the default
 # moves next. Written back as a whole number of seconds because `touch` takes a stamp, not an age.
 SCRATCH_OLD_SECS=$(( ${SCRATCH_DEFAULT_AGE:-0} * 2 + 3600 ))
+root_opens_all(){
+  [ "$(id -u)" -eq 0 ] || return 1
+  printf 'SUITE-PART-UNMEASURED %s: this runs as root, which a file mode does not stop\n' "$1"
+}
 scratch_age_out(){   # $1 = a path to backdate past the sweep's default age
   touch -t "$(date -v-"${SCRATCH_OLD_SECS}"S +%Y%m%d%H%M 2>/dev/null)" "$1" 2>/dev/null \
     || touch -d "$SCRATCH_OLD_SECS seconds ago" "$1"
@@ -10606,9 +10610,7 @@ check "#36 an unreadable age is refused, not guessed" "[ '$_scr_junk_rc' -ne 0 ]
 check "#36 and the refusal names the value"          "grep -q 'SYNC_SCRATCH_MAX_AGE=.soon. is not a whole number' <<< \"\$_scr_junk\""
 check "#36 and it removed nothing on the way out"    "[ -d '$_SCR/claude-sync-suite-work.OFFTEST' ]"
 
-if [ "$(id -u)" -eq 0 ]; then
-  echo "SUITE-PART-UNMEASURED the size of abandoned scratch holding a directory that cannot be read (claude-config#445): this runs as root, which reads a mode 000 directory"
-else
+if ! root_opens_all "#445 the size of abandoned scratch holding a directory that cannot be read"; then
   _SCRU="$WORK/scratch-unreadable"; mkdir -p "$_SCRU/claude-sync"
   mkdir -p "$_SCRU/claude-sync/claude-sync-suite-work.UNREADA/locked"
   : > "$_SCRU/claude-sync/claude-sync-suite-work.UNREADA/locked/entry"
@@ -10761,13 +10763,8 @@ _sub_age(){ scratch_age_out "$1"; }
 # not by looking for the file afterwards: every one of these is removed on the way out, so an
 # after-the-fact check would pass just as well against a tool that created nothing at all (L159).
 _SUBRO="$WORK/scratch-ro"; mkdir -p "$_SUBRO/claude-sync"; chmod 500 "$_SUBRO/claude-sync"
-# The control for the control. Run as a user who can write to it anyway (root on some CI images),
-# the fixture cannot hold, and a check that cannot fail must say so rather than pass (L98).
-if touch "$_SUBRO/claude-sync/probe" 2>/dev/null; then
-  rm -f "$_SUBRO/claude-sync/probe"
-  check "#116 the read-only fixture holds" "false"
-else
-  check "#116 the read-only fixture holds" "true"
+if ! root_opens_all "#116 where a new scratch file is made, read from a directory that cannot be written"; then
+  check "#116 the read-only fixture holds" "! touch '$_SUBRO/claude-sync/probe' 2>/dev/null"
   _ro_out="$(SYNC_SCRATCH_ROOT="$_SUBRO" CLAUDE_HOME="$PSH" SYNC_REPO="$PSR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$SCRIPT" cite-scan L1 2>&1 || true)"
   check "#116 a new scratch file is created inside the subdirectory" \
     "grep -q 'claude-sync/claude-sync-work' <<< \"\$_ro_out\""
@@ -13845,10 +13842,12 @@ printf 'not-a-time\tsomething\n' > "$RFSR/.send-refused"
 out_rfs7="$(_rfs stuck)"
 check "#2530 a refused send record that will not parse is said, not dropped" \
   "line_has \"\$out_rfs7\" 'send-refused-unreadable' '\.send-refused'"
-printf '1\tx\twork-names\t1\t1\n' > "$RFSR/.send-refused"; chmod 000 "$RFSR/.send-refused"
-out_rfs8="$(_rfs stuck)"; chmod 644 "$RFSR/.send-refused"
-check "#2530 a refused send record that cannot be opened is said, not dropped" \
-  "line_has \"\$out_rfs8\" 'send-refused-unreadable' 'could not be read'"
+if ! root_opens_all "#2530 a refused send record that cannot be opened"; then
+  printf '1\tx\twork-names\t1\t1\n' > "$RFSR/.send-refused"; chmod 000 "$RFSR/.send-refused"
+  out_rfs8="$(_rfs stuck)"; chmod 644 "$RFSR/.send-refused"
+  check "#2530 a refused send record that cannot be opened is said, not dropped" \
+    "line_has \"\$out_rfs8\" 'send-refused-unreadable' 'could not be read'"
+fi
 # A record written before the count existed holds three fields: what it can say, without a count it
 # never measured (L11).
 printf '%s\tCLAUDE.md:2\twork-names\n' "$(date +%s)" > "$RFSR/.send-refused"
