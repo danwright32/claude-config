@@ -1196,7 +1196,7 @@ and open to his correction.
   retry after a failure. A session idle at the time of a failure retries after Dan's next message.
   The mark is read from when the session started as well as from the timer, so a write that failed
   at the mark still leaves the next idle point to name it, as the failure line says (#701).
-- One Haiku call and one name per session (#701). `/rename` waits for the session to go idle, so a
+- One Haiku call and one name for the first naming (#701). `/rename` waits for the session to go idle, so a
   mark that falls mid turn waits out the rest of that turn; the attempt keeps its claim fresh while
   it waits, so the turn's end starts no second attempt. The name Haiku made is kept with the record,
   so an attempt that takes over from one a reload cut off uses it rather than asking again.
@@ -1205,8 +1205,19 @@ and open to his correction.
   configuration" at 9:39:43 AM ET, ten minutes after the session started at 9:29:42, at the mark.
 - The fallback route checks before it sets: when `/rename` refuses or answers with nothing
   recognisable, Dan's next message carries the name as `sessionTitle` only if that message shows
-  the session still has no name. A different name on it, or a `/rename` of Dan's first, wins.
-- After a `/clear` (a new session id with no fresh start event) the new conversation is not named.
+  the session still has no name, or still has the one being replaced after an account switch (#5752).
+  Any other name on it, or a `/rename` of Dan's first, wins.
+- After a `/clear` (a new session id with no fresh start event) the new conversation is not named by
+  itself, only at its next new Remote Control entry under another account (#5752).
+- A new Remote Control entry gets the name again (#5752, Dan's pick on 2026-12-25: every new entry,
+  after an account switch or a plain reconnect). Under another account a name the mod or Claude Code
+  made is made fresh, with one Haiku call and no retry, and a name Dan typed keeps its words. On the
+  same account the name is set only where the session's record shows it was lost, since a reconnect
+  was measured to keep it. Its lines are: "Auto session name couldn't make a fresh name after the
+  account switch: Haiku's reply was empty. It keeps the current name."; "... could not see this
+  session's Remote Control entry, so it cannot check the name there. ..."; and,
+  after two checks in a row fail, "... could not check whether this session needs its name set again
+  (the reason). It keeps checking. ...", the last two once each.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
