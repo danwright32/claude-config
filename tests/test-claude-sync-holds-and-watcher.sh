@@ -994,7 +994,7 @@ wr_sha(){ { shasum -a 256 "$1" 2>/dev/null || sha256sum "$1"; } | awk 'NR==1{pri
 wr_fresh(){
   cp "$SCRIPT" "$WR_SELF"; chmod +x "$WR_SELF"
   rm -rf "$WR/clone/.sync-lock" "$WR/clone/.watch-restarted" "$WR/clone/.watch-stale" \
-    "$WR/hold" "$WR/watch.pid" "$WR/fs.pid" "$WR/next"
+    "$WR/hold" "$WR/watch.pid" "$WR/fs.pid" "$WR/next" "$WR/clone/payload"
   : > "$WR_HITS"; : > "$WR_NOTES"
 }
 # How the file under the running daemon moves before an event, written by REPLACING it, which is how
@@ -1009,6 +1009,7 @@ wr_fake(){
     newer)       move="cp '$WR_SELF' '$WR/next'; printf '\\n# a later version of the tool\\n' >> '$WR/next'; mv '$WR/next' '$WR_SELF'" ;;
     unparseable) move="cp '$WR_SELF' '$WR/next'; printf '\\nif then\\n' >> '$WR/next'; mv '$WR/next' '$WR_SELF'" ;;
     failing)     move="awk 'NR==2{print \"exit 7\"} {print}' '$WR_SELF' > '$WR/next'; mv '$WR/next' '$WR_SELF'" ;;
+    helper)      move="mkdir -p '$WR/clone/payload/hooks/lib'; printf 'gha_gh(){ :; }\\n' > '$WR/next'; mv '$WR/next' '$WR/clone/payload/hooks/lib/gh-allowance.sh'" ;;
   esac
   {
     printf '#!/usr/bin/env bash\n'
@@ -1065,6 +1066,23 @@ check "#1569 the record of the restart is consumed" "[ ! -e '$WR/clone/.watch-re
 out_wr_b2="$(wr_watch)"
 check "#1569 a watcher started with no restart behind it sends nothing until an edit" "[ \"\$(wr_lines '$WR_HITS')\" = 0 ]"
 check "#1569 and does not claim to have restarted" "! grep -q 'claude-sync watch: restarted' <<< \"\$out_wr_b2\""
+
+wr_fresh; WR_OLD="$(wr_sha "$WR_SELF")"
+wr_fake helper exit
+out_wr_h="$(wr_watch)"; rc_wr_h=$?
+dbg "#5757 helper restart: rc=$rc_wr_h: $out_wr_h"
+check "#5757 the fixture moved only the allowance helper under the running daemon, not claude-sync" \
+  "[ -s '$WR/clone/payload/hooks/lib/gh-allowance.sh' ] && [ \"\$(wr_sha '$WR_SELF')\" = '$WR_OLD' ]"
+check "#5757 a daemon whose allowance helper changed on disk exits cleanly to restart onto it" "[ '$rc_wr_h' = 0 ]"
+check "#5757 and sends nothing with the helper it loaded at its start" "[ \"\$(wr_lines '$WR_HITS')\" = 0 ]"
+check "#5757 the log says it restarts claude-sync onto the allowance helper now on disk" \
+  "line_has \"\$out_wr_h\" 'claude-sync watch: restarting claude-sync $WR_OLD' 'allowance helper'"
+check "#5757 it leaves a record for the next watcher of what it restarted from" "[ -s '$WR/clone/.watch-restarted' ]"
+wr_fresh; wr_fake same exit
+out_wr_s="$(wr_watch)"
+dbg "#5757 helper control: $out_wr_s"
+check "#5757 the control: with the helper unchanged an edit is sent and the daemon does not restart" \
+  "[ \"\$(wr_lines '$WR_HITS')\" = 1 ] && [ ! -e '$WR/clone/.watch-restarted' ]"
 
 # A NEWER COPY THAT DOES NOT PARSE. Exiting into it would leave launchd starting a script that dies at
 # once, every ten seconds, so the daemon keeps refusing and the case is reported where people look.

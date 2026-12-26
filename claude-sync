@@ -20191,6 +20191,23 @@ script_digest(){   # -> a content hash of the claude-sync file this process was 
   case "$out" in ''|*[!0-9a-f]*) return 1 ;; esac
   printf '%s' "$out"
 }
+WATCH_LOADED_LIBS=""
+lib_digest(){
+  local f out all=""
+  for f in "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"; do
+    out=absent
+    if [ -f "$f" ]; then
+      out="$({ shasum -a 256 "$f" 2>/dev/null || sha256sum "$f" 2>/dev/null; } | awk 'NR==1{print $1}')"
+      case "$out" in ''|*[!0-9a-f]*) return 1 ;; esac
+    fi
+    all="$all${all:+ }$out"
+  done
+  printf '%s' "$all"
+}
+watch_libs_moved(){
+  local now
+  [ -n "${WATCH_LOADED_LIBS:-}" ] && now="$(lib_digest)" && [ "$now" != "$WATCH_LOADED_LIBS" ]
+}
 
 do_watch(){
   refuse_when_retired
@@ -20232,9 +20249,8 @@ do_watch(){
     # Unwritable rather than taken: the watcher still runs, as before, and says it is unguarded.
     echo "claude-sync: could not write $SYNC_WATCH_PID_FILE, so a second watcher started later will not be refused. Watching anyway." >&2
   fi
-  # Recorded HERE rather than at the top of the file, because it is a fact about this long lived
-  # loop and nothing else: every other entry point is a fresh process that exits in seconds.
   WATCH_LOADED_DIGEST="$(script_digest || true)"
+  WATCH_LOADED_LIBS="$(lib_digest || true)"
   if [ -z "$WATCH_LOADED_DIGEST" ]; then
     # Said out loud. A watcher that cannot record what it loaded cannot notice being left behind,
     # and silence about that is indistinguishable from a watcher that is checking and finding
@@ -20543,6 +20559,10 @@ watch_idle_check(){
     printf 'the claude-sync on disk is no longer the copy this watcher runs (%s, not %s), so the tick restarts onto it if that copy runs' "${digest:0:12}" "${WATCH_LOADED_DIGEST:0:12}"
     return 0
   fi
+  if watch_libs_moved; then
+    printf 'the allowance helper on disk (lib/merged-prs.sh, lib/gh-allowance.sh) is no longer the copy this watcher loaded at its start, so the tick restarts onto it if claude-sync runs'
+    return 0
+  fi
   if hold_remaining >/dev/null 2>&1; then
     watch_idle_record "$now" held - "$handed" "a hold is in force, and a held watcher takes nothing in"
     return 1
@@ -20742,18 +20762,8 @@ watch_tick(){
   # a local dynamically, so everything this tick calls reads this tag, and it ends with the tick.
   local SYNC_RUN_TAG
   SYNC_RUN_TAG="${BASHPID:-$$}.$(date +%s).$RANDOM"
-  # Refuses the SEND, and only on a difference it could actually READ. A hash that cannot be taken,
-  # because the file is mid rename or has been moved, is not a divergence, and refusing on it would
-  # stop this Mac publishing over the ordinary race that every legitimate update passes through.
-  # This says only what it measured (L11).
-  #
-  # And then RESTARTS onto the newer copy when it is safe to (claude-config#1569). #420 deliberately
-  # stopped at refusing, and left recovery to the daily timer or a pull by hand: from 2026-10-22
-  # 16:44 to 2026-10-23 08:22 ET the personal MacBook refused 84 times in a row that way and sent and
-  # received nothing, with a log line as the only signal (L13, L357). Dan decided on 2026-10-23:
-  # "Restart itself". watch_stale_tick says which of the four outcomes this tick is.
-  if [ -n "${WATCH_LOADED_DIGEST:-}" ] && now_digest="$(script_digest)" \
-     && [ "$now_digest" != "$WATCH_LOADED_DIGEST" ]; then
+  if { [ -n "${WATCH_LOADED_DIGEST:-}" ] && now_digest="$(script_digest)" \
+     && [ "$now_digest" != "$WATCH_LOADED_DIGEST" ]; } || watch_libs_moved; then
     watch_stale_tick && return 0
   fi
   # Running what is on disk, so a record that this watcher could not restart describes a state that
@@ -20790,14 +20800,14 @@ watch_stale_tick(){
   if left="$(hold_remaining)"; then
     to="$(script_digest || true)"
     SYNC_IN_WATCH=1 send_outcome stale-daemon-held
-    echo "a hold is in force, and this daemon runs claude-sync $from while the file on disk is now ${to:0:12}. It restarts onto it once the hold lifts, in $(duration_in_words "$left" exact), and sends nothing meanwhile, as the hold asks." >&2
+    echo "a hold is in force, and this daemon runs claude-sync $from while $(watch_disk_words "$to"). It restarts onto it once the hold lifts, in $(duration_in_words "$left" exact), and sends nothing meanwhile, as the hold asks." >&2
     return 0
   fi
   if ! acquire_lock; then
     holder="$(lock_holder_words "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)")"
     to="$(script_digest || true)"
     SYNC_IN_WATCH=1 send_outcome stale-daemon-waits
-    echo "this daemon runs claude-sync $from and the file on disk is now ${to:0:12}, and the restart onto it waits: $holder holds the sync lock and may be applying a newer claude-sync right now. It tries again on the next change." >&2
+    echo "this daemon runs claude-sync $from and $(watch_disk_words "$to"), and the restart onto it waits: $holder holds the sync lock and may be applying a newer claude-sync right now. It tries again on the next change." >&2
     return 0
   fi
   LOCK_HELD=1
@@ -20805,7 +20815,7 @@ watch_stale_tick(){
   # below cannot leave the lock held behind it.
   trap 'release_lock' EXIT
   digest="$(script_digest || true)"
-  if [ -n "$digest" ] && [ "$digest" = "$WATCH_LOADED_DIGEST" ]; then
+  if [ -n "$digest" ] && [ "$digest" = "$WATCH_LOADED_DIGEST" ] && ! watch_libs_moved; then
     release_lock
     return 1
   fi
@@ -20919,7 +20929,18 @@ watch_start_is_loop(){   # [$1 = refused]
 # The line a watcher writes as it exits to restart onto a newer copy, from the restart marker's
 # "<from> <to>". One sentence, written by the watch loop and by a stopped watcher handing over.
 watch_restart_line(){   # $1 = "<from> <to>"
+  if [ "${1% *}" = "${1#* }" ]; then
+    echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: restarting claude-sync ${1% *} onto the allowance helper now on disk (lib/merged-prs.sh, lib/gh-allowance.sh), which this daemon loaded only at its start. claude-sync parsed and finished a read only run with it. This daemon exits now and launchd starts it again."
+    return 0
+  fi
   echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: restarting from claude-sync ${1% *} to ${1#* }, the newer copy on disk, which parsed and finished a read only run. This daemon exits now and launchd starts it again on the newer one."
+}
+watch_disk_words(){   # $1 = the digest of the claude-sync on disk
+  if [ "${1:0:12}" = "${WATCH_LOADED_DIGEST:0:12}" ]; then
+    printf 'the allowance helper it loaded at its start (lib/merged-prs.sh, lib/gh-allowance.sh) has changed on disk'
+  else
+    printf 'the file on disk is now %s' "${1:0:12}"
+  fi
 }
 
 # A STOPPED WATCHER. It stays up, so launchd has nothing to restart, and sends nothing. It records the
