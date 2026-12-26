@@ -5002,11 +5002,20 @@ ssh or the git protocol before it reaches the network, so such a suite can push 
 this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
 `file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
 address ends with "transport ... not allowed" and the ssh program is never started). For such a
-file two things the reading cannot read are left unjudged where they were refused:
+file three things the reading cannot read are left unjudged where they were refused:
 a push whose folder begins with a variable of the file's
 own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
-one, and a subcommand of git that is all the arguments of the function it stands in
-(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+one, a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace, and a push
+handed to a function the file itself defines (`G() { git -C "$R" "$@"; }` called as
+`G push -q origin main`, or `run git -C "$R" push` where `run` runs its words), which any other
+script is refused for since claude-config#5432 (Dan's decision of 2026-12-25: a script with the
+line passes as a suite). The pass covers that function only: a push handed to a program that is
+no function of the file (`arch -arm64 git push`), a call that runs under `env -i`, a handed push
+in a file that names a `protocol.` setting anywhere (on the call, in a function's body or in a
+command of its own, in capitals or with quotes inside the word, a comment included), and a merge
+handed to anything are refused in a suite as in any script, so
+a suite compares a merge's words as one quoted word (`eq "gh pr merge 7" "$out"`).
 Everything else of a suite is read as any script's is: a push whose folder can be read is judged
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
 folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
@@ -5282,7 +5291,7 @@ shell's name is a word of many commands that run no shell (`which bash`, `brew i
 `docker exec -it box sh`), so a shell counts as a script run only where it is handed something
 to run: a word behind it that is no option (its script file, the text of `-c`), or its input
 written on the command. The same holds for the string `su -c` runs, for `run merge`
-behind a package runner's own options, and, in a command as typed, for the word push handed to a
+behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
 short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
@@ -5292,8 +5301,21 @@ list of what runs nothing, so a program missing from it is refused, never let th
 that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
 the same name in the command takes the name off it. A merge behind a runner whose count the
 reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
-file the words handed to a function the script itself defines are left unread, as they were:
-this repository's suites hand such words to their own helpers and are run by path. A function's
+file run by its path the words handed to a function the script itself defines are read as they
+are in a typed command, and refused by name the same way (the first of four phases of
+claude-config#5432). A script's lines that name a merge reach the reader without the lines
+around them, so the script files are searched for a function of their own that carries a name
+of the list (`echo() { "$@"; }`), which takes the name off it. The one script let through is a
+suite with its pass, for a push handed to a function of its own (see "A suite is now read
+apart" above). Not read in a script, as before: a script file run behind a function or a
+program inside another script (`g bash ship.sh`), and a merge handed to a function with its
+verb held in a variable (`g gh pr "$verb" 7`, which a typed command is refused for). A function
+that only a file the script sources defines is read as any program no reading names: a merge's
+words, or git's own words with a push, handed to it are refused (`. ./lib.sh` then
+`g gh pr merge 7` or `g git push origin HEAD:main`), in a script and typed. Two things about
+such a function are read in neither (measured on 2026-12-26): the word push alone handed to one
+that gives its words to git (`g . push origin HEAD:main`), and a merge handed to one that
+carries a name of the list (`echo gh pr merge 7` where the sourced file defines `echo`). A function's
 name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
 program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
 itself, and `tool > git push` writes to a file named git. Where another reading refuses the
@@ -5349,8 +5371,8 @@ refuses an eval of what a git command prints (`eval "$(git for-each-ref --shell 
 filling refuses a folder in a variable that holds a substitution and is used bare (`d=$(pwd);
 git -C $d status`; `"$d"` passes).
 Left as they were: a suite with its pass, and in a script file a subcommand that is the script's
-or a function's own arguments, with the words handed to a function of the script's own. A script
-file's names are not filled in, as for a push.
+or a function's own arguments (the word push handed to such a function is refused there since
+claude-config#5432). A script file's names are not filled in, as for a push.
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
 that runs its words as a command (`run() { "$@"; }; run git p origin HEAD:main`) or to a program
 no gate reads (`op run -- git p origin HEAD:main`, `arch -arm64 git p origin HEAD:main`), where
@@ -6566,7 +6588,8 @@ wait ever longer than 300 seconds however many retries are set, and then names t
 tries; neither is waited on as if the allowance would reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
 75, never gh's own exit. A reader that sets `GH_ALLOWANCE_WAIT=1` waits for GitHub's reset in place
 of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merge-ahead.sh price`
-do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
+do so by default. A reader that sources `hooks/lib/gh-allowance-checkpoint.sh`, which brings the
+helper with it, can open a checkpoint (`gha_checkpoint_open`, under
 `~/.claude/state/gh-checkpoints`, folders 700 and files 600): each good read's answer is kept,
 written whole and then renamed, and the same reader run again with the same arguments within a day,
 after a stop or a kill, reads those back and asks GitHub only for the rest. A second run with the
@@ -7081,7 +7104,8 @@ inside the bound or anything but its one answer line is said and counted, and th
 would without the line. Each subcommand's faults are counted by themselves, so one that faults in
 every run is not hidden by the switch read answering before it. Three faults running of one
 subcommand in one repository write a breaker
-(`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
+(`hooks/lib/merge-ahead-call.sh`, read by the rule in `hooks/lib/merge-line-breaker.sh`, the file
+`breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
 ends in Eastern time and the reason its file records, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
@@ -15553,8 +15577,15 @@ They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections ou
 
 They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
 run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
-once they had left. A new suite starts as the seven do, and the main suite's checks of its own
-source find it by the line that reads `claude-sync-suite-alone.sh`.
+once they had left. `tests/test-drafts-gate-suite-steps.sh` counts those steps in every full run and
+fails past 45,000, naming the files the steps went to, largest first. The ceiling
+leaves 2,070 steps, about a twentieth, for ordinary changes, and stands 3,952 short of the count
+that put main past its cost line on 2026-12-24 (the row `suite-live` of tools/gate-cost-rows.py), so
+the pull request that makes such growth fails before main does. When it fails, move sections of
+the main suite to one of the seven or to a new suite on `claude-sync-suite-alone.sh`, trim
+`claude-sync`, or, where the growth is wanted, set the ceiling again from a new count. A new suite
+starts as the seven do, and the main suite's checks of its own source find it by the line that
+reads `claude-sync-suite-alone.sh`.
 
 The main suite fans its sections out across up to `SUITE_JOBS` processes, four when started by
 hand, and fewer when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82

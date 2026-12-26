@@ -522,7 +522,7 @@ check "none is a mutation" [ "$(grep -c -i 'mutation' "$CALLS")" = "0" ]
 # on a copy in a folder of its own, so what else sits in the real lib/ cannot answer for it. The
 # copy is made by the one installer of hook helpers, which brings what each file needs; the allowance
 # helper is named because the library starts it by path, which no import statement shows, and the
-# installer follows its source line to gh-allowance.sh.
+# installer follows the source lines from it to the libraries it needs.
 mkdir -p "$WORK/copy/lib"
 installed="$(python3 "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$WORK/copy/lib" posted-text-scan.py work-names.py dev-update-registry.js gh-allowance-serve.sh 2>&1)"; irc=$?
 check "the command and what it loads install into a folder of their own: rc=$irc ${installed:0:300}" [ "$irc" -eq 0 ]

@@ -262,7 +262,8 @@ says "and the row names the open pull request" "#9" "$row_open"
 # The subject guess still answers where GitHub has no pull request, and still says it is a guess.
 row_sq="$(grep -E '^  (SHIPPED|UNMATCHED) +origin/squashed-work( |$)' <<< "$out_pr" || true)"
 says "a branch with no pull request still ships on a subject match" "subject match" "$row_sq"
-says "the report says what merged means" "gh" "$(sed -n 1,3p <<< "$out_pr")"
+report_head="$(sed -n 1,3p <<< "$out_pr")"
+case "$report_head" in *gh*) ok ;; *) bad "the report says what merged means (wanted [gh] in: ${report_head:0:300})" ;; esac
 
 echo "shipped-branches: gh that cannot be read is said, and the guess is labelled as one"
 

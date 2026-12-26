@@ -19,8 +19,9 @@ odds, not a confirmed bug: write the test.
 
 Agree the areas of the app (from its navigation) and the personas below, then state the agent count
 (explorers no more at a time than the session's agent cap, the `[Agent cap]` line at session
-start, plus one verifier per area) and that every agent run is paid. Get a
-go ahead with **AskUserQuestion** before dispatching anything.
+start, plus one verifier per area), that every agent run is paid, and that confirmed bugs are filed
+as issues, except one that "In a public repository" in NAMING.md holds back. Get a go
+ahead with **AskUserQuestion** before dispatching anything.
 
 Personas, one per explorer charter: a first time visitor; someone checking numbers and copy;
 someone typing odd input (emoji, very long, empty, pasted whitespace); someone reloading or going

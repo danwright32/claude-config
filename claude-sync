@@ -3101,7 +3101,7 @@ lesson_check_records(){   # $1 = the full lessons file
     function classify(t,    body, m, targets, parts, np, p, x, reason, words) {
       if (t ~ /^NO CHECK:/) {
         reason = t; sub(/^NO CHECK:[[:space:]]*/, "", reason)
-        words = split(reason, x, /[[:space:]]+/)
+        words = split(reason, parts, /[[:space:]]+/)
         if (words < 3) { bad("has a NO CHECK: line giving no reason, and it should read NO CHECK: <why no check can hold it>"); return }
         kind = "nocheck"; detail = reason; return
       }
@@ -9221,7 +9221,7 @@ KEEP
     # payload copy git wrote before it, older than the next version git writes. A file left alone
     # can be OLDER than a payload copy git rewrote with the same bytes; that function returns early
     # on identical content, and an untouched old release is still judged stale once the repo moves
-    # on (both held in the #638 section of tests/test-claude-sync.sh, #790).
+    # on (#790).
     # kex is anchored paths here (held back files, new mod folders, refused skills), plus skills'
     # bare names, which mirror_rsync_add_any_depth keeps to the skills tree.
     mirror_rsync_add_any_depth "$d" "$(apply_source_dir "$d")" ${kex[@]+"${kex[@]}"}
@@ -13807,6 +13807,10 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
   fi
 }
 
+floor_gh(){
+  GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" call "$@"
+}
+
 floor_keeping_gh(){
   local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
   FLOOR_GH=("$(sync_gh)")
@@ -17262,21 +17266,8 @@ report_my_push(){
   return 0
 }
 
-# ---------- the merge line's breakers on this Mac (claude-config#4839) ----------
-#
-# The merge helper keeps a breaker file for a repository whose merge line it has switched off for a
-# while, in the line's folder (hooks/lib/merge-ahead-call.sh), and says so only to whoever runs a
-# merge there. Status says each breaker that stands, and until when, so it can be seen without one.
-# It reads a breaker by the rule the helper acts on (mah_breaker_look), in a subshell so nothing
-# that library sets reaches the rest of this tool, and it writes nothing: a breaker past its end is
-# the helper's to remove, so it is not said, and one that cannot be read is the helper's to write
-# again, so it is said as a file that could not be read, with no end made up for it. Of why a
-# breaker stands it says the reason the file records and nothing the file does not hold. A
-# repository with no breaker file is not mentioned. The folders are listed with dotglob set, since
-# an owner or a repository may be named with a leading dot (.github). The clock is read through
-# SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
-MERGE_LINE_CALL_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-ahead-call.sh"
-[ -f "$MERGE_LINE_CALL_LIB" ] || MERGE_LINE_CALL_LIB="$CLAUDE_HOME/hooks/lib/merge-ahead-call.sh"
+MERGE_LINE_BREAKER_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-line-breaker.sh"
+[ -f "$MERGE_LINE_BREAKER_LIB" ] || MERGE_LINE_BREAKER_LIB="$CLAUDE_HOME/hooks/lib/merge-line-breaker.sh"
 merge_line_now(){
   case "${SYNC_MERGE_LINE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_MERGE_LINE_NOW" ;; esac
 }
@@ -17290,18 +17281,18 @@ report_merge_line_breakers(){
   )" || true
   [ -n "$found" ] || return 0
   # A breaker file nothing here can read is said, never passed over as no breaker.
-  if [ ! -f "$MERGE_LINE_CALL_LIB" ]; then
+  if [ ! -f "$MERGE_LINE_BREAKER_LIB" ]; then
     echo "--- the merge line's breakers could not be read ---"
-    echo "  $root holds a breaker file, and lib/merge-ahead-call.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-ahead-call.sh"
+    echo "  $root holds a breaker file, and lib/merge-line-breaker.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-line-breaker.sh"
     return 0
   fi
   (
     set +e
-    # shellcheck source=payload/hooks/lib/merge-ahead-call.sh
-    . "$MERGE_LINE_CALL_LIB"
+    # shellcheck source=payload/hooks/lib/merge-line-breaker.sh
+    . "$MERGE_LINE_BREAKER_LIB"
     if ! declare -F mah_breaker_look >/dev/null || ! declare -F mah_why_said >/dev/null; then
       echo "--- the merge line's breakers could not be read ---"
-      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
+      echo "  $root holds a breaker file, and $MERGE_LINE_BREAKER_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
       exit 0
     fi
     now="$(merge_line_now)"; said=""; span="$(duration_in_words "$MAH_BREAKER_SECONDS" exact)"
@@ -17858,7 +17849,7 @@ report_account_limits_app(){
 # it level while it is behind.
 #
 # PRECONDITION, and it is what makes the missing commit case readable: this runs AFTER
-# pull_from_repo_or_die, from do_pull and from nowhere else. test-claude-sync.sh pins that, because
+# pull_from_repo_or_die, from do_pull and from nowhere else. Held to that, because
 # a caller added before the pull would make every message below claim something it had not
 # measured (L407, L11).
 #
@@ -17978,13 +17969,10 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
-      # A notice, read on every run that finds such a checkout, so it keeps the allowance floor
-      # kept for merges, which the list keeps only for a caller that asks (claude-config#4841).
-      MERGED_PRS_FLOOR=1
       if slug="$(repo_slug)" && [ -n "$slug" ]; then
-        OC_MERGED="$(merged_prs "$(sync_gh)" 400 --repo "$slug")" && OC_MERGED_READ=1
+        OC_MERGED="$(merged_prs floor_gh 400 --repo "$slug")" && OC_MERGED_READ=1
       else
-        OC_MERGED="$(cd "$SYNC_REPO" && merged_prs "$(sync_gh)" 400)" && OC_MERGED_READ=1
+        OC_MERGED="$(cd "$SYNC_REPO" && merged_prs floor_gh 400)" && OC_MERGED_READ=1
       fi
     fi
   fi
@@ -18556,7 +18544,7 @@ case "$SYNC_SCRATCH_MAX_AGE" in
 esac
 # Overridable so a test can point the scan at names of its own. It is not a knob anybody needs in
 # normal use: the default IS the list of every prefix this tool creates.
-SYNC_SCRATCH_NAMES="${SYNC_SCRATCH_NAMES:-claude-sync-applied. claude-sync-selftest. claude-sync-work. claude-sync-expand. claude-sync-run. claude-sync-suite-work. claude-sync-suite-section. claude-sync-suite-run. claude-sync-work-names. claude-sync-secret-scan.}"
+SYNC_SCRATCH_NAMES="${SYNC_SCRATCH_NAMES:-claude-sync-applied. claude-sync-selftest. claude-sync-work. claude-sync-expand. claude-sync-run. claude-sync-suite-work. claude-sync-suite-section. claude-sync-suite-run. claude-sync-work-names. claude-sync-secret-scan. claude-sync-ci-err.}"
 
 # ---------- a directory of the tool's own, inside the temp root (#116) ----------
 # The sweep above globs the temp root, and that root belongs to the whole machine: 113,912 entries
