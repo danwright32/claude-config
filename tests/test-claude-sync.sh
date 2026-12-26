@@ -19763,6 +19763,112 @@ SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 
 
+section "== a send runs the suites that reach a changed hook through a library they source (#5659) =="
+SYNC_NO_SEND_TESTS=0
+SYNC_NO_HOOK_TESTS=0
+SLB="$WORK/sendlib-bare.git"; git init -q --bare "$SLB"
+SLR="$WORK/sendlib-repo"; git clone -q "$SLB" "$SLR"
+SLH="$WORK/sendlib-home"; mkdir -p "$SLH/hooks/lib"
+echo '{"hooks":{}}' > "$SLH/settings.json"
+printf '# rules\n' > "$SLH/CLAUDE.md"
+SL_RUNS="$WORK/sendlib-runs"; : > "$SL_RUNS"
+sl_runs(){ grep -cxF "$1" "$SL_RUNS" 2>/dev/null || true; }
+printf '#!/usr/bin/env bash\necho gated\n' > "$SLH/hooks/gated.sh"
+printf '#!/usr/bin/env bash\nHOOK="$DIR/gated.sh"\n' > "$SLH/hooks/lib/gated-harness.sh"
+printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-harness.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
+printf '#!/usr/bin/env bash\n# gated.sh is what the suites this helps drive\nnote(){ echo "gated.sh, lib/gated.sh and hooks/gated.sh are named here, not run"; }\n' > "$SLH/hooks/lib/gated-notes.sh"
+printf '#!/usr/bin/env bash\n_GR_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nrun_gated(){ bash "$_GR_LIB/../gated.sh"; }\n' > "$SLH/hooks/lib/gated-runner.sh"
+printf '#!/usr/bin/env bash\n_RT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\non_deadline(){ bash "$_RT_LIB/../gated.sh"; }\n' > "$SLH/hooks/lib/gated-runtime.sh"
+sl_suite(){
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+    printf '. "$DIR/lib/gated-runtime.sh"\n'
+    printf '%s\n' "$2"
+    printf 'printf "%%s\\n" %s >> "%s"\n' "$1" "$SL_RUNS"
+    printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+  } > "$SLH/hooks/test-$1.sh"
+}
+sl_suite direct 'bash "$DIR/gated.sh" >/dev/null'
+sl_suite harness '. "$DIR/lib/gated-harness.sh"'
+sl_suite outer 'source "$DIR/lib/gated-outer.sh"
+[ ! -e "'"$WORK/sendlib-outer-fails"'" ] || { echo "SUITE-RESULT passed=0 failed=1"; exit 1; }'
+sl_suite mention 'echo "lib/gated-harness.sh is not sourced here"'
+sl_suite notes '. "$DIR/lib/gated-notes.sh"'
+sl_suite runner '. "$DIR/lib/gated-runner.sh"'
+sl_send(){ CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 bash "$SCRIPT" send 2>&1; }
+out_5659a="$(sl_send)"
+dbg "#5659 first send: $out_5659a"
+check "#5659 the fixture is published" "[ -f '$SLR/payload/hooks/gated.sh' ] && [ -f '$SLR/payload/hooks/lib/gated-outer.sh' ]"
+: > "$SL_RUNS"
+printf '#!/usr/bin/env bash\necho gated changed\n' > "$SLH/hooks/gated.sh"
+out_5659b="$(sl_send)"
+dbg "#5659 send of the changed hook: $out_5659b"
+check "#5659 control: the suite naming the hook runs" "[ \"\$(sl_runs direct)\" -ge 1 ]"
+check "#5659 a suite that names the hook only through a library it sources runs" "[ \"\$(sl_runs harness)\" -ge 1 ]"
+check "#5659 and one that reaches it through a library sourced by another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5659 a suite that names the library without sourcing it does not run" "[ \"\$(sl_runs mention)\" -eq 0 ]"
+check "#5659 a suite sourcing a library that only names the hook, in a comment and a message, does not run" "[ \"\$(sl_runs notes)\" -eq 0 ]"
+check "#5659 a suite sourcing a library that runs the hook through its own directory's parent runs" "[ \"\$(sl_runs runner)\" -ge 1 ]"
+check "#5659 a library every suite sources, which runs the hook, does not pick every suite" "[ \"\$(sl_runs mention)\" -eq 0 ] && [ \"\$(sl_runs notes)\" -eq 0 ] && grep -q gated-runtime.sh '$SLR/payload/hooks/test-mention.sh'"
+check "#5659 and the changed hook is published" "grep -q 'gated changed' '$SLR/payload/hooks/gated.sh'"
+sl_suite runtime 'bash "$DIR/lib/gated-runtime.sh" 5 >/dev/null'
+: > "$SL_RUNS"
+printf 'timed(){ echo timed; }\n' >> "$SLH/hooks/lib/gated-runtime.sh"
+out_5690a="$(sl_send)"
+dbg "#5690 send of the library every suite sources: $out_5690a"
+check "#5690 a change to the library every suite sources runs the suite that tests it" "[ \"\$(sl_runs runtime)\" -ge 1 ]"
+check "#5690 and none of the suites that only source it" "[ \"\$(sl_runs direct)\" -eq 0 ] && [ \"\$(sl_runs harness)\" -eq 0 ] && [ \"\$(sl_runs mention)\" -eq 0 ]"
+check "#5690 and the library is published" "grep -q timed '$SLR/payload/hooks/lib/gated-runtime.sh'"
+: > "$SL_RUNS"
+mv "$SLH/hooks/lib/gated-harness.sh" "$SLH/hooks/lib/gated-moved.sh"
+out_5690c="$(sl_send)"
+dbg "#5690 send of a renamed library: $out_5690c"
+check "#5690 (fixture) the rename is published as one" "git -C '$SLR' log -1 -M --name-status --format= | grep -q '^R.*lib/gated-harness.sh.*lib/gated-moved.sh'"
+check "#5690 a renamed library runs the suite that reached its old name through another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-moved.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
+sl_send > /dev/null
+touch "$WORK/sendlib-outer-fails"
+mv "$SLH/hooks/lib/gated-moved.sh" "$SLH/hooks/lib/gated-again.sh"
+out_5690g="$(sl_send)"
+dbg "#5690 send of a rename whose old name's suite fails: $out_5690g"
+check "#5690 a rename waits whole when only a suite of its old name fails" \
+  "[ \"\$(git -C '$SLR' ls-files -- payload/hooks/lib | grep -c 'gated-moved.sh')\" -eq 1 ] && [ \"\$(git -C '$SLR' ls-files -- payload/hooks/lib | grep -c 'gated-again.sh')\" -eq 0 ]"
+rm -f "$WORK/sendlib-outer-fails"
+mv "$SLH/hooks/lib/gated-again.sh" "$SLH/hooks/lib/gated-moved.sh"
+: > "$SL_RUNS"
+rm -f "$SLH/hooks/lib/gated-moved.sh"
+out_5690b="$(sl_send)"
+dbg "#5690 send of a deleted library: $out_5690b"
+check "#5690 (fixture) the deletion is published" "[ -n \"\$(git -C '$SLR' log -1 --diff-filter=D --name-only --format= -- payload/hooks/lib/gated-moved.sh)\" ]"
+check "#5690 a deleted library runs the suite that reached it only through another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5690 and not a suite that never reached it" "[ \"\$(sl_runs notes)\" -eq 0 ]"
+mkdir -p "$SLR/tests"
+printf 'far=1\n' > "$SLR/tests/far-lib.sh"
+printf '#!/usr/bin/env bash\n. "$(dirname "$0")/far-lib.sh"\necho "SUITE-RESULT passed=1 failed=0"\n' > "$SLR/tests/test-far.sh"
+git -C "$SLR" add tests && git -C "$SLR" -c user.name=t -c user.email=t@t.invalid commit -q -m "a suite of the repo's own" && git -C "$SLR" push -q
+rm -f "$SLR/tests/far-lib.sh"
+printf '#!/usr/bin/env bash\necho gated, far\n' > "$SLH/hooks/gated.sh"
+out_5690f="$(sl_send)"
+dbg "#5690 send with a library that cannot be read: $out_5690f"
+check "#5690 a suite whose library could not be read is named by the send" "line_has \"\$out_5690f\" 'could not tell whether tests/test-far.sh' 'tests/far-lib.sh'"
+git -C "$SLR" checkout -q -- tests/far-lib.sh
+SL_BIN="$WORK/sendlib-bin"; mkdir -p "$SL_BIN"
+printf '#!/bin/bash\ncase "$*" in *claude-sync-expand*) exit 1 ;; esac\nexec /usr/bin/mktemp "$@"\n' > "$SL_BIN/mktemp"
+chmod +x "$SL_BIN/mktemp"
+sl_head="$(git -C "$SLR" rev-parse HEAD)"
+printf '#!/usr/bin/env bash\necho gated with no scratch folder\n' > "$SLH/hooks/gated.sh"
+out_5690d="$(CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 PATH="$SL_BIN:$PATH" bash "$SCRIPT" send 2>&1)"; rc_5690d=$?
+dbg "#5690 send with no scratch folder (exit $rc_5690d): $out_5690d"
+check "#5690 a send that can make no scratch folder to pick suites in fails" "[ '$rc_5690d' -ne 0 ]"
+check "#5690 and says so by name" "line_has \"\$out_5690d\" 'no scratch folder could be made' 'nothing is sent'"
+check "#5690 and publishes nothing" "[ \"\$(git -C '$SLR' rev-parse HEAD)\" = '$sl_head' ]"
+sl_send > /dev/null
+check "#5690 and the next send, with a folder to be had, publishes the hook" "[ \"\$(git -C '$SLR' rev-parse HEAD)\" != '$sl_head' ] && grep -q 'no scratch folder' '$SLR/payload/hooks/gated.sh'"
+SYNC_NO_SEND_TESTS=1
+SYNC_NO_HOOK_TESTS=1
+
+
 section "== a red suite holds back the hooks it covers, not the whole send (#269) =="
 # #244 made a send run the suites covering the hooks it is about to publish, and refuse to COMMIT
 # when one fails. The refusal was total for that send, so an unrelated red suite stopped rule
@@ -20164,10 +20270,21 @@ check "#809 and it runs to a verdict rather than refusing over another run's loc
   "case \"\$_wt_send_out\" in *'another run is already going'*) false ;; *'SUITE-RESULT passed='*) true ;; *) false ;; esac"
 check "#809 every declared scope exists under payload/" \
   "[ -z '$_wt_missing' ] || { echo '    missing:$_wt_missing' >&2; false; }"
-_wt_pick_fns="$(awk '/^send_hook_name_pattern\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
+_wt_pick_fns="$(awk '/^send_hook_name_pattern\(\)\{/ || /^send_suites_reached\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
+_wt_pick(){
+  mkdir -p "$WORK/real-pick-$1"
+  SYNC_REPO="$_wt_root" TOUCHED_SUITES_LIB="$_wt_root/payload/hooks/lib/touched-suites.sh" bash -c "$_wt_pick_fns"'
+send_suites_reached "$3" "$2" || echo "not reached: $SSR_WHY"
+send_suites_covering "$1" "$2" "$3"' _ "$1.sh" "$2" "$WORK/real-pick-$1" 2>&1 | sed 's|.*/||' | LC_ALL=C sort
+}
 _wt_gate="payload-write-gate"
-_wt_picked="$(SYNC_REPO="$_wt_root" bash -c "$_wt_pick_fns"'
-send_suites_covering "$1"' _ "$_wt_gate.sh" 2>&1 | sed 's|.*/||' | LC_ALL=C sort)"
+_wt_picked="$(_wt_pick "$_wt_gate" "payload/hooks/$_wt_gate.sh")"
+_wt_lib="check-closing-merge"
+_wt_reached="$(_wt_pick "$_wt_lib" "payload/hooks/$_wt_lib.sh")"
+check "#5690 (fixture) test-gh-merge-gates.sh does not name $_wt_lib.sh itself" \
+  "[ -f '$_wt_root/payload/hooks/test-gh-merge-gates.sh' ] && ! grep -qF '$_wt_lib.sh' '$_wt_root/payload/hooks/test-gh-merge-gates.sh'"
+check "#5690 a send changing $_wt_lib.sh runs test-gh-merge-gates.sh, which reaches it only through its harness" \
+  "printf '%s\n' \"\$_wt_reached\" | grep -qxF test-gh-merge-gates.sh"
 for _wt_s in test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh; do
   check "#5659 a send changing the payload write gate runs $_wt_s, which names it" \
     "printf '%s\n' \"\$_wt_picked\" | grep -qxF '$_wt_s'"

@@ -13241,7 +13241,7 @@ hook_suite_landed(){
 # Sets HSS_SCOPE (all, some or none), HSS_OF (the suites there are), HSS_CHOSEN, HSS_WHY (why all),
 # HSS_DEAL (the deal that runs only the chosen, for some) and HSS_SAID (which ran and why, for some).
 hook_suite_select(){   # $1 = the runner  $2 = a folder of this run's own to work in
-  local runner="$1" d="$2" line outcome n first t_said c_said
+  local runner="$1" d="$2" line outcome n first t_said c_said unsure
   HSS_SCOPE=all; HSS_OF=0; HSS_CHOSEN=0; HSS_WHY=""; HSS_DEAL=""; HSS_SAID=""
   if [ "${HOOK_SUITE_FORCE:-0}" = 1 ]; then HSS_WHY="every suite was asked for"; return 0; fi
   if ! { [ -f "$TOUCHED_SUITES_LIB" ] && . "$TOUCHED_SUITES_LIB" && command -v touched_suites_pick >/dev/null 2>&1; }; then
@@ -13286,6 +13286,12 @@ hook_suite_select(){   # $1 = the runner  $2 = a folder of this run's own to wor
   if [ -s "$d/cannot" ]; then
     n="$(grep -c . "$d/cannot")"; first="$(cut -f1 "$d/cannot" | sed -n 1p)"
     HSS_WHY="which suites test $first$( [ "$n" -gt 1 ] && printf ' and %s other file(s)' "$(( n - 1 ))") could not be told: no suite can name it alone, or the config does not list it"
+    return 0
+  fi
+  if ! unsure="$(touched_suites_unsure "$d")"; then HSS_WHY="the suites whose libraries could not be read could not be listed"; return 0; fi
+  if [ -n "$unsure" ]; then
+    n="$(grep -c . <<< "$unsure")"; first="$(sed -n 1p <<< "$unsure")"
+    HSS_WHY="whether ${first%%$'\t'*}$( [ "$n" -gt 1 ] && printf ' and %s other suite(s)' "$(( n - 1 ))") read what this pull wrote could not be told: it loads ${first#*$'\t'}, which could not be read here"
     return 0
   fi
   : > "$d/carried"
@@ -14841,9 +14847,6 @@ do_sync(){
 # hook edit costs one or two suites rather than the whole set. That is the difference between this
 # and the pull's full run, and it is what makes holding the lock across it acceptable.
 
-# Which suites cover this file? Asked exactly as test-hook-coverage.sh asks it: a suite covers a hook
-# when the suite's text names it. Written twice, the two would drift, and the send would verify a
-# different set from the one the ratchet calls covered (L263, L41).
 # The whole NAME, not a substring of a line (claude-config#268). `grep -lF` matched a hook whose
 # name is a SUFFIX of another hook's name in every suite that mentions the longer one: `spool.sh`
 # was answered for by five suites that all say `issue-spool.sh` and none of which mention a hook
@@ -14901,13 +14904,45 @@ send_path_in_scope(){
   return 1
 }
 
-send_suites_covering(){   # $1 = a hook's basename -> the suites naming it, one per line
+SSR_WHY=""
+send_suites_reached(){
+  local d="$1" unsure suite lib
+  SSR_WHY=""; : > "$d/pairs"; : > "$d/everywhere"
+  if ! { [ -f "$TOUCHED_SUITES_LIB" ] && . "$TOUCHED_SUITES_LIB" && command -v touched_suites_pick >/dev/null 2>&1; }; then
+    SSR_WHY="lib/touched-suites.sh is missing"; return 1
+  fi
+  if ! git -C "$SYNC_REPO" ls-files > "$d/tree" 2>/dev/null || [ ! -s "$d/tree" ]; then
+    SSR_WHY="the config's list of files could not be read"; return 1
+  fi
+  printf '%s\n' "$2" | awk 'FILENAME == ARGV[1] { there[$0] = 1; next } /\.(sh|py)$/ && ($0 in there)' "$d/tree" - > "$d/changed"
+  awk '/^(payload\/hooks|tests)\/test-[^\/]*\.sh$/' "$d/tree" > "$d/paths"
+  if ! git -C "$SYNC_REPO" -c core.quotePath=false diff --cached --no-renames --diff-filter=D --name-only -- payload/hooks > "$d/gone" 2>/dev/null; then
+    SSR_WHY="the files this send deletes could not be listed"; return 1
+  fi
+  awk '/\.(sh|py)$/' "$d/gone" > "$d/deleted"
+  sort -u "$d/tree" "$d/deleted" > "$d/tree.base"
+  if ! touched_suites_pick "$d" "$SYNC_REPO" "this send" || ! unsure="$(touched_suites_unsure "$d")"; then
+    SSR_WHY="the suites could not be read"; : > "$d/pairs"; : > "$d/everywhere"; return 1
+  fi
+  while IFS="$(printf '\t')" read -r suite lib; do
+    [ -z "$suite" ] || echo "claude-sync: could not tell whether $suite reads what this send changes: it loads $lib, which could not be read, so it is not run here for that" >&2
+  done <<UNSURE
+$unsure
+UNSURE
+  return 0
+}
+
+send_suites_covering(){
   local f suites=()
-  for f in "$SYNC_REPO"/payload/hooks/test-*.sh "$SYNC_REPO"/tests/test-*.sh; do
-    [ -f "$f" ] && suites+=("$f")
-  done
-  [ "${#suites[@]}" -gt 0 ] || return 0
-  grep -lE "$(send_hook_name_pattern "$1")" "${suites[@]}" 2>/dev/null || true
+  {
+    if ! grep -qxF -- "$2" "$3/everywhere"; then
+      for f in "$SYNC_REPO"/payload/hooks/test-*.sh "$SYNC_REPO"/tests/test-*.sh; do
+        [ -f "$f" ] && suites+=("$f")
+      done
+      [ "${#suites[@]}" -eq 0 ] || grep -lE "$(send_hook_name_pattern "$1")" "${suites[@]}" 2>/dev/null || true
+    fi
+    awk -F'\t' -v f="$2" -v repo="$SYNC_REPO" '$2 == f { print repo "/" $1 }' "$3/pairs"
+  } | awk '!seen[$0]++'
 }
 
 # A digest of the hook set this send is about to publish, taken from the INDEX so it is the bytes
@@ -15089,11 +15124,15 @@ send_hook_tests(){
 
   # The shortlist goes to scratch, never into $SYNC_REPO: a tool that leaves a file inside the repo
   # it is about to commit from is one `add -A` away from publishing its own working notes.
-  pairs="$(scratch_file)" || return 0
+  pairs="$(scratch_file)" || die "no scratch file could be made to list the hook suites in, so nothing is sent."
 
   # Every (suite, file) pair this send has to judge, rather than a list of suites. Which files a
   # red suite costs a trip is the whole of #269, and a list of suites alone cannot answer it.
   local loop_input; loop_input="$(git -C "$SYNC_REPO" diff --cached --name-only -- payload/hooks 2>/dev/null)" || true
+  local reached
+  reached="$(scratch_dir)" || { rm -f "$pairs"; die "no scratch folder could be made to pick the hook suites in, so nothing is sent."; }
+  send_suites_reached "$reached" "$loop_input" \
+    || echo "claude-sync: which suites reach a changed hook through a library they source could not be read ($SSR_WHY), so only the suites naming it were chosen" >&2
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in *.sh|*.py) ;; *) continue ;; esac
@@ -15104,7 +15143,7 @@ send_hook_tests(){
       test-*) suite="$SYNC_REPO/payload/hooks/$base"
               [ -f "$suite" ] && printf 'C\t%s\t%s\n' "$suite" "$f" ;;
       run-all-tests.sh) ;;
-      *) out="$(send_suites_covering "$base")"
+      *) out="$(send_suites_covering "$base" "$f" "$reached")"
          if [ -n "$out" ]; then
            while IFS= read -r suite; do
              [ -n "$suite" ] && printf 'C\t%s\t%s\n' "$suite" "$f"
@@ -15121,6 +15160,11 @@ COVERS
   done > "$pairs" 2>/dev/null <<LOOP_INPUT
 $loop_input
 LOOP_INPUT
+  if [ -s "$reached/deleted" ]; then
+    awk -F'\t' -v repo="$SYNC_REPO" 'FILENAME == ARGV[1] { gone[$0] = 1; next } ($2 in gone) { print "C\t" repo "/" $1 "\t" $2 }' \
+      "$reached/deleted" "$reached/pairs" >> "$pairs"
+  fi
+  rm -rf "$reached"
 
   # The whole tree scans (claude-config#809): every declared scan whose scope a changed payload path
   # falls under is paired with each such path, so a red scan holds back exactly what it judged. A
@@ -15156,19 +15200,12 @@ $scans
 SCANS
   fi
 
-  # BOTH NAMES OF A RENAME (claude-config#1915). The listings above detect renames, so a file moved
-  # with its content unchanged is paired by its NEW name only, and that is the right name to find its
-  # suites by. But a red suite then held back only the new name, which the repo never held, and the
-  # removal of the old name went up in the commit: the send published the file's deletion with no
-  # replacement. So the old name is paired with every check the new one is, and the two wait
-  # together. Only checks already paired are named, so this launches no suite a send without a
-  # rename would not.
   local rn_st rn_old rn_new rn_more=""
   local loop_input; loop_input="$(git -C "$SYNC_REPO" -c core.quotePath=false diff --cached -M --name-status -- payload 2>/dev/null)" || true
   while IFS="$(printf '\t')" read -r rn_st rn_old rn_new; do
     case "$rn_st" in R*) ;; *) continue ;; esac
     [ -n "$rn_old" ] && [ -n "$rn_new" ] || continue
-    rn_more="$rn_more$(awk -F'\t' -v n="$rn_new" -v o="$rn_old" '$1 == "C" && $3 == n { print "C\t" $2 "\t" o }' "$pairs" 2>/dev/null)
+    rn_more="$rn_more$(awk -F'\t' -v n="$rn_new" -v o="$rn_old" '$1 == "C" && ($3 == n || $3 == o) { print "C\t" $2 "\t" ($3 == n ? o : n) }' "$pairs" 2>/dev/null)
 "
   done <<LOOP_INPUT
 $loop_input

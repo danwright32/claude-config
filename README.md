@@ -2808,8 +2808,9 @@ runs again, so a run of a few suites never hides a failure the last run found, a
 finished by the next receive, which runs what it left.
 
 Every suite runs instead when the pick cannot be trusted: a file no suite can name alone or one the
-config's own list does not hold, the config's list or the runner's list of suites unreadable, a last
-run that did not pass and kept no list of its suites, or more than half the suites chosen.
+config's own list does not hold, the config's list or the runner's list of suites unreadable, a suite
+that loads a library that cannot be read here (#5690), a last run that did not pass and kept no list
+of its suites, or more than half the suites chosen.
 `claude-sync recheck` and the nightly run always run every suite. When no suite names or reaches
 anything that landed, no suite runs, the closing line says so, and `.hook-tests` is left as it was.
 
@@ -2986,9 +2987,13 @@ direct path ran it, so a hook edited while this Mac was behind went out with the
 suite run here. A held back hook stays untouched in `~/.claude` through the catch up's apply too,
 which treats it as an edit this Mac has not sent yet.
 
-Which suites are relevant is asked exactly as `test-hook-coverage.sh` asks it: a suite covers a hook
-when the suite's text names it. So a send that touches no hook runs nothing, and a hook edit runs one
-or two suites rather than the whole set, which is what makes holding the lock across it acceptable.
+Which suites are relevant is asked as `test-hook-coverage.sh` asks it, a suite covers a hook when the
+suite's text names it, and then by the rule a receive and the merge helper share
+(`hooks/lib/touched-suites.sh`, #5690), which adds the suites that reach the hook through a library
+they source. A deleted or renamed hook picks the suites that reached it at its old name, a suite whose
+library could not be read is named, and a send that can make no scratch folder to pick them in stops
+and says so. So a send that touches no hook runs nothing, and most hook edits run a few suites rather
+than the whole set, which is what makes holding the lock across it acceptable.
 A changed `test-*.sh` is its own relevant suite. A changed hook that NO suite names is still sent,
 with a line saying plainly that nothing verified it, since the coverage ratchet is what gates an
 uncovered hook and a send that ran nothing must not read like one whose suites all passed.
