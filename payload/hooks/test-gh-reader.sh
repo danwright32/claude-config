@@ -96,7 +96,8 @@ check_eq "#4873 past two runners" "3:gh" "$(place 'sudo env GH_REPO=o/x gh pr me
 check_eq "#4873 an option's value that spells the program is not its place" "3:gh" "$(place 'sudo -u gh gh pr merge 7')"
 check_eq "#4873 nor is a folder of that name" "4:gh" "$(place 'env -C /tmp/gh GH_REPO=o/x gh pr merge 7')"
 check_eq "#4873 nor a setting whose value ends in it" "1:gh" "$(place 'GIT_WORK_TREE=/srv/gh gh pr merge 7')"
-check_eq "#4873 a program named by its path" "1:/opt/homebrew/bin/gh" "$(place 'GH_REPO=o/x /opt/homebrew/bin/gh pr merge 7')"
+place_by_path="$(place 'GH_REPO=o/x /opt/homebrew/bin/gh pr merge 7')"
+if [ "$place_by_path" = "1:/opt/homebrew/bin/gh" ]; then ok; else bad "#4873 a program named by its path (expected '1:/opt/homebrew/bin/gh', got '$place_by_path')"; fi
 check_eq "#4873 a reserved word in front is no word of the command" "1:gh" "$(place 'then GH_REPO=o/x gh pr merge 7')"
 check_eq "#4873 a redirection in front is a word in front" "2:gh" "$(place 'GH_REPO=o/x 2>/dev/null gh pr merge 7')"
 check_eq "#4873 a word after the program that spells it moves nothing" "0:gh" "$(place 'gh pr merge 7 --body gh')"

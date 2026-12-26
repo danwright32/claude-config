@@ -420,7 +420,7 @@ chmod -R a-w "$shared_p"
 out="$(publish "$cfg_p" "$st_p" "$shared_p")"; rc=$?
 chmod -R u+w "$shared_p"
 check "a refused push is recorded as failed" test "$rc" -ne 0 -a "$(status_of "$st_p" outcome)" = failed -a "$(shared_head "$shared_p")" = "$headp"
-check "and its reason says the push" has "$(status_of "$st_p" reason)" "push"
+check "and its reason says the push" has "$(status_of "$st_p" reason)" "the push to"
 
 # ==== an error the publisher did not foresee is still recorded as failed ====
 # plugin.json is read with its own refusal, so the malformed file is the marketplace, which only
@@ -556,7 +556,7 @@ now="$(date +%s)"
 quiet_pair "R2: no record, no line" "$cfg_v" "$WORK/no-state" "$now"
 notice "$cfg_p" "$st_p" "$now"
 check "R2: a failed push gives the behind line" notice_says "could not be published"
-check "R2: with the reason" notice_says "push"
+check "R2: with the reason" notice_says "the push to"
 VALIDATE_RC=1 publish "$cfg_v" "$WORK/state-v2" "$(make_shared shared-v2)" >/dev/null
 notice "$cfg_v" "$WORK/state-v2" "$now"
 check "R2: a failed validate gives the behind line" notice_says "could not be published"
