@@ -4782,7 +4782,9 @@ What is read now. Each is a line that ran unasked before where the script change
 Why a second reading at the end, and not a new reading in place. Two builds in place were tried
 and dropped. Reading the command behind the word where the word stood moved the commands after
 it: `git <&- <&3 merge origin/feat`, held by the place of its two halves (rules.ts
-`cutAtDescriptor`), ran, and the #3990 merges behind `noglob` were refused. Reading
+`cutAtDescriptor`), ran, and a merge typed behind `noglob` came back refused, which is not
+the verdict main gives it (#3990 shipped the guard's reading of those merge spellings and
+closed on 2026-12-04, and the build that shipped here leaves that reading as it was). Reading
 it as a substitution lost its folder on every line holding a `cd`. So the reader gives every
 command it gave before, in the same order and with the same words, and puts each second reading
 after the last of them, marked `second` and carrying in `behind` the word it was found by (`-`,
@@ -4891,6 +4893,21 @@ left for #5800, which rebuilds added readings as lines of their own.
   reading keeps its mark as on main, and the two mods that read the mark (the collision guard
   and the goal box) ask whether any command of the line carries it.
 
+The review of that fix (23a4392) found its other edge, by reading: the test now leaves an added
+reading's `cd` out for that reading's own substitutions too, so in
+`noglob bash -c 'cd /w/other; echo $(gh pr merge 12)'` the `gh` is placed in the session's
+folder, where e3b13be left its folder unknown. Run on main's tree, on e3b13be and here over
+1,306 lines (seven words in front, seven moves, ten things inside a substitution, alone and
+beside typed forms): no line held on main runs here, 832 that ran are asked and 10 that ran are
+refused. Main reads nothing behind these words, so it runs every such line. Seven lines that
+e3b13be refused run here as on main, each `cd -; echo $(bash writes.sh)` behind one of the
+seven words, where the same text typed plainly is refused here. Applying a reading's `cd`
+inside that reading and stopping it at the reading's edge needs to know which substitution
+belongs to which reading, which the flat line does not record. Leaving every substitution of
+an added reading unplaced when any added reading holds a `cd`, as e3b13be did, was weighed and
+not built: it lets run the lines this build asks about when the script is found from the
+session's folder. So this is left as it is and listed for #5800.
+
 One over hold of the same class was measured and left with them: a loop inside an added reading
 gives its words to the line itself, so `bash $S/writes.sh; noglob bash -c 'for S in tools; do
 :; done'` is asked here and runs on main.
@@ -4986,7 +5003,10 @@ same line; and a script after a `cd` to a folder only a value names. Three the t
 review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
 variables in different commands filled together, a loop variable used in a setting, and the `&`
 mark on an added reading. Beside them, found while measuring those: a `cd` inside a plain
-`bash -c` text, which main reads as one of the line itself. Two more that main does
+`bash -c` text, which main reads as one of the line itself. And one the review after it named,
+also for #5800: a `cd` inside an added reading is not applied to that reading's own
+substitutions, which are placed in the session's folder
+(`noglob bash -c 'cd app; echo $(bash writes.sh)'` runs on main and here). Two more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
 (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
