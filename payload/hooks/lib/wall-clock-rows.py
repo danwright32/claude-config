@@ -434,7 +434,7 @@ def unscaled_margins(lines):
 
 
 QUIET_PIN = re.compile(r"\bWALL_YARDSTICK_UNIT=[\"']?quiet\b")
-CHILD_FIGURE = re.compile(r"(?:^|[\s(;&|])([A-Za-z_]\w*(?:TIMEOUT|DEADLINE|STALL|CEILING|LIMIT|GRACE|WAIT)\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|)]*)")
+CHILD_FIGURE = re.compile(r"(?:^|[\s(;&|])((?:[A-Za-z_]\w*)?(?:TIMEOUT|DEADLINE|STALL|CEILING|LIMIT|GRACE|WAIT)\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|)]*)")
 
 
 def scaled_with_copies(lines):

@@ -455,12 +455,17 @@ $probe"
   printf '%s\n' '  SUITE_STALL_TIMEOUT=$_raw SUITE_POLL_INTERVAL=1 bash run 2>&1)"'
   printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet SUITE_TIMEOUT=$_k2 bash run 2>&1)"'
   printf '%s\n' 'out="$(SUITE_TIMEOUT=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet TIMEOUT=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet DEADLINE=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet WAIT_S=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet TIMEOUT_SECONDS=4 bash run 2>&1)"'
+  printf '%s\n' 'out="$(WALL_YARDSTICK_UNIT=quiet TIMEOUT=$_k bash run 2>&1)"'
 } > "$TMPROOT/tests/test-quiet.sh"
 probe="$(printf 'tests/test-quiet.sh\n' | python3 "$SCAN" --root "$TMPROOT")"; probe_rc=$?
 probe_lines="$(printf '%s\n' "$probe" | awk -F: 'NF { printf "%s ", $2 }')"
-[ "$probe_rc" = 1 ] && [ "$probe_lines" = "5 7 " ] \
-  && check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" ok \
-  || check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" "exit $probe_rc, lines '$probe_lines' where 5 7 were wanted:
+[ "$probe_rc" = 1 ] && [ "$probe_lines" = "5 7 10 11 12 13 " ] \
+  && check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported, bare TIMEOUT, DEADLINE, WAIT_S and TIMEOUT_SECONDS included; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" ok \
+  || check "#5677 a nested run pinned to the quiet yardstick and handed a deadline its parent did not scale is reported, bare TIMEOUT, DEADLINE, WAIT_S and TIMEOUT_SECONDS included; one handed a figure from wall_scaled, a copy of one, or 0, and an unpinned run, are not" "exit $probe_rc, lines '$probe_lines' where 5 7 10 11 12 13 were wanted:
 $probe"
 _HR='Time::Hi''Res'
 {

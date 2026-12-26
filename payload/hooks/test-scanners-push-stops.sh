@@ -60,6 +60,28 @@ else
   check "#1889 and nothing the hung call started is still running" ok
 fi
 
+harness_given()(
+  export WALL_YARDSTICK_UNIT="$1" SCANNERS_TEST_FIRE_DEADLINE=7
+  H=/dev/null
+  . "$DIR/lib/scanners-suite-harness.sh" > /dev/null 2>&1 || { echo "the harness could not be sourced"; exit 0; }
+  bounded_run(){ GIVEN="$1"; BOUNDED_OUT=""; BOUNDED_RC=0; }
+  fire /dev/null "git push" > /dev/null
+  printf '%s\n' "${GIVEN:-no deadline}"
+)
+_given_quiet="$(harness_given quiet)"; _given_slow="$(harness_given 0.2)"
+[ "$_given_quiet" = 7 ] && [ "$_given_slow" = 35 ] \
+  && check "#5677 the harness gives the gate call its 7 s deadline on a quiet Mac and 35 s under a yardstick reading five times slower" ok \
+  || check "#5677 the harness gives the gate call its 7 s deadline on a quiet Mac and 35 s under a yardstick reading five times slower" "quiet gave ${_given_quiet:-nothing}, five times slower gave ${_given_slow:-nothing}"
+
+NOYARD="$TMPROOT/no-yardstick"; mkdir -p "$NOYARD/lib"
+cp "$DIR/lib/scanners-suite-harness.sh" "$DIR/lib/bounded-run.sh" "$DIR/lib/whole-number.sh" "$DIR/lib/hook-notice.sh" "$DIR/lib/hang-wait.sh" "$NOYARD/lib/"
+printf '%s\n' '#!/usr/bin/env bash' '. "$(dirname "$0")/lib/scanners-suite-harness.sh" || exit 3' "printf 'SUITE-RESULT passed=1 failed=0\n'" > "$NOYARD/test-no-yardstick.sh"
+oNoYard="$(env -u TMPROOT bash "$NOYARD/test-no-yardstick.sh" 2>&1)"; cNoYard=$?
+[ "$cNoYard" = 1 ] && grep -q '^FAIL: test-no-yardstick.sh: lib/wall-yardstick.sh is missing' <<< "$oNoYard" \
+  && grep -q '^SUITE-RESULT passed=0 failed=1$' <<< "$oNoYard" && ! grep -q 'passed=1' <<< "$oNoYard" \
+  && check "#5677 a suite whose harness cannot source lib/wall-yardstick.sh fails loudly rather than running unscaled" ok \
+  || check "#5677 a suite whose harness cannot source lib/wall-yardstick.sh fails loudly rather than running unscaled" "exit=$cNoYard out=$oNoYard"
+
 SLOWBIN="$TMPROOT/slowbin"; mkdir -p "$SLOWBIN"
 cat > "$SLOWBIN/shasum" <<EOF
 #!/usr/bin/env bash

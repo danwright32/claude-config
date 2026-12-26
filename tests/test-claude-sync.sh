@@ -9132,7 +9132,7 @@ check "#152 and it says plainly that there was no progress" \
   "case \"\$_st_hang\" in *'no progress'*) true ;; *) false ;; esac"
 check "#152 and still names the section it stopped in" \
   "case \"\$_st_hang\" in *\"still inside section: == \$_st_fx_hang ==\"*) true ;; *) false ;; esac"
-check "#152 and the ceiling 600s away was not what killed it ($_st_hang_said)" "[ $_st_hang_in_rc = 0 ]"
+check "#152 and the ceiling ${_st_far}s away (600s on a quiet Mac, scaled by this run's yardstick) was not what killed it ($_st_hang_said)" "[ $_st_hang_in_rc = 0 ]"
 
 # The half that matters most, and the one the old total-time deadline got wrong: a run that keeps
 # MOVING is left alone however long it takes. Every section is made to pause, so the run outlasts
