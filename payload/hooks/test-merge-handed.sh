@@ -474,6 +474,17 @@ named_script "ec''ho ( ) { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed 
 printf 'ec\000ho() { "$@"; }\necho %s 7\n' "$MERGE" > "$FEAT/handed-nul.sh"
 saying "bash handed-nul.sh" "handed to echo, " "a merge handed to echo, a script's own function whose name a NUL byte splits, which the shell drops, in a script file"
 rm -f "$FEAT/handed-nul.sh"
+BIG_EARLY="echo() { \"\$@\"; }"$'\n'"$(i=0; while [ "$i" -lt 1700 ]; do printf '# line %s of a long script, padded so the file is larger than a pipe holds at once\n' "$i"; i=$((i + 1)); done)"$'\n'"echo $MERGE 7"
+for big in ignored default plain; do printf '%s\n' "$BIG_EARLY" > "$FEAT/handed-big-$big.sh"; done
+[ "$(wc -c < "$FEAT/handed-big-ignored.sh")" -gt 100000 ] && pass || fail "the long script was not built past 100 KB"
+set -o pipefail
+trap '' PIPE
+saying "bash handed-big-ignored.sh" "handed to echo, " "a merge handed to echo, a function defined on the first line of a script over 100 KB, read under pipefail with the broken pipe signal ignored"
+trap - PIPE
+saying "bash handed-big-default.sh" "handed to echo, " "the same, read under pipefail with the broken pipe signal as the suite found it"
+set +o pipefail
+saying "bash handed-big-plain.sh" "handed to echo, " "the same, read without pipefail"
+rm -f "$FEAT/handed-big-ignored.sh" "$FEAT/handed-big-default.sh" "$FEAT/handed-big-plain.sh"
 ps__forget
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
 ps__forget

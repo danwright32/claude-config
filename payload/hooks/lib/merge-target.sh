@@ -1538,13 +1538,13 @@ mt__fn_file_defs() {  # $1.. = the script files, by their whole paths
     { line = held $0; joined = (held != ""); held = "" }
     sub(/\\$/, "", line) { held = line; next }
     joined && hit(line) { found = 1; exit }
-    END { if (!found && held != "" && hit(held)) found = 1; exit found ? 0 : 1 }'
+    END { if (!found && held != "" && hit(held)) found = 1; exit found ? 3 : 0 }'
   MT__FN_FILE_DEFS=" "
   for f in "$@"; do
     [ -r "$f" ] || { MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; }
-    LC_ALL=C tr -d '\000' < "$f" 2>/dev/null | MT_FN_DEF_RE="$re" LC_ALL=C awk "$search" 2>/dev/null
-    [ "$?" -ne 1 ] || continue
-    text="$(cat "$f" 2>/dev/null)" || { MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; }
+    text="$(LC_ALL=C tr -d '\000' 2>/dev/null < "$f")" || { MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; }
+    MT_FN_DEF_RE="$re" LC_ALL=C awk "$search" 2>/dev/null <<< "$text"
+    [ "$?" -ne 0 ] || continue
     ps__read "$text"
     if [ "$?" -eq 1 ]; then MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; fi
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
