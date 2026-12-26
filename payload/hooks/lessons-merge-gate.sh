@@ -122,15 +122,7 @@ deny() {
   exit 0
 }
 
-# THE READINGS OF SCRIPT FILES ARE THE MERGE GATES' TO WRITE, AND SO IS THEIR KEY (claude-config#4337).
-# The same calls are refused the folder of the readings and the key beside it, followed on disk the
-# same way. A reading put there any other way is not taken either: a gate takes only one that ends
-# in a code worked out with the key (lib/merge-reading-share.py). So this too is a tripwire: it
-# reads what a call names, and a path a program builds as it runs is not named.
-#
-# Returns 0 having judged the call (it exits when it refuses), 1 when the payload is not such a
-# call or could not be read as one; a call it returns 1 for goes on to be read as a command.
-lm_write_tool_judged() {  # $1 = the payload
+lm_write_tool_judged() {
   local row tool target folder ran lands
   command -v jq >/dev/null 2>&1 || return 1
   row="$(printf '%s' "$1" | jq -r '[(.tool_name // "" | strings), ((.tool_input.file_path // .tool_input.notebook_path // "") | strings), (.cwd // "" | strings), ((.tool_input.command // "") | tostring | length | tostring)] | join("\u001f")' 2>/dev/null)" || return 1

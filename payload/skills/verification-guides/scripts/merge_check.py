@@ -959,6 +959,11 @@ class _Verdict:
                         "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), told))
             if edits:
                 self.edits[name] = [dict(e, area=name) for e in edits]
+            elif met_rewrites(rec):
+                self.add("check-edit-untried", name, "%s shows the app meeting this pull request's new wording of %s, which"
+                         " is Dan's to approve, and something else in it did not pass, so he is not asked on it. Settle what"
+                         " did not pass, then run %s again at the new head" % (
+                             at, ", ".join(e["id"] for e in met_rewrites(rec)), name))
         if guide is not None:
             mine = {c["id"]: c["text"] for c in rec["checks"]}
             missing = [c["id"] for c in guide["checks"] if c["id"] not in mine]
@@ -1676,10 +1681,20 @@ def settled_by_its_note(rec):
     return {p["id"] for p in rec.get("proposed") or [] if p["new"] is None or p["result"] == "pass"}
 
 
+def rewrites_of_failed(rec):
+    tried = {p["id"]: p for p in rec.get("proposed") or []}
+    return [(c, tried[c["id"]]) for c in rec["checks"]
+            if c["result"] != "pass" and c["id"] in tried and tried[c["id"]]["old"] == c["text"]]
+
+
+def met_rewrites(rec):
+    return [{"id": c["id"], "old": p["old"], "new": p["new"], "was": c["result"]}
+            for c, p in rewrites_of_failed(rec) if p["result"] == "pass"]
+
+
 def rewritten(rec):
     fails = [c for c in rec["checks"] if c["result"] != "pass"]
-    tried = {p["id"]: p for p in rec.get("proposed") or []}
-    ours = [(c, tried[c["id"]]) for c in fails if c["id"] in tried and tried[c["id"]]["old"] == c["text"]]
+    ours = rewrites_of_failed(rec)
     why = {}
     for c, p in ours:
         if p["new"] is None:
@@ -1691,7 +1706,7 @@ def rewritten(rec):
             why[c["id"]] = ". The run could not reach the new wording of %s either: %s" % (c["id"], p["note"])
         else:
             why[c["id"]] = ". The app meets this pull request's new wording of %s" % c["id"]
-    met = [{"id": c["id"], "old": p["old"], "new": p["new"], "was": c["result"]} for c, p in ours if p["result"] == "pass"]
+    met = met_rewrites(rec)
     whole = len(met) == len(fails) and all(d["result"] == "pass" for d in rec["done_when"])
     return met if whole else [], why
 

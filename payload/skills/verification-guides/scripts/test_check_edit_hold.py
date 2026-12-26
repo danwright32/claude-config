@@ -84,8 +84,15 @@ class AnEditedCheckTheAppNowFails(unittest.TestCase):
     def test_he_is_never_asked_while_another_check_fails(self):
         rec = failing()
         rec["checks"][1].update(result="fail", blame="code")
-        self.f.comments = [tm.comment(rec)]
-        self.assertEqual(tm.kinds(self.f.judge()), ["failing-record"])
+        done = failing()
+        done["done_when"][0].update(result="fail")
+        for what, record in (("another check", rec), ("a done when item", done)):
+            for mode in ("block", "warn"):
+                with self.subTest(what, mode=mode):
+                    self.f.areas["mode"] = mode
+                    self.f.comments = [tm.comment(record)]
+                    out = self.f.judge()
+                    self.assertEqual((out.get("decision"), tm.kinds(out)), ("refuse", ["check-edit-untried", "failing-record"]))
 
     def test_a_run_with_another_fault_is_no_run_to_ask_him_on_and_the_merge_is_held_for_a_new_one(self):
         self.f.receipt(tm.RID, tm.HEAD, egress={"verdict": "unmeasured", "why": "no monitor"})

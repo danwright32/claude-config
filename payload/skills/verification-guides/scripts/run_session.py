@@ -3132,7 +3132,11 @@ def drive(rid, area, args):
             say("verification: the test connection %s this drive call could not be made or recorded: %s" % (side, why))
 
     test_connection("before")
-    code = run_drive_helper(rdir, wrap, doc["commands"]["drive"] + ' "$@"', args, cwd=rec["worktree"], env=env)
+    try:
+        code = run_drive_helper(rdir, wrap, doc["commands"]["drive"] + ' "$@"', args, cwd=rec["worktree"], env=env)
+    except v.VerificationError:
+        test_connection("after")
+        raise
     test_connection("after")
     line = json.dumps({"at": v.utc_now(), "area": area, "args": list(args), "exit": code}) + "\n"
     # First in the run's own log, which the monitor counts, then in the copy a reader of the receipt

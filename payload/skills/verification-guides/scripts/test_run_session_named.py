@@ -181,6 +181,22 @@ class NamedBeforeItRunsTests(RunOnDisk):
             run_session.run_drive_helper(self.rdir, [], self.command, (), cwd=self.tmp.name)
         self.assertFalse(os.path.exists(self.ran))
 
+    def test_a_drive_call_whose_helper_was_never_run_is_closed_in_the_ledger(self):
+        rid, sides = os.path.basename(self.rdir), []
+        with open(run_session.kept(self.rdir, run_session.AREAS), "w") as f:
+            json.dump({"commands": {"drive": self.command}}, f)
+        rec = dict(self.rec, areas=["invoices"], run_mark="0" * 32)
+        wrap = {"sandbox": ["/usr/bin/env"], "ledger": self.tmp.name, "beats": True}
+        with self.unnamed(), mock.patch.object(run_session.v, "receipt_dir", return_value=self.rdir), \
+                mock.patch.object(run_session, "update_receipt", return_value=rec), \
+                mock.patch.object(run_session, "supervisor_alive", return_value=True), \
+                mock.patch.object(run_session.egress, "drive_wrap", return_value=wrap), \
+                mock.patch.object(run_session.egress, "drive_beat", side_effect=lambda *a: sides.append(a[-1])), \
+                self.assertRaisesRegex(run_session.v.VerificationError, "could not name it"):
+            run_session.drive(rid, "invoices", [])
+        self.assertEqual(sides, ["before", "after"])
+        self.assertFalse(os.path.exists(self.ran))
+
     def test_a_drive_helper_is_named_and_its_exit_comes_back(self):
         self.assertEqual(run_session.run_drive_helper(self.rdir, [], 'exit "$1"', ("7",), cwd=self.tmp.name), 7)
         self.assertEqual([m["whose"] for m in self.on_disk()["members"]], ["run"])
