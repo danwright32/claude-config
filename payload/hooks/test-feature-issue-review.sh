@@ -80,7 +80,7 @@ needs=(
   "priority-p0"                     # the scale is spelled out, not assumed
   "priority-p2"
   "priority-p4"
-  "[p2, tech-debt, NEW Backlog grouping, moves #241 #242]"  # a new milestone is SHOWN as new, with what it moves
+  "[priority, categories, milestone]"
   "Ungrouped"                       # the catch-all is still offered
   "milestone-candidates.sh"         # the backlog is READ before a milestone is chosen
   "READ THE TITLES"                 # the score ranks the shortlist, the reader decides (#265)
@@ -88,14 +88,19 @@ needs=(
   "CLOSE-MATCH"                     # and one whose title shares nothing still has to be read
   "CHECK THOSE BEFORE FILING"       # which only works if the lines are actually read
   "2 OR MORE issues would go into it at once"  # the bar for opening a new milestone
-  "--create-approved"               # which only happens after Dan selects it
+  "--create-approved"
   "--for-issues <n>"                # and the cluster size is stated, because the script now enforces it
   "gh issue edit"                   # and the siblings actually get moved
   "plan-council"                    # planning a feature still belongs there
   "ensure-priority-labels.sh"       # how to make the labels exist
   "severity:*"                      # the retired scale is named as retired
   "NAMING.md"                       # points at the shared rule
-  "AskUserQuestion"                 # the picker, not prose
+  "FILE THEM YOURSELF, no picker"
+  "Decided for you"
+  "Already filed, or already turned down"
+  "that failed to file, or waits on me"
+  "Exit 6: file nothing, keep it (5)"
+  "issue-spool.sh note . \"<it>\" \"<you>\" \"\" kept"
   "claude-suggested"                # the forbidden attribution label
   "EVERY area label that genuinely applies"  # labels are many per issue, not one
   "STARTING POINT, not a closed set"         # the vocabulary is guidance, not a cage
@@ -312,9 +317,6 @@ grep -qF "$MARKER" "$named" 2>/dev/null \
   && check "the findings file holds the finding that was spooled" ok \
   || check "the findings file holds the finding that was spooled" "[$named] does not contain it"
 
-# The finding must SURVIVE the review. Reading does not consume the spool: a review
-# that is read and then interrupted has to leave the finding for the next one, and
-# only `clear` (after the picker is answered) files it away.
 bash "$DIR/lib/issue-spool.sh" has-findings "$FIND_PROJ" "$TRANSCRIPT" >/dev/null 2>&1 \
   && check "the finding is still pending after the review carried it" ok \
   || check "the finding is still pending after the review carried it" "the spool no longer holds it"
@@ -679,7 +681,7 @@ if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; the
   [ "$cap_shown" -gt 0 ] && [ "$cap_shown" -lt 150 ] \
     && check "#4323 the capped review shows some of the 150 and not all" ok \
     || check "#4323 the capped review shows some of the 150 and not all" "shown=$cap_shown"
-  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the picker was open" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
+  bash "$DIR/lib/issue-spool.sh" note "$CAP_PROJ" "r4323 arrived while the review was filing" "test-suite" "$TRANSCRIPT" >/dev/null 2>&1
   cap_line="$(clear_line_of "$cap_file")"
   cap_said="$(eval "$cap_line" 2>&1)"
   cap_raw="$(bash "$DIR/lib/issue-spool.sh" raw "$CAP_PROJ" "$TRANSCRIPT" 2>/dev/null)"
@@ -687,9 +689,9 @@ if named_file_ok "#4323 a capped review writes a findings file" "$cap_file"; the
   [ "$cap_left" = "$(( 150 - cap_shown ))" ] \
     && check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" ok \
     || check "#4323 the review's clear line leaves pending the $(( 150 - cap_shown )) it did not show" "pending=$cap_left said=${cap_said:0:500}"
-  holds "$cap_raw" "arrived while the picker was open" \
-    && check "#4323 and a finding that arrived while the picker was open survives it" ok \
-    || check "#4323 and a finding that arrived while the picker was open survives it" "said=${cap_said:0:400}"
+  holds "$cap_raw" "arrived while the review was filing" \
+    && check "#4323 and a finding that arrived while the review was filing survives it" ok \
+    || check "#4323 and a finding that arrived while the review was filing survives it" "said=${cap_said:0:400}"
 fi
 
 # A record written before records carried their project key is attributed by its `cwd`, which the

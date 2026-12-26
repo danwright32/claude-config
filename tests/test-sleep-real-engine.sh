@@ -626,8 +626,8 @@ MORNING="$(python3 -c "$MORNING_prog" "$HOME/.claude/projects" "$S3" </dev/null)
 [ -n "$MORNING" ] && check "/wake submits the morning instruction as a turn of its own (#837)" ok \
   || check "/wake submits the morning instruction as a turn of its own (#837)" "no turn holding 'Dan is up' in the waking session's transcript; results: $(head -c 300 "$WORK/s3.jsonl.summary")"
 grep -q '1.1 danwright32/sleepdemo: Add goodbye.txt' <<<"$MORNING" \
-  && check "and it offers the worker's proposed issue for the morning picker" ok \
-  || check "and it offers the worker's proposed issue for the morning picker" "$(head -c 400 <<<"$MORNING")"
+  && check "and it offers the worker's proposed issue to the session that files it" ok \
+  || check "and it offers the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
 # Dan never reads the report, so the morning has the waking session read the whole night's report
 # and judge it for him (#4613); the file it names exists and holds the night.
 NIGHT_REPORT="${NOTES%.jsonl}.report.md"

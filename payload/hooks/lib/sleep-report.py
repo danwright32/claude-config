@@ -43,9 +43,7 @@ mods/scope-modes/hooks/sleep.ts; this script is handed a record and writes for i
 Every render also writes notes/<generation>.needs.json beside the notes (#1665): the rows of the
 whole night's Needs a look and Parked and failed, from the same build that wrote the report, each
 Parked and failed row with the `by`, `repo` and `cwd` of its note, and `final` true only from the
-wake render. The scope modes mod reads it when sleep ends and puts each row to Dan in a picker
-(hooks/wake.ts, needsIn), since on 2026-10-24 those two sections reached him only if a session
-happened to read the report.
+wake render.
 
 Every other phase writes through sleep_note in lib/sleep.sh, never this file's notes directly.
 
@@ -83,8 +81,7 @@ report knows, and the fields each reads (every other field is kept, and shown no
   save       files, rule                    a save ask before saving held for Dan (#841)
   issue      repo, title, priority?, labels?, milestone?, text
                                             a proposed issue (nothing is filed overnight): priority
-                                            p0 to p4, labels a list; offered at wake in the end of
-                                            turn review's picker with all three (#837)
+                                            p0 to p4, labels a list (#837)
   lesson     text                           a proposed lesson, the rule word for word: offered
                                             at wake in the durable lesson picker (#837)
   finding    repo?, text                    anything else noticed
@@ -1115,10 +1112,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
         out.extend(tail)
         out.append("")
 
-    # A merge that deployed overnight is live for customers before anyone reads this, so how each
-    # deploy ended leads the report (#4920). A night with no such merge has no such section. The
-    # rows that ask something of Dan lead what the morning puts to him too, which is where he reads
-    # the night (#4613); they are rows of this section alone, so each is on the page once.
     deploy_look = [d["text"] for d in deploys or [] if d["look"]]
     if deploys:
         section("Overnight deploys", [d["text"] for d in deploys])
@@ -1172,14 +1165,11 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     # check that did not run, said as such, never read as a quiet night (L13).
     if final and not any(n["kind"] in CHECK_KINDS for n in notes):
         look.insert(0, "The overnight check left no record that it ran, so what was done on GitHub overnight was not read.")
-    # A limit reached overnight needs Dan (#4613): he no longer reads the report, so it is a row
-    # the morning puts to him, never only a line under Limits and usage.
     peak = limit_peaks(notes)
     for k in limit_order(peak):
         pct, by, at = peak[k]
         if pct >= 100:
             look.append("Limit reached overnight: %s at %s%% (%s at %s)." % (LIMIT_NAMES.get(k, k), "%g" % pct, short(by), et_time(at)))
-    # A lasting save refused overnight waits on Dan's decision by definition, so it is a row too.
     for n in notes:
         if n["kind"] == "save":
             look.append("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"))
@@ -1199,8 +1189,6 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     if needs is not None:
         needs.extend({"section": "look", "text": t} for t in look)
 
-    # What the morning pickers will offer (#3056): a note that says itself it asks nothing is left
-    # out, and one question noted twice is listed once.
     def asked_at(q):
         # Where it was asked: the repo and issue a worker named, else the folder the mod noted (#841).
         at = where(q) if q.get("repo") else (q.get("cwd") or "a session that did not say where")
@@ -1883,10 +1871,6 @@ def needs_path(notes_file):
 
 
 def _write_needs(path, record, rows, final, now):
-    """The whole night's Needs a look and Parked and failed rows, as one JSON file the scope modes
-    mod reads when sleep ends, so each is put to Dan rather than left in the report. Written at
-    every render, whole, from the build that wrote the report; `final` says whether it was the wake
-    render, before which Needs a look lacks what only the end of the night can show."""
     body = {"v": 1, "generation": record.get("generation"), "final": bool(final), "at": now, "rows": rows}
     _write(needs_path(path), json.dumps(body, ensure_ascii=False) + "\n", "what the report says needs Dan")
 

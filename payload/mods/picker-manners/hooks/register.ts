@@ -1,8 +1,9 @@
 import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
-import { cutCall } from './mod-kit/hold.ts'
+import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, heldToReadable, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, refusal, unreadRefusal, withoutNeeds } from './pickers.ts'
+import { interviewRunning } from './mod-kit/needsdan.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -37,6 +38,16 @@ import { sameCall } from './mod-kit/morningpicker.ts'
 
 const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 
+const saidRef = { plugin: 'picker-manners', key: 'said' } as const
+const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
+const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
+const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
+
+const INTERVIEW_NOTE = [
+  '# An interview Dan asked for is running',
+  'Put every question of it to him with AskUserQuestion, one at a time, with your recommended answer marked, and wait for his choice. Never take your own recommendation for him and never list an interview question under "Decided for you", whatever any other rule says. What the code or the data can answer you still look up. It ends when a job is started, or three hours after his last answer.',
+].join('\n')
+
 const QUIET_NOTE = [
   '# Next issue pickers are off',
   'Dan turned off next issue pickers for this session. Offer next issues as a plain list, never as a picker, whatever any other rule says, until he runs /pickers on.',
@@ -57,6 +68,55 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
     }
     return false
   }
+}
+
+let toldNotKept = false
+const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
+  try {
+    const said = (await $.state.get(saidRef)).value ?? []
+    const now = withSaid(said, text)
+    if (now !== said) await $.state.set(saidRef, now)
+  } catch (err) {
+    if (toldNotKept) return
+    toldNotKept = true
+    $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+  }
+}
+
+const keepTyped = async ($: EngineInterface, questions: readonly { question?: unknown; options?: readonly { label?: unknown }[] }[], r: unknown): Promise<void> => {
+  const { answers, response } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown } }).result ?? {}
+  if (typeof response === 'string' && response.trim()) await keepSaid($, response)
+  for (const q of questions) for (const words of typedIn(answers?.[String(q.question ?? '')], (q.options ?? []).map(o => String(o.label ?? '')))) await keepSaid($, words)
+}
+
+const interviewHeard = async ($: EngineInterface): Promise<void> => {
+  try {
+    await $.state.set(interviewAtRef, await $.clock.now())
+  } catch {
+    await $.state.set(interviewAtRef, Number.POSITIVE_INFINITY)
+  }
+}
+
+const interviewNow = async ($: EngineInterface): Promise<'running' | 'over' | 'none'> => {
+  const started = (await $.state.get(interviewRef)).value ?? false
+  if (!started) return 'none'
+  try {
+    return interviewRunning(started, (await $.state.get(interviewAtRef)).value, await $.clock.now()) ? 'running' : 'over'
+  } catch {
+    return 'running'
+  }
+}
+
+const heAnswered = (r: unknown): boolean => {
+  const { answers, response, afkTimeoutMs } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown; afkTimeoutMs?: unknown } }).result ?? {}
+  return afkTimeoutMs === undefined && [response, ...Object.values(answers ?? {})].some(a => (typeof a === 'string' ? a.trim() !== '' : Array.isArray(a) && a.length > 0))
+}
+
+const setInterview = async ($: EngineInterface, running: boolean): Promise<void> => {
+  if (running) await interviewHeard($)
+  if (((await $.state.get(interviewRef)).value ?? false) === running) return
+  await $.state.set(interviewRef, running)
+  $.ui.invalidate('prompt.section')
 }
 
 // #1279, Dan 2026-10-17: a question Dan is asked about an issue (owner/name#N, or issue #N in this
@@ -222,9 +282,14 @@ export const register: Register = on => {
       morning,
     })
     if (why) return { deny: why }
+    if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
     // The guards that worded its questions judge and record them, each its own, so this mod writes
     // none of it onto an issue and adds none of it open for /sleep to ask again.
-    if (morning) return next(e)
+    if (morning) {
+      const asked = await next(e)
+      await keepTyped($, e.questions ?? [], asked)
+      return asked
+    }
     let question = String(e.questions?.[0]?.question ?? '')
     let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
@@ -268,9 +333,15 @@ export const register: Register = on => {
         }
       }
     }
-    const unstated = needsFault(e.questions ?? [], e.metadata)
-    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unstated }
+    const interview = await interviewNow($)
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
+    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+      if (interview !== 'over') return { deny: unstated }
+      await setInterview($, false)
+      return { deny: `${unstated} ${INTERVIEW_OVER}` }
+    }
     const r = await next(sent)
+    if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
@@ -281,6 +352,7 @@ export const register: Register = on => {
     const answer = picked !== null && leavesUnanswered(picked) ? null : picked
     // #1775: an item added open carries the answers the dialog offered, so /sleep offers them too.
     const choices = (e.questions?.[0]?.options ?? []).map(o => String(o.label ?? ''))
+    await keepTyped($, sent.questions ?? [], r)
     if (r.deny || !question) return r
     // #2253: the design round guard counts only its own picker, so a question in its words asked
     // without its source is never written onto the issue, where a checked box reads as settled.
@@ -347,6 +419,7 @@ export const register: Register = on => {
   // (#1135). A plugin's prompt, a handoff's opening one included, a peer's or a notice is not his.
   on('prompt.submit', async ($, e, next) => {
     if (!(await dansWords($, e.origin))) return next(e)
+    await keepSaid($, e.text)
     if (asksQuiet(e.text) && !(await $.state.get(quietRef)).value) {
       await $.state.set(quietRef, true)
       $.ui.invalidate('prompt.section')
@@ -355,14 +428,44 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Claude reads this for as long as next issue pickers are off, so an offer it would make from
-  // CLAUDE.md's issue loop rule, which carries no next-issue tag for the refusal to see, is a plain
-  // list too (spec #615 point 4: this overrides the loop rule for that session only). The section is
-  // assembled afresh for every request, so a compaction keeps it.
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
-    if (!(await $.state.get(quietRef)).value) return r
-    return { text: r.text ? `${r.text}\n\n${QUIET_NOTE}` : QUIET_NOTE }
+    const notes = [(await $.state.get(quietRef)).value ? QUIET_NOTE : '', (await interviewNow($)) === 'running' ? INTERVIEW_NOTE : ''].filter(Boolean)
+    return notes.length ? { text: [r.text, ...notes].filter(Boolean).join('\n\n') } : r
+  })
+
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const r = await next(e)
+    const { agentId, skill } = e as { agentId?: unknown; skill?: unknown }
+    if (agentId === undefined && r.deny === undefined && asksToBeInterviewed(skill, (await $.state.get(saidRef)).value ?? [])) await setInterview($, true)
+    return r
+  }).catch(watchesOnly)
+
+  const jobStarting = new Set<string>()
+  on('session.append', { door: 'response' }, async ($, e, next) => {
+    if (e.agentId === undefined)
+      for (const b of e.message.content) {
+        const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
+        if (call.type === 'tool_use' && typeof call.id === 'string' && startsJob({ ...call.input, tool: call.name })) jobStarting.add(call.id)
+      }
+    return next(e)
+  }).catch(watchesOnly)
+
+  on('session.append', { door: 'tool-result' }, async ($, e, next) => {
+    const started = e.message.content.filter(b => {
+      const r = b as { type?: unknown; tool_use_id?: unknown; is_error?: unknown }
+      return r.type === 'tool_result' && jobStarting.delete(String(r.tool_use_id)) && r.is_error !== true
+    })
+    if (started.length) await setInterview($, false)
+    return next(e)
+  }).catch(watchesOnly)
+
+  on('command.run', async ($, e, next) => {
+    const his = await dansWords($, e.origin)
+    if (his) await keepSaid($, String(e.args ?? ''))
+    const r = await next(e)
+    if (his && isInterview(e.command)) await setInterview($, true)
+    return r
   })
 
   on('command.run', { command: 'pickers' }, async ($, e) => {

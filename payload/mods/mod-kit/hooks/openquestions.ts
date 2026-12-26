@@ -234,13 +234,10 @@ export const openQuestionsIn = (body: string): { found: boolean; open: string[] 
   return { found: true, open }
 }
 
-/**
- * The body with the question in its section: added as an open item, or checked off with its answer
- * and date (ET) when one is given. A question already there, open or answered, is left as it is
- * unless this answers an open one, so asking twice adds nothing twice. A body with no section gets
- * one, before its session line when it ends with one. An item added open carries the `choices` the
- * question was asked with (#1775), as itemChoices reads them, so /sleep offers the same answers.
- */
+const SETTLED_MARK = ', settled without asking Dan'
+export const asSettled = (answer: string): string => `${answer}${SETTLED_MARK}`
+const isSettled = (item: string): boolean => item.trimEnd().endsWith(`${SETTLED_MARK})`)
+
 export const withQuestion = (body: string, question: string, answered?: { answer: string; date: string }, choices: readonly string[] = []): string => {
   const q = oneLine(question)
   const item = answered ? `- [x] ${q} (answered ${answered.date} ET: ${oneLine(answered.answer)})` : `- [ ] ${q}${choicesSuffix(choices)}`
@@ -263,7 +260,8 @@ export const withQuestion = (body: string, question: string, answered?: { answer
     const m = code[i] ? null : BULLET.exec(lines[i] as string)
     if (!m || wordsOf(m[2] ?? '') !== q) continue
     const isOpen = m[1] !== 'x' && m[1] !== 'X'
-    if (answered && isOpen) lines[i] = item
+    const givesWay = isSettled(m[2] ?? '') && !isSettled(item)
+    if (answered && (isOpen || givesWay)) lines[i] = item
     return lines.join(eol)
   }
   // Placed after the section's last item, or in place of None, or right under the heading.

@@ -27,6 +27,7 @@ leave-import	LESSONS-INDEX-*	A Mac with no lessons core set imports the whole li
 carry	General Behavior	The rule on giving times in Eastern time governs a reader's notes and report.
 drop	General Behavior	When given a multi part request	It says to outline a plan and wait for approval. A reader's brief is its approval and it has nobody to wait for.
 drop	General Behavior	Ask Dan only what needs him	A reader cannot ask Dan anything and changes nothing. What needs deciding goes in its report.
+drop	General Behavior	An interview he asks for	This type cannot ask Dan anything, so it runs no interview.
 drop	General Behavior	Whenever you ask what to do next	A reader cannot show a picker. Its questions go in its report.
 carry	Driving Dan's Machine (keyboard, mouse, screen)	A reader has the Claude in Chrome tools, so it must know that keystrokes, clicks and focus changes need Dan told first, which for a reader means it does not make them.
 carry	Slack: drafts only, never send	The standing rule that nothing is ever sent to Slack is kept, though this type has no Slack tools.
