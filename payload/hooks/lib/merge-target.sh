@@ -3572,13 +3572,6 @@ mt__script_pushes() {  # $1 = the script file, $2 = the folders it is run in, 0x
 # backslash, no `${` and no `#`: there every bracket in it is one the shell reads. Anywhere else
 # each word is taken as a name.
 #
-# For such a file two things this reading cannot read are left unjudged where they were refused:
-#
-#   a push whose folder begins with a variable of the file's own, when every push of the file
-#   stands in one (mt__push_all_fixture, mt__push_folder_var);
-#   a subcommand of git that is all the arguments of the function it stands in, written in
-#   braces, `git -C "$1" "${@:2}"` (mt__push_own_words).
-#
 # Everything else of the file is read as any script's is: a push whose folder can be read is
 # judged by the checkout, and a folder that a command substitution names, one the shell or the
 # script's own place names, a variable beneath a folder written out, a folder written out that is
@@ -5142,18 +5135,6 @@ mt__push_lettered() {  # $1 = a text
   [[ "$1" =~ $re ]]
 }
 
-# Does the command hand a push to something no gate reads (claude-config#5432)? Each form is
-# refused by name and never judged, since which folder such a push runs in is not known:
-#
-#   git's own words behind a program no reading names (`arch -arm64 git push origin HEAD:main`,
-#   `g() { "$@"; }; g git push origin HEAD:main`, `su - me -c "git push origin HEAD:main"`), read
-#   as mt__handed_at reads a merge's;
-#   the word push among the words a function is called with, where the function runs the words
-#   it is called with (mt__fn_scan: `g() { git -C "$1" "$@"; }; g . push origin HEAD:main`);
-#   a subcommand of git that is a variable, where the command or the script gives that name the
-#   plain value push (`SUB=push` beside `git -C "$1" $SUB origin HEAD:main`). A typed command's
-#   names are filled in by mt__push_route, and a script's are not (mt__script_pushes), so this
-#   is what reads the script.
 MT__PUSH_HANDED_OWN=0
 MT__PUSH_PROTOCOL=""
 mt__push_names_protocol() {
