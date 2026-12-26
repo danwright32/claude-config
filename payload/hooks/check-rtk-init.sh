@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that runs `rtk init` (claude-config#1468).
 #
 # WHY. Measured in claude-config#1446, in a throwaway HOME holding a copy of this config's hook:
@@ -20,10 +21,6 @@
 # print help and exit. Only when every other word is one of a few that write nothing (-g, --global,
 # --codex, -v, --verbose): `--show` beside a flag that writes is refused, erring toward the hook.
 #
-# When it cannot read the command (no python3, lib/push-scope.sh or lib/shell-words.py missing, a
-# payload nothing can read) and the text names both rtk and init, it refuses, saying it could not
-# judge: what is at stake is the hook itself, and a reader that is missing must not read as a
-# command that is safe (L42, L98). A command naming neither passes before anything is loaded.
 #
 # Override, explained to Dan first and never silently: SKIP_RTK_INIT_CHECK=1 as an inline prefix on
 # the command, good for that one command.
@@ -74,8 +71,6 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 command -v python3 >/dev/null 2>&1 \
   || not_judged "python3 is not on PATH, and the command's words are read with it"
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
-# parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).

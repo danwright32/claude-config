@@ -14978,6 +14978,29 @@ what, with exit 2; any other `HOLD` exits 3, and `FREE` exits 0, so `mac-hold.sh
 run only on `FREE` (claude-config#5168). Nothing waits on it by itself: `run-all-tests.sh` and the
 push scanners do not read it.
 
+### Which pre-command check ran long (#5688)
+
+When Claude Code ends a hook at its limit it says only "[command hook 38]: timed out", a place in
+its own list of hooks that names no file. So every hook registered before a Bash command sources
+`hooks/lib/hook-time.sh` on its second line, and each run adds one line to
+`~/.claude/state/hook-times.tsv`: when it started, the hook's file name, how long it ran in
+milliseconds counted from the hook process's own start, the strictest timeout settings.json gives
+it, and the one minute load average when it ended. The command is never written. The timing runs
+in a separate Perl process the hook does not wait on, which ends when the hook's process does,
+killed or not. The file is moved to `hook-times.tsv.1` past 256 KB, so the two hold the last few
+thousand runs. Nothing is recorded where no settings.json sits above the hooks folder (the
+repository's `payload/`), or with `HOOK_TIME_OFF=1`. To see which checks come near their limit:
+
+```bash
+perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
+```
+
+It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
+longest run passed a third of its limit. `test-hook-time.sh` refuses a hook registered for Bash
+that does not source the helper. `test-hook-time-supervised.sh` drives the two gates that supervise
+their own run (`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and
+refuses one that hangs or answers differently with it on.
+
 ### Measuring the section time budget's margin
 
 The sync suite fails a run whose sections add up past a fraction of the ceiling (#492). The margin

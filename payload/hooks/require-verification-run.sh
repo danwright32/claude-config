@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Refuse a pull request merge unless every area it touches has a passing verification run at the
 # head being merged (claude-config#1529).
@@ -82,9 +83,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# Before every Bash command, so the commonest case leaves here before anything is loaded: a payload
-# in which the first filter finds no route to a merge (lib/merge-first-words.sh says which
-# payloads it sends on).
 # shellcheck source=lib/merge-first-words.sh
 { . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
   # Without the filter nothing says which commands the reader is worth loading for. A payload
@@ -130,9 +128,6 @@ if ps_reader_missing jq python3; then
   esac
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
-# through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
   || mt_unparsed_refuse "$payload" require-verification-run.sh ALLOW_UNVERIFIED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
