@@ -1211,11 +1211,11 @@ and open to his correction.
   itself, only at its next new Remote Control entry under another account (#5752).
 - A new Remote Control entry gets the name again (#5752, Dan's pick on 2026-12-25: every new entry,
   after an account switch or a plain reconnect). After an account switch the name shows on this Mac
-  only: Claude Code sends no title for a conversation that belongs to another account, so that
-  account's list shows "Chat on" and the computer's name (measured on 2.1.358, 2026-12-25: 4 such
-  entries kept that title, 2 of them through a `/rename` and 1 through `--name`, while a session
-  that belonged to the account took its new name). Under another account a name the mod or Claude
-  Code made is made fresh, with one Haiku call and no retry, and a name Dan typed keeps its words.
+  only: Claude Code sends no title for a conversation that belongs to the account signed out of, so
+  the list of the account signed in to shows "Chat on" and the computer's name (measured on 2.1.358,
+  2026-12-25: 4 such entries kept that title, 2 of them through a `/rename` and 1 through `--name`,
+  while a session that belonged to the account signed in to took its new name). Under another
+  account a name the mod or Claude Code made is made fresh, with one Haiku call and no retry, and a name Dan typed keeps its words.
   On the same account the name is set only where the session's record shows it was lost, since a
   reconnect was measured to keep it. Its lines are: "Auto session name couldn't make a fresh name after the
   account switch: Haiku's reply was empty. It keeps the current name."; "... could not see this
