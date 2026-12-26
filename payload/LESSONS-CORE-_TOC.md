@@ -12,7 +12,7 @@ lessons review before any merge; read any one in full with
 - External systems (external-systems): 64 lessons, 17 in the core
 - Honest failure (honest-failure): 134 lessons, 33 in the core
 - Pipeline speed (pipeline-speed): 30 lessons, 24 in the core
-- Proof over green (proof-over-green): 214 lessons, 99 in the core
+- Proof over green (proof-over-green): 215 lessons, 99 in the core
 - Security and privacy (security-and-privacy): 61 lessons, 13 in the core
 - State and identity (state-and-identity): 90 lessons, 20 in the core
 - Test speed (test-speed): 14 lessons, 9 in the core
