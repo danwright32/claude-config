@@ -224,6 +224,7 @@ else
 fi
 MERGED_PRS_LOADED=""
 FLOOR_LOST=""
+FLOOR_RESTORE="git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh"
 if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
   MERGED_PRS_LOADED=1
 fi
@@ -233,7 +234,7 @@ if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ] && ! declare -F gha_gh 
   else
     FLOOR_LOST="lib/gh-allowance.sh is in $SYNC_SELF_PAYLOAD/hooks but did not load through lib/merged-prs.sh"
   fi
-  echo "claude-sync: $FLOOR_LOST, so this run asks GitHub nothing that the allowance floor kept for merges guards (claude-config#4841). Restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh" >&2
+  echo "claude-sync: $FLOOR_LOST, so this run asks GitHub nothing that the allowance floor kept for merges guards (claude-config#4841). Restore them with $FLOOR_RESTORE" >&2
 fi
 [ -n "$GHA_RUN_NAMED" ] || export -n GHA_RUN
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac
@@ -13873,7 +13874,9 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   if [ "$rc" -ne 0 ]; then
     # The KIND comes from gh's own words, never inferred later: GitHub's secondary limit says so in
     # its body, and a 429 is that short lived kind too; only a primary limit has a reset to quote.
-    if [ "$rc" -eq 75 ] && [ -z "${2:-}" ]; then
+    if [ -z "${2:-}" ] && [ -n "${FLOOR_LOST:-}" ]; then
+      printf 'floor-unloaded'
+    elif [ "$rc" -eq 75 ] && [ -z "${2:-}" ]; then
       printf 'allowance-floor'
     elif [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
       printf 'timed-out'
@@ -13981,16 +13984,20 @@ trend_alarm_record(){
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
 # error text, has no time to quote, so it is named as that rather than handed a time nobody should
 # wait for (L11).
-ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance-floor -> one clause
-  local gh reading remaining reset now when said
+ci_rate_limit_note(){
+  local state="${1:-}" gh reading remaining reset now when said
+  if [ "$state" = "floor-unloaded" ]; then
+    printf "%s, so claude-sync asks GitHub nothing the allowance floor kept for merges guards; restore them with %s" "$FLOOR_LOST" "$FLOOR_RESTORE"
+    return 0
+  fi
   # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
-  if [ "${1:-}" = "allowance-floor" ]; then
+  if [ "$state" = "allowance-floor" ]; then
     said="$(declare -F gha__command >/dev/null && gha__command said 2>/dev/null || true)"
     [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
     printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
     return 0
   fi
-  if [ "${1:-}" = "rate-limited-secondary" ]; then
+  if [ "$state" = "rate-limited-secondary" ]; then
     printf "GitHub refused the read under a secondary rate limit, which it lifts after a short wait"
     return 0
   fi
@@ -14224,11 +14231,19 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       # arriving until the lookup works again; restarting the clock would deliver config in three
       # hour bursts, which is a worse thing than either state.
       local ci_now ci_expired=0 ci_window="${SYNC_CI_UNREADABLE_AFTER:-10800}" ci_why=""
+      local ci_until="Until the gh account stops being drained, every commit arrives this way."
+      local ci_fix=""
+      local ci_lost="gh has been unreadable"
       ci_now="$(date +%s)"
       # A rate limit is unreadable like the rest, on the same clock and under the same outcome, but
       # it is said as itself, with when it ends (claude-config#593). "Check that gh is logged in"
       # sends somebody to fix a login that is fine while another session holds the limit.
-      case "$state" in rate-limited*|allowance-floor) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      case "$state" in rate-limited*|allowance-floor|floor-unloaded) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      if [ "$state" = floor-unloaded ]; then
+        ci_until="Until they are restored, every commit arrives this way."
+        ci_fix="Once they are restored, run '$(receive_command)' to apply it now."
+        ci_lost="the GitHub allowance helper has not loaded"
+      fi
       case "$ci_since" in
         ''|*[!0-9]*)
           # The transition into the condition. Told once, here: the watcher fires on every edit and
@@ -14245,7 +14260,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       [ "$(( ci_now - ci_since ))" -ge "$ci_window" ] 2>/dev/null && ci_expired=1
       if [ "$ci_expired" = 1 ] && [ -z "$ci_told" ]; then
         ci_told="$ci_now"
-        notify "applying shared config without a CI verdict: gh has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))")"
+        notify "applying shared config without a CI verdict: $ci_lost for $(duration_in_words "$(( ci_now - ci_since ))")"
       fi
       # Written back on EVERY path out of this arm, because the read above cleared the file. Miss
       # one and the clock silently restarts on each run, so it can never reach its own window and
@@ -14255,7 +14270,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       printf '%s %s\n%s\n' "$ci_since" "$ci_told" "$ci_why" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
       if [ "$ci_expired" = 1 ]; then
         if [ -n "$ci_why" ]; then
-          echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. Until the gh account stops being drained, every commit arrives this way." >&2
+          echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. $ci_until" >&2
         else
           echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))") ($state), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. Check that gh is installed and logged in, because until it is, every commit arrives this way." >&2
         fi
@@ -14263,7 +14278,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
         return 1
       fi
       if [ -n "$ci_why" ]; then
-        echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests: $ci_why. So it was not applied here yet. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. Nothing needs fixing on this Mac; run '$(receive_command)' yourself to apply it now." >&2
+        echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests: $ci_why. So it was not applied here yet. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. ${ci_fix:-Nothing needs fixing on this Mac; run '$(receive_command)' yourself to apply it now.}" >&2
       else
         echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests ($state), so it was not applied here. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. Run '$(receive_command)' yourself, or check that gh is installed and logged in." >&2
       fi
@@ -17253,6 +17268,10 @@ report_behind_tested(){
     allowance-floor)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
       echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until the allowance resets; nothing needs fixing on this Mac.$look"
+      return 0 ;;
+    floor-unloaded)
+      n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
+      echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until they are restored.$look"
       return 0 ;;
     *)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"

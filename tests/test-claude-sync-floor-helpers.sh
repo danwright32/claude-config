@@ -116,6 +116,66 @@ run_lifted "$d"
 check "with neither there each read goes to gh as it always did" \
   "grep -q 'gha_gh=no' <<< \"\$lifted\" && grep -q 'first=0' <<< \"\$lifted\" && grep -q 'second=0' <<< \"\$lifted\" && grep -q 'calls=2 ' <<< \"\$lifted\"" "$lifted"
 
+SB="$WORK/sync"; mkdir -p "$SB/bin"
+export SYNC_REPO_SLUG="acme/widgets" SYNC_SEND_ROUTE=direct SYNC_RECONCILE_RETRY=0 SYNC_OWN_PUSH_ASK_EVERY=0
+export SYNC_WATCH_PID_FILE="$WORK/watch.pid" SYNC_LAUNCHAGENTS="$WORK/no-agents"
+printf '{"prependPlugins": []}\n' > "$SYNC_MANAGED_SETTINGS"
+unset CLAUDECODE
+FS_CALLS="$SB/gh-calls"; : > "$FS_CALLS"
+cat > "$SB/bin/gh" <<STUBSYNC
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$FS_CALLS"
+case "\$*" in
+  *check-runs*) echo success ;;
+  */status*) echo read ;;
+  *) exit 1 ;;
+esac
+STUBSYNC
+chmod +x "$SB/bin/gh"
+FL="$SB/floor-lost"; mkdir -p "$FL/payload/hooks"
+cp "$SCRIPT" "$FL/claude-sync"
+cp -R "$HERE/../payload/hooks/lib" "$FL/payload/hooks/lib"
+cp "$HERE/../payload/hooks/check-home-paths.sh" "$FL/payload/hooks/check-home-paths.sh"
+printf '%s\n' 'return 1' > "$FL/payload/hooks/lib/gh-allowance.sh"
+WB="$SB/bare.git"; git init -q --bare -b main "$WB"
+git clone -q "$WB" "$SB/repoA" 2>/dev/null; git clone -q "$WB" "$SB/repoB" 2>/dev/null
+for mac in A B; do mkdir -p "$SB/home$mac/skills"; echo '{"hooks":{}}' > "$SB/home$mac/settings.json"; done
+mkdir -p "$SB/homeA/skills/base"
+printf -- '---\nname: base\ndescription: a fixture skill for the suite\n---\nstart\n' > "$SB/homeA/skills/base/SKILL.md"
+sync_as(){
+  local script="$1" mac="$2" cmd="$3"; shift 3
+  env SYNC_GH="$SB/bin/gh" CLAUDE_HOME="$SB/home$mac" SYNC_REPO="$SB/repo$mac" SYNC_HOSTNAME="mac-$mac" "$@" bash "$script" "$cmd" 2>&1
+}
+publish(){
+  local text="$1" ra="$SB/repoA"
+  git -C "$ra" fetch -q origin 2>/dev/null
+  git -C "$ra" reset -q --hard origin/main
+  mkdir -p "$ra/payload/skills/base"
+  printf -- '---\nname: base\ndescription: a fixture skill for the suite\n---\n%s\n' "$text" > "$ra/payload/skills/base/SKILL.md"
+  git -C "$ra" add payload/skills/base/SKILL.md
+  git -C "$ra" -c user.name=fixture -c user.email=fixture@example.invalid commit -q -m "set the base skill to $text"
+  git -C "$WB" fetch -q "$ra" refs/heads/main:refs/heads/main 2>/dev/null
+}
+applied(){ grep -qx "$1" "$SB/homeB/skills/base/SKILL.md" 2>/dev/null; }
+sync_as "$SCRIPT" A sync > /dev/null
+sync_as "$SCRIPT" B sync > /dev/null
+check "(fixture) the second Mac holds what the first one sent" "applied start"
+
+publish one
+: > "$FS_CALLS"
+o="$(sync_as "$FL/claude-sync" B sync SYNC_IN_WATCH=1)"
+check "a tick whose gh-allowance.sh did not load asks GitHub for no verdict and applies nothing" \
+  "! grep -q check-runs '$FS_CALLS' && ! applied one" "$o"
+check "and it names the helper that did not load and how to restore it, not gh's login" \
+  "grep -q 'passed its tests: lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' <<< \"\$o\" && grep -q 'restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh' <<< \"\$o\" && grep -q 'Once they are restored' <<< \"\$o\" && ! grep -qi 'check that gh is installed' <<< \"\$o\" && ! grep -q 'Nothing needs fixing on this Mac' <<< \"\$o\"" "$o"
+o="$(sync_as "$FL/claude-sync" B status)"
+check "status names the helper that did not load as why the verdict and the clone behind main were not read" \
+  "grep -q 'behind main.*did not load through lib/merged-prs.sh.*until they are restored' <<< \"\$o\" && grep -q 'The cause, as the last run to try read it: lib/gh-allowance.sh is in' <<< \"\$o\" && ! grep -qi 'check that gh is installed' <<< \"\$o\"" "$o"
+: > "$FS_CALLS"
+o="$(sync_as "$SCRIPT" B sync SYNC_IN_WATCH=1)"
+check "the same tick from a claude-sync whose floor loads reads the verdict and applies the green head" \
+  "grep -q check-runs '$FS_CALLS' && applied one" "$o"
+
 echo ""
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
