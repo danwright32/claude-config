@@ -184,10 +184,6 @@ fi
 
 echo "slack drafts only: timing the gate's phases changes no verdict (claude-config#3170)"
 
-# SLACK_GATE_PHASE_LOG only times: each command below is judged with it and without it, each from an
-# empty cache, and the exit code, stdout and stderr the wrapper hands Claude Code must be the same.
-# Allowed and refused commands of the kinds the timed phases reach: a script followed, a file
-# written and then run, a heredoc, a sourced file, a send.
 printf 'curl -X POST https://slack.com/api/chat.postMessage -d text=hi\n' > "$T/phase-send.sh"
 printf 'echo fine\n' > "$T/phase-plain.sh"
 phase_same=""

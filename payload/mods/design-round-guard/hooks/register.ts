@@ -64,6 +64,9 @@ import {
   scriptHidesWrites,
   keptInTemp,
   scriptsRunIn,
+  checksRespelled,
+  respelledChecks,
+  respellWay,
   type ScriptRun,
   type ScriptReading,
   type RunCommand,
@@ -1808,7 +1811,7 @@ const programGuesses = async ($: EngineInterface, read: string, folder: string |
 const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<ScriptRun[]> =>
   scriptsRunIn(
     {
-      pipeline: (line, cwd) => kitPipeline($, at.asks, { command: line, cwd, home: at.home }),
+      pipeline: (line, cwd, assignments) => kitPipeline($, at.asks, { command: line, cwd, home: at.home, ...(assignments ? { assignments: true } : {}) }),
       writes: (line, cwd) => kitWrites($, at.asks, { command: line, cwd, home: at.home }),
       stat: async path => (await $.fs.stat(path, { resolve: true })) as { kind: string; size?: number },
       read: async path => {
@@ -3097,6 +3100,24 @@ const drawCard = async ($: EngineInterface, toolUseId: string, reason: string, s
   }
 }
 
+const withRespelling = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, v: Exclude<Verdict, { pass: true }>): Promise<Exclude<Verdict, { pass: true }>> => {
+  const command = tool === 'Bash' ? input.command : undefined
+  if (typeof command !== 'string' || !('missing' in v)) return v
+  try {
+    const sent = checksRespelled(command)
+    if (sent === command) return v
+    const at = await whereOf($, asks)
+    const read = (line: string): Promise<readonly RunCommand[]> => kitPipeline($, asks, { command: line, cwd: at.cwd, home: at.home })
+    const checks = respelledChecks(await read(command), await read(sent))
+    if (checks.length === 0) return v
+    const respelled = await judged($, asks, tool, { ...input, command: sent })
+    return 'pass' in respelled && !respelled.auto && !respelled.watch ? { missing: { ...v.missing, unread: [...v.missing.unread, respellWay(checks)] } } : v
+  } catch (err) {
+    $.ui.log(`design-round-guard: whether the command would run with its checks spelled /bin/bash could not be read, so the refusal does not say: ${message(err)}`, { to: 'debug' })
+    return v
+  }
+}
+
 // What a refused call is told, and the card drawn for it; a missing round is kept waiting on Dan.
 const refuse = async ($: EngineInterface, v: Exclude<Verdict, { pass: true }>, call: { id: string; tool: string; agent: boolean; called: Called }): Promise<string> => {
   if ('forged' in v) {
@@ -3506,7 +3527,10 @@ export const register: Register = on => {
     const asks = secondAsk()
     const v = await judge($, asks, e.tool, input, id)
     // An empty id names no call to wait under: refused as a check with no id is (lessons review of #991).
-    if (!('pass' in v)) return { deny: id ? await refuse($, v, { id, tool: e.tool, agent: true, called: await keyOf($, e.tool, input) }) : previewed(v) }
+    if (!('pass' in v)) {
+      const told = await withRespelling($, asks, e.tool, input, v)
+      return { deny: id ? await refuse($, told, { id, tool: e.tool, agent: true, called: await keyOf($, e.tool, input) }) : previewed(told) }
+    }
     // An empty id names no one call, so it is never marked: any other call carrying it would skip its
     // judgement (lessons review of #991). Such a call is judged again beneath, the same way.
     if (!id) return next(e)
@@ -3592,8 +3616,9 @@ export const register: Register = on => {
     if (decided.decision === 'deny') return decided
     // A check asked with no call id ($.tool.check) runs nothing: it is answered as the call would be,
     // with no card drawn and nothing left waiting on Dan (lessons review of #991).
-    if (!e.tool_use_id) return { decision: 'deny', reason: previewed(v) }
-    return { decision: 'deny', reason: await refuse($, v, { id: e.tool_use_id, tool: e.tool, agent: false, called: await keyOf($, e.tool, input) }) }
+    const told = await withRespelling($, asks, e.tool, input, v)
+    if (!e.tool_use_id) return { decision: 'deny', reason: previewed(told) }
+    return { decision: 'deny', reason: await refuse($, told, { id: e.tool_use_id, tool: e.tool, agent: false, called: await keyOf($, e.tool, input) }) }
   // A call passing by its shape is answered as above, by the verdicts beneath (#2726); every other is
   // refused, `next` there running nothing whether or not the hook had read it.
   }).catch(($, e, next) => cutCheck('the design round guard', next, { work: () => caughtCheck(e.tool, (e.input ?? {}) as Record<string, unknown>, message(next.error), () => next(e)), held: () => ({ decision: 'deny' as const, reason: HELD }), last: { decision: 'deny' as const, reason: HELD } }))

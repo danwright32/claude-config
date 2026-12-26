@@ -8856,14 +8856,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             and not re.search(r"[$`'\"\\*?\[{~]", rest[0])
 
 
-# Where a judgement's time goes, for the suites that hold its cost (claude-config#3170). With
-# SLACK_GATE_PHASE_LOG naming a file, each of PHASES is timed, and one line is appended to that file
-# after the verdict is printed: each phase's time with the timed phases it called taken out ("self"),
-# its time as the outermost call of that name ("in"), and how many times it ran. Nothing else changes:
-# stdout carries the verdict as always, and nothing is written to stderr, which the wrapper reads
-# together with stdout (2>&1). Unset, nothing is timed at all. "Judge.x" names a method of Judge,
-# "sw.x" a function of the shell reader, and a bare name a function of this file; finer points are
-# added here, never with a profiler run beside the gate.
 PHASES = ("load_reader", "Judge.line", "Judge.judge_written", "Judge.sh_walk", "Judge.note_writes",
           "Judge.script", "Judge.every_file", "Judge.acts", "Judge.py_acts", "Judge.shell_acts",
           "Judge.content", "Judge.sh_known", "Judge.sh_bound_in", "Judge.made_from", "Judge.curl_defaults",
@@ -8871,14 +8863,13 @@ PHASES = ("load_reader", "Judge.line", "Judge.judge_written", "Judge.sh_walk", "
 
 
 class PhaseTimes:
-    """The timings PHASES asks for, kept while the gate runs and written once at the end."""
-
     def __init__(self, log):
         self.log = log
         self.started, self.cpu = time.perf_counter(), time.process_time()
         self.spent = {}  # name: [self seconds, outermost seconds, calls]
         self.stack = []  # for each timed call running, the seconds its timed callees took
         self.depth = {}  # name: how many calls of it are running
+        self.steps = {}
 
     def wrap(self, name, fn):
         spent, stack, depth = self.spent.setdefault(name, [0.0, 0.0, 0]), self.stack, self.depth
@@ -8923,12 +8914,26 @@ class PhaseTimes:
                     setattr(sw, name[3:], self.wrap(name, getattr(sw, name[3:])))
             return sw
         globals()["load_reader"] = load_timed
+        if budget_clock()[0] is not time.monotonic:
+            self.count_steps()
+
+    def count_steps(self):
+        tick, steps = Judge.tick, self.steps
+
+        @functools.wraps(tick)
+        def counted(judge, reading=None):
+            where = reading or judge.walking or "the command line"
+            steps[where] = steps.get(where, 0) + 1
+            return tick(judge, reading)
+        Judge.tick = counted
 
     def write(self):
         rows = sorted(self.spent.items(), key=lambda kv: -kv[1][0])
         self.log.write("phases: %.3f s, %.3f s of processor time; %s\n" % (
             time.perf_counter() - self.started, time.process_time() - self.cpu,
             "; ".join("%s self %.3f in %.3f n %d" % (n, s, o, c) for n, (s, o, c) in rows if c)))
+        for where, n in sorted(self.steps.items(), key=lambda kv: (-kv[1], kv[0])):
+            self.log.write("steps\t%d\t%s\n" % (n, where.replace("\n", " ").replace("\t", " ")))
         self.log.close()
 
 

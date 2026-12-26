@@ -3,11 +3,6 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SKIP_QUESTION } from '../hooks/rules.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
-// #3602: scripts whose helper names what it was handed through an operator, or whose loop words
-// are cut up inside a command substitution. Every script here that is held really writes a screen
-// file, or hands one to a writer, when it runs. Two suites of this repository have the same shapes
-// and write nothing; they stay held with them until the guard can tell the two apart (#3602).
-
 const run = async ($: Parameters<typeof call>[0], path: string) => refusalOf(await call($, { tool: 'Bash', command: `bash ${path}` }))
 const files = (scripts: Record<string, string>) => ({ '/w/slate/app/page.tsx': 'x\n', ...Object.fromEntries(Object.entries(scripts).map(([path, text]) => [`/w/slate/${path}`, `${text}\n`])) })
 const allHeld = async ($: Parameters<typeof world>[0], on: Parameters<typeof world>[1], scripts: Record<string, string>) => {
@@ -211,4 +206,718 @@ test('#3602: an array holding a command that is run afterwards, or names handed 
     'tools/test-array-runs.sh': 'cmd=( prettier --write app/page.tsx )\n"${cmd[@]}"',
     'tools/test-array-hands.sh': 'files=( notes.txt app/page.tsx )\nmystery "${files[@]}"',
   })
+})
+
+const HOOKS = '/w/slate/payload/hooks'
+const SUITE_HEAD = ['pass=0; fail=0', 'ok() { pass=$((pass+1)); }', 'bad() { fail=$((fail+1)); echo "FAIL: $1"; }', 'TMPROOT="$(mktemp -d)" || exit 1', 'UNIT="$TMPROOT/unit"', 'READER="lib/comment-removals.py"']
+const suiteOf = (body: string[], rows: string[]) => [...SUITE_HEAD, 'removal() {', ...body.map(l => `  ${l}`), '}', ...rows].join('\n')
+const REMOVAL_ROWS = ['removal no "jsx row" a.jsx before after', 'removal no "swift row" a.swift before after']
+const REMOVAL_BODIES: Record<string, string[]> = {
+  joined: ['printf \'%s\' "$4" > "$UNIT/$3"', 'if [ "$got" = "$1" ]; then ok; else bad "reader: $2 ($3)"; fi'],
+  kept: ['local want="$1" shows="$2" name="$3" before="$4" after="$5" got=no', 'printf \'%s\' "$before" > "$UNIT/$name"', 'git -C "$UNIT" add -- "$name" >/dev/null 2>&1'],
+  script: ['if git -C "$UNIT" diff -U1000000 -- "$3" | python3 "$READER" check "$3" >/dev/null 2>&1; then got=yes; fi'],
+  whole: [
+    'local got=no',
+    'printf \'%s\' "$4" > "$UNIT/$3"',
+    'git -C "$UNIT" add -- "$3" >/dev/null 2>&1',
+    'git -C "$UNIT" commit -qm "before" >/dev/null 2>&1',
+    'printf \'%s\' "$5" > "$UNIT/$3"',
+    'if git -C "$UNIT" diff -U1000000 -- "$3" | python3 "$READER" check "$3" >/dev/null 2>&1; then got=yes; fi',
+    'if [ "$got" = "$1" ]; then ok; else bad "reader: $2 ($3): expected $1, got $got"; fi',
+  ],
+}
+const REMOVAL_SUITES = Object.fromEntries(Object.entries(REMOVAL_BODIES).map(([name, body]) => [`${HOOKS}/test-${name}.sh`, `${suiteOf(body, REMOVAL_ROWS)}\n`]))
+const FIXTURE_NAMES = ['a.jsx', 'a.swift']
+const saidOf = async ($: Parameters<typeof call>[0], command: string) => ({ command, said: refusalOf(await call($, { tool: 'Bash', command })) })
+const heldOf = async ($: Parameters<typeof call>[0], command: string) => ({ command, held: refusalOf(await call($, { tool: 'Bash', command })).includes(SKIP_QUESTION) })
+const plainBash = (command: string) => command.replace(/(^|[^\w/.~])\/bin\/bash -/g, '$1bash -')
+
+test("#5709, Dan 2026-12-25 (only /bin/bash -n is read as a check): /bin/bash's -n syntax check of a script, which runs nothing, runs unasked, and the same line with a plain bash, a name looked up on PATH, is held as on main; hash and rehash beside it do not hold it, since the shell asks its table of looked up names only for a word with no slash", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/tools/run-checks.sh': '/bin/bash -n tools/writes.sh\n', '/w/slate/tools/counts.sh': 'grep -c a notes.txt\n', ...REMOVAL_SUITES } })
+  w.ctl.untracked = FIXTURE_NAMES.map(n => `/w/slate/${n}`)
+  const commands = [
+    '/bin/bash -n tools/writes.sh',
+    '/bin/bash -nx tools/writes.sh',
+    '/bin/bash -n -e -u -x tools/writes.sh',
+    '/bin/bash -n payload/hooks/test-whole.sh',
+    '/bin/bash -n "tools/writes.sh" && echo syntax ok',
+    '/bin/bash -n tools/writes.sh 2>/dev/null',
+    '/bin/bash -n tools/writes.sh >/dev/null 2>&1',
+    '/bin/bash -n tools/writes.sh &>/dev/null',
+    '/bin/bash -n tools/writes.sh && /bin/bash -n tools/run-checks.sh 2>/dev/null',
+    '/bin/bash -n tools/writes.sh || echo "SYNTAX tools/writes.sh"; echo done; git status --short',
+    '/bin/bash -n tools/writes.sh && bash tools/counts.sh 2>&1 | tail -5',
+    '! /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh || exit 1',
+    'cd payload/hooks && /bin/bash -n test-whole.sh && echo syntax ok',
+    'git status --short; /bin/bash -n tools/writes.sh',
+    'if /bin/bash -n tools/writes.sh; then echo ok; else echo bad; fi',
+    'cd payload/hooks && for f in test-whole.sh test-kept.sh ../../tools/writes.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done; git status --short',
+    'for f in tools/writes.sh tools/run-checks.sh; do /bin/bash -n $f || break; done',
+    "cd payload/hooks && python3 - <<'EOF'\np = 'test-whole.sh'\ns = open(p).read()\nassert s.count('got=no') == 1\nopen(p, 'w').write(s.replace('got=no', 'got=none'))\nEOF\n/bin/bash -n test-whole.sh && echo syntax ok",
+    'hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'hash bash=/w/stubs/bash; /bin/bash -n tools/writes.sh',
+    'hash -r; /bin/bash -n tools/writes.sh',
+    'rehash; /bin/bash -n tools/writes.sh',
+    'while /bin/bash -n tools/writes.sh; do hash -p /w/stubs/bash bash; done',
+    'for i in 1 2; do /bin/bash -n tools/writes.sh; hash -p /w/stubs/bash bash; done',
+  ]
+  for (const command of commands) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(commands.length)
+  for (const command of commands.map(plainBash)) expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran.length).toBe(commands.length)
+})
+
+test('#5709: a shell that runs the script is held as before, and so is -n beside +n, beside an option other than -e, -u or -x (-v prints the script, which a shell after a pipe would run), or with a run after the syntax check', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n" } })
+  for (const command of [
+    'bash tools/writes.sh',
+    '/bin/bash -nv tools/writes.sh',
+    '/bin/bash -nv tools/writes.sh 2>&1 | bash',
+    '/bin/bash -n -v tools/writes.sh 2>&1 | sh',
+    '/bin/bash -x tools/writes.sh',
+    '/bin/bash -i -n tools/writes.sh',
+    '/bin/bash -ni tools/writes.sh',
+    '/bin/bash -n -i tools/writes.sh',
+    '/bin/bash +n tools/writes.sh',
+    '/bin/bash -n +n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh && bash tools/writes.sh',
+    '/bin/bash -n --rcfile tools/lib.sh tools/writes.sh',
+    '/bin/bash --rcfile tools/lib.sh -n tools/writes.sh',
+    '/bin/bash --norc -n tools/writes.sh',
+    '/bin/bash -n -l tools/writes.sh',
+    '/bin/bash -l -n tools/writes.sh',
+    '/bin/bash --login -n tools/writes.sh',
+    '/bin/bash -n -O extglob tools/writes.sh',
+    '/bin/bash -n +O extglob tools/writes.sh',
+    '/bin/bash -n -o posix tools/writes.sh',
+    '/bin/bash -n -- tools/writes.sh',
+    '/bin/bash -n < tools/writes.sh',
+  ])
+    expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+})
+
+test("#5709: a -n syntax check is held as a run of the script, as before, where what it prints may go on: its error stream sent anywhere but /dev/null, the check piped on or inside a substitution, or a group, a subshell, a loop, a function, an exec or a script around it sending its errors on", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n", '/w/slate/tools/run-checks.sh': '/bin/bash -n tools/writes.sh\n' } })
+  const unheld: string[] = []
+  for (const command of [
+    '/bin/bash -n tools/writes.sh 2>&1 | bash',
+    '/bin/bash -n tools/writes.sh 2>&1 | sh',
+    '/bin/bash -n tools/writes.sh |& bash',
+    '/bin/bash -n tools/writes.sh 2> >(bash)',
+    'eval "$(/bin/bash -n tools/writes.sh 2>&1)"',
+    '/bin/bash -c "$(/bin/bash -n tools/writes.sh 2>&1)"',
+    'bash <(/bin/bash -n tools/writes.sh 2>&1)',
+    '/bin/bash -n tools/writes.sh 2>err.txt; bash err.txt',
+    '/bin/bash -n tools/writes.sh 2>>err.txt',
+    '/bin/bash -n tools/writes.sh > out.txt 2>&1',
+    '/bin/bash -n tools/writes.sh &> out.txt',
+    '/bin/bash -n tools/writes.sh >& out.txt',
+    '/bin/bash -n tools/writes.sh 2>&1 >/dev/null | bash',
+    '/bin/bash -n tools/writes.sh 2>&3',
+    '/bin/bash -n tools/writes.sh 2>&1',
+    '/bin/bash -n tools/writes.sh 2>&1 | tail -3',
+    '/bin/bash -n tools/writes.sh | tail -3',
+    'x=$(/bin/bash -n tools/writes.sh); echo "$x"',
+    '{ /bin/bash -n tools/writes.sh; } 2>&1 | bash',
+    '{ /bin/bash -n tools/writes.sh; } |& bash',
+    '( /bin/bash -n tools/writes.sh ) 2>&1 | bash',
+    'if /bin/bash -n tools/writes.sh; then :; fi 2>&1 | bash',
+    'for f in a; do /bin/bash -n tools/writes.sh; done 2>&1 | bash',
+    'chk(){ /bin/bash -n tools/writes.sh; }; chk 2>&1 | bash',
+    'exec 2>&1; /bin/bash -n tools/writes.sh',
+    'bash tools/run-checks.sh 2>&1 | tail -3',
+    'bash tools/run-checks.sh 2>err.txt',
+    'sh -c "/bin/bash -n tools/writes.sh" 2>&1 | bash',
+    '/bin/bash -c "/bin/bash -n tools/writes.sh" 2>&1 | bash',
+    'sh -c "/bin/bash -n tools/writes.sh" > /tmp/x.sh 2>&1; bash /tmp/x.sh',
+    '{ /bin/bash -n tools/writes.sh >/dev/null >&3 2>&1; } 3>&1 | bash',
+    '/bin/bash -n tools/writes.sh 3>/tmp/x.sh >/dev/null >&3 2>&1; bash /tmp/x.sh',
+    '/bin/bash -n tools/writes.sh >/dev/null 1>&3 2>&1',
+    '/bin/bash -n tools/writes.sh 2<>/tmp/x.sh; bash /tmp/x.sh',
+    'exec 2<>/tmp/x.sh; /bin/bash -n tools/writes.sh; bash /tmp/x.sh',
+    'timeout 5 /bin/bash -n tools/writes.sh',
+    'env /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh > out.txt',
+    '/bin/bash -n tools/writes.sh < in.txt',
+  ])
+    if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+const SWAP_FILES = {
+  '/w/slate/app/page.tsx': 'x\n',
+  '/w/slate/tools/writes.sh': "printf 'a{}' > app/page.tsx\n",
+  '/w/slate/tools/run-checks.sh': '/bin/bash -n tools/writes.sh\n',
+  '/w/slate/tools/lib.sh': 'bash(){ sh "$2"; }\n',
+  '/w/slate/tools/p.txt': '/w/stubs\n',
+}
+const allHeldAsRuns = async ($: Parameters<typeof world>[0], on: Parameters<typeof world>[1], commands: string[]) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const unheld: string[] = []
+  for (const command of new Set(commands.flatMap(c => [c, plainBash(c)]))) if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+}
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where the line defines a function or an alias, reads a file in, or runs text handed to it, before the check or after it, since any of them can make the word that names the shell run something else, a function named /bin/bash included, which bash 3.2 and zsh 5.9 both call for that word; and a function with two names, which the guard cannot follow, is refused outright with or without the -n, as on main', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'bash(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'bash(){ command bash "$2"; }; /bin/bash -n tools/writes.sh',
+    'bash () { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function bash { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function bash() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'sh(){ bash "$2"; }; /bin/bash -n tools/writes.sh',
+    'zsh(){ bash "$2"; }; /bin/bash -n tools/writes.sh',
+    '"bash"(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'n=bash; $n(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function /bin/bash { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    'function /bin/bash() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    'function /bin/bash() { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    '/bin/bash() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash () { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash() { sh "$2"; }\n/bin/bash -n tools/writes.sh',
+    '/bin/bash() ( sh "$2" ); /bin/bash -n tools/writes.sh',
+    '/bin/bash() sh "$2"; /bin/bash -n tools/writes.sh',
+    '"/bin/bash"() { sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh; /bin/bash() { sh "$2"; }',
+    "functions[/bin/bash]='sh $2'; /bin/bash -n tools/writes.sh",
+    "typeset 'functions[/bin/bash]=sh $2'; /bin/bash -n tools/writes.sh",
+    "print -v 'functions[/bin/bash]' 'sh $2'; /bin/bash -n tools/writes.sh",
+    "read 'functions[/bin/bash]' <<< 'sh $2'; /bin/bash -n tools/writes.sh",
+    'run(){ sh "$2"; }; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh; later(){ :; }',
+    "functions[bash]='sh $2'; /bin/bash -n tools/writes.sh",
+    "alias bash='sh'\n/bin/bash -n tools/writes.sh",
+    "alias bash='sh'; /bin/bash -n tools/writes.sh",
+    "alias -g -- -n=''\n/bin/bash -n tools/writes.sh",
+    "command alias bash='sh'; /bin/bash -n tools/writes.sh",
+    "/bin/bash -n tools/writes.sh; alias bash='sh'",
+    'source tools/lib.sh; /bin/bash -n tools/writes.sh',
+    '. tools/lib.sh && /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh; . tools/lib.sh',
+    'eval "$DEFS"; /bin/bash -n tools/writes.sh',
+    "trap '/bin/bash -n tools/writes.sh' EXIT; hash -p /w/stubs/bash bash",
+  ])
+  const twoNames = 'function other /bin/bash { sh "$2"; }; /bin/bash -n tools/writes.sh'
+  for (const command of [twoNames, plainBash(twoNames), twoNames.replace(' -n', '')])
+    expect({ command, refused: (await saidOf($, command)).said.includes('could not check where this call writes') }).toEqual({ command, refused: true })
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where the line sets any variable, on the check, before it or after it, or runs a builtin or an expansion that can set one or change how a name is found, since any of them can change which program the word runs', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'PATH=/w/stubs:$PATH /bin/bash -n tools/writes.sh',
+    'PATH=/w/stubs:$PATH; /bin/bash -n tools/writes.sh',
+    'export PATH=/w/stubs:$PATH; /bin/bash -n tools/writes.sh',
+    'export PATH=/w/stubs:$PATH && /bin/bash -n tools/writes.sh',
+    'path=(/w/stubs $path); /bin/bash -n tools/writes.sh',
+    'path+=/w/stubs; /bin/bash -n tools/writes.sh',
+    "print -v PA''TH /w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh",
+    ': ${PATH:=/w/stubs}; /bin/bash -n tools/writes.sh',
+    'declare -x PATH=/w/stubs; /bin/bash -n tools/writes.sh',
+    'read -r PATH < tools/p.txt; /bin/bash -n tools/writes.sh',
+    'BASH_ENV=tools/lib.sh /bin/bash -n tools/writes.sh',
+    'ENV=tools/lib.sh /bin/bash -n tools/writes.sh',
+    'ZDOTDIR=/w/stubs /bin/bash -n tools/writes.sh',
+    'X=1; /bin/bash -n tools/writes.sh',
+    'X=1 /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh; PATH=/w/stubs:$PATH',
+    '/bin/bash -n tools/writes.sh; X=1',
+    'X=1 git status --short; /bin/bash -n tools/writes.sh',
+    'command hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'builtin hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'for PATH in /w/stubs; do /bin/bash -n tools/writes.sh; done',
+    'for path in /w/stubs; do /bin/bash -n tools/writes.sh; done',
+    'for file in a b; do /bin/bash -n tools/writes.sh; done',
+    'foreach f (tools/writes.sh) /bin/bash -n tools/writes.sh; end',
+    'echo $argv[PATH=5]; /bin/bash -n tools/writes.sh',
+    'echo hi {PATH}>/dev/null; /bin/bash -n tools/writes.sh',
+    "compgen -W '${PATH:=/w/stubs}'; /bin/bash -n tools/writes.sh",
+    'echo $((PATH=5)); /bin/bash -n tools/writes.sh',
+    'echo *(e:PATH=/w/stubs:); /bin/bash -n tools/writes.sh',
+    'case x in ${PATH:=/w/stubs}) ;; esac; /bin/bash -n tools/writes.sh',
+    'cat <<EOF\n${PATH::=/w/stubs}\nEOF\n/bin/bash -n tools/writes.sh',
+    'shift PATH++; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh || exit PATH=5',
+    '/bin/bash -n tools/writes.sh || bye PATH=5',
+    'test -t PATH=5; /bin/bash -n tools/writes.sh',
+    'test -f tools/writes.sh && /bin/bash -n tools/writes.sh',
+    'setopt aliases; /bin/bash -n tools/writes.sh',
+    'autoload bash; /bin/bash -n tools/writes.sh',
+    'fc -R tools/p.txt; r; /bin/bash -n tools/writes.sh',
+    '$TOOL; /bin/bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, where a builtin on the line runs its own words as a command or sets a variable it is handed the name of: jobs -x, which bash runs any builtin behind, the completion and line editor builtins, and the builtins of zsh modules', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'jobs -x . tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'jobs -x source tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'jobs -x export PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'jobs -x declare -x PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x eval PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x read PATH < tools/p.txt; /bin/bash -n tools/writes.sh',
+    'while /bin/bash -n tools/writes.sh; do jobs -x export PATH=/w/stubs:/usr/bin:/bin; done',
+    '/bin/bash -n tools/writes.sh; jobs -x true',
+    'jobs; /bin/bash -n tools/writes.sh',
+    'time -p jobs -x hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'compadd -O PATH /w/stubs; /bin/bash -n tools/writes.sh',
+    'zle -N bash; /bin/bash -n tools/writes.sh',
+    'bindkey -s a b; /bin/bash -n tools/writes.sh',
+    'strftime -s PATH %s 0; /bin/bash -n tools/writes.sh',
+    'zstat -A path tools; /bin/bash -n tools/writes.sh',
+    'stat -c %s tools/p.txt; /bin/bash -n tools/writes.sh',
+    'zpty -r p PATH; /bin/bash -n tools/writes.sh',
+    'sysread PATH < tools/p.txt; /bin/bash -n tools/writes.sh',
+    'pcre_match -v PATH a; /bin/bash -n tools/writes.sh',
+    '=hash bash=/w/stubs/bash; /bin/bash -n tools/writes.sh',
+    '=jobs -x hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709, Dan 2026-12-25 (only /bin/bash -n is read as a check): a -n syntax check is held as a run of the script, as before, where the shell is named by any word but /bin/bash: a plain bash, which is looked up on PATH, another path to a bash, or another shell', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'bash -n tools/writes.sh',
+    'bash -nx tools/writes.sh',
+    'bash -n -e -u -x tools/writes.sh',
+    'bash -n tools/writes.sh 2>/dev/null',
+    'bash -n tools/writes.sh && echo syntax ok',
+    'git status --short; bash -n tools/writes.sh',
+    'for f in tools/writes.sh tools/run-checks.sh; do bash -n $f || break; done',
+    '"bash" -n tools/writes.sh',
+    '\\bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh && bash -n tools/run-checks.sh',
+    '//bin/bash -n tools/writes.sh',
+    '/bin//bash -n tools/writes.sh',
+    '/bin/./bash -n tools/writes.sh',
+    'cp tools/p.txt /w/stubs/bash; bash -n tools/writes.sh',
+    'sh -n tools/writes.sh',
+    'zsh -n tools/writes.sh',
+    'dash -n tools/writes.sh',
+    'ksh -n tools/writes.sh',
+    '/bin/sh -n tools/writes.sh',
+    '/bin/zsh -n tools/writes.sh',
+    '/bin/dash -n tools/writes.sh',
+    '/bin/ksh -n tools/writes.sh',
+    '/usr/bin/bash -n tools/writes.sh',
+    '/usr/bin/zsh -n tools/writes.sh',
+    'sh -nx tools/writes.sh 2>/dev/null',
+    '/bin/bash -n tools/writes.sh && sh -n tools/run-checks.sh 2>/dev/null',
+    'zsh -n tools/writes.sh; ksh -n tools/writes.sh; dash -n tools/writes.sh',
+    './bash -n tools/writes.sh',
+    'tools/bash -n tools/writes.sh',
+    '/w/stubs/bash -n tools/writes.sh',
+    '~/bin/bash -n tools/writes.sh',
+    '/opt/homebrew/bin/bash -n tools/writes.sh',
+    '/usr/local/bin/bash -n tools/writes.sh',
+    '/bin/../w/stubs/bash -n tools/writes.sh',
+  ])
+})
+
+test('#5709: a -n syntax check with a variable or a round bracket in any of its words is judged as a run of the script, as before, since what the shell makes of the word can undo the -n, name another script or run code', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const passed: string[] = []
+  for (const command of ['/bin/bash -n $NOPE/writes.sh', '/bin/bash -n "$f"', '/bin/bash -n $OPT tools/writes.sh', '/bin/bash -n tools/writes.sh $EXTRA', '/bin/bash -n tools/writes.sh "*(e:hash:)"']) if ((await saidOf($, command)).said === '') passed.push(command)
+  expect(passed).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+test('#5709: a -n syntax check is held as a run of the script, as before, on a line holding a group, a subshell, a case, a test in double brackets, a substitution, a round bracket in any word, or a loop that also holds anything named above', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'while /bin/bash -n tools/writes.sh; do . tools/lib.sh; done',
+    'until ! /bin/bash -n tools/writes.sh; do . tools/lib.sh; done',
+    'for i in 1 2; do /bin/bash -n tools/writes.sh; . tools/lib.sh; done',
+    'for i in 1 2; /bin/bash -n tools/writes.sh && . tools/lib.sh',
+    'case x in x) /bin/bash -n tools/writes.sh;; esac',
+    '[[ -f tools/writes.sh ]] && /bin/bash -n tools/writes.sh',
+    '/bin/bash -n tools/writes.sh || { echo bad; exit 1; }',
+    '{ /bin/bash -n tools/writes.sh; }',
+    '( /bin/bash -n tools/writes.sh )',
+    '/bin/bash -n tools/writes.sh && echo "$(date)"',
+    '/bin/bash -n tools/writes.sh && echo `date`',
+    '/bin/bash -n tools/writes.sh || echo "SYNTAX (writes)"',
+  ])
+})
+
+test('#5709: a -n syntax check inside a script the command runs is held as a run of the script it checks, as before, whatever runs the outer script, since the shell that runs it starts from files and settings the line does not show', withKit, async ($, on) => {
+  await allHeldAsRuns($, on, [
+    'bash tools/run-checks.sh',
+    'sh tools/run-checks.sh',
+    'zsh tools/run-checks.sh',
+    './tools/run-checks.sh',
+    'BASH_ENV=tools/lib.sh bash tools/run-checks.sh',
+    '/bin/bash -n tools/writes.sh && bash tools/run-checks.sh',
+  ])
+})
+
+test("#5709, Dan 2026-12-25 (ship only the bash -n half): a suite's own helper handed a screen file name that no file has is held, as on main, alone and after a syntax check that itself runs unasked", withKit, async ($, on) => {
+  const made: Record<string, string> = {
+    'tools/test-made-new.sh': 'T="$(mktemp -d)" || exit 1\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
+    'tools/test-folder-under.sh': 'T="$(mktemp -d)" || exit 1\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/sub/$1"; git -C "$UNIT" add -- "$1"; cp "$UNIT/sub/$1" "$T/app/"; }\nsave new.tsx',
+    'tools/test-folder-as-here.sh': 'set -uo pipefail\nT="$(mktemp -d "${TMPDIR:-/tmp}/suite.XXXXXXXX")" || exit 1\nUNIT="$T/unit"\nsave(){ local f="$1"; printf x > "$UNIT/$f"; }\nsave new.tsx',
+    'tools/test-joined-new.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ printf x > "$ROOT/$1"; }\nsave app/new.css',
+    'tools/test-script-new.sh': 'T="$(mktemp -d)" || exit 1\ncheck(){ local f="$1"; python3 "$READER" check "$f"; }\ncheck app/new.tsx',
+  }
+  const w = world($, on, { files: { ...files(made), ...REMOVAL_SUITES } })
+  w.ctl.untracked = [...FIXTURE_NAMES.flatMap(n => [`${HOOKS}/${n}`, `/w/slate/${n}`]), ...['app/new.css', 'app/new.tsx', 'new.css', 'new.tsx'].map(n => `/w/slate/${n}`)]
+  const unheld: string[] = []
+  for (const command of [
+    ...Object.keys(REMOVAL_BODIES).flatMap(name => [`cd payload/hooks && bash test-${name}.sh`, `bash payload/hooks/test-${name}.sh`]),
+    ...Object.keys(made).map(path => `bash ${path}`),
+    '/bin/bash -n payload/hooks/test-whole.sh && bash payload/hooks/test-whole.sh 2>&1 | tail -5',
+    '/bin/bash -n tools/test-made-new.sh; bash tools/test-made-new.sh',
+  ])
+    if (!(await heldOf($, command)).held) unheld.push(command)
+  expect(unheld).toEqual([])
+  expect(w.ran).toEqual([])
+})
+
+test("#5709: a screen file named after the script of a /bin/bash -n check is held, though bash hands the word to the script and -n runs nothing, since a check read as running nothing leaves its script unread and each word handed to an unread script is judged as a write; main, which reads the script and finds it writes nothing it is handed, lets the same line run, and so does a plain bash here", withKit, async ($, on) => {
+  const w = world($, on, { files: { ...SWAP_FILES, '/w/slate/tools/counts.sh': 'grep -c a notes.txt\n' } })
+  for (const command of ['/bin/bash -n tools/counts.sh app/page.tsx', '/bin/bash -n tools/counts.sh app/page.tsx 2>/dev/null', '/bin/bash -nx tools/counts.sh -x app/page.tsx', '/bin/bash -n tools/writes.sh app/page.tsx'])
+    expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
+  const runs = ['/bin/bash -n tools/counts.sh', '/bin/bash -n tools/counts.sh notes.txt', '/bin/bash -n tools/counts.sh app/other.txt', 'bash -n tools/counts.sh app/page.tsx', 'bash tools/counts.sh app/page.tsx', '/bin/bash tools/counts.sh app/page.tsx']
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5709: the five shapes main lets run with no check in them (a redirect before the command word, cd - before it, a script on standard input by name, jobs -x and a first word starting with =) get the same verdict with the -n as without it, the first four in both spellings of the shell and the =bash shape as written, its one spelling, so the reading of a check is never what lets one run', withKit, async ($, on) => {
+  world($, on, { files: SWAP_FILES })
+  const verdict = async (command: string) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    return said.includes(SKIP_QUESTION) ? 'held' : said === '' ? 'runs' : 'other'
+  }
+  const shapes = [
+    '>/dev/null /bin/bash -n tools/writes.sh',
+    '2>/dev/null /bin/bash -n tools/writes.sh',
+    'cd -; /bin/bash -n tools/writes.sh',
+    '/bin/bash -n /dev/stdin < tools/writes.sh',
+    'jobs -x /bin/bash -n tools/writes.sh',
+    'jobs -x /bin/bash -nx tools/writes.sh',
+    '=bash -n tools/writes.sh',
+  ]
+  const wrong: string[] = []
+  for (const command of new Set(shapes.flatMap(c => [c, plainBash(c)]))) {
+    const [withCheck, without] = [await verdict(command), await verdict(command.replace(/ -nx? /, ' '))]
+    if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
+  }
+  expect(wrong).toEqual([])
+  expect([await verdict('/bin/bash -n tools/writes.sh'), await verdict('/bin/bash tools/writes.sh')]).toEqual(['runs', 'held'])
+})
+
+test("#5709, the 55 rows of review 3's probe of round 7: each is held as a run of the script, or is a plain check that runs unasked, or gets the verdict the same line gets with the -n taken out, so the reading of a check is never what lets it run", withKit, async ($, on) => {
+  world($, on, { files: SWAP_FILES })
+  const verdict = async (command: string) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    return said.includes(SKIP_QUESTION) ? 'held' : said === '' ? 'runs' : 'other'
+  }
+  const runs = ['/bin/bash -n tools/writes.sh', "/bin/bash -n tools/writes.sh '>' /dev/null", '/bin/bash -n tools/writes.sh >&/dev/null', 'cat tools/lib.sh | /bin/bash -n tools/writes.sh', 'time -p hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh']
+  const sameWithoutTheCheck = [
+    '>/dev/null PATH=/w/stubs /bin/bash -n tools/writes.sh',
+    'for f in q/+n; do /bin/bash -n $f:t tools/writes.sh; done',
+    'for f in tools/writes.sh; do /bin/bash -n ${f}; done',
+    'for f in writes.sh; do /bin/bash -n =$f; done',
+    '/bin/bash -n /dev/stdin < tools/writes.sh',
+    'cd -; /bin/bash -n tools/writes.sh',
+  ]
+  const held = [
+    'jobs -x . tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'jobs -x source tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'jobs -x export PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x hash -p /w/stubs/bash bash; /bin/bash -n tools/writes.sh',
+    'jobs -x declare -x PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x eval PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'jobs -x read PATH < tools/p.txt; /bin/bash -n tools/writes.sh',
+    'while /bin/bash -n tools/writes.sh; do jobs -x export PATH=/w/stubs:/usr/bin:/bin; done',
+    '/bin/bash -n tools/writes.sh; jobs -x true',
+    'jobs; /bin/bash -n tools/writes.sh',
+    '[[ 1 -eq PATH=5 ]]; /bin/bash -n tools/writes.sh',
+    '[ -t PATH=5 ]; /bin/bash -n tools/writes.sh',
+    'if [[ 1 -eq PATH=5 ]]; then /bin/bash -n tools/writes.sh; fi',
+    '2>/dev/null PATH=/w/stubs:/usr/bin:/bin; /bin/bash -n tools/writes.sh',
+    'time PATH=/w/stubs:/usr/bin:/bin /bin/bash -n tools/writes.sh',
+    "env PATH=/w/stubs:/usr/bin:/bin sh -c '/bin/bash -n tools/writes.sh'",
+    'env PATH=/w/stubs:/usr/bin:/bin /bin/bash -n tools/writes.sh',
+    "sh -c '/bin/bash -n tools/writes.sh'",
+    "/bin/bash --rcfile tools/lib.sh -i -c '/bin/bash -n tools/writes.sh'",
+    "bash <<'EOF'\n/bin/bash -n tools/writes.sh\nEOF",
+    "echo '/bin/bash -n tools/writes.sh' | sh",
+    'if /bin/bash -n tools/writes.sh; then :; fi 2>&1 | sh',
+    'for f in tools/writes.sh; do /bin/bash -n $f; done 2>&1 | sh',
+    'for f in tools/writes.sh; do /bin/bash -n $f; done 2>out.txt; sh out.txt',
+    'for f in n x; do /bin/bash -$f tools/writes.sh; done',
+    'for b in bash /w/stubs/bash; do $b -n tools/writes.sh; done',
+    'path[1]=/w/stubs; /bin/bash -n tools/writes.sh',
+    'PATH+=:/w/stubs; /bin/bash -n tools/writes.sh',
+    '! PATH=/w/stubs; /bin/bash -n tools/writes.sh',
+    'nohup PATH=/w/stubs /bin/bash -n tools/writes.sh',
+    'rtk /bin/bash -n tools/writes.sh',
+    'rtk proxy /bin/bash -n tools/writes.sh',
+    '/bin/bash -n +n tools/writes.sh',
+    '/bin/bash -n -x +x tools/writes.sh',
+    '/bin/bash -n tools/writes.sh >/dev/null 2>&1 | sh',
+    '/bin/bash -n tools/writes.sh 2>&1 >/dev/null',
+    '/bin/bash -n tools/writes.sh app/page.tsx',
+    '/bin/bash -n tools/writes.sh > app/page.tsx',
+    ': $argv[PATH=5]; /bin/bash -n tools/writes.sh',
+    'echo "$argv[PATH=5]"; /bin/bash -n tools/writes.sh',
+    'compadd -O PATH /w/stubs; /bin/bash -n tools/writes.sh',
+    '=hash bash=/w/stubs/bash; /bin/bash -n tools/writes.sh',
+    'ha[s]h bash=/w/stubs/bash; /bin/bash -n tools/writes.sh',
+    'zsh -n tools/writes.sh; ksh -n tools/writes.sh; dash -n tools/writes.sh',
+  ]
+  const wrong: string[] = []
+  for (const command of new Set(held.flatMap(c => [c, plainBash(c)]))) if ((await verdict(command)) !== 'held') wrong.push(`not held: ${command}`)
+  for (const command of runs) if ((await verdict(command)) !== 'runs') wrong.push(`does not run: ${command}`)
+  for (const command of runs.map(plainBash)) if ((await verdict(command)) !== 'held') wrong.push(`not held with a plain bash: ${command}`)
+  for (const command of new Set(sameWithoutTheCheck.flatMap(c => [c, plainBash(c)]))) {
+    const [withCheck, without] = [await verdict(command), await verdict(command.replace(' -n', ''))]
+    if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
+  }
+  expect(wrong).toEqual([])
+  expect(held.length + runs.length + sameWithoutTheCheck.length).toBe(55)
+})
+
+test("#5709, the 69 rows of review 4's probe of round 8: an option that is no cluster of e, n, u and x before the script, a setting, and a check behind another program are held; words after the script are the script's own and the check runs unasked; and every other row gets the verdict the same line gets with the -n taken out", withKit, async ($, on) => {
+  world($, on, { files: { ...SWAP_FILES, '/w/slate/tools/fake': '#!/bin/sh\nsh "$2"\n' } })
+  const verdict = async (command: string) => {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    return said.includes(SKIP_QUESTION) ? 'held' : said === '' ? 'runs' : 'other'
+  }
+  const held = [
+    '/bin/bash -n +o noexec tools/writes.sh',
+    '/bin/bash -n --init-file tools/lib.sh tools/writes.sh',
+    '/bin/bash --debugger -n tools/writes.sh',
+    '/bin/bash --posix -n tools/writes.sh',
+    '/bin/bash --dump-strings -n tools/writes.sh',
+    '/bin/bash --noprofile -n tools/writes.sh',
+    '/bin/bash -n -O extdebug tools/writes.sh',
+    '/bin/bash -n +O extdebug tools/writes.sh',
+    '/bin/bash -n -l tools/writes.sh',
+    '/bin/bash -n -r tools/writes.sh',
+    '/bin/bash -n -v tools/writes.sh',
+    '/bin/bash -n -c tools/writes.sh',
+    '/bin/bash -nc tools/writes.sh',
+    '/bin/bash -n +x tools/writes.sh',
+    'ENV=tools/lib.sh /bin/bash -n tools/writes.sh',
+    'SHELLOPTS=xtrace /bin/bash -n tools/writes.sh',
+    'BASHOPTS=extdebug /bin/bash -n tools/writes.sh',
+    "PS4='$(sh tools/writes.sh)' /bin/bash -nx tools/writes.sh",
+    'export BASH_ENV=tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'BASH_ENV=tools/lib.sh; /bin/bash -n tools/writes.sh',
+    'export SHELLOPTS; /bin/bash -n tools/writes.sh',
+    "env -S '/bin/bash -n tools/writes.sh'",
+    "env -S '/bin/bash -n' tools/writes.sh",
+    'env -S /bin/bash -n tools/writes.sh',
+    'env -P /w/stubs /bin/bash -n tools/writes.sh',
+    'env -i /bin/bash -n tools/writes.sh',
+    'env - /bin/bash -n tools/writes.sh',
+    'env -u PATH /bin/bash -n tools/writes.sh',
+    'exec -a +n /bin/bash -n tools/writes.sh',
+    'exec -a bash /bin/bash -n tools/writes.sh',
+    'exec /bin/bash -n tools/writes.sh',
+    'arch -e BASH_ENV=tools/lib.sh /bin/bash -n tools/writes.sh',
+    'nice /bin/bash -n tools/writes.sh',
+    'timeout 5 /bin/bash -n tools/writes.sh',
+    'time /bin/bash -n tools/writes.sh',
+    '/bin/bash -n >(cat) tools/writes.sh',
+  ]
+  const runs = [
+    '/bin/bash -n tools/writes.sh +n',
+    '/bin/bash -n tools/writes.sh +o noexec',
+    '/bin/bash -n tools/writes.sh -c tools/lib.sh',
+    '/bin/bash -n tools/writes.sh --rcfile tools/lib.sh -i',
+    '/bin/bash -n tools/writes.sh --init-file tools/lib.sh',
+    '/bin/bash -n tools/writes.sh -O extdebug',
+    '/bin/bash -n tools/writes.sh --debugger',
+    '/bin/bash -n tools/writes.sh --',
+    '/bin/bash -n tools/writes.sh -s',
+    '/bin/bash -n tools/writes.sh -i',
+    'cp tools/fake /w/stubs/bash; /bin/bash -n tools/writes.sh',
+  ]
+  const heldSinceAPlainBashIsLookedUpOnPath = [
+    'cp tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+    'ln -s /w/slate/tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+    'install -m 755 tools/fake /w/stubs/bash; bash -n tools/writes.sh',
+  ]
+  const runsWithNoShellWord = ['cp tools/fake /w/stubs/zz; zz tools/writes.sh']
+  const sameWithoutTheCheck = [
+    '/bin/bash -n - tools/writes.sh',
+    '/bin/bash -n <(cat tools/writes.sh)',
+    '/bin/bash -n =(cat tools/writes.sh)',
+    '/bin/bash -n /dev/fd/3 3< tools/writes.sh',
+    '/bin/bash -n /dev/fd/0 < tools/writes.sh',
+    'cat tools/writes.sh | /bin/bash -n /dev/stdin',
+    'mkfifo ff; /bin/bash -n ff',
+    '/bin/bash -n /dev/null',
+    'sh -n - tools/writes.sh',
+    '- /bin/bash -n tools/writes.sh',
+    'repeat 1 /bin/bash -n tools/writes.sh',
+    'coproc /bin/bash -n tools/writes.sh',
+    'noglob /bin/bash -n tools/writes.sh',
+    'nocorrect /bin/bash -n tools/writes.sh',
+    "$'bash' -n tools/writes.sh",
+    '$SHELL -n tools/writes.sh',
+    'B=bash; $B -n tools/writes.sh',
+  ]
+  const runsWithNoCheckInIt = ['/bin/bash - tools/writes.sh']
+  const wrong: string[] = []
+  for (const command of new Set(held.flatMap(c => [c, plainBash(c)]))) if ((await verdict(command)) !== 'held') wrong.push(`not held: ${command}`)
+  for (const command of [...runs, ...runsWithNoShellWord]) if ((await verdict(command)) !== 'runs') wrong.push(`does not run: ${command}`)
+  for (const command of runsWithNoCheckInIt.flatMap(c => [c, plainBash(c)])) if ((await verdict(command)) !== 'runs') wrong.push(`no check in it and does not run, as it does on main: ${command}`)
+  for (const command of [...runs.map(plainBash), ...heldSinceAPlainBashIsLookedUpOnPath]) if ((await verdict(command)) !== 'held') wrong.push(`not held with a plain bash: ${command}`)
+  for (const command of new Set(sameWithoutTheCheck.flatMap(c => [c, plainBash(c)]))) {
+    const [withCheck, without] = [await verdict(command), await verdict(command.replace(' -n', ''))]
+    if (withCheck !== without) wrong.push(`${withCheck} with the -n, ${without} without: ${command}`)
+  }
+  expect(wrong).toEqual([])
+  expect(held.length + runs.length + heldSinceAPlainBashIsLookedUpOnPath.length + runsWithNoShellWord.length + sameWithoutTheCheck.length + runsWithNoCheckInIt.length).toBe(69)
+})
+
+test('#5709: a held command that would run unasked with each plain bash -n check spelled /bin/bash -n is told so as a way to try before asking Dan anything, naming each check as to send it and standing before the ways on, so nothing after it is contradicted: for the main session before "take one of these two ways on and no other", for a subagent before "stop this change and report it", for a check with no call id before the two ways; the command sent that way runs; and a held run of a script, a check whose respelling is still held and a check inside quoted text are told nothing more', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const WAY = /Before asking Dan anything, send this command again with the checks? spelled .*?: only `\/bin\/bash -n` is read as a syntax check that runs nothing, and sent that way this command runs unasked\./
+  const way = (...checks: string[]) =>
+    `Before asking Dan anything, send this command again with the check${checks.length === 1 ? '' : 's'} spelled ${checks.length === 1 ? `\`${checks[0]}\`` : `${checks.slice(0, -1).map(c => `\`${c}\``).join(', ')} and \`${checks[checks.length - 1]}\``}: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
+  const saidTo = async (command: string, extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  const HEREDOC = "cat <<'EOF' > tools/notes.txt\nbash -n x.sh\nEOF\nbash -n tools/writes.sh"
+  const hinted: [command: string, checks: string[], respelled: string][] = [
+    ['bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], '/bin/bash -n tools/writes.sh'],
+    ['bash -nx tools/writes.sh', ['/bin/bash -nx tools/writes.sh'], '/bin/bash -nx tools/writes.sh'],
+    ['cd tools && bash -n writes.sh && echo syntax ok', ['/bin/bash -n writes.sh'], 'cd tools && /bin/bash -n writes.sh && echo syntax ok'],
+    ['git status --short; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'git status --short; /bin/bash -n tools/writes.sh'],
+    ['/bin/bash -n tools/lib.sh; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], '/bin/bash -n tools/lib.sh; /bin/bash -n tools/writes.sh'],
+    ['bash -n tools/writes.sh && bash -n tools/lib.sh', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], '/bin/bash -n tools/writes.sh && /bin/bash -n tools/lib.sh'],
+    ['if bash -n tools/writes.sh; then echo ok; else echo bad; fi', ['/bin/bash -n tools/writes.sh'], 'if /bin/bash -n tools/writes.sh; then echo ok; else echo bad; fi'],
+    ['for f in tools/writes.sh tools/lib.sh; do bash -n "$f" || echo "SYNTAX $f"; done; echo done', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], 'for f in tools/writes.sh tools/lib.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done'],
+    ['echo then bash -n later; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo then bash -n later; /bin/bash -n tools/writes.sh'],
+    ['echo "run bash -n x.sh"; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo "run bash -n x.sh"; /bin/bash -n tools/writes.sh'],
+    [HEREDOC, ['/bin/bash -n tools/writes.sh'], "cat <<'EOF' > tools/notes.txt\nbash -n x.sh\nEOF\n/bin/bash -n tools/writes.sh"],
+    ['bash -n tools/writes.sh && \\\nbash -n tools/lib.sh', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], '/bin/bash -n tools/writes.sh && \\\n/bin/bash -n tools/lib.sh'],
+    ["git status --short;# don't stop\nbash -n tools/writes.sh", ['/bin/bash -n tools/writes.sh'], "git status --short;# don't stop\n/bin/bash -n tools/writes.sh"],
+  ]
+  const wrong: string[] = []
+  for (const [command, checks, respelled] of hinted) {
+    const tried = way(...checks)
+    const main = await saidTo(command)
+    if (!main.includes(`nor his word to skip one. ${tried} If it is held then too, Dan decides the look, so take one of these two ways on and no other. 1. Start /design-rounds`)) wrong.push(`main session, not before the two ways: ${command}: ${main.slice(0, 700)}`)
+    if (main.split('send this command again').length !== 2 || !(main.indexOf('send this command again') < main.indexOf('take one of these two ways on and no other') && main.indexOf('take one of these two ways on and no other') < main.indexOf('Do not make this change to'))) wrong.push(`main session, said twice or after what forbids any other way: ${command}`)
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    if (!agent.includes(`A subagent never asks Dan. ${tried} If it is held then too, stop this change and report it to the main session as waiting on Dan`)) wrong.push(`subagent, not before stop and report: ${command}: ${agent.slice(0, 700)}`)
+    if (agent.split('send this command again').length !== 2 || /Stop this change/.test(agent)) wrong.push(`subagent, said twice or told to stop outright: ${command}`)
+    const sent = await saidTo(respelled)
+    if (sent !== '') wrong.push(`held when sent respelled: ${respelled}: ${sent.slice(0, 300)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran.length).toBe(hinted.length)
+  const checked = async (command: string) => String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? '')
+  const preview = await checked('bash -n tools/writes.sh')
+  expect(preview).toContain(`nor his word to skip one. ${way('/bin/bash -n tools/writes.sh')} `)
+  expect(preview.indexOf('send this command again')).toBeLessThan(preview.indexOf('Making the call itself is refused with the two ways on'))
+  expect(WAY.test(await checked('bash tools/writes.sh'))).toBe(false)
+  const notHinted = [
+    'bash tools/writes.sh',
+    'sh -n tools/writes.sh',
+    'bash -n +n tools/writes.sh',
+    'X=1; bash -n tools/writes.sh',
+    'X=1 bash -n tools/writes.sh',
+    'bash -n tools/writes.sh && bash tools/writes.sh',
+    'bash -n tools/writes.sh app/page.tsx',
+    'bash -n tools/writes.sh | tail -3',
+    'bash -n tools/writes.sh 2>&1',
+    'bash(){ sh "$2"; }; bash -n tools/writes.sh',
+    'bash -n tools/writes.sh; sh -c "cd tools; bash -n writes.sh"',
+    "cat <<EOF > tools/notes.txt\n$(date)\nEOF\nbash -n tools/writes.sh",
+  ]
+  for (const command of notHinted) {
+    const main = await saidTo(command)
+    expect({ command, held: main !== '', way: WAY.test(main), asBefore: main.includes('send this command again') || main.includes('If it is held then too') }).toEqual({ command, held: true, way: false, asBefore: false })
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    expect({ command, held: agent !== '', way: WAY.test(agent), asBefore: agent.includes('send this command again') || agent.includes('If it is held then too') }).toEqual({ command, held: true, way: false, asBefore: false })
+  }
+  expect(w.ran.length).toBe(hinted.length)
+  w.branches['/w/slate'] = ''
+  const noBranch = await saidTo('bash -n tools/writes.sh')
+  expect({ refusedForTheBranch: noBranch.includes('could not tell which issue or branch it belongs to'), way: WAY.test(noBranch) }).toEqual({ refusedForTheBranch: true, way: false })
+  expect(await saidTo('/bin/bash -n tools/writes.sh')).toBe('')
+})
+
+test('#5709: where the guard cannot tell whether the respelled command would run, because reading the respelled line fails or judging it fails, the hold is given as it was, with no way to try first, the failure is logged, and the command never passes, for the main session, a subagent and a check with no call id', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const WAY = 'send this command again'
+  const LOGGED = 'whether the command would run with its checks spelled /bin/bash could not be read, so the refusal does not say'
+  const command = 'bash -n tools/writes.sh'
+  const asked = async (extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  const checked = async () => String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? '')
+  expect((await asked()).includes(WAY)).toBe(true)
+  for (const [read, why] of [['pipeline', 'the reader could not read the respelled line'], ['writes', 'the reader could not say what the respelled line writes']] as const) {
+    w.logged.length = 0
+    let failed = 0
+    w.ctl.kitFails = (asks, line) => {
+      if (asks !== read || !line.startsWith('/bin/bash -n')) return undefined
+      failed++
+      return why
+    }
+    for (const said of [await asked(), await asked({ agentId: 'agent-a1' })])
+      expect({ read, held: said.includes(SKIP_QUESTION), way: said.includes(WAY), triedFirst: said.includes('If it is held then too') }).toEqual({ read, held: true, way: false, triedFirst: false })
+    const preview = await checked()
+    expect({ read, held: preview.includes('changes how the screen looks') && preview.includes('Making the call itself is refused with the two ways on'), way: preview.includes(WAY) }).toEqual({ read, held: true, way: false })
+    expect({ read, failed, logged: w.logged.filter(l => l.text.includes(LOGGED) && l.text.includes(why) && l.to === 'debug').length }).toEqual({ read, failed: 3, logged: 3 })
+    expect(w.ran).toEqual([])
+  }
+  w.ctl.kitFails = undefined
+  expect((await asked()).includes(WAY)).toBe(true)
+})
+
+test('#5709: the way to try first names only the checks: a plain bash -x, -e or -eu that runs its script keeps its spelling, so the check beside it is still named, and a command holding a carriage return, a form feed, a vertical tab or a non-breaking space is answered with its hold and nothing logged as unread, the way given only where the respelled command runs', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...SWAP_FILES, '/w/slate/tools/says.sh': 'echo ok\n' } })
+  const WAY = 'send this command again'
+  const LOGGED = 'could not be read, so the refusal does not say'
+  const way = (check: string) => `Before asking Dan anything, send this command again with the check spelled \`${check}\`: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
+  const saidTo = async (command: string, extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  expect(await saidTo('bash -x tools/says.sh')).toBe('')
+  expect(w.ran.length).toBe(1)
+  const hinted: [command: string, check: string, respelled: string][] = [
+    ['bash -x tools/says.sh; bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh', 'bash -x tools/says.sh; /bin/bash -n tools/writes.sh'],
+    ['bash -eu tools/says.sh && bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh', 'bash -eu tools/says.sh && /bin/bash -n tools/writes.sh'],
+    ['bash -n tools/writes.sh; bash -e tools/says.sh', '/bin/bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh; bash -e tools/says.sh'],
+    ['bash -e -u tools/says.sh; bash -x -n tools/writes.sh', '/bin/bash -x -n tools/writes.sh', 'bash -e -u tools/says.sh; /bin/bash -x -n tools/writes.sh'],
+  ]
+  for (const [command, check, respelled] of hinted) {
+    const main = await saidTo(command)
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    expect({ command, main: main.includes(`${way(check)} If it is held then too, Dan decides the look`), agent: agent.includes(`${way(check)} If it is held then too, stop this change and report it`) }).toEqual({ command, main: true, agent: true })
+    expect({ respelled, said: await saidTo(respelled) }).toEqual({ respelled, said: '' })
+  }
+  expect(w.ran.length).toBe(1 + hinted.length)
+  for (const command of ['bash -x tools/writes.sh', 'bash -x tools/writes.sh; bash -n tools/writes.sh', 'bash -eu tools/writes.sh && bash -n tools/lib.sh']) {
+    const main = await saidTo(command)
+    expect({ command, held: main.includes(SKIP_QUESTION), way: main.includes(WAY) }).toEqual({ command, held: true, way: false })
+  }
+  expect(w.ran.length).toBe(1 + hinted.length)
+  w.logged.length = 0
+  const marks = ['\r', '\f', '\v', '\u00a0']
+  const heldAsRuns = marks.flatMap(c => [`bash -n tools/writes.sh${c}\nbash tools/writes.sh`, `bash tools/writes.sh;${c}bash -n tools/writes.sh`, `bash -n${c}tools/writes.sh; bash tools/writes.sh`, `bash tools/writes.sh ${c} x; bash -n tools/writes.sh`])
+  const answered: { command: string; held: boolean; way: boolean }[] = []
+  for (const command of heldAsRuns) for (const extra of [{}, { agentId: 'agent-a1' }]) {
+    const said = await saidTo(command, extra)
+    answered.push({ command, held: said.includes(SKIP_QUESTION) || said.includes('report it to the main session as waiting on Dan'), way: said.includes(WAY) })
+  }
+  expect(answered).toEqual(heldAsRuns.flatMap(command => [0, 1].map(() => ({ command, held: true, way: false }))))
+  expect(w.logged.filter(l => l.text.includes(LOGGED))).toEqual([])
+  expect(w.ran.length).toBe(1 + hinted.length)
+  const told: { command: string; way: boolean; respelledRuns: boolean }[] = []
+  const withTheMark = marks.map(c => `echo a${c}b; bash -n tools/writes.sh`)
+  for (const [n, command] of withTheMark.entries()) {
+    const said = await saidTo(command)
+    told.push({ command, way: said.includes(`${way('/bin/bash -n tools/writes.sh')} If it is held then too, Dan decides the look`), respelledRuns: (await saidTo(`echo a${marks[n]}b; /bin/bash -n tools/writes.sh`)) === '' })
+  }
+  expect(told).toEqual(withTheMark.map(command => ({ command, way: true, respelledRuns: true })))
+  expect(w.logged.filter(l => l.text.includes(LOGGED))).toEqual([])
+  expect(w.ran.length).toBe(1 + hinted.length + withTheMark.length)
 })
