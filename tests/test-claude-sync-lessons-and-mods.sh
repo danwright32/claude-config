@@ -667,10 +667,10 @@ check "#606 and no mod is accused of being unlisted" "! line_has \"\$out_606f\" 
 MDHANG="$WORK/mods-hanging-claude"
 _mhang=60
 printf '#!/bin/bash\ncase "$1 $2" in "plugin list") exec sleep %s ;; *) echo ok ;; esac\n' "$_mhang" > "$MDHANG"; chmod +x "$MDHANG"
-_mh0=$SECONDS
+wall_begin mods-hanging-claude
 out_606h="$(CLAUDE_HOME="$MDHB" SYNC_REPO="$MDBB" SYNC_CLAUDE_BIN="$MDHANG" SYNC_CLAUDE_CHECK_TIMEOUT=1 SYNC_NO_NOTIFY=1 SYNC_NO_HOOK_TESTS=1 bash "$SCRIPT" pull 2>&1 || true)"
-_mh=$(( SECONDS - _mh0 ))
-check "#606 a hanging claude does not hold the pull for its whole hang" "[ '$_mh' -lt \$(( _mhang / 2 )) ]"
+wall_within "$(( _mhang / 2 ))" "$_mhang"; _mh_rc=$?; _mh_said="$WALL_SAID"
+check "#606 a hanging claude does not hold the pull for its whole hang ($_mh_said)" "[ $_mh_rc = 0 ]"
 check "#606 and the pull says the check did not answer in time" "line_has \"\$out_606h\" 'could not check' 'within'"
 # The same bound holds the per mod validation, which is the other question asked. One bound covers
 # both calls, so with a 1s bound the LIST had to answer inside 1s before the validation was reached:

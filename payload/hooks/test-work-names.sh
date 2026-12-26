@@ -36,6 +36,7 @@
 set -uo pipefail
 export HOOK_TESTS_RUNNING=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 SCAN="$HERE/lib/work-names.py"
 . "$HERE/lib/suite-deadline.sh" || {
@@ -528,11 +529,12 @@ printf '{"repos":[{"owner":"Globex-Corp"}]}\n' > "$LIST"
 repo_texts 'commit 1a2b3c4\0clean\n'
 check "a list of the wrong shape is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
 printf '{"repos":[{"owner":"Globex-Corp","name":"halcyon"}]}\n' > "$LIST"
-t0=$SECONDS
+wall_begin work-repos-hung-gh
 text_out="$( printf 'commit 1a2b3c4\0clean\n' | PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" FAKE_GH_HANG=1 HOME="$EMPTY_HOME" WORK_NAMES_PROJECT_LIST="$PROJECTS" \
   WORK_NAMES_REPOS_BUDGET_SECONDS=3 python3 "$SCAN" --texts0-from - --work-repos 2>&1 )"; text_rc=$?
+wall_within 8 15; hung_rc=$?
 check "a list that does not answer inside the budget is refused (exit $text_rc): $text_out" [ "$text_rc" -eq 2 ]
-check "and the scan stops at its budget, not at gh's own wait ($((SECONDS - t0)) seconds)" [ $((SECONDS - t0)) -lt 15 ]
+check "and the scan stops at its budget, not at gh's own wait ($WALL_SAID)" [ "$hung_rc" -eq 0 ]
 file_out="$( cd "$T" && PATH="$GHBIN:$PATH" FAKE_LIST="$LIST" HOME="$EMPTY_HOME" python3 "$SCAN" --root "$T" --work-repos clean.md 2>&1 )"; file_rc=$?
 check "the file scan never takes the list (exit $file_rc): $file_out" [ "$file_rc" -eq 2 ]
 check "and says it is for text only: $file_out" has "$file_out" "only with --texts0-from"

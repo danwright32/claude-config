@@ -22,6 +22,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/session-open-prs.sh"
 HELPER="$DIR/../skills/next-issue/old-pull-requests.py"
 FAKE="$DIR/../skills/next-issue/tests/fake-gh.py"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0; fail=0
 check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
@@ -149,10 +150,9 @@ has "fail: once it can be read, an open one is told" "o/x#10 (Change 10)" "$out"
 created o/x 11; created o/x 12; created o/x 13
 listing o/x "$(pr 11 OPEN dan-a)" "$(pr 12 OPEN dan-a)" "$(pr 13 OPEN dan-a)"
 printf '30\n' > "$G/slow"
-SECONDS=0
+wall_begin open-prs-slow
 GH_TIMEOUT=2 DEADLINE=4 fire
-took=$SECONDS
-if [ "$took" -le 25 ]; then check "slow: three unread pull requests end at the time allowed, not at three waits each (took ${took}s)" ok; else check "slow: three unread pull requests end at the time allowed, not at three waits each" "took ${took}s"; fi
+if wall_within 25 30; then check "slow: three unread pull requests end at the time allowed, not at three waits each ($WALL_SAID)" ok; else check "slow: three unread pull requests end at the time allowed, not at three waits each" "$WALL_SAID"; fi
 has "slow: and it says it could not read" "could not read o/x#11" "$out"
 has "slow: and how many it never reached, which is not a failed reading of them" "2 more were not reached in the time allowed" "$out"
 GH_TIMEOUT=2 DEADLINE=4 fire

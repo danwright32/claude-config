@@ -1487,6 +1487,8 @@ if [ -n "$_deal$_part$_parts" ]; then
 fi
 
 ran="${#suites[@]}"
+_cl_u0=""
+[ -z "$dealt_part" ] || _cl_u0="$(python3 "$SELF_DIR/lib/wall_yardstick.py" unit 2>/dev/null)"
 
 # THIS MAC'S ONE FULL SUITE SLOT (claude-config#2012). The budget above is per run, so five builders'
 # full runs at once on 2026-11-01 meant five budgets on one Mac: load averages of 270 to 410 on 12
@@ -2951,34 +2953,6 @@ if [ -n "$GHR_CHECK" ] && [ -n "${WORK:-}" ] && [ "$ran" -gt 0 ] && ! ghr_check 
   failed=$((failed + 1))
   failed_names="$failed_names gh-call-check"
 fi
-# THE COST CEILING (claude-config#3575, L315). Every suite is stopped at its wall limit, and on
-# 2026-11-24 two suites that each took most of it on an ordinary runner were stopped there on a slow
-# one, failing main with no check failing first. So a dealt part, which is CI's run, fails when a
-# suite it ran cost more than half the limit, naming the suite, so the next suite to grow goes red
-# on its own pull request rather than as a timeout on main a week later.
-#
-# Half, measured: across seven runs on GitHub's runners on 2026-11-25 the same suite took up to 1.7
-# times as long from one run to the next (tests/test-mods.sh 498 to 777 seconds,
-# test-slack-drafts-code-loaders.sh 279 to 485), and the unsplit Slack gate suite went from 552 to
-# past 1,200 on 2026-11-24. A suite under half the limit has room for a runner twice as slow before it is stopped;
-# one over it is a slow runner away from the limit. tests/test-ci-workflow.sh holds the behaviour.
-#
-# What is judged is the wall clock this run read for the suite (wall_now), because the wall limit
-# stops a suite on its wall clock and on nothing else, and only where this run read one. Not the
-# figure written for the next deal: rank_figure keeps that above the reading when the record names
-# a smaller share than this run granted, so a suite that took no time could be judged at eight
-# seconds. And never the store the deal was made from: a pull request restores the newest record
-# its own branch or main saved, a pull request's cost reaches main's store only once a run of main
-# executes the suites, and a run of main whose tree a pull request already proved does not (#2690).
-# On 2026-11-25 the deal of run 45648140157 came from a run of the night before, made before two
-# suite splits merged, and put the sync suite at 777 seconds while the same run measured it at 328.
-#
-# The limit is the one this run armed every suite with: SUITE_WALL_TIMEOUT when the run sets it,
-# otherwise the default read from lib/suite-deadline.sh, its one home, never copied here, and either
-# times SUITE_WALL_SCALE when the run sets that. Every real
-# suite arms that limit or a longer one of its own (the sync suite's halves), so a suite under half
-# of it is under half its own. A run on a Mac is never judged: it deals nothing, and its
-# figures move with the machine's load (L294), so a red there would only stop the sync.
 if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
   SUITE_COST_PERCENT=50
   _cl_lib="$SELF_DIR/lib/suite-deadline.sh"
@@ -3019,7 +2993,7 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
     _cl_ceil=$(( _cl_limit * SUITE_COST_PERCENT / 100 ))
     # Said in words from the one number, so the sentence cannot drift from what is enforced.
     if [ "$SUITE_COST_PERCENT" -eq 50 ]; then _cl_of="half the"; else _cl_of="$SUITE_COST_PERCENT percent of the"; fi
-    _cl_over=""; _cl_none=""; _cl_n=0; _cl_top=-1; _cl_topname=""
+    _cl_over=""; _cl_none=""; _cl_n=0; _cl_top=-1; _cl_topname=""; _cl_raw=""
     _ci=0
     for suite in ${suites[@]+"${suites[@]}"}; do
       _part_rel "$suite"
@@ -3029,13 +3003,31 @@ if [ -n "$dealt_part" ] && [ "$ran" -gt 0 ]; then
       else
         _cl_n=$((_cl_n + 1))
         if [ "$_cl_sec" -gt "$_cl_top" ]; then _cl_top="$_cl_sec"; _cl_topname="$_rel"; fi
-        if [ "$_cl_sec" -gt "$_cl_ceil" ]; then
-          _cl_over="$_cl_over  $_rel took ${_cl_sec}s, over the ${_cl_ceil}s ceiling
+        [ "$_cl_sec" -le "$_cl_ceil" ] || _cl_raw="$_cl_raw$_rel	$_cl_sec
 "
-        fi
       fi
       _ci=$((_ci + 1))
     done
+    _cl_bound="$_cl_ceil"; _cl_said=""
+    if [ -n "$_cl_raw" ]; then
+      _cl_u1="$(python3 "$SELF_DIR/lib/wall_yardstick.py" unit 2>/dev/null)"
+      if [ -n "$_cl_u0$_cl_u1" ] && _cl_f="$(python3 "$SELF_DIR/lib/wall_yardstick.py" factor "${_cl_u0:-0}" "${_cl_u1:-0}" 2>/dev/null)"; then
+        _cl_bound="$(awk -v c="$_cl_ceil" -v f="$_cl_f" 'BEGIN { b = c * f; printf "%d", (b == int(b)) ? b : int(b) + 1 }')"
+        [ "$_cl_bound" = "$_cl_ceil" ] || _cl_said=" ($_cl_ceil s on a quiet Mac, times $_cl_f for this run's yardstick)"
+      else
+        echo "run-all-tests: the yardstick could not be read at this part's start or end, so its suites are judged against the ${_cl_ceil}s ceiling unscaled."
+      fi
+    fi
+    if [ -n "$_cl_raw" ] && [ "$_cl_bound" -ge "$_cl_limit" ]; then
+      echo "run-all-tests: cost NOT MEASURED this run for the suites over the ${_cl_ceil}s ceiling: this run was $_cl_f times slower than a quiet Mac by its yardstick, so the ceiling scaled to it reaches the ${_cl_limit}s wall limit, and a slow suite cannot be told from a slow run (claude-config#5677):"
+      printf '%s' "$_cl_raw" | awk -F'\t' 'NF { printf "  %s took %ss\n", $1, $2 }'
+    elif [ -n "$_cl_raw" ]; then
+      _cl_over="$(printf '%s' "$_cl_raw" | awk -F'\t' -v b="$_cl_bound" -v said="$_cl_said" 'NF && $2 > b { printf "  %s took %ss, over the %ss ceiling%s\n", $1, $2, b, said }')"
+      [ -z "$_cl_over" ] || _cl_over="$_cl_over
+"
+      _cl_within="$(printf '%s' "$_cl_raw" | awk -F'\t' -v b="$_cl_bound" 'NF && $2 <= b { printf " %s (%ss)", $1, $2 }')"
+      [ -z "$_cl_within" ] || echo "run-all-tests: over the ${_cl_ceil}s ceiling but inside the ${_cl_bound}s it scales to on this run, which was $_cl_f times slower than a quiet Mac by its yardstick, so not failed:$_cl_within"
+    fi
     if [ "$_cl_n" -gt 0 ]; then
       echo "run-all-tests: cost ceiling ${_cl_ceil}s ($_cl_of ${_cl_limit}s wall limit$_cl_from): $_cl_n of $ran suite(s) of this part measured, the slowest $_cl_topname at ${_cl_top}s."
     else

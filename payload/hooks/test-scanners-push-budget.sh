@@ -10,6 +10,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 . "$DIR/lib/scanners-suite-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/scanners-suite-harness.sh is missing, so there are no fixtures or gate calls to run the cases with. Refusing to run."
@@ -147,7 +148,7 @@ READY4359="$(budget_ready "$R4359")"
 printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R4359" > "$TMPROOT/4359.payload"
 rm -f "$TMPROOT/4359.rc" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
 ( SCANNERS_STATE_DIR="$TMPROOT/waitspass-state" \
-    bounded_run 120 bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
+    bounded_run "$(wall_deadline 120)" bash -c 'bash "$1" < "$2" > "$3" 2> "$4"' _ "$H" "$TMPROOT/4359.payload" "$TMPROOT/4359.out" "$TMPROOT/4359.err"
   echo "$BOUNDED_RC" > "$TMPROOT/4359.rc.new"; mv "$TMPROOT/4359.rc.new" "$TMPROOT/4359.rc" ) &
 _bg4359=$!
 hang_wait '[ -s "$TMPROOT/4359.rc" ] || [ -e "$READY4359" ]' \
@@ -170,9 +171,9 @@ grep -q 'whole tree scan(s) passed before this push' "$TMPROOT/4359.out" 2>/dev/
 
 R1881="$(mkrepo outoftime)"; HOLD1881="$TMPROOT/hold-1881"; : > "$HOLD1881"
 add_scanner "$R1881" alpha 0; add_held_scanner "$R1881" omega "$HOLD1881" 0 alpha; commit_all "$R1881"
-_t0="$(date +%s)"
+wall_begin scanners-budget-held
 o1881="$(budgetfire "$R1881" "git push")"; c1881=$?
-_took=$(( $(date +%s) - _t0 ))
+wall_within 15 60; _took_rc=$?
 note_held omega
 [ "$c1881" -eq 2 ] && check "#1881 a scanner still running when the gate's budget runs out blocks the push" ok \
   || check "#1881 a scanner still running when the gate's budget runs out blocks the push" "exit=$c1881 out=$o1881"
@@ -195,8 +196,8 @@ _outfile="$(awk '/output: / { sub(/^.*output: /, ""); print; exit }' <<< "$o1881
 [ -n "$_outfile" ] && grep -q '^scanner omega started$' "$_outfile" 2>/dev/null \
   && check "#1881 and names the file the running scanner writes its output to" ok \
   || check "#1881 and names the file the running scanner writes its output to" "file=${_outfile:-none named} out=$o1881"
-[ "$_took" -lt 15 ] && check "#1881 and returns at its budget, the running scanner holding none of its output" ok \
-  || check "#1881 and returns at its budget, the running scanner holding none of its output" "took ${_took}s"
+[ "$_took_rc" = 0 ] && check "#1881 and returns at its budget, the running scanner holding none of its output" ok \
+  || check "#1881 and returns at its budget, the running scanner holding none of its output" "$WALL_SAID"
 _slowpid="$(cat "$TMPROOT/omega.pid" 2>/dev/null)"
 _slowpg="$(ps -o pgid= -p "$_slowpid" 2>/dev/null | tr -d ' ')"
 _mypg="$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')"
@@ -296,12 +297,12 @@ bash -c '. "$1/lib/pid-lock.sh" && take_pid_lock "$2" 3' _ "$DIR" "$PLDIR/dead.l
   && check "#1897 pid-lock.sh takes over a lock whose holder has died" ok \
   || check "#1897 pid-lock.sh takes over a lock whose holder has died" "rc=$_plrc lock holds $(cat "$PLDIR/dead.lock" 2>/dev/null)"
 printf '%s\n' "$$" > "$PLDIR/live.lock"
-_t0="$(date +%s)"
+wall_begin pid-lock-live-holder
 bash -c '. "$1/lib/pid-lock.sh" && take_pid_lock "$2" 1' _ "$DIR" "$PLDIR/live.lock"; _plrc=$?
-_took=$(( $(date +%s) - _t0 ))
-[ "$_plrc" -eq 1 ] && [ "$(cat "$PLDIR/live.lock" 2>/dev/null)" = "$$" ] && [ "$_took" -lt 15 ] \
+wall_within 15; _took_rc=$?
+[ "$_plrc" -eq 1 ] && [ "$(cat "$PLDIR/live.lock" 2>/dev/null)" = "$$" ] && [ "$_took_rc" = 0 ] \
   && check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" ok \
-  || check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" "rc=$_plrc took ${_took}s lock holds $(cat "$PLDIR/live.lock" 2>/dev/null)"
+  || check "#1897 pid-lock.sh leaves a live holder's lock alone and gives up at its deadline" "rc=$_plrc, $WALL_SAID, lock holds $(cat "$PLDIR/live.lock" 2>/dev/null)"
 
 R1881f="$(mkrepo bgfail)"; HOLD1881f="$TMPROOT/hold-1881f"; : > "$HOLD1881f"
 add_held_scanner "$R1881f" sigma "$HOLD1881f" 1; commit_all "$R1881f"

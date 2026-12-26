@@ -17,6 +17,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/builder-handback-check.sh"
 # The hooks block beside this copy, by the one shared lookup: the repository's spelling in a
 # checkout, settings.json once installed.
@@ -211,10 +212,10 @@ unmeasured() { # unmeasured <mode> <agent> <ERE the notice must hold> <what the 
 }
 unmeasured norun u1 'exit 3.*no install in this worktree' "a script that says it could not run (exit 3)"
 unmeasured odd u2 'exit(ed)? 7' "a script that exits with any other code"
-start=$SECONDS
+wall_begin handback-slow-script
 unmeasured slow u3 'limit of 1 second' "a script still running at the hook's own limit" BUILDER_HANDBACK_CHECK_LIMIT=1
-[ $((SECONDS - start)) -lt 20 ] && check "and the hook did not wait for the script's 30 seconds" ok \
-  || check "and the hook did not wait for the script's 30 seconds" "it took $((SECONDS - start)) seconds"
+wall_within 5 30 && check "and the hook did not wait for the script's 30 seconds" ok \
+  || check "and the hook did not wait for the script's 30 seconds" "it $WALL_SAID"
 unmeasured leftover u4 'left a process' "a script that leaves a process running"
 
 mode wt red

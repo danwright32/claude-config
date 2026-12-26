@@ -19,6 +19,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../../hooks/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/../../hooks/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 PAGE_SH="$DIR/review-page.sh"
 FIXTURE="$DIR/review-page.fixture.json"
 
@@ -471,13 +472,13 @@ awk -v n="$BIG" -v h="$H" -v s="$S" 'BEGIN {
   }
 }' > "$H/big.txt"
 write_record "$H/big.txt" "caches build-folders large-files"
-start="$(date +%s)"
+wall_begin review-page-render
 render --out "$OUT"
-took=$(( $(date +%s) - start ))
-echo "  ($BIG items rendered in ${took}s, page $(wc -c < "$PAGE" | tr -d ' ') bytes)"
+wall_within 30; took_rc=$?
+echo "  ($BIG items rendered: $WALL_SAID, page $(wc -c < "$PAGE" | tr -d ' ') bytes)"
 check "a scan of $BIG items renders with exit 0" "$(eq "$RC" 0)"
 check "every one of them has a tick box" "$(eq "$(count_of "$HTML" 'class="tick"')" "$BIG")"
-check "it renders in under 30 seconds" "$([ "$took" -lt 30 ] && echo ok || echo "${took}s")"
+check "it renders in under 30 seconds of a quiet Mac's work" "$([ "$took_rc" = 0 ] && echo ok || echo "$WALL_SAID")"
 big_verdict="$(awk '
   /class="group-head"/ { seen_kept = 0; last = -1; next }
   /class="item/ {

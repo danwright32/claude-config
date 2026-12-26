@@ -32,6 +32,9 @@ import run_session  # noqa: E402
 import verification as v  # noqa: E402
 import children  # noqa: E402
 
+sys.path.append(os.path.join(HERE, "..", "..", "..", "hooks", "lib"))
+import wall_yardstick as wy  # noqa: E402
+
 tearDownModule = children.end_of_suite
 
 RID = "20261023T230000Z-1234567-abcdef"
@@ -1526,13 +1529,15 @@ class WithheldReports(unittest.TestCase):
             self.m.canaries_seen.update(msg for msg in only if msg != late_one)
         late = threading.Timer(0.2, arrive)
         with mock.patch.object(egress, "SETTLE_S", 8):
+            started = wy.begin("egress-late-canary")
             late.start()
-            began = egress.time.monotonic()
             self.m._settle()
-            waited = egress.time.monotonic() - began
+            with self.m.cond:
+                came_first = late_one in self.m.canaries_seen
+            ok, said = wy.within(started, 4, 8, "settling for a late canary connection")
         late.join()
-        self.assertGreater(waited, 0.1, "settling returned before the late canary connection had come")
-        self.assertLess(waited, 4, "settling went on after the late canary connection had come")
+        self.assertTrue(came_first, "settling returned before the late canary connection had come")
+        self.assertTrue(ok, "settling went on after the late canary connection had come: " + said)
         self.assertEqual(self.m.judge()["verdict"], "clean")
 
     def test_a_refused_line_under_the_beats_tag_never_marks_a_test_connection_reported(self):
@@ -1799,28 +1804,37 @@ class BeatProgram(unittest.TestCase):
 
     def test_settling_waits_for_a_late_report_and_never_past_its_limit(self):
         self.start()
+        started = wy.begin("egress-settle-limit")
+        with self.m.cond:
+            self.assertTrue(any(not b["seen"] for b in self.m.beats))
+            for b in self.m.beats:
+                b["t"] = time.monotonic()
         with mock.patch.object(egress, "SETTLE_S", 0.3):
-            began = egress.time.monotonic()
-            self.m._settle()  # the one beat is never reported: the wait must end by itself
-            self.assertLess(egress.time.monotonic() - began, 5)
+            self.m._settle()
+            waited, waited_said = wy.at_least(started, 0.3)
+            ok, said = wy.within(started, 5, what="settling to its limit with a beat never reported")
+            self.assertTrue(ok, said)
+        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + waited_said)
         # A second test connection whose report comes a fifth of a second late, with the stream
         # still open: the wait must last until it comes, and end then, not at its limit of 8 s.
         self.m._beat_reported(egress.BEAT_PORT + 1, 1)
         self.m._beat()
         late = threading.Timer(0.2, self.m._beat_reported, (egress.BEAT_PORT + 2, 1))
         with mock.patch.object(egress, "SETTLE_S", 8):
+            started = wy.begin("egress-late-report")
             late.start()
-            began = egress.time.monotonic()
             self.m._settle()
-            waited = egress.time.monotonic() - began
+            came_first = all(b["seen"] for b in self.m.beats)
+            ok, said = wy.within(started, 4, 8, "settling for a late report")
         late.join()
-        self.assertGreater(waited, 0.1, "settling returned before the late report had come")
-        self.assertLess(waited, 4, "settling went on after the late report had come")
+        self.assertTrue(came_first, "settling returned before the late report had come")
+        self.assertTrue(ok, "settling went on after the late report had come: " + said)
         self.assertTrue(all(b["seen"] for b in self.m.beats))
         with mock.patch.object(egress, "SETTLE_S", 8):
-            began = egress.time.monotonic()
+            started = wy.begin("egress-nothing-to-wait-for")
             self.m._settle()  # everything is reported and the stream is open: nothing to wait for
-            self.assertLess(egress.time.monotonic() - began, 4)
+            ok, said = wy.within(started, 4, 8, "settling with everything reported")
+            self.assertTrue(ok, said)
 
 
 class Attaching(unittest.TestCase):
@@ -2799,10 +2813,11 @@ class StreamWatcher(unittest.TestCase):
     def test_a_stream_that_ignores_sigterm_is_killed_after_the_stop_time(self):
         p = self.watch(IGNORES_TERM, stop_s=0.5)
         self.up(p)
-        asked = time.monotonic()
+        asked = wy.begin("egress-stop-time")
         p.stdin.close()
         self.assertEqual(self.ended(p), -signal.SIGKILL)
-        self.assertGreaterEqual(time.monotonic() - asked, 0.5, "the stream was killed before its stop time")
+        ok, said = wy.at_least(asked, 0.5)
+        self.assertTrue(ok, "the stream was killed before its stop time: " + said)
 
     def test_where_the_kernel_cannot_report_the_streams_exit_the_watcher_still_sees_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -4895,20 +4910,24 @@ class KernelStarting(unittest.TestCase):
             b["t"] = time.monotonic()
         self.k.line(kernel_connect(BEATS, 20001, process="egress-beat"))
         late = threading.Timer(0.2, lambda: self.k.line(kernel_connect(BEATS, 20002, process="egress-beat")))
+        started = wy.begin("egress-kernel-late-line")
         late.start()
         self.addCleanup(late.cancel)
-        began = time.monotonic()
         with mock.patch.object(egress, "SETTLE_S", 30):
             self.k.settle()
-        self.assertLess(time.monotonic() - began, 10, "settling waits on the line, never the whole limit")
+        ok, said = wy.within(started, 10, 30, "settling for a late kernel line")
+        self.assertTrue(ok, "settling waits on the line, never the whole limit: " + said)
         self.assertEqual(self.k.field()["test_connections"], {"made": 2, "logged": 2})
+        started = wy.begin("egress-kernel-settle-limit")
         self.m.beats[0]["t"] = time.monotonic()
         fired_again = dict(self.m.beats[0], beat=3, port=20003, t=time.monotonic())
         self.m.beats.append(fired_again)
         with mock.patch.object(egress, "SETTLE_S", 0.2):
-            began = time.monotonic()
             self.k.settle()
-        self.assertLess(time.monotonic() - began, 5)
+        waited, waited_said = wy.at_least(started, 0.2)
+        ok, said = wy.within(started, 5, what="settling for a kernel line to its limit")
+        self.assertTrue(ok, said)
+        self.assertTrue(waited, "settling ended before its limit, so its wait to the limit was never exercised: " + waited_said)
         self.assertEqual(self.k.field()["test_connections"], {"made": 3, "logged": 2})
 
 

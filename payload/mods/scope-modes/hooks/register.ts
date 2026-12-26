@@ -104,6 +104,7 @@ import { asSettled, openQuestionsIn, withItemChecked, withQuestion } from './mod
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
+import { type Parked, parkedIn } from './mod-kit/parked.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { inputTexts } from './mod-kit/inputs.ts'
 import { morningId } from './mod-kit/morningpicker.ts'
@@ -1709,14 +1710,6 @@ const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
   if (failed) $.ui.toast(`Sleep mode ended by itself (${reason}), but the notification could not be sent: ${failed}`)
 }
 
-// Enrols the sessions that work overnight: this one, and every other open session that said at its
-// start it has a person at its prompt. A -p or detached run, or a session that has not said (its
-// scope modes is older, or it has not started a turn yet), is not enrolled, and is counted.
-// Each worker comes back as a seat too: its repository folder, for the night's merge and deploy
-// lists (#843), and what the bedtime questions need of it (#1242): where its transcript is, for its
-// /goal, and its request, so Dan can tell which session a question is about. This session's folder
-// is filled in by /sleep from its own checkout.
-// `transcriptUnread` is the registry's why when its lookup failed (#1636), kept apart from not found.
 type Seat = { id: string; root: string | null; transcript: string | null; transcriptUnread?: string; request: string | null }
 
 // This session's own transcript as Claude Code itself named it (#1636): every classic hook's input
@@ -1782,29 +1775,38 @@ const requestOf = (r: { extra?: Record<string, unknown> }) => {
   const q = (r.extra?.progress as { request?: unknown } | undefined)?.request
   return typeof q === 'string' && q.trim() ? q.trim() : null
 }
-const enrol = async ($: EngineInterface, self: string): Promise<{ workers: string[]; seats: Seat[]; others: number; left: number; unknown?: string }> => {
+const parkedNow = ($: EngineInterface): Promise<Parked> => parkedIn({ home: () => $.env.get('HOME'), list: dir => $.fs.list(dir), read: path => $.fs.read(path) })
+const parkedForCount = async ($: EngineInterface): Promise<Set<string>> => {
+  const parked = await parkedNow($)
+  if (parked.unread) $.ui.log(`scope-modes: a window that only shows another session may be counted as open, because ${parked.unread} could not be read`, { to: 'debug' })
+  return parked.ids
+}
+const enrol = async ($: EngineInterface, self: string): Promise<{ workers: string[]; seats: Seat[]; others: number; left: number; parked: number; parkedUnread?: string; unknown?: string }> => {
   const workers = interactive ? [self] : []
-  // This session's transcript is first the one Claude Code named to it, else the one at its id's
-  // path (#1678), else the registry's (#1636).
   const own: TranscriptFound = interactive ? await ownTranscript($, self) : { path: null }
   const seats: Seat[] = interactive ? [{ id: self, root: null, transcript: own.path, ...(own.unread ? { transcriptUnread: own.unread } : {}), request: null }] : []
   let list
   try {
     list = await $.sessions.list()
   } catch (err) {
-    return { workers, seats, others: 0, left: 0, unknown: `the session registry could not be read (${msg(err)})` }
+    return { workers, seats, others: 0, left: 0, parked: 0, unknown: `the session registry could not be read (${msg(err)})` }
   }
+  const parkedWindows = await parkedNow($)
   let left = 0
+  let parked = 0
   for (const o of list.open) {
     if (o.sessionId === self) {
       const mine = seats.find(s => s.id === self)
       if (mine && !own.path) {
         mine.transcript = o.transcriptPath ?? null
-        // Every lookup that failed is said, the registry's and the one at the id's path (#1678).
         const whys = [o.transcriptUnread, own.unread].filter((w): w is string => !!w)
         if (mine.transcript) delete mine.transcriptUnread
         else if (whys.length) mine.transcriptUnread = whys.join('; ')
       }
+      continue
+    }
+    if (parkedWindows.ids.has(o.sessionId)) {
+      parked++
       continue
     }
     const said = (o.extra?.[MOD] as { isInteractive?: unknown } | undefined)?.isInteractive
@@ -1814,7 +1816,7 @@ const enrol = async ($: EngineInterface, self: string): Promise<{ workers: strin
     } else left++
   }
   const unknown = list.unreadable.length ? `the session registry could not read ${list.unreadable.join(', ')}` : undefined
-  return { workers, seats, others: workers.filter(w => w !== self).length, left, ...(unknown ? { unknown } : {}) }
+  return { workers, seats, others: workers.filter(w => w !== self).length, left, parked, ...(parkedWindows.unread ? { parkedUnread: parkedWindows.unread } : {}), ...(unknown ? { unknown } : {}) }
 }
 
 // Tells the session registry whether this session has a person at its prompt, for enrolment.
@@ -2126,6 +2128,8 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const enrolled = e.workers.includes(self) ? `this session${others}` : e.others ? `${e.others} other session${e.others === 1 ? '' : 's'}` : 'no session'
   let s = `Sleep mode is on until ${endSaid(record.until, now)}.${unstarted ? ` ${unstarted}` : ''} Enrolled to work overnight: ${enrolled}.`
   if (e.left) s += ` Not enrolled: ${e.left} session${e.left === 1 ? '' : 's'} that ${e.left === 1 ? 'is' : 'are'} not interactive or ${e.left === 1 ? 'has' : 'have'} not said.`
+  if (e.parked) s += e.parked === 1 ? ' Left out: 1 window that only shows a session resumed from the background. The session it shows is counted as its own.' : ` Left out: ${e.parked} windows that each only show a session resumed from the background. The sessions they show are counted as their own.`
+  if (e.parkedUnread) s += ` A window that only shows another session may be counted too, because Claude Code's process files could not all be read: ${e.parkedUnread}.`
   if (e.unknown) s += ` Other sessions may be missing: ${e.unknown}.`
   s += goals.said + startSaid + closedSentence(repos) + issues.said + unnoted + tookOver
   // This session's report, when it works tonight (#1287), is named before the start renders it, so
@@ -2152,9 +2156,9 @@ const othersAtWake = async ($: EngineInterface, record: SleepRecord | null, self
     const list = await $.sessions.list()
     const ids = new Set(list.open.map(o => o.sessionId))
     const unknown = list.unreadable.length ? `the session registry could not read ${list.unreadable.join(', ')}` : undefined
-    // One the registry could not read may be open, so none is called closed then.
     const closed = unknown ? 0 : workers.filter(w => !ids.has(w)).length
-    return othersSaid({ open: list.open.filter(o => o.sessionId !== self).length, closed, ...(unknown ? { unknown } : {}) })
+    const parked = await parkedForCount($)
+    return othersSaid({ open: list.open.filter(o => o.sessionId !== self && !parked.has(o.sessionId)).length, closed, ...(unknown ? { unknown } : {}) })
   } catch (err) {
     return othersSaid({ open: 0, closed: 0, unknown: `the session registry's answer could not be read (${msg(err)})` })
   }
@@ -5746,7 +5750,8 @@ const othersOpen = async ($: EngineInterface): Promise<number | null> => {
   try {
     const list = await $.sessions.list()
     if (list.unreadable.length) return null
-    return list.open.filter(o => o.sessionId !== list.selfId).length
+    const parked = await parkedForCount($)
+    return list.open.filter(o => o.sessionId !== list.selfId && !parked.has(o.sessionId)).length
   } catch (err) {
     $.ui.log(`scope-modes: the session registry could not be read to count the other sessions (${msg(err)})`, { to: 'debug' })
     return null

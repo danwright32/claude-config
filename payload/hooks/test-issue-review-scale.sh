@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# The end of turn issue review with 600 other projects' spool files and transcript folders
-# (claude-config#4478): the spool keys and the open issue list are cached between reviews, never at
-# the cost of a finding or an issue, and a review with both caches warm ends in under 3 seconds.
-#
-# The cases on the caches assert counts (files parsed, gh calls), which do not depend on how busy
-# the Mac is. The one timing case judges the review against 3 seconds only where the one minute load
-# is at most LOAD_CEILING; on a busier Mac the time is reported as not measured, never as a failure
-# (L411).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -41,11 +33,7 @@ export CLAUDE_ISSUE_REVIEW_LIMIT=600
 TIMING_LOG="$TMPDIR/claude-issue-review-timing.log"
 
 FOLDERS=600
-# Warm reviews took about 1 s at load 15 to 64 and about 2.5 s at load 165 to 197 (measured on
-# 2026-12-09, 600 folders), so 3 s is judged
-# only up to here, where it holds with room to spare.
-LOAD_CEILING=100
-BUDGET_MS=3000
+BUDGET_S=3
 
 pass=0
 fail=0
@@ -430,22 +418,20 @@ esac
 # The time: both caches warm, 600 other projects, and a gh stand in about as slow as the real call.
 # The hard checks are the counts: no spool file parsed and no gh call while nothing changed.
 # ---------------------------------------------------------------------------
-. "$DIR/lib/load-average.sh" 2>/dev/null
-now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 export GH_DELAY=1.5
 review >/dev/null
-load_before="$(load_average_one_minute 2>/dev/null)"
 : > "$GH_CALLS"
 : > "$KEYS_TRACE"
-times=""
+quick=0
+said=""
 for r in 1 2 3; do
-  t0="$(now_ms)"
+  wall_begin "issue-review-warm-$r"
   review >/dev/null
-  t1="$(now_ms)"
-  times="$times $(( t1 - t0 ))"
+  wall_within "$BUDGET_S" && quick=$((quick + 1))
+  said="$said; $WALL_SAID"
   echo "timing: $(tail -n 1 "$TIMING_LOG")"
 done
-load_after="$(load_average_one_minute 2>/dev/null)"
 [ "$(gh_calls)" = 0 ] \
   && check "#4478 three warm reviews with 600 other projects make no gh call" ok \
   || check "#4478 three warm reviews with 600 other projects make no gh call" "gh calls $(gh_calls)"
@@ -456,19 +442,10 @@ warm_reads="$(grep -c . "$KEYS_TRACE" 2>/dev/null || true)"
 [ "${warm_reads:-0}" -ge 3 ] && [ "$warm_most" -le 1 ] \
   && check "#4478 three warm reviews with 600 other projects parse none of the other projects' files" ok \
   || check "#4478 three warm reviews with 600 other projects parse none of the other projects' files" "key reads ${warm_reads:-0}, most files parsed by one read $warm_most: $(tr '\n' ';' < "$KEYS_TRACE")"
-median="$(printf '%s\n' $times | sort -n | sed -n 2p)"
-# The busier of the two readings decides whether the time can be judged here.
-load="$(printf '%s\n%s\n' "$load_before" "$load_after" | sort -n | tail -n 1)"
-echo "timing: three warm reviews took$times ms, median $median ms, one minute load ${load_before:-unread} then ${load_after:-unread}"
-if [ -z "$load_before" ] || [ -z "$load_after" ]; then
-  printf 'SUITE-PART-UNMEASURED %s\n' "#4478 the 3 s review budget: the load average could not be read, so the median of $median ms cannot be judged"
-elif awk -v l="$load" -v c="$LOAD_CEILING" 'BEGIN { exit !(l > c) }'; then
-  printf 'SUITE-PART-UNMEASURED %s\n' "#4478 the 3 s review budget: the median review took $median ms at a one minute load of $load, above the $LOAD_CEILING this budget is judged at"
-elif [ "$median" -lt "$BUDGET_MS" ]; then
-  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" ok
-else
-  check "#4478 a review with 600 other projects and warm caches ends in under 3 s" "median $median ms at load $load"
-fi
+echo "timing: three warm reviews:${said#;}"
+[ "$quick" -ge 2 ] \
+  && check "#4478 a review with 600 other projects and warm caches ends in under 3 s of a quiet Mac's work" ok \
+  || check "#4478 a review with 600 other projects and warm caches ends in under 3 s of a quiet Mac's work" "$quick of 3 reviews inside:${said#;}"
 
 # A spool folder that cannot be listed is a failure read-keys reports, never "nothing pending".
 UL_SPOOL="$WORK/unlistable-spool"
