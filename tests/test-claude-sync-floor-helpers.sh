@@ -1,30 +1,23 @@
 #!/usr/bin/env bash
 export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT="$HERE/../claude-sync"
-. "$HERE/../payload/hooks/lib/suite-deadline.sh" || {
+_suite_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$_suite_root/payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
 suite_deadline_arm || exit $?
-
-pass=0; fail=0
-check(){
-  local name="$1" holds="$2" shown="${3:-}"
-  if eval "$holds"; then pass=$((pass + 1)); else
-    fail=$((fail + 1)); echo "FAIL: $name"
-    [ -n "$shown" ] && printf '%s\n' "$shown" | sed -n '1,25p' | sed 's/^/    /'
-  fi
-  return 0
+. "$_suite_root/tests/claude-sync-suite-alone.sh" || {
+  echo "FAIL: $(basename "$0"): tests/claude-sync-suite-alone.sh is missing, so this suite cannot run its checks. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
 }
+HERE="$_suite_root/tests"
+SCRIPT="$_suite_root/claude-sync"
+export SCRIPT
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-floor-helpers.XXXXXXXX")" || exit 1
-case "${WORK%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$WORK'" >&2; exit 2 ;; esac
-trap 'rm -rf "$WORK"' EXIT
-WORK="$(cd "$WORK" && pwd -P)"
-export SYNC_SCRATCH_ROOT="$WORK/scratch-root"; mkdir -p "$SYNC_SCRATCH_ROOT"
+section "== claude-sync keeps the GitHub allowance floor only when its helper loads, and says so when it does not (claude-config#5757) =="
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
 export SYNC_CLAUDE_BIN="$WORK/no-such-claude" SYNC_GH="$WORK/no-such-gh" SYNC_RTK_BIN="$WORK/no-such-rtk"
 export SYNC_TEMP_ROOTS="/no-such-temp-root-exists-here"
@@ -76,7 +69,7 @@ run_lifted(){
   : > "$d/calls"; mkdir -p "$d/allowance"
   lifted="$(SYNC_SELF_PAYLOAD="$d/payload" FLOOR_CALLS="$d/calls" FLOOR_ERR="$d/err" \
     GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED" 2>&1)"
-  lifted="$lifted calls=$(grep -c call "$d/calls") said=$(tr '\n' ' ' < "$d/err")"
+  lifted="$(tr '\n' ' ' <<< "$lifted") calls=$(grep -c call "$d/calls") said=$(tr '\n' ' ' < "$d/err")"
 }
 
 d="$(clone both merged-prs.sh)"
@@ -87,26 +80,26 @@ check "with both there claude-sync runs and says nothing about the floor" \
   "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with both there the floor is loaded: an answer under it stops the next read before gh is asked" \
-  "grep -q 'gha_gh=yes' <<< \"\$lifted\" && grep -q 'first=0' <<< \"\$lifted\" && grep -q 'second=75' <<< \"\$lifted\" && grep -q 'calls=1 ' <<< \"\$lifted\"" "$lifted"
+  "line_has \"\$lifted\" 'gha_gh=yes' 'first=0' 'second=75' 'calls=1 '"
 
 d="$(clone only-allowance gh-allowance.sh)"
 check "(fixture) the clone holds gh-allowance.sh and no merged-prs.sh" \
   "[ -f '$d/payload/hooks/lib/gh-allowance.sh' ] && [ ! -e '$d/payload/hooks/lib/merged-prs.sh' ]"
 run_help "$d"
 check "gh-allowance.sh without merged-prs.sh is said, with how to restore it" \
-  "[ '$help_rc' = 0 ] && grep -q 'merged-prs.sh is missing' <<< \"\$help_said\" && grep -q 'asks GitHub nothing that the allowance floor' <<< \"\$help_said\" && grep -q 'git checkout -- payload/hooks/lib/merged-prs.sh' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'merged-prs.sh is missing' 'asks GitHub nothing that the allowance floor' 'git checkout -- payload/hooks/lib/merged-prs.sh'"
 run_lifted "$d"
 check "gh-allowance.sh without merged-prs.sh: a floor read is refused and gh is never asked" \
-  "grep -q 'gha_gh=no' <<< \"\$lifted\" && grep -q 'first=1' <<< \"\$lifted\" && grep -q 'second=1' <<< \"\$lifted\" && grep -q 'calls=0 ' <<< \"\$lifted\" && grep -q 'this read of GitHub was not made' <<< \"\$lifted\"" "$lifted"
+  "line_has \"\$lifted\" 'gha_gh=no' 'first=1' 'second=1' 'calls=0 ' 'this read of GitHub was not made'"
 
 d="$(clone broken merged-prs.sh)"
 printf '%s\n' 'return 1' > "$d/payload/hooks/lib/gh-allowance.sh"
 run_help "$d"
 check "gh-allowance.sh that fails to load through merged-prs.sh is said, with how to restore it" \
-  "[ '$help_rc' = 0 ] && grep -q 'gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' <<< \"\$help_said\" && grep -q 'git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh'"
 run_lifted "$d"
 check "gh-allowance.sh that fails to load: a floor read is refused and gh is never asked" \
-  "grep -q 'gha_gh=no' <<< \"\$lifted\" && grep -q 'first=1' <<< \"\$lifted\" && grep -q 'calls=0 ' <<< \"\$lifted\" && grep -q 'did not load' <<< \"\$lifted\"" "$lifted"
+  "line_has \"\$lifted\" 'gha_gh=no' 'first=1' 'calls=0 ' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
 
 d="$(clone neither)"
 run_help "$d"
@@ -114,7 +107,7 @@ check "with neither there claude-sync runs and says nothing about the floor, as 
   "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with neither there each read goes to gh as it always did" \
-  "grep -q 'gha_gh=no' <<< \"\$lifted\" && grep -q 'first=0' <<< \"\$lifted\" && grep -q 'second=0' <<< \"\$lifted\" && grep -q 'calls=2 ' <<< \"\$lifted\"" "$lifted"
+  "line_has \"\$lifted\" 'gha_gh=no' 'first=0' 'second=0' 'calls=2 '"
 
 SB="$WORK/sync"; mkdir -p "$SB/bin"
 export SYNC_REPO_SLUG="acme/widgets" SYNC_SEND_ROUTE=direct SYNC_RECONCILE_RETRY=0 SYNC_OWN_PUSH_ASK_EVERY=0
@@ -170,10 +163,14 @@ o="$(sync_as "$FL/claude-sync" B sync SYNC_IN_WATCH=1)"
 check "a tick whose gh-allowance.sh did not load asks GitHub for no verdict and applies nothing" \
   "! grep -q check-runs '$FS_CALLS' && ! applied one" "$o"
 check "and it names the helper that did not load and how to restore it, not gh's login" \
-  "grep -q 'passed its tests: lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' <<< \"\$o\" && grep -q 'restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh' <<< \"\$o\" && grep -q 'Once they are restored' <<< \"\$o\" && ! grep -qi 'check that gh is installed' <<< \"\$o\" && ! grep -q 'Nothing needs fixing on this Mac' <<< \"\$o\"" "$o"
+  "line_has \"\$o\" 'passed its tests: lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh' 'Once they are restored' && out_lacks \"\$o\" 'check that gh is installed' i && out_lacks \"\$o\" 'Nothing needs fixing on this Mac'"
+check "and its cost trend alarm read names the helper too, never that a later sync asks again" \
+  "line_has \"\$o\" 'cost trend alarm is red on the shared commit' 'could not be read: lib/gh-allowance.sh is in .* but did not load' 'no sync reads it until they are restored with git checkout' && out_lacks \"\$o\" 'A later sync asks again'"
 o="$(sync_as "$FL/claude-sync" B status)"
-check "status names the helper that did not load as why the verdict and the clone behind main were not read" \
-  "grep -q 'behind main.*did not load through lib/merged-prs.sh.*until they are restored' <<< \"\$o\" && grep -q 'The cause, as the last run to try read it: lib/gh-allowance.sh is in' <<< \"\$o\" && ! grep -qi 'check that gh is installed' <<< \"\$o\"" "$o"
+check "status names the helper that did not load as why the clone behind main was not read" \
+  "line_has \"\$o\" 'behind main' 'did not load through lib/merged-prs.sh' 'until they are restored' && out_lacks \"\$o\" 'check that gh is installed' i"
+check "and as the cause of the verdict it could not read" \
+  "line_has \"\$o\" 'The cause, as the last run to try read it' 'lib/gh-allowance.sh is in .* but did not load'"
 : > "$FS_CALLS"
 o="$(sync_as "$SCRIPT" B sync SYNC_IN_WATCH=1)"
 check "the same tick from a claude-sync whose floor loads reads the verdict and applies the green head" \
@@ -181,9 +178,6 @@ check "the same tick from a claude-sync whose floor loads reads the verdict and 
 publish two
 o="$(sync_as "$SCRIPT" B sync SYNC_IN_WATCH=1 FS_RATE=1)"
 check "a tick whose floor loads but whose verdict read is rate limited still tells the person Nothing needs fixing on this Mac" \
-  "! applied two && grep -q 'rate limit' <<< \"\$o\" && grep -q 'Nothing needs fixing on this Mac' <<< \"\$o\"" "$o"
+  "! applied two && line_has \"\$o\" 'rate limit' 'Nothing needs fixing on this Mac'"
 
-echo ""
-echo "PASS=$pass FAIL=$fail"
-printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
-[ "$fail" -eq 0 ]
+suite_alone_result

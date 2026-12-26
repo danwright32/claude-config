@@ -13839,9 +13839,6 @@ floor_gh_run(){
   BOUND_GROUP=1 run_bounded "$FLOOR_GH_BOUND" "$(sync_gh)" "$@"
 }
 
-# One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
-# different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
-# and unreadable is about this Mac rather than about the commit.
 remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local gh slug out jq='.check_runs[] | (.conclusion // .status)'
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
@@ -13943,7 +13940,11 @@ refresh_trend_alarm(){
     out="$(floor_gh "$SYNC_PR_TIMEOUT" api "repos/$slug/commits/$c/status" \
       --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" || out=""
     if [ "${out%%$'\n'*}" != read ]; then
-      echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
+      if [ -n "${FLOOR_LOST:-}" ]; then
+        echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read: $FLOOR_LOST, so no sync reads it until they are restored with $FLOOR_RESTORE." >&2
+      else
+        echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
+      fi
       return 0
     fi
     out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
@@ -16938,8 +16939,6 @@ report_ci_unreadable(){
   since="$(awk 'NR==1{print $1}' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   now="$(date +%s)"; elapsed=$(( now - since ))
-  # A cause the last run read (a rate limit, the allowance floor) is said as itself: the login is
-  # fine then, and the advice to check it sends somebody to fix nothing.
   why="$(awk 'NR==2' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   if [ -n "$why" ]; then advice="The cause, as the last run to try read it: ${why/#this run/it}."
   else advice="Check that gh is installed and logged in."; fi
