@@ -50,7 +50,8 @@
 #                             no recheck may run past (#1901). Unset under GitHub Actions, it is the
 #                             running job's timeout-minutes, read from its workflow file, counted
 #                             from HOOK_TESTS_JOB_STARTED, and exported so a nested run keeps it
-#   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)#   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
+#   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
+#   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
 #                             unset, the real clock
 #   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
 #                             record is, has that file's whole number of seconds read as its time in

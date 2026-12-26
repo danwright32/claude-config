@@ -13,7 +13,7 @@
 #                                     goes by the date
 #   shifted-clock.sh deal <file>      run-all-tests.sh's own deal (HOOK_TESTS_DEAL=auto, sized by
 #                                     HOOK_TESTS_DEAL_PART_SECONDS, at most HOOK_TESTS_DEAL_MAX_PARTS)
-#                                     into <file>, then count= and parts= lines for the matrix
+#                                     into <file>, then count=, parts= and copies= lines for the matrix
 #   shifted-clock.sh build <folder>   build the pinned libfaketime and the statx stand in into
 #                                     <folder> and print their paths on stdout as LD_PRELOAD takes
 #                                     them (stand in first, colon between), nothing else
