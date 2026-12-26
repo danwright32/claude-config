@@ -4593,7 +4593,11 @@ the start, after `;`, `&`, `|`, `(`, `)` or a new line, or after `if`, `then`, `
 `do`, `while`, `until`, `!`, `{` or `time`) before a cluster of e, n, u and x. It leaves a `bash`
 that is an argument (`echo then bash -n later`), one inside single, double or `$'...'` quotes,
 one after a backslash, one in a comment and one in the body of a here document as they are (the
-first build respelled with one pattern over the whole text, bodies and quoted text included).
+first build respelled with one pattern over the whole text, bodies and quoted text included). A
+backslash at a line's end continues the line, so the next line's first word is a command word
+only where the line before left one due (`bash -n a.sh && \` then `bash -n b.sh`), and a `#`
+starts a comment at the start, after a blank and straight after `;`, `&`, `|`, `(` or `)`
+(`ls;# don't`), so an apostrophe in the comment opens no quote.
 Where it cannot be sure, after a redirect or a setting, it respells nothing, so the line gets no
 way. register.ts `withRespelling` then reads both lines with mod-kit and goes on only where the
 two readings differ in nothing but the shell word of commands that are now checks, the bodies of
@@ -4601,8 +4605,10 @@ their here documents compared too (`respelledChecks`), judges the respelled comm
 is judged, and adds the way only where that judgement is a pass. So a held run of a script, a
 check by another shell, a check whose respelling is still held (a setting on the line, output
 piped on, a screen file after the script), and a check inside quoted text handed to another
-shell get the hold as it was. Where the second judgement fails, the hold is given without the
-way and the failure is logged. What is held and what runs do not change.
+shell get the hold as it was. Where the second reading or the second judgement fails, the hold
+is given without the way and the failure is logged, never a pass and never the guard's own
+could not check refusal: the guard suite makes each fail (the test world's `kitFails`) for the
+main session, a subagent and a check with no call id. What is held and what runs do not change.
 
 The 4 recorded commands, replayed through the whole guard in its test world with this tree's
 text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:

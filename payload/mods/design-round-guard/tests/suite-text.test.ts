@@ -798,6 +798,8 @@ test('#5709: a held command that would run unasked with each plain bash -n check
     ['echo then bash -n later; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo then bash -n later; /bin/bash -n tools/writes.sh'],
     ['echo "run bash -n x.sh"; bash -n tools/writes.sh', ['/bin/bash -n tools/writes.sh'], 'echo "run bash -n x.sh"; /bin/bash -n tools/writes.sh'],
     [HEREDOC, ['/bin/bash -n tools/writes.sh'], "cat <<'EOF' > tools/notes.txt\nbash -n x.sh\nEOF\n/bin/bash -n tools/writes.sh"],
+    ['bash -n tools/writes.sh && \\\nbash -n tools/lib.sh', ['/bin/bash -n tools/writes.sh', '/bin/bash -n tools/lib.sh'], '/bin/bash -n tools/writes.sh && \\\n/bin/bash -n tools/lib.sh'],
+    ["git status --short;# don't stop\nbash -n tools/writes.sh", ['/bin/bash -n tools/writes.sh'], "git status --short;# don't stop\n/bin/bash -n tools/writes.sh"],
   ]
   const wrong: string[] = []
   for (const [command, checks, respelled] of hinted) {
@@ -843,4 +845,31 @@ test('#5709: a held command that would run unasked with each plain bash -n check
   const noBranch = await saidTo('bash -n tools/writes.sh')
   expect({ refusedForTheBranch: noBranch.includes('could not tell which issue or branch it belongs to'), way: WAY.test(noBranch) }).toEqual({ refusedForTheBranch: true, way: false })
   expect(await saidTo('/bin/bash -n tools/writes.sh')).toBe('')
+})
+
+test('#5709: where the guard cannot tell whether the respelled command would run, because reading the respelled line fails or judging it fails, the hold is given as it was, with no way to try first, the failure is logged, and the command never passes, for the main session, a subagent and a check with no call id', withKit, async ($, on) => {
+  const w = world($, on, { files: SWAP_FILES })
+  const WAY = 'send this command again'
+  const LOGGED = 'whether the command would run with its checks spelled /bin/bash could not be read, so the refusal does not say'
+  const command = 'bash -n tools/writes.sh'
+  const asked = async (extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  const checked = async () => String(((await $.tool.check({ tool: 'Bash', input: { command } } as never)) as { reason?: string }).reason ?? '')
+  expect((await asked()).includes(WAY)).toBe(true)
+  for (const [read, why] of [['pipeline', 'the reader could not read the respelled line'], ['writes', 'the reader could not say what the respelled line writes']] as const) {
+    w.logged.length = 0
+    let failed = 0
+    w.ctl.kitFails = (asks, line) => {
+      if (asks !== read || !line.startsWith('/bin/bash -n')) return undefined
+      failed++
+      return why
+    }
+    for (const said of [await asked(), await asked({ agentId: 'agent-a1' })])
+      expect({ read, held: said.includes(SKIP_QUESTION), way: said.includes(WAY), triedFirst: said.includes('If it is held then too') }).toEqual({ read, held: true, way: false, triedFirst: false })
+    const preview = await checked()
+    expect({ read, held: preview.includes('changes how the screen looks') && preview.includes('Making the call itself is refused with the two ways on'), way: preview.includes(WAY) }).toEqual({ read, held: true, way: false })
+    expect({ read, failed, logged: w.logged.filter(l => l.text.includes(LOGGED) && l.text.includes(why) && l.to === 'debug').length }).toEqual({ read, failed: 3, logged: 3 })
+    expect(w.ran).toEqual([])
+  }
+  w.ctl.kitFails = undefined
+  expect((await asked()).includes(WAY)).toBe(true)
 })

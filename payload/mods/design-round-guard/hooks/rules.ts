@@ -2059,10 +2059,11 @@ export const checksRespelled = (command: string): string => {
       }
       atCommand = true
     } else if (ch === ' ' || ch === '\t') i = copyTo(i + 1, i)
+    else if (ch === '\\' && command[i + 1] === '\n') i = copyTo(i + 2, i)
     else if (';&|()'.includes(ch)) {
       i = copyTo(i + 1, i)
       atCommand = true
-    } else if (ch === '#' && (i === 0 || /\s/.test(command[i - 1] as string))) {
+    } else if (ch === '#' && (i === 0 || /[\s;&|()]/.test(command[i - 1] as string))) {
       const stop = command.indexOf('\n', i)
       i = copyTo(stop < 0 ? command.length : stop, i)
     } else if (command.startsWith('<<<', i)) {

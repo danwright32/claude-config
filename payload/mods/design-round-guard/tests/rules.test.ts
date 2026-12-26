@@ -5034,6 +5034,20 @@ test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as
     ['cat <<A <<B; bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\nbash -n z.sh', 'cat <<A <<B; /bin/bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\n/bin/bash -n z.sh'],
     ['cat <<EOF\nbash -n x.sh\nnever closed', 'cat <<EOF\nbash -n x.sh\nnever closed'],
     ['cat <<< "x"; bash -n y.sh', 'cat <<< "x"; /bin/bash -n y.sh'],
+    ['bash -n a.sh && \\\nbash -n b.sh', '/bin/bash -n a.sh && \\\n/bin/bash -n b.sh'],
+    ['bash -n a.sh \\\n  && bash -n b.sh', '/bin/bash -n a.sh \\\n  && /bin/bash -n b.sh'],
+    ['echo a \\\n  b; bash -n y.sh', 'echo a \\\n  b; /bin/bash -n y.sh'],
+    ['echo \\\nbash -n x.sh', 'echo \\\nbash -n x.sh'],
+    ['if true; then \\\n  bash -n x.sh; fi', 'if true; then \\\n  /bin/bash -n x.sh; fi'],
+    ["ls;# don't\nbash -n x.sh", "ls;# don't\n/bin/bash -n x.sh"],
+    ["ls &# don't\nbash -n x.sh", "ls &# don't\n/bin/bash -n x.sh"],
+    ["ls &&# don't\nbash -n x.sh", "ls &&# don't\n/bin/bash -n x.sh"],
+    ["ls |# don't\ncat; bash -n x.sh", "ls |# don't\ncat; /bin/bash -n x.sh"],
+    ["(ls)# don't\nbash -n x.sh", "(ls)# don't\n/bin/bash -n x.sh"],
+    ["(# don't\nls); bash -n x.sh", "(# don't\nls); /bin/bash -n x.sh"],
+    ['ls;# ; bash -n x.sh', 'ls;# ; bash -n x.sh'],
+    ['echo a#b; bash -n x.sh', 'echo a#b; /bin/bash -n x.sh'],
+    ['echo $#; bash -n x.sh', 'echo $#; /bin/bash -n x.sh'],
   ]
   for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
 })
