@@ -224,14 +224,14 @@ class TwoWritersTests(RunOnDisk):
         one.grow()
         return one, other
 
-    def fail(self, writer):
+    def list_fails(self, writer):
         self.fails = "a stand in"
         writer.grow()
         self.fails = None
 
     def test_a_writer_that_never_failed_does_not_erase_the_failure_the_other_wrote(self):
         one, other = self.two()
-        self.fail(other)
+        self.list_fails(other)
         one.tie(500, "command", "a project command")
         self.assertIn("a stand in", self.on_disk()["later"])
         self.assertIn("a stand in", one.failure())
@@ -241,15 +241,28 @@ class TwoWritersTests(RunOnDisk):
 
         def meanwhile():
             self.during = lambda: None
-            self.fail(other)
+            self.list_fails(other)
 
         self.during = meanwhile
         one.grow()
         self.assertIn("a stand in", self.on_disk()["later"])
 
+    def test_a_failure_another_process_wrote_is_not_cleared_by_a_walk_from_before_it(self):
+        fails = ("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import run_session\n"
+                 "def table(): raise OSError('a stand in')\n"
+                 "run_session.Lineage(sys.argv[2], table=table, started=lambda pid: '1767225601.000001',"
+                 " clock=lambda: %r).grow()\n" % NOW)
+        for python in [sys.executable] + [p for p in ("/usr/bin/python3",) if os.path.exists(p)]:
+            with self.subTest(python):
+                run_session.write_whole(run_session.kept(self.rdir, run_session.LINEAGE), json.dumps(
+                    {"members": [], "unread": []}) + "\n", 0o600)
+                self.two()
+                subprocess.run([python, "-c", fails, HERE, self.rdir], check=True, timeout=60)
+                self.assertIn("a stand in", self.on_disk()["later"] or "")
+
     def test_a_walk_that_began_after_the_others_failure_clears_it_for_both(self):
         one, other = self.two()
-        self.fail(other)
+        self.list_fails(other)
         one.grow()
         self.assertIsNone(self.on_disk()["later"])
         other.tie(500, "command", "a project command")

@@ -81,6 +81,25 @@ class WhichGuideJudges(unittest.TestCase):
         self.commit(GUIDE.replace("- [C3] A draft sends.", "- [C3] A draft sends.\n- [C4] A draft is deleted."))
         self.assertEqual(self.judged(base=newer)["invoices"]["proposed"], [ANOTHER])
 
+    def test_a_guide_the_branch_moved_is_compared_with_where_it_was(self):
+        newer = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", self.base)
+        moved = json.dumps(self.doc("invoices")).replace("guides/invoices.md", "guides/bills.md")
+        git(self.repo, "mv", GUIDE_PATH, GUIDE_PATH.replace("invoices", "bills"))
+        self.put(".claude/verification/areas.json", moved)
+        git(self.repo, "commit", "-q", "-a", "-m", "move the guide")
+        got = run_session.guides_from_base(self.repo, newer, git(self.repo, "rev-parse", "HEAD"),
+                                           v.parse_areas(moved), ["invoices"])
+        self.assertEqual(got["invoices"]["proposed"], [])
+
+    def test_a_base_with_no_common_commit_is_refused_by_name(self):
+        git(self.repo, "checkout", "-q", "--orphan", "apart")
+        apart = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", "main")
+        with self.assertRaises(v.VerificationError) as cm:
+            self.judged(base=apart)
+        self.assertEqual(kinds(cm.exception), ["fork-not-found"])
+
     def test_a_check_both_sides_changed_is_proposed_against_what_the_base_says_now(self):
         newer = self.commit(EDITED)
         git(self.repo, "checkout", "-q", self.base)

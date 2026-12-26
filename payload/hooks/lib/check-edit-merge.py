@@ -73,7 +73,9 @@ def judge(repo, pr, edits, record, transcript=None, session=None, agent=False, a
     fault, closed = picker_answers.approval().picker_faults([ask(shown), ask(shown + [CLOSING])])
     if fault is not None:
         return {"verdict": "refuse", "reason": "He cannot be asked yet: the wording would not reach him as written (%s)."
-                " Shorten the checks, or split the pull request, and run the area again." % fault + notes}
+                " Put right what that names: shorten the checks or split the pull request where it is too long, and take out"
+                " any markup or character it names, first in a pull request of its own where the base branch's wording"
+                " holds it. Then run the area again." % fault + notes}
     return {"verdict": "refuse", "reason": "Ask him with AskUserQuestion: one question, the two options \"%s\" and \"%s\","
             " no answers filled in, and metadata %s. The question must hold each of these lines, word for word, on a line"
             " of its own:\n\n%s\n\nThen send this merge again, or start the merge helper again. His answer covers this"

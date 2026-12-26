@@ -2082,7 +2082,8 @@ def need(slug, number, gh=_gh, home=None):
     if out["held_areas"]:
         then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
                  " new wording, so the merge check"
-                 " holds the merge in either mode until Dan approves that wording: %ssend the merge, and ask him the"
+                 " holds the merge in either mode until Dan approves that wording, and whether he already has is not read here:"
+                 " %ssend the merge, and ask him the"
                  " question its refusal gives." % (_named(out["held_areas"]), "first settle everything else named here,"
                                                     " since no question is given until then, its pictures included where it needs them, and only then "
                                                     if owed or out["run_areas"] else ""))

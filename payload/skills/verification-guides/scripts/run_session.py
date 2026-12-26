@@ -1322,6 +1322,10 @@ def a_member(entry):
             and entry.get("whose") in egress.MARK_PARTS)
 
 
+def machine_clock():
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
 class Lineage:
     def __init__(self, rdir, table=None, started=None, clock=time.time):
         self.rdir = rdir
@@ -1451,12 +1455,12 @@ class Lineage:
                 return
             judged = {pid: member["started"] for pid, member in self.members.items()}
             judged_unread = {(u["pid"], u.get("seen")) for u in self.unread}
-            at, began = self.clock(), time.monotonic()
+            at, began = self.clock(), machine_clock()
         try:
             table = self.table()
         except Exception as e:
             with self.lock:
-                self.later, self.failed_at = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e)), time.monotonic()
+                self.later, self.failed_at = LINEAGE_FAILED % ("%s: %s" % (type(e).__name__, e)), machine_clock()
                 self._write()
             return
         with self.lock:
@@ -2882,10 +2886,18 @@ def text_at(repo, sha, path):
     return git(repo, "show", "%s:%s" % (sha, path)).stdout
 
 
-def checks_at_the_fork(repo, base, sha, path, judged):
-    fork = git(repo, "merge-base", base, sha, check=False)
-    text = text_at(repo, fork.stdout.strip(), path) if fork.returncode == 0 else None
+def checks_at_the_fork(repo, base, sha, area, judged):
+    found = git(repo, "merge-base", base, sha, check=False)
+    if found.returncode != 0:
+        v.fail("fork-not-found", "the commit where %s left the base %s could not be found in %s (%s), so which checks this"
+               " pull request changed cannot be told and no run was started. Fetch the whole history of both: git -C %s"
+               " fetch --unshallow origin, or without --unshallow where that is refused" % (
+                   sha[:7], base[:7], repo, found.stderr.strip()[:300] or "no common commit", repo))
+    fork = found.stdout.strip()
+    held = text_at(repo, fork, v.AREAS_PATH)
     try:
+        then = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+        text = text_at(repo, fork, then.get(area["name"], area["guide"]))
         return judged if text is None else v.parse_guide_of_either_kind(text)["checks"]
     except v.VerificationError:
         return judged
@@ -2922,7 +2934,7 @@ def guides_from_base(repo, base, sha, doc, wanted):
             v.fail("base-guide-invalid", "the guide of %s at the base commit %s, %s, is malformed: %s"
                    % (name, base[:7], on_base[name], "; ".join(m for _, m in e.problems[:3])))
         out[name] = {"from": base, "judge": text, "proposed": v.proposed_checks(
-            checks, mine["checks"], checks_at_the_fork(repo, base, sha, area["guide"], checks))}
+            checks, mine["checks"], checks_at_the_fork(repo, base, sha, area, checks))}
     return out
 
 
