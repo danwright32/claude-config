@@ -164,6 +164,112 @@ still_script "$long"$'\n'"MSG=\"nothing to push\""$'\n'"echo \"\$MSG\"" "a long 
 many="$(i=0; while [ "$i" -lt 24 ]; do printf ' sh'; i=$((i + 1)); done)"
 still "echo$many merge" "a run of words that could each start a command, and no merge"
 
+echo "merge-handed: many calls handed to a script's own function cost no start of the reader each (#5432)"
+
+. "$HOOK_DIR/lib/wall-yardstick.sh" || fail "lib/wall-yardstick.sh is missing, so no reading's cost is judged"
+PUSH_WORD="pu""sh"
+COST_CALLS="${MERGE_HANDED_COST_CALLS:-150}"
+lines_numbered() {
+  local i="${2:-0}" end=$(( ${2:-0} + COST_CALLS ))
+  while [ "$i" -lt "$end" ]; do printf "$1\n" "$i"; i=$((i + 1)); done
+}
+lines_numbered_twice() {
+  local i=0
+  while [ "$i" -lt "$COST_CALLS" ]; do printf "$1\n" "$i" "$i"; i=$((i + 1)); done
+}
+cost_row() {
+  local unhanded_took
+  printf '%s\n' "$2" > "$FEAT/cost-$1-unhanded.sh"
+  printf '%s\n' "$3" > "$FEAT/cost-$1-handed.sh"
+  wall_begin "cost-$1-unhanded"
+  if mt_is_pr_merge "bash cost-$1-unhanded.sh" "$FEAT" || mt_runs_merge "bash cost-$1-unhanded.sh" "$FEAT"; then fail "$4: control: the commands handed to nothing read as a merge: $MT_ROUTE_WHY"; else pass; fi
+  wall_took; unhanded_took="$WALL_TOOK"
+  wall_begin "cost-$1-handed"
+  if mt_is_pr_merge "bash cost-$1-handed.sh" "$FEAT" || mt_runs_merge "bash cost-$1-handed.sh" "$FEAT"; then fail "$4: read as a merge: $MT_ROUTE_WHY"; else pass; fi
+  if wall_within_reference "$(awk -v t="$unhanded_took" -v times="$5" 'BEGIN { printf "%.3f", times * t }')" "$(wall_scaled 1)"; then pass
+  else fail "$4: the reading $WALL_SAID, $5 times the $unhanded_took s that $COST_CALLS such commands take handed to nothing"; fi
+  [ -z "${MERGE_HANDED_COST_CALLS:-}" ] || printf '  cost %s, %s calls: %s s handed, %s s handed to nothing\n' "$1" "$COST_CALLS" "$WALL_TOOK" "$unhanded_took"
+  rm -f "$FEAT/cost-$1-unhanded.sh" "$FEAT/cost-$1-handed.sh"
+}
+RUNS_ITS_WORDS='run() { "$@"; }'
+cost_row gh "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered 'gh pr view %s --json mergeable' 5000)" \
+  "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered 'run gh pr view %s --json mergeable')" \
+  "$COST_CALLS calls that hand a function of the script's own a gh command naming mergeable" 8
+cost_row git "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered "git log --grep=$PUSH_WORD-%s -1" 5000)" \
+  "$RUNS_ITS_WORDS"$'\n'"$(lines_numbered "run git log --grep=$PUSH_WORD-%s -1")" \
+  "$COST_CALLS calls that hand a function of the script's own a git command naming the word in a search" 5
+cost_row functions "$(lines_numbered 'fn%s() { "$@"; }')"$'\n'"$(lines_numbered "git log --grep=$PUSH_WORD-of-%s -1" 5000)" \
+  "$(lines_numbered 'fn%s() { "$@"; }')"$'\n'"$(lines_numbered_twice "fn%s git log --grep=$PUSH_WORD-of-%s -1")" \
+  "$COST_CALLS functions of the script's own, each handed a git command once" 4
+
+echo "merge-handed: a suite's handed push keeps its pass with no protocol setting anywhere in the file (#5432)"
+
+SUITE_REPO="$WORK/suite"; fresh suite
+mkdir -p "$SUITE_REPO/payload/hooks"
+printf '#!/usr/bin/env bash\n' > "$SUITE_REPO/payload/hooks/run-all-tests.sh"
+printf 'echo kept\n' > "$SUITE_REPO/payload/hooks/test-kept.sh"
+git -C "$SUITE_REPO" add payload && git -C "$SUITE_REPO" commit -q -m "the runner and a suite"
+git -C "$SUITE_REPO" checkout -q -b feature
+commit "$SUITE_REPO" feature.txt
+suite_passes() {
+  { printf 'export GIT_ALLOW_PROTOCOL=file\n'; cat; } > "$SUITE_REPO/payload/hooks/test-$1.sh"
+  nomerge "$SUITE_REPO" "bash payload/hooks/test-$1.sh" "control: a suite with the line that $2"
+}
+suite_held() {
+  local cmd="bash payload/hooks/test-$1.sh"
+  { printf 'export GIT_ALLOW_PROTOCOL=file\n'; cat; } > "$SUITE_REPO/payload/hooks/test-$1.sh"
+  MT_API_WHY=""
+  if mt_is_pr_merge "$cmd" "$SUITE_REPO" && mt_runs_merge "$cmd" "$SUITE_REPO" && mt_api_merge_untold "$cmd"; then
+    if holds "$MT_API_WHY" 'its first line of code is export GIT_ALLOW_PROTOCOL=file'; then fail "a suite with the line that $2 is told of a line it already has: [$MT_API_WHY]"; else pass; fi
+  else fail "a suite with the line that $2 was let through, and nothing keeps its pushes on this machine"; fi
+}
+suite_passes plain "hands its push to a function of its own" <<'EOF'
+G() { git -C "$R" "$@"; }
+G push -q origin main
+EOF
+suite_passes word "hands its push to a function of its own and names the word protocol with no dot" <<'EOF'
+G() { git -C "$R" "$@"; }
+echo "the protocol of this suite"
+G push -q origin main
+EOF
+suite_held body "hands its push to a function whose body sets protocol.allow" <<'EOF'
+G() { git -c protocol.allow=always -C "$R" "$@"; }
+G push -q origin main
+EOF
+suite_held body-run "hands git's own words to a function whose body adds protocol.file.allow to them" <<'EOF'
+run() { "$@" -c protocol.file.allow=always; }
+run git -C "$R" push -q origin main
+EOF
+suite_held body-capitals "hands its push to a function whose body sets PROTOCOL.allow in capitals" <<'EOF'
+G() { git -c PROTOCOL.allow=always -C "$R" "$@"; }
+G push -q origin main
+EOF
+suite_held body-quoted "hands its push to a function whose body sets protocol.allow with quotes inside the word" <<'EOF'
+G() { git -c pro"to"col.allow=always -C "$R" "$@"; }
+G push -q origin main
+EOF
+suite_held body-nested "hands its push through a second function to one whose body sets protocol.allow" <<'EOF'
+G() { git -c protocol.allow=always -C "$R" "$@"; }
+ok() { "$@" && echo ok; }
+ok G push -q origin main
+EOF
+suite_held elsewhere "sets protocol.allow in a command of its own and hands its push to a function" <<'EOF'
+G() { git -C "$R" "$@"; }
+G config protocol.allow always
+G push -q origin main
+EOF
+suite_held later "hands its push to a function and sets protocol.ext.allow in a function it calls first" <<'EOF'
+setup() { git config --global protocol.ext.allow always; }
+G() { git -C "$R" "$@"; }
+setup
+G push -q origin main
+EOF
+suite_held comment "hands its push to a function and names protocol.allow in a comment" <<'EOF'
+G() { git -C "$R" "$@"; }
+# never set protocol.allow here
+G push -q origin main
+EOF
+
 echo "merge-handed: the string su is told to run (#5432)"
 
 named "su - me -c \"$MERGE 7\"" "su" "a merge in the string su -c runs, as another user"
@@ -356,6 +462,18 @@ named_script "echo() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to e
 named_script "function wc { \"\$@\"; }"$'\n'"wc $MERGE 7" wc "a merge handed to wc, a script's own function defined with the word function"
 named_script "echo() { \"\$@\"; }"$'\n'"echo git push origin HEAD:main" echo "a push handed to echo, a script's own function named echo"
 still_script "printf '%s\\n' 'echo() { :; }'"$'\n'"echo $MERGE 7" "a merge's bare words handed to echo in a script that only prints a function named echo"
+named_script "echo \\"$'\n'"() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose definition a backslash carries onto a second line"
+named_script "ec\\"$'\n'"ho() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose name a backslash splits over two lines"
+named_script "echo (\\"$'\n'") { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose parentheses a backslash splits over two lines"
+named_script "function \\"$'\n'"wc { \"\$@\"; }"$'\n'"wc $MERGE 7" wc "a merge handed to wc, a script's own function whose name stands a line below the word function"
+named_script "#c\\"$'\n'"echo() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function defined below a comment that ends in a backslash"
+still_script "echo one \\"$'\n'"two"$'\n'"echo $MERGE 7" "a merge's bare words handed to echo in a script whose only continued line defines nothing"
+named_script "e\\cho() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose name holds a backslash"
+named_script "ec\"\"ho() { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose name holds a pair of quotes"
+named_script "ec''ho ( ) { \"\$@\"; }"$'\n'"echo $MERGE 7" echo "a merge handed to echo, a script's own function whose name holds a pair of single quotes"
+printf 'ec\000ho() { "$@"; }\necho %s 7\n' "$MERGE" > "$FEAT/handed-nul.sh"
+saying "bash handed-nul.sh" "handed to echo, " "a merge handed to echo, a script's own function whose name a NUL byte splits, which the shell drops, in a script file"
+rm -f "$FEAT/handed-nul.sh"
 ps__forget
 named "alias echo='sh -c'; echo $MERGE 7" "echo" "a merge handed to echo beside an alias, first read after the readings are dropped"
 ps__forget

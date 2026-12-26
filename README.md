@@ -4996,8 +4996,10 @@ handed to a function the file itself defines (`G() { git -C "$R" "$@"; }` called
 `G push -q origin main`, or `run git -C "$R" push` where `run` runs its words), which any other
 script is refused for since claude-config#5432 (Dan's decision of 2026-12-25: a script with the
 line passes as a suite). The pass covers that function only: a push handed to a program that is
-no function of the file (`arch -arm64 git push`), a call that names a `protocol.` setting or
-runs under `env -i`, and a merge handed to anything are refused in a suite as in any script, so
+no function of the file (`arch -arm64 git push`), a call that runs under `env -i`, a handed push
+in a file that names a `protocol.` setting anywhere (on the call, in a function's body or in a
+command of its own, in capitals or with quotes inside the word, a comment included), and a merge
+handed to anything are refused in a suite as in any script, so
 a suite compares a merge's words as one quoted word (`eq "gh pr merge 7" "$out"`).
 Everything else of a suite is read as any script's is: a push whose folder can be read is judged
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a

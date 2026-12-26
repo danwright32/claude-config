@@ -1527,20 +1527,24 @@ mt__handed_inert() {  # $1 = the program as written
   return 0
 }
 
-# The functions the script files a command runs define under a name of MT_RUNS_NO_WORD, into
-# MT__FN_FILE_DEFS, for mt__handed_inert: a script's commands that name a merge reach the reader
-# without the lines around them, so a function of the script's own named echo is not in the
-# reading its call is read from. A file is read whole only where a search of it finds what a
-# definition of such a name needs (the name in front of a pair of parentheses, or the word
-# function), and one the reader cannot read takes every name off the list, which refuses more.
 MT__FN_FILE_DEFS=" "
 mt__fn_file_defs() {  # $1.. = the script files, by their whole paths
   local f text i end mv mark
   local re='(^|[^A-Za-z0-9_./-])(echo|printf|print|true|:|test|\[|ls|cat|head|tail|grep|wc)([[:space:]]+[^[:space:]()]+)*[[:space:]]*\([[:space:]]*\)|(^|[^A-Za-z0-9_])function[[:space:]]'
+  local search='
+    function hit(s,   b) { if (s ~ re) return 1; b = s; gsub(/[\\"\047]/, "", b); return b ~ re }
+    BEGIN { re = ENVIRON["MT_FN_DEF_RE"] }
+    hit($0) { found = 1; exit }
+    { line = held $0; joined = (held != ""); held = "" }
+    sub(/\\$/, "", line) { held = line; next }
+    joined && hit(line) { found = 1; exit }
+    END { if (!found && held != "" && hit(held)) found = 1; exit found ? 0 : 1 }'
   MT__FN_FILE_DEFS=" "
   for f in "$@"; do
-    LC_ALL=C grep -a -E -q "$re" "$f" 2>/dev/null || continue
-    text="$(cat "$f" 2>/dev/null)" || text=""
+    [ -r "$f" ] || { MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; }
+    LC_ALL=C tr -d '\000' < "$f" 2>/dev/null | MT_FN_DEF_RE="$re" LC_ALL=C awk "$search" 2>/dev/null
+    [ "$?" -ne 1 ] || continue
+    text="$(cat "$f" 2>/dev/null)" || { MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; }
     ps__read "$text"
     if [ "$?" -eq 1 ]; then MT__FN_FILE_DEFS="$MT_RUNS_NO_WORD"; return 0; fi
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2161,8 +2165,7 @@ MTEOF
     if mt__http_at "$i"; then return 0; fi
     i=$((i + 1))
   done
-  # Each rebuilt command is read only now: reading one inside the walk could drop the reading the
-  # walk stands on (ps__read keeps a bounded number).
+  [ "${#MT__CANDS[@]}" -lt 2 ] || ps__read_each "${MT__CANDS[@]}"
   k=0
   while [ "$k" -lt "${#MT__CANDS[@]}" ]; do
     c2="${MT__CANDS[$k]}"
@@ -5152,14 +5155,31 @@ mt__push_lettered() {  # $1 = a text
 # refused: git keeps it on this machine as it keeps the suite's other pushes (Dan, 2026-12-25,
 # claude-config#5432). MT__PUSH_HANDED_OWN is 1 where that pass is all a refused push lacks.
 MT__PUSH_HANDED_OWN=0
+MT__PUSH_PROTOCOL=""
+mt__push_names_protocol() {
+  local i end re='[Pp][Rr][Oo][Tt][Oo][Cc][Oo][Ll][.]'
+  case "$MT__PUSH_PROTOCOL" in yes) return 0 ;; no) return 1 ;; esac
+  MT__PUSH_PROTOCOL=yes
+  [[ "$MT__PUSH_WHOLE" =~ $re ]] && return 0
+  ps__read "$MT__PUSH_WHOLE"
+  [ "$?" -ne 1 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    [[ "${PS__R_ASSIGNS[$i]}${PS__R_WORDS[$i]}" =~ $re ]] && return 0
+    i=$((i + 1))
+  done
+  MT__PUSH_PROTOCOL=no
+  return 1
+}
 mt__push_handed_kept() {  # $1 = the command that hands the push on
   MT__PUSH_HANDED_OWN=0
   mt__push_keeps_env "$1" || return 1
+  ! mt__push_names_protocol || return 1
   MT__PUSH_HANDED_OWN=1
   mt__push_in_suite
 }
 mt__push_handed() {  # $1 = command
-  local rc i end name pushed=" " sub e k w at n seg defs
+  local rc i end name pushed=" " sub e k w at n seg defs MT__PUSH_PROTOCOL=""
   local -a calls=() texts=() names=() lines=() subs=() own=() ownat=()
   MT__PUSH_FRONT=""; MT__PUSH_HANDED_OWN=0
   mt__push_lettered "$1" || return 1
@@ -5243,6 +5263,7 @@ mt__push_handed() {  # $1 = command
         return 0 ;;
     esac
   done
+  [ "${#texts[@]}" -lt 2 ] || ps__read_each "${texts[@]}"
   k=0
   while [ "$k" -lt "${#texts[@]}" ]; do
     MT__PUSH_HANDED_OWN=0
