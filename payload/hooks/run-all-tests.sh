@@ -2170,7 +2170,9 @@ LAUNCH
     case "$_rn_sec:${now_checks[$_ci]}" in
       *[!0-9:]*|:*|*:) ;;
       *)
-        _rn_fig="$(rank_figure "$_rec_sec" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
+        _rn_old="$_rec_sec"
+        [ -z "$_rec_checks" ] || [ "${now_checks[$_ci]}" -ge "$_rec_checks" ] || _rn_old=""
+        _rn_fig="$(rank_figure "$_rn_old" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
         rank_now[$_ci]="${_rn_fig%% *}"; rank_share[$_ci]="${_rn_fig#* }"; wall_now[$_ci]="$_rn_sec" ;;
     esac
     _ci=$((_ci + 1))

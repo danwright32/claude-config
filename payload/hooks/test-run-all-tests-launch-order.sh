@@ -293,6 +293,20 @@ case "$r" in
   *) check "#3388 a record with no share is replaced by the next measurement and its share" "it reads '$r', expected '0 1 4'" ;;
 esac
 
+printf '1200 3 1\n' > "$ST4/$(key only)"
+reads "$FX4" only 149
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
+  '149 1 4') check "#5664 a suite with fewer checks than its record is recorded at its own time, not the old file's" ok ;;
+  *) check "#5664 a suite with fewer checks than its record is recorded at its own time, not the old file's" "it reads '$r', expected '149 1 4'" ;;
+esac
+printf '1200 1 1\n' > "$ST4/$(key only)"
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
+  '600 1 1') check "#5664 a suite with the checks its record counts keeps its one slot time, as before" ok ;;
+  *) check "#5664 a suite with the checks its record counts keeps its one slot time, as before" "it reads '$r', expected '600 1 1'" ;;
+esac
+
 # ---------------------------------------------------------------------------
 # A reading within one second of the figure at the same share leaves it alone (claude-config#4116).
 # ---------------------------------------------------------------------------
