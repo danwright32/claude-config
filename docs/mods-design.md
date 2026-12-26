@@ -4796,19 +4796,83 @@ command of the whole call, one from a substitution still marked `substitution`. 
 command read inside a second reading is marked `second` too: the commands of a substitution or
 a heredoc's body in its text, and a command that only sets variables. Until the lessons review
 those three came out unmarked, and a second reading inside a substitution or a `find -exec`
-stood in the middle of the line. A
-second reading takes the folder left by everything before it on that flat line. The first one
-starts in the folder the first readings end in, which is wrong where a `cd` follows the
-command. Each later one is moved again by any `cd` in a second reading that stands before it,
-its own earlier siblings included, since nothing ends a second reading's `cd` at that reading's
-edge: in `noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` the second reading of
-`tools/writes.sh` is placed in `/tmp` (the reader's output, 2026-12-26), the script is not
-found there, and the line runs unasked, as it does on main, which reads nothing behind
-`noglob` (15 such lines of a 213 line probe run on both trees, and no line held on main runs
-here). A substitution inside
-a second reading is placed as a substitution of the line is, in the folder the call began in,
-or in none where a first reading changes folder. Giving each second reading a folder of its
-own is listed under #5800. A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
+stood in the middle of the line.
+
+**Where each reading is placed.** The folder the reader gives a reading is where a script or a
+write it names by a relative path is looked for, and this list is the one place that says
+which folder that is: the `second` doc in the types and "What is still not read" below point
+here. `readLine` hands the write reader a call as lines: the call's own line, and one line
+more for each entry below that says "a line of its own". `writes.ts` follows `cd`, `pushd` and
+`popd` along one line at a time, through its commands in the order they stand, first readings
+and second ones alike, and never from one line into another (`readWrites`, `lineFolders`). A
+line of its own starts in the folder the line it hangs under started in, never the folder that
+line had reached. It starts in no folder where that line had none, or where a first reading on
+that line is a `cd`, a `pushd` or a `popd`, before the substitution or after it, since a line
+of its own is read apart from where it stands and may run on either side of the move
+(`movesTheLine`). A `cd` that is a second reading never takes a folder away like that. Each folder below was printed from the
+reader for a call begun in `/w/slate`. Where an entry says where the shell runs a command, zsh
+5.9 printed that folder with `pwd` standing in for the command, bash 3.2 behind `noglob`
+(seventeen lines). Both were done on the personal MacBook on 2026-12-26. Each entry is held by
+the rows carrying its number in the `writes.test.ts` row "where each reading of a call is
+placed". Entries 1 and 2 are main's placing and their rows pass on main's reader. Entries 3 to
+6 came with this build: the 28 of the 41 rows that ask for a second reading fail on main's
+reader, which makes none, and each placing marked wrong below is listed under #5800.
+
+1. **A first reading outside every substitution.** It stands on the call's line where it was
+   typed (a shell's `-c` text where the shell stands, a trap's text after the rest of the
+   line). It gets the call's folder, moved by each `cd` before it:
+   `bash a.sh; cd /tmp; bash b.sh` gives `a.sh` in `/w/slate` and `b.sh` in `/tmp`.
+2. **A first reading inside a substitution.** A line of its own for each substitution, hung
+   under the line the substitution is typed on. `echo $(gh pr view 1)` gives `gh` in
+   `/w/slate`. `cd /tmp; echo $(gh pr view 1)` and `echo $(gh pr view 1); cd /tmp` give it no
+   folder. A `cd` inside the substitution moves what follows it there and ends with it: in
+   `echo $(cd /tmp; gh pr view 1); gh pr view 2` the first `gh` is in `/tmp` and the second in
+   `/w/slate`. A substitution inside another follows the same rule one level down, so
+   `echo $(cd /tmp; echo $(gh pr view 1))` gives `gh` no folder.
+3. **A second reading found outside every substitution** (one found in what `find -exec` runs
+   or in a trap's text included). It stands at the end of the call's line, after every first
+   reading, in the order found. So it gets the folder the first readings end in, moved again
+   by each `cd` in a second reading before it. Right where nothing moves: `noglob bash x.sh`
+   gives `/w/slate`. Wrong three ways. `noglob bash x.sh; cd /tmp` gives `/tmp`, and the shell
+   runs it in `/w/slate`. `(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   it in `/tmp`. `noglob bash -c 'cd /tmp'; noglob bash x.sh` gives `/tmp`, and the shell runs
+   it in `/w/slate`, since nothing ends a second reading's `cd` at that reading's edge. A `cd`
+   that is a second reading moves no first reading.
+4. **A second reading found inside a substitution.** A line of its own: one line for all the
+   second readings found in the substitutions typed on one line, whichever of them each was
+   found in, hung under that line. `echo $(noglob bash x.sh)` gives `/w/slate`. With a
+   `cd /tmp` typed before or after the `echo` it gets no folder. A `cd` in a second reading
+   of entry 3 does not move it: `noglob bash -c 'cd /tmp'; echo $(noglob bash x.sh)` gives
+   `/w/slate`, where the shell runs it. Wrong two ways. A `cd` typed in its own substitution
+   does not move it: `echo $(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   it in `/tmp`. A `cd` in a second reading found in an earlier substitution of the same line
+   does move it: `echo $(noglob bash -c 'cd /tmp'); echo $(noglob bash x.sh)` gives `/tmp`,
+   and the shell runs it in `/w/slate`. One found two substitutions deep gets a line hung
+   under this one. No first reading stands on a line of second readings, so that line always
+   starts where this one started: `echo $(cd /tmp; echo $(noglob bash x.sh))` gives
+   `/w/slate`, and the shell runs it in `/tmp`.
+5. **A command of a substitution inside a second reading.** A line of its own for each such
+   substitution, hung under the line the second reading stands on: the call's line for a
+   reading of entry 3, the line of entry 4 for a reading of entry 4.
+   `noglob bash -c 'echo $(gh pr view 1)'` gives `gh` in `/w/slate`, and no folder behind a
+   `cd /tmp;` typed on the call's line. A `cd` in another second reading does not move it,
+   which is right. Wrong two ways. A `cd` earlier in its own second reading does not move it:
+   `noglob bash -c 'cd /tmp; echo $(gh pr view 1)'` gives `/w/slate`, and the shell runs it
+   in `/tmp`. And every command in it is a second reading, so a `cd` inside it moves what
+   follows it there but never takes the folder from a substitution inside it:
+   `noglob bash -c 'echo $(cd /tmp; echo $(gh pr view 1))'` gives `/w/slate`, and the shell
+   runs it in `/tmp`.
+6. **A second reading found in a substitution inside a second reading.** Placed as entry 4
+   places one, on a line hung under the line the outer second reading stands on.
+   `noglob zsh -c 'echo $(noglob zsh x.sh)'` gives `/w/slate`, and so does
+   `noglob zsh -c 'cd /tmp; echo $(noglob zsh x.sh)'`, which the shell runs in `/tmp`.
+
+What a wrong placing costs is a script or a write looked for in the wrong folder. In
+`noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` the script is not found in `/tmp` and
+the line runs unasked, as it does on main, which reads nothing behind `noglob` (15 such lines
+of a 213 line probe run on both trees, and no line held on main runs here).
+
+A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
 `noglob git merge x`, `- ./x.sh`) is read exactly as it was, so the #3496 decision and the
 guard's own #3990 reading do not move.
 
@@ -5013,14 +5077,11 @@ same line; and a script after a `cd` to a folder only a value names. Three the t
 review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
 variables in different commands filled together, a loop variable used in a setting, and the `&`
 mark on an added reading. Beside them, found while measuring those: a `cd` inside a plain
-`bash -c` text, which main reads as one of the line itself. And one the review after it named,
-also for #5800: a `cd` inside an added reading is not applied to that reading's own
-substitutions, which are placed in the session's folder
-(`noglob bash -c 'cd app; echo $(bash writes.sh)'` runs on main and here). And its other
-side, named by the review after that, for #5800 too: a `cd` inside an added reading moves
-every added reading after it on the line, so a script or a write in a later one is looked for
-in the wrong folder (`noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` runs on main and
-here). Two more that main does
+`bash -c` text, which main reads as one of the line itself. And, for #5800 too, every placing
+that the list "Where each reading is placed" above marks wrong, two of them named by the
+reviews after it and the rest found by printing the list: main makes no second reading, so
+each is a hold this build misses or adds beside main's, never one of main's holds lost. Two
+more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
 (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).

@@ -210,6 +210,59 @@ describe('pipelineIn: the folder each command runs in', () => {
     expect(of("echo $(gh pr merge 12); bash -c 'cd /tmp'", 'gh')).toEqual(['gh', null])
     expect(commandWrites('echo $(printf x > a.txt); cd /tmp', CWD, HOME).files).toEqual([{ word: 'a.txt' }])
   })
+  test('lessons review of c928e34 (#5762): where each reading of a call is placed, a row for each entry of the list "Where each reading is placed" in docs/mods-design.md under its number, the placings listed there as wrong for #5800 included', () => {
+    const gh = 'gh pr view 1'
+    const script = 'bash x.sh'
+    const rows: [entry: number, command: string, reading: string, second: boolean, folder: string | null][] = [
+      [1, 'bash a.sh; cd /tmp; bash b.sh', 'bash a.sh', false, CWD],
+      [1, 'bash a.sh; cd /tmp; bash b.sh', 'bash b.sh', false, '/tmp'],
+      [1, "cd /tmp; bash -c 'gh pr view 1'; cd /w/other", gh, false, '/tmp'],
+      [1, "trap 'bash t.sh' EXIT; cd /tmp", 'bash t.sh', false, '/tmp'],
+      [2, 'echo $(gh pr view 1)', gh, false, CWD],
+      [2, 'cd /tmp; echo $(gh pr view 1)', gh, false, null],
+      [2, 'echo $(gh pr view 1); cd /tmp', gh, false, null],
+      [2, 'echo $(cd /tmp; gh pr view 1); gh pr view 2', gh, false, '/tmp'],
+      [2, 'echo $(cd /tmp; gh pr view 1); gh pr view 2', 'gh pr view 2', false, CWD],
+      [2, 'echo $(echo $(gh pr view 1))', gh, false, CWD],
+      [2, 'echo $(cd /tmp; echo $(gh pr view 1))', gh, false, null],
+      [2, 'cd /tmp; echo $(echo $(gh pr view 1))', gh, false, null],
+      [3, 'noglob bash x.sh', script, true, CWD],
+      [3, 'noglob bash x.sh; cd /tmp', script, true, '/tmp'],
+      [3, '(cd /tmp; noglob bash x.sh)', script, true, CWD],
+      [3, "noglob bash -c 'cd /tmp'; noglob bash x.sh", script, true, '/tmp'],
+      [3, "noglob bash x.sh; noglob bash -c 'cd /tmp'", script, true, CWD],
+      [3, "noglob bash -c 'cd -'; noglob bash x.sh", script, true, null],
+      [3, "noglob bash -c 'cd /tmp'; cd /w/other; bash y.sh", 'bash y.sh', false, '/w/other'],
+      [3, 'find . -exec noglob bash x.sh \\;; cd /tmp', script, true, '/tmp'],
+      [3, "trap 'noglob bash x.sh' EXIT; cd /tmp", script, true, '/tmp'],
+      [4, 'echo $(noglob bash x.sh)', script, true, CWD],
+      [4, 'cd /tmp; echo $(noglob bash x.sh)', script, true, null],
+      [4, 'echo $(noglob bash x.sh); cd /tmp', script, true, null],
+      [4, "noglob bash -c 'cd /tmp'; echo $(noglob bash x.sh)", script, true, CWD],
+      [4, "echo $(noglob bash -c 'cd /tmp'); noglob bash x.sh", script, true, CWD],
+      [4, 'echo $(cd /tmp; noglob bash x.sh)', script, true, CWD],
+      [4, "echo $(noglob bash -c 'cd /tmp'); echo $(noglob bash x.sh)", script, true, '/tmp'],
+      [4, 'echo $(echo $(noglob bash x.sh))', script, true, CWD],
+      [4, 'echo $(cd /tmp; echo $(noglob bash x.sh))', script, true, CWD],
+      [4, 'echo $(echo $(noglob bash x.sh)); cd /tmp', script, true, null],
+      [5, "noglob bash -c 'echo $(gh pr view 1)'", gh, true, CWD],
+      [5, "cd /tmp; noglob bash -c 'echo $(gh pr view 1)'", gh, true, null],
+      [5, "noglob bash -c 'cd /tmp'; noglob bash -c 'echo $(gh pr view 1)'", gh, true, CWD],
+      [5, "noglob bash -c 'echo $(cd /tmp; gh pr view 1)'", gh, true, '/tmp'],
+      [5, "noglob bash -c 'cd /tmp; echo $(gh pr view 1)'", gh, true, CWD],
+      [5, "noglob bash -c 'echo $(cd /tmp; echo $(gh pr view 1))'", gh, true, CWD],
+      [5, "echo $(noglob bash -c 'cd /tmp; echo $(gh pr view 1)')", gh, true, CWD],
+      [6, "noglob zsh -c 'echo $(noglob zsh x.sh)'", 'zsh x.sh', true, CWD],
+      [6, "cd /tmp; noglob zsh -c 'echo $(noglob zsh x.sh)'", 'zsh x.sh', true, null],
+      [6, "noglob zsh -c 'cd /tmp; echo $(noglob zsh x.sh)'", 'zsh x.sh', true, CWD],
+    ]
+    const placedElsewhere = rows.flatMap(([entry, command, reading, second, folder]) => {
+      const found = pipelineIn(command, CWD, HOME).find(c => c.words.join(' ') === reading && Boolean(c.second) === second)
+      const read = found ? found.folder : 'not read'
+      return read === folder ? [] : [{ entry, command, reading, expected: folder, read }]
+    })
+    expect(placedElsewhere).toEqual([])
+  })
   test('null where the folder cannot be followed: a variable the command did not set, cd -, a popd', () => {
     expect(folders('cd "$WT" && gh pr merge 12')).toEqual([['cd', CWD], ['gh', null]])
     expect(folders('cd - && gh pr merge 12')).toEqual([['cd', CWD], ['gh', null]])
