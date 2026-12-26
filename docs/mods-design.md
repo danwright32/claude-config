@@ -5078,10 +5078,10 @@ review named, each moved to #5800 with the write a loop feeds a shell from a her
 variables in different commands filled together, a loop variable used in a setting, and the `&`
 mark on an added reading. Beside them, found while measuring those: a `cd` inside a plain
 `bash -c` text, which main reads as one of the line itself. And, for #5800 too, every placing
-that the list "Where each reading is placed" above marks wrong, two of them named by the
-reviews after it and the rest found by printing the list: main makes no second reading, so
-each is a hold this build misses or adds beside main's, never one of main's holds lost. Two
-more that main does
+that the list "Where each reading is placed" above marks wrong: the `cd` after the command
+named earlier in this paragraph, two that later reviews named, and six found by printing
+the list. Main makes no second reading, so each is a hold this build misses or adds
+beside main's, never one of main's holds lost. Two more that main does
 not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
 source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
 (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
