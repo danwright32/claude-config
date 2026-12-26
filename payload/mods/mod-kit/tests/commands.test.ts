@@ -2849,3 +2849,85 @@ describe('the commands a lone & puts in the background (#3770)', () => {
       expect(bg(cmd)).toEqual([])
   })
 })
+
+describe('the words a shell runs the next command behind, each read as written and then as the command behind it (#5762, #5759)', () => {
+  const read = (cmd: string) => pipeline(cmd).map(c => ({ words: c.words, ...(c.script ? { script: c.script } : {}), ...(c.behind ? { behind: c.behind } : {}), ...(c.substitution ? { substitution: true } : {}), ...(c.unread ? { unread: c.unread } : {}) }))
+  const FORMS: [string, string[], string][] = [
+    ['- bash x.sh', ['-', 'bash', 'x.sh'], '-'],
+    ['repeat 1 bash x.sh', ['repeat', '1', 'bash', 'x.sh'], 'repeat'],
+    ['coproc bash x.sh', ['coproc', 'bash', 'x.sh'], 'coproc'],
+    ['noglob bash x.sh', ['noglob', 'bash', 'x.sh'], 'noglob'],
+    ['nocorrect bash x.sh', ['nocorrect', 'bash', 'x.sh'], 'nocorrect'],
+    ['jobs -x bash x.sh', ['jobs', '-x', 'bash', 'x.sh'], 'jobs'],
+    ['=bash x.sh', ['=bash', 'x.sh'], '=bash'],
+  ]
+  for (const [cmd, typed, by] of FORMS)
+    test(`${cmd}: the command as typed, as before, then the shell it runs with its script`, () => {
+      expect(read(cmd)).toEqual([{ words: typed }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: [by] }])
+    })
+  test('the added reading stands after every command of the line, so the commands before it are the ones the line gave without it, in their places', () => {
+    expect(read('noglob bash x.sh; echo done')).toEqual([{ words: ['noglob', 'bash', 'x.sh'] }, { words: ['echo', 'done'] }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob'] }])
+    expect(read("bash -c 'noglob bash x.sh; p1'; p2")).toEqual([
+      { words: ['noglob', 'bash', 'x.sh'], behind: ['bash'] },
+      { words: ['p1'], behind: ['bash'] },
+      { words: ['p2'] },
+      { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['bash', 'noglob'] },
+    ])
+    expect(read("repeat 2 bash -c 'cd /tmp; rm x'; rm y")).toEqual([
+      { words: ['repeat', '2', 'bash', '-c', 'cd /tmp; rm x'] },
+      { words: ['rm', 'y'] },
+      { words: ['cd', '/tmp'], behind: ['repeat', 'bash'] },
+      { words: ['rm', 'x'], behind: ['repeat', 'bash'] },
+    ])
+    expect(read('git <&- <&3 merge origin/feat').map(c => c.words)).toEqual(pipeline('git <&x <&3 merge origin/feat').map(c => c.words.map(w => (w === 'x' ? '-' : w))))
+  })
+  test('a command behind such a word that is no shell and no interpreter is left as the program it was read as (#3496), with nothing added', () => {
+    for (const cmd of ['- git push', 'noglob cd /tmp; rm x', 'noglob cat FILE', 'repeat 3 rm x', 'coproc tail -f log', 'jobs -x kill %1', '=ls -l', '- ./x.sh', '- <'])
+      expect(read(cmd).some(c => c.behind !== undefined)).toBe(false)
+  })
+  test('such words one behind another, behind a runner or in front of one, a coproc with a name and a repeat with a do are each read to the shell at the end, as is an interpreter', () => {
+    expect(read('noglob - nocorrect bash x.sh').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob', '-', 'nocorrect'] })
+    expect(read('noglob - nocorrect bash x.sh').length).toBe(2)
+    expect(read('sudo noglob bash x.sh').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['sudo', 'noglob'] })
+    expect(read('noglob sudo -u dan bash x.sh').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob', 'sudo'] })
+    expect(read('coproc worker { bash x.sh; }').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['coproc'] })
+    expect(read('repeat 2 do bash x.sh; done').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['repeat'] })
+    expect(read('jobs -x -- bash x.sh').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['jobs'] })
+    expect(read('builtin jobs -x bash x.sh').at(-1)).toEqual({ words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['jobs'] })
+    expect(read('noglob python3 gen.py').at(-1)).toEqual({ words: ['python3', 'gen.py'], script: { files: ['gen.py'] }, behind: ['noglob'] })
+    expect(read("echo 'git push' | - bash").slice(1)).toEqual([{ words: ['-', 'bash'] }, { words: ['git', 'push'], behind: ['-', 'bash'] }])
+    expect(pipeline("noglob bash <<'EOF'\ngit push\nEOF").at(-1)).toEqual({ words: ['git', 'push'], behind: ['noglob', 'bash'], second: true })
+  })
+  test('such a word alone, jobs with any other option, and a first word that is only an = add no reading', () => {
+    for (const cmd of ['-', 'repeat', 'repeat 3', 'coproc', 'noglob', 'nocorrect', 'jobs', 'jobs -l', 'jobs -x', 'jobs -p %1', '=', 'echo - bash x.sh', 'echo =bash x.sh']) expect(read(cmd).length).toBe(1)
+  })
+  test('past sixteen such words what is behind them is given as unread, saying so, and nothing further is read', () => {
+    const deep = read(`${'- '.repeat(40)}bash x.sh`)
+    expect(deep.map(c => c.words.length)).toEqual([42, 26])
+    expect(deep.at(-1)?.unread).toBe('run behind more words that only run the next command than this reader looks past, so what it runs cannot be read')
+  })
+  test('each reading added, and each command read inside one, says it is a second reading, and no reading the reader gave before does, so a guard that lets a line run by what it reads can leave the added ones out', () => {
+    const marks = (cmd: string) => pipeline(cmd).map(c => c.second === true)
+    const SECOND: [string, boolean[]][] = [
+      ['git status; ls', [false, false]],
+      ['noglob bash x.sh', [false, true]],
+      ['bash - x.sh; ls', [false, false, true]],
+      ['bash /dev/stdin < x.sh', [false, true]],
+      ['bash <(cat x.sh)', [false, false, true]],
+      ["noglob bash -c 'git push; make'", [false, true, true]],
+      ["bash -c 'noglob bash x.sh; ls'", [false, false, true]],
+      ["printf 'git push' | bash - x.sh", [false, false, true]],
+      ["- find . -exec bash x.sh ';'", [false]],
+      ['noglob python3 gen.py', [false, true]],
+      [`${'- '.repeat(40)}bash x.sh`, [false, true]],
+    ]
+    for (const [cmd, expected] of SECOND) expect({ cmd, marks: marks(cmd) }).toEqual({ cmd, marks: expected })
+  })
+})
+
+describe('the readings the design round guard builds on, kept as they were (#5755, #5759)', () => {
+  test('#5755: a loop whose word starts with a dash, or whose variable the line names again, still gives its shell the variable as written', () => {
+    expect(pipeline('for f in -x; do bash $f tools/writes.sh; done').map(c => [c.words, c.script])).toEqual([[['for', 'f', 'in', '-x'], undefined], [['bash', '$f', 'tools/writes.sh'], { files: ['$f'] }], [['done'], undefined]])
+    expect(pipeline('for f in tools/writes.sh; do bash "$f"; done; f=x').map(c => [c.words, c.script])).toEqual([[['for', 'f', 'in', 'tools/writes.sh'], undefined], [['bash', '$f'], { files: ['$f'] }], [['done'], undefined]])
+  })
+})

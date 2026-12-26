@@ -4719,6 +4719,102 @@ each is held as recorded, each is told the way, naming 3, 10, 1 and 14 checks, t
 runs when sent respelled. Not measured: the same in the checkouts they ran in, which the records
 do not keep.
 
+**Run forms no reader followed (#5762, #5759, #5755), built 2026-12-26 for the design round
+guard.** Dan was asleep and had picked no version, so the version asked for was built: hold the
+12 run forms the three issues list, and zsh's `noglob` and `nocorrect` with them, in the shared
+reader and the guard, built so that it only tightens. The bigger version, a list of forms
+generated from the shells' own grammar, waits for him.
+
+What is read now. Each is a line that ran unasked before where the script changes a screen file.
+
+- A lone `-` after a shell ends its options (`bash - x.sh`, `bash -e - x.sh a`), so the word
+  after it is the script. The reading mod-kit gave before is kept: a shell taking its commands
+  from standard input, with whatever is piped to it read as those commands. The script is a
+  second reading beside it. After `-c` the word after the `-` is the text the shell runs, and is
+  read as that.
+- A word that only runs the next command, which mod-kit names as the program on purpose
+  (#3496): zsh's `-`, `noglob`, `nocorrect` and `repeat N`, `coproc` (with a name and a brace
+  too), `jobs -x`, and a program named by `=bash`. The first reading stays the program it was.
+  Where the command behind such words is a shell or an interpreter, looked for past up to 16 of
+  them and past the runners the reader already knows, that command is a second reading. Past 16
+  the second reading is given as unread, saying so.
+- A shell handed its own standard input by name (`bash /dev/stdin < x.sh`, `/dev/fd/0`,
+  `/proc/self/fd/0`): read a second time as the same shell given `-s`, so the file or the piped
+  text fed there is what it runs, judged as `bash < x.sh` always was.
+- A shell handed a process substitution that is a plain `cat` of file names written out
+  (`bash <(cat x.sh)`, zsh's `=(cat x.sh)`): one second reading for each file, as the script.
+- In the guard alone, a loop variable mod-kit leaves as written (`for f in -x; do bash $f x.sh;
+  done`, a loop followed by a setting of its variable, `$s x.sh` with the shell as the loop's
+  word). `scriptsRunIn` reads the command once more for each word the loop writes out (rules.ts
+  `loopFills`), at most 64 readings for one command and 256 for a call, and nothing past either.
+  A word only the shell can work out (`$(ls)`, a pattern) gives no reading, and the reading of
+  the variable as written is kept either way: Dan's answer on #3230 (2026-11-21), that a value
+  the guard cannot read is not held for that alone, stands.
+- In the guard alone, a script named by a relative path after `cd -`, `cd ~-`, `cd $OLDPWD` or
+  `popd` (rules.ts `goesBack`) is refused as one the guard could not find, saying the command
+  goes back to an earlier folder. Only in the command itself, only for a word with no value to
+  fill in, and only where the folder is not known: a path from the root is read as before. A
+  script after `cd "$DIR"` is not held. That wide form is the one #5759 leaves for Dan.
+
+Why a second reading at the end, and not a new reading in place. Two builds in place were tried
+and dropped. Reading the command behind the word where the word stood moved the commands after
+it: `git <&- <&3 merge origin/feat`, held by the place of its two halves (rules.ts
+`cutAtDescriptor`), ran, and the #3990 merges behind `noglob` were refused. Reading
+it as a substitution lost its folder on every line holding a `cd`. So the reader gives every
+command it gave before, in the same order and with the same words, and puts each second reading
+after the last of them, marked `second` and carrying in `behind` the word it was found by (`-`,
+`noglob`, `/dev/stdin`, the substitution's text), so no mod reads it as a command typed plain. A
+second reading takes the folder the line ends in, which is wrong only where a `cd` follows the
+command. A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
+`noglob git merge x`, `- ./x.sh`) is read exactly as it was, so the #3496 decision and the
+guard's own #3990 reading do not move.
+
+Why an added reading can never let a line run. A reading that only adds still loosens wherever
+a guard lets a line run because of what it read, and the guard has such a place: a shell script
+it read and found unable to write what it is handed (`closedScripts`, #2924) has its arguments
+left unjudged. In the first build `/bin/bash -n tools/counts.sh app/page.tsx; bash -
+tools/counts.sh` ran. Main holds it, because the checked script is left unread (#5709). The
+second reading read counts.sh, found it closed, and the page handed to the check was no longer
+judged. A probe of 42 lines found four such. So `scriptsRunIn` reads in two passes. The first
+leaves out every `second` command and every loop word, and is main's reading command for
+command. The second reads those, and marks each script it reaches `added`. The register works
+out `closedScripts`, the text `madeTemp` reads, and whether a check stays a check, from the
+first pass alone. An added script is judged for what it writes and never lets anything run. The
+cost is one inconsistency: `bash - tools/counts.sh app/page.tsx` is held where `bash
+tools/counts.sh app/page.tsx` runs, since the script that cannot write its argument was read
+only by an added reading.
+
+Measured, 2026-12-26.
+
+- A probe of 2,160 lines (20 forms around 4 scripts in 12 settings, with and without a screen
+  file handed, and written inside a script), each run through the whole guard in its test world
+  on main's tree and on this one: no line held on main runs here. 325 that ran are asked, 24
+  that ran are refused after a cd back, 8 that were asked are refused.
+- The reader, over the personal MacBook's session records (186,317 recorded Bash calls in 8,388
+  files, 150,066 distinct commands), main's reader against this one: 150,064 are read the same,
+  2 gain second readings, none has a first reading changed, moved or lost, and neither reader
+  throws on any. The write reader gives the same for 150,064 and more for the same 2. The 2 are
+  this build's own probe of real shells, refused before it ran.
+- The scripts the guard reads, over the 133,679 distinct commands whose record keeps its folder,
+  against the disk as it stood: 299 hold a second reading, a cd back or a loop word the guard
+  fills. In all 299, and in 1,503 more drawn one in 20 from the 30,063 others that run a script,
+  the first pass gives exactly the scripts main gives. 13 gain scripts read from disk, 69 in
+  all: 12 are loops running suites and checks one after another, 1 is the probe. Each such
+  script is judged as the same script run plainly is.
+
+Not measured: the verdict of the whole guard on the recorded commands. It needs the engine and
+each checkout as it stood, so what was counted is everything a verdict is built from. And no
+form was run in a real shell by this build: the probe that would have was refused by a hook
+that cannot read what a shell fed on its input runs, so what each form runs rests on the issues'
+own measurements and the shells' manuals.
+
+What is still not read, said so it is not claimed: a script run by its own name behind these
+words (`noglob ./x.sh`, `- tools/x.sh`), and any command behind them that is no shell and no
+interpreter; a process substitution that is anything but a plain `cat` of names written out; a
+`cd -N` and a `pushd` with no folder, which mod-kit places at the home folder, so the cd hold
+never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
+one command or 256 for a call; and a script after a `cd` to a folder only a value names.
+
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
 decided on, the design round guard 13 and ask before saving 3 (swiftc 8, gh 3, chk 2, swift 1, set
@@ -7601,7 +7697,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   written alone: the folder, what runs before it on the line, what git says it brings in. Only
   `movedTargets` reads this way. mod-kit's reader is not changed, because looking past zsh's words
   there turns `noglob cat FILE` from a program the mods do not know into a plain read for every
-  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan.
+  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan. Since
+  #5762 the reader adds a second reading behind these words only where the command behind them
+  is a shell or an interpreter, after every command of the line and marked `second`; `noglob cat
+  FILE` and `noglob git merge x` are read as they were, and this reading of the guard's is
+  unchanged.
 - **Text that names git nowhere is not read again**, so `noglob ls` costs no second read.
 - **`noglob`, `nocorrect`, `-` and `builtin`.** The words after them are read again, each as the
   one word it was (quoted whole), so a commit named through a value the shell fills in is still a

@@ -6,7 +6,7 @@
 // or interpreter runs as its program (program.ts) and judges inline code (code.ts), so a shell fed
 // its script on standard input is read as the commands it runs, as a shell's -c always was.
 import { codeVerdict, type CodeVerdict } from './code.ts'
-import { SHELLS, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
+import { SHELLS, STDIN_NAMES, execsOf, findRoots, kindOf, languageOf, readProgram, splitsWords, type Lang, type Program, type Reading, type Script, type Stdin } from './program.ts'
 
 export { SHELLS }
 // NAME+=value is a setting too: the shell adds the value to what the name holds and runs the
@@ -1352,8 +1352,6 @@ const SOURCE_UNREAD = 'run as text by source from its standard input, which cann
 export const READ_STOPPED: ReadonlySet<string> = new Set([QUOTE_UNREAD, HEREDOC_UNREAD, TORN_UNREAD, ENDS_UNREAD, SHELLS_UNREAD, ZSH_UNREAD, WORD_UNREAD, JOINED_UNREAD, INPUTS_UNREAD, UNPLACED_UNREAD, SOURCE_UNREAD])
 // A name and its = with nothing after, where a ( opens an array's values and no pattern's group.
 const SETS_ARRAY = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=$/
-// The names `source` and `.` read their own standard input by.
-const STDIN_FILES: ReadonlySet<string> = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0'])
 const SETS_PART = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/
 const PLAIN_NAME = /^[A-Za-z0-9._+@%,:-]+$/
 type Places = { unexpanded?: boolean[]; bare?: number[][]; arithmetic?: boolean }
@@ -1665,6 +1663,7 @@ export type Command = {
   worked?: (string | null)[]
   followed?: (string | null)[]
   background?: true
+  second?: true
 }
 
 /**
@@ -1777,7 +1776,7 @@ export type Line = (Command | { sub: Line })[]
 // where nothing else already says why what it runs cannot be read.
 // `within` says the text read is part of the line that feeds it, a substitution's or a heredoc's
 // lines, so that line's own reading of its quotes already covers it (readLine, quotedText).
-type Feed = { pipedFrom?: string[]; stdin?: Stdin; xargs?: boolean; found?: string[]; splits?: boolean; proxied?: boolean; unread?: string; stops?: string; arithmetic?: boolean; summed?: boolean; env?: string[]; behind?: string[]; within?: boolean }
+type Feed = { pipedFrom?: string[]; stdin?: Stdin; xargs?: boolean; found?: string[]; splits?: boolean; proxied?: boolean; unread?: string; stops?: string; arithmetic?: boolean; summed?: boolean; env?: string[]; behind?: string[]; within?: boolean; deep?: number; added?: Line; second?: boolean }
 // The marks a feed gives each command it feeds.
 const carried = (f: Feed) => ({
   ...(f.xargs ? { xargs: true as const } : {}),
@@ -1786,13 +1785,14 @@ const carried = (f: Feed) => ({
   ...(f.unread ? { unread: f.unread } : {}),
   ...(f.env?.length ? { env: f.env } : {}),
   ...(f.behind?.length ? { behind: f.behind } : {}),
+  ...(f.second ? { second: true as const } : {}),
 })
 // The marks the runners in front of a command give it, beside those of the feed it is read in.
 const marksOf = (b: Begun, outer: Feed): Feed => {
   const unread = b.unread ?? outer.unread
   const env = [...(outer.env ?? []), ...b.env]
   const behind = [...(outer.behind ?? []), ...b.behind]
-  return { ...(b.xargs || outer.xargs ? { xargs: true } : {}), ...(b.proxied || outer.proxied ? { proxied: true } : {}), ...(unread ? { unread } : {}), ...(env.length ? { env } : {}), ...(behind.length ? { behind } : {}) }
+  return { ...(b.xargs || outer.xargs ? { xargs: true } : {}), ...(b.proxied || outer.proxied ? { proxied: true } : {}), ...(unread ? { unread } : {}), ...(env.length ? { env } : {}), ...(behind.length ? { behind } : {}), ...(outer.second ? { second: true } : {}) }
 }
 // Whether the shell reading a command works `(( ))` out as arithmetic and reads `[[ ]]` as a test of
 // its own (#3415): the nearest shell it is behind, or the one the Bash call runs in, which is bash
@@ -1836,20 +1836,24 @@ const ownRedirects = (words: readonly string[]): string[] => {
 const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOptions, splits?: number[][], literal?: boolean[], unexpanded?: boolean[], derived?: (Derived | null)[], worked?: (string | null)[], compares?: boolean[], followed?: (string | null)[]) => {
   const stdin = ownStdin(words, fed) ?? feed.stdin
   const kind = kindOf(words[0])
-  const { program, script, splits: emulated } = kind ? readProgram(words, stdin) : ({} as Reading)
+  const { program, script, splits: emulated, also } = kind ? readProgram(words, stdin) : ({} as Reading)
+  const readAlso = () => {
+    for (const a of also ?? []) addReading(a.words, a.words.length === words.length ? fed : [], { ...feed, behind: [...(feed.behind ?? []), a.by] }, out, opts)
+  }
   if (kind === 'shell' && program && 'text' in program) {
     const inner: Feed = program.stdin ? { stdin: { unreadable: 'fed the rest of the script the shell reads' } } : { pipedFrom: feed.pipedFrom, stdin }
     // zsh told to emulate sh or ksh splits words as they do (#3621, `zsh --emulate sh -c '...'`).
     const splitting = splitsWords(words[0]) || emulated ? { splits: true } : {}
     // A shell whose own command the reader stops in (#3491): each command of its script is unread.
     const stopped = feed.stops && !feed.unread ? { unread: feed.stops } : {}
-    out.push(...readLine(program.text, opts, { ...inner, ...carried(feed), ...stopped, ...splitting, behind: behindIt(feed, words[0]) }))
+    out.push(...readLine(program.text, opts, { ...inner, ...carried(feed), ...stopped, ...splitting, behind: behindIt(feed, words[0]), ...(feed.added ? { added: feed.added } : {}) }))
     // The shell's own output redirects send everything its script prints to a file, which the
     // script's commands never name (#760: `bash -c 'make' > build.log` wrote a build.log no reader
     // saw). They are given as a command of their own, the shell and those redirects, so every
     // reader of redirects sees the file.
     const own = ownRedirects(words)
     if (own.length) out.push({ words: [words[0] as string, ...own], ...carried(feed) })
+    readAlso()
     return
   }
   // The language is said only where there is a program or script in it to read.
@@ -1860,7 +1864,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   // there, where it can be read, is run by the shell itself.
   // `builtin source` runs source itself, so it is read past builtin, as unreadOf reads it.
   const head = pastBuiltin(words)
-  const sourced = (words[head] === 'source' || words[head] === '.') && STDIN_FILES.has(words[head + 1] ?? '')
+  const sourced = (words[head] === 'source' || words[head] === '.') && STDIN_NAMES.has(words[head + 1] ?? '')
   const sourcedText = sourced && stdin && 'text' in stdin ? stdin.text : undefined
   const unread = feed.unread ?? unreadOf(words, { unexpanded, bare: splits, arithmetic: feed.arithmetic }) ?? feed.stops ?? (sourced && sourcedText === undefined ? SOURCE_UNREAD : undefined)
   out.push({
@@ -1891,8 +1895,52 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const roots = findRoots(words)
   for (const inner of execsOf(words)) {
     const b = begins(inner, inner.map(() => -1))
-    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]) }), found: roots }, out, opts)
+    if (b.words.length) emit(b.words, [], { ...marksOf(b, { proxied: feed.proxied, unread: feed.unread, env: feed.env, behind: behindIt(feed, words[0]), second: feed.second }), found: roots }, out, opts)
   }
+  readAlso()
+  const past = lookPast(words, fed, feed)
+  if (past?.stopped) (feed.added ?? out).push({ words: past.words, ...carried({ ...past.feed, second: true, unread: past.feed.unread ?? PAST_UNREAD }) })
+  else if (past) addReading(past.words, past.fed, past.feed, out, opts)
+}
+
+const PAST_UNREAD = 'run behind more words that only run the next command than this reader looks past, so what it runs cannot be read'
+const PAST_MAX = 16
+const PRECOMMANDS: ReadonlySet<string> = new Set(['-', 'noglob', 'nocorrect', 'coproc'])
+const NAMED_BY_EQUALS = /^=[A-Za-z_][A-Za-z0-9_.+-]*$/
+
+const runsBehind = (words: readonly string[]): { by: string; words: string[] } | undefined => {
+  const o = pastBuiltin(words)
+  const [first = '', second, third] = words.slice(o)
+  if (PRECOMMANDS.has(first)) return { by: first, words: words.slice(o + (first === 'coproc' && third === '{' ? 2 : 1)) }
+  if (first === 'repeat') return { by: first, words: words.slice(o + 2) }
+  if (first === 'jobs' && second === '-x') return { by: first, words: words.slice(o + (third === '--' ? 3 : 2)) }
+  if (o === 0 && NAMED_BY_EQUALS.test(first)) return { by: first, words: [first.slice(1), ...words.slice(1)] }
+  return undefined
+}
+
+const lookPast = (words: string[], fed: Fed, feed: Feed): { words: string[]; fed: Fed; feed: Feed; stopped?: true } | undefined => {
+  let at = { words, fed, feed }
+  for (let layers = 0; ; layers++) {
+    const behind = runsBehind(at.words)
+    if (!behind) return layers && kindOf(at.words[0]) !== undefined ? at : undefined
+    if (layers === PAST_MAX) return { ...at, stopped: true }
+    const b = begins(behind.words, behind.words.map(() => -1))
+    if (!b.words.length) return undefined
+    const dropped = at.words.length - b.words.length
+    const kept = dropped >= 0 && b.words.every((w, n) => n === 0 || w === at.words[dropped + n])
+    at = {
+      words: b.words,
+      fed: kept ? at.fed.filter(f => f.word >= dropped).map(f => ({ ...f, word: f.word - dropped })) : [],
+      feed: { ...at.feed, ...marksOf(b, { ...at.feed, behind: [...(at.feed.behind ?? []), behind.by] }) },
+    }
+  }
+}
+
+const addReading = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOptions) => {
+  const deep = (feed.deep ?? 0) + 1
+  const to = feed.added ?? out
+  if (deep > PAST_MAX) to.push({ words, ...carried({ ...feed, second: true, unread: feed.unread ?? PAST_UNREAD }) })
+  else emit(words, fed, { ...feed, deep, second: true }, to, opts)
 }
 
 /**
@@ -2428,6 +2476,7 @@ const fixedWords = (
  */
 export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}): Line => {
   const out: Line = []
+  const added: Line = outer.added ?? []
   // What is asked of the text this line holds within it (a substitution, a shell's script, a trap's
   // text): everything asked of the line but `follow`, which is for the call's own text alone.
   const nested: ReadOptions = opts.follow ? { ...opts, follow: false } : opts
@@ -2685,7 +2734,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
       const feeder = f.words.length ? f.words : (read[r.from] as Split).words
       feed = { pipedFrom: feeder, stdin: piped(feeder, fedOf(f)) }
     } else if (!CLOSERS.has(b.words[0] as string)) feed = { pipedFrom: outer.pipedFrom, stdin: outer.stdin }
-    feed = { ...feed, ...marksOf(b, outer), ...(stop !== undefined ? { stops: stop } : {}), ...(arithmetic.has(k) ? { arithmetic: true } : {}), ...(tests && (arithmetic.has(k) || fences.has(k)) ? { summed: true } : {}) }
+    feed = { ...feed, ...marksOf(b, outer), ...(stop !== undefined ? { stops: stop } : {}), ...(arithmetic.has(k) ? { arithmetic: true } : {}), ...(tests && (arithmetic.has(k) || fences.has(k)) ? { summed: true } : {}), added }
     if (outer.found) feed = { ...feed, found: outer.found }
     // A command a loop gives readings is read once for each, a word standing where the variable
     // did and carrying no place in the text, so nothing said of the variable's word is said of it.
@@ -2703,6 +2752,7 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
     if (r.background) for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
   })
   for (const texts of later.reverse()) runLater(texts)
+  if (!outer.added) out.push(...added)
   if (doubt !== undefined) DOUBTED.add(out)
   return out
 }

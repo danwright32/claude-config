@@ -104,14 +104,43 @@ const emulationSplits = (mode: string | undefined): boolean => mode !== 'zsh' &&
 const OUTPUT = /^(?:\d*|&)>>?\|?&?(.*)$/
 const INPUT = /^\d*(?:<<<|<<-?|<)(.*)$/
 
+export type AlsoRead = { words: string[]; by: string }
 /**
  * What a command runs as its program or script file, by its language's options, given what its
  * standard input holds. `module`, for python -m (#1682): the module's name and the index in `words`
  * where its own arguments start. `splits`, for zsh told to emulate a shell that splits an unquoted
  * value into words (#3621, `zsh --emulate sh`): its script is read as that shell splits them.
  */
-export type Reading = { program?: Program; script?: Script; module?: { name: string; args: number }; splits?: true }
+export type Reading = { program?: Program; script?: Script; module?: { name: string; args: number }; splits?: true; also?: AlsoRead[] }
+type Seen = { operandAt?: number; dashed?: true; shellC?: true; fromStdin?: true }
+
+export const STDIN_NAMES: ReadonlySet<string> = new Set(['/dev/stdin', '/dev/fd/0', '/proc/self/fd/0'])
+const CAT_OF_FILES = /^[<=]\(\s*cat((?:\s+[A-Za-z0-9_./~+@%,:][A-Za-z0-9_./~+@%,:-]*)+)\s*\)$/
+const SUBSTITUTION_WORDS = 64
+
+const alsoRead = (words: readonly string[], seen: Seen): AlsoRead[] => {
+  const at = seen.operandAt
+  if (at === undefined || seen.fromStdin) return []
+  const operand = words[at] as string
+  if (operand === '-') return seen.dashed ? [{ words: words.map((w, i) => (i === at ? '--' : w)), by: '-' }] : []
+  if (seen.shellC) return []
+  if (STDIN_NAMES.has(operand)) return [{ words: words.map((w, i) => (i === at ? '-s' : w)), by: operand }]
+  if (!/^[<=]\(/.test(operand)) return []
+  let end = at
+  while (!(words[end] as string).endsWith(')') && end < words.length - 1 && end - at < SUBSTITUTION_WORDS) end++
+  const text = words.slice(at, end + 1).join(' ')
+  const files = CAT_OF_FILES.exec(text)?.[1]?.trim().split(/\s+/) ?? []
+  return files.map(file => ({ words: [...words.slice(0, at), file, ...words.slice(end + 1)], by: text }))
+}
+
 export const readProgram = (words: readonly string[], stdin: Stdin | undefined): Reading => {
+  const seen: Seen = {}
+  const reading = readOnce(words, stdin, seen)
+  const also = kindOf(words[0]) === 'shell' ? alsoRead(words, seen) : []
+  return also.length ? { ...reading, also } : reading
+}
+
+const readOnce = (words: readonly string[], stdin: Stdin | undefined, seen: Seen): Reading => {
   const kind = kindOf(words[0])
   if (!kind) return {}
   // deno runs inline code as `deno eval <code>`, and a script with `deno run`.
@@ -145,9 +174,13 @@ export const readProgram = (words: readonly string[], stdin: Stdin | undefined):
       continue
     }
     // Everything after the script file is that script's own arguments; awk and sed take files.
-    if (operand !== undefined) continue
+    if (operand !== undefined) {
+      if (operand === '-') seen.dashed = true
+      continue
+    }
     if (a === '-') {
       operand = a
+      seen.operandAt = i
       continue
     }
     if (a === '--') {
@@ -221,7 +254,10 @@ export const readProgram = (words: readonly string[], stdin: Stdin | undefined):
       continue
     }
     operand = a
+    seen.operandAt = i
   }
+  if (shellC) seen.shellC = true
+  if (fromStdin) seen.fromStdin = true
   if (programFiles.length) return { program: { unreadable: 'its program is in a file' }, script: { files: programFiles } }
   // Inline code is the program; the words after it are its data files.
   if (inline.length) return { program: { text: inline.join('\n') } }
