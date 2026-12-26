@@ -30,9 +30,26 @@ export const titleOf = (live: Live | null, known: string): string => {
 
 export const automaticTitle = (live: Live | null): string => (live?.source === AUTOMATIC ? live.name : '')
 
-export const planFor = (at: { live: Live | null; seen: Seen; account: string; known: string; made: readonly string[]; isWaiting: boolean; isByHand: boolean }): Plan => {
-  if (at.account === at.seen.account) return at.live?.source === PLACEHOLDER && at.known ? 'again' : 'none'
-  const title = titleOf(at.live, at.known)
-  if (!title) return (at.isWaiting && !automaticTitle(at.live)) || at.isByHand ? 'none' : 'fresh'
-  return at.made.includes(title) && !at.isByHand ? 'fresh' : 'again'
+export const labelText = (name: string): string => name.replace(/\s+/g, ' ').trim()
+
+export const respaced = (name: string): string => {
+  const plain = labelText(name)
+  if (plain !== name) return plain
+  if (plain.includes(' ')) return plain.replace(' ', '  ')
+  return plain.length > 1 && plain.endsWith('.') ? plain.slice(0, -1) : `${plain}.`
+}
+
+export type Label = { name: string; during: string | null }
+
+export const labelAfter = (before: Label | null | undefined, name: string, entry: string | null): Label =>
+  before?.name && name ? { name, during: before.during } : { name, during: entry }
+
+export const isInPlace = (label: Label | null | undefined, entry: string | null): boolean => !!label?.name && (entry === null || label.during !== entry)
+
+export const planFor = (at: { live: Live | null; seen: Seen; account: string; known: string; isLabeled: boolean; isWaiting: boolean; isByHand: boolean }): Plan => {
+  const isSwitch = at.account !== at.seen.account
+  if (!isSwitch && at.live?.source === PLACEHOLDER && at.known) return 'again'
+  const automatic = automaticTitle(at.live)
+  if (titleOf(at.live, at.known) || (automatic && !at.isWaiting)) return at.isLabeled ? 'again' : 'none'
+  return at.isWaiting || at.isByHand || !isSwitch ? 'none' : 'fresh'
 }

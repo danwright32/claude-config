@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { accountKey, liveOf, planFor, titleOf } from '../hooks/entry.ts'
+import { accountKey, isInPlace, labelAfter, labelText, liveOf, planFor, respaced, titleOf } from '../hooks/entry.ts'
 
 const seen = { entry: 'e1', account: 'a:o' }
 const live = (name: string, source: string) => ({ entry: 'e2', name, source })
@@ -28,15 +28,41 @@ test('a placeholder or automatic title is not a name somebody set', async () => 
 })
 
 test('what a new entry gets', async () => {
-  const at = (o: Partial<Parameters<typeof planFor>[0]>) => planFor({ live: live('Mod name', 'user'), seen, account: 'b:o', known: 'Mod name', made: ['Mod name'], isWaiting: false, isByHand: false, ...o })
-  expect(at({})).toBe('fresh')
-  expect(at({ made: ['Another'] })).toBe('again')
-  expect(at({ made: [] })).toBe('again')
-  expect(at({ live: null, known: '', isByHand: true })).toBe('none')
+  const at = (o: Partial<Parameters<typeof planFor>[0]>) => planFor({ live: live('A name', 'user'), seen, account: 'b:o', known: 'A name', isLabeled: true, isWaiting: false, isByHand: false, ...o })
+  expect(at({})).toBe('again')
+  expect(at({ isLabeled: false })).toBe('none')
   expect(at({ isByHand: true })).toBe('again')
-  expect(at({ live: live('Auto title', 'auto'), known: '' })).toBe('fresh')
+  expect(at({ live: null, known: '', isByHand: true })).toBe('none')
+  expect(at({ live: live('Auto title', 'auto'), known: '' })).toBe('again')
+  expect(at({ live: live('Auto title', 'auto'), known: '', isLabeled: false })).toBe('none')
+  expect(at({ live: live('Auto title', 'auto'), known: '', isWaiting: true })).toBe('none')
   expect(at({ live: live('mac-orbit', 'derived'), known: '', isWaiting: true })).toBe('none')
-  expect(at({ account: 'a:o' })).toBe('none')
+  expect(at({ live: live('mac-orbit', 'derived'), known: '', isLabeled: false })).toBe('fresh')
+  expect(at({ account: 'a:o' })).toBe('again')
+  expect(at({ account: 'a:o', isLabeled: false })).toBe('none')
   expect(at({ account: 'a:o', live: live('repo-7f', 'derived') })).toBe('again')
+  expect(at({ account: 'a:o', live: live('repo-7f', 'derived'), isLabeled: false })).toBe('again')
   expect(at({ account: 'a:o', live: live('repo-7f', 'derived'), known: '' })).toBe('none')
+})
+
+test('a name respaced differs from itself, reads the same, and comes back', async () => {
+  for (const name of ['(garden) seed order', 'Seed order']) {
+    expect(respaced(name) === name).toBe(false)
+    expect(labelText(respaced(name))).toBe(name)
+    expect(respaced(respaced(name))).toBe(name)
+  }
+  expect(respaced('Seeds')).toBe('Seeds.')
+  expect(respaced('Seeds.')).toBe('Seeds')
+  expect(respaced('.')).toBe('..')
+})
+
+test('a label counts for an entry only when it was there before the entry', async () => {
+  const first = labelAfter(null, 'A name', 'e1')
+  expect(isInPlace(first, 'e1')).toBe(false)
+  expect(isInPlace(first, 'e2')).toBe(true)
+  expect(isInPlace(labelAfter(first, 'Another', 'e2'), 'e2')).toBe(true)
+  expect(isInPlace(labelAfter(first, '', 'e2'), 'e3')).toBe(false)
+  expect(isInPlace(labelAfter(labelAfter(first, '', 'e2'), 'Late', 'e3'), 'e3')).toBe(false)
+  expect(isInPlace(null, 'e2')).toBe(false)
+  expect(isInPlace(first, null)).toBe(true)
 })

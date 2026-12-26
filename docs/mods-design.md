@@ -1205,23 +1205,32 @@ and open to his correction.
   configuration" at 9:39:43 AM ET, ten minutes after the session started at 9:29:42, at the mark.
 - The fallback route checks before it sets: when `/rename` refuses or answers with nothing
   recognisable, Dan's next message carries the name as `sessionTitle` only if that message shows
-  the session still has no name, or still has the one being replaced after an account switch (#5752).
+  the session still has no name, or still has the one being replaced at a new Remote Control entry
+  (#5752).
   Any other name on it, or a `/rename` of Dan's first, wins.
 - After a `/clear` (a new session id with no fresh start event) the new conversation is not named by
   itself, only at its next new Remote Control entry under another account (#5752).
-- A new Remote Control entry gets the name again (#5752, Dan's pick on 2026-12-25: every new entry,
-  after an account switch or a plain reconnect). After an account switch the name shows on this Mac
-  only: Claude Code sends no title for a conversation that belongs to the account signed out of, so
-  the list of the account signed in to shows "Chat on" and the computer's name (measured on 2.1.358,
-  2026-12-25: 4 such entries kept that title, 2 of them through a `/rename` and 1 through `--name`,
-  while a session that belonged to the account signed in to took its new name). Under another
-  account a name the mod or Claude Code made is made fresh, with one Haiku call and no retry, and a name Dan typed keeps its words.
-  On the same account the name is set only where the session's record shows it was lost, since a
-  reconnect was measured to keep it. Its lines are: "Auto session name couldn't make a fresh name after the
-  account switch: Haiku's reply was empty. It keeps the current name."; "... could not see this
-  session's Remote Control entry, so it cannot check the name there. ..."; and,
-  after two checks in a row fail, "... could not check whether this session needs its name set again
-  (the reason). It keeps checking. ...", the last two once each.
+- Every new Remote Control entry gets the session's name (#5752, Dan's pick on 2026-12-25: every new
+  entry, after an account switch or a plain reconnect). Setting the name again after a switch, the
+  first build, showed on this Mac only: the app still said "Chat on" and the computer's name, which
+  Dan would not accept (2026-12-26: "When I switch accounts i can no longer tell on the app which
+  chat is which"). Claude Code sends no title for a conversation that belongs to another account, so
+  the mod sets the one part of the default title it can, the prefix, before the entry opens. What was
+  measured on 2.1.358 on 2026-12-26, in throwaway sessions, reading the titles from the account's own
+  list: the prefix set by a mod in a running session is used by the next entry; the first message
+  then replaces it, also when `/rename` or `sessionTitle` gives the same words again or gives other
+  words and then the first ones back before that message; a name that differs by one space holds it
+  through later messages. The name on this Mac therefore gains a double space at one entry and loses
+  it at the next. `/remote-control <name>` gives the exact name, but only to a session that is not
+  connected, and a mod has no way to disconnect one session. A fresh name at each switch (the first
+  build) is gone: the entry opens with the name the session already has, so a new one would make this
+  Mac and the app disagree. Its lines are: "Auto session name could not give Claude Code this
+  session's name for its next Remote Control entry (the reason), so after an account switch the app
+  may show "Chat on" and the computer's name."; "... could not drop the name of the session this one
+  was started from, or its own earlier one (the reason), so the app may show that name for this
+  session until it has its own."; "... could not see this session's Remote Control entry, so it cannot check the name there. ..."; and, after two checks in a row fail, "... could not
+  check whether this session needs its name set again (the reason). It keeps checking. ...", each
+  once.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
