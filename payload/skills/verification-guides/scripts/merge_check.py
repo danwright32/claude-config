@@ -103,10 +103,11 @@ CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
 CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#5284)
   Counts the merges no hook saw into the warn tally: for each repository named, or each one whose
   count is due, reads through gh the pull requests merged into its default branch since its tally
-  began and appends each one the gate did not judge at the head that merged, as not passed with the
-  kind unseen-merge (see unseen() for what is left out). A repository is read as the active gh
+  began and appends each one the gate did not judge at the head that merged, judged by need: a pass
+  where that says merge, and otherwise not passed with the kind unseen-merge (see unseen() for what
+  is left out). A repository is read as the active gh
   account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
-  running, added, skipped, error}]: `running` is a count another process already has in hand, which
+  running, added, judged, skipped, error}]: `running` is a count another process already has in hand, which
   this one leaves alone. Exit 0 when every count was whole and 4 when a read failed, which adds
   nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
   count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
@@ -2071,6 +2072,7 @@ def need(slug, number, gh=_gh, home=None):
 # The most pages of closed pull requests one count reads, a hundred a page. Chosen, not measured:
 # a count that would need more says so and adds nothing, never a count of the pages it reached.
 UNSEEN_PAGES = 30
+UNSEEN_ASKS = 40
 # How far behind the last whole count the next one reads again, since GitHub's listing can trail a
 # merge. Chosen, not measured. A pull request read twice is counted once: the tally is keyed by it.
 UNSEEN_OVERLAP_S = 3600
@@ -2148,7 +2150,7 @@ def _unseen_found(slug, gh, home):
     by reason. Every read is made before anything is returned, so a read that fails adds nothing."""
     events = v.tally_summary(slug, home)["events"]
     if not events:
-        return [], {}
+        return [], {}, gh
     began = min(t for t, _e in events)
     through = v.tally_unseen_read(slug, home)["through"]
     since = began if through is None else max(began, through - UNSEEN_OVERLAP_S)
@@ -2228,7 +2230,29 @@ def _unseen_found(slug, gh, home):
             skipped[why] = skipped.get(why, 0) + 1
         else:
             found.append(m)
-    return found, skipped
+    return found, skipped, gh
+
+
+def _unseen_need(slug, m, gh, home):
+    try:
+        got = need(slug, m["pr"], gh=gh, home=home)
+    except v.VerificationError as e:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "; ".join(said for _k, said in e.problems)}}
+    if got["head"] != m["head"]:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": (
+            "GitHub answered about the head %s, and %s is the one that merged" % (got["head"][:7], m["head"][:7]))}}
+    found = {k for ks in got["faults"].values() for k in ks}
+    found |= {k for k, paths in (("unowned-file", got["unowned"]), ("ambiguous-file", got["ambiguous"])) if paths}
+    return {"passed": got["decision"] == "merge", "kinds": sorted(found),
+            "need": {"decision": got["decision"], "why": got["say"]}}
+
+
+def _unseen_unjudged(slug, home, found):
+    new = {m["pr"] for m in found}
+    return [{"pr": pr, "head": e["head_sha"], "merged_at": e.get("merged_at"), "need": e.get("need")}
+            for pr, e in v.tally_summary(slug, home)["prs"].items()
+            if pr not in new and v.TALLY_UNSEEN in (e.get("kinds") or [])
+            and (e.get("need") or {}).get("decision", "unread") == "unread"]
 
 
 def unseen(slug, gh=_gh, home=None, now=None):
@@ -2236,12 +2260,16 @@ def unseen(slug, gh=_gh, home=None, now=None):
 
     Reads the pull requests merged into the default branch since the tally began (since the last
     whole count, once there is one) and appends each one the gate did not judge at the head that
-    merged as not passed, with the kind unseen-merge. A pull request is left out, with the reason
+    merged, judged by need() (#5748): a pass where it says merge, and otherwise not passed, with the
+    kind unseen-merge and need()'s answer kept in the line. One counted before with no answer kept, or
+    whose need could not be read, is judged again, at most UNSEEN_ASKS asked in one count. A pull
+    request is left out, with the reason
     counted in `skipped`, where the gate would not have tallied it either: its base commit holds no
     areas.json, or one in block mode, or one that does not read. A pull request is one entry of the
     tally however often it is read, and a line the gate writes for it later is its verdict.
 
-    Returns {repo, ok, running, added [pull request numbers], skipped {reason: n}, error}. A read
+    Returns {repo, ok, running, added [pull request numbers], judged [those counted before and judged
+    now], skipped {reason: n}, error}. A read
     GitHub did not answer, an answer cut short and a stop for the GitHub allowance add nothing and
     are recorded beside the tally, where tally_unseen_state reads them: never as nothing unseen.
 
@@ -2250,7 +2278,7 @@ def unseen(slug, gh=_gh, home=None, now=None):
     is the count.
     """
     now = time.time() if now is None else now
-    out = {"repo": slug, "ok": True, "running": False, "added": [], "skipped": {}, "error": None}
+    out = {"repo": slug, "ok": True, "running": False, "added": [], "judged": [], "skipped": {}, "error": None}
     lock = None
     try:
         lock = v.tally_unseen_lock(slug, home)
@@ -2258,10 +2286,22 @@ def unseen(slug, gh=_gh, home=None, now=None):
             out["running"] = True
             return out
         v.tally_unseen_write(slug, home, started=now)
-        found, out["skipped"] = _unseen_found(slug, gh, home)
-        for m in found:
-            v.tally_append(slug, m["pr"], m["head"], False, [v.TALLY_UNSEEN], home=home, merged_at=m["merged_at"])
+        found, out["skipped"], gh = _unseen_found(slug, gh, home)
+        before = _unseen_unjudged(slug, home, found)
+        later = {"passed": False, "kinds": [], "need": {"decision": "unread", "why": (
+            "one count asks about at most %d merges, so the next count asks about this one" % UNSEEN_ASKS)}}
+        for n, m in enumerate(found):
+            got = _unseen_need(slug, m, gh, home) if n < UNSEEN_ASKS else later
+            v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
+                           home=home, merged_at=m["merged_at"], need=got["need"])
             out["added"].append(m["pr"])
+        for m in before[:max(0, UNSEEN_ASKS - len(found))]:
+            got = _unseen_need(slug, m, gh, home)
+            if got["need"]["decision"] == "unread" and m["need"]:
+                continue
+            v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
+                           home=home, merged_at=m["merged_at"], need=got["need"], rejudges=True)
+            out["judged"].append(m["pr"])
         v.tally_unseen_write(slug, home, through=now, error=None)
     except v.VerificationError as e:
         out.update(ok=False, error="; ".join(m for _k, m in e.problems))

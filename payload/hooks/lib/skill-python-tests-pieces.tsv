@@ -19,12 +19,11 @@
 2	14	verification-guides/scripts/test_run_session_method.py
 2	1	audit-sessions/test_extract_friction.py
 2	1	reel-plan/scripts/test_push_to_notes.py
-<<<<<<< HEAD
 2	2	verification-guides/scripts/test_check_edit_hold.py
 2	1	verification-guides/scripts/test_run_faults.py
-=======
 2	3	verification-guides/scripts/test_egress_processes.py
->>>>>>> 5685-keep-network-reading-on-busy-mac
+2	1	verification-guides/scripts/test_unseen_need.py
+2	25	verification-guides/scripts/test_run_turns.py
 3	78	verification-guides/scripts/test_run_session.py
 3	19	verification-guides/scripts/test_verification.py
 3	19	verification-guides/scripts/test_run_session_left.py

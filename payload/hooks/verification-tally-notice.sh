@@ -109,8 +109,8 @@ for d in due:
                 " last asked, or when it was first measured) to %s" % (d["prs"], pct(d["last_rate"]), pct(d["rate"])))
     unseen = mc.unseen_said(d["unseen"])
     if d["kinds"].get(v.TALLY_UNSEEN):
-        unseen = (" %s is a pull request merged with no merge check, %s: it counts as would have been refused,"
-                  " since nothing judged it.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
+        unseen = (" %s is a pull request merged with no merge check, %s: it counts as would have been refused"
+                  " where it needed a run and had none, or where that could not be read.%s" % (v.TALLY_UNSEEN, mc.UNSEEN_HOW, unseen))
     if d["unseen"]["state"] == "uncounted":
         rec = ("Recommended: Keep warn, until those merges are counted: the count is tried again every %d minutes, and"
                " this is asked again once the rate that holds them moves." % (v.TALLY_UNSEEN_RETRY_S // 60))

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_session
+import verification as v
+from run_fixture import RunFixture, git
+
+
+class RunsTakeTurns(RunFixture):
+    def setUp(self):
+        super().setUp()
+        self.second = None
+
+    def tearDown(self):
+        if self.second is not None:
+            self.second.kill()
+            self.second.wait()
+            self.second.stdout.close()
+            self.second.stderr.close()
+            self.started = sorted(os.listdir(os.path.join(self.home, "receipts")))
+        super().tearDown()
+
+    def worktree(self):
+        path = os.path.join(os.path.dirname(self.repo), "second")
+        git(self.repo, "worktree", "add", "-q", "--detach", path)
+        return path
+
+    def waiting(self, repo, sha):
+        env = dict(self.env(), VERIFICATION_TIME_SCALE="0.02")
+        self.second = subprocess.Popen(self.cli("start", "--repo", repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
+                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                       pass_fds=self.tie[:1])
+        return self.second
+
+    def test_a_run_from_another_worktree_waits_for_the_one_ahead_and_then_serves(self):
+        sha = self.commit()
+        first = json.loads(self.start(sha).stdout)["receipt_id"]
+        second = self.waiting(self.worktree(), sha)
+        said = second.stderr.readline()
+        self.assertIn("waiting for", said)
+        self.assertIn(first, said)
+        self.assertEqual(os.listdir(os.path.join(self.home, "receipts")), [first])
+        self.assertEqual(self.run_cli("stop", first).returncode, 0)
+        out, err = second.communicate(timeout=60)
+        self.assertEqual(second.returncode, 0, err)
+        rid = json.loads(out)["receipt_id"]
+        self.assertNotEqual(rid, first)
+
+    def test_two_checkouts_of_one_project_have_one_lock_and_two_projects_have_two(self):
+        self.commit()
+        other = os.path.join(os.path.dirname(self.repo), "other")
+        os.makedirs(other)
+        git(other, "init", "-q")
+        self.assertEqual(run_session.project_of(self.repo), run_session.project_of(self.worktree()))
+        self.assertNotEqual(run_session.project_of(self.repo), run_session.project_of(other))
+
+    def test_a_run_that_waited_its_limit_is_refused_naming_the_one_ahead(self):
+        sha = self.commit()
+        first = json.loads(self.start(sha).stdout)["receipt_id"]
+        r = self.start(sha, scale="0")
+        self.assertEqual(r.returncode, 5, r.stderr)
+        self.assertIn("run-busy", r.stderr)
+        self.assertIn(first, r.stderr.split("run-busy", 1)[1])
+        self.assertIn("still waiting", r.stderr)
+        self.assertEqual(os.listdir(os.path.join(self.home, "receipts")), [first])
+
+
+class Turn(unittest.TestCase):
+    def turn(self, free_after, limit=600, give_up=lambda: False):
+        tries, said = [], []
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+
+        def flock(fd, how):
+            tries.append(fd)
+            if len(tries) <= free_after:
+                raise BlockingIOError()
+
+        with mock.patch.object(run_session.fcntl, "flock", flock), \
+                mock.patch.object(run_session, "nap", lambda s: None), \
+                mock.patch.object(run_session, "project_of", lambda repo: repo), \
+                mock.patch.object(run_session, "say", said.append), \
+                mock.patch.object(run_session.os, "pread", lambda fd, n, at: b"run-ahead"):
+            try:
+                os.close(run_session.take_turn(home.name, "/a/project", limit, give_up))
+                return "taken", said
+            except v.VerificationError as e:
+                return e.problems, said
+
+    def test_a_free_lock_is_taken_with_nothing_said(self):
+        self.assertEqual(self.turn(0), ("taken", []))
+
+    def test_a_wait_says_it_is_alive_at_least_once_a_minute(self):
+        got, said = self.turn(600 // run_session.TURN_POLL_S)
+        self.assertEqual(got, "taken")
+        self.assertGreaterEqual(len(said), 10)
+        self.assertTrue(all("run-ahead" in line for line in said))
+
+    def test_a_caller_told_to_stop_ends_the_wait(self):
+        asked = iter([False, False, True])
+        got, _said = self.turn(10 ** 6, give_up=lambda: next(asked))
+        self.assertEqual(got[0][0], "run-busy")
+        self.assertIn("told to stop", got[0][1])
+
+
+class CompareWaits(unittest.TestCase):
+    def test_a_signal_while_the_base_run_waits_its_turn_ends_the_wait(self):
+        def start(repo, sha, areas, scripts_of=None, base=None, give_up=lambda: False):
+            self.assertFalse(give_up())
+            os.kill(os.getpid(), run_session.signal.SIGTERM)
+            for _ in range(500):
+                if give_up():
+                    v.fail("run-busy", "told to stop")
+                time.sleep(0.01)
+            self.fail("the wait never heard the signal")
+
+        self.assertIs(threading.current_thread(), threading.main_thread())
+        with mock.patch.object(run_session, "start", start):
+            with self.assertRaises(v.VerificationError) as ctx:
+                run_session.run_base("head", {"repo": "/a"}, "b" * 40, ["invoices"], {})
+        self.assertEqual([k for k, _m in ctx.exception.problems], ["run-busy", "compare-signalled"])
+
+
+if __name__ == "__main__":
+    unittest.main()

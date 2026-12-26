@@ -278,7 +278,7 @@ class NativeRunTests(RunFixture):
     def test_a_second_start_is_still_refused_while_a_native_run_is_live(self):
         sha = self.commit(**self.native)
         self.assertEqual(self.start(sha).returncode, 0)
-        again = self.start(sha)
+        again = self.start(sha, scale="0")
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("run-busy", again.stderr)
 
@@ -335,7 +335,7 @@ class StartSetupFailureTests(RunFixture):
         return os.path.join(self.home, "receipts", rid, "worktree")
 
     def assert_lock_released(self):
-        fd = os.open(run_session.repo_lock(self.home, self.repo), os.O_RDWR)
+        fd = os.open(run_session.repo_lock(self.home, run_session.project_of(self.repo)), os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # BlockingIOError while still held
         finally:

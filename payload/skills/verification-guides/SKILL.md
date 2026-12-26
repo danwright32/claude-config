@@ -493,7 +493,10 @@ record it goes by is in a second folder of the run's own, `~/.claude-verificatio
 id>/` (found from the receipt folder alone, so no variable moves it apart from `VERIFICATION_HOME`):
 `receipt.json`, the run's copy of areas.json, its log of drive calls, its locks, the supervisor's
 `stop-reason` and `recover-by-receipt`. The lock one run at a time holds for a project is beside
-those folders, in `kept/locks`. Every profile refuses both writes and reads under `kept`, since a
+those folders, in `kept/locks`. It is one lock for every worktree of the repository, since they
+share the app's port and database, and `start` waits its turn for it (claude-config#5696): it says
+once a minute on stderr which run is ahead, and after the longest one run may take (`setup_s`,
+`max_run_s` and `stop_s` together) it exits 5 with `run-busy`, naming that run. Every profile refuses both writes and reads under `kept`, since a
 lock can be taken through a file opened only to read. The `receipt.json` and `drives.jsonl` beside
 the run are copies for a reader, written again from the record after every change. Before the
 receipt is written again it is compared with the record, and one that differs was rewritten by
@@ -891,6 +894,9 @@ The runner's brief:
 > not edit, commit or push anything in the checkout, and never edit the PR's description yourself.
 >
 > 1. Start: `python3 ~/.claude/skills/verification-guides/scripts/run_session.py start --repo <path> --sha <sha> --base <base sha> --areas <a,b>`.
+>    Run it, and `compare` in step 7, as a background command: while another run has the app, each
+>    waits its turn and says so once a minute. Never stop the run it waits for, and never skip a step
+>    because the app is in use.
 >    It serves the head in a detached worktree and prints the receipt id and receipt folder. If it
 >    refuses, report its line word for word and stop: nothing is running.
 > 2. Read each area's guide from `<receipt folder>/guides/<area>.md`, which is the base branch's
@@ -1073,8 +1079,8 @@ holds, whose owner is a pull request of its own.
 Any exit but 0 is no answer, never "no run needed": 4 is a read GitHub did not answer, a list of
 files GitHub cut short, or an areas.json that does not read, 2 is
 a command written wrongly, and any other is the tool failing. Do not merge on any of them: ask
-again, and say the line to Dan if it fails again. One run at a time per project, so pull requests
-waiting on runs merge one after another.
+again, and say the line to Dan if it fails again. One run at a time per project, so a second run
+waits for the first, and pull requests waiting on runs merge one after another.
 A run that refuses to start, or ends at its deadline (`timeouts.max_run_s`), says so word for word:
 tell Dan. In `mode: warn` a run that started and ended at its deadline was attempted, so the merge
 goes ahead and the merge check records what is missing; one that refused to start left nothing, so
@@ -1249,10 +1255,12 @@ the verdict is added to a
 tally per pull request under `~/.claude-verification/merge-tally/`. The tally also holds the merges
 no hook saw, made on the GitHub website, by another tool, or with `ALLOW_UNVERIFIED_MERGE=1` at a
 head the gate had not judged (the override leaves the gate before it judges):
-`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began and adds each one the gate did not
-judge at the head that merged as not passed, with the kind `unseen-merge`, once per pull request.
-It counts against the pass rate like a merge with no record, since nothing judged it; a pull
-request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
+`merge_check.py unseen` reads the pull requests merged into the default branch since the tally began
+and adds each one the gate did not judge at the head that merged, once per pull request. `need`
+judges it (claude-config#5748): a pass where it needed no run, and otherwise not passed, with the
+kind `unseen-merge` beside the faults `need` named. A need that could not be read is not a pass
+either, and the next count asks again, as it does for a merge counted before any was judged. Each
+line keeps `need`'s answer and its reason. A pull request whose base commit holds no areas.json, or one in block mode, is left out, as the gate
 would have left it. The notice hook starts that count for each repository every 6 hours, in a
 process of its own, and an hour after a read that failed. One count of a repository runs at a
 time, held by a lock the system drops with its holder, and it reads as the active gh account or,

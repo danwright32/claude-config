@@ -1504,11 +1504,10 @@ def load_drives(receipt_id, home=None):
 # merge_check.py unseen reads the repository's merged pull requests and appends each such one with
 # the kind TALLY_UNSEEN, and
 # <name>.unseen beside the tally records when that count last started, last finished whole and last
-# failed. It COUNTS AS NOT PASSED, the same as a merge with no record: nothing judged it, so it
-# cannot be said to have passed, and leaving it out would let the rate that unlocks block mode read
-# high while merges skip the check. That counts a merge that would have passed against the rate,
-# which errs toward staying in warn. It has a kind of its own so the question to Dan can tell a
-# merge nobody judged from one judged to have no record.
+# failed. Each is judged by merge_check.py need, whose answer is kept in the line's `need`, and is a
+# pass only where that answer is merge (#5748). Any other, a need that could not be read included,
+# COUNTS AS NOT PASSED under this kind, so the rate never reads high for a merge that skipped the
+# check. A line that judges an older one again carries `rejudges` and takes its place in the window.
 
 TALLY_SCHEMA = "verification-tally/1"
 TALLY_ASKED_SCHEMA = "verification-tally-asked/1"
@@ -1543,7 +1542,7 @@ def tally_file(slug, home=None):
     return os.path.join(tally_dir(home), owner, name + ".jsonl")
 
 
-def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None):
+def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None, need=None, rejudges=False):
     """One judgment. `merged_at` is GitHub's time of the merge, given for a merge no hook saw: `at`
     stays the time the line was written, so the lines are in the order every reader walks them."""
     path = tally_file(slug, home)
@@ -1551,6 +1550,10 @@ def tally_append(slug, pr, head_sha, passed, kinds, home=None, merged_at=None):
              "at": utc_now(), "passed": bool(passed), "kinds": sorted(set(kinds))}
     if merged_at is not None:
         entry["merged_at"] = merged_at
+    if need is not None:
+        entry["need"] = need
+    if rejudges:
+        entry["rejudges"] = True
     line = json.dumps(entry) + "\n"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # One write to a file opened for append, so two merges judged at once never interleave a line.
@@ -1602,6 +1605,13 @@ def tally_read(slug, home=None):
     return tally_summary(slug, home)["prs"]
 
 
+def _take(latest, e):
+    pr = int(e["pr"])
+    if e.get("rejudges") is not True:
+        latest.pop(pr, None)
+    latest[pr] = e
+
+
 def _window(events, at=None):
     """The latest verdict of each of the last TALLY_WINDOW pull requests judged by `at` (all when
     None), oldest first; None while fewer than TALLY_WINDOW have been judged."""
@@ -1609,8 +1619,7 @@ def _window(events, at=None):
     for t, e in events:
         if at is not None and t > at:
             continue
-        latest.pop(int(e["pr"]), None)  # re-inserted, so a pull request judged again moves to the end
-        latest[int(e["pr"])] = e
+        _take(latest, e)
     if len(latest) < TALLY_WINDOW:
         return None
     return list(latest.values())[-TALLY_WINDOW:]
@@ -1678,8 +1687,7 @@ def _held_since(events, since):
             if len(latest) < TALLY_WINDOW or _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
                 return False
             checked = True
-        latest.pop(int(e["pr"]), None)
-        latest[int(e["pr"])] = e
+        _take(latest, e)
         if checked and _points(_rate(list(latest.values())[-TALLY_WINDOW:])) < TALLY_HOLD_POINTS:
             return False
     # Nothing judged after `since` leaves the rate then as the rate now.
@@ -1857,7 +1865,7 @@ def tally_due(home=None, mark=False, now=None):
             continue
         counts = {}
         for e in window:
-            for k in e.get("kinds") or []:
+            for k in (e.get("kinds") or []) if e.get("passed") is not True else []:
                 counts[k] = counts.get(k, 0) + 1
         passed = sum(1 for e in window if e.get("passed") is True)
         due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"], "last_at": _iso(last["at"]),
