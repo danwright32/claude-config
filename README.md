@@ -11635,13 +11635,28 @@ on GitHub's runners, so its sections were cut, in their order and by their measu
 reach), `-written-files` (data files, program options, files copied or written and run),
 `-file-arguments` (a file handed to code, redirects, code read on input),
 `test-slack-drafts-only-gate.sh` itself (`/nudge`, an unreadable payload, the time budget, a crash,
-the wiring and the cost checks), `-runners` (module runners, builds, git writes, package specs) and
+the wiring and the merge helper's line), `-runners` (module runners, builds, git writes, package specs) and
 `-tools-cache` (native tools, written modules, the judgement cache and the misreads). All six run
 the gate in one shared world, `hooks/lib/slack-drafts-gate-harness.sh` (the gate, the throwaway
 folder and its cache, the result line and the fixtures one suite reads from another's sections).
 Each keeps its own copy of the helper functions a case is driven through, because the gate knows
 a shell function only where the text calling it defines it: from a sourced file, `run_bash "<a
 command that posts>"` reads as an unknown program running that command, and the suite is refused.
+
+Since claude-config#5659 the cost checks are three suites of their own, because
+`test-slack-drafts-only-gate.sh` took 686 seconds at a load of 124 on 2026-12-22, past the 600
+second suite cost ceiling: `test-slack-drafts-only-gate-cost-lessons.sh` (the limits, the counted
+work of `claude-sync` lines, the lesson cases, the reference gate replays and the slow reader),
+`-cost-sync-suite.sh` (`bash tests/test-claude-sync.sh` cold, live, slowed and warm, the cache and
+speed replays and the short budget cases) and `-cost-startup.sh` (the line that starts the drafts
+gate's suite). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
+and the reference tree) and `hooks/lib/slack-drafts-gate-cost-notes.sh` (the printed readings and
+their checks). The startup cases judge one line running `test-slack-drafts-only-gate.sh` and the
+three cost suites, the same text the one suite held, so the limit of 17 units and its control, the
+gate as it was before #3255, measure what they did before the split: on 2026-12-22 at loads of 52
+to 82 the line read 13.3 units and the control 28.6, against 8.0 and 22.2 for
+`test-slack-drafts-only-gate.sh` alone, and the folder reading 70.0 against 8.2. The one suite had
+read 12.8, 27.2 and 78.2 that evening at a load of 110 to 150.
 `test-slack-drafts-gate-helper-copies.sh` holds those copies equal, naming the suite and the helper
 when two differ.
 
@@ -11958,7 +11973,7 @@ a refusal for running out of time names the level it ran at. When the level cann
 trace and the refusal say exactly that, never that the raise failed. `test-slack-drafts-gate-qos.sh`
 holds it.
 
-The suite's cost checks (`test-slack-drafts-only-gate.sh`) hold the gate's processor time in units of
+The suite's cost checks (`test-slack-drafts-only-gate-cost-*.sh`) hold the gate's processor time in units of
 a fixed workload that shares nothing with the gate (0.095 s each on the personal MacBook), the least
 of several samples taken in the same run, and print each measurement, so a CI runner's can be read
 back from its log.
@@ -13457,7 +13472,7 @@ only, so the replay cannot be redone from the repository alone.
 Four cost cases are held to a reference gate, not to a number of units (#4054, #4328): one lesson,
 three lessons, the short budget case and the cold check of `bash tests/test-claude-sync.sh`. The
 suite unpacks the tree of one fixed commit (`cost_reference commit` in
-`payload/hooks/test-slack-drafts-only-gate.sh`) and, right after each case's own readings, has that
+`payload/hooks/lib/slack-drafts-gate-cost-harness.sh`) and, right after each case's own readings, has that
 commit's gate judge the same line from an empty cache on the same machine. For the cold check both
 gates judge that commit's own copy of `tests/test-claude-sync.sh` (#4870): until then the case's gate
 judged this tree's copy, which reaches this tree's `claude-sync` and libs, so every edit to them,

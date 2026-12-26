@@ -17,7 +17,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL="$DIR/ci-cold-cost-streak.sh"
-GATE_SUITE="$DIR/../payload/hooks/test-slack-drafts-only-gate.sh"
+GATE_SUITE="$DIR/../payload/hooks/test-slack-drafts-only-gate-cost-sync-suite.sh"
+GATE_HARNESS="$DIR/../payload/hooks/lib/slack-drafts-gate-cost-harness.sh"
 RUNNER="$DIR/../payload/hooks/run-all-tests.sh"
 
 pass=0; fail=0
@@ -99,14 +100,14 @@ make_case(){
     : > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
     printf 'test-pinned-compiler.sh%sno npm on PATH\n' "$TAB" > "$c/dl-$run/part-unmeasured-2/unmeasured.tsv"
     case "$letter" in
-      U) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
-      W) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_WARM" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      U) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      W) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_WARM" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
       O) printf 'test-other.sh%s%s\n' "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
-      X) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
-      B) printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      X) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
+      B) printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_UNTOUCHED" "$TAB" "$LINE_COLD" >> "$c/dl-$run/part-unmeasured-1/unmeasured.tsv" ;;
     esac
     if [ "$letter" = I ]; then
-      printf 'test-slack-drafts-only-gate.sh%s%s\n' "$TAB" "$LINE_COLD" > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
+      printf 'test-slack-drafts-only-gate-cost-sync-suite.sh%s%s\n' "$TAB" "$LINE_COLD" > "$c/dl-$run/part-unmeasured-1/unmeasured.tsv"
       rm -rf "$c/dl-$run/part-unmeasured-2"
       printf '{"artifacts": [{"name": "part-unmeasured-1", "expired": false}]}' > "$c/runart-$run.json"
     else
@@ -701,7 +702,7 @@ cold_call="$(grep -F 'cost_case "bash tests/test-claude-sync.sh is judged within
 grep -qF '"$cost" "#3406"' <<< "$cold_call" \
   || miss="$miss the drafts suite's cold case is not reported through cost_case under #3406;"
 # shellcheck disable=SC2016
-grep -qF '"unmeasured: "*) echo "SUITE-PART-UNMEASURED ${3:-#3170}: $1: ${2#unmeasured: }"' "$GATE_SUITE" \
+grep -qF '"unmeasured: "*) echo "SUITE-PART-UNMEASURED ${3:-#3170}: $1: ${2#unmeasured: }"' "$GATE_HARNESS" \
   || miss="$miss cost_case does not print SUITE-PART-UNMEASURED <issue>: <name>: <why>;"
 grep -qF "sed -n 's/^SUITE-PART-UNMEASURED //p'" "$RUNNER" \
   || miss="$miss run-all-tests no longer records the line after SUITE-PART-UNMEASURED;"

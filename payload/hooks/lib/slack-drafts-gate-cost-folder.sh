@@ -46,7 +46,11 @@ SH
 # reading past its limit passes (live_case); any answer that is no reading fails as every case's does.
 cost_folder_case() {
   local ceiling cost
+  if [ -z "${own_line:-}" ]; then
+    check "the line that starts test-slack-drafts-only-gate.sh and its cost suites is judged from the repository folder (#4991)" "the suite set no own_line to judge"
+    return
+  fi
   ceiling="$(cost_limit own-suite-folder)"
-  cost="$(SLACK_GATE_COST_LABEL=own-suite-folder SLACK_GATE_COST_UNIT="$(cost_unit own-suite-folder)" SLACK_GATE_COST_CWD="$REPO" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$HOOK" "$CS" "$ceiling" --line "bash $DIR/test-slack-drafts-only-gate.sh" 2>&1)"
-  live_case "the command that starts this suite is judged from the repository folder, read against $ceiling units, and no run fails on its reading (#4991)" "$cost"
+  cost="$(SLACK_GATE_COST_LABEL=own-suite-folder SLACK_GATE_COST_UNIT="$(cost_unit own-suite-folder)" SLACK_GATE_COST_CWD="$REPO" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/cost.py" "$HOOK" "$CS" "$ceiling" --line "$own_line" 2>&1)"
+  live_case "the line that starts test-slack-drafts-only-gate.sh and its cost suites is judged from the repository folder, read against $ceiling units, and no run fails on its reading (#4991)" "$cost"
 }

@@ -6,7 +6,7 @@
     python3 tools/gate-cost-rows.py verdicts <log file>...
 
 Since 2026-11-21 (Dan's decision that day, "Measure more first") every run of
-payload/hooks/test-slack-drafts-only-gate.sh prints, for each cost case, the gate's processor
+the drafts gate's cost suites, payload/hooks/test-slack-drafts-only-gate-cost-*.sh since #5659, prints, for each cost case, the gate's processor
 seconds for each reading, the yardstick each reading was divided by, and every yardstick sample the
 case took, so that whether the yardstick should be timed the way the gate is timed can be judged
 from a few days of CI runs. Nothing is judged by those figures: each case is still judged by its
@@ -360,7 +360,8 @@ def run_records(text):
     """A run's records: the main suite's cost lines in place of its two notes where the log shows
     them (they carry the same readings), and every other suite's note either way."""
     lines, notes, others = records(text)
-    return (lines or notes) + others
+    shown = {r["case"] for r in lines}
+    return lines + [r for r in notes if r["case"] not in shown] + others
 
 
 def kept(text):

@@ -5,7 +5,7 @@
 #   STREAK_REPO=<owner/name> bash tools/ci-cold-cost-streak.sh
 #
 # The case is `bash tests/test-claude-sync.sh is judged within <its limit, in words>` in
-# payload/hooks/test-slack-drafts-only-gate.sh, and so is suite-live's, which judges the tree's own
+# payload/hooks/test-slack-drafts-only-gate-cost-sync-suite.sh, and so is suite-live's, which judges the tree's own
 # copy of that suite and starts the same way (#4870): a tree where either went unmeasured counts as
 # the case unmeasured. The case reports unmeasured rather than failing in two
 # cases: where every sample of it ran out of the gate's 11 seconds on the runner (Dan's decision of
@@ -153,8 +153,8 @@ WAIT_HAND_STEP="Hand this run's slowest runner wait to the check over main's las
 ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
 # How the suite's line for this case starts, after run-all-tests takes the SUITE-PART-UNMEASURED
 # off it, and the suite it is recorded under. tools/test-ci-cold-cost-streak.sh holds both equal to
-# what payload/hooks/test-slack-drafts-only-gate.sh prints.
-SUITE="test-slack-drafts-only-gate.sh"
+# what payload/hooks/test-slack-drafts-only-gate-cost-sync-suite.sh prints.
+SUITE="test-slack-drafts-only-gate-cost-sync-suite.sh"
 MARKER="#3406: bash tests/test-claude-sync.sh is judged within"
 
 gh="${STREAK_GH:-gh}"
