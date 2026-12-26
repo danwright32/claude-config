@@ -353,22 +353,16 @@ echo "slack drafts only: with the sources refusal on, the everyday tools are rea
 # out is printed as an unmeasured part, because on that machine nothing here holds the gate's
 # seconds for that tool. What the step clock run holds, on any machine, is the size of the gate's
 # walk of the tool: its budget is the tool's ceiling of steps.
-#
-# everyday_steps <tool>: that ceiling. Each is one and a half times the least budget the gate
-# allowed the tool under when the ceiling was set, rounded up to the next hundred; that least
-# budget, found by halving the budget through run_budget, is beside it, then the steps the whole
-# walk took cold on 2026-12-26, before and after #5757. A walk past its ceiling is
-# to be made cheaper to judge, or the ceiling set again from a new measurement.
 everyday_steps() {
   case "$1" in
-    run-all-tests.sh) echo 6300 ;;            # 4189; walked whole in 4976 before #5757, 4976 after
-    lib/merge-when-ready.sh) echo 16600 ;;    # 11044; 10418 before #5757, 10418 after
-    lib/issue-spool.sh) echo 1400 ;;          # 924; 996 before #5757, 996 after
-    lib/suite-deadline.sh) echo 1800 ;;       # 1160; 1799 before #5757, 1522 after
-    lib/push-scope.sh) echo 5200 ;;           # 3416; 3559 before #5757, 3559 after
-    claude-sync) echo 25400 ;;                # 16903; 25389 before #5757, 24184 after
-    tools/load-window.sh) echo 2300 ;;        # 1506; 1839 before #5757, 1839 after
-    tests/test-claude-sync.sh) echo 61700 ;;  # 41099; 43220 before #5757, 42001 after
+    run-all-tests.sh) echo 6300 ;;
+    lib/merge-when-ready.sh) echo 16600 ;;
+    lib/issue-spool.sh) echo 1400 ;;
+    lib/suite-deadline.sh) echo 1800 ;;
+    lib/push-scope.sh) echo 5200 ;;
+    claude-sync) echo 25400 ;;
+    tools/load-window.sh) echo 2300 ;;
+    tests/test-claude-sync.sh) echo 61700 ;;
   esac
 }
 everyday_tool() { # everyday_tool <command> <the check's name> <its ceiling of steps>: the gate lets the tool through
@@ -484,10 +478,6 @@ check "a refusal that is not the gate running out fails the case as it is, with 
 
 echo
 echo "slack drafts only: the gate walks each library of an everyday tool no more often than was measured (claude-config#5757)"
-# The gate walks a library again at every place that loads or runs it, guards included. Zero
-# repeats needs the gate changed, so each tool is held to its count measured on 2026-12-26.
-# everyday_repeats <tool>: each file walked more than once, by its path under the folder holding
-# hooks/, and how many times. More fails, and so does fewer, so the record is lowered with it.
 everyday_repeats() {
   case "$1" in
     run-all-tests.sh) echo "hooks/lib/suite-isolation.sh 2 hooks/lib/wall_yardstick.py 3 hooks/lib/whole-number.sh 3" ;;
@@ -511,15 +501,15 @@ if [ "$(grep -c '^            where = reading or judge.walking or "the command l
 else
   check "a copy of the gate that counts the walks of each file is made (#5757)" "none was made in $reads5757, so no walk was counted: either copying the gate there failed, or $DIR/slack_drafts_only_gate.py no longer has the one line in PhaseTimes.count_steps this suite rewrites"
 fi
-# repeat_reads <command> <the tool's name> <its ceiling of steps> <its repeats>
 repeat_reads() {
-  local log rc got name="$2 is walked by the gate with each library no more often than measured (everyday_repeats, #5757)"
+  local command="$1" tool="$2" ceiling="$3" repeats="$4" log rc got
+  local name="$tool is walked by the gate with each library no more often than measured (everyday_repeats, #5757)"
   log="$(mktemp "$reads5757/phases.XXXXXXXX")"
-  payload Bash "$(bash_input "$1")" \
-    | HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$3" SLACK_GATE_PHASE_LOG="$log" SLACK_GATE_CACHE_DIR="$(mktemp -d "$reads5757/cold.XXXXXXXX")" \
+  payload Bash "$(bash_input "$command")" \
+    | HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$ceiling" SLACK_GATE_PHASE_LOG="$log" SLACK_GATE_CACHE_DIR="$(mktemp -d "$reads5757/cold.XXXXXXXX")" \
       bash "$reads5757/slack-drafts-only-gate.sh" > "$log.out" 2>&1
   rc=$?
-  if [ "$rc" != 0 ]; then check "$name" "the counting copy of the gate did not let it through inside $3 steps (exit $rc): $(head -c 300 "$log.out")"; return; fi
+  if [ "$rc" != 0 ]; then check "$name" "the counting copy of the gate did not let it through inside $ceiling steps (exit $rc): $(head -c 300 "$log.out")"; return; fi
   if ! grep -q $'^steps\t[0-9]*\tread script ' "$log"; then check "$name" "the phase log names no walk of any file, so nothing was counted: $(head -c 300 "$log")"; return; fi
   got="$(awk -F'\t' -v pre="$(cd "${DIR%/*}" && pwd -P)/" '$1 == "steps" && index($3, "read script ") == 1 {
       p = substr($3, 13)
@@ -527,8 +517,8 @@ repeat_reads() {
       n[p] += $2 }
     END { for (p in n) if (n[p] > 1) print p, n[p] }' "$log" | sort | tr '\n' ' ')"
   got="${got% }"
-  if [ "$got" = "$4" ]; then check "$name" ok
-  else check "$name" "walked more than once: '${got:-none}', where everyday_repeats records '${4:-none}'. A file walked more often than recorded is to be loaded one way, from one place; one walked less is to have its record lowered"; fi
+  if [ "$got" = "$repeats" ]; then check "$name" ok
+  else check "$name" "walked more than once: '${got:-none}', where everyday_repeats records '${repeats:-none}'. A file walked more often than recorded is to be loaded one way, from one place; one walked less is to have its record lowered"; fi
 }
 if [ -n "$reads5757_made" ]; then
   for f in run-all-tests.sh lib/merge-when-ready.sh lib/issue-spool.sh lib/suite-deadline.sh lib/push-scope.sh; do

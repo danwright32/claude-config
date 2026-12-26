@@ -905,23 +905,6 @@ gha_gh(){
   gha__one "This call was not made." "$@"
 }
 
-# RUN AS A COMMAND, for the Python twin, which does not source this file (claude-sync sources it,
-# through merged-prs.sh, so the Slack drafts gate walks it once, claude-config#5757):
-#   call ARGS...                   gha_gh ARGS...; exits with its exit
-#   floor [LIMIT]                  the floor for a bucket of LIMIT (5000)
-#   stop-exit WHAT                 gha_stop_exit WHAT
-#   said                           prints why the run is stopped and exits 0, or prints nothing and exits 1
-#   failed                         gha_failed
-#   checkpoint-open NAME KEY       gha_checkpoint_open; prints GHA_CHECKPOINT, GHA_CKPT_RESUMED and
-#                                  GHA_CKPT_KEPT, a tab between, for the caller to export the first;
-#                                  exits 2 when another run holds it. The lock's owner is
-#                                  GHA_CKPT_OWNER, the caller's pid, since this process ends at once.
-#   checkpoint-value NAME DEFAULT  gha_checkpoint_value, in the checkpoint GHA_CHECKPOINT names
-#   checkpoint-close               gha_checkpoint_close, of the one GHA_CHECKPOINT names
-#   replays                        gha_replays
-# gh-allowance-serve.sh, beside this file, answers the Python twin's requests for the life of its
-# process, each one through gha__command as the commands above.
-# Returns where the command would exit; stop-exit's exit is kept in a subshell of its own.
 gha__command(){
   case "${1:-}" in
     call) shift; gha_gh "$@" ;;

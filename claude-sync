@@ -223,10 +223,17 @@ else
   whole_above_zero(){ return 1; }
 fi
 MERGED_PRS_LOADED=""
+FLOOR_LOST=""
 if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
   MERGED_PRS_LOADED=1
-elif [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; then
-  echo "claude-sync: lib/merged-prs.sh is missing from $SYNC_SELF_PAYLOAD/hooks or would not load, and it is what loads lib/gh-allowance.sh here, so this run reads GitHub without the allowance floor kept for merges (claude-config#4841). Restore it with git checkout -- payload/hooks/lib/merged-prs.sh" >&2
+fi
+if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ] && ! declare -F gha_gh >/dev/null; then
+  if [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ]; then
+    FLOOR_LOST="lib/merged-prs.sh is missing from $SYNC_SELF_PAYLOAD/hooks, and it is what loads lib/gh-allowance.sh here"
+  else
+    FLOOR_LOST="lib/gh-allowance.sh is in $SYNC_SELF_PAYLOAD/hooks but did not load through lib/merged-prs.sh"
+  fi
+  echo "claude-sync: $FLOOR_LOST, so this run asks GitHub nothing that the allowance floor kept for merges guards (claude-config#4841). Restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh" >&2
 fi
 [ -n "$GHA_RUN_NAMED" ] || export -n GHA_RUN
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac
@@ -13815,12 +13822,15 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
   fi
 }
 
-floor_gh(){   # $1 = seconds each gh call is bounded by, 0 for none; then gh's words
-  local bound="$1"; shift
+floor_gh(){
+  local bound_seconds="$1"; shift
   if declare -F gha_gh >/dev/null; then
-    ( FLOOR_GH_BOUND="$bound" GH_ALLOWANCE_GH=floor_gh_run GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 gha_gh "$@" )
+    ( FLOOR_GH_BOUND="$bound_seconds" GH_ALLOWANCE_GH=floor_gh_run GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 gha_gh "$@" )
+  elif [ -n "${FLOOR_LOST:-}" ]; then
+    echo "claude-sync: $FLOOR_LOST, so this read of GitHub was not made." >&2
+    return 1
   else
-    FLOOR_GH_BOUND="$bound" floor_gh_run "$@"
+    FLOOR_GH_BOUND="$bound_seconds" floor_gh_run "$@"
   fi
 }
 floor_gh_run(){

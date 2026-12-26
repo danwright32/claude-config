@@ -240,14 +240,6 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   return 0
 }
 
-# How the waiter and the watchdog below look at the suite, when this file is RUN rather than
-# sourced: through pid_running (pid-lock.sh), whose third answer, could not tell, is what kill -0
-# gives for a suite this shell may not signal, under a sandbox that refuses signals. Could not tell
-# is taken as still running: the suite is watched on to its deadline and its folder is kept, and a
-# suite that has gone still reads as gone, since kill -0 of a pid nobody holds says so even there.
-# pid-lock.sh comes through recorded-pid.sh, which loads it, so the Slack drafts gate walks it once
-# here and not twice (claude-config#5757). A copy with no pid-lock.sh or no recorded-pid.sh beside
-# it reads a refusal as gone.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # shellcheck source=recorded-pid.sh
   . "$_suite_deadline_dir/recorded-pid.sh" 2>/dev/null
@@ -273,9 +265,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = "--watch" ]; then
   # the default poll of 2. Not tied to the poll, which tests shorten (claude-config#1454).
   grace=40
   [ -n "$pidfile" ] && printf '%s\n' "$$" > "$pidfile"
-  # The shared rule for a process seen moments ago whose command line cannot vouch for it
-  # (claude-config#1909), loaded above. A copy of this file with no recorded-pid.sh beside it, as
-  # some fixtures make, matches by command line alone, which kills less and never more.
   command -v recorded_pid_young >/dev/null 2>&1 || recorded_pid_young(){ return 1; }
   table(){ ps -axo pid=,ppid=,command= 2>/dev/null; }
   # "pid<TAB>command" for every descendant of $1, read from the process table on stdin.
