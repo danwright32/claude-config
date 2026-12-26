@@ -825,7 +825,8 @@ rewords the check, and runs again. What the run did see and found wrong is a `fa
 of the check was left to see.
 
 In `mode: block` the merge check refuses all three; in `mode: warn` it names them and merges, except
-where a check this pull request rewrites waits on Dan (`held_areas`, below). The tally counts them
+where a check this pull request rewrites waits on Dan (`check-edit-unapproved`; `held_areas`, below)
+or on a new run (`check-edit-untried`). The tally counts them
 apart either way (claude-config#5697): a check or a
 done when item the app fails is `failing-record`, a check blamed on the guide is `guide-fault`, and
 one the run could not reach is `check-unreached`. Each names its own checks and the step that mends
@@ -1238,7 +1239,7 @@ it read from the run's own folder and none from the receipt folder the served ap
 merge must pin that head with `--match-head-commit`.
 
 In `mode: warn` a merge goes ahead on a run that was attempted, whatever the run found (but for a
-check this pull request rewrites that waits for Dan's word, above), and the full verdict reaches the
+check this pull request rewrites that waits on Dan's approval or on a new run, above), and the full verdict reaches the
 session. A merge that needs a run (an area `merge_check.py need` would
 name in `run_areas`) with none attempted at its head is refused, with the RUN step named, and so is
 one of which that cannot be told: GitHub did not answer for the pull request's files or comments,

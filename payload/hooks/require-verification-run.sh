@@ -37,7 +37,7 @@
 #
 # MODE. areas.json's `mode` decides. `block` refuses with every problem named. `warn` allows a merge
 # whose run was attempted, whatever the run found but for a check the pull request rewrites that waits
-# for Dan's word (lib/check-edit-merge.py, #5686), and hands the full verdict to the session through
+# on Dan's approval (lib/check-edit-merge.py, #5686) or on a new run (check-edit-untried), and hands the full verdict to the session through
 # additionalContext; it refuses a merge that needs a run (as `merge_check.py need` judges it) and has
 # none attempted at its head, or of which that cannot be told, naming the RUN step
 # (claude-config#5284). It also refuses a merge that does not pin the head judged, where a run

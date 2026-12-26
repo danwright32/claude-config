@@ -204,6 +204,17 @@ class WhatNeedSays(tm.Need):
         self.assertIn("nobody/owns/this.ts", out["say"])
         self.assertNotIn("first settle everything else", out["say"])
 
+    def test_pictures_that_refuse_the_merge_are_said_to_come_first_in_either_mode(self):
+        self.post(failing())
+        for mode in ("block", "warn"):
+            for shots, first in (("block", True), ("warn", False)):
+                with self.subTest(mode=mode, shots=shots):
+                    self.areas = tm.with_screens(tm.areas_doc(mode=mode), shots_mode=shots)
+                    out = self.need()
+                    self.assertEqual(out["screenshots"], ["screenshots-missing"])
+                    self.assertEqual(out["held_areas"], ["invoices"])
+                    self.assertEqual("first put right the pictures" in out["say"], first, out["say"])
+
     def test_wording_changed_since_the_run_needs_a_run(self):
         self.f.receipt(tm.RID_OLD, tm.OLD)
         self.post(failing(sha=tm.OLD))

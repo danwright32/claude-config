@@ -1402,10 +1402,11 @@ class _Verdict:
         tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
         says_warn = "%s on %s says mode warn" % (v.AREAS_PATH, self.where)
         override = "Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
+        but = "but for a check this pull request rewrites that waits on Dan's approval or on a new run"
         if untold:
             text = "Refusing to merge %s: whether it needs a verification run first cannot be told. Warn mode (%s)" \
-                   " merges on a run that failed, never on one that cannot be shown to have been tried:\n%s\n%s\n%s" % (
-                       pr, says_warn, "\n".join("- this merge: %s" % p["message"] for p in untold), tally, override)
+                   " merges on a run that failed (%s), never on one that cannot be shown to have been tried:\n%s\n%s\n%s" % (
+                       pr, says_warn, but, "\n".join("- this merge: %s" % p["message"] for p in untold), tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if owed:
             names = _named(owed)
@@ -1416,18 +1417,18 @@ class _Verdict:
                 " %s. Refused, by the id that names this head: %s" % (
                     names, "; ".join("run %s (%s: %s)" % one for one in left_out))
             text = "Refusing to merge %s: %s. Warn mode (%s) merges" \
-                   " on a run that failed, never on no run. Do the verification-guides skill's RUN step for %s" \
+                   " on a run that failed (%s), never on no run. Do the verification-guides skill's RUN step for %s" \
                    " (python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s says" \
                    " what it needs), post the record it renders, and merge again. A run counts as attempted for an" \
                    " area once this pull request's comments hold a well formed record for it that speaks for this" \
                    " head, or this machine keeps the record of a run run_session.py start made at this head naming" \
                    " it, with the receipt beside that run still that record." \
-                   " %s\n%s\n%s" % (pr, found, says_warn, names, self.slug, self.number, body, tally, override)
+                   " %s\n%s\n%s" % (pr, found, says_warn, but, names, self.slug, self.number, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if unpinned:
             text = "Refusing to merge %s: it does not pin the head its verification run was judged at, so a later push" \
                    " could merge with no run attempted. Warn mode (%s) merges on a run attempted at the head being" \
-                   " merged, whatever that run found. %s\n%s\n%s" % (pr, says_warn, body, tally, override)
+                   " merged, whatever that run found (%s). %s\n%s\n%s" % (pr, says_warn, but, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if held:
             text = "Refusing to merge %s: it rewrites a check that did not pass in the base branch's words, and the new wording is" \
@@ -2097,13 +2098,15 @@ def need(slug, number, gh=_gh, home=None, merged_at=None):
             "In mode block the merge check refuses this merge until they are." if out["mode"] == "block" else
             "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
     if out["held_areas"]:
+        first = ["settle everything else named here"] if out["run_areas"] or (owed and out["mode"] == "block") else []
+        if judged.pictures_refuse():
+            first.append("put right the pictures its body must show (%s)" % _named(out["screenshots"]))
         then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
                  " new wording, so the merge check"
                  " holds the merge in either mode until Dan approves that wording, and whether he already has is not read here:"
                  " %ssend the merge, and ask him the"
-                 " question its refusal gives." % (_named(out["held_areas"]), "first settle everything else named here,"
-                                                    " since no question is given until then, its pictures included where it needs them, and only then "
-                                                    if out["run_areas"] or (owed and out["mode"] == "block") else ""))
+                 " question its refusal gives." % (_named(out["held_areas"]), "first %s, since no question is given until then, and only then "
+                                                    % " and ".join(first) if first else ""))
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
