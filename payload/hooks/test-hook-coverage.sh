@@ -38,10 +38,7 @@ check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)
 # unnoticed until it mattered.
 #
 # The boundary excludes the characters a hook name is made of, so `/`, a quote or a space before
-# the name still matches and a `-` does not. claude-sync's send_suites_covering asks the same
-# question in the same shape, deliberately, so a send verifies the set the ratchet calls covered
-# (L263); each side has its own check that the suffix case is refused, because a shared NAME is
-# read as evidence of shared BEHAVIOUR and nothing otherwise compares them.
+# the name still matches and a `-` does not.
 hook_name_pattern(){   # $1 = a hook basename -> an ERE matching it as a whole name
   local esc
   esc="$(printf '%s' "$1" | sed 's/[][^$.*+?(){}|\\]/\\&/g')"

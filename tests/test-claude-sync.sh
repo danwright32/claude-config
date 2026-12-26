@@ -19688,10 +19688,6 @@ section "== a send runs the suites covering the hooks it is about to publish (#2
 # merge on the next pull, and was set aside as a .conflict copy, so it reached nobody. Code written
 # directly in the live config is exactly the code that governs every session in every project, and
 # it was the one path with no coverage requirement on it.
-#
-# Which suites are RELEVANT is derived the same way test-hook-coverage.sh derives coverage: a suite
-# covers a hook when the suite's text names it. Written twice, the two would drift, and the send
-# would verify a different set from the one the ratchet calls covered (L263, L41).
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 SDB="$WORK/sendtest-bare.git"; git init -q --bare "$SDB"

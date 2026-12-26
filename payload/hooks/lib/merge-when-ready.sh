@@ -1177,9 +1177,7 @@ ut_say_notices(){
 # as any other does: the red is true, and the suite is mended in the same pull request. A renamed
 # file is what git lists with no rename detection, which is a guess at likeness: the old path
 # deleted and the new path added. So a suite still naming the old path is chosen, and so is one
-# that names the new. The figures above were measured before deleted files counted, so they are a
-# floor: of the 106 commits on main from 2026-11-17 to 11-20, 2 deleted any file (2 files in #3193,
-# 34 in #3169).
+# that names the new.
 #
 # NEVER A PASS BY DEFAULT (L98): a notice that cannot be read, a record that cannot be fetched or does
 # not add up to it, a tree that holds the summary tool while no check carries its notice and none
@@ -1418,7 +1416,7 @@ untested_step(){
   [ -z "$missing" ] || ut_refuse "the checks' record names $missing, which the tree at $h7 does not hold once, so it cannot be run here."
   printf '%s\n' "$paths" | cut -f2 > "$ut_dir/paths"
 
-  # Which of them the change touches (see above): <suite path><TAB><why>, and the files no suite can
+  # Which of them the change touches: <suite path><TAB><why>, and the files no suite can
   # name alone. A file changed at the head is named against the head's tree, and one deleted
   # against the tree it was deleted from.
   ut_rc=0
@@ -3120,8 +3118,8 @@ pr_change_lists(){   # pr_change_lists <folder> <dir>
   pcl_mb="$(git -C "$w" merge-base refs/mwr/base refs/mwr/head 2>/dev/null)" || { pcl_why="the point where #$pr's head left $base could not be found, so what it changed is not known"; return 1; }
   git -C "$w" ls-tree -r --name-only refs/mwr/head > "$d/tree" 2>/dev/null || { pcl_why="the tree at ${head:0:7} could not be listed"; return 1; }
   git -C "$w" diff --name-only --no-renames --diff-filter=d "$pcl_mb" refs/mwr/head > "$d/changed" 2>/dev/null || { pcl_why="what #$pr changed could not be listed"; return 1; }
-  # The files it deleted, and the tree they were deleted from, where each still has a name (see
-  # WHICH SUITES THE CHANGE TOUCHES). That tree is listed only when something was deleted.
+  # The files it deleted, and the tree they were deleted from, where each still has a name.
+  # That tree is listed only when something was deleted.
   git -C "$w" diff --name-only --no-renames --diff-filter=D "$pcl_mb" refs/mwr/head > "$d/deleted" 2>/dev/null || { pcl_why="what #$pr deleted could not be listed"; return 1; }
   if [ -s "$d/deleted" ]; then
     git -C "$w" ls-tree -r --name-only "$pcl_mb" > "$d/tree.base" 2>/dev/null || { pcl_why="the tree #$pr's head left $base at (${pcl_mb:0:7}) could not be listed, so the files it deleted cannot be named"; return 1; }

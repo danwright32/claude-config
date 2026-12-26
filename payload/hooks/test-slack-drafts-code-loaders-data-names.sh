@@ -15,8 +15,7 @@
 # five suites, dealt by their measured cost and kept together where one section makes the fixtures
 # another reads (claude-config#3624): test-slack-drafts-code-loaders.sh itself, -data-names,
 # -package-runs, -python and -shell-input. Every check is as it was, and a comment saying "above"
-# or "below" means in whichever of the five holds it. Every other judgement of the gate is in
-# test-slack-drafts-only-gate.sh and the five suites split from it (#3575).
+# or "below" means in whichever of the five holds it.
 #
 # The world they all run in (the gate under test, the throwaway folder and its judgement cache,
 # POST) is lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper

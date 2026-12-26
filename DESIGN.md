@@ -5512,8 +5512,9 @@ picked the bigger of two versions offered on #4432: run only the suites the pull
 touch at receive time, plus a full run each night with a missed run alert. The choices:
 
 - **The pick is the merge helper's rule, moved into `hooks/lib/touched-suites.sh` and read by both**
-  (L370). Considered: the send path's `send_suites_covering`, which greps suites for a hook's
-  basename. It sees only hooks, and two pickers would come to decide differently about one change.
+  (L370). Considered: the send path's `send_suites_covering`, which at the time only grepped suites
+  for a hook's basename. It sees only hooks, and two pickers would come to decide differently about
+  one change. Since #5690 the send reads the shared rule as well.
 - **What landed is the apply's log, not a git diff.** It is what was written into `~/.claude`,
   repairs of a drifted installed copy included, and it is there with no git at all. Its labeled
   entries are left out but for the hooks section of settings.json, read as settings.hooks.json.

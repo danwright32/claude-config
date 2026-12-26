@@ -2990,7 +2990,8 @@ which treats it as an edit this Mac has not sent yet.
 Which suites are relevant is asked as `test-hook-coverage.sh` asks it, a suite covers a hook when the
 suite's text names it, and then by the rule a receive and the merge helper share
 (`hooks/lib/touched-suites.sh`, #5690), which adds the suites that reach the hook through a library
-they source. A deleted or renamed hook picks the suites that reached it at its old name, a suite whose
+they source. A library nearly every suite sources, today only `lib/suite-deadline.sh`, picks only the
+suites that run it by its path, never one that only names it. A deleted or renamed hook picks the suites that reached it at its old name, a suite whose
 library could not be read is named, and a send that can make no scratch folder to pick them in stops
 and says so. So a send that touches no hook runs nothing, and most hook edits run a few suites rather
 than the whole set, which is what makes holding the lock across it acceptable.
@@ -13246,12 +13247,12 @@ The same tool, on the same walk, asks a second question of those trees (#3863, #
 row of the drafts gate's suites run close to its limit across them. One run is held to each row's
 limit, with room for one run's scatter, so a steady rise smaller than that room passes on every run
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
-are every one the drafts suites print: the main suite's cold row and every other case of its cost
-log, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
+are every one the drafts suites print: the cost suites' cold row and every other case of their cost
+logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
 `bash payload/hooks/test-pr-review.sh` would take on the personal MacBook, #4328) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
-and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
-hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
+and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
+`test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
 
 **The cost trend alarm** (#5725). On a push to main, a red answer from this check, or from the
 cold cost streak above, posts a commit status of its own, `cost trend`, as failed on main's commit,
@@ -13329,7 +13330,7 @@ reading printed, and once nine runs carry what it waits for it is red until its 
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
 is unmeasured, never green.
 The four controls, which the
-main suite holds to read past their limit, say so in their record, and are red when their middle
+cost suites hold to read past their limit, say so in their record, and are red when their middle
 falls under 1.200 of it. The limit a run printed is the suite's own figure for that runner, so no
 row's limit is copied anywhere. A run the suite called unmeasured printed its step clock readings
 and is counted by them: it is read as the slow run it may be, never as a pass. A row is read from
@@ -13579,8 +13580,9 @@ as a path holds the reading too: one of a kind that names no one path (a module 
 list of folders, say), or a path written from the directory the judgement ran in where the
 judgement does not say which directory that was.
 Where no checkout holds the commit, or its tree will not unpack, there is no reference tree: each
-case is held to its limit in units, and the suite prints one `SUITE-PART-UNMEASURED #4054` line
-saying which of the two it was, which a passing run shows. The parts job of the tests workflow
+case is held to its limit in units, and each suite that runs one of those cases prints one
+`SUITE-PART-UNMEASURED #4054` line naming its own cases and saying which of the two it was, which a
+passing run shows. The parts job of the tests workflow
 checks out the whole history so the commit is there, and `tests/test-ci-workflow.sh` holds that.
 The reference gate is handed a phase log of its own wherever the case's gate is handed one, since
 timing its phases is work the gate does only when asked.
@@ -15443,8 +15445,9 @@ lane 1 on the next run, was recorded as slow, and led again on the one after, al
 nine runs in a row (#2589) at a cost of about 5 minutes of every other run at a budget of 12. So a
 time measured at a larger share than the recorded one does not replace it, unless a clean run counted
 fewer checks than the record, as it does once a suite is split: that run is recorded at its own time
-(#5664). A run that failed, or left a part unmeasured, can count fewer checks too, and is held to the
-rule like any other. A larger share only keeps the figure within
+(#5664). A run that failed, or left a part unmeasured, can count fewer checks too: it is held to the
+rule like any other and leaves the recorded count as it was, so the next clean run still sees the
+drop. A larger share only keeps the figure within
 what it proves: more slots never make a suite slower, so the figure is at least the new time, read
 as one second less than its reading, and `s` slots cannot make it more than `s/r` times quicker than
 `r`, so the figure is at most the new time, read as one second more than its reading, times that

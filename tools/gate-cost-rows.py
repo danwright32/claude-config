@@ -233,7 +233,7 @@ ROW_LINES = {
 # sustained rise is seen here alone. Measured on 2026-12-10 over main's 20 tests runs from 48465213790
 # to 48681895601, whose cold row then read this same judgement: its reading over the line of 2.25 s
 # and 53.5 units had a median of 1.099 and one run's sd of 0.0435, with no trend by runner speed.
-# The limit's headroom of 1.293 in the drafts suite puts that median at 0.850 of the limit, one
+# The limit's headroom of 1.293 puts that median at 0.850 of the limit, one
 # run's sd 0.034, and the line is 0.850 plus 3.29 times 1.25 of that sd over three. The twelve
 # windows of nine in those runs had middles from 0.829 to 0.861.
 # WARN ONLY UNTIL A LINE CAN BE FITTED (#4991, Dan's decision of 2026-12-14: "Keep it judged from /

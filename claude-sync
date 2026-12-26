@@ -13228,12 +13228,6 @@ hook_suite_landed(){
 # status line settings, rtk's config, a moved local record) are written here from payload files that
 # are in the log themselves when they change, so they are left out.
 #
-# EVERY SUITE RUNS when any of this cannot be read, said in the record's scope_why: the library, the
-# config's list of files, the runner's list of its suites, a file no suite can name alone or one the
-# config does not list, a last run that did not pass and kept no list of its suites. And when what
-# is chosen is more than half the suites, since a run that size is a full run and queues for the slot
-# like one. Asked for every suite (recheck, the nightly run), every suite runs.
-#
 # A SUITE THE LAST RUN DID NOT PASS runs again, whatever this receive touches: one that failed, could
 # not run, or did not finish before a stop. So a run of a few suites never hides a failure the last
 # run found, and a run stopped at its limit is finished by the next, which runs what it left.
@@ -14842,10 +14836,6 @@ do_sync(){
 # carried into the repo because a later pull happened to collide with it and the conflict notice was
 # read. Code written directly in the live config governs every session in every project, and it was
 # the one path with no coverage requirement on it.
-#
-# ONLY the suites covering what actually changed, so a send that touches no hook costs nothing and a
-# hook edit costs one or two suites rather than the whole set. That is the difference between this
-# and the pull's full run, and it is what makes holding the lock across it acceptable.
 
 # The whole NAME, not a substring of a line (claude-config#268). `grep -lF` matched a hook whose
 # name is a SUFFIX of another hook's name in every suite that mentions the longer one: `spool.sh`
