@@ -2899,8 +2899,11 @@ def checks_at_the_fork(repo, base, sha, area, judged):
         then = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
         text = text_at(repo, fork, then.get(area["name"], area["guide"]))
         return judged if text is None else v.parse_guide_of_either_kind(text)["checks"]
-    except v.VerificationError:
-        return judged
+    except v.VerificationError as e:
+        v.fail("fork-guide-invalid", "the guide of %s, or %s, does not read at %s, the commit where this pull request left"
+               " the base: %s. So which checks it changed cannot be told and no run was started. Merge the base branch"
+               " into it, which moves that commit forward, and start again" % (
+                   area["name"], v.AREAS_PATH, fork[:7], "; ".join(m for _, m in e.problems[:3])))
 
 
 def proposal_shown(name, edits):

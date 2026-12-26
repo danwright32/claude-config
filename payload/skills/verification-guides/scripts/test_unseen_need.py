@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
@@ -29,6 +30,7 @@ class UnseenNeed(unittest.TestCase):
         self.files = {}
         self.head_now = {}
         self.asked = []
+        self.comments = {}
 
     def merged(self, pr, at, touching, **over):
         self.files[pr] = touching
@@ -49,7 +51,7 @@ class UnseenNeed(unittest.TestCase):
             if "repos/%s/pulls/%d/files" % (t.SLUG, pr) in said:
                 return 0, json.dumps([{"filename": path, "status": "modified"}]), ""
             if "repos/%s/issues/%d/comments" % (t.SLUG, pr) in said:
-                return 0, "[]", ""
+                return 0, json.dumps(self.comments.get(pr, [])), ""
         if "/contents/.verification/" in said or "/contents/.claude/verification/guides/" in said:
             return 0, t.GUIDE, ""
         return self.listing(args)
@@ -70,6 +72,27 @@ class UnseenNeed(unittest.TestCase):
         line = self.latest(8)
         self.assertEqual((line["passed"], line["kinds"], line["need"]["decision"]), (True, [], "merge"))
         self.assertIn("no verification run is needed", line["need"]["why"])
+
+    def test_a_run_record_counts_only_where_it_was_posted_before_the_merge(self):
+        for posted, passed, decision in ((-60, True, "merge"), (60, False, "run")):
+            with self.subTest(posted), tempfile.TemporaryDirectory() as tmp:
+                f = t.Fixture(tmp)
+                f.rendered(t.record())
+                self.home, self.closed = f.home, []
+                self.tallied(1, t.T0)
+                self.merged(8, t.T0 + t.DAY, CODE)
+                self.comments[8] = [{"body": t.comment(t.record()), "id": 1,
+                                     "created_at": t.iso(t.T0 + t.DAY + posted), "user": {"login": "someone"}}]
+                self.count()
+                line = self.latest(8)
+                self.assertEqual((line["passed"], line["need"]["decision"]), (passed, decision), line["need"])
+
+    def test_a_comment_with_no_time_leaves_the_merge_unread(self):
+        self.merged(8, t.T0 + t.DAY, CODE)
+        self.comments[8] = [{"body": "hello", "id": 1}]
+        self.count()
+        line = self.latest(8)
+        self.assertEqual((line["passed"], line["need"]["decision"]), (False, "unread"))
 
     def test_a_merge_that_needed_a_run_and_had_none_is_not_a_pass(self):
         self.merged(8, t.T0 + t.DAY, CODE)

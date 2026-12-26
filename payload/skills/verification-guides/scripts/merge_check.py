@@ -1901,7 +1901,22 @@ def _hint_said(h, added, refused):
             " %s no owner: %s" % (files, h["not_counted"], it, "has" if one else "have", fix))
 
 
-def need(slug, number, gh=_gh, home=None):
+def _posted_by(comments, merged_at):
+    last = v._utc_seconds(merged_at)
+    if last is None:
+        v.fail("github-unreadable", "GitHub gave no time this pull request merged that can be read: %s" % v.quoted(merged_at))
+    kept = []
+    for c in _pages(comments):
+        at = v._utc_seconds(c.get("created_at")) if isinstance(c, dict) else None
+        if at is None:
+            v.fail("github-unreadable", "GitHub gave a comment with no time it was posted, so whether it was there when"
+                   " this pull request merged cannot be told")
+        if at <= last:
+            kept.append(c)
+    return json.dumps(kept)
+
+
+def need(slug, number, gh=_gh, home=None, merged_at=None):
     """Whether a pull request needs a verification run before it merges (claude-config#5226).
 
     Asked by the merge steps of /next-issue and /orchestrate before the merge, so the run happens
@@ -1959,6 +1974,8 @@ def need(slug, number, gh=_gh, home=None):
         return out
     files = read("pull request %s's changed files" % pr, ["api", "--paginate", "repos/%s/pulls/%s/files?per_page=100" % (slug, pr)])
     comments = read("pull request %s's comments" % pr, ["api", "--paginate", "repos/%s/issues/%s/comments?per_page=100" % (slug, pr)])
+    if merged_at is not None:
+        comments = _posted_by(comments, merged_at)
 
     with tempfile.TemporaryDirectory(prefix="verify-need.") as work:
         def put(name, text):
@@ -2269,7 +2286,7 @@ def _unseen_found(slug, gh, home):
 
 def _unseen_need(slug, m, gh, home):
     try:
-        got = need(slug, m["pr"], gh=gh, home=home)
+        got = need(slug, m["pr"], gh=gh, home=home, merged_at=m["merged_at"])
     except v.VerificationError as e:
         return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "; ".join(said for _k, said in e.problems)}}
     except (OSError, UnicodeError, ValueError, TypeError) as e:

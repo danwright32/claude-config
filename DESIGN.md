@@ -7078,7 +7078,11 @@ was a rate over the merges a hook happened to see.
   ends, so a count that died holds nothing and no age is guessed for it (L409).
 - **A failed read is said, never read as nothing unseen.** GitHub not answering, an answer that
   is not the shape expected, more closed pull requests than the 30 pages one count reads, and a
-  stop for the GitHub allowance add and remove nothing. `<name>.unseen` beside the tally records
+  stop for the GitHub allowance add and remove nothing where the list of merges or an areas.json
+  was being read. Where one merge was being judged (#5748), that merge is recorded as not passed
+  and unread, the count goes on, and a later count asks about it again. A merge is judged by the
+  comments posted before it merged. Its body is read as it stands, since GitHub does not say here
+  what it held at the merge. `<name>.unseen` beside the tally records
   when a count started, last finished whole and last failed, and why. While no whole count is at
   most 12 hours old, the gate's verdict and the block mode question say the rate may read high,
   with the failure, and the question recommends Keep warn; while a count is running the question

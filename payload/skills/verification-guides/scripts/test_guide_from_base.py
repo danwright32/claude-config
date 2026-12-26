@@ -100,6 +100,16 @@ class WhichGuideJudges(unittest.TestCase):
             self.judged(base=apart)
         self.assertEqual(kinds(cm.exception), ["fork-not-found"])
 
+    def test_a_guide_that_did_not_read_where_the_branch_left_the_base_is_refused_by_name(self):
+        broken = self.commit("# No sections\n")
+        newer = self.commit(EDITED)
+        git(self.repo, "checkout", "-q", broken)
+        self.commit(GUIDE)
+        with self.assertRaises(v.VerificationError) as cm:
+            self.judged(base=newer)
+        self.assertEqual(kinds(cm.exception), ["fork-guide-invalid"])
+        self.assertIn(broken[:7], cm.exception.problems[0][1])
+
     def test_a_check_both_sides_changed_is_proposed_against_what_the_base_says_now(self):
         newer = self.commit(EDITED)
         git(self.repo, "checkout", "-q", self.base)
