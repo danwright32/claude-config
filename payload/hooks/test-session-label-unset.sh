@@ -8,9 +8,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 suite_deadline_arm 120 || exit $?
+. "$HERE/lib/settings-file.sh"
 
 HOOK="$HERE/session-label-unset.sh"
-SETTINGS="$HERE/../settings.hooks.json"
+SETTINGS="$(hook_settings_file "$HERE/..")"
 LABEL=CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -67,7 +68,7 @@ case "$rc:$out" in
   *) check "an env file it cannot write is said" "rc=$rc out=$out" ;;
 esac
 
-wired="$(jq '[.hooks.SessionStart[].hooks[] | select(.command == "__CLAUDE_HOME__/hooks/session-label-unset.sh")] | length' "$SETTINGS" 2>&1)"
+wired="$(jq '[.hooks.SessionStart[].hooks[] | select(.command | endswith("/hooks/session-label-unset.sh"))] | length' "$SETTINGS" 2>&1)"
 [ "$wired" = 1 ] && check "the hook runs once at every session start" ok || check "the hook runs once at every session start" "$wired"
 
 if grep -q "env.set('$LABEL'" "$HERE/../mods/auto-session-name/hooks/register.ts" 2> /dev/null; then
