@@ -1,13 +1,10 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { CLAIM_MS, claimEntry, closeMatchIn, declinedEntry, declinedIn, filedEntry, issueLinkIn, judgeProposal, proposalPath } from '../hooks/proposals.ts'
-
-// #1389: an overnight proposal is offered and filed once. On 2026-10-20 an Overture session was
-// handed four proposals as never put to Dan that had been filed on 2026-10-09, and three of them had
-// been filed twice, by two sessions seconds apart.
+import { CLAIM_MS, claimEntry, closeMatchIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, unfiledEntry } from '../hooks/proposals.ts'
 
 const SLEEP = `${'/Users'}/x/.claude/state/sleep`
 const NOW = 10 * CLAIM_MS
+const declinedByDan = (at: number) => JSON.stringify({ kind: 'declined', by: 's7', at })
 
 describe('proposalPath: one folder per proposal, by its repository and title', () => {
   test('the same proposal from two nights is one folder, whatever the case and punctuation', () => {
@@ -64,12 +61,16 @@ describe('judgeProposal: what the entries say of a proposal now', () => {
     expect(judgeProposal(entries, 's1', open, NOW)).toEqual({ state: 'filed', number: 12, url: 'https://github.com/acme/bidspoke/issues/12' })
     expect(judgeProposal({ ...entries, 3: claimEntry('s1', NOW) }, 's1', open, NOW).state).toBe('filed')
   })
-  test('one Dan declined stays declined, never expiring as a claim does', () => {
-    expect(judgeProposal({ 1: claimEntry('s7', NOW - 5 * CLAIM_MS), 2: declinedEntry('s7', NOW - 4 * CLAIM_MS) }, 's1', open, NOW)).toEqual({ state: 'declined', next: 3 })
+  test('one Dan declined, as mornings before #5715 recorded it, stays declined, never expiring as a claim does', () => {
+    expect(judgeProposal({ 1: claimEntry('s7', NOW - 5 * CLAIM_MS), 2: declinedByDan(NOW - 4 * CLAIM_MS) }, 's1', open, NOW)).toEqual({ state: 'declined', next: 3 })
   })
-  test('filed outranks declined: Dan asking for it later files it, and it is filed for good', () => {
-    const entries = { 1: declinedEntry('s7', NOW - 1000), 2: filedEntry('s1', NOW, { url: 'https://github.com/a/b/issues/3', number: 3 }) }
-    expect(judgeProposal(entries, 's1', open, NOW).state).toBe('filed')
+  test('one a session left unfiled stays so, and is never read as declined by Dan (#5715)', () => {
+    expect(judgeProposal({ 1: claimEntry('s7', NOW - 5 * CLAIM_MS), 2: unfiledEntry('s7', NOW - 4 * CLAIM_MS) }, 's1', open, NOW)).toEqual({ state: 'unfiled', next: 3 })
+    expect(judgeProposal({ 1: declinedByDan(NOW - 2000), 2: unfiledEntry('s7', NOW - 1000) }, 's1', open, NOW).state).toBe('declined')
+  })
+  test('filed outranks declined and left unfiled: Dan asking for it later files it, and it is filed for good', () => {
+    for (const before of [declinedByDan(NOW - 1000), unfiledEntry('s7', NOW - 1000)])
+      expect(judgeProposal({ 1: before, 2: filedEntry('s1', NOW, { url: 'https://github.com/a/b/issues/3', number: 3 }) }, 's1', open, NOW).state).toBe('filed')
   })
   test('an entry that cannot be read decides nothing, but its number is never reused', () => {
     expect(judgeProposal({ 1: 'not json', 2: '{"kind":"other"}' }, 's1', open, NOW)).toEqual({ state: 'free', next: 3 })
@@ -91,23 +92,6 @@ describe('closeMatchIn: the issue milestone-candidates.sh says this already is',
   test('none when only siblings and duplicate risks share words: those never rule', () => {
     expect(closeMatchIn('CANDIDATE 3 #5 x [shares: a]\nDUPLICATE-RISK 2 #6 y [in: F] [shares: a, b]\nCLOSE-MATCH-COUNT 0\n')).toBeNull()
     expect(closeMatchIn('NO-CANDIDATES acme/bidspoke has nothing\n')).toBeNull()
-  })
-})
-
-describe('declinedIn: the proposals Dan left unselected in a picker he answered', () => {
-  const q = (options: string[], multiSelect = true) => [{ question: 'Which of these should be filed?', header: 'Issues', multiSelect, options: options.map(label => ({ label, description: 'x' })) }]
-  const offered = new Set(['1.1', '1.2', '1.3'])
-  test('each offered option he did not pick, by its number', () => {
-    expect(declinedIn(q(['1.1 Bid totals', '1.2 Slow totals', '1.3 Zone']), { 'Which of these should be filed?': '1.2 Slow totals' }, offered)).toEqual(['1.1', '1.3'])
-    expect(declinedIn(q(['1.1 Bid totals', '1.2 Slow totals']), { 'Which of these should be filed?': ['1.1 Bid totals'] }, offered)).toEqual(['1.2'])
-    expect(declinedIn(q(['1.1 Bid totals', '1.2 Slow totals']), { 'Which of these should be filed?': '1.1 Bid totals, 1.2 Slow totals' }, offered)).toEqual([])
-  })
-  test('nothing from a picker left unanswered, which is asked again rather than read as declined', () => {
-    expect(declinedIn(q(['1.1 Bid totals', '1.2 Slow totals']), {}, offered)).toEqual([])
-    expect(declinedIn(q(['1.1 Bid totals', '1.2 Slow totals']), { 'Which of these should be filed?': '' }, offered)).toEqual([])
-  })
-  test('nothing from options that are not proposals this session offered: a lesson, a question, another picker', () => {
-    expect(declinedIn(q(['2.1 Parse dates', '1.9 Not offered', 'Yes']), { 'Which of these should be filed?': 'Yes' }, offered)).toEqual([])
   })
 })
 

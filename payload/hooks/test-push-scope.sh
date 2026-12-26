@@ -30,6 +30,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB="$DIR/lib/push-scope.sh"
 GATE="$DIR/require-tests-before-push.sh"
 
@@ -285,11 +286,12 @@ OUT="$( ps_unparsed_refuse '' demo-gate.sh - "a push" '*git push*' 2>&1 )"; RC=$
 # half: the cleaning runs only when the text could hold one, and then once over the whole text.
 big="$(python3 -c 'import json; print(json.dumps({"tool_input": {"command": "echo x", "content": "a\\\\b \ud800 " * 20000}}))')"
 for big_path in "$PATH" "$SCOPE_TOOLS/jq-only" "$SCOPE_TOOLS/py-only"; do
-  t0=$SECONDS
+  wall_begin "big-payload-${big_path##*/}"
   big_out="$(PATH="$big_path" ps_parse_payload "$big" raw 2>/dev/null)"
-  [ "${big_out%%$'\x1f'*}" = "echo x" ] && [ $((SECONDS - t0)) -le 5 ] \
-    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" ok \
-    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" "took $((SECONDS - t0))s, got [${big_out:0:80}]"
+  wall_within 5; big_rc=$?
+  [ "${big_out%%$'\x1f'*}" = "echo x" ] && [ "$big_rc" = 0 ] \
+    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" ok \
+    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" "$WALL_SAID, got [${big_out:0:80}]"
 done
 rm -rf "$SCOPE_TOOLS"
 
@@ -402,7 +404,7 @@ git init -q "$BR/empty" 2>/dev/null
 LONG_BOUND=60
 LONG_BOUND_ADDS=240
 LONG_BOUND_READ_ADDS=15
-LONG_CLOCK=300
+LONG_CLOCK="$(wall_deadline 300)"
 long_bounded() {
   local limit="$1"; shift
   rm -f "$BR/long-cpu"

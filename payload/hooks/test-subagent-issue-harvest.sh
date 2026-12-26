@@ -30,6 +30,7 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SPOOL_LIB="$DIR/lib/issue-spool.sh"
 HARVEST="$DIR/subagent-issue-harvest.sh"
 REVIEW="$DIR/feature-issue-review.sh"
@@ -1071,19 +1072,6 @@ grep -q '"decision"' <<< "$out_cold" \
   && check "an empty spool does not stop the ordinary review" ok \
   || check "an empty spool does not stop the ordinary review" "silent: ${out_cold:0:120}"
 
-# ---------------------------------------------------------------------------
-# A harvest failure settles itself once it has actually been REPORTED (#85).
-#
-# A HARVEST FAILED record could never be settled. The spool is emptied only by
-# `clear`, and the review's own instruction says to run that AFTER the picker is
-# answered; a spool holding nothing but failures gives the review nothing to put
-# in a picker, so no picker appears, so nothing ever runs clear. Measured
-# 2026-08-18: a record written at 18:18 UTC was still riding along on every
-# review an hour later, and the underlying fault (a nested agent leaves no
-# transcript anywhere) recurs and cannot be fixed at the source. There is no
-# action a person can take on one, so it is filed as soon as it has been
-# delivered. A real finding keeps the old rule and waits for the picker.
-# ---------------------------------------------------------------------------
 REVIEW_STAMP="${TMPDIR:-/tmp}/claude-feature-issue-review-$(printf '%s' "$REPO" | shasum | cut -c1-12).$(basename "$REVIEW_TRANSCRIPT" .jsonl).stamp"
 reset_spool
 stub 'exit 9'
@@ -1100,11 +1088,6 @@ contains "HARVEST FAILED" "$carried_settle" \
   && check "the review that settles a failure really carried it" ok \
   || check "the review that settles a failure really carried it" "out=${carried_settle:0:200}"
 
-# The instruction riding with it has to match what the code then does. It tells
-# Claude to run `clear` after the picker is answered, and a failure is never in a
-# picker, so without this line the reader is told to expect back a record that has
-# already been filed (L32: a doc states a testable claim, and this one is delivered
-# to the reader inside the same message).
 contains "it will not come back" "$(cat "$(dirname "$REVIEW")/review/issue-review.md" 2>/dev/null)" \
   && check "the instruction says a reported failure will not come back" ok \
   || check "the instruction says a reported failure will not come back" "the instruction file does not say it"
@@ -1178,40 +1161,21 @@ grep -q "read-only spool" <<< "$lost" \
   || check "a record that cannot be written lands in the lost file" "lost=$lost"
 rm -f "$LOST_RECORDS"
 
-# A hung model must not take the whole hook down with it and leave no trace.
-#
-# How long that took is judged against a run of the SAME hook whose model answers at once, timed
-# here, rather than against a number chosen here (claude-config#149). It was "under 15 seconds",
-# and on 2026-08-21 a Mac at load 38 to 103 pushed ordinary runs of this suite's neighbours past
-# bounds of that kind: a red result that has to be re-run before it is believed stops being read
-# (L36), and the pre-push gate blocks on it, so a busy Mac blocked a correct push. The reference
-# pays the same startup this one does and stretches with the machine in the same way.
-#
-# The slack over it is three of the hook's OWN deadlines, set on the line below rather than being
-# a constant that can age. What has to be caught is the hook sitting there for the model's full
-# 30 seconds, or for ever.
 reset_spool
 stub 'echo NONE'
-quick_start=$SECONDS
+wall_begin harvest-quick-model
 payload "$REPO" | bash "$HARVEST" >/dev/null 2>&1
-quick_elapsed=$((SECONDS - quick_start))
+wall_took; quick_took="$WALL_TOOK"
 reset_spool
 hang_timeout=2
 stub 'sleep 30'
-start=$SECONDS
+wall_begin harvest-hung-model
 payload "$REPO" | CLAUDE_ISSUE_HARVEST_TIMEOUT=$hang_timeout bash "$HARVEST" >/dev/null 2>&1
-elapsed=$((SECONDS - start))
-hang_max=$(( quick_elapsed + 3 * hang_timeout ))
+wall_within_reference "$quick_took" $(( 3 * hang_timeout )) 30; hung_rc=$?
 got="$(records)"
-[ "$elapsed" -le "$hang_max" ] && grep -q '"status": *"error"' <<< "$got" \
+[ "$hung_rc" = 0 ] && grep -q '"status": *"error"' <<< "$got" \
   && check "a hung model is cut off and recorded" ok \
-  || check "a hung model is cut off and recorded" "took ${elapsed}s against a bound of ${hang_max}s, spool=$got"
-# The same comparison, asked of one second over that bound, so it has been watched REFUSING rather
-# than only agreeing. Without it any bound large enough satisfies the check above, which is every
-# bound, and it would read as protection while protecting nothing (L1).
-[ $(( hang_max + 1 )) -le "$hang_max" ] \
-  && check "and a hook one second over that bound would be caught" "the bound accepted $(( hang_max + 1 ))s" \
-  || check "and a hook one second over that bound would be caught" ok
+  || check "a hung model is cut off and recorded" "$WALL_SAID, spool=$got"
 
 # Model output that is neither NONE nor FINDING lines is its own outcome, and
 # the raw text is kept. Today it is silently indistinguishable from a clean NONE.
@@ -1394,11 +1358,24 @@ bash "$SPOOL_LIB" note "$REPO" "   " >/dev/null 2>&1 \
   && check "note refuses an empty finding" "it accepted whitespace" \
   || check "note refuses an empty finding" ok
 
-# ---------------------------------------------------------------------------
-# claude-config#19: the pending file is compacted once it grows past a limit.
-# Repeated failures collapse; findings are never touched, because losing one is
-# the single outcome this whole mechanism exists to prevent.
-# ---------------------------------------------------------------------------
+reset_spool
+bash "$SPOOL_LIB" note "$REPO" "an issue that failed to file" "the review" "$PARENT_TRANSCRIPT" kept >/dev/null 2>&1
+contains "an issue that failed to file" "$(bash "$SPOOL_LIB" pending "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" \
+  && check "#5715 a finding kept because it failed to file is shown at the next review" ok \
+  || check "#5715 a finding kept because it failed to file is shown at the next review" "pending does not show it"
+bash "$SPOOL_LIB" has-findings "$REPO" "$PARENT_TRANSCRIPT" >/dev/null 2>&1 \
+  && check "#5715 a kept finding never brings a review forward" "has-findings counts it, so the review would fire at every turn" \
+  || check "#5715 a kept finding never brings a review forward" ok
+bash "$SPOOL_LIB" note "$REPO" "a finding nobody has seen" "an agent" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
+bash "$SPOOL_LIB" has-findings "$REPO" "$PARENT_TRANSCRIPT" >/dev/null 2>&1 \
+  && check "#5715 a new finding beside a kept one still brings it forward" ok \
+  || check "#5715 a new finding beside a kept one still brings it forward" "has-findings does not count the new one"
+reset_spool
+bash "$SPOOL_LIB" note "$REPO" "a finding with a mistyped mark" "an agent" "$PARENT_TRANSCRIPT" keep >/dev/null 2>&1
+mistyped=$?
+[ "$mistyped" -eq 2 ] && ! contains "a mistyped mark" "$(bash "$SPOOL_LIB" pending "$REPO" "$PARENT_TRANSCRIPT" 2>/dev/null)" \
+  && check "#5715 a note whose last word is not kept is refused, never recorded as new" ok \
+  || check "#5715 a note whose last word is not kept is refused, never recorded as new" "it exited $mistyped"
 reset_spool
 mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
 bash "$SPOOL_LIB" note "$REPO" "a finding that must survive compaction" "early agent" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
@@ -1817,21 +1794,6 @@ k_same="$(bash "$SPOOL_LIB" key "$TMPROOT" "$SESSION_PROJECT/session-three.jsonl
   && check "two sessions of one project share a spool" ok \
   || check "two sessions of one project share a spool" "one=$k_one same=$k_same"
 
-# ---------------------------------------------------------------------------
-# What a review CARRIES has to stay readable.
-#
-# Measured 2026-08-29: one project's pending list rendered to 50,030 characters,
-# and every one of them would have been pushed into a single message the next
-# time its review fired. Its 47 finding records were largely five observations
-# restated by several agents in one run, so most of that length was the same
-# handful of sentences in different words.
-#
-# Two separate limits, because they fail differently. Near-duplicates are folded
-# (the same observation twice helps nobody), and what is left is capped by SIZE
-# rather than by count, since one 500 character finding costs what twenty short
-# ones do. Neither touches the spool: a finding that is not shown this time is
-# still pending and still waiting for a picker.
-# ---------------------------------------------------------------------------
 reset_spool
 bash "$SPOOL_LIB" note "$REPO" "The retry path has no failure test." "agent-one" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
 bash "$SPOOL_LIB" note "$REPO" "The retry path has no failure test." "agent-two" "$PARENT_TRANSCRIPT" >/dev/null 2>&1
@@ -2112,20 +2074,6 @@ case "$(grep 'session B has not seen yet' <<< "$pend_marked")" in
     check "#222 and its own finding is not marked" ok ;;
 esac
 
-# ---------------------------------------------------------------------------
-# A finding this session CANNOT settle is not shown to it for ever (claude-config#322).
-# ---------------------------------------------------------------------------
-# The two rules above collide. A clear files only the calling session's records (#222), which is
-# right, and a review shows another session's so they are not dropped, which is also right.
-# Together they mean the reviewing session is handed findings it can never settle, at every
-# review, for as long as the owning session does not run its own, and a session that has ended
-# never will. Seen in Slate on 2026-09-07: the same five findings at two consecutive reviews, the
-# documented clear line run verbatim twice, and both times "nothing was pending under the key(s)
-# this project reads, so nothing was filed", whose advice is to run the line that was just run.
-#
-# So a clear MARKS the records it had to leave as seen by this session. They are not filed, not
-# moved, and not changed for the session that owns them: they simply stop being re-rendered to a
-# reader who has already been shown them and has answered the picker.
 reset_spool
 mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
 SEEN_A="$TMPROOT/seen-a.jsonl"; : > "$SEEN_A"
@@ -2711,22 +2659,6 @@ case "$gone_rec" in
   *)                                     check "#294 a record carries the project key resolved when it was written" "record=$gone_rec" ;;
 esac
 
-# ---------------------------------------------------------------------------
-# A clear files only what the review that wrote it had READ (claude-config#381).
-# ---------------------------------------------------------------------------
-# Seen in an Ovation session on 2026-09-14. A review rendered 4 findings out of a pending file
-# holding 326 records. While its picker was open three more subagents finished and the harvest
-# appended their findings to that same file. The clear line the review had written then filed 179
-# records, and the later agents' findings were never shown to anybody: they were recovered only
-# from those agents' final reports.
-#
-# Rename then drain protects a record appended DURING the clear. Nothing protected one appended
-# during the minutes a picker is open, because the clear line named files, and a file is a place
-# records keep arriving in (L285). So the render now writes down WHICH records it read, and the
-# clear files only those, leaving anything later pending for the next review.
-#
-# Driven through the real hook, because the render and the command it writes are the two halves
-# that must agree, and a test that built the command by hand would be a second derivation (L70).
 r381_render() { # r381_render -> prints the findings file the hook wrote, or nothing
   local out
   out="$(CLAUDE_PROJECT_DIR="$CLEARK/proj" bash -c 'printf "%s" "$1" | bash "$2" 2>/dev/null' _ "$ck_payload" "$REVIEW")"

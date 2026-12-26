@@ -1247,22 +1247,18 @@ bash ./wrap{p..p}er.sh
 source ./wrap{p..p}er.sh
 eval "$X" {a..b}
 STRINGS
-# The time to read braces grows with their count, behind a word whose end cannot be told and
-# in one word alike: looked for from each brace in turn, it grew with the square, and each of
-# these took over twenty seconds where the limit is five. Both are one word of braces, since
-# the cut of the line into commands has a cost of its own for each word that begins with one.
-# The program is set to a name first, since bash 3.2 expands braces in a program handed to a
-# command inside a substitution.
 cost5178="$(python3 -B -c '
 import importlib.util, sys, time
 spec = importlib.util.spec_from_file_location("sw", sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+sys.path.insert(0, sys.argv[2])
+import wall_yardstick as wy
 took = []
-for text in ("git log $[$(echo 1)] " + "{x" * 50000, "echo " + "{" * 40000 + ",}"):
-    start = time.perf_counter()
+for n, text in enumerate(("git log $[$(echo 1)] " + "{x" * 50000, "echo " + "{" * 40000 + ",}")):
+    start = wy.begin("braces-%d" % n)
     sw._records(text, "", 0)
-    spent = time.perf_counter() - start
-    took.append("ok" if spent < 5 else "%.0f s" % spent)
-print(" ".join(took))' "$SW")"
+    ok, said = wy.within(start, 5, 20, "braces-%d" % n)
+    took.append("ok" if ok else said)
+print(" ".join(took))' "$SW" "$DIR/lib")"
 check_eq "#5178 braces by the thousand are read in time that grows with their count" "ok ok" "$cost5178"
 # A comma or two dots between two pairs of braces make no expansion in either shell, so a range
 # of reflog entries and gh's own placeholders are no such word.

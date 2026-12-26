@@ -29,6 +29,7 @@
 # belongs in this file.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 GATE="$HERE/check-work-names-publish.sh"
 . "$HERE/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -296,12 +297,12 @@ printf '{not json' > "$HOMEDIR/.claude/skills/pennie-dev-update/repos.local.json
 run 'gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
 check "an unreadable registry is refused, never read as empty: $out" refused
 printf 'setTimeout(function () {}, 30000);\n' > "$WORK/hung-registry.js"
-started=$SECONDS
+wall_begin hung-registry-reader
 WORK_NAMES_REGISTRY_READER="$WORK/hung-registry.js" WN_PUBLISH_BUDGET_SECONDS=3 \
   run 'gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
-took=$((SECONDS - started))
+wall_within 7 30; took_rc=$?
 check "a registry reader that hangs is refused with the gate's own reason: $out" [ "$decision" = deny ]
-check "within the gate's budget, not the reader's 60 seconds or the hook's 45 (took ${took}s)" [ "$took" -lt 15 ]
+check "within the gate's budget, not the reader's 60 seconds or the hook's 45 ($WALL_SAID)" [ "$took_rc" -eq 0 ]
 rm -f "$HOMEDIR/.claude/skills/pennie-dev-update/repos.local.json"
 run 'gh issue comment 5 --repo danwright-test/public-notes --body "nothing to see"'
 check "(control) no registry at all is allowed, and the list and the hashes still judge: $out" passed

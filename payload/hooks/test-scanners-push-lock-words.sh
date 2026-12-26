@@ -22,6 +22,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 H="$DIR/scanners-before-push.sh"
 
 pass=0; fail=0
@@ -80,8 +81,6 @@ chmod +x "$REPO/payload/hooks/run-all-tests.sh" "$REPO/payload/hooks/test-kappa.
 git -C "$REPO" add -A >/dev/null 2>&1; git -C "$REPO" commit -q -m "fixture" >/dev/null 2>&1
 runs(){ grep -c . "$RAN" 2>/dev/null || true; }
 
-# Each gate call runs in a process group of its own and is stopped, with whatever it started, at
-# CALL_DEADLINE seconds, so a gate that hangs fails its row by name (exit 124) and leaves nothing.
 . "$DIR/lib/bounded-run.sh" || {
   echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so the gate calls cannot be bounded. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -93,17 +92,18 @@ runs(){ grep -c . "$RAN" 2>/dev/null || true; }
   exit 1
 }
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
+CALL_KILL="$(wall_deadline "$CALL_DEADLINE")"
 PAYLOAD="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REPO")"
 # How long the gate waits for a lock in the calls below. Empty leaves the gate's own five seconds,
 # which every case that sets nothing waits out in full; the other cases set a shorter wait, so the
 # deadline still passes in each and the suite does not spend five seconds on every one (L290, L524).
 LOCK_WAIT=""
 push(){          # -> sets OUT to everything the gate printed and RC to its exit code
-  bounded_run "$CALL_DEADLINE" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash "$H" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash "$H" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 push_stdout(){   # -> the same, with standard output alone, which is all a push let through shows
-  bounded_run "$CALL_DEADLINE" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 
@@ -125,15 +125,15 @@ if [ -z "$UNREAD" ]; then
   echo "SUITE-PART-UNMEASURED the scanner lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
 else
   printf '1\n' > "$SLOT"
-  t0="$(date +%s)"
+  wall_begin unread-lock-wait
   push
-  waited=$(( $(date +%s) - t0 ))
+  wall_at_least 4; waited_rc=$?
   [ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "1" ] && [ "$(runs)" = "0" ] \
     && check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" ok \
     || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
-  [ "$waited" -ge 5 ] \
-    && check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" ok \
-    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock" "the push took $waited seconds"
+  [ "$waited_rc" = 0 ] \
+    && check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock, counted in whole seconds by date, so more than four" ok \
+    || check "(decision) and with no deadline set by a test, the gate waited its own five seconds for that lock, counted in whole seconds by date, so more than four" "the push took $WALL_TOOK seconds"
   line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
   case "$line" in
     *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -ww -o command= -p 1 '*"names no scanners-before-push.sh, remove it with  rm $SLOT  and, if $SLOT.break is there, remove that folder with  rmdir $SLOT.break"*) said=1 ;;
@@ -358,7 +358,7 @@ take_pid_lock(){
 EOF
 push_rec(){      # $1 = the seconds to set -> OUT and RC as push gives them, and the takes in $WAITS
   : > "$WAITS"
-  bounded_run "$CALL_DEADLINE" env SCANNERS_PIDLOCK_WAIT_SECONDS="$1" bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env SCANNERS_PIDLOCK_WAIT_SECONDS="$1" bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 handed(){ awk '{ print $1 }' "$WAITS" | sort -u | tr '\n' ' '; }
@@ -397,7 +397,7 @@ case "$line2" in *"another push held its lock for $(says "$waited2") while"*) ;;
 # machine, where the clock around a push says so only on a fast one.
 push_rec_unset(){   # -> OUT and RC as push gives them, and the takes in $WAITS
   : > "$WAITS"
-  bounded_run "$CALL_DEADLINE" env -u SCANNERS_PIDLOCK_WAIT_SECONDS bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  bounded_run "$CALL_KILL" env -u SCANNERS_PIDLOCK_WAIT_SECONDS bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
   OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
 }
 push_rec_unset

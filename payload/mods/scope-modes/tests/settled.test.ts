@@ -124,6 +124,12 @@ describe("settledKey: an answer is kept where the before bed round keeps one", (
   test('one with no repository or issue still has a key of its own', () => {
     expect(settledKey(null, { issue: null, text: 'Keep it?' })).not.toBe(settledKey(null, { issue: null, text: 'Drop it?' }))
   })
+  test('the same words in two folders of no repository are two questions, each with an answer of its own (#5715)', () => {
+    const at = (cwd: string) => settledKey(null, { issue: null, text: 'Keep it?', cwd })
+    expect(at('/one')).not.toBe(at('/two'))
+    expect(at('/one')).toBe(at('/one'))
+    expect(settledKey('o/r', { issue: 7, text: 'Keep it?', cwd: '/one' })).toBe(settledKey('o/r', { issue: 7, text: 'Keep it?', cwd: '/two' }))
+  })
 })
 
 describe('answeredIn: the 3.n questions Dan answered in a morning picker', () => {

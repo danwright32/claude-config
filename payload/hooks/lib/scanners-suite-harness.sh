@@ -79,6 +79,12 @@ if _wn_got="$(whole_above_zero "$FIRE_DEADLINE")"; then FIRE_DEADLINE="$_wn_got"
   echo "$(basename "$0"): SCANNERS_TEST_FIRE_DEADLINE='$FIRE_DEADLINE' is not a whole number of seconds above zero. Refusing to run the gate calls unbounded." >&2
   exit 2
 fi
+. "$_SCANNERS_HARNESS_LIB/wall-yardstick.sh" || {
+  echo "FAIL: $(basename "$0"): lib/wall-yardstick.sh is missing, so the gate's deadline cannot be scaled to this run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+FIRE_DEADLINE="$(wall_deadline "$FIRE_DEADLINE")"
 FIRE_DEADLINE_LOG="$TMPROOT/fire-deadlines"
 fire(){
   local payload
