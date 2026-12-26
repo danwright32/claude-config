@@ -63,17 +63,17 @@ It prints `MILESTONE <url>` and one `ISSUE <url>` per phase. Relay the milestone
 For one issue that just needs the right milestone (the common case, including the end-of-turn issue review), skip the plan JSON and use the resolver directly. Every issue-filing path shares it, and a PreToolUse gate blocks a `gh issue create` with no `--milestone`:
 
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<milestone title>"                    # reuse only, never creates
-    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<milestone title>" --create-approved --for-issues <n>  # only after the user approves, n >= 2
+    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<milestone title>" --create-approved --for-issues <n>  # a real cluster you are filing, or a plan the user approved, n >= 2
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "Ungrouped"                            # the catch-all, no approval needed
 
-It prints `MILESTONE-EXISTS` or `MILESTONE-CREATED` plus a `MILESTONE-TITLE <title>` line. Pass that exact title to `gh issue create --milestone`, because `gh` matches milestones by name and a case variant is not found. Exit codes tell you what needs a human: `3` an identically named milestone exists but is closed, `4` the title closely resembles an open milestone (attach to that one instead of creating a twin), `5` nothing matched and creating was not approved, `6` the list could not be read, `8` the title is not shaped like a feature name.
+It prints `MILESTONE-EXISTS` or `MILESTONE-CREATED` plus a `MILESTONE-TITLE <title>` line. Pass that exact title to `gh issue create --milestone`, because `gh` matches milestones by name and a case variant is not found. Exit codes tell you what needs a human: `3` an identically named milestone exists but is closed, `4` the title closely resembles an open milestone (attach to that one instead of creating a twin), `6` the list could not be read, `8` the title is not shaped like a feature name. Exit `5` means nothing matched and `--create-approved` was not given: [NAMING.md](NAMING.md) says when you may give it yourself.
 
 An issue that asks for something to be built carries the same `## Must always be true` section as a phase does (step 2).
 
 `Ungrouped` is every repo's holding pen for standalone bugs and chores that belong to no feature, and it is the right answer far more often than a new milestone. It is exempt from the approval rule, so reach for it instead of inventing a milestone to satisfy the gate.
 
 ## Priority and category
-Every issue also carries exactly one `priority-p0` to `priority-p4` label and at least one category label saying what it is about, each enforced by its own gate. Categories are unrestricted and multiple are expected: an accessibility fix that is also tech debt gets both. **Who picks the level matters**: if Dan reported the problem himself, ask him with an AskUserQuestion picker that carries the meanings in its option descriptions; if you found it, choose it yourself and say which. Both rules, the scale, and the label helper are in [NAMING.md](NAMING.md).
+Every issue also carries exactly one `priority-p0` to `priority-p4` label and at least one category label saying what it is about, each enforced by its own gate. Categories are unrestricted and multiple are expected: an accessibility fix that is also tech debt gets both. You pick the level, whoever noticed the problem, and list it under "Decided for you". Both rules, the scale, and the label helper are in [NAMING.md](NAMING.md).
 
 ## Notes
 - The same helpers back `/plan-council`, `/plan-lite` and `/production-ready`, so milestones look identical no matter which path created them, and re-running a plan reuses its milestone instead of duplicating it.

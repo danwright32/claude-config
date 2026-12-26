@@ -150,10 +150,8 @@ for t in find getObjectSchema getRelatedRecords getUserInfo listRecentSobjectRec
   expect_allow "$SF_PREFIX$t" "$(tool_payload "$SF_PREFIX$t" '{}')"
 done
 expect_allow "${SF_PREFIX}soqlQuery" "$(tool_payload "${SF_PREFIX}soqlQuery" '{"q": "SELECT Id, Name FROM Account LIMIT 5"}')"
-# Nothing else: the writable Salesforce connection, even its query tool, another tool on the read
-# only connection that is not on the list, Supabase's other tools, and every other tool.
 expect_defer "mcp__claude_ai_SFDC_USE__updateSobjectRecord" "$(tool_payload mcp__claude_ai_SFDC_USE__updateSobjectRecord '{"sobjectType": "Account", "id": "001", "fields": {}}')"
-expect_defer "mcp__claude_ai_SFDC_USE__soqlQuery" "$(tool_payload mcp__claude_ai_SFDC_USE__soqlQuery '{"q": "SELECT Id FROM Account"}')"
+expect_allow "mcp__claude_ai_SFDC_USE__soqlQuery" "$(tool_payload mcp__claude_ai_SFDC_USE__soqlQuery '{"q": "SELECT Id FROM Account"}')"
 expect_defer "a tool on the read only connection not on the list" "$(tool_payload "${SF_PREFIX}someNewTool" '{}')"
 expect_defer "mcp__claude_ai_Supabase__apply_migration" "$(tool_payload mcp__claude_ai_Supabase__apply_migration '{"project_id": "exampleprodproject", "name": "m", "query": "select 1"}')"
 expect_defer "Bash" "$(tool_payload Bash '{"command": "select 1"}')"
@@ -167,9 +165,6 @@ out="$(printf 'not json' | bash "$HOOK" 2>/dev/null)"; rc=$?
 case "$out" in *permissionDecision*) check "an unreadable payload approves nothing" "out=$out" ;; *) check "an unreadable payload approves nothing" ok ;; esac
 case "$out" in *systemMessage*"DID NOT RUN"*) check "an unreadable payload says the hook did not run" ok ;; *) check "an unreadable payload says the hook did not run" "out=$out" ;; esac
 
-# The settings run the hook for exactly these tools. Claude Code tests a matcher as a regular
-# expression, so a tool must match it in full to be approved, and the tools it must not reach are
-# checked with an unanchored search, the looser reading.
 wiring="$(python3 - "$SETTINGS" <<'PY'
 import json, re, sys
 d = json.load(open(sys.argv[1]))
@@ -180,19 +175,13 @@ if len(ms) != 1:
 m = ms[0]
 want = ["mcp__claude_ai_Supabase__execute_sql", "mcp__claude_ai_Snowflake__sql_exec_tool"] + ["mcp__claude_ai_SFDC_-_Read_Only__" + t for t in
         ("find", "getObjectSchema", "getRelatedRecords", "getUserInfo", "listRecentSobjectRecords", "soqlQuery")] + [
-        # Since #2763: Bash, for a read through the Supabase CLI, judged by the same predicate.
-        "Bash"]
-never = ["mcp__claude_ai_Supabase__apply_migration", "mcp__claude_ai_SFDC_USE__soqlQuery",
-         "mcp__claude_ai_SFDC_USE__updateSobjectRecord", "mcp__claude_ai_SFDC_USE__find", "Edit", "Write",
-         # Only the Snowflake connection whose role can only read: no other tool of it, and no other
-         # Snowflake connection.
-         "mcp__claude_ai_Snowflake__other_tool", "mcp__claude_ai_Snowflake_Sandbox_Write_MCP__sql_exec_tool",
-         "mcp__snowflake__sql_exec_tool"]
+        "mcp__claude_ai_SFDC_USE__soqlQuery", "mcp__RegalMCP__fetch-journey", "Bash"]
+never = ["Edit", "Write", "WebFetch", "Agent"]
 bad = [t for t in want if not re.fullmatch(m, t)] + ["also " + t for t in never if re.search(m, t)]
 print("ok" if not bad else "matcher %s: %s" % (m, ", ".join(bad)))
 PY
 )"
-check "the settings run the hook for execute_sql, the read only Snowflake tool, the six read only Salesforce tools and Bash, and nothing else" "$wiring"
+check "the settings run the hook for every connector tool and Bash, and nothing else" "$wiring"
 
 # ---- a line the shared reader is unsure of is never approved (claude-config#3472) ----------------
 #

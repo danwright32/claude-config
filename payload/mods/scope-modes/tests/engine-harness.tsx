@@ -455,7 +455,7 @@ export type Opts = {
   claimsGate?: Promise<void>
   /** Which writes of the driver's counter fail, counted from 1 (#844). */
   driverWriteFails?: number[]
-  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws. */
+  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws, '__failed' answers with an error result. */
   issueAnswers?: Record<string, string | null | Promise<string>>
   /** Dan's answer to each question of a picker of several, by the question's words; one not named is left without an answer (#4561). */
   pickerAnswers?: Record<string, unknown>
@@ -542,14 +542,6 @@ export type Opts = {
   existsFails?: string[]
   /** Folders whose listing fails (#1725). */
   listFails?: string[]
-  /**
-   * The project's CLAUDE.md as git show reads it from the default branch (#2064): by ref, origin/HEAD
-   * and origin/main, one not given failing as git does for a ref carrying no CLAUDE.md. Neither
-   * given is a repository whose default branch carries no CLAUDE.md.
-   */
-  committedClaudeMd?: { head?: string; main?: string }
-  /** git show's error when the committed CLAUDE.md cannot be read at all (#2146). */
-  committedClaudeMdUnreadable?: string
 }
 
 export const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -733,14 +725,6 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'sysctl' && ops[0] === 'kern.boottime') return o.boot === null ? fail(1, 'sysctl: unknown oid') : ok(`{ sec = ${o.boot ?? BOOT}, usec = 5 } Tue Oct  6 09:00:00 2026\n`)
     if (cmd === 'sysctl' && ops[0] === 'kern.bootsessionuuid') return o.session === null ? fail(1, 'sysctl: unknown oid') : ok(`${o.session ?? SESSION}\n`)
     if (cmd === 'mkdir') return ok()
-    // The project's CLAUDE.md on its default branch (#2064), never the working copy's.
-    if (cmd === 'git' && a[0] === '-C' && a[2] === 'show' && /^origin\/(?:HEAD|main):CLAUDE\.md$/.test(a[3] ?? '')) {
-      // Recorded here because this answer returns before the general record of runs below.
-      w.runs.push(argv)
-      if (o.committedClaudeMdUnreadable !== undefined) return fail(128, o.committedClaudeMdUnreadable)
-      const text = a[3]?.startsWith('origin/HEAD') ? o.committedClaudeMd?.head : o.committedClaudeMd?.main
-      return text === undefined ? fail(128, `fatal: path 'CLAUDE.md' does not exist in '${a[3]?.split(':')[0]}'`) : ok(text)
-    }
     // grep -o -E <pattern> <file> over the world's files (#1287: a session's title from its transcript).
     if (cmd === 'grep' && a[0] === '-o' && a[1] === '-E') {
       const file = a[3] as string
@@ -1212,6 +1196,7 @@ export const world = (on: On, o: Opts = {}) => {
         const reply = (a: string) => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })
         if (given === null || given === undefined) return never() as never
         if (given === '__dismissed') throw new Error('the dialog was dismissed')
+        if (given === '__failed') return { isError: true, result: 'too many choices', text: 'too many choices' } as never
         if (typeof given === 'string') return reply(given) as never
         return given.then(reply) as never
       }

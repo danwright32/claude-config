@@ -258,17 +258,13 @@ touch -t 202612081200 "$PRREC/proj/sessp.jsonl" "$PRREC/proj/sessp/subagents/age
 PRBIN="$WORK/prbin"; mkdir -p "$PRBIN"
 cat > "$PRBIN/gh" <<'EOS'
 #!/usr/bin/env bash
-# 11 merged an hour after it opened, a commit dated after the opening; 12 merged after 20 minutes,
-# every commit dated before; 13 still open; 14 GitHub will not answer for; 15 opened before the
-# window; 17, from a subagent's record, merged after 30 minutes with no later commit.
-# Invented answers, not measured.
 printf '%s\n' "$*" >> "$PR_GH_LOG"
 case "$*" in
   "pr view 11 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T16:00:00Z","commits":[{"committedDate":"2026-12-08T14:50:00Z"},{"committedDate":"2026-12-08T15:30:00Z"}]}' ;;
-  "pr view 12 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:20:00Z","commits":[{"committedDate":"2026-12-08T14:59:00Z"}]}' ;;
+  "pr view 12 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:20:00Z","baseRefName":"main","commits":[{"committedDate":"2026-12-08T14:59:00Z"},{"committedDate":"2026-12-08T15:10:00Z","messageHeadline":"Merge main after phase 1 landed (#6078)"}]}' ;;
   "pr view 13 --repo acme/widget"*) echo '{"state":"OPEN","createdAt":"2026-12-08T15:00:00Z","mergedAt":null,"commits":[]}' ;;
   "pr view 15 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-01T15:00:00Z","mergedAt":"2026-12-01T15:10:00Z","commits":[]}' ;;
-  "pr view 17 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:30:00Z","commits":[{"committedDate":"2026-12-08T14:00:00Z"}]}' ;;
+  "pr view 17 --repo acme/widget"*) echo '{"state":"MERGED","createdAt":"2026-12-08T15:00:00Z","mergedAt":"2026-12-08T15:30:00Z","baseRefName":"main","commits":[{"committedDate":"2026-12-08T14:00:00Z"},{"committedDate":"2026-12-08T15:05:00Z","messageHeadline":"Merge main: carry the opt out check onto the branch"}]}' ;;
   *) echo "HTTP 404: Could not resolve to a PullRequest" >&2; exit 1 ;;
 esac
 EOS
@@ -281,17 +277,18 @@ check "they run the planted rows first" "planted rows: all " "$out"
 check_eq "every pull request gh pr create opened, in a main session's record or a subagent's, once each" "6" "$(count_of "$out" "pull requests gh pr create opened, found in the records")"
 check_eq "a pull request GitHub would not answer for is counted apart" "1" "$(count_of "$out" "could not be read from GitHub, so not counted below")"
 check_eq "merged pull requests opened in the window, the one opened before it and the open one left out" "3" "$(count_of "$out" "MERGED: merged pull requests opened in the window")"
-check_eq "the share's top: those with a commit dated after the opening" "1" "$(count_of "$out" "MERGED:   with a push after they opened (a commit dated after the opening)")"
-check "the share of merged pull requests with a push after opening, with its n" "share with a push after opening: 33% (1 of 3)" "$out"
+check_eq "the share's top: those with a commit dated after the opening" "3" "$(count_of "$out" "MERGED:   with a push after they opened (a commit dated after the opening)")"
+check "the share of merged pull requests with a push after opening, with its n" "share with a push after opening: 100% (3 of 3)" "$out"
 check "the median minutes from opened to merged, with its n" "median opened to merged: 30 minutes (n=3)" "$out"
-check "and the share with merges of the base branch left out" "share with a push after opening, base merges left out: 33% (1 of 3)" "$out"
+check "R4 and the share with merges of the base branch left out, a merge worded Merge main: or Merge main after among them" "share with a push after opening, base merges left out: 33% (1 of 3)" "$out"
 check_not "no branch is printed" "WOMBATBRANCH" "$out"
 check_not "no title is printed" "OKAPITITLE" "$out"
 check_not "no pull request address is printed" "acme/widget" "$out"
 check_eq "GitHub was asked once a pull request, the failed opening never" "6" "$(grep -c '^pr view' "$PR_GH_LOG")"
 check_eq "nothing it read was changed" "$prbefore" "$(find "$PRREC" -type f -exec shasum {} + | sort -k2)"
 # Which headlines are a merge of the base, asked of the tool's own test: the ones git and GitHub
-# write, and the two a session writes by hand (claude-config#5136).
+# write, and the four a session writes by hand: `Merge <base> into ` and `Merge <base>, with `
+# (claude-config#5136), `Merge <base>: ` and `Merge <base> after ` (claude-config#5640).
 cat > "$WORK/merges.py" <<'PY'
 import importlib.util, sys
 sys.dont_write_bytecode = True
@@ -305,6 +302,11 @@ rows = [
     ("Merge main into fix/4691-orphaned-prs", "main", True),
     ("Merge main, with delete this draft kept", "main", True),
     ("Merge develop into fix/x", "develop", True),
+    ("Merge main: carry the opt out check onto the branch", "main", True),
+    ("Merge main after phase 1 landed (#6078)", "main", True),
+    ("Merge main:no space", "main", False),
+    ("Merge main afterwards", "main", False),
+    ("Merge main and move the migration to 0347", "main", False),
     ("Merge mainline into fix/x", "main", False),
     ("Merge main", "main", False),
     ("Merge main,with no space", "main", False),
@@ -317,8 +319,8 @@ for headline, base, want in rows:
     print("%s\t%s\t%s" % ("ok" if count.base_merge(headline, base) is want else "WRONG", want, headline))
 PY
 merges="$(python3 -I "$WORK/merges.py" "$TOOL" 2>&1)"
-check_eq "each headline is read as a merge of the base, or not, as it should be" "" "$(grep -v '^ok	' <<< "$merges")"
-check_eq "and every row was asked" "13" "$(grep -c '^ok	' <<< "$merges")"
+check_eq "R4 each headline is read as a merge of the base, or not, as it should be" "" "$(grep -v '^ok	' <<< "$merges")"
+check_eq "and every row was asked" "18" "$(grep -c '^ok	' <<< "$merges")"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --from 2026-12-13 --to 2026-12-06 --records "$PRREC" 2>&1)"; rc=$?
 check_eq "a window that ends before it starts is refused" "2" "$rc"
 out="$(PATH="$PRBIN:$PATH" python3 -I "$TOOL" --pr-figures --records "$PRREC" 2>&1)"; rc=$?

@@ -20,7 +20,7 @@ You cannot ask Dan anything. Where a rule below says to ask him, to show him a p
 How to work:
 
 - Use absolute paths in every command and every file you name: your shell's folder can change between calls.
-- Search before you read, and read only the lines you need. Everything you read is read again on every later request you make.
+- Search before you read, and read only the lines you need. All of it is read again on every later request.
 - Change existing files in preference to making new ones, and write no file your item does not need.
 - Do the work yourself. Never pass your whole item to another agent.
 - Before your first change to a repository, claim the version your brief's `PICKED VERSION` part names with `mcp__bigger-is-better__claim`, as the agent rules say under Building. A brief with no `PICKED VERSION` part, or a claim refused for any reason but a path not on disk yet (make the worktree and claim again), means you change no file and hand back both versions of the job, whatever else the brief says.

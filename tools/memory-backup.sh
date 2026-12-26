@@ -65,6 +65,13 @@ FAIL_GAP=1800         # a failure more than 30 minutes after the last one starts
 PUSH_LIMIT=120
 LOCK_BIRTH=60         # a lock with no pid yet is still being taken for this many seconds
 
+OS_CLOCK_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/payload/hooks/lib/os-clock.sh"
+[ -f "$OS_CLOCK_LIB" ] || OS_CLOCK_LIB="${CLAUDE_HOME:-$HOME/.claude}/hooks/lib/os-clock.sh"
+if [ -f "$OS_CLOCK_LIB" ]; then
+  # shellcheck source=payload/hooks/lib/os-clock.sh
+  . "$OS_CLOCK_LIB"
+fi
+
 now(){ printf '%s' "${MEMORY_BACKUP_NOW:-$(date +%s)}"; }
 g(){ git --git-dir="$CHECKOUT" --work-tree="$PROJECTS" "$@"; }
 is_set_up(){ [ -d "$CHECKOUT" ] && git --git-dir="$CHECKOUT" rev-parse --git-dir >/dev/null 2>&1; }
@@ -428,12 +435,13 @@ do_drill_if_due(){
   do_drill
 }
 
-# When this Mac last started running: the later of its last wake and its boot, since a Mac that
-# has never slept reports no wake.
 started(){
-  local w b
-  w="${MEMORY_BACKUP_WAKETIME-$(sysctl -n kern.waketime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p')}"
-  b="${MEMORY_BACKUP_BOOTTIME-$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p')}"
+  local w="${MEMORY_BACKUP_WAKETIME-}" b="${MEMORY_BACKUP_BOOTTIME-}" since=""
+  if [ -z "${MEMORY_BACKUP_WAKETIME+set}" ] || [ -z "${MEMORY_BACKUP_BOOTTIME+set}" ]; then
+    declare -F os_clock_awake_since >/dev/null && since="$(os_clock_awake_since "${1:-}")"
+  fi
+  [ -n "${MEMORY_BACKUP_WAKETIME+set}" ] || w="$since"
+  [ -n "${MEMORY_BACKUP_BOOTTIME+set}" ] || b="$since"
   is_number "$w" || w=0; is_number "$b" || b=0
   if [ "$w" -gt "$b" ]; then printf '%s' "$w"; else printf '%s' "$b"; fi
 }
@@ -459,7 +467,7 @@ do_stuck_records(){
   fi
   ok="$(cat "$STATE/last-ok" 2>/dev/null)"
   is_number "$ok" || ok="$(cat "$STATE/set-up" 2>/dev/null)"
-  if is_number "$ok" && [ $(( n - ok )) -ge "$OVERDUE" ] && [ $(( n - $(started) )) -ge "$WAKE_GRACE" ]; then
+  if is_number "$ok" && [ $(( n - ok )) -ge "$OVERDUE" ] && [ $(( n - $(started "$n") )) -ge "$WAKE_GRACE" ]; then
     last=""; [ "${outcome:-}" = failed ] && last=" The last pass said: ${reason:-nothing}."
     printf 'memory-backup-overdue\t-\t%s\t%s\n' "$ok" "no memory backup has finished in $(( (n - ok) / 3600 )) hour(s) although it runs every 5 minutes, so notes written since are not backed up.$last To run it now: claude-sync memory-backup"
   fi

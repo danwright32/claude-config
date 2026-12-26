@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L946. Ask a count as a GET of one row beside the exact count, never a HEAD request: a refused HEAD has no body, so the reason for the refusal is lost.
 - L940. A file only another system parses (a CI workflow) is dropped whole on one syntax error, so tests must parse it as that system does.
 - L938. A hand write to one field can fire automation that changes others: snapshot the whole record and its synced copies before, and compare after.
 - L932. CI that pulls container images anonymously from Docker Hub fails when Hub refuses the runner; pull from a mirror with no sign-in and scan for it.

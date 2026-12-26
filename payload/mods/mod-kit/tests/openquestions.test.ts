@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import {
+import { asSettled,
   bareIssuesIn,
   etDateOf,
   GO_TO_SLEEP,
@@ -50,6 +50,17 @@ test('a question is added as an open item, in place of None, before what follows
 test('a body with no section gets one, before its session line', () => {
   expect(withQuestion(['The bug.', '', SESSION].join('\n'), 'Keep it?')).toBe(['The bug.', '', '## Open questions', '', '- [ ] Keep it?', '', SESSION].join('\n'))
   expect(withQuestion('The bug.', 'Keep it?')).toBe(['The bug.', '', '## Open questions', '', '- [ ] Keep it?'].join('\n'))
+})
+
+test('his answer takes the place of what a session settled, and what a session settles never replaces his (#5715)', () => {
+  const of = (said: string) => ['B', '', '## Open questions', '', `- [x] Keep the old flag? (answered 2026-12-24 ET: ${said})`, '- [ ] Other?'].join('\n')
+  const settled = of(asSettled('Drop it'))
+  expect(settled).toContain('Drop it, settled without asking Dan)')
+  expect(withQuestion(settled, 'Keep the old flag?', { answer: 'Keep it', date: '2026-12-24' })).toBe(of('Keep it'))
+  expect(withQuestion(settled.replace(/\n/g, '\r\n'), 'Keep the old flag?', { answer: 'Keep it', date: '2026-12-24' })).toBe(of('Keep it').replace(/\n/g, '\r\n'))
+  expect(withQuestion(settled, 'Keep the old flag?', { answer: asSettled('Keep it'), date: '2026-12-25' })).toBe(settled)
+  expect(withQuestion(settled, 'Keep the old flag?')).toBe(settled)
+  expect(withQuestion(of('Keep it'), 'Keep the old flag?', { answer: asSettled('Drop it'), date: '2026-12-25' })).toBe(of('Keep it'))
 })
 
 test('an answer checks the item off, saying the answer and its date; asked again it changes nothing', () => {

@@ -1,12 +1,12 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { RETRY_WINDOW_MS, UNJUDGED_MAX, decidable, nextUnjudged, proceeded, unjudgedCard, unjudgedRefusal, type Unjudged } from '../hooks/unjudged.ts'
+import { COMMAND_WHAT, RETRY_WINDOW_MS, UNJUDGED_MAX, decidable, nextUnjudged, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from '../hooks/unjudged.ts'
 
 // An edit or command the area check could not judge (#4469): what each failure in a row leaves on
 // the list, and the words the hold is said in.
 
 const T = 1_000_000
-const fail = (over: Partial<{ key: string; agent: string | null; what: string; why: string; id: string }> = {}) => ({ key: '/w/app/src/a.ts\n', agent: null, what: 'Edit to src/a.ts', why: 'mod-kit did not answer', id: 'c1', ...over })
+const fail = (over: Partial<{ key: string; agent: string | null; what: string; why: string; id: string; command: string }> = {}) => ({ key: '/w/app/src/a.ts\n', agent: null, what: 'Edit to src/a.ts', why: 'mod-kit did not answer', id: 'c1', ...over })
 
 test('a first failure is held with one way on: send it again', () => {
   const r = nextUnjudged([], fail(), T)
@@ -83,4 +83,53 @@ test('the card says the check failed, never that the file is at fault, and what 
     reason: 'The area check could not judge this Edit to src/a.ts a second time (mod-kit did not answer). Nothing was decided about it.',
     safeWay: 'Wait a minute and send it again, unchanged, or decide it with the decide tool.',
   })
+})
+
+const NO_TOOL = (id: string) =>
+  ` If you have no mcp__area-check__decide tool, and one ToolSearch for it finds none, waiting and sending it again is your only way on: do not reach the same end with another command or tool. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (${id}), the call as you sent it and the reason above.`
+
+test("a subagent's call that could not be judged twice is told what an agent with no decide tool does, and the main session is not (#5706)", () => {
+  const twice = unjudgedRefusal({ ...fail({ id: 'c2', agent: 'ag1' }), at: T, times: 2 })
+  expect(twice.endsWith(`with your reason.${NO_TOOL('c2')}`)).toBe(true)
+  expect(unjudgedRefusal({ ...fail({ id: 'c3', agent: 'ag1' }), at: T, times: 3 }).endsWith(NO_TOOL('c3'))).toBe(true)
+  expect(unjudgedRefusal({ ...fail({ id: 'c2' }), at: T, times: 2 }).endsWith('with your reason.')).toBe(true)
+  expect(unjudgedRefusal({ ...fail({ agent: 'ag1' }), at: T, times: 1 })).not.toContain('If you have no')
+})
+
+test('a reader, or an agent whose type cannot be read, decides nothing on an edit that could not be judged, and may proceed on a command (#5706)', () => {
+  const edit = { ...fail({ id: 'c2', agent: 'ag1' }), at: T, times: 2 }
+  const command = { ...fail({ id: 'b2', agent: 'ag1', what: COMMAND_WHAT, command: 'shell:1' }), at: T, times: 2 }
+  const unkeyed = { ...fail({ id: 'b2', agent: 'ag1', what: COMMAND_WHAT }), at: T, times: 2 }
+  const rest = ', and this Edit to src/a.ts could not be judged, so no decision of yours lets it through: wait a minute and send it again, unchanged, and the check judges it then. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (c2), the call as you sent it and the reason it was held.'
+  expect(unjudgedReaderProblem(edit)).toBe(`A reader changes nothing in a repository${rest}`)
+  expect(unjudgedReaderProblem(edit, 'the agent list could not be read')).toBe(
+    `The area check could not read which type of agent you are (the agent list could not be read), so it holds you to the rule for a reader. A reader changes nothing in a repository${rest}`,
+  )
+  expect(unjudgedReaderProblem(command)).toBe(undefined)
+  expect(unjudgedReaderProblem(command, 'the agent list could not be read')).toBe(undefined)
+  expect(unjudgedReaderProblem(unkeyed)).toContain('this Bash command could not be judged, so no decision of yours lets it through')
+  expect(COMMAND_WHAT).toBe('Bash command')
+})
+
+test('the agent type read when a call that could not be judged is decided is kept with the decision, for the record of the pass (#5706)', () => {
+  const held = [{ ...fail({ id: 'c2', agent: 'ag1' }), at: T, times: 2 }]
+  expect(proceeded(held, 'c2', 'It only renames one local variable.', T + 1, { agentType: 'reader' })[0]?.proceed).toEqual({ reason: 'It only renames one local variable.', who: { agentType: 'reader' } })
+  expect(proceeded(held, 'c2', 'It only renames one local variable.', T + 1)[0]?.proceed).toEqual({ reason: 'It only renames one local variable.' })
+})
+
+test("a pass kept for one command is spent by that command alone: an edit of the file it named, or another command naming it, is counted and held, and ends the pass (#5706)", () => {
+  const reason = 'It only prints two lines of the file.'
+  const twice: Unjudged = { ...fail({ id: 'b2', agent: 'ag1', what: COMMAND_WHAT, command: 'shell:1' }), at: T, times: 2 }
+  const tied = proceeded([twice], 'b2', reason, T + 1, { agentType: 'reader' }, true)
+  expect(tied[0]?.proceed).toEqual({ reason, who: { agentType: 'reader' }, command: 'shell:1' })
+  const edit = nextUnjudged(tied, fail({ id: 'c3', agent: 'ag1' }), T + 2)
+  expect('entry' in edit && [edit.entry.times, edit.entry.proceed, edit.entry.id]).toEqual([3, undefined, 'c3'])
+  const other = nextUnjudged(tied, fail({ id: 'b3', agent: 'ag1', what: COMMAND_WHAT, command: 'shell:2' }), T + 2)
+  expect('entry' in other && [other.entry.times, other.entry.proceed, other.entry.command]).toEqual([3, undefined, 'shell:2'])
+  const same = nextUnjudged(tied, fail({ id: 'b3', agent: 'ag1', what: COMMAND_WHAT, command: 'shell:1' }), T + 2)
+  expect('passed' in same && same.passed.id).toBe('b2')
+  expect(same.list).toEqual([])
+  const untied = proceeded([twice], 'b2', reason, T + 1, { agentType: 'builder' })
+  expect(untied[0]?.proceed).toEqual({ reason, who: { agentType: 'builder' } })
+  expect('passed' in nextUnjudged(untied, fail({ id: 'c3', agent: 'ag1' }), T + 2)).toBe(true)
 })

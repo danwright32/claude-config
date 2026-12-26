@@ -14,18 +14,18 @@ later request. Measured over Slate interactive sessions, Oct 1 to 15: the reads 
 reflection file were 0.93% of every token read, and 8 of the 15 most expensive single outputs. So the
 file carries only what a reader must do, and everything below carries why.
 
-## The picker
-One multi select picker of at most four options, because more than one picker per review lost answers,
-and prose questions were never answered by selection. An option may cover several findings on one
-subject (claude-config#241): that is how more than four things leave the spool in one review. Dropping
-a group is a real answer for findings below the quality bar. Findings shown but left out of the picker
-are archived by the clear, never held over, which is why the review must say so. Only findings the
-review could not show stay pending, for the next review (claude-config#4323).
+## No picker since 2026-12-24 (claude-config#5715)
+The review used to offer its findings in one multi select picker, and Dan almost always took what was
+recommended. He asked for questions like that to stop, so the session files what is worth filing and
+says each issue, with its priority, categories and milestone, under "Decided for you", where he can
+correct any of them after. One issue may cover several findings on one subject (claude-config#241).
+Dropping a finding below the quality bar is still a real answer, and is said. What stays pending for the
+next review is a finding the review could not show (claude-config#4323), and a shown one that failed to
+file or waits on Dan, kept as a `kept` note. A `kept` note alone starts no review.
 
-## Priority, category, milestone shown in the picker
-Every issue needs all three (one PreToolUse gate, `require-issue-fields.sh`). Showing them in the
-picker lets Dan correct a choice before anything is filed, instead of opening GitHub to find out.
-`sev-*` and `severity:*` were retired; priority is the only urgency scale.
+## Priority, category, milestone
+Every issue needs all three (one PreToolUse gate, `require-issue-fields.sh`). `sev-*` and `severity:*`
+were retired; priority is the only urgency scale.
 
 ## Milestones
 A milestone is a feature, and its issues are what has to ship for it. The old rule that ad hoc filing
@@ -58,7 +58,7 @@ The findings file ends with the exact command that files the findings away, writ
 values the render read them with. A hand built clear keyed on a different spool file, both reported
 truthfully, and 138 records sat unfiled while the same findings came back every review
 (claude-config#287). Its last argument is the stamp of which records this review read, so findings
-harvested while the picker was open are not filed unread (claude-config#381). A clear files only the
+harvested while the review was filing are not filed unread (claude-config#381). A clear files only the
 calling session's records; other sessions' findings are marked seen and stay pending for them
 (claude-config#322), except one whose session has plainly gone, which is shown as yours to file
 (claude-config#326). A clear that prints nothing is itself a fault (claude-config#1011). A review
@@ -67,7 +67,7 @@ rest stay pending for the next review, and the clear says how many (claude-confi
 
 ## Folding in the reflection
 When both Stop hooks fire on one turn, two banners and two pickers crowded each other, so the
-reflection's points go into this review's second pass and one picker. A findings file the pointer
+reflection's points go into this review's second pass. A findings file the pointer
 names holds what subagents noticed, which the session cannot rediscover, hence the sweep reads it.
 
 ## The Goal accomplished box, as the last step

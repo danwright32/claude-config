@@ -203,6 +203,10 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   # Bytecode off for whatever the suite runs, as the runner does (claude-config#2751); a suite whose
   # check is about bytecode unsets it after arming.
   suite_isolation_no_bytecode
+  # And none of git's repository settings, so a suite run alone from a git hook makes its fixture
+  # checkouts in their own folders, not in the hook's repository (claude-config#5058). A suite about
+  # them sets its own after arming.
+  suite_isolation_no_git_repo
   if ! suite_isolation_complete; then
     isolated="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-suite-work.isolated.XXXXXXXX" 2>/dev/null)" || isolated=""
     suite_isolate "$isolated" unset || {

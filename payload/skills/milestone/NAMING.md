@@ -108,7 +108,8 @@ It is exempt from the approval rule: `ensure-milestone.sh` creates it without as
 because choosing it is not a decision anyone needs to make. Requiring approval there
 is what caused the original problem, a session inventing a milestone on the spot to
 satisfy the gate. The exemption is an exact title match, so `Ungrouped work and
-other things` is an ordinary title and still needs approval.
+other things` is an ordinary title, created only with `--create-approved`
+("Who creates a milestone" says who may give it).
 
 Its progress bar never completes. That is expected: it is a holding pen, not a
 feature. And because it never completes, closing it is easy to do by accident: anyone
@@ -138,8 +139,9 @@ order:
    feature's name often does not mention the subject.
 2. **A new milestone**, when **2 or more issues would go into it at once.** Count
    the new issues being filed together plus the issues already in `Ungrouped` that
-   would be moved into it. Requires Dan's approval, which for the end of turn review
-   is his selecting it in the picker.
+   would be moved into it. For the issues a session files itself, Dan approved this once
+   for all (2026-12-24, #5715: sessions file issues without asking), so say the new
+   milestone under "Decided for you". Any other new milestone needs his approval.
 3. **`Ungrouped`**, for a genuinely standalone bug or chore with no siblings and no
    feature.
 
@@ -158,8 +160,8 @@ since `--create-approved` is no longer enough on its own. A deliberately empty
 milestone (`--for-issues 0`, which `/milestone` uses to create a container before
 its issues exist) is allowed and announces itself.
 
-If the resolver exits 5, the title matches nothing and creating was not approved:
-either the cluster is real and needs approval first, or the answer is `Ungrouped`.
+If the resolver exits 5, the title matches nothing and `--create-approved` was not given:
+either the cluster is real, as choice 2 above says, or the answer is `Ungrouped`.
 
 ### Resolving a milestone
 
@@ -195,10 +197,10 @@ means it could not read the repo, which is a different answer from finding nothi
 and it never prints a count in that case.
 
 Then resolve through the helper, which reuses a match, refuses to create a near
-duplicate, and never creates without approval (except the catch-all):
+duplicate, and never creates without `--create-approved` (except the catch-all):
 
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>"                    # reuse only
-    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>" --create-approved --for-issues <n>  # after approval, n >= 2
+    bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "<title>" --create-approved --for-issues <n>  # a real cluster, n >= 2
     bash ~/.claude/skills/milestone/ensure-milestone.sh "<owner/name>" "Ungrouped"                  # catch-all, no approval
 
 Pass the exact title it reports on the `MILESTONE-TITLE` line to
@@ -281,32 +283,10 @@ re-run, and it reports any leftover rival labels without deleting them:
 
 ### Who picks the level
 
-This is the part that is easy to get wrong, so it is explicit.
-
-**When Dan reported it himself**, meaning he was looking at the product, noticed
-something, and told you about it: **ask him**. Use an `AskUserQuestion` picker and
-put the meaning of each level in its option description, so the scale is in front of
-him as he chooses rather than something he has to remember. Do not guess on his
-behalf and do not ask in prose.
-
-A picker holds at most 4 options, so offer p0, p1, p2 and p3, and say in the
-question text that p4 (someday, maybe never) is available under Other. Those four
-are the realistic range for something he just noticed.
-
-    Question: "How urgent is this? (p4, someday, is available under Other)"
-      priority-p0   Broken now, drop everything
-      priority-p1   Important, do next
-      priority-p2   Normal, the default for real work
-      priority-p3   Nice to have
-
-Ask once per batch, not once per issue: if he reported three things in one message,
-one picker per issue is worse than a single pass where each option is an issue and
-he sets the level for each.
-
-**When you found it yourself**, meaning an audit, a sweep, the end of turn issue
-review, or something you noticed while working: **choose the level yourself** and
-say in one line which you chose and why. Do not make him arbitrate a backlog item
-he has not seen. Default to `priority-p2` unless there is a reason to go up or down.
+**You do, whoever noticed it** (Dan, 2026-12-24, #5715: sessions file issues without
+asking). Say the level in one line under "Decided for you", so he can change it after.
+Default to `priority-p2` unless there is a reason to go up or down, and take what he
+said about urgency as that reason when he reported it himself.
 
 ### The retired scales
 
@@ -317,6 +297,53 @@ issue carrying only a severity said nothing about when it would be done.
 Do not apply them to new issues. Do not delete the existing ones without asking:
 removing a label strips it from every issue that carries it, so that is Dan's call.
 `ensure-priority-labels.sh` reports any it finds.
+
+## Already filed, or already turned down
+
+Dan no longer sees an issue before it is filed (claude-config#5715), so he cannot say no to the same
+one twice. A sweep that files what it finds (an audit, a bug bash, an architecture pass), the end of
+turn review, the reflection and the morning's filing of overnight proposals all find a thing again. So before any of
+them files, in every repository it is about to file in, it reads what he turned down there:
+
+    gh issue list --repo "<owner/name>" --state closed --search 'reason:"not planned"' --limit 1000 --json number,title > "<scratchpad>/turned-down.json"
+    gh api "repos/<owner/name>/issues?state=closed&sort=updated&direction=desc&per_page=100" --jq '.[] | select(.pull_request == null and .state_reason == "not_planned") | {number, title}'
+
+The first goes to a file in the scratchpad, to be searched there, since a long list is cut short on
+screen. The second is for an issue closed just now, which GitHub's search can miss.
+
+An issue there covers the finding: do not file it, and name that issue where the filed ones are listed.
+
+A sweep also reads every open issue, and the closed ones carrying the label it files under, because its
+whole last run may be there. Send each list to a file in the scratchpad and search it there, since a long one
+is cut short on screen:
+
+    gh issue list --repo "<owner/name>" --state open --limit 5000 --json number,title,body > "<scratchpad>/open-issues.json"
+    gh api --paginate "repos/<owner/name>/issues?state=closed&labels=<that label>&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body, state_reason}' > "<scratchpad>/closed-issues.json"
+
+- An open issue covers it: do not file it, and name that issue in the report.
+- One closed as `completed` covers it: file it only where the code shows the problem is back, with the
+  closed issue's number in the body.
+
+A list that comes back at exactly its limit is cut short: say so.
+A read that fails is not an empty list: file nothing in that repository, say so, and keep the
+findings.
+
+## In a public repository
+
+A session files its own issues without asking (Dan, 2026-12-24, claude-config#5715), and an issue in
+a public repository is read by anyone. Closing it, or editing it, takes nothing back. So before
+filing a finding that would show a stranger a way into a running system, somebody's data, or a law
+being broken, or one that rests on another repository, read who can see the one it is filed in:
+
+    gh repo view "<owner/name>" --json visibility --jq .visibility
+
+Unless it answers `PRIVATE` or `INTERNAL`, a failed read included, leave a finding of the first three
+kinds out of the issues, keep it in the report, and ask Dan before publishing it, with metadata
+`needs` `cannot-be-undone` and `does` the label of the answer that publishes it. Every other finding is filed without asking.
+
+An issue filed there names no other repository that is not public, and none of its paths, its code
+or its company. Where a finding or its fix rests on one, describe the pattern in general words in the
+issue, and keep the name and the path for the report.
 
 ## What is enforced, and how to override it
 

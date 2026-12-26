@@ -91,10 +91,10 @@ describe('the block', () => {
       .replace('<why, in one line>', 'It fits on one line.')
     expect(questionFaults(JSON.parse(filled) as Record<string, unknown>)).toEqual([])
   })
-  test('a proposed issue and lesson are noted with the fields the morning pickers read (#837)', () => {
+  test('a proposed issue and lesson are noted with the fields the morning session reads (#837)', () => {
     expect(RULES).toContain('a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text)')
     expect(RULES).toContain('a lesson (kind lesson, with the rule word for word as its text)')
-    expect(RULES).toMatch(/offered to Dan in the morning; never file issues, add lessons or ask him/i)
+    expect(RULES).toMatch(/the morning session files the proposed issues worth filing and offers Dan the lessons; never file issues, add lessons or ask him/i)
   })
   test('says which issue is held, and writes a heartbeat naming it', () => {
     const r = decideStop(input({ claim: held() }))

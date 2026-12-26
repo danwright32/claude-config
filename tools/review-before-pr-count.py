@@ -767,20 +767,11 @@ def pr_figures(pulls, start, end, fetch):
 
 
 def base_merge(headline, base):
-    """Is this the headline git or GitHub writes on a merge that brings the base branch into the
-    pull request's branch? Such a commit comes from the base moving, which no order of review
-    changes, so the second share leaves it out. A rebase onto the base leaves no such mark and is
-    in both.
-
-    A session that merges the base by hand words it "Merge <base> into ..." or, where it settled a
-    conflict, "Merge <base>, with ...", and those are read the same way (claude-config#5136). The
-    base's name must be the whole word after Merge, and one of those two continuations must
-    follow it: "Merge main" alone, or a branch whose name begins with the base's, is not one."""
     if not isinstance(headline, str) or not isinstance(base, str) or not base:
         return False
     name = re.escape(base)
     return re.match(r"Merge (?:branch '%s'|remote-tracking branch '(?:origin|upstream)/%s'|"
-                    r"branch '%s' of \S+|\S+/%s)(?: into |$)|Merge %s(?: into |, with )"
+                    r"branch '%s' of \S+|\S+/%s)(?: into |$)|Merge %s(?: into |, with |: | after )"
                     % (name, name, name, name, name), headline) is not None
 
 

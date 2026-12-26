@@ -2,7 +2,8 @@ import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, mutationFields } from './mod-kit/apimerge.ts'
 import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
-import { resolveDir, syncCall } from './overnight.ts'
+import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
+import { FILE_COMMIT } from './nightbans.ts'
 import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
@@ -38,9 +39,8 @@ import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from '.
 
 /**
  * One mergeOnly entry: `mergeDeploys` true when a merge itself deploys, `unknown` when the file does
- * not say. Only false lets a merge run overnight. `adminMerge`, present only as "green-pinned", lets
- * an admin merge of a PR pinned to a head commit GitHub shows green run overnight (#2125,
- * adminmerge.ts); absent, every admin merge is refused. `deployingMerge`, present only as
+ * not say. Only false lets a merge run overnight. `adminMerge`, present only as "green-pinned", is
+ * still read from older files and changes nothing (#4583). `deployingMerge`, present only as
  * "green-pinned" and only beside `mergeDeploys: true`, lets a merge that deploys run overnight in a
  * pinned form (#4920, `pinnedFormOf`); absent, a merge that deploys is never made overnight.
  * `deployChecks`, present beside every `deployingMerge` and nowhere else, names the checks on the
@@ -305,11 +305,6 @@ const pushToDefault = (args: string[], where: Where): string | undefined => {
   return undefined
 }
 
-/**
- * The two ways a merge can be sent that something else holds to a pinned head commit and its
- * checks: the merge helper, which pins every merge it sends and sends a bypass merge only after its
- * own gates, and a typed admin merge, which the overnight write rule hands to judgeAdminMerge.
- */
 export type PinnedForm = 'helper' | 'admin'
 /**
  * Which pinned form a command is, or undefined for neither. The helper's own gates are what hold a
@@ -394,13 +389,18 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
         const unread = unreadDefault(where)
         if (ref && defaultsOf(where).includes(ref)) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API`, repo: at })
         else if (ref && unread !== undefined) out.push({ kind: 'push-default', what: `move ${ref} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
+        if ((method === 'PUT' || method === 'DELETE') && FILE_COMMIT.test(endpoint)) {
+          const branch = a.api.input ? undefined : (a.api.fields.filter(f => f.startsWith('branch=')).pop()?.slice('branch='.length) ?? '')
+          if (branch === undefined || /[$`]|^@/.test(branch)) out.push({ kind: 'push-default', what: 'commit a file through the GitHub API to a branch that could not be read, which can be the default branch', repo: at })
+          else if (branch === '' || defaultsOf(where).includes(strip(branch))) out.push({ kind: 'push-default', what: `commit a file to ${branch ? strip(branch) : 'the default branch'} through the GitHub API`, repo: at })
+          else if (unread !== undefined) out.push({ kind: 'push-default', what: `commit a file to ${branch} through the GitHub API from a checkout whose default branch could not be read (${unread})`, repo: at })
+        }
       }
     }
   }
-  // The config repository's deploy step (#1106): the install that makes a merge live, judged in the
-  // repository the clone it runs from is (dirsOf), as any deploy is. Phase 3 refuses a pull from any
-  // copy but the live sync clone, and every other claude-sync write.
-  if (syncCall(words)?.sub === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
+  const synced = syncCall(words)?.sub
+  if (synced === 'pull') out.push({ kind: 'deploy', what: 'run claude-sync pull, which installs the config' })
+  else if (synced !== undefined && SYNC_INSTALLS_OR_SENDS.has(synced)) out.push({ kind: 'deploy', what: `run claude-sync ${synced}, which installs or sends the config` })
   const deploys = deployWith(words)
   if (deploys) out.push({ kind: 'deploy', what: deploys })
   else {
@@ -620,35 +620,6 @@ export const closedSentence = (night: NightRepos): string => {
   if (night.listWhy) return ` Merging and deploying are off for every repository tonight: ${night.listWhy}.`
   if (!night.closed.length) return ''
   return ` No merge and no deploy tonight in ${night.closed.map(c => `${c.repo} (${c.why})`).join('; ')}.`
-}
-
-/**
- * Why a comment or a new issue posted from a folder that is no checkout is refused tonight (#4382),
- * or undefined to allow it: only a night worker posts that way, and only to a repository the night
- * holds open, one that may deploy or may merge. A repository open for a merge is open for a comment,
- * whatever a merge there does, so `mergeDeploys` is not weighed.
- */
-export const postRefusal = (night: unknown, worker: boolean, repo: string): string | undefined => {
-  if (!worker) return "this session is not one of the night's workers"
-  const policy = policyOf(night, repo)
-  return policy.kind === 'closed' ? policy.why : undefined
-}
-
-/** The repositories open tonight, as the lists spell them: every one `postRefusal` allows a worker. */
-export const openTonight = (night: unknown): string[] =>
-  isNight(night) ? [...night.mayDeploy, ...night.mergeOnly.map(e => e.repo)].filter(repo => policyOf(night, repo).kind !== 'closed') : []
-
-/**
- * The workers standing in no checkout, as one line for /sleep's answer, or empty for none (#4382):
- * what they can write to GitHub tonight and where, read from the same lists the refusal reads.
- */
-export const noCheckoutSaid = (who: string[], night: unknown): string => {
-  if (!who.length) return ''
-  const open = openTonight(night)
-  const can = open.length
-    ? `The only GitHub writes made from there are a comment on an issue or a pull request and a new issue, each naming its repository with --repo, in: ${open.join(', ')}.`
-    : 'No repository is open tonight, so nothing can be written to GitHub from there.'
-  return ` In no checkout tonight: ${who.join('; ')}. ${can}`
 }
 
 /**

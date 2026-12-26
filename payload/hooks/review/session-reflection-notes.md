@@ -13,16 +13,18 @@ of every token read in Slate interactive sessions, Oct 1 to 15.
 
 ## The three ways to act
 Listing worries without acting on them left Dan to do the checking. So a point Claude can settle with
-read only tools is settled before printing, and only a real problem is reported; a quick choice
-becomes a picker so it is settled this turn; anything only Dan can do comes with concrete steps.
+read only tools is settled before printing, and only a real problem is reported; a choice that
+can be undone takes the recommendation and is listed under "Decided for you"; anything only Dan can do comes with concrete steps.
 
-## Always a picker
+## Always a picker, where it needs him
 Dan answers by selecting. Open questions left in prose went unanswered, including ones asked earlier
-in the same reply, so any open choice ends the turn as a picker.
+in the same reply, so any open choice that needs him ends the turn as a picker.
 
 ## Side effects need a go ahead
-The reflection may only run read only checks on its own. Writing, installing, deploying or pushing
-from a reflection would act without the approval the main flow requires.
+The reflection may run read only checks on its own, and file an issue for new work it thought of:
+an issue can be closed again, so it needs no approval (#5715), except where "In a public repository"
+in NAMING.md holds it for him: closing an issue there takes back nothing a stranger has read. Installing, deploying or pushing from
+a reflection would act without the approval the main flow requires.
 
 ## Plain language, numbering, no dashes
 Dan reads as a product manager; numbered points let him refer to any item; the dash rule is the
@@ -30,7 +32,7 @@ global writing rule, and a rule contradicted by the prose around it loses to the
 
 ## Folding into the issue review
 When both Stop hooks fire on one turn, the reflection hands its points to the issue review's second
-pass, so there is one banner and one picker.
+pass, so there is one banner.
 
 ## The Goal accomplished box, when there is no /goal
 With no /goal, the box (mods/goal-box) shows only when the session calls its tool, and nothing
