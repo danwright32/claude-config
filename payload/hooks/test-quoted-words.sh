@@ -54,6 +54,7 @@ chmod +x "$TMPROOT/bin/python3" "$TMPROOT/bin/gh"
 # The publish gate says a notice once a session, on whatever command comes first. It is stamped
 # as said, so no row's answer is that notice.
 export WN_SCRIPTS_NOTICE_DIR="$TMPROOT/notice"
+export DB_STANDING_OFF=1
 mkdir -p "$WN_SCRIPTS_NOTICE_DIR" && : > "$WN_SCRIPTS_NOTICE_DIR/s1"
 
 # The hooks that have no row, each with why. A hook in neither list fails the suite.

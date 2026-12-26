@@ -43,18 +43,10 @@ export type WakeFindings = { hits: string[]; unmeasured: string[]; checked: stri
  * issue, so the report says it once, in one line under Done, and the morning puts no picker to him.
  */
 export type Filed = { repo: string; issue: number; title: string }
-/**
- * #3273: every kind of row the check puts to Dan ("Done overnight, check it", one picker a kind),
- * each looked at on Dan's reasoning for filed issues: a row stays only where something is left for
- * him to decide. Every row is written with one of these leads, and test-sleep-report.sh fails on one
- * that is not, so a new kind is decided on here before it reaches the morning.
- */
 export const ROW_KINDS = {
   // Only one that needs him: filed without a required field, in a repository no session worked
   // tonight (a public one is seen by other people), or with the title of an open issue there.
   issue: 'Issue created overnight',
-  // The night's own work and changes from his own accounts are left out above, so what is left is
-  // another person's change or the milestone itself, which the overnight rules refuse.
   milestone: 'Milestone touched overnight',
   // Kept as they were: whether either can be dropped is Dan's to say (#3273). The
   // overnight rules refuse a write to LESSONS.md, but a night's merge of a branch written in the day,

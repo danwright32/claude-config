@@ -66,6 +66,7 @@ export type PairTally = {
   noResult: number
 }
 export type Tallies = {
+  standing: { count: number; bigger: number; met: number; short: number; results: number }
   since: number | undefined
   now: number
   files: Record<keyof Records, { state: Source['state']; why?: string; lines: number; unread: number }>
@@ -138,7 +139,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (list === undefined) steps.set(session, [s])
     else list.push(s)
   }
-  const picks = new Map<string, { t: number; k: KindOfWork; f: WhatItIsFor; picked: string; recommended: unknown }>()
+  const picks = new Map<string, { t: number; k: KindOfWork; f: WhatItIsFor; picked: string; recommended: unknown; standing: boolean }>()
   const results = new Map<string, { t: number; verdict: unknown }>()
   const offeredInPlace = new Map<string, string>()
   const answeredOffers = new Set<string>()
@@ -159,6 +160,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   let seeded = 0
   let loaded = 0
   let switchedOff = 0
+  let standingResults = 0
   const letThrough = { asleep: 0, seeding: 0, other: 0 }
   let crossed = 0
   let errors = 0
@@ -211,7 +213,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       }
       if (kind === 'declined') {
         if (inWindow(t)) declined.set(pairKey(l.kindOfWork, l.whatItIsFor), (declined.get(pairKey(l.kindOfWork, l.whatItIsFor)) ?? 0) + 1)
-      } else if (offer !== undefined && !picks.has(offer)) picks.set(offer, { t, k: l.kindOfWork, f: l.whatItIsFor, picked: text(l.picked) ?? '', recommended: l.recommended })
+      } else if (offer !== undefined && !picks.has(offer)) picks.set(offer, { t, k: l.kindOfWork, f: l.whatItIsFor, picked: text(l.picked) ?? '', recommended: l.recommended, standing: l.by === 'standing' })
     } else if (kind === 'claimed') {
       if (subject !== undefined && offer !== undefined) step(session, { t, n: n++, what: 'claimed', subject, offer })
     } else if (kind === 'exempt') {
@@ -243,7 +245,9 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
       const id = text(l.owed)
       if (id !== undefined) answered.add(id)
       const advised = text(l.recommended)
-      if (advised !== undefined && inWindow(t)) {
+      if (l.by === 'standing') {
+        if (inWindow(t)) standingResults += 1
+      } else if (advised !== undefined && inWindow(t)) {
         const followed = text(l.chose) === advised
         recommended.answered += 1
         if (followed) recommended.followed += 1
@@ -379,6 +383,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     if (inWindow(pick.t)) offeredAgain += 1
   }
 
+  const standing: Tallies['standing'] = { count: 0, bigger: 0, met: 0, short: 0, results: standingResults }
   const pairs = new Map<string, PairTally>()
   const pairOf = (k: KindOfWork, f: WhatItIsFor): PairTally => {
     const key = pairKey(k, f)
@@ -391,6 +396,16 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
   }
   for (const [offer, pick] of picks) {
     if (!inWindow(pick.t)) continue
+    if (pick.standing) {
+      standing.count += 1
+      if (pick.picked === 'bigger') {
+        const verdict = results.get(offer)?.verdict
+        standing.bigger += 1
+        if (verdict === 'met') standing.met += 1
+        else if (verdict === 'short') standing.short += 1
+      }
+      continue
+    }
     if (pick.picked === 'none-bigger-confirmed') pairOf(pick.k, pick.f).noneBigger += 1
     else if (pick.picked === 'asked' || pick.picked === 'bigger') {
       const p = pairOf(pick.k, pick.f)
@@ -444,6 +459,7 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
     holds,
     wouldHold,
     offers,
+    standing,
     pairs: [...pairs.values()].sort((a, b) => b.asked + b.bigger + b.noneBigger - (a.asked + a.bigger + a.noneBigger) || pairingName(a).localeCompare(pairingName(b))),
     unlabeled,
     released,
@@ -545,6 +561,9 @@ export const reviewLines = (t: Tallies): string[] => {
     )
   }
   if (t.unlabeled > 0) out.push(`  ${many(t.unlabeled, 'answer')} carried a label outside the two lists, or no pick, and ${t.unlabeled === 1 ? 'is' : 'are'} in no pairing.`)
+  if (t.standing.count > 0)
+    out.push(`  Decided by his standing answer: ${t.standing.count}. Of ${many(t.standing.bigger, 'bigger one')}: ceiling met ${t.standing.met}, short ${t.standing.short}, no verdict yet ${t.standing.bigger - t.standing.met - t.standing.short}.`)
+  if (t.standing.results > 0) out.push(`  Questions on a result decided by his standing answer: ${t.standing.results}.`)
   out.push(`  Left out of the picks: ${many(t.released, 'release')}, ${t.seeded.measured ? many(t.seeded.count, 'seeded pass', 'seeded passes') : 'seeded passes not measured (nothing writes a line for one yet)'}, ${many(t.offeredAgain, 'pick')} whose job was offered again.`)
 
   out.push('', 'Exemptions')

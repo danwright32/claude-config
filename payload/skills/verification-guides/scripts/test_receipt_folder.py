@@ -1254,6 +1254,9 @@ USES = {
     ("cut_off_and_leave", "within"): "hands the folder on to the function of the harness named beside it, under a time"
                                      " limit",
     ("drive", "dict"): "tells the drive helper where to leave its pictures",
+    ("out", "within"): "hands the folder on to kill_started under a time limit, which reads only the run's own folder",
+    ("run_project_command", "threading.Thread"): "hands the folder to keep_lineage, which reads and writes only the"
+                                                 " record of parents in the run's own folder",
 }
 # The same for the run's worktree. `start` reads the project's files there before anything of the
 # project has run; after that it is where commands are run, and a path that is looked at and
@@ -1290,7 +1293,8 @@ OTHER_LOCKS = {
 # The skill's other files, as the harness imports them, and what of theirs the harness may call
 # that reads a file, each with what it reads. Anything else of theirs that is not listed under
 # NO_FILE or ONLY_IN fails here until it is put in a list.
-SIBLINGS = {"run_session.py": ("v", "shots", "kernel_readings"), "egress.py": ("v", "kernel_readings"),
+SIBLINGS = {"run_session.py": ("v", "shots", "kernel_readings", "os_clock"),
+            "egress.py": ("v", "kernel_readings", "os_clock"),
             "screenshots.py": ("v",), "verification.py": (), "merge_check.py": ("v", "shots")}
 ELSEWHERE = {
     "v.load_areas": "the project's areas.json: in the worktree as start makes it, before anything is served, or"
@@ -1318,12 +1322,15 @@ ELSEWHERE = {
     "shots.shoot": "the run's own record, read by load_record, for its areas, and whether each picture a drive call"
                    " was asked for is there, looked for through picture; compare shoots the base run with it",
     "kernel_readings.kernel_reading": "this Mac's own measurements of its kernel's connection log",
+    "os_clock.on_wall": "the system's own clock, where the machine keeps one in /proc (its stat and uptime files, or"
+                        " the folder a test names in their place): never a file of a run",
+    "os_clock.on_wall_by": "the same",
 }
 NO_FILE = ("v.fail", "v.utc_now", "v.receipt_dir", "v.VerificationError", "v.machine_name", "v.area_names",
            "v.parse_areas", "v.serves", "v.sets_up", "v.bucket", "v.comment_records", "v.done_when_items", "v.first_line",
            "v.parse_guide", "v.record_digest", "v._glob_problem", "v._iso", "v._points", "v._utc_seconds",
            "v.egress_method", "v.names_this_machine", "v.quoted", "v.app_json", "v.read_capped", "shots.parse_block",
-           "shots.ui_areas", "shots.required_shots", "shots.label")
+           "shots.ui_areas", "shots.required_shots", "shots.label", "os_clock.Unread")
 # What says where every receipt folder is, with the only functions that may ask: a path built from
 # one of these reaches a receipt folder by none of the names the scan follows.
 ONLY_IN = {

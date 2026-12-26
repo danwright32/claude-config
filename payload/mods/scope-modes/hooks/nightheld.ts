@@ -54,7 +54,6 @@ export const ASLEEP_DELIVERY = `Dan is asleep, so hand him nothing tonight: publ
 
 /** One call held while asleep: its row, and the call as it was made, to be made again at wake. */
 export type HeldDelivery = { label: string; call: string }
-/** A merge, deploy or push the night's lists refused in this session (#1285): put to Dan at wake. */
 export type HeldMerge = HeldDelivery & { why: string }
 
 /** A morning this session put to Dan (#1383): its night's generation (null when not known) and the held calls it carried. */

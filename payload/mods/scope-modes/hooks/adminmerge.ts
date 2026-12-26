@@ -1,26 +1,5 @@
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ADMIN_MERGE, deploysPinned, policyOf } from './mergedeploy.ts'
-
-// Sleep mode (#2125): the one admin merge allowed overnight. In a repository whose main branch needs
-// an approval only Dan can give, every merge is by admin, and an admin merge skips no check as long
-// as it lands only the commit GitHub shows green. So `gh pr merge --admin` is allowed overnight only
-// when all of these hold, and refused everywhere else, as before:
-//
-// - the repository's mergeOnly entry in mods/sleep-repos.local.json says "adminMerge": "green-pinned",
-//   as settled at bedtime, and phase 7 lets it merge tonight (not closed, not waiting, a merge there
-//   does not deploy); or that entry says a merge there deploys and "deployingMerge": "green-pinned",
-//   where a merge runs overnight only in a form held to its checks, which this one is;
-// - the command is a squash, names one PR by number or link, and pins its full head commit with
-//   exactly one --match-head-commit, carrying no other flag than a subject, a body and the repository;
-// - GitHub shows that PR open, not a draft, its head still the pinned commit, and on that commit every
-//   check its base branch requires (rulesets and classic protection both) passed, with no other check
-//   failing or still running.
-//
-// Whatever cannot be read or verified is refused (L42, L98): GitHub not answering, an answer of the
-// wrong shape, a list GitHub cut short, and a base branch that requires no check at all.
-// --match-head-commit makes GitHub itself refuse the merge if the head moves after these reads.
-//
-// Pure: GitHub is asked through `api`, which register.ts runs as `gh api <endpoint>`.
+import { deploysPinned, policyOf } from './mergedeploy.ts'
 
 /** One GitHub REST read: its parsed JSON, or why it could not be had. */
 export type GhJson = (endpoint: string) => Promise<{ json: unknown } | { why: string }>
@@ -44,7 +23,6 @@ export const ghApiOf = (run: (argv: string[]) => Promise<Ran>): GhJson => async 
 }
 
 const SHA = /^[0-9a-f]{40}$/i
-// How a command names one PR, by number or by link; requiredlabel.ts reads the same two (#3439).
 export const NUMBER = /^[1-9]\d{0,9}$/
 // A PR link: the number is read here, the repository it names only by mod-kit's link reader
 // (#961), handed in to judgeAdminMerge as `linkRepo`.
@@ -167,42 +145,22 @@ const statusReports = (json: unknown): Report[] | { short: true } | null => {
   return o.total_count > out.length ? { short: true } : out
 }
 
-/**
- * Why the night's lists refuse an admin merge in `repo`, or undefined when they allow one: the
- * repository is not closed tonight, is merge only, and either a merge there does not deploy and its
- * entry says adminMerge, or a merge there deploys and its entry says deployingMerge. Nothing about
- * the command or GitHub is read. It is the first thing judgeAdminMerge
- * asks, and all that the merge helper asks of sleep mode before the bypass merge it sends itself,
- * which no hook sees (hooks/lib/merge-when-ready.sh, through hooks/lib/sleep-admin-merge.mjs,
- * claude-config#3534), so a typed admin merge and the helper's are held to this one judgement.
- */
 export const adminMergeNightRefusal = (night: unknown, repo: string): string | undefined => {
   const policy = policyOf(night, repo)
   const what = `admin merge a PR in ${repo}`
   if (policy.kind === 'closed') return `${what}, and ${policy.why}, so tonight it neither merges nor deploys`
-  const off = `${what}, which does not allow admin merges overnight (adminMerge on its mergeOnly entry in mods/sleep-repos.local.json)`
-  if (policy.kind !== 'merge-only') return off
-  // Where a merge deploys, the entry's deployingMerge is the whole opt in (#4920): it already says
-  // a pinned, green merge may run there, so no adminMerge is asked for beside it.
-  if (deploysPinned(policy)) return undefined
+  if (policy.kind === 'deploy' || deploysPinned(policy)) return undefined
   if (policy.mergeDeploys === true) return `${what}, where a merge deploys, so it is never merged overnight`
   if (policy.mergeDeploys !== false) return `${what}, where whether a merge deploys is not recorded, so it is never merged overnight`
-  if (policy.adminMerge !== ADMIN_MERGE) return off
   return undefined
 }
 
-/**
- * Why an admin merge is refused tonight in `repo` (the repository the overnight write rule resolved
- * it to), or undefined when it may run. `night` is the sleep record's lists, as settled at bedtime.
- */
 export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string, api: GhJson, linkRepo: LinkRepo): Promise<string | undefined> => {
   const byLists = adminMergeNightRefusal(night, repo)
   if (byLists !== undefined) return byLists
 
   const p = pinned(g)
   if ('refuse' in p) return p.refuse
-  // A link names its own repository, which must be the one judged (the write rule reads it too),
-  // and must be exactly that repository's link to the PR, nothing more under it.
   if (p.link !== undefined) {
     const linked = await linkRepo(p.link).catch(() => null)
     const exact = linked !== null && [`${LINKED}${linked}/pull/${p.pr}`, `${LINKED}${linked}/pull/${p.pr}/`].includes(p.link)

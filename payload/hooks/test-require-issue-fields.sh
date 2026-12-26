@@ -152,7 +152,6 @@ denies "a level only in the title"    "gh issue create --title \"priority-p1 thi
 denies "a level only in the body"     "gh issue create --title \"T\" --body \"should be priority-p1\" $M $C"
 says   "names the priority rule"      "a priority label" "gh issue create --title \"T\" $M $C"
 says   "priority fix shows the scale" "broken now, drop everything" "gh issue create --title \"T\" $M $C"
-says   "priority fix says who picks"  "AskUserQuestion" "gh issue create --title \"T\" $M $C"
 says   "priority fix names the helper" "ensure-priority-labels.sh" "gh issue create --title \"T\" $M $C"
 says   "priority fix retires severity" "sev-*" "gh issue create --title \"T\" $M $C"
 
@@ -178,6 +177,7 @@ says   "category fix says not fixed"  "not a fixed list" "gh issue create --titl
 says   "all four named together"      "a milestone, a priority label, a category label, an Open questions section" 'gh issue create --title "T"'
 says   "counts one issue"             "file 1 issue" 'gh issue create --title "T"'
 says   "counts two issues"            "file 2 issues" 'gh issue create --title "A" && gh issue create --title "B"'
+says   "says the session picks the level"  "YOU PICK IT, whoever noticed" 'gh issue create --title "T"'
 says   "lists all four overrides"     "SKIP_MILESTONE_CHECK=1 / SKIP_PRIORITY_CHECK=1 / SKIP_CATEGORY_CHECK=1 / SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" 'gh issue create --title "T"'
 says   "points at the shared rule"    "NAMING.md" 'gh issue create --title "T"'
 says   "only the failing override"    "SKIP_CATEGORY_CHECK=1 <the same command>" "gh issue create --title \"T\" $M $P $Q"

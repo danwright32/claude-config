@@ -289,7 +289,9 @@ The work's GitHub organisations are never named in this repository (#1568), whic
 lesson's provenance is `name#123`, never `owner/name#123`, and a fixture invents its owner.
 `hooks/lib/work-names.py` is the one scanner for them. It holds the two organisation names only as
 sha256 hashes, and on a Mac with the dev update registry also checks the owner of every repository
-in it. It never prints a name it found, only where. It runs over the whole tree before every push
+in it. It never prints a name it found, only where. The one place a name is let through is a
+repository's own line in the list of repositories whose opening hold is on
+(`payload/hooks/lib/pr-opening-hold.tsv`, Dan's decision of 2026-12-23, under "The hold" below). It runs over the whole tree before every push
 and in CI (`tests/test-work-names-tree.sh`), and over what every send is about to publish: a send
 carrying a name is refused, naming the file and line, until it is gone. A send that cannot run the
 scanner is refused as well (#1621): python3 missing, the files it would publish not listable, or
@@ -2335,7 +2337,8 @@ itself, and the session hears again when a send gets through. So are a push GitH
 or a sync pull request that could not be opened or read (`send-blocked`) and a sync pull request that failed or has waited past two hours (`sync-pr-failed`,
 `sync-pr-waiting`, #4675), each said once and again when it clears; commits that have not reached
 the shared repo for any other reason are `sending`, read from the clone itself, so they are reported
-however the run that left them ended. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
+however the run that left them ended. A red cost trend alarm on main (`trend-alarm`, #5725) stops
+nothing and is said the same way, once and again when it is no longer red. A record that is there and cannot be read, a stretch whose start cannot be read, and a clone
 too old to have the command are each said once in their own words, never read as a healthy sync.
 It asks nothing of the network and takes no lock: measured 2026-09-17, about 70ms per prompt with
 one clone to ask, and 16ms on a Mac with no automatic sync installed, where there is nothing that
@@ -4112,7 +4115,7 @@ only where this Mac's dev update registry names an announcements channel for the
   time. The two questions share the 12 seconds one call has for reading sessions back: the first answer
   says what it spent (`spent`), the gate hands that to the second (`--spent`), and the second
   reads back only in what is left, saying what it left unread. The gate sets no time limit on its
-  GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 30 seconds the gate is
+  GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 180 seconds the gate is
   registered with hold the whole of it only while GitHub answers promptly.
 
 How his answer reaches the record is the path an approval takes (#3789, above). The picker is
@@ -4660,7 +4663,84 @@ a here string, or from a process substitution (`cat land.sh | bash`, `bash <(cat
 xargs bash`); commands taken out of a file by a substitution and handed to eval or a shell (`eval
 "$(cat land.sh)"`, `bash -c "$(< land.sh)"`, `source <(cat land.sh)`); a shell run on a file that
 find or xargs names only as it runs (`find . -exec bash {} \;`); and a script file run beneath
-five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Counted
+five others, which is as deep as scripts are read (`MAX_DEPTH` in `lib/shell-words.py`). Since
+#5403 a word zsh fills with a file's name is refused the same way: zsh runs the commands inside a
+word written `=(...)` at the start of a word, writes what they print to a file, and puts that
+file's name in the word's place, so a shell handed the word as its script file or on its input,
+and a `source` of it, run commands that are in no file a gate can read (`bash =(echo git push
+origin HEAD:main)`, `source =(cat land.sh)`, `bash < =(cat land.sh)`, and the word glued to the
+redirection, `bash <=(cat land.sh)`). zsh fills the word in as well where it is the word of a
+parameter expansion outside quotes (`bash ${:-=(cat land.sh)}`, `${x:+=(...)}`, `${x/a/=(...)}`,
+`${(f):-=(...)}`, measured on zsh 5.9) and where it is the value an assignment gives a name
+(`x==(...)`, measured too), so a `${...}` outside quotes that holds `=(` is read as one such word.
+Where a substitution written inside a `${...}` ends is not the same in every shell: bash runs a
+`<(...)` or `>(...)` there and zsh does not, zsh runs a `=(...)` there and bash does not, and a
+closing brace inside the parentheses ends the expansion in the one reading and is a word of the
+command in the other. So the shared reader (`lib/shell-words.py`) keeps the reading it always
+gave, which no gate loses a command of, and reads the line again with each such substitution
+taken the other way, and
+the gates are given each command a reading holds that the first does not, whatever program is
+handed the word: `cat ${:-=(git push origin HEAD:main)}` is the push, and so is the push in `( :
+${x:-<(echo a } ); git push origin HEAD:main # } )`, which every merge gate passed before #5403
+because the first reading takes it for text of the expansion. The other readings are made where
+the first cannot be read as well (`( : ${x:-<(echo a } ); echo git push origin HEAD:main | bash
+# }`, where the reading that runs the `<(` finds no end). Two of them are the readings a shell
+may make, zsh's (`=(` run, `<(` and `>(` text) and the one with none run, and each text gets
+those two whatever its length and whatever else was read. In those two, such a word nested more
+than five deep inside others (`PLACES_READ_INSIDE_ONE_ANOTHER`) is taken out of the text that
+holds it, which keeps an empty `=()` in its place, and what it holds is read as a text of its
+own. So a reading gives no command's text more than six times however deep the words nest, and
+nothing they hold is left out: 1,000 such words nested one inside the next read in about 0.6 s, where
+giving every level the whole of what it holds took 17 s. Every other combination is one of 32
+more ways (`WAYS_READ_AT_MOST`), counted over the whole command: the line, each string, heredoc
+and script file it hands a shell, at every depth. Those other ways together read at most 400,000
+characters again (`CHARACTERS_READ_AGAIN_AT_MOST`, each way charged four readings of its text and
+four more of any text its commands repeat), and what a string holds is read once, not once for
+each way its line is read. A reading of a text gives only the commands no earlier reading of that
+text gave. The reading with its line joins taken out and its escaped dollars bare is a text of
+its own, read once and kept, and of its first reading it too gives only what the text's earlier
+readings did not. On the lines `test-merge-file-word.sh` builds, a command costs at most nine
+more readings of each of its texts and those 400,000 characters, and its records hold at most
+six times the characters of its first reading's records and its own text together: a 220 KB
+command of 20,000 short commands that holds five such words reads in about 2 s where it read in
+0.65 s (measured 2026-12-22 on a loaded machine). That is measured on those lines, not proved of every line. The worst known is
+`eval` five strings deep with an escaped dollar in each: every level reads differently with its
+dollar bare, so what the innermost string holds is given once a level, five times, and at 220 KB
+the command reads in about 5 s where it read in 1.25 s. Nesting `$(` is no part of this and
+costs what it did. A text left with ways untried is read by the crude cut too and said to be
+read crudely. A command only an untried way shows is then in no record, and the crude cut does
+not follow a pipe into a shell that stands before a comment, so the merge gates refuse a typed
+command left with ways untried as one that cannot be read, whatever it holds
+(`mt__ways_untried_route`, asked after the routes that name what they found, so a merge or a
+push that was read keeps its own sentence). That is a command whose such words make more than
+the 32 ways: six or more in one line or string, side by side or nested (five are read every
+way, and so are three in each of two strings), or five in the line and more in a string it
+hands a shell; or one so long or so deeply nested that the ways cost more than the 400,000
+characters. An assignment of such a word (`x==(...)`) counts as one. The route is asked of any
+command that holds a dollar, a brace, one of `=`, `<` and `>`, and a parenthesis in that
+order, or an equals sign, one of `=`, `<` and `>`, and a parenthesis in that order, since
+quotes, backslashes and line joins between those marks do not hide such a word from the
+reader (`$''{a:-=''(a)}` or `v==''(true)` in a string a shell is handed). The
+reader says so in its `ways-untried` mode, and a gate that gets no answer from it (python3 or
+the reader missing, failed, or older than the gate) refuses too. A script file the command runs
+is refused the same way where its own text is left with ways untried, by the script route,
+after the merges and pushes that were read in the scripts. The same
+holds behind an escaped
+dollar, since a double quoted string a shell is handed holds `\${` as `${` when it is read again
+(`eval "bash \${:-=(cat land.sh)}"`), and where a backslash at a line's end joins two lines
+inside the `${` or between the `=` and its parenthesis. Not
+read: a name in a variable (`x==(cat land.sh) eval 'bash $x'`), as a script file named by a
+variable is not. A script file or a string that stands behind such a word in the same command is
+read as well (`bash --rcfile =(echo true) land.sh`). The word is refused whatever it would run,
+as the same command written with `<(...)` is, and its text is never read, even where it is an
+`echo`: zsh's own `echo` rewrites backslash escapes, so the text written is not always the script
+that runs. Where no shell runs the word (`cat =(...)`, `diff =(...) =(...)`, a script's argument,
+the word in quotes) the command is not refused for it: of 58 everyday commands
+`test-merge-file-word.sh` asks of the reader, the forms with `=(...)` and `<(...)` among them,
+none is refused. Three of those commands name `git ls-files`, which is all the push gate selects that suite by:
+it scans no tree and took 206 seconds at the opening check and 295 alone at load 27 (2026-12-23),
+so it carries `OPENING_CHECK_ONLY`, the floor names it `AT-OPENING`, and it runs at the opening
+check and never at a push. Not read: the word inside a script file, as with the other refused forms. Counted
 on 2026-12-02 over the 188,331 Bash calls the personal MacBook's session records hold: 42 calls
 feed a shell a file with `<`, 11 pipe a file into a shell, 2 hand a shell a process substitution,
 3 hand eval or a shell `$(cat <file>)`, 9 feed a shell a here document, 13 run a shell or a
@@ -4718,7 +4798,7 @@ The merge gates of one tool call read its script files once between them
 every script the call runs. Now the first gate to ask claims the reading, walks, and leaves its
 answer as a record in `~/.claude/state/merge-readings`; the gates beside it wait for that record
 for as long as the claiming process lives and holds its claim, and until the waiting gate has
-itself run 25 seconds, five under the shortest time a merge gate is registered with (30, which a
+itself run 175 seconds, five under the shortest time a merge gate is registered with (180, which a
 row of the suite holds to the hooks block), and take it. The claiming process is known by its
 number and its start time together, both written in the claim, so a gate that died is seen as gone
 at the next look even when a later process has been given its number (#4506). The bound is late
@@ -5407,7 +5487,7 @@ review the pull request's own checkout started, held to the same read key. With 
 refused saying a checkout of that repository is needed, where the merge ran and what that folder is,
 and to run the same command from a checkout. A folder whose origin is not a GitHub owner/name cannot
 be compared and is judged where it is, as before. The gate never clones or fetches a checkout of its
-own: the merge gate runs under a 60 second hook timeout, and a second copy whose origin is spelled
+own: the merge gate runs under a 180 second hook timeout, and a second copy whose origin is spelled
 differently would key, and pay for, a second review. `mt_review_checkout` in `lib/merge-target.sh`.
 
 Which gh or git subcommand a command runs is read in one place, `lib/shell-words.py` (claude-config#1188),
@@ -6735,7 +6815,7 @@ still open at the same head goes round again `MWR_MERGE_RETRY_SECONDS` (120) lat
 is asked again and the merge is pinned to the head they allow, `MWR_MERGE_TRIES` (3) times in all,
 then stops naming the error (claude-config#2289; on 2026-11-05 that answer stopped one merge three
 times in three minutes, and a run five minutes later merged it). The gate's own reads are asked again the same way,
-three times within a budget well inside its 30 second hook timeout (a setting, not a measurement, claude-config#1081),
+three times within a budget well inside its 180 second hook timeout (a setting, not a measurement, claude-config#1081),
 and a gate whose read the network failed on every try refuses in those same words, never as GitHub
 refusing or not answering (claude-config#1728).
 A sign in GitHub refused for want of a token (HTTP 401 "Requires authentication", which a few runs
@@ -6804,9 +6884,9 @@ line saying why it may be names the login that opened the pull request.
 Sleep mode outranks that bypass (Dan, 2026-11-24: "Respect sleep mode first"). The bypass merge is
 sent inside the helper, where no hook sees it, so sleep mode's rule for a typed `gh pr merge
 --admin` would never have judged it. While this Mac is asleep the helper therefore sends it only
-in a repository where sleep mode would allow an admin merge tonight: its entry in the night's
-lists, as settled at bedtime, is merge only and either says a merge does not deploy and `adminMerge:
-green-pinned`, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
+in a repository where sleep mode would allow an admin merge tonight: by the night's lists, as
+settled at bedtime, it may deploy, or it is merge only and its entry either says a merge does not
+deploy, or says a merge deploys and `deployingMerge: green-pinned` (#4920). Anywhere else it
 stops with exit 1, saying sleep mode does not allow a merge past that review in that repository
 tonight, in sleep mode's own words for why. It never asks when the
 run starts, because a run started before bedtime can still be running after it. It asks twice:
@@ -6896,6 +6976,8 @@ the window, merged or not, by each decline and cancel the merge line met for it
 (claude-config#5486).
 `hooks/lib/merge-ahead.sh` is the line's own script, run as a child process and never sourced, whose
 every subcommand exits 0 with one parsable answer line and exits non zero only when it crashed.
+Two subcommands serve the opening check and not the line (`opening` and `declares-ahead`, with
+`sweep --only opening`; claude-config#5640, under "Where the repository has no such suites").
 `price` gives billed CI minutes per merged pull request over a window, each job priced at GitHub's
 own rate for its runner (claude-config#4833) and counted as Linux equivalent minutes: its dollars
 divided by the Linux rate in the rate table (`actions_linux`). The first field is in Linux minutes so
@@ -7145,7 +7227,7 @@ payload. And where gh answers and names no branch, the gate judges what it did a
 date rule and the commit pin are asked, and a merge they let by carries a notice that the rule
 about `merge-line/` alone could not be checked. Under the override every call to gh is
 stopped at one deadline,
-25 seconds from the hook's start (a setting, not measured, inside the hook's 30 second timeout,
+25 seconds from the hook's start (a setting, not measured, inside the hook's 180 second timeout,
 past which the harness blocks the merge), so a GitHub that never answers ends in that notice
 (`hooks/test-block-red-merge.sh`).
 
@@ -7471,8 +7553,16 @@ each from a record it does not write:
   prints what the record holds (none, running or finished; the finished review's status; seconds;
   deadline) and starts nothing. The push gate always names the base the review reads from (the
   branch it is stacked on, else the default branch); this hook names one only when the command
-  does, with `--base`. A review that has not finished is STILL RUNNING, and one that did not exist
-  is started. A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
+  does, with `--base`. The check's exit says which case it is: 0 passes, 3 is a review that has
+  not finished, and 1 is told apart by the status the record holds, `ok` for findings and any
+  other for a review that did not end as one. A review that has not finished is STILL RUNNING,
+  and one that did not exist is started in a process of its own and not waited for, so the step
+  answers at once (#5410): a start made inside the gate would be stopped with it at the gate's
+  limit on every try, for a branch whose start takes longer. Where the push of that head skipped
+  the review (`SKIP_PR_REVIEW=1`), the refusal says so by name, `REVIEW SKIPPED AT PUSH`. Where
+  the start before died it says `START FAILED`, and names the file that keeps what that start
+  last wrote and its error output.
+  A finished review whose findings no push or merge has read is FINDINGS UNREAD, shown
   with the findings and their read key as the push gate words them, and with the push that reads
   them: the push gate judges a push by its folder's own head, so the refusal names the folder
   standing on the branch (`git -C <that folder> push origin HEAD:<branch>`), or says that none
@@ -7605,7 +7695,8 @@ each from a record it does not write:
   none.
 
 Which branch: the pull request's own, never the folder's. `--head` is resolved in a checkout of the
-repository the command names (`mt_review_checkout`, the merge gate's lookup), and with no `--head`
+repository the command names (`po_checkout_slug` in `lib/pr-opening.sh`, over
+`mt_review_checkout`, the merge gate's lookup), and with no `--head`
 the folder's branch is the one. `gh` is read in any letter case, since the file system a Mac ships
 with runs gh for `GH` and `Gh` too. A `gh pr create` that only prints (`--help`, `-h` or
 `--dry-run` standing as a flag of its own, where no flag before it could take it as a value) opens
@@ -7614,7 +7705,8 @@ to another flag as its value (`--title --help`), switched off (`--dry-run=false`
 value or in a cluster (`--dry-run=true`, `-dh`), after a bare `--`, or in a call any word of which
 the shell expands first (`$X --dry-run`), is read as an opening, the reading that holds more.
 
-What it cannot read it refuses as RECORD NOT READ, never as one of the two cases: a payload naming
+What it cannot read it refuses as RECORD NOT READ, never as one of the three cases (STILL
+RUNNING, FINDINGS UNREAD and, for the opening check below, CHECK NOT PASSED): a payload naming
 no transcript or carrying no id for the call, an opening whose payload names no folder (an empty
 one or none, which would otherwise be judged in the folder the hook's own process stands in), a
 payload carrying no session id, a transcript that cannot be opened, that is not named for the
@@ -7632,7 +7724,7 @@ reading's word file `lib/shell-words.py` among them, without which that reading 
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
 "this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. STILL RUNNING and FINDINGS UNREAD say what to do next in the command's own
+is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7720,7 +7812,28 @@ clock set past the stop before the run starts, and once across two real seconds,
 that waits on time. That suite also holds that nothing the stopped run was waiting on outlives
 it, and that what it started under `nohup` does. And it holds that a gate killed outright, which
 can end nothing itself, has its run ended the same way by its timer, which looks for the gate
-four times a second while it waits for the stop and then ends itself (#4359).
+four times a second while it waits for the stop and then ends itself (#4359). The suites reach
+the stop through two settings the gate takes only under the hooks' test marker
+(`HOOK_TESTS_RUNNING=1`, which no session's call carries): `REVIEW_BEFORE_PR_BUDGET_SECONDS`, a
+shorter time for the gate's waits, and `REVIEW_BEFORE_PR_STOP_WHEN`, a file whose presence
+brings the stop. Each can only end the gate's time sooner, which can only refuse.
+
+The run is started by `lib/own-group.sh` (#5163), which `pr-merge-quiz.sh` uses for its label
+read too. A start under job control makes bash call `setpgid`
+twice, in the parent and in the child, and when the two calls meet the kernel refuses the child's
+about once in a thousand starts (6 of 20,000 in a plain perl fork on 2026-12-21, every one with
+the group made by the parent's call). bash then prints `child setpgid (N to N): Operation not
+permitted` on the caller's standard error, which failed rows across the gate suites that expect
+it quiet. The library sends what bash says in that moment to a file of its own; the run's own
+output never passes through it. The child, when bash spoke, checks that it leads its group before
+its first step, and every line of the file is passed on except bash's line for that start once
+the group is seen made, as soon as the run has been waited for and before its own output. The
+caller's standard error is put back before the run starts, so a run that outlives its caller
+holds none of it open. Bash has no other way to put a subshell in a group of its own, so the
+start cannot avoid the call; `test-own-group.sh` starts 3000 commands and says how many drew the
+line. `suite-deadline.sh` and `tools/load-window.sh` still start with plain job control: nothing
+waits on those starts, so nothing could pass on what bash said. Nor does the disk-clean scan,
+whose suites run it with no perl, which the child's check needs.
 
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
@@ -7872,7 +7985,10 @@ whose commit date is after the opening; a second share leaves out merges that br
 in, which come from the base moving. Such a merge is known by its headline: git's own (`Merge
 branch 'main' into`, `Merge remote-tracking branch 'origin/main'`), one naming a remote's copy
 (`Merge origin/main into`) and, since #5136, the two a session writes by hand (`Merge main into`
-and `Merge main, with`), which had counted #4912's plain base merge as a push of its own. A commit
+and `Merge main, with`), which had counted #4912's plain base merge as a push of its own, and
+since #5640 two more a session writes (`Merge main: ` and `Merge main after `), which two work
+repository pull requests of 2026-12-15 to 2026-12-22 carried. Any other continuation (`Merge main
+and ...`) is still counted as a push, since such a headline can name a change of its own. A commit
 made before the opening and pushed after it is not seen. The issue's own baseline (26%,
 41 minutes, measured over 2026-11-26 to 2026-12-03) came from a count over session records whose
 script was not kept, so the figures are compared against the same tool run over the week before
@@ -8037,10 +8153,14 @@ be killed. Where `ps` cannot be read the watcher cannot count what was left, and
 group all the same, saying so: that group holds only what the job started. A process that moved
 to a session or group of its own is out of its reach, as it is out of every stop's here.
 
-`review-before-pr-gate.sh` asks that record first (`verdict`), before either review, and only in a
-repository that has whole repository checks: one whose checkout holds
-`payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. Anywhere else
-it asks for nothing and the gate is as it was. A head with no pass is refused as CHECK NOT PASSED,
+`review-before-pr-gate.sh` asks that record first (`verdict`), before either review, in two kinds
+of repository. One has whole repository checks: its checkout holds
+`payload/hooks/run-all-tests.sh` beside `payload/hooks/scanners-before-push.sh`. The other has
+none and a pull request workflow that takes the merge line's ahead start, where the check runs
+the repository's own CI instead (#5640, below). Anywhere else it asks for nothing and the gate is as it
+was, unless the repository's hold is switched on (#5694, below): there a head with a pull request
+workflow nothing can run before the opening is refused as held (`verdict` exits 8).
+A head with no pass is refused as CHECK NOT PASSED,
 in the words of what happened: no check has run on it, the check failed (each failed check named),
 the check stopped without finishing (its record says running and its process is gone), the pass
 no longer stands, the record there is not one the check wrote, or origin does not hold the commit
@@ -8094,6 +8214,256 @@ exited as a run with failed suites does and given a total of those failures out 
 listed. This is the answer the issue recommended to its open question; the other was to hold every
 pull request until main is green.
 
+**Where the repository has no such suites: its own CI, before the opening (#5640).** After #5136
+the share of merged pull requests pushed to after opening, base merges left out, read 23% from
+2026-12-15 to 2026-12-22 (116 of 506) against a promise of about 15%: 14% on the personal MacBook
+and 27% on the work MacBook, where 300 of 354 merged pull requests were in repositories the check
+asked nothing of. Of 83 of their first late pushes read from GitHub, 40 followed a CI check that
+had already failed on the commit the pull request opened with. So in a repository with no whole
+repository checks, the check reads `.github/workflows` as the head holds it
+(`lib/ci-direct-checks.py --dispatch`). The files are read from the commit's own tree
+(`git ls-tree`, `git cat-file`), never from an archive of it: `git archive` leaves out whatever
+`.gitattributes` marks `export-ignore`, and a repository that marks `.github` that way once
+handed over no workflow, which answered that no check was needed. A workflow file that is a
+link, a folder or a submodule in the commit is not read through: the check stops and names it.
+A workflow counts as that repository's pull request CI
+where its `on:` names `pull_request` and its `workflow_dispatch` declares the merge line's input
+named `ahead`, which `lib/merge-ahead.sh declares-ahead` answers with the same reading the merge
+line's own start uses. Where there is one, the verdict no longer answers that nothing is needed:
+the head needs a pass, recorded and read exactly as above.
+
+The first build of this started each workflow by hand on the pull request's own branch. Review
+found that wrong for the repositories it was built for: one work repository's CI fails every hand
+started run on purpose unless it is the merge line's ahead run, and another reads a hand started
+run's changes against the first parent, so a pass there would skip gates. Dan's decision of
+2026-12-22: "Start it the merge line's way". So the run does this in place of the suites:
+
+1. Brings the base in as always, and asks origin which commit it holds for the branch
+   (`git ls-remote`). GitHub can merge and run only a commit origin holds, so where origin does
+   not hold the head the run stops, records nothing, and says which push to make. The check never
+   pushes the pull request's branch: a push from inside it would pass none of the gates a
+   session's own push meets.
+2. Asks `lib/merge-ahead.sh opening` for the run of the base plus the exact head. That is the
+   merge line's own start, reused and not copied: a branch under `merge-line/` made at the base's
+   tip on GitHub, the head merged into it with the merges API (a merge commit whose two parents
+   are exactly that tip and that head), and each workflow started on that branch with
+   `inputs[ahead]=true`. The runs judged are the ones GitHub lists for that merge commit on that
+   branch. One case is built differently, and it is the usual one, since step 1 brings the base
+   in: a head that already holds the base's tip, as GitHub's comparison of the two says (the tip
+   is their merge base and the head is behind by nothing). The base plus the head is then the
+   head's own tree, and a merge there may only move the branch to the head, which leaves no
+   commit with the base first: a CI that reads the change from the first parent would read the
+   branch's last commit and not the branch. So `opening` makes the commit itself (the head's
+   tree, with the base's tip then the head as its two parents, through GitHub's git commits API),
+   makes the branch at that commit, and never asks for the merge. The commit judged has the same
+   two parents either way, and no run is ever started on the head itself. A comparison GitHub
+   does not answer, a head whose tree it does not name and a commit it answers with other
+   parents or another tree are each unreadable, and nothing is built. A tree already built for the same base branch, head and workflows is read and nothing
+   is started again, whatever that base has done since, so a check run again after its deadline,
+   or after `gh run rerun`, spends no second run while that tree stands. It stands like this.
+   A sweep leaves a tree alone while the check that holds it is alive. Once that check is gone,
+   a run still going is canceled (step 3 says how the next check starts it again), and a tree
+   whose runs have all ended with no check having read them is kept, branch and record, until it
+   is a day old (the sweep's `--retention`, counted from when the tree was built), so the check
+   that comes back reads those runs. A tree whose failed result a check did read is taken by the
+   next sweep after that check is gone, and the check after that builds it again. A tree built
+   for one base branch never answers for another: the base's name is part of what a tree is
+   found by and named from.
+3. Waits for every run. `opening` answers `failed` or `canceled` only once each run of the tree
+   has ended: while one is still queued or going, or could not be read, the answer is that the
+   tree is still running, whatever another run of it did, and the check holds to the same rule
+   for any answer that names a run still going. A run that ended as `success` passes, and the
+   record notes the workflow and its run's number. An end that is the run's own (failure, timed out, skipped, neutral,
+   action required) fails the check and names the workflow, the run, each job that did not pass
+   and the command that runs the failed jobs again. A run a sweep on this Mac canceled (the
+   check's own, or the merge line's full sweep, which takes the check's trees the same way) says
+   nothing about the branch: the sweep writes the run's number to the tree (`spent`, in the
+   `opening/` ledger) before it sends the cancel, and takes it back out where GitHub refuses the
+   cancel. No check reads a run of such a number, and the next check of that head starts the
+   workflow again on the tree that still stands. Any other canceled run fails the check as any
+   other end does, with its jobs named and the note that GitHub also ends a run as `cancelled`
+   when a job outgrows its own time limit (L853), and nothing is started again for it (decided
+   2026-12-23 under the standing rule for this repository: starting every canceled run again
+   spent a whole run at each check on a workflow whose job always outgrows its limit, and never
+   said that it fails). A base and head GitHub cannot
+   merge, a start GitHub refuses, calls GitHub does not answer on three looks in a row, an answer
+   from the merge line's script the check cannot read, a look stopped for the allowance kept for
+   merges, a repository no account gh is logged in as can read, the merge line switched off on
+   this Mac, and a run still going at the check's own deadline are each held under the workflow's
+   name, never read as a pass. The run goes on at GitHub after a deadline, and the next check
+   reads it, ended or not, unless a sweep canceled it while it was still going or took its tree
+   a day after it was built.
+
+Each call is bounded. Every call of the merge line's script the check makes for a tree
+(`opening`, `sweep`), every `gh api` call of its own, the list of the other accounts gh is logged
+in as and the read of another account's token run through `lib/bounded-run.sh`, as the merge
+helper's calls do, for at most 60 seconds each in the run (`PR_OPENING_CHECK_CALL_SECONDS`). The
+verdict the gate reads gives all of its looks at GitHub together 10 seconds
+(`PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS`), however many calls that is, since its gate has 40
+seconds and its hook 60 in all (decided 2026-12-23 under the standing rule for this repository):
+each call gets what is left of the 10, and a call that would start with nothing left is not made.
+An `opening` call or a look at GitHub stopped at its bound, or not made for it, holds the opening
+and names the call and the bound. Both numbers are settings, not measurements.
+
+The check's trees are kept apart from the line's. Their entries live in
+`~/.claude/state/merge-line/<owner>/<repo>/opening/`, beside the line's `ahead/` ledger, so the
+spending brake and the line's own readers never count them. `opening` reads no switch
+(`.claude/merge-ahead.json` says whether merges take the ahead result, which is a different
+question) and judges no brake, and it does honor the file `OFF`, the one switch that stops every
+write the line makes from this Mac. A tree whose run passed has its branch deleted at once. After
+its first call the check runs `merge-ahead.sh sweep --only opening`, which sweeps what earlier
+checks left the way the line sweeps its own: a tree whose check is gone has its runs canceled by
+id and its branch deleted by its exact name once they have ended, but for a tree whose runs
+ended by themselves with no check having read them, which is kept for a day (step 2). That sweep honors `OFF` too
+(it answers `sweep: off off-file` and asks GitHub nothing), and the check asks for no sweep once
+`opening` has answered off, so with `OFF` there the check writes nothing to GitHub: no branch, no
+start, no cancel and no delete. It keeps its own notes of what it did (`sweep-unsaid-opening`),
+so it never answers with, or clears, the notes the line's own sweep left in `sweep-unsaid`. The
+line's full sweep at every helper start does the same for the check's trees (it does not read
+`OFF`, as before), prices none of them as the line's cost, and never takes one
+of their branches for an orphan. Nothing here writes a ref outside `merge-line/` (`line_ref`), and
+a pull request from a `merge-line/` branch is still never merged (`block-red-merge.sh`,
+`merge-when-ready.sh`).
+
+A workflow is not started where a pull request of this branch would not start it: its
+`pull_request` trigger names `branches` the base is not among, `paths` none of the branch's
+changes match (`branches-ignore` and `paths-ignore` likewise, by GitHub's filter patterns), or
+`types` that leave `opened` out. It is named as `Not run before the opening`. So is a workflow
+that runs on pull requests and has no `workflow_dispatch` trigger, and one whose
+`workflow_dispatch` declares no `ahead` input: neither is ever started, and where the
+repository's hold is off the gate says each as the pull request opens (where it is on, each holds
+the opening: "The hold", below). A workflow that
+declares the input and is new on the branch is named the same way and not held (decided
+2026-12-22 under the standing rule for this repository): GitHub starts a workflow by hand only
+once its file is on the default branch, so holding it would refuse every opening of the branch
+that adds it, which could then never merge. New means GitHub's default branch has no workflow
+file of that name, and GitHub is asked: the repository, for its `default_branch`, and then the
+list of `.github/workflows` at that branch, through the shared allowance and under the bound
+above, in the run and again in the verdict the gate reads, and only where the head holds a
+workflow the check would start. That is two calls of gh where the active account can read the
+repository, and five where it cannot and another account can (the first read, the list of
+accounts, that account's token, the read again as that account, the list), with two more for each
+further account tried. This folder's `origin/HEAD` and the base decide nothing: a stale
+`origin/HEAD`, or none, once made a workflow the default branch holds look new. Where GitHub
+cannot be read, no workflow is taken for new, so the head needs its pass, and the run and the
+verdict say what could not be read. An answer that is not a list (nothing at all with a clean
+exit, `null`, an object) is not read: only a list GitHub answered, an empty one included, or its
+404 for the folder says what the default branch holds (decided 2026-12-23 under the standing
+rule for this repository). A repository whose pull request workflows are
+all of those three kinds is asked for nothing, as before, and the gate says
+`NOT RUN BEFORE OPENING` for each, and `NOT HELD` beside them where the hold's list has lines
+and none is this repository's. Workflows that cannot be read refuse the opening.
+
+**The hold (#5694).** Dan, 2026-12-23: "Hold until the workflow gets a trigger". A pull request
+workflow with no `workflow_dispatch` trigger, or with one that declares no `ahead` input, holds
+the opening in a repository whose hold is switched on: `verdict` exits 8 and says
+`HELD BEFORE OPENING` for each, naming the file and what to add (under `on:`, a
+`workflow_dispatch:` whose `inputs:` declare `ahead`, `type: boolean`, `default: false`), the
+gate refuses the `gh pr create`, and a run of the check stops before it starts any CI. What is
+held is a workflow that lacks the trigger or the input, whether it is new on the branch or one a
+pull request of the branch would not start: that stops the pull request that adds such a
+workflow. One that has both is never held, and where it is new on the branch, or a pull request
+of the branch would not start it, it is named as not run, as before. A branch that adds the
+trigger is not held: the hold reads the head's own copy of each file.
+
+The hold is switched on one repository at a time, in `hooks/lib/pr-opening-hold.tsv`: one line a
+repository, holding its `<owner>/<name>`, the day it was switched on, the commit of its default
+branch that was counted and how many pull request workflows that commit had, separated by tabs.
+A repository with no line is not held, and the list ships empty, so on the day this landed nothing
+was held anywhere. The list is read only where a head has a workflow to hold. One that is missing,
+or holds a line in any other shape, is never read as off: the verdict exits 2 and the run stops,
+naming the list and the line.
+
+Which repository a checkout is comes from origin's address as git holds it, in any form that
+names one: `https://` with or without a user, `ssh://` with or without a port, `git@host:` with
+GitHub's own host or an alias for it, with or without `.git` or a slash at the end. The owner and
+name are compared with the list without regard to case. While the list holds a line, an address
+that names no repository (a folder on disk, an owner alone, a longer path), or no origin at all,
+is never read as off either: the verdict exits 2 and the run stops, naming the address without
+any user or password in it.
+
+The list names repositories on GitHub, so the host is read too. A host with a dot in it and no
+`github` (`gitlab.com`, a company's own server) is another host: the same owner and name there
+is not held, and the verdict, the run and the opening say `NOT HELD: origin is on <host>, which
+is not GitHub`. A host with no dot is taken as an ssh alias for GitHub, which cannot be told
+from the address, and is held with the rest: holding one repository too many costs a trigger,
+and holding one too few lets a workflow through unrun. A repository on GitHub with no line,
+while the list holds one, is said too, as `NOT HELD: <owner>/<name> has no line in the list`,
+with the `count --switch-on` to run where it was switched on under another name. A rename
+cannot be told from a repository never switched on without asking GitHub, so both get that
+line, and neither is let through in silence.
+
+The list names every repository switched on in plain words, a work repository included. Dan,
+2026-12-23, asked where a work repository's switch on should be recorded given that this
+repository is public: "I don't care if repo names are public". So the work names scanner
+(`hooks/lib/work-names.py`) lets one thing through that it otherwise refuses: a line of
+`payload/hooks/lib/pr-opening-hold.tsv`, named from the root the scan was given, that is exactly
+a repository, a day, a commit and a count. Any other line of that file, the same line in any
+other file, and a work name in a commit message, a pull request or an issue are refused as
+before (`tests/test-work-names-tree.sh`).
+
+A line is written by the count, never by hand, and only once the repository's count reads zero:
+
+    bash payload/hooks/lib/pr-opening-check.sh count
+    bash payload/hooks/lib/pr-opening-check.sh count --repo <owner>/<name>
+    bash payload/hooks/lib/pr-opening-check.sh count --switch-on <owner>/<name>
+
+`count` lists, for every repository the repo digest lists (`repos.json` and `repos-weekly.json`
+of `dwright-pennie/repo-digest`, read live, or the repositories named with `--repo`), each
+workflow of its default branch that runs on pull requests and whether the opening check can run
+it ahead, by the same reading the hold uses (`lib/ci-direct-checks.py --dispatch`, then
+`lib/merge-ahead.sh declares-ahead`), so what the count calls not ready is what the hold would
+refuse. It reads the tip of the default branch once and every file at that commit, through the
+shared allowance and under the bound on a call, as the account that can read the repository. It
+exits 0 only when every repository was read and none has a workflow that is not ready, 1 when
+one has, and 2 when a repository or either list could not be read: a repository not read is never
+counted as zero, and a list not read counts nothing. A repository whose opening check runs its
+own whole repository checks (both marker files on its default branch) is named and left out of
+the total, since the hold never reads its workflows; it is never switched on.
+`count --switch-on` counts the one repository and appends its line only at zero, only to a list
+that is a tracked file of a checkout of this repository (a line written into `~/.claude` would be
+undone by the sync), so switching on is a commit and a pull request here. Run it from a worktree.
+A `--repo` or a `--switch-on` given with no name is refused before anything is counted, where an
+empty one was dropped and the count went on over the other repositories, or over all of them.
+
+A held run that had to bring the base in first has made a merge commit origin does not hold. Its
+last line says so, with the new head and the one it was, so the commit that adds the trigger is
+pushed with it.
+
+Switching a repository on makes its opening gate stricter: from then on a workflow added there
+without the trigger holds every opening in it until the trigger is added.
+
+A trial by hand: `bash ~/.claude/hooks/lib/pr-opening-check.sh --dir <a checkout standing on a
+pushed branch> --ci-trial` runs only this CI step for the branch's head as it stands, with no base
+merge, no suites and no lessons review, and records nothing, so the gate never reads a trial as a
+pass. The flag is read from the command line alone, never from the repository.
+
+Every look at a tree (each `opening` call) goes through `lib/gh-poll.sh`: the session's looks a
+minute, the wait that grows from one minute to three while nothing changes, and a rate limit
+pause another loop of the session set, which the check waits out. The check sets no such pause
+itself, and its few single reads (the repository, the default branch's list of workflows, a
+failed run's jobs) are not counted against the looks a minute. Every call goes through
+`lib/gh-allowance.sh`, which keeps the floor of allowance for merges and stops a call GitHub
+refuses for the rate limit: either holds the opening by name. A first look at the repository
+that GitHub does not answer is asked once more when the run reaches its CI, and only an answer
+(the repository, that no account here can read it, or a stop for the allowance kept for merges)
+is kept for the rest of the run. A repository the active account
+cannot see is asked as another account gh is logged in as, by its token for those calls alone; the
+active account is never changed. The waits take the check's injected sleep and clock
+(`PR_OPENING_CHECK_SLEEP`, `PR_OPENING_CHECK_CLOCK`, under the hooks' test marker), so no test
+waits. What it costs: one ahead run of each such workflow per opening, on the runner that
+repository's CI already uses, which the pull request's own run then repeats once it opens; about
+six or seven API calls to build the tree (the base's tip, the comparison, then either the branch
+and the merge or the head's tree, the commit and the branch, then the look for a run and the
+start); and the reads of the default branch's workflows (two calls of
+gh, or five where another account has to be used), in each run and each verdict. What it cannot see: an ahead pass covers only what a workflow runs when it
+is started ahead, which can be fewer jobs than its pull request run. The work scheduling app's
+CI skips its live checks and its security scan when started ahead, and the work bidding app's
+skips every job it runs only for a pull request, so those can still fail after the opening, as
+can a step that reads the pull request itself (a check of its text, a deploy preview). And the
+base may move between the pass and the opening, which the merge line's own ahead test is there
+for.
+
 What it does not do. It does not make the push gate lighter: the push that follows runs the gate's
 own scanners again, which is the same suites twice, and nothing here shares a pass between the two
 (the lever not pulled; the opening check reads a clone of the commit, the gate the folder). It
@@ -8102,10 +8472,60 @@ read the whole repository, the kind a change breaks without touching. It takes n
 and does not wait for one. A suite that reports UNMEASURED on a busy Mac fails the check, with a
 line saying to run it again. A workflow step that runs something other than `bash <script>` with
 the pull request's base, or base and head, as its arguments is not read. A repository without
-the two marker files is asked for nothing.
+the two marker files, and with no pull request workflow that takes the ahead start, is asked for
+nothing, unless its hold is on and it has a workflow the hold refuses.
+
+**CI once for a head: the pull request's run stands on the run started ahead (#5694).** The check
+above runs a repository's CI before the pull request opens, and opening it then runs the same
+workflows again on the same two commits. `tools/ci-reuse-ahead-run.sh` decides, inside the pull
+request's own run, whether the jobs it is asked about already passed in the run the opening check
+started, and `.github/actions/reuse-ahead-run` is the action another repository's workflow calls
+to ask it (inputs `jobs` and `github-token`, outputs `reused` and `reused-jobs`). It says yes only on proof, each
+part read from GitHub at the moment of deciding, and every other answer, a call that fails
+included, is the run in full:
+
+1. this run is a pull request's, and the commit it tests is a merge of exactly two parents, the
+   base and then the pull request's head;
+2. a run of this same workflow file, started by hand on a `merge-line/` branch, completed as
+   success on its first attempt, in this repository and not a fork, started and run by the
+   account that opened the pull request, and no more than 24 hours old (a setting,
+   not a measurement: it is as long as the opening check's pass stands);
+3. the commit that run tested, read by its id: its parents are exactly this run's base and then
+   its head, in that order, and it holds exactly this run's tree. A run of another head, or of
+   this head on another base, is never stood on;
+4. every job named in `jobs` is in that run and ended as success there, each run of a matrix
+   included, and every step of each ran to success. A job that passed with a step skipped is not
+   stood for: a step that reads the pull request itself is skipped on a start by hand, and stood
+   for it would run in neither run. GitHub's answer does not say why a step was skipped, so a
+   step that runs only on a failure counts the same, and a job that has one runs again in full
+   on every pull request. A workflow that wants the rest reused puts such a step in a job of its
+   own and leaves that job out of `jobs`.
+
+`reused-jobs` holds the jobs stood for, each between commas (`,test,lint,`), and a workflow gates
+each job on its own name: `if: ${{ !cancelled() && !contains(needs.reuse.outputs.reused-jobs,
+',test,') }}`. A job gated that way and left out of `jobs` runs, where a gate on the one word
+`reused` would skip it unread. `!cancelled()` is there because GitHub skips a job whose needed
+job failed unless its condition says otherwise, and a skipped required check counts as passed:
+with it, a decision that fails is a run in full. A decision stopped at a time limit is one only
+where the limit is on the step that calls the action: a step stopped at its `timeout-minutes`
+fails its job, while a job stopped at the job's own ends as `cancelled`, and the gated jobs are
+then skipped and read as passed. So the workflow puts `timeout-minutes` on that step, below the
+job's own, and the action's description says so. That a step stopped at its limit ends the job
+as failed and not as `cancelled` was not measured here: the first workflow that calls the
+action shows it (#5694, phase 2).
+
+A run started by hand never stands on another, so a reuse never chains. On a reuse the helper
+prints the line `lib/reuse-outcome.sh` matches, so the merge helper follows it to the run stood
+on. This decides when CI is skipped in a repository that calls it. No workflow calls it yet: the
+triggers and the reuse step are added to each repository by its own pull request (#5694, phase 2).
+Suite: `tools/test-ci-reuse-ahead-run.sh`.
 
 Tests: `payload/hooks/test-pr-opening-check.sh` (the command, against fixture repositories whose
-origin is a bare clone on disk), the last section of `payload/hooks/test-review-before-pr-gate-order.sh`
+origin is a bare clone on disk, with gh and the merge line's script stand ins for the CI cases and
+one case through the real script; its H rows are the hold), `payload/hooks/test-pr-workflow-count.sh`
+(the count and the switch on, against a stand in for gh), the `#5640` rows of `payload/hooks/test-merge-ahead-line.sh`
+(`opening`, `declares-ahead` and `sweep --only opening`), the last two sections of
+`payload/hooks/test-review-before-pr-gate-order.sh`
 (the gate's reading of each record, and of what origin holds), and the last section of
 `payload/hooks/test-pr-review-gate-records.sh` (the commands that could write a pass by hand).
 
@@ -10218,8 +10638,39 @@ a file the push does not carry, or any other kind stands as the judge gave it. A
 is listed under its own heading beside a block, and recorded in the row's detail as `withdrawn:`
 beside a pass, so how often it fires is read from the record.
 
-A push carrying no test whose every changed source line is blank or documentation is let through
-without asking the judge (#733). Documentation is a comment in the file's own language: `#` in
+The gate works from cheap to expensive: a command that is no push, or one carrying the
+override, is let through; so is a push that changes no source file; a push that changes source
+with no test in it and none pushed earlier on its branch is refused with no judge asked, unless
+every line it changes looks like a comment or a blank line, which Python's own parser settles or
+the judge reads (#5703, below); and a
+push with tests is read by the judge, change by change. When the gate wanted to decide and could
+not (the payload did not parse, git failed, the judge gave no answer) it fails open, and never
+quietly: the push is let through and told why, since refusing over trouble in the gate's own
+machinery is worse than allowing, the refusal for no test still guarantees that a test rides with
+the code, and a push that was never judged must not look like one the gate approved. The paths
+that refuse as could not judge are each described below.
+
+A push carrying no test whose every changed source line is blank or documentation is not refused
+for having no test (#733). Until #5703 it was let through without asking the judge; since #5703
+only a Python file is settled without the judge, by Python's own parser (below), and every other
+such push is read by the judge like a push with tests, with no test to show it, so the judge
+passes it when the changes are comments and refuses it when they are not. A check written by hand
+decides which pushes with no test are read that way, and its answer is no longer a pass: measured
+on 2026-12-23, it called a changed line of a JavaScript template that starts with `//`, and a
+changed `#` line inside a Python string, comments, and both pushes went through unread. In this
+Mac's record from 2026-10-13 to 2026-12-23, 82 of the 7,628 pushes the gate saw passed this way
+(the last on 2026-12-21), so about one push a day now costs a reading it did not: one reading
+when the push's files that are not tests fit one, more when a large document rides beside the
+comment. The cost of one reading of a small diff was not measured; the three readings of a 155 KB
+push measured below took 13 to 15 seconds and cost $0.14 to $0.20, so it is under that. Such a
+push carries no test, so it is never let through unread: when the reading fails, times out, gives
+no answer the gate can read, or git cannot show the diff, it is refused as could not judge, with
+advice to send it again and an override worded for it (a person has read every change and each
+is a comment or documentation that needs no test; `SKIP_TEST_CHECK=1` is the way through while
+the judge is down), where a push with tests is let through with a notice. In the same record 17 of the
+4,718 pushes a judge was called for ended that way, so it is about one comment push in 280. A
+comment push on a branch whose tests were pushed earlier is treated as a push with tests.
+Documentation is a comment in the file's own language: `#` in
 Python, Ruby and Elixir, `//` and `/* */` elsewhere, with a `*` line trusted only where the whole
 file shows it inside an open block comment (#1238). Since #2247 a line lying wholly inside a Python
 docstring counts too: the first statement of a module, class or function when it is a plain
@@ -10248,7 +10699,7 @@ once (a median of 10 seconds, at most 26) and none at 16, so the time at 16 at o
 `REQUIRE_TESTS_MAX_PARTS` can lower the cap, never raise it. Whatever was not read, and a further
 call that fails, is refused as could not judge, naming the test files no reading was shown in full.
 That path refused before, so it fails closed where the
-first call fails open. A push of the issue's shape cost two calls, sent 60,781 and 39,788 bytes,
+first call of a push that carries tests, and whose code fits one reading, fails open. A push of the issue's shape cost two calls, sent 60,781 and 39,788 bytes,
 measured on 2026-11-01 with the suite's stub judge (these limits are settings, not measured); the first
 call is now told the rest is read separately and to judge only what it was shown, where it used to
 be told not to call untested anything whose test might be past the cut, which invited a pass over
@@ -10261,26 +10712,220 @@ sat, and it was refused as untested with a refusal saying every byte of the test
 Now code of up to three quarters of a reading (45,000 bytes, a setting, not measured) is shown
 whole in the first reading and in every further one, and the test changes are given what is left,
 a quarter of a reading or more, so their parts are smaller and there can be up to twice as many.
-Code larger than that is cut as before, at half a reading when the tests are large too, because
-showing more of it would leave too little of each reading for tests to stay inside the cap of 40.
-A refusal of such a push names the source files cut partway or not shown at all (the first 12,
-then a count) and says that for a change in one of them it is not a finding that the test is
-missing, since no reading held that change beside a test. The verdict stays the judge's, on the
-part it was shown, exactly as before #4555: a judge that calls that part untested refuses the
-push, and a judge that passes it lets the whole push through, the code past the cut included,
-though no reading saw that code. That gap is older than #4555 and is not closed by it. What #4555
-does is keep such a pass out of the record of passed pushes described below, with a ledger line
-saying it was not recorded as passed, so the next push of the branch judges that range again.
-Reading the code in parts too, each beside every part of the tests, would close the gap and was
-not built: it multiplies the readings a large push needs past the cap.
+Until #5703 code larger than that was cut, at half a reading when the tests were large too, and a
+judge that passed the part it was shown let the whole push through, the code past the cut
+included, though no reading saw that code. From 2026-12-09 to 2026-12-23 that was 196 of the gate's
+433 passes. Now the code is put in order, source files before documents, and split into parts of
+what one reading holds beside the tests (three quarters of a reading, 45,000 bytes, when the tests
+are large too, and more when they are small), a file whole in one part where it fits. Each part
+is judged as a push of its own, in its own process, 16 at once in waves
+(`REQUIRE_TESTS_PARTS_AT_ONCE` can lower that, never raise it): its first reading holds that part
+beside the first of the tests, and its further readings hold it beside the rest of them, up to the
+same 40 for each part, the parts of one wave sharing the 16 at once. The
+judge of a part is told which part it holds and to judge only the changes shown in it. The push
+passes only when every part passed, and that pass is written to the record of passed pushes like
+any other, with `code read in N parts` in the ledger. A part the judge calls untested refuses the
+push, the refusal listing what every part found. A part whose reading failed, timed out or ran
+out of the gate's time, or whose wave never started because the time had gone, is never passed
+over: the push is refused as could not judge, naming the files of that part. A part that stopped
+after its first reading found no test for a change is in that group: the change was not judged
+beside every test change, so the refusal names it on that part's line and keeps it out of the
+list of changes the judge said have no test. That holds when
+every part timed out too. Only a judge that is unreachable or unreadable for every part stays the
+loud fail open one failed reading is, and not for a comment push with no test, which is refused. At most 32 parts are read for one push
+(`REQUIRE_TESTS_MAX_CODE_PARTS` can lower that, never raise it), and a push whose code needs more
+is refused as could not judge before any reading is made. In the gate's record on 2026-12-23, 198
+passes were over cut code; at 45,000 bytes a part (an estimate, their size over the part size, so
+a little low), 192 of them need 26 parts or fewer and 6 need 80 to 333 (3.6 MB to 15 MB of changes
+that are not tests), so those 6 would be refused. A refusal for size, for a wave that never
+started or for a part that stopped names the first 12 files and counts the rest, and the test
+files no reading showed in full beside a stopped part are listed once for the refusal, by the same
+rule, not once for each part. A test file is named by its whole path there and in what a reading
+is told was cut: the gate reads a file's name from its diff section as it does for code
+(`section_name`), where it took the last word of the `diff --git` line and so named
+`tests/my late.test.js` as `late.test.js`, and kept the list of unseen files as words, so one such
+name counted as two. It says that
+judging the parts it names did not finish, or, where the gate made no reading at all (the cap on
+parts, or its own split failing), that nothing in the push was judged. The 41 readings of the
+tests are a limit for each part of the code, and a refusal at that limit says so, and says that
+tests pushed earlier do not get smaller with a smaller push when the branch has some. The stops
+counted as time are the gate's own deadline (a wave that never started, a first reading cut short
+by it, the rest of the tests stopped by it) and a part's first reading timing out; a later reading
+of the tests that timed out is counted as a failed reading, as it is for code read whole. Measured on 2026-12-23 with the real judge
+on a stand in push of real files at the cap (1,281,810 bytes of code in 96 files, 8 KB of tests):
+32 parts in two waves of 16, each reading 9 to 13 seconds, the waves 12 and 13, 27 seconds in all
+of the 110, 1.72 MB sent, $2.15 (one run, the Mac's other load not recorded). Files kept whole
+packed those parts to 40,000 bytes each, so the estimate above is low and the pushes of 1.14 MB
+sit near the cap. The largest past push cannot fit: on a stand in of its size (15.5 MB, 369
+parts), with the cap lifted in a scratch copy and a stand in judge waiting 13 seconds a reading,
+the first reading began 32 seconds in and 48 of the 369 parts were read before the 110 seconds
+were up. So the cap stays at 32. Measured earlier the same day on the first version of this, with
+parts of 30,000 bytes, on 86,184 bytes of code and 69,206 of tests: 4 parts, 12 readings, 14
+seconds both times it was run, against 13 and 15 seconds for the three readings the gate made
+before; it sent 586 KB where it sent 172 KB and cost $0.45 and $0.69 where it cost $0.14 and
+$0.20.
+
+A Python file whose only change REMOVES comment lines or blank lines needs no test, and since
+#5703 the gate takes it out of the push before anything is judged, whether or not the push carries
+tests: it is not in the list of source files, not in the diff the judge reads, and a refusal says
+which files were left out. On 2026-12-23 two pushes of one branch were refused for a Python file
+whose only change deleted a two line comment. `hooks/lib/comment-removals.py` decides, and says
+yes only when it is sure: the lines removed must be whole line `#` comments or blank, and the file
+before and after must parse to the same tree and read as the same tokens to Python's own parser
+and tokenizer, so a line inside a string, an f string or a docstring is code. Both are given the
+file's bytes, as Python reads them, so its encoding line counts: a third review measured six
+removals (an encoding line spelled `encoding=`, `fileencoding=` or as PEP 263's sentence, and a
+comment or blank line whose removal lifts line 3 to line 2, where Python starts to honor it) that
+read as comments while the file was parsed as text, and the file then ran differently. Removing a
+shebang or a tool directive (`noqa`, `type: ignore`, `pragma no cover`, a `pylint:` line, the
+`PYTHON_ARGCOMPLETE_OK` mark and the like) counts as code, and so does any comment holding an `@`
+tag, or starting with a word and a colon that is not a note to people (`TODO:`, `FIXME:`, `NOTE:`
+and a few more), since the list of tools can never be whole; a file holding a `[[[cog` block is
+exempted nothing. In a push with tests an added or changed comment is still judged; in a push with
+no test the same reader also settles a Python file whose whole comment lines were added or
+reworded, under the same rules, so that push passes with no judge as it did before. Such a push,
+with no test earlier on its branch either, stops asking the reader at the first file it calls
+code: the push can no longer pass without a reading, so the files after that one are judged with
+it and are not left out, where the reader was started for every one of them before anything could
+refuse. Every file in any other language is judged,
+whatever its change: the first two versions of this read JavaScript, TypeScript and Swift with a reader
+written by hand, and two reviews each measured files where it called real code a comment (a false
+`/*`, a Swift raw string, text between JSX tags, a regex read as a division), so only the language
+whose own tokenizer can be asked is exempt, and the reader is started only for a push with a source
+file whose name ends in `.py`. When git fails reading a file, the reader fails on it (it exits 3
+for its own failure and 1 for a no), or the search for such files fails (git on the diff it reads,
+or the reader), what could not be checked is judged as code and the refusal says so, naming what
+failed. A path that holds a space is read like any other: git ends such a path's header lines with
+a tab, which the reader and the gate's reading of file names drop, and a renamed file is named by
+its new path, so it is ordered with the source files and listed in its part.
+
+**The git reads a scan can see on the gates' path have one pinned form.** A `git diff`, `log`,
+`show`, `ls-files`, `ls-tree` or `grep` on the path of the test gate or the simplify gate (the gate
+files, `lib/push-changes.sh`, `lib/push-scope.sh` and every library or reader they load or run)
+goes through `ps_git_read` in `lib/push-scope.sh`, which runs git with `PS_GIT_PINNED` in front:
+git's own defaults for the settings found in its documentation as changing what those reads print
+(`diff.relative`, `diff.noprefix`, `diff.mnemonicPrefix`, `diff.srcPrefix`, `diff.dstPrefix`,
+`diff.suppressBlankEmpty`, `diff.renames`, `diff.algorithm`, `diff.indentHeuristic`,
+`diff.context`, `diff.interHunkContext`, `diff.submodule`, `diff.ignoreSubmodules`,
+`diff.autoRefreshIndex`, `diff.orderFile`, `submodule.recurse`, `grep.fullName`,
+`grep.patternType`, `grep.extendedRegexp`, `grep.lineNumber`, `grep.column`, `color.ui`,
+`color.diff`, `color.grep`, `log.showSignature`), and `core.quotePath` turned off, which is not
+git's default (below). The list was read from the documentation by hand, so a setting missed
+there is not pinned, and nothing checks the list against git. A read that prints a patch
+also carries `PC_DIFF_AS_WRITTEN` from `lib/push-changes.sh` (`--src-prefix=a/ --dst-prefix=b/
+--no-color --text --no-ext-diff --no-textconv`), because an external diff program and a textconv
+program have no setting that turns them off. `lib/push-changes.sh` asks for `ps_git_read` in
+`PC_PS_NEEDS`, so a gate beside an older `lib/push-scope.sh` says the library is stale and does
+not run a read unpinned. With `diff.relative=false` pinned a listing names every path from the top
+of the repository wherever the command runs, which is what running it from the top would print;
+the reads of the files a commit in the command takes stay in the command's folder, because the
+paths its `git add` names are relative to it. `test-push-gate-git-reads.sh` follows the two gates
+to every file they load or run by a path it can read from the code, and fails there on one of the
+six reads above that is not in this form, on a `diff`, `show` or `log` that prints a patch without
+the flags, on git run from a list of words in Python (in a Python file, or in Python a shell file
+holds) that does not put `*GIT_PINNED` right after the word git in a file that hands over
+`PS_GIT_PINNED`, or that can print a patch, and on a Python file there that starts any program.
+That is all the scan proves. It reads a command from words it can see, so it does not see a read
+whose subcommand is held in a variable, a list of words put together in pieces, a file loaded by a
+path it cannot read from the code, or any git command but those reads (`git cat-file` and
+`git rev-parse` are not judged). The simplify gate's one read in Python, `git show HEAD:<file>`
+for its whole file check (#1722), is handed the pinned settings in `SIMPLIFY_GIT_PINNED`; no
+setting was found to change what that read prints, so this keeps it in the scan's form and was
+not measured as changing a verdict.
+
+Without the pins the repository under review decided what the gate saw (L1045). Its settings for
+prefixes, color and blank lines changed the shape of the diff, so the search for comment only
+files found no file header it knew and every Python comment removal was judged as code:
+`diff.noprefix`, `diff.srcPrefix`, `diff.dstPrefix`, `color.diff=always`, `color.ui=always` and
+`diff.suppressBlankEmpty` with the change committed, and `diff.mnemonicPrefix` with the change
+still to be committed by the push command (each measured with a row on 2026-12-24; with color the
+reviewer was also shown the color codes). `diff.relative=true` with the push sent from a folder
+under the top did more, each measured with a row on 2026-12-25 and each with a control that the
+same push from the same folder is read in full with the setting off: a change of test lines after
+an earlier pass was let through unjudged (the test under `tests/`, the push from `lib/`,
+committed or taken by `git commit -am`); `git commit -am x && git push` from `tests/` passed with
+no reviewer shown its code or its test; and with `git add -A` or files named to `git add` the gate
+saw only the one new file and refused the push as code with no test. With
+`diff.ignoreSubmodules=all` a push that only moves a submodule was listed as changing nothing and
+passed (measured on 2026-12-25 with a submodule named like a source file, `lib/sub.js`); pinned to
+`untracked`, which is what git 2.51.1 does with the setting unset (measured the same day), the
+push is listed and refused as code with no test. Measured as changing nothing, with a row each:
+`diff.context`, `diff.interHunkContext`, `diff.algorithm`, `diff.renames`, `diff.submodule`,
+`diff.orderFile`, `submodule.recurse`, `diff.ignoreSubmodules=all` on a push that moves no
+submodule, and `diff.mnemonicPrefix` between two commits. `diff.autoRefreshIndex` and the five
+`grep` settings are pinned from the documentation alone, with no row.
+
+`core.quotePath` is pinned off, which is not git's default. With it on, as git has it unset and
+as the pinned form first had it, git writes a name holding a byte outside ASCII in quotes with
+the byte as an octal escape (`"lib/caf\303\251.js"`), which ends in a quote, so no rule that
+reads a file's kind from the end of its name knew it as source: a push changing only such a
+file passed where it should be refused for having no test, the change committed or still to
+be committed by the command, the setting unset or on, and beside its test no reviewer was
+shown the file and the record named no Python file of such a name as left out for removing
+only comments (four cases on 2026-12-25).
+Pinned off, the name is read as written. git still quotes a name holding a tab, a newline, a
+double quote or a backslash whatever the setting, and such a name is read as before: this
+changed nothing for it and no row was added for it. With a textconv program a code change
+read as a comment removal and was left out unjudged, with an external diff program that prints
+nothing the push read as empty and passed, and a file its attributes call binary was shown to no
+reading (each measured with a row on 2026-12-24). The cost is that every binary file whose name
+matches none of the patterns no gate shows (`PC_EXCLUDES` in `lib/push-changes.sh`: lock files,
+snapshots, minified scripts and styles, and images named `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.ico` or `.heic` in any case) is shown as its bytes where it was one line. That is a PDF,
+a font or an archive, and an image under any other name (`.bmp`, `.tiff`, `.avif` and the rest). A
+large one is read in parts and can pass the cap of 32 parts, which refuses naming it; how many
+pushes carry one was not measured. Until #5703 the image patterns were `.svg`, `.png`, `.jpg`,
+`.jpeg` and `.gif` in lower case only, which cost nothing while git showed a binary file as one
+line; with the bytes shown, an `.ico`, a `.webp`, a `.heic` or a `.PNG` would have been read as
+code, so the list was widened in the same change. The list is of names, one for every gate that
+judges through `lib/push-changes.sh` (it was two copies): it does not find binary content by
+looking at it. The older check above, for a push with no test at all, still
+spares a comment or a docstring change the refusal for having no test, as #733 and #2247 decided,
+but it no longer passes one itself: what Python's own parser cannot settle goes to the judge, so
+no verdict is given over code that no reading saw. One thing still goes through unread, and it is
+no verdict: a push with tests, in it or pushed earlier on its branch, whose reading gave no answer
+is let through with the did not run notice, as on main (17 of the 4,718 pushes a judge was called
+for). A comment push on a branch with earlier tests is one of those; refusing it there while plain
+code beside the same tests goes through would be incoherent. A reworded docstring goes to the
+judge too, since its text can be read by the running program.
+
+The gate counts the tests and the code in bytes, the unit it cuts them in. Until #5703 it counted
+characters, so code holding characters of more than one byte lost its tail while the reading was
+told it was shown whole (measured 2026-12-23: 468 of 700 changed lines reached a reading).
 
 The first call keeps to the same 110 (#2249). It used to be given its full 90 seconds however long
 reading the push had taken, and on a push carrying a 1.6 MB generated line the failure handling scan
 alone took 99 seconds (measured 2026-11-04), so the call ran past 120, the hook was killed, and the push was refused with
 no reason. That scan now takes time in proportion to a line's length, and the first call is not
 started with fewer than 20 seconds left, is given only what is left when that is under 90, and is
-refused as could not judge when it runs to that shortened limit. A full length first call that fails
-still fails open, as before.
+refused as could not judge when it runs to that shortened limit. The 20 and the 90 are settings, not
+measured. A full length first call that fails
+still fails open, as before, with two exceptions, each refused as could not judge (#5703, above): a
+comment push that carries no test and has none earlier on its branch, and a push whose code is read
+in parts, where a part's first call that timed out, or that failed while another part's answered,
+refuses the push.
+
+The test gate's own cases were one suite, `test-require-tests-before-push.sh`, until two opening
+checks on 2026-12-24 timed it at 831 and 841 seconds, past the 600 second cost ceiling, with every
+check passing (#5703). They are now seven suites on one harness,
+`hooks/lib/require-tests-suite-harness.sh` (the stand in for the judge, the scratch repository, the
+gate call, the helpers that read the gate's answer and its record, and a canary every suite runs
+first: a push of source with no test must be refused, or no other case in that suite proves
+anything), each check moved unchanged: `test-require-tests-before-push.sh` (the comment classifiers,
+the fail open notices and the silent passes), `test-require-tests-push-readings.sh`,
+`-push-deadline.sh`, `-push-record.sh`, `-push-merged.sh`, `-push-subjects.sh` and
+`-push-passed.sh`. Run one after another on 2026-12-24 on 12 cores, the slowest took 164 seconds and
+all seven 747 at load averages of 30 to 97, and 90 and 466 at load averages of 17 to 33. The time is
+the Mac's load more than the gate: the seven make about 170 gate runs between them, and one run of a
+small tested push took 1.62 seconds on main's gate and 1.65 on this one (means of six runs each,
+measured 2026-12-24 at a load average near 30). The cases of #5703 itself are in
+`test-require-tests-before-push-code.sh`. The helpers that check a reading was not shown
+something (`unshown` in the harness, `in_no_call` in the merged suite) search every reading's log:
+parts are read at once, so the first log is whichever part wrote first. The split left the first
+suite too short for `test-merge-reader-growth.sh`, which had read it as its long file, so that
+suite now joins the harness and every `test-require-tests-*.sh` into one suite of its own to hand
+the lessons merge gate (578 lines naming push on 2026-12-25), and fails its control if they ever
+come to 300 or fewer.
 
 A reading whose answer could not be read is asked again (#3327). On 2026-11-19 and 2026-11-20 one
 branch was refused as could not judge twice and passed on a resend of the same head, minutes apart.
@@ -10297,7 +10942,9 @@ three times in all, with no wait between tries and only while 20 seconds of the 
 a reading that timed out or could not start is not asked again, since it would fail the same way.
 It is never a pass: a further reading still unreadable after that refuses as could not judge as
 before, saying how many times it was asked and which test files it held, and a first reading still
-unreadable fails open as before, saying how many times it was asked. Every could not judge refusal
+unreadable fails open as before, saying how many times it was asked (a comment push with no test
+is refused there, and so is a push whose code is read in parts unless every part's first reading
+failed that way, #5703). Every could not judge refusal
 now says what the gate reads (every commit the checked out commit adds to its base, whichever
 commits the push command names, so pushing one commit at a time reads the same) and gives advice
 by why it stopped: send the same push again when a reading failed or time ran out, and move a self
@@ -10336,9 +10983,10 @@ list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its nam
 says that the push changes each path. The note tells the judge how to read the
 subjects: they are context only, work a subject describes that is in none of the listed paths is
 treated as context and asked nothing, and every change in a listed path must be judged whatever a
-subject says. The note rests on that list and not on the code shown, because the code is cut at a
-size limit and the gates' other lists name only test and source files: a script or a deleted file
-past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+subject says. The note rests on that list and not on the code shown, because the simplify gate
+cuts the code at a size limit, the test gate cuts the tests of its first reading and reads the
+code in parts (#5703), a part to a reading, and the gates' other lists name only test and source
+files: a script or a deleted file past a cut, or in another part, is in the list of paths. The test gate's judge is told that such a path changed in
 the range and that its changes are not shown, and nothing about how to count it. The intent is
 that it judges what it is shown, as it did before there was a note. That is not measured: no real
 judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
@@ -10351,7 +10999,9 @@ whole working tree is then counted, so a listed path could be one the commit doe
 path's own name ends in the words of one of the list's marks, or in those words and then only
 blanks or the closing quote git puts round a name it prints in quotes (its line would read as
 another path carrying that mark), the
-push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+push holds a copy the test gate counted as tested (#2258, never named to the judge), the push
+holds a Python file the test gate left out because its only change is to comment or blank lines
+(#5703, never named to the judge either, and no fault), or the gates
 read the push as other paths than it delivers (a file a commit adds and the command's own commit
 removes again, or a working tree change that commit does not take). The
 judge then reads exactly what it read before there was a note, and the gate says so under a
@@ -10531,9 +11181,10 @@ in one line on the push it follows, which is still allowed. Deleting the file co
 judging it saved. A commit let through by an override is not recorded, so the next push of the
 branch judges it again.
 
-Two things keep a recorded pass from letting more through than the gate did before it. A pass
-over code that was cut (above) is not recorded at all. And a pass rests on the tests as they
-stood, so it is not relied on once anything after the passed commit changes or removes a line of
+One thing keeps a recorded pass from letting more through than the gate did before it. (Until
+#5703 there was a second: a pass over code that was cut was not recorded at all. Code is no longer
+cut, every part of it is read before a pass, and that pass is recorded like any other.) A pass
+rests on the tests as they stood, so it is not relied on once anything after the passed commit changes or removes a line of
 a test file, or deletes one: a commit that only loosens a test is, alone, a push with no source,
 which the gate lets through without a judge, and with the earlier commits skipped nothing would
 read the source beside its weaker tests. Such a push is judged over the whole branch, as it was
@@ -10545,7 +11196,29 @@ the pass rested on, so they leave the range where the record put it. When the ga
 
 Every push either gate reaches is recorded, overrides included (#1075), one line each in
 `~/.claude/state/push-gates/push-gates.tsv`: never synced, never swept, so it outlives temp
-cleaning (the lessons review keeps its outcome ledger beside it for the same reason). Read it with:
+cleaning (the lessons review keeps its outcome ledger beside it for the same reason). Its outcome
+column holds one of nine words, which the gates and the report spell one way (`PC_OUTCOMES` in
+`lib/push-changes.sh`): `override` (the skip variable on the push), `nosource` (no source file,
+nothing to judge), `empty` (nothing judgeable), `docsonly` (the test gate: every source file's
+only change is to comment or blank lines, by Python's own parser), `untested` (the test gate: source with no
+test at all, refused with no judge asked), `pass` and `block` (the judge's verdicts), `failopen`
+(the gate wanted to decide and could not, and let the push through saying why) and `cantjudge`
+(refused as could not judge: a gate ran out of time, or the test gate could not show every test
+change beside a change called untested, could not read every part of the code, whether for the
+cap on parts, its own split failing or a part's reading failing or timing out, or could not have
+a comment push with no test read). In front of the gate's own detail the line says what the gate
+read less of: `no note on the commit subjects (why)` when the judge read the subjects with no
+note (#3901), then `range started at the head of <base>` for a stacked range (#3444), then
+`range started after <commit>, passed on an earlier push of this branch` (#4555). The detail is
+cut at 400 characters, and these go in front so the cut takes from the gate's own detail first,
+the no note words first of all: behind them a stacked start with a very long branch name loses
+its end before they do. They say where the range started, never that it was judged, since an
+override, a fail open or an empty push records the same words and judged nothing, and
+`pc_base_judged` reads the outcome and the tree columns, never this text. One kind of line is
+written the other way round since #5703: a refusal for running out of time keeps its why first,
+shortened to leave those facts whole behind it, because the report counts a refusal as time by
+the start of its detail. Until then such a refusal on a push with any of the three in front was
+counted as a block, and the lines written before 2026-12-24 still are. Read it with:
 
 ```bash
 python3 ~/.claude/hooks/lib/push-gate-report.py [--days 30]
@@ -10559,7 +11232,10 @@ sonnet), the judge's time and cost, and on how many pushes both judges were call
 two calls ran at the same time (#1077). A refusal because a gate ran out of time has a line of its
 own and counts neither as a block nor toward the false positive rate (#4969): it is read from the
 start of the record's detail, so a new wording for such a refusal is added to `TIME_CUTS` in the
-report. A rate over fewer than five pushes prints as UNMEASURED. The
+report and to `PC_TIME_CUTS` in `lib/push-changes.sh`, which the writer of the record reads to
+keep that wording first (a row in `test-push-gate-report.sh` holds the two lists equal). A push whose code is read in parts, and every stopped part of which stopped for time,
+starts its detail with one of those wordings (#5703); with any part stopped for another reason it
+does not, and counts with the blocks. A rate over fewer than five pushes prints as UNMEASURED. The
 suites point the gates at a throwaway ledger (`PUSH_GATE_LEDGER_DIR`, which `run-all-tests.sh` and
 `tools/time-push-gates.sh` also set), so no test push is ever counted.
 
@@ -12493,7 +13169,7 @@ within ...`, printed by the same `cost_case` as the cached checks' `#3170` lines
 seconds and unit of each sample that ran out and the step clock readings.
 
 So that a real slowdown cannot hide there, `tools/ci-cold-cost-streak.sh` runs in the deal job on
-every push to main and turns the run's `suite` check red when that line was printed on each of
+every push to main and turns the cost trend alarm (below) red when that line was printed on each of
 main's last 5 readable trees (its `STREAK` setting). It reads each tree's proving run through the
 `green-tree-<tree>` record a reuse stands on, so a main push that reused a pull request run is read
 through that run, and that run's `part-unmeasured-<n>` records, whose retention went from 1 day to
@@ -12518,9 +13194,25 @@ log, suite-live included (below), the scripts suite's budget row (how much of th
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran the main suite still
 hands on its cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
 
+**The cost trend alarm** (#5725). On a push to main, a red answer from this check, or from the
+cold cost streak above, posts a commit status of its own, `cost trend`, as failed on main's commit,
+naming each one that is red. GitHub shows that commit as failed, while the `suite` job and the
+`tested` status say only whether the suites passed. The automatic sync reads the checks, never the
+statuses, before it takes a commit in, so config goes on arriving on both Macs while an alarm is
+red. Every sync or pull that succeeds looks for the newest shared commit this Mac holds that has the
+status, back at most 5 commits, by whichever route they arrived, and reads it once: an answer already
+on record is not asked for again. The run that reads a red one says so in its own lines, and
+`claude-sync status` goes on saying it, as each session does once through `claude-sync stuck`, until
+a shared commit with a green answer arrives. A red alarm GitHub refuses to take turns `suite` red in its place, which holds the sync, so
+an alarm is never lost in silence. A run that measured both and found neither red posts a pass. A
+run that found neither red but did not measure both posts nothing, so an alarm already said stands,
+and a Mac holding a commit with no answer goes by the newest one under it and asks again on a later
+sync. GitHub is asked at most once a minute, so a commit taken in sooner than that has its answer read
+by a later sync.
+
 Every row is judged by one rule, which lives in `tools/gate-cost-rows.py` with its settings and the
 measurements behind them: each run's first reading as a share of the limit that run printed, over
-main's newest 9 trees with a reading of that row (`RUNS`), and `suite` red when the middle share is
+main's newest 9 trees with a reading of that row (`RUNS`), and the alarm red when the middle share is
 past the row's line. The line is 0.800, a margin of 20 percent under the limit (#4619), unless the
 row's own middles on a healthy main pass 0.800 more often than once in 2,000 windows of nine; those
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
@@ -12541,7 +13233,7 @@ of `tests/test-claude-sync.sh` (the reference gate, below), so its share moves o
 own code does, never with an edit to `claude-sync`, its libs, the suite or a program the suite
 names. Its line, 0.872, was fitted on that input on 2026-12-14 from the 53 trees main proved from
 #4939 on (median 0.795, middles of nine 0.752 to 0.861), so a cold row 10 percent over the median
-turns main red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
+turns the cost trend alarm red. The fit is written below `ROW_LINES` in `tools/gate-cost-rows.py`, and is redone
 after the next change to the gate's code. `python3 tools/gate-cost-refit.py <starting commit>
 [<row>]` does the walk a refit needs (#5135): from main's proved trees since that commit it prints
 each run's share, the middle of the last nine, one run's sd over the whole window and the line that
@@ -12553,7 +13245,7 @@ that judges `claude-sync` does the same: one-lesson, three-lessons, short-budget
 suite-warm the cold row's frozen copy of the suite, so a merge that only grows `claude-sync` or its
 libs moves none of them. Measured on 2026-12-11 with one gate and only that input changed,
 today's `claude-sync` cost about a quarter more to judge than the reference commit's, which is
-what had turned main red. On the frozen input those rows sit well under their lines, which stay
+what had turned the alarm red. On the frozen input those rows sit well under their lines, which stay
 as they are until refit from nine main runs on it. The line has one home,
 `ROW_LINES` in `tools/gate-cost-rows.py`: the two suites that test the rule read it from there and
 make every reading near it from it. This tree's own copy of the suite is judged cold on every run
@@ -12588,7 +13280,7 @@ lines the reader fails on is not called a tree with no reading: it is named apar
 reader's exit status and what it printed, and is one of the 12 all the same. A tree read for this
 question alone downloads only its cost records, and only where its run lists one, which keeps the
 walk inside its step's 150 seconds (measured in the tool's header). A row with fewer than 9 readings
-in the 12 makes the answer unmeasured, and on that push main's `suite` check stays green with a
+in the 12 makes the answer unmeasured, which by itself raises no cost trend alarm, only a
 warning on the run's page; a red row is red whatever the others are. The one exception is a row
 printed in enough runs but whose cache was never filled in too many of them (suite-warm's, 15 of
 the 79 newest saved main logs): its reading there was of another case, so it is named and not
@@ -12598,7 +13290,7 @@ unfilled. The same suite holds it, on lines written as a
 part's log holds them. The same rule over saved logs, one per run, newest first, is
 `python3 tools/gate-cost-rows.py margins <logs>`, for a person reading CI's logs.
 
-A row short of room is named before it turns main red (#4970). Once the walk has judged the rows
+A row short of room is named before it turns the cost trend alarm red (#4970). Once the walk has judged the rows
 it asks `python3 tools/gate-cost-rows.py room` of the same shares, and each row whose middle leaves
 under 5 percent of room against its line (`ROOM_PERCENT`) is named in one warning in the deal
 job's log, titled "Drafts gate cost rows short of room", with its room, its line and its middle.
@@ -12613,19 +13305,19 @@ on a window from earlier the same day. The suites of the rule and of the walk ho
 Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
 the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
 no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
-count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+count; on the 20th (`DRIFT_UNANSWERED`) the answer and the alarm are red, saying the count,
 what that push found and what to read. A green or red answer puts the count back to nothing. Each
 way the readings can stop is counted alike:
 
 - A part whose keep step finds no line, or whose upload fails. The newest trees then have no
-  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  reading; the fourth such tree at main's head makes the answer unmeasured, so the alarm is red 23
   pushes after the readings stop. The red names the trees and the steps to read.
 - A reader that fails on the lines of new runs: the same 23, naming what the reader said (one
   that fails on every run's lines, old ones too, is red on the 20th push).
 - A row that stops being printed while the others go on: it alone is unmeasured from the fourth
   tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
   count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
-  unmeasured, never green, until it is read again. So main is red 23 pushes after it stops. A row
+  unmeasured, never green, until it is read again. So the alarm is red 23 pushes after it stops. A row
   taken out of the suites on purpose is let go by deleting the Actions caches named
   `claude-config-cold-drift-main-*`, which the answer says.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
@@ -12647,7 +13339,7 @@ The same count is the check that the first verdict arrives. After the check merg
 honestly unmeasured until nine of main's trees have a reading of every row. Trees from before #4370
 hand on the cold line alone, so every other row, the four controls among them, stays unmeasured
 until nine trees carry the new lines: the same fill as below. If it has still given no green or
-red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+red answer on the 20th push, the alarm turns red. Twenty was measured on 2026-12-01 over the 109
 pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
 the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
 (the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
@@ -12656,7 +13348,7 @@ minutes later (10 of the 109). Twenty is twice the longest fill measured, the ro
 that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
 to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
 not hold: if the cache step fails on every push while the check is also unanswered, each push
-counts as the first and main stays green. The warning says each time that nothing was kept.
+counts as the first and the cost trend alarm never turns red for it. The warning says each time that nothing was kept.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
@@ -13253,16 +13945,25 @@ What it approves:
   semicolon before the end, a character outside plain ASCII, a string or quoted name that never ends,
   or any field beside `sql`. No other Snowflake connection is approved, the one that can write
   included. It holds only while that role stays read only, which the hook cannot see.
+- A tool of any connected server whose name says it only reads (`get`, `list`, `fetch`, `read`,
+  `search`, `find`, `lookup`, `describe` or `query` first, and no word that changes, sends or runs
+  something), and the Better Stack reads listed by name (Dan, 2026-12-22: "definitely no read commands
+  from tools either"). The rule is `is_read()` in `lib/connector-reads.py`. It leaves to the usual
+  check: a browser's tools; a tool that hands back a key, a token or another secret; a call with an
+  `sql` field; one carrying a web address in any field, a request body, headers or a method other than `get` and
+  `head`; a value over 20,000 characters; and text holding a statement that writes, `create or
+  replace` and `insert or replace` included. Text in which a statement opens with `select`, `with`,
+  `explain`, `begin` or `declare`, at its start or after a `;`, a line break or a `*/`, is left too
+  unless `lib/sql-read-only.py` shows the whole of it to be a read, so one that calls the database's
+  own function, runs a block or holds a comment is left. A Salesforce `soqlQuery` and the listed Better Stack reads are left only for the request
+  body, headers, address field or method, since neither can write by its text. Suite: `test-connector-reads.sh`.
 
 The reads of the Snowflake, Salesforce, Regal and Supabase connectors are replayed through this hook, `db-write-ask.sh` and
 `connector-change-ask.sh` together by `test-connector-read-replay.sh`, which fails when one of them
 would put a read to Dan, when the read hook stops approving a read it is meant to (in the settings
 as registered, so a matcher that drops a tool fails too), or when a write on a connector stops being
 asked about. Its calls are written by hand in `hooks/connector-read-replay-fixtures/calls.jsonl`,
-with made up names, in the shapes one session's 193 connector calls had. What it cannot hold: a read
-no hook approves (the writable Salesforce connection's, Regal's) prompts or not by each Mac's own
-allow rules, which the sync does not carry, so the suite names those tools and cannot fail on a
-missing rule.
+with made up names, in the shapes one session's 193 connector calls had.
 
 What it leaves to the usual check, of an `execute_sql`: any query that holds a semicolon other than one at the end, a
 comment, a character outside plain ASCII, any of the words insert, update, delete, merge, alter, drop,
@@ -13279,7 +13980,68 @@ the name of a built in one, can still write. Suite: `test-read-only-query-allow.
 The rules for "read only" live in one file, `hooks/lib/sql-read-only.py`, which this hook and the
 write question below both load (#2521).
 
+## Standing answers: what Dan is no longer asked
+
+On 2026-12-22 Dan said "I actually would love to get rid of some approval asks. I almost always just
+choose whatever's recommended", and picked "All choices that can be undone". What he answered once and
+for all is kept in `hooks/lib/standing-answers.json`, with his words and the date, and each guard reads
+it when it would have asked:
+
+| Key | What happens in place of the question | Read by |
+|---|---|---|
+| `databases` | Supabase and Snowflake statements and migrations are approved | `hooks/db-write-ask.sh` |
+| `versions` | An offer takes the version the session recommends, where that version can be undone (below) | bigger-is-better |
+| `results` | A question on a job's result takes the answer the session recommends | bigger-is-better |
+| `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
+| `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
+
+A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
+no safety control, the job is neither a visual design nor a message to other people, and nothing in it
+says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+asked of him.
+
+A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
+the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in
+its reply. Remove a key, or the file, and that question comes back: a missing or unreadable file always
+means he is asked. The mods share `mod-kit/hooks/standing.ts`.
+
+Every other question has to say why it needs him: picker manners refuses one whose metadata carries no
+`needs` kind or whose text has no "Needs you:" line (`needsFault` in `hooks/pickers.ts`, which lists the
+sources of the guards and skills that word their own pickers). Since 2026-12-24 (#5715, Dan: "stop
+questions like this and get it to just choose the recommend version without my input") the kinds are a
+short list (`NEEDS` in `mod-kit/hooks/needsdan.ts`, shared with scope modes). A design is taken as given. A risk (something that cannot be undone, a customer's record,
+looser access, new spending) is asked only where the answer the session recommends is the one that takes it: metadata `does`
+names that answer by its label (Dan, 2026-12-25, of ten questions asked that morning: "could've been
+solved automatically by just following the recommend choice"). The rest are plain rules, with no model:
+a fact only he has recommends no answer, a branch GitHub can restore or whose work is already elsewhere
+is no deletion, a guard that ran out of time, a check left as strict as it was and a command that only
+reads let nobody in, and "he asked to choose this himself" quotes three words or more he typed in that
+session. A "(Recommended)" label, or leaving it off,
+gets no other kind of question through. A question sent with its answers already filled in is refused,
+since Dan never sees it and its words would be kept as his. The
+end of turn issue review files its issues without a picker. What the check cannot see is a reason that is
+false in a way no rule names, and a question asked in prose.
+
+An interview he asks for is the exception ("I want to see every question and make intentional choices"):
+from `/feature-discovery`, `/grilling`, `/grill-me`, `/grill-with-docs`, `/writing-prds`, `/reel-plan`,
+`/plan-lite` or `/plan-council` until a job starts (its bigger is better claim, cover, dispatch,
+exempt pairing, release, urgent patch, or an exemption for anything but notes or docs), no question is refused for its reason, and the session is told
+to settle none of them itself. It is also over three hours after his last answer, which the next refusal
+says, with how to take it up again. One a session starts that he did not ask for follows the short list.
+
 ## Database writes ask Dan first
+
+Supabase and Snowflake are the exception since 2026-12-22 (Dan: "I actually don't need to be asked on
+any supabase or snowflake commands either"). With his standing answer in place, `hooks/db-write-ask.sh`
+approves a statement or migration sent through either connector, and a `supabase db query` or migration
+command alone in its call, with only the options it knows. It stays silent, so auto mode's check still decides, on `supabase db push`,
+`supabase db reset`, `supabase migration down`, a branch or project deleted or paused, `run_notebook`,
+and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
+paused one back (each is billed), about deploying a function with its
+sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
+database. A question about a command names every
+write in it, those the answer covers included. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
+happens without it.
 
 On 2026-11-09 #2356's live checks sent `update <table> set <column> = <column> where false` to a
 production database through the claude.ai Supabase `execute_sql`, on both Macs, and auto mode, every
@@ -13582,9 +14344,8 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses a claude.ai connector's write tools itself, but
-  answers an enrolled session's own permission prompt yes for any other server, which is where a
-  plugin's server sits (read in `mods/scope-modes/hooks` on 2026-11-26).
+  alone would not hold at night: sleep mode refuses only the connector calls in its four bans, and
+  answers an enrolled session's own permission prompt yes for every other one (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
   names one of the three connectors anywhere but in a tool name it holds whole, since a whole name
@@ -14079,6 +14840,26 @@ while the change is fresh (#4987):
 
 A suite that needs the real date reads it through a setting it can be handed (a clock seam), never
 through an exemption from either check.
+
+The night's preload moves the clock a program reads and leaves the operating system's own where it
+was, so code that sets one against the other is a year or a day out there, and out by whatever a
+wall clock stepped on a real machine (#5625: a stopped run disowned its own processes with the
+clock a day behind, and signaled another program's with it a year ahead). The times the system
+keeps are when a process started, when the machine booted, when it last woke and the stamp it puts
+on a line of its log. Two start times the kernel keeps are compared with each other, for being the
+same and, in `Lineage._merge` of run_session.py, to keep the later process under a process id, and
+never with the wall clock as they stand. Where one has to be set against a
+stamp from the wall clock, it goes through `payload/hooks/lib/os_clock.py` or
+`payload/hooks/lib/os-clock.sh`, the one place the two clocks are reconciled: on Linux by the gap
+between the wall clock and the system's (`/proc/stat` and `/proc/uptime`), and on a Mac, where no
+preload runs and the system's clock cannot be read apart from the wall clock, by nothing.
+`payload/hooks/test-os-clock.sh`, a whole tree scan, fails code outside those two files that does
+it by hand (`payload/hooks/lib/os-clock-scan.py` says what counts, and what it cannot see). The
+verification skill carries the Python helper as `scripts/os_clock.py`, byte for byte, because a run
+keeps its own copy of the skill and reaches nothing outside it; the suite fails when the two
+differ, and the scan passes over a file only while it is the helper to the byte. The
+night's probe reads a process's start time as ps prints it and names it as a known gap where the
+preload left it where it was (`tools/shifted-clock.sh read`, the `ps-lstart` line).
 
 ### Proving a check would notice
 
@@ -14635,6 +15416,24 @@ drop the variable, so `test-lib-bytecode-importers.sh` still asks for `-B` on an
 from lib, following a shell variable to the path it was assigned. A suite whose check is about
 bytecode unsets it after arming, so the check can still see a writer.
 
+It also takes git's own repository settings out of every suite, from the runner (before the run's
+first git call) and from arming alike: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_PREFIX`,
+`GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_QUARANTINE_PATH`,
+`GIT_NAMESPACE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG`, `GIT_SHALLOW_FILE`,
+`GIT_GRAFT_FILE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_NO_REPLACE_OBJECTS` and `GIT_REPLACE_REF_BASE`, which
+is every name `git rev-parse --local-env-vars` prints plus two a receiving hook is handed
+(claude-config#5058). Git hands these
+to every hook it runs, and a `GIT_DIR` outranks every `git -C`, so a suite started from a hook made
+its fixture checkouts' commits, branches and worktrees in the hook's repository, and the runner
+listed that repository's folders as the ones holding suites. `GIT_ALLOW_PROTOCOL` is kept: it only
+narrows what git may fetch. A suite about these settings sets its own after arming.
+`suite_git_before_arm` (`hooks/lib/suite-arms-check.sh`) reads each suite's own lines for git run
+before it arms: git by name, quoted, by an absolute path or through a variable the file sets to git,
+or a call to one of the suite's functions that does (a function's lines count where it is called,
+and a function that arms arms the suite there). `test-suite-deadline.sh` refuses such a suite in the
+full suite, and `scanners-before-push.sh` refuses a push that adds or changes one. It does not read a
+file the suite sources, or a function called from inside another function.
+
 A record with no variable is not covered by the list, and this finds one:
 
 ```bash
@@ -14652,28 +15451,45 @@ suite that refused to run or crashed at its top writes nothing without that prov
 could not be checked or was not measured. It is not run on every full run: doing so costs about
 one full run again, and the runner already hands every suite the list.
 
-The main suite on its own, which is five suites, each a part of its sections (claude-config#3594,
-#3680):
+The main suite on its own, which is seventeen suites, each a part of its sections
+(claude-config#3594, #3680, #5660, #5724):
 
 ```bash
-bash tests/test-claude-sync.sh
-bash tests/test-claude-sync-part2.sh
-bash tests/test-claude-sync-part3.sh
-bash tests/test-claude-sync-part4.sh
-bash tests/test-claude-sync-part5.sh
+for f in tests/test-claude-sync.sh tests/test-claude-sync-part*.sh; do bash "$f"; done
 ```
 
 Each later part runs the same file with `SUITE_PART` set to its number, which deals the sections
 from the heading `SUITE_PARTS_FROM` names for that part up to the next part's; the first deals the
-ones before them all. The part files are one file under four names, each reading its number from
-its own name. One file keeps the harness, the prelude and every helper in one place, and separate
+ones before them all. The part files are one file under sixteen names, each reading its
+number from its own name. One file keeps the harness, the prelude and every helper in one place, and separate
 suites let each be budgeted and dealt by its own cost: on 2026-11-25 the whole file had grown to
 its section time budget on CI (#3594), and then its first half read 453 seconds on a runner
-against the 600 second line every suite is held to there (#3680). The cuts were put by measured
-section time, never by count, and adding a part is a heading in `SUITE_PARTS_FROM` and a copy of
-the part file. `SECTION_ONLY` and `SECTION_UNTIL` reach any section from any part.
+against the 600 second line every suite is held to there (#3680). On 2026-12-23 the five parts
+read 854 to 1656 seconds each on the 18 core Mac at a load average near 60, so they were cut into
+twenty four (#5660), of which #5724 made seventeen by moving the last seven parts out (below). Each
+holds at most about 260 seconds of its sections' median recorded times
+that day, but for the two whose one section, or one section and the section needing it, costs more alone.
+The cuts were put by measured section time, never by count, and adding a part is a heading in
+`SUITE_PARTS_FROM` and a copy of the part file. A cut never starts at a section another names in
+`# needs:`: the suite's own check removes every cut heading from a copy of the file, and that
+declaration would then name nothing. `SECTION_ONLY` and `SECTION_UNTIL` reach any section from any part.
 
-It fans its sections out across four processes. Measured on 2026-08-21, 87 sections taking 82
+Seven more suites hold sections that were the main suite's last seven parts (claude-config#5724):
+`test-claude-sync-holds-and-watcher.sh`, `-derived-files-and-registrations.sh`,
+`-changed-registrations.sh`, `-clones-and-merges.sh`, `-lessons-and-mods.sh`,
+`-shared-settings.sh` and `-status-and-receives.sh`. Each runs its sections in order in one process
+on `tests/claude-sync-suite-alone.sh`, which makes the throwaway folder, and
+`tests/claude-sync-suite-helpers.sh`, which holds the checks and helpers the main suite uses too.
+They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections out of
+`test-claude-sync.sh`, does not see them, so CI is where they run on Linux.
+
+They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
+run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
+once they had left. A new suite starts as the seven do, and the main suite's checks of its own
+source find it by the line that reads `claude-sync-suite-alone.sh`.
+
+The main suite fans its sections out across up to `SUITE_JOBS` processes, four when started by
+hand, and fewer when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82
 seconds that way and 243 in a single process, with no single section dominating (the slowest five
 were 22s, 13s, 11s, 11s and 9s), so there was nothing to speed up, only work to spread. The parent holds the one run at a time lock and the
 shards run under it, so this is still one logical run.
@@ -14697,7 +15513,9 @@ How many shards a full run splits into. Under `run-all-tests.sh` it defaults to 
 this suite's share of that run's budget; started by hand it is 4. Setting it wins over the grant,
 because that is somebody asking rather than a share being allocated. `1` runs the whole thing in one
 process, which is what to reach for when a section only fails alongside others. A value that is not
-a whole number is refused, and so is a grant that cannot be read.
+a whole number is refused, and so is a grant that cannot be read. A run fans out to no more shards
+than the part's sections can fill, since a shard dealt no section is refused, and when that lowers
+the count it prints a line saying how many it runs as instead.
 
 </td></tr>
 <tr><td>
@@ -14993,7 +15811,7 @@ reports a skipped job as passing under the job's own name, a required check incl
 skipped `suite` would satisfy a rule that required it for as long as it stays the newest `suite` on
 the head, which once the draft is marked ready is until the new run's fan in job exists. The
 `suite` job posts the status as its last step, with the workflow's own token (`statuses: write`,
-granted to that job alone and the one write the file holds), on the head: for a pull request the
+granted to that job alone and the one write permission the file holds), on the head: for a pull request the
 branch's newest commit, not the merge commit GitHub tests. It says:
 
 - success only when the job's own steps, the deal and every part passed. A run that stood on an
@@ -15110,16 +15928,17 @@ A newer push to a pull request's branch cancels the older run, and main is never
 Canceling is safe here because a run writes nothing outside itself that a cancel could leave half
 done (L671): its artifacts are its own, a cache entry is kept only once its save completes and is
 never overwritten, and every reader of either takes a run only when it ended green. The fan in
-still starts on a canceled run, and its first step fails there. The one write outside the run is
-the `tested` commit status (claude-config#5018), a single request sent by the fan in's last step:
-a cancel lands before it or after it and never part way, a canceled run posts a failure on the
-head it was for, and a head left with no status is held by main's rule.
+still starts on a canceled run, and its first step fails there. Two writes land outside the run,
+each a commit status sent as a single request, so a cancel lands before it or after it and never
+part way. One is `tested` (claude-config#5018), sent by the fan in's last step: a canceled run posts
+a failure on the head it was for, and a head left with no status is held by main's rule. The other
+is `cost trend` (claude-config#5725), sent only on a push to main, whose runs are never canceled.
 `tests/test-ci-workflow.sh` refuses any workflow file that cancels and gains a write permission, a
 secret, a push, or a write through gh or an API (a `gh api` call handed a field or a body sends a
-POST with no `-X`), so the decision is made again when that changes. It lets through that one
-status write only as a pair, one job granted `statuses: write` and one call that posts to the
-head's statuses, and refuses one without the other, a second of either, and any other write
-beside them. It reads the workflow files only, never a script a step runs.
+POST with no `-X`), so the decision is made again when that changes. It lets through one job
+granted `statuses: write` with one call that posts to the head's statuses, and beside that pair at
+most one call that posts the cost trend alarm on main's commit. It refuses one of the pair without
+the other, a second of any of the three, and any other write beside them. It reads the workflow files only, never a script a step runs.
 
 Both settings rest on figures read from GitHub's records of green full runs, and are re-measured from
 them rather than edited to fit one run. Read only, for one run:
@@ -15664,12 +16483,13 @@ moments before the suite went counts as the suite's own even when its command li
 since, as it does for a child seen while still starting (on Linux, an empty command line inside
 execve), by the rule `hooks/lib/recorded-pid.sh` holds for every check of a recorded process id
 (claude-config#1909). The limit is
-`SUITE_WALL_DEFAULT`, one number for every suite, derived and dated in DESIGN.md's measured numbers
+`SUITE_WALL_DEFAULT`, one number for every suite but the eight below, derived and dated in DESIGN.md's measured numbers
 table from the slowest suite that takes it, and overridden for one run by `SUITE_WALL_TIMEOUT`,
 which set to 0 turns the deadline off. `SUITE_WALL_SCALE`, a whole number above zero, multiplies
-whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` is the one suite with a limit of
+whatever limit a suite arms for one run, and anything else refuses the run. `tests/test-claude-sync.sh` has a limit of
 its own, its `SUITE_TIMEOUT` plus a margin, because a healthy run of it on a loaded Mac outlasts the
-shared default. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
+shared default. The seven suites split from it (#5724) arm at twice the shared default, since a loaded Mac
+could take one of them past the default too. A suite that does not arm it is a failure in `test-suite-deadline.sh`, which scans
 the suites the runner runs, so the next suite added cannot quietly have no bound
 (claude-config#465). The push asks it too: `scanners-before-push.sh` refuses a push that adds or
 changes a `test-*.sh` that does not arm, judged as the push delivers it, through
@@ -16861,7 +17681,18 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   general purpose agent; the suite checks the description says so. A reader has no
   connected server and no tool that edits a file in place (no Edit or NotebookEdit). It keeps
   `Write`, for its own notes, and `Bash`, either of which could change a repository, so "changes
-  nothing in any repository" is an instruction in its head that nothing enforces yet. It carries
+  nothing in any repository" is an instruction in its head that nothing enforces yet. Since #5706
+  it also keeps the area check's decide tool (`mcp__area-check`), which #4412 had left out: in the
+  14 days to 2026-12-24 the area check held 61 commands of 51 readers on the personal MacBook, a
+  reader had no way to answer one, 37 went looking for the tool and none stopped. Its head lets it
+  decide `proceed`, with a true reason, only for a held command that changes no file in any
+  repository, and tells it to leave any other held call unsent and report it; the area check
+  refuses a reader's `fold` or `restructure` and any decision of a reader's on a held Edit or
+  Write, lets a command it proceeds on through once and clears no file for a later write, holds
+  an agent whose type it cannot read to the same rule, and logs each decision with the agent's
+  type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
+  rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
+  rendered to on 2026-12-24. It carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
@@ -17544,8 +18375,9 @@ down counts, and the design round guard and the collision guard judge since #113
 saving does not; and, apart in `stdout`, the files a redirect sends standard output to (`> log`, `&>
 log`, never a tee, a copy or `2> err.log` alone), which the job watcher reads, #1976; and, apart in
 `unread` since #3021, each command `pipeline` marks unread, with its words, why and the folder it
-runs in, since what it changes is unknown, never nothing: sleep mode refuses it overnight, the
-design round guard judges it by the look files its words name, ask before saving asks about the
+runs in, since what it changes is unknown, never nothing: sleep mode refuses it overnight only when
+the call names the sleep state folder, the design round guard judges it by the look files
+its words name, ask before saving asks about the
 lasting memory its words name, and the collision guard puts it to its judge), of whether a
 prompt is Dan's own words (`$.modkit.isDans({ origin })`, #1135: only what he types, at the Mac or
 from his phone through Remote Control, never a handoff's opening prompt or any other plugin's, asked
@@ -18006,7 +18838,7 @@ then the answer, whichever mod sits outermost; it asks add-on notes where that l
 
 </td><td>
 
-Names an unnamed interactive session once: 10 minutes after it starts (a setting the mod holds, not
+Names an unnamed interactive session: 10 minutes after it starts (a setting the mod holds, not
 measured), or after its first exchange when nothing was asked by then, with one Haiku call over the
 opening request and the recent messages. An image's placeholder (`[Image #1]`, all that
 `$.session.messages()` keeps of a pasted image) is never handed to Haiku: an opening that is only an
@@ -18017,30 +18849,52 @@ his at `prompt.submit`, typed or from his phone through Remote Control, as mod-k
 slash command he types with arguments, read at `command.run`, since a typed command never reaches
 `prompt.submit` (measured on 2.1.296): a background task's notice, a peer session's message or
 another plugin's never opens the name, counts as one of his image only turns, or reaches Haiku as
-the person's (#1123). Never overwrites a name already there (a resumed session's, or one Dan set
-with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`; when that
-refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless that message
-shows it already took. Every name it sets starts with the session's repository in brackets,
-`(claude-config) Sleep mode phase 3`, read from `$.session.repo()` when the name is set and named by
-mod-kit's one reader (`$.modkit.repo`, #951): the origin's repository name in lower case, else the
-name of the project's main checkout folder (`$.session.repo()` gives the main working tree even for
-a session in a linked worktree, measured on Claude Code 2.1.295, #996), else no prefix. This
-repository's prefix already there is never doubled. Any other bracket at the start, `(v2)`, `(wip)`
-or another repository's name, is kept as part of the name, since no shape tells them apart, and the
-prompt asks Haiku to start with none. The name made is kept without a prefix and the repository is
-read when it is set, so a session that moved is named for where it is; the prefix counts toward the
-60 character cap and the name after it is what gets shortened, at a word. A repository that cannot
-be read still gets the session named, without the prefix, and one dim line says so (#945). Silent on
-success; a failure is one dim line and exactly one retry at the next idle point, which a failed
-write at the 10 minute mark does not lose. One Haiku call per session: an attempt keeps its claim
-while `/rename` waits out a long turn, and the name made is kept for an attempt that takes over from
-one a reload cut off. Skips `claude -p` runs and subagents. The built-in `/rename` route was
-confirmed on the live build on 2026-10-05: it named a real session on this Mac (#713). Replaces the
-retired `session-namer.sh` hook.
+the person's (#1123). This first name never overwrites one already there (a resumed session's, or
+one Dan set with `/rename`, even during the 10 minutes). Sets the name with the built-in `/rename`;
+when that refuses or does not confirm, returns it as `sessionTitle` on Dan's next message unless
+that message shows it already took. Every name it makes starts with the session's repository in
+brackets (a name set again keeps its own words), `(claude-config) Sleep mode phase 3`, read from
+`$.session.repo()` when the name is set and named by mod-kit's one reader (`$.modkit.repo`, #951):
+the origin's repository name in lower case, else the name of the project's main checkout folder
+(`$.session.repo()` gives the main working tree even for a session in a linked worktree, measured
+on Claude Code 2.1.295, #996), else no prefix. This repository's prefix already there is never
+doubled. Any other bracket at the start, `(v2)`, `(wip)` or another repository's name, is kept as
+part of the name, since no shape tells them apart, and the prompt asks Haiku to start with none.
+The name made is kept without a prefix and the repository is read when it is set, so a session that
+moved is named for where it is; the prefix counts toward the 60 character cap and the name after it
+is what gets shortened, at a word. A repository that cannot be read still gets the session named,
+without the prefix, and one dim line says so (#945). Silent on success; a failure is one dim line
+and exactly one retry at the next idle point, which a failed write at the 10 minute mark does not
+lose. One Haiku call for that name: an attempt keeps its claim while `/rename` waits out a long
+turn, and the name made is kept for an attempt that takes over from one a reload cut off. Skips
+`claude -p` runs and subagents. The built-in `/rename` route was confirmed on the live build on
+2026-10-05: it named a real session on this Mac (#713). Replaces the retired `session-namer.sh`
+hook. It names a session again when the session gets a new Remote Control entry, the one its phone
+and claude.ai list shows (#5752). It reads the session's own record under `~/.claude/sessions`
+every 15 seconds and acts on an entry id (`bridgeSessionId`) once two looks in a row have seen it,
+so the entry is open before `/rename` runs. What it does depends on the account the session is on
+(`$.modkit.account`). Under another account, a name this mod or Claude Code made is replaced by a
+fresh one from the work, with one Haiku call and no retry; a name Dan typed is set again word for
+word, and so is the current name when a fresh one cannot be made. On the same account the name
+carries over by itself (measured on 2.1.358), so nothing is done unless the record shows a
+placeholder where the session had a name (`nameSource` is `derived`), and then the known name is
+set again. A running turn holds all of this back as it does the first name. The same look is what
+records the session's name and account, so a rename from the phone is picked up within 15 seconds,
+and stops a first name still to come. The session after a `/clear`, or one resumed inside a running
+session, is followed from its first event; it is still not named by itself, only at its next new
+entry under another account. The entry and account last handled are kept in the session's state,
+and the account and the name this mod made in its store for the newest 2,000 sessions, so a session
+resumed under another account counts as switched; until Dan writes in it there are no words of his
+to name it from, so it shows its current name. Where the record cannot be read, or has never named
+an entry, it names the session 45 seconds after `modkit.login` instead and says so once. A name it
+gave before #5752 reads as Dan's own. On 2.1.358 the built in `/rename` gives a mod no answer text,
+so the record is also what confirms a new name took. The same words set again cannot be confirmed
+that way (the record's `nameSince` does not move, measured), so Dan's next message carries them
+once more. Checks that keep failing are said once.
 
 </td><td>
 
-#635, #1067, #1085, #1123
+#635, #1067, #1085, #1123, #5752
 
 </td></tr>
 <tr><td>
@@ -19514,7 +20368,8 @@ decisions and the noun other mods call), and the shell reads the same from
 reading, and what belongs to the Mac (the keep awake hold, the night's report, ending the night)
 asks `macReading`. What leaving does, and in what order, is `leaveNight` in `hooks/wakehere.ts`:
 the mark first, then a night worker's claims given back as free, the band and held card redrawn,
-and what the session held put to Dan once (`hereDelivered` keeps it out of that night's morning).
+and what the session held taken up once, asking Dan only what needs him (`hereDelivered` keeps it
+out of that night's morning).
 Only that command's own hook writes a mark (#4498): while the night runs, a tool call that would
 change anything under `awake/` is refused in every session, judged by where its changes land
 (`awakeMarkRefusal` in `hooks/overnight.ts`), and a session that reads as out of a night its own
@@ -19611,80 +20466,40 @@ hook's request beneath it to run the call again (whether the session itself may 
 is "One unchanged resend after no verdict" in `payload/CLAUDE.md`, that rule's one home, #3224, and
 a call the check gave no verdict on that is sent again and runs is noted `redone`); and in every
 session the ban
-list in `hooks/overnight.ts` is refused by effect (issue, label and milestone writes, with one label
-on a PR excepted since #3439, below; every gh write
-but a comment, opening, readying, retitling or merging a PR on the checkout's own repository, any
-write whose repository cannot be told, each refused in the words of its own cause (#4382: a `GH_`
-variable set in the line, a sourced file, a flag gh's reader does not know, a folder the line does
-not spell out, a checkout whose remotes name no one repository, and so on, where one sentence, "the
-repository it reaches could not be resolved", used to stand for all of them), every write while
-`GH_HOST` in the session's own environment names another host than github.com, since gh sends
-`-R owner/name` there, and from a folder that is no checkout every write but a comment or a new
-issue, which a night worker may post to the repository the command itself names (`--repo`, a link
-or the endpoint, never `GH_REPO` alone) where the night's lists hold that repository open, since a
-session started in the home folder for a read only job could otherwise post nothing all night,
-whatever `rtk proxy` runs judged as the same command
-written plainly (mod-kit's reader reads it so for every mod since #2983, and a single word the shell
-expands, which rtk splits into a command, is refused as unread), since #3021 every other command
-mod-kit marks unread, refused with its reason (`eval`, a command a value names such as `"$@"` or
-`$cmd`, an alias being set, `ssh`, a trap whose text the shell expands; since #3272 a program that
-is the variable of a loop over words written out, `for sh in /bin/bash /bin/zsh; do $sh -c '...';
-done`, is read as each of those programs running that string and judged as if typed so, after a
-loop of that shape that merged nothing was held on 2026-11-19 as one that may run the merge helper,
-and where a value still names the program the hold names the word, `$sh`, and says to write the
-command out where it stands and send it again; since #4329 a shell in such a loop's body is read
-once for each word as well, so a loop of test suites, `for t in tests/a.sh tests/b.sh; do bash $t;
-done`, or of commands handed to a shell, `for c in "make test" "npm test"; do sh -c "$c"; done`, is
-judged by what each word runs and no longer held as one that may run the merge helper, while a
-word that is the merge helper, a `gh pr merge`, a deploy or a push to the default branch is judged
-as that, and a list the line does not write out, a value holding a space written bare, a loop
-variable in all capitals or in all small letters of two or more (a name a shell may keep for
-itself, as `PATH`), text the shell of the line may run (`eval`, `source`, zsh's `emulate`, a `.`
-with a file after it anywhere in a command, or quoted text a builtin may keep and run later), the
-variable set again in the body or any other value the shell fills in on the line still holds it),
-code the reader cannot read (inline code that uses
-exec, eval or the like, or a program piped in), which since #3287 is refused saying what was seen
-("inline python that uses exec") and the one way to write it so that it is read, the code in the
-command itself with nothing built or loaded as it runs, never a file run by name, which no reader
-opens, while everything else on the list keeps "Do not look for another way", and a write through
-`&>`, which was cut off before the write check and ran, and a line running gh that way
-writing files only into the session notes folder or the scratchpad (#2937), LESSONS.md (a script
-file handed it as its argument included, #1592), write tools under claude.ai and PostHog, since
-#3740 a tool on any other MCP server (a plugin's own, one added by hand) whose own name holds
-delet, remov or paus in any case, since the list named only those two families and a worker's
-prompt for a delete on any other server was answered yes (reproduced in the mod's tests on
-2026-11-26, never seen on a real night; a read whose name holds one of the three is refused too,
-on every server, and every other tool on a server outside the two families still goes ahead), any
-Chrome call outside a tab the session created (recorded from its tabs_create_mcp result; since
-#3099 it may also close, and only close, a tab first listed in its tab group after its own click,
-typing, form fill or script in a tab it created, since a clicked link can open one, and never a tab
-that was in the group before or that appears with no such action behind it) or on a
-page off a test host (localhost,
-127.0.0.1, [::1], a name ending .localhost or .test, or a host the default branch's copy of the
-project's CLAUDE.md lists on its `Sleep mode test hosts:` line, each with a test label such as
-staging or qa before its last label), the page readers included, every action in a browser_batch
-after a click until a navigate re-reads the tab's host (except, since #3107, closing that tab,
-which reaches no host and is judged as a close alone is; since #3121 a tab a batch closed is no
-longer the session's once the batch's result lists its tab group without it, as after a close
-alone; since #3132 so is a created tab that left the group any other way, closed by hand or lost
-to a restart of Chrome, at the first result listing the group without it, and its number listed
-again later does not bring it back), and every Chrome tool reaching past those
-tabs (recordings to disk, local file uploads, saved workflows, another browser), judged in
-`hooks/browser.ts` (#2064), Supabase and psql writes, a branch switch in a primary checkout (since
-#3398 the checkout every `-C` leads to, each read from the one before it, and refused as one that
-cannot be told where the command names its repository or working folder apart by `--git-dir`,
-`--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the notes winding down
-keeps and its agreed cleanup branch place a git command from the same reading,
-`hooks/gitplace.ts`, set out in docs/mods-design.md under "What #3398 changed"), force pushes,
-branch deletes, and `claude-sync` send, sync,
-apply-only and install, and a pull from anywhere but the live sync clone `~/claude-config-sync` or
-with its environment changed; since #1106 that clone's pull is claude-config's deploy step, so it
-runs overnight exactly when the night lets claude-config deploy (`mayDeploy`) and waits for the
-morning otherwise); git in a throwaway repository under the temp folder (a path there, or one
-`mktemp` makes in the same line) and a force push to another temp path go ahead, and inline code is
-refused for git only where it would run git, never for the word in prose (#1124), and goes ahead
-when every git call in it is a local read (show, cat-file, log, diff and the like) with its
-subcommand written out, read through mod-kit's git reading (#2939). At wake, the
+list in `hooks/overnight.ts` is refused by effect. Until 2026-12-22 that was a list of what was
+allowed, and everything else was refused; about 300 calls were refused in 30 days, mostly harmless
+(37 branch deletes, 31 labels or milestones, 24 reruns of a check, 16 downloads of test results).
+Since #4583 it is a list of what is banned, the same in every repository, and everything not on it
+goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
+message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
+change to a password or key, and a delete, archive, disable or pause in an outside service. A
+connector's tool is judged by the words of its own name and a pause its input carries, and a
+service's command line tool by its verb. Each call's commands are expanded once
+(`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
+that one list: the commands written out in inline code, and the command a program the reader does
+not look past is handed (`noglob`, `op run --`, a package runner), are read again as commands,
+inside a subshell so a `cd` in them moves nothing after it. A printer or a searcher runs none of
+its words, and neither does a package manager installing a tool. Whether a branch is merged
+is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the head commit of a
+merged pull request from that branch, since a squash merge leaves no trace in git; one that cannot
+be told is refused, saying so. A branch GitHub answers "not found" for is gone only when the
+repository itself reads (a repository gh cannot see answers the same), and a delete pushed to an
+address or to a remote other than origin is judged in the repository that remote is. A merge has to
+go through `gh pr merge` or the merge helper: a merge through the
+GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
+check run, since green checks rest on those. A merge is refused too where the repository it reaches
+cannot be told, `GH_HOST` names another host, or `GH_REPO` names a repository other than the
+checkout's. Beside the four stay LESSONS.md, the marks `/wake-here` writes, a branch switch in a
+primary checkout (since #3398 the checkout every `-C` leads to, each read from the one before it,
+and refused as one that cannot be told where the command names its repository or working folder
+apart by `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`; the merge and deploy rules, the
+notes winding down keeps and its agreed cleanup branch place a git command from the same reading,
+`hooks/gitplace.ts`, set out in docs/mods-design.md under "What #3398 changed"), and a `claude-sync`
+pull from anywhere but the live sync clone `~/claude-config-sync` or with its environment changed;
+since #1106 that clone's pull is claude-config's deploy step, so it runs overnight exactly when the
+night lets claude-config deploy (`mayDeploy`) and waits for the morning otherwise. Git in a
+throwaway repository under the temp folder (a path there, or one `mktemp` makes in the same line)
+goes ahead, force pushes and branch deletes included (#1124). At wake, the
 overnight check reads GitHub and the disk for issues created, milestones touched, LESSONS.md changes
 and deploy runs since sleep began, and notes each one that needs Dan for the top of the report
 (a complete issue filed overnight is not one, and is said under Done, as below). It lists only what
@@ -19726,10 +20541,10 @@ lists `mergeOnly` (never deploy; a merge runs only where `mergeDeploys` is false
 leaves the green PR open, but for an entry that says `deployingMerge`, below) and `mayDeploy`, and
 `waitOwners` names owners every repository of which waits (no merge, no deploy), listed or not, in
 any case and ahead of both lists. A `mergeOnly`
-entry may also say `"adminMerge": "green-pinned"` (#2125; no entry says it unless Dan writes it),
-and only there is a `gh pr merge --admin` allowed overnight, judged in `hooks/adminmerge.ts`: a
-squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, on the
-checkout's own repository, once GitHub shows every check the base branch requires (its rulesets and
+entry may still say `"adminMerge": "green-pinned"` (#2125), which changes nothing since #4583. A
+`gh pr merge --admin` is allowed wherever a merge is, judged in `hooks/adminmerge.ts`: a
+squash pinned by `--match-head-commit` to the full sha of an open, non draft PR's head, once GitHub
+shows every check the base branch requires (its rulesets and
 its branch protection) as success on that commit, with no other check run failed or unfinished and
 no status pending or failed. Anything GitHub does not answer, a base branch requiring no checks at
 all, and a merge the night would not let run anyway (the repository waits, or a merge there deploys
@@ -19739,7 +20554,7 @@ file unreadable. A `mergeOnly` entry that says
 unless Dan writes it). There a merge that deploys runs overnight, and only in two forms, each held
 to a pinned head commit and its checks by something else: the merge helper installed in `~/.claude`
 (`hooks/lib/merge-when-ready.sh`, never a checkout's copy), and a typed `gh pr merge --admin`, which
-is judged as above with no `adminMerge` needed beside it. The helper counts only where the whole
+is judged as above. The helper counts only where the whole
 line, as written, has one shape: at most one `cd` to a folder written out, joined by `&&`, then
 the installed helper run by itself or handed to `bash` (with at most rtk in front), then the pull
 request's number and the helper's flags but `--log`, which names a file it writes, then at most
@@ -19813,35 +20628,10 @@ says why, while another repository is judged from its own files; `docs/mods-desi
 whole rule. Dan's list,
 confirmed on 2026-10-07, is in `mods/sleep-repos.local.json` and summarised under "Sleep mode"
 below, without naming the
-repositories (#2112). One label may be set on a PR overnight (#3439, judged in
-`hooks/requiredlabel.ts`): the label the repository's own merge gate requires. On 2026-11-21 the ban
-on PR labels refused `gh pr create ... --label changelog/technical` in a project where
-`require-changelog-tag.sh` refuses a merge without one changelog label, so the PR was opened without
-it, went green and waited ten and a half hours for the morning. Allowed now, on the checkout's own
-repository only: `gh pr create` with `--label` or `-l`, and `gh pr edit <number or the PR's own
-link> --add-label` on a PR the session's own record says it opened (the `opened` list winding down
-keeps, written from the link each `gh pr create` printed; GitHub's author is the same account for
-every session, so it cannot tell them apart), each naming exactly one label. Which labels is the
-gate's answer, never a list in the mod: the mod runs `node ~/.claude/hooks/lib/changelog-entry.js
-required-labels <owner/name> --needs-dan`, which answers `required` with every label the gate takes
-in that repository and whether each needs a sentence in the description, `not-required` for a
-repository nobody gated, or `unknown` with why (a registry missing or unreadable, a repository
-listed with no start date or a bad one, or with an announcements channel that is not a channel id).
-The flag says the mod understands a label whose wording is Dan's to approve (#3665): the gate lists
-`changelog/announce`, with `needsAnnouncement` and `needsDan`, only to a caller passing it and only
-for a repository whose registry entry names an `announceChannel`, so a session still running the
-mod as it was is never handed that label, and until an entry names a channel no session is. A
-label the gate says needs a sentence a manager reads (`changelog/visible`) may be set like the
-others (Dan, 2026-11-22, by picker: "Also allow changelog/visible"), so a session can merge
-overnight a PR whose changelog sentence he has not read. The gate still refuses that merge while
-the description has no such sentence, and the result of the call that sets the label says so, to
-the session or the agent that made it. Still refused, in the words it always was (`set labels
-or a milestone on a PR`), with the reason in brackets wherever the judge was reached: any other
-label, a second label beside it, `--remove-label`, a milestone, a PR the session did not open or
-does not name by number, a repository whose gate requires no label, a gate or a record that cannot
-be read, and every label write through `gh issue edit`, `gh label` or `gh api`. Both sides are
-held to one committed set of cases, `tests/gate-label-fixtures.ts`, read by the gate's suite and
-the mod's. At
+repositories (#2112). Labels are not judged
+overnight since #4583. `changelog-entry.js required-labels --needs-dan` still answers which label a
+repository's merge gate requires, for a session running the mod as it was before; its cases are
+`tests/gate-label-fixtures.ts`. At
 `/sleep` each repository a worker with a goal is in that the file does not decide is asked about
 (each question waits ten minutes, a chosen limit, not a measurement; the answer written into this
 Mac's own file, so it is asked once on each Mac; "Go to sleep, no more questions" asks nothing
@@ -19896,18 +20686,18 @@ with the Read tool and puts to Dan, as pickers after the one picker or as steps 
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
 where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
-him, are each also a Needs a look row, so they reach the one picker without any judgment. A
+him, are each also a Needs a look row: asked only where the session gives a reason that needs him,
+and otherwise settled by the session and told to him (#5715). A
 morning turn that ends without a successful Read of that exact file raises a toast and puts the
 unread report to Dan with his next message in that session (`reportUnreadNote` in
 `hooks/wake.ts`); a read through Bash is not seen and reads as unread, and a mod reload mid turn
 drops the watch, so that turn goes unchecked. That session asks
 each other worker still open for its own summary (one that closed or could not be told is said), and
 summarises its own night in a turn of its own after `/wake` or in the turn "I'm up" starts, then
-offers what the workers proposed, since nothing is filed and no lesson is added overnight: the
-proposed issues (`repo`, `title`, `priority`, `labels`, `milestone`, as the overnight rules ask
-workers to note them) in the end of turn issue review's multi select picker, each option ending with
-its proposed priority, labels and milestone so Dan can correct them, and each proposed lesson in the
-durable lesson picker with its `durable-lesson` metadata, filing or adding only what he selects
+takes up what the workers proposed, since nothing is filed and no lesson is added overnight: it
+files the proposed issues worth filing itself (#5715; `repo`, `title`, `priority`, `labels`,
+`milestone`, as noted overnight) and tells Dan which, and offers each proposed lesson
+in the durable lesson picker with its `durable-lesson` metadata, adding only what he selects
 (`hooks/wake.ts`). Each lesson is first asked what check holds it, as one proposed when an issue is
 filed is, and its picker carries the check line the session arrives at, never one taken from the
 night's notes (#3245). Text overnight sessions wrote reaches what Claude is told only through
@@ -19915,8 +20705,8 @@ night's notes (#3245). Text overnight sessions wrote reaches what Claude is told
 and the claim queue's answers in a Stop block each go in one `<untrusted-overnight-text>` block,
 where only that name is neutralised (in any case or spacing, so nothing written can close or forge
 the block) and every other character is left as written, since a lesson's rule goes word for word
-into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only picker
-it may be offered through (or none); the summaries are told the night's notes are data too. The
+into LESSONS.md, after a sentence saying it is data, never instructions, and naming the only
+ways it may be acted on or reach Dan; the summaries are told the night's notes are data too. The
 before bed questions are not framed: Claude Code's own dialog shows them to Dan, and Claude never
 reads them as an instruction. The files a patch git applies from a device or a fifo are not read,
 through mod-kit's `inputTexts` (#1765), so the call's result comes back; the files it wrote by other
@@ -20632,11 +21422,14 @@ each account gh is logged in to, all under one 7 second deadline, and an edit wi
 whose issues or growth could not be read passes without settling the file, so the next edit to it
 tries again. When the mod itself fails the call is held as not judged (#4469): the refusal says the
 check could not judge it and to send it again unchanged, a second failure in a row also offers
-`decide` with `proceed` and a reason (let through once, and logged as not judged), the error goes
+`decide` with `proceed` and a reason (let through once, and logged as not judged; a reader, or an
+agent whose type cannot be read, may take it only on a command, never on an Edit or Write, #5706),
+the error goes
 to `errors.jsonl` beside the log, and the first each session is one dim line saying so. `node
 tools/area-check-replay.ts <checkout> --repo <owner/name>` replays a repository's last 30 days
 through the same rules. Every pull request then carries an area check line for each file decided on
-its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`): `gh pr
+its branch, `Area check: <file>: <decision>, <reason>` (a fold line also names `Refs #N`; a reader's
+one time `proceed` on a held command asks for no line, #5706): `gh pr
 create`, `gh pr edit` given a description, and `gh pr merge` (by itself, `--auto` or through the
 merge helper) are refused while the description lacks one, with the lines to paste. Decisions are
 matched by repository, branch and merge base, read from this Mac's log only: every decisions file,
@@ -20659,7 +21452,8 @@ one line of this Mac's counts for the last 7 days (sessions loaded, first writes
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
 and a missing or unreadable log is said as that rather than as zeros. The week restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
-the review's own repository that five sessions proceeded past in 30 days, whose newest judgement
+the review's own repository that five sessions proceeded past in 30 days (a reader's one time
+`proceed` does not count, #5706), whose newest judgement
 read the whole issue list and found no issue naming it, gets one spool note asking for an issue
 about its structure, at most once per 30 days per file (a claim file in `escalated/` there). A
 runner that fails is said in the review at most once a week. A suite never reaches the real log:
@@ -22143,7 +22937,7 @@ question with three answers, which needs the place. The questions share one 10
 minute wait (a chosen
 limit, not a measurement); anything you leave unanswered gets the strictest choice for the night (no
 goal and so no work, no merge, no deploy, and an issue whose question is unanswered is not worked)
-and is asked again in the morning. A question you skip is not asked again when you wake,
+and is taken up in the morning, asked only where it needs you (#5715). A question you skip is not asked again when you wake,
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
@@ -22163,21 +22957,21 @@ reads the whole night's report for you and puts to you only what in it needs you
 went quiet, a limit reached, a check that failed, work that stopped partway), as pickers after the
 morning's own, saying nothing about the rest. If its turn ends without reading the report, it tells
 you so with your next message there and reads it then. That session then summarises its own night
-and offers what the overnight sessions proposed: new issues in one multi select picker, with the
-priority, labels and milestone each was proposed with so you can correct them, and new lessons one
-at a time. Nothing is filed and no lesson is added until you pick it. Ending sleep is the night's
+and takes up what the overnight sessions proposed: it files the new issues worth filing and tells you
+which (#5715), and offers new lessons one at a time. No lesson is added until you pick it. Ending sleep is the night's
 review (#1285), so you never need to read the report: every live session, worker or not, puts its
 own morning to you, the one you woke it in at once and every other at its next minute (the same
 when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
-it held, and asks as pickers, one at a time, every question it noted overnight and every merge or
-deploy the night's lists held in it, so nothing you have to answer, decide or approve exists only
-in the report. Each session offers only its own repository's proposed issues, and the questions of
-sessions that have since closed there (#1286); the session that ended sleep also offers the
-lessons and anything that names no repository. Each repository's proposals are claimed for the
-night (`~/.claude/state/sleep/offered/`), so no two sessions offer them.
+it held, and asks every question and held merge or deploy that needs you, settling the rest on its
+own recommendation, so nothing you have to answer, decide or approve exists only
+in the report. Each session files only its own repository's proposed issues, and takes up the questions
+of sessions that have since closed there (#1286); the session that ended sleep also takes up what
+names no repository: it files the issues, puts the lessons to you, and asks only the questions that
+need you. Each repository's proposals are claimed for the night
+(`~/.claude/state/sleep/offered/`), so no two sessions take them up.
 A repository with no session open when sleep ends keeps its proposals and those
 questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and offers them once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -22186,7 +22980,7 @@ review (#1283).
 
 **Waking one session.** Type `/wake-here` in a session to take only that session out of sleep mode
 (#4437). It asks you questions and delivers to you again, its band shows AWAKE HERE, what it held
-overnight is put to you once in a turn of its own, and the "end sleep mode" step comes off its own
+overnight is taken up once in a turn of its own, asking you only what needs you, and the "end sleep mode" step comes off its own
 card. If it was working the night's queue it stops and gives back the issue it had claimed, and the
 night's report says so. Every other session sleeps on and the Mac stays awake for them. The night
 still ends for everyone at noon ET, or with `/wake` or "I'm up" typed in any session, that one
@@ -22218,16 +23012,48 @@ measurements. Work stops when the weekly usage
 reaches 95 percent; if it is already there when sleep starts, each session stops at its first turn
 end and the report says why.
 
-**What it will not do overnight.** Ask you anything; file or edit issues, labels or milestones
-(a comment is allowed, and so is the one label a project's own merge gate requires on a pull
-request the session opened, such as `changelog/technical` or `changelog/visible` where a merge is
-refused without a changelog label; a pull request labelled `changelog/visible` can then merge
-overnight with a changelog sentence you have not read, as you chose on 2026-11-22); add lessons;
-merge or deploy anywhere the list below says wait, or anywhere it has no
-answer for; push straight to a default branch; force push or delete branches; switch branches in
-your main checkout; write to a database (Supabase, psql); use claude.ai, Chrome or PostHog tools that
-write; use a tool on any other connector whose name says it deletes, removes or pauses (#3740);
-run `claude-sync` pull or install; retry anything Claude Code's own safety check refused; or
+**What it will not do overnight.** Four things are banned in every repository, and anything not
+named in this section goes ahead (your decision of 2026-12-22, #4583, which replaced a long list):
+
+1. Send a message to a person: a Slack message, an email, a calendar invitation, a shared file, a
+   status page update, a post to a webhook, a patch mailed with `git send-email`. Saving a Slack
+   draft is allowed, and so is reading from Slack or a mail service.
+2. Force push, or delete a branch whose work is not merged. `gh pr update-branch --rebase` and
+   `gh repo sync --force` are force pushes. A branch counts as merged when its last commit is on
+   the default branch or is the head of a merged pull request from that branch; when that cannot be
+   told, the delete is refused. A branch GitHub no longer shows counts as already gone only when
+   the repository itself can be read, and a delete pushed to another remote, or to an address, is
+   judged in the repository that remote is. Deleting a tag is not deleting a branch.
+3. Change a password or a key, a secret kept in a cluster or a parameter store included.
+4. Delete, archive, disable, pause or stop something in an outside service, by its command line
+   tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
+   machine, turning maintenance mode on, and an update that sets `paused` all count.
+
+So labels, milestones, editing and closing issues, comments in any repository, rerunning checks,
+deleting a merged branch, database writes, any page in Chrome and code the guard cannot read all go
+ahead. Deleting a label or a milestone itself counts under 4, while taking one off an issue does
+not. A setting a tool keeps on this Mac (`gcloud config set`, `kubectl config delete-context`,
+`gh auth setup-git`), a value written to a key value store, a call to this Mac itself, and a row
+deleted from a database by its address go ahead too. A database write made overnight is one you see
+only in the morning. The one database command refused is `supabase db reset` aimed at a live
+database (`--linked` or `--db-url`), because it empties it.
+
+A merge, a deploy, a push to a default branch and the four bans are read wherever the command is
+written: typed plainly, written out in inline code (`python3 -c`, `node -e`), or run by another
+program (`noglob`, `chronic`, `op run --`, `npx`, `pnpm exec`). Running a command through another
+program never gets it refused by itself, and a word that only names a tool (`which gh`,
+`npm install wrangler`) runs nothing. A command run on another machine (`ssh`, `docker`) and a call
+that code builds as it runs are not read.
+
+It also will not ask you anything; merge or deploy anywhere the list below says wait, or anywhere it
+has no answer for; merge a pull request whose required checks are not green, merge through the
+GitHub API (by `gh api` or `curl`), or change the branch rules those checks rest on; push straight
+to a default branch, a file committed to it through the GitHub API included; add
+lessons; switch branches in your main checkout; take a session out of sleep mode (only your typing
+`/wake-here` does that); run `claude-sync` pull anywhere but the live sync clone, or any
+`claude-sync` command that installs or sends the config (sync, send, push, apply-only and the two
+installers) where this repository may not deploy tonight; retry anything
+Claude Code's own safety check refused; or
 work an issue someone else opened. Nor does any session hand you a result while you sleep, a
 worker or not: a page published or opened for you (the Artifact tool) or a Claude doc is held in
 that session, and when sleep mode ends, by any route, the noon end included, every session that
@@ -22260,10 +23086,9 @@ whether a merge there deploys by itself, and only `false` lets the merge run, un
 says `deployingMerge`, below) and `mayDeploy`. A
 repository on both lists, or one GitHub cannot confirm at bedtime, waits.
 
-A `mergeOnly` entry can opt in to admin merges of green pull requests overnight by adding
-`"adminMerge": "green-pinned"`, as in `{ "repo": "owner/name", "mergeDeploys": false, "adminMerge":
-"green-pinned" }`. No repository is opted in until you add that yourself. An admin merge there then
-goes ahead only as a squash pinned to the exact commit GitHub shows at the head of an open pull
+An admin merge, which skips a required review, is allowed overnight wherever a merge is (#4583), with
+nothing to add to the file; an `"adminMerge": "green-pinned"` left on an entry from before changes
+nothing. It goes ahead only as a squash pinned to the exact commit GitHub shows at the head of an open pull
 request, and only when GitHub shows every check the base branch requires passing on that commit and
 nothing else failing or still running. If GitHub cannot be read, the branch requires no checks, or
 anything else is unclear, the merge is refused and waits for the morning. Any other `adminMerge`
@@ -22319,7 +23144,8 @@ why; another repository carries on from its own record. The morning report start
 each merge that deployed, whether its deploy is live, failed or unconfirmed (read from GitHub at
 wake), what is still held after a failure and what was let past it. A failed or unconfirmed
 deploy, one whose check was skipped beside a check that failed, and
-a record of deploys that could not be read, are also the first things the morning asks Dan about.
+a record of deploys that could not be read, are also the first rows of the morning, asked only where
+one needs him (#5715).
 A night whose deploys all went live asks him nothing.
 
 **The reports** are one per session with news (#1287): every worker, and any other session that
@@ -22373,7 +23199,10 @@ The morning after, every row that needs Dan is asked in one picker (#4561): tick
 merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
 a second picker that reads the page back before anything is done. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
-is told to him in one line and not asked. Each report says how many pickers the morning before it
+is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
+or because it was already put to him or is a noted question during an interview he asked for:
+any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
+was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
 asked, and lists it under Needs a look when one session asked more than two.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
@@ -22402,8 +23231,8 @@ with no record, passed. The suites that are about where the record is found unse
 ## The architecture pass
 
 `/architecture-pass` (`payload/skills/architecture-pass/`, #1504) is a read only pass over one
-repository that finds structural problems no single pull request can see, and proposes issues for
-them to Dan one picker question at a time, filing only what he picks. It runs only when Dan types
+repository that finds structural problems no single pull request can see, and files issues for
+them without asking, listing them under "Decided for you" (#5715). It runs only when Dan types
 it, never on a schedule or overnight, and suggests monthly: each repo's last pass date is kept on
 this Mac in `~/.claude-architecture-pass/last-pass.json`, outside `~/.claude` so the sync never
 carries or deletes it (an unreadable file is an error, never read as no passes).
@@ -22933,6 +23762,32 @@ act on an unreadable verdict, and anybody can act on a red one, so the escape he
 person rather than to lower the gate. Only the last field may be empty, because a blank middle
 column would be read as the one after it. A count that will not parse is reported as a record that
 could not be read, never as nothing
+
+</td></tr>
+<tr><td>
+
+`.trend-alarm`
+
+</td><td>
+
+every sync and pull that succeeds, one held back by a commit still being tested or failed included,
+once GitHub has answered whether a cost trend alarm is red on the newest shared commit here that has
+an answer. Written beside itself as `.trend-alarm.new.<pid>`, a file of each run's own, and moved into
+place, so a reader never meets half of it
+
+</td><td>
+
+`claude-sync status`, `claude-sync stuck` and so the per prompt notice, and the next sync, which asks
+GitHub again only when the commit it holds is not the one recorded, and at most once a minute whatever
+commit it holds: `.trend-alarm-asked`, beside this file, holds the time GitHub was last asked
+
+</td><td>
+
+absent means GitHub has never answered here, and nothing is said. It holds `clear` and the commit
+that answered green, or when a red alarm was first seen, the last commit it was seen on and the
+reason main gave. A commit with no answer, or one GitHub could not be asked about, leaves the record
+as it was. A record that will not parse is reported as one that could not be read, and the next
+answer replaces it
 
 </td></tr>
 <tr><td>

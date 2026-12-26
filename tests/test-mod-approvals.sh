@@ -13,7 +13,7 @@
 # ask or approve in each place a decision could be computed from it (4b), with every decision word
 # the pinned types hold checked both ways (4c). A mod that only refuses or holds must pass, and so
 # must one holding either word only where it cannot become a value. Then the real payload is read,
-# and must find the three statements known on 2026-11-25, so a reader that reads nothing cannot
+# and must find the two statements allowed by name, so a reader that reads nothing cannot
 # pass as nothing found (L98).
 # Run at the opening check whenever a branch changes a file under payload/mods, which this suite
 # reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
@@ -825,15 +825,14 @@ has "$mods_there mods checked in $REAL" && check "every mod under payload/mods i
 files_read="$(printf '%s\n' "$out" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) files read.*/\1/p' | tail -1)"
 [ "${files_read:-0}" -ge "$mods_there" ] && check "and at least one file of each (${files_read:-0} read)" ok \
   || check "and at least one file of each (${files_read:-0} read)" "$out"
-[ "$code" -eq 0 ] && check "payload/mods passes with the three known statements allowed by name" ok \
-  || check "payload/mods passes with the three known statements allowed by name" "exit $code: $out"
-has "0 found, 3 allowed by name" && check "and exactly three are allowed by name, no more" ok \
-  || check "and exactly three are allowed by name, no more" "$out"
+[ "$code" -eq 0 ] && check "payload/mods passes with the two known statements allowed by name" ok \
+  || check "payload/mods passes with the two known statements allowed by name" "exit $code: $out"
+has "0 found, 2 allowed by name" && check "and exactly two are allowed by name, no more" ok \
+  || check "and exactly two are allowed by name, no more" "$out"
 allowed_as(){   # $1 = mod  $2 = file, as a pattern  $3 = route
   printf '%s\n' "$out" | grep -qE -- "^check-mod-approvals: ALLOWED BY NAME $1 $2:[0-9]+ \[$3\] "
 }
 allowed_as scope-modes 'hooks/register\.ts' answers-allow && allowed_as job-watcher 'hooks/register\.ts' own-tool-call \
-  && allowed_as scope-modes 'hooks/overnight\.ts' holds-approve \
   && check "each printed with its file, its line and its route" ok || check "each printed with its file, its line and its route" "$out"
 
 [ -x "$CHECK" ] && check "tools/check-mod-approvals.sh is executable" ok || check "tools/check-mod-approvals.sh is executable" "not executable"

@@ -142,7 +142,7 @@ by nothing and named in `stop_detail`. Where serve's group is one of them `stop`
 member under that number or cannot list the group, the receipt names it in `groups_unconfirmed` and
 `stop` exits 8 with `group-unconfirmed`; a supervisor with no start time recorded makes `stop` exit
 8 with `supervisor-unconfirmed`. Once the supervisor has removed that file, `stop` signals no group number from the record, because those numbers may
-by then be another program's (it still ends each process on the supervisor's last list, below): `stop_detail` names the groups it did not signal, and anything left
+by then be another program's (it still ends each process on the supervisor's last list, `started.json`, and in the record of which process started which, `lineage.json`, below): `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
 with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
@@ -158,7 +158,23 @@ can start another while it is being ended. A process first seen after its parent
 helper whose starter exits within a few hundredths of a second, or a double fork) is tied by the
 run's mark instead: a random word the run keeps in its record and puts in the environment of
 everything it starts, as `VERIFICATION_RUN_MARK`. The mark ties only a process nothing else does,
-so a program started from outside the run is never ended, whatever its environment holds. The
+so a program started from outside the run is never ended, whatever its environment holds. Beside
+both, the supervisor keeps a record of which process started which, read with `ps` once a second,
+in `lineage.json` in the run's own folder: serve, setup and each project command go in it as they
+start, so does each process the monitor ties, and from then on so does everything whose parent is
+in it, each pinned by its number and start time. A process stays tied by that record once it has
+cleared its environment or lost its parent, and nothing is ever tied through launchd or through a
+process above the run's own. A process whose start time cannot be read is never in it and never
+signaled; it is named, as below, until it is seen gone or its number is seen to be another
+process's. When a listing fails, the last good record is kept and the failure is written beside
+it. The supervisor and the `start` that runs `ready` and `stamp` both write the record, so each
+write takes a lock, reads the record again and adds what the other wrote. Setup is held at its
+start until the run's record and this one name it, so a supervisor killed in between leaves
+setup's command never run. A project command (`ready`, `stamp`, or the `stop` a later process
+runs once the supervisor is gone) is walked at once, every `COMMAND_WALK_S` (0.2 s) while it runs,
+and once more after it ends, so what it starts is in the record and that stop or a later one ends
+it. A helper whose starter had already exited before a walk is in the record only if the monitor
+tied it. The
 receipt names each one ended that way in `also_ended` (`pid`, `process`, and `whose`: `run`,
 `setup` or `command`) and each one still running after the kill in `left_running`, with `why`.
 `stop` exits 8 with `left-running` when that list is not empty: look at each process by its number
@@ -166,16 +182,18 @@ before ending anything by hand. `left_running_unread` is `null` when the list wa
 otherwise says why it was not: no list could be made (on a run whose supervisor wrote none, or on a
 machine where the monitor could not start), the list was the last one the supervisor wrote before
 it was gone (a `recovered` run: `stop` ends what that list names, from `started.json` in the run's
-own folder, each only while it is still the process that started then, and anything started after
-the list was written is in no list; where the supervisor could not make a list after its last good
+own folder, and what the record of which process started which names, from `lineage.json` beside
+it, each only while it is still the process that started then, and anything in neither is in no
+list; where both say why they are not whole, this says both; where the supervisor could not make a list after its last good
 one, that list is kept and this says from when later ones failed), a later list could not be made
 or what was new in it could not be read, or the run was still starting processes at the last list it makes (`LIST_TURNS` in
 run_session.py sets how many). `left_running` then still names every process known to be running,
 and is `null` only where none is known. A run with a process left running, or with a list that was
 not whole, never records `egress` as `clean`. What launchd starts on the run's behalf is not ended
 and not named: it carries none of the run's environment, so nothing tells it from any other program
-launchd starts meanwhile. Neither is a process the run started that cleared its own environment
-and whose parent had gone before the process table was next read. Nor is one the kernel shows no
+launchd starts meanwhile. Neither is a process the run started that lost its parent before the
+process table was next read and cleared its own environment before anything read its mark. Nor is
+one the kernel shows no
 environment for, as it shows none for any Apple signed program (`/bin/sh`, `sleep`): a double
 forked shell or sleep the run left, first seen once its parent had gone, cannot be tied by the
 mark. The receipt names each such process still there at the stop in `mark_unread` (`pid`,
@@ -183,8 +201,14 @@ mark. The receipt names each such process still there at the stop in `mark_unrea
 run's supervisor (macOS's responsible process), since an app's other sessions start such programs
 too. In 100 seconds on the work MacBook on 2026-12-22, 23 new programs with no environment
 appeared under launchd, 4 of them from the same app, so they are named rather than made to keep
-`egress` from reading `clean`. `mark_unread` is `null` where no list was made, and an empty list
-where none was found.
+`egress` from reading `clean`. A process whose environment could not be read at all is named the
+same way, never taken for one with no mark. A process the run is known to have started but could
+not pin, because its start time could not be read, is never signaled: a stop with the supervisor's
+monitor names it in `left_running` with `why`, and the list the supervisor keeps carries it, so a
+`recovered` stop names it in `mark_unread`. A `recovered` stop names only the processes from that
+list that are still the ones it named. `mark_unread` is
+`null` where no list was made, or where the stop's own listing failed (`left_running_unread` then
+says why), and an empty list where none was found.
 
 The receipt's `egress` is the verdict of the egress monitor, [scripts/egress.py](scripts/egress.py),
 which the run's supervisor starts before serve and settles after serve's whole process group is

@@ -24,8 +24,8 @@ fresh session at its start time.
 
 A session may not:
 
-- write a row Dan has not picked. Step 6 still shows each draft as its own question, and Nothing is
-  written before Dan picks, whoever started the skill.
+- write a row and leave it unsaid. Under Dan's standing answer (2026-12-22) step 6 writes each draft
+  without asking and lists it under "Decided for you", whoever started the skill.
 - keep a timer running in the session (a one shot `CronCreate`, a sleep loop) in place of a row. Such
   a timer dies with the session, and Dan does not want one held open.
 - schedule a change for the cold session to make without asking. The row's prompt keeps step 4's
@@ -41,13 +41,12 @@ typed it.
 `check-later-nudge.sh` ends a turn that left a check waiting on a later day (a one shot reminder,
 a project memory edit adding a coming date it did not hold before, or a promise to check again on a later day) with a CHECK
 LATER pointer to this file, so Dan no longer has to remember to type the command. Do this before
-any SESSION REFLECTION or ISSUE REVIEW in the same stop, so these questions come first. Then:
+any SESSION REFLECTION or ISSUE REVIEW in the same stop, so these rows come first. Then:
 
 - An item step 5 matches is already on the list: leave it out, with no question and no line about
-  it.
+  it, unless the draft says something the row does not, which step 5 settles.
 - An item step 1 finds is not waiting on a date gets one line saying so, and no row.
-- Everything else runs as when Dan types it: step 6 still shows each draft row as its own question,
-  and nothing is written before Dan picks.
+- Everything else runs as when Dan types it.
 
 The hook only points here; it never writes a row, and it stands down on a turn where Dan already
 ran /check-later, the session already started this skill, or a row was already written.
@@ -117,15 +116,14 @@ or after 9:00 AM, or the time otherwise matters, give the exact ET time instead 
 
 A wait that ends on a weekend or in the evening keeps the exact ET time it ends, on that day (Dan,
 2026-10-22): a gate ending Sunday at 7:05 PM ET gets a Sunday 7:05 PM ET reminder. It is
-never moved to the next working morning. Say in the question (step 6) that the time is the exact
-end, so Dan can change the date there if he wants it later.
+never moved to the next working morning. Say in the report (step 9) that the time is the exact
+end, so Dan can have it changed if he wants it later.
 
 ### 4. Write the row
 
 The Description is ONE line with no line breaks, in plain words, with no dashes as punctuation, and
-at most 600 characters (about 90 words), so it reads whole in the preview beside the options in
-step 6 and in the list without opening the row. 600 is a chosen number, not a measured width:
-drafts of about 300 words (some 1,800 characters) overflowed both. Its parts, in this order:
+at most 600 characters (about 90 words), so it reads whole in the list without opening the row. 600 is a chosen number, not a measured width:
+drafts of about 300 words (some 1,800 characters) overflowed the list. Its parts, in this order:
 
 1. What and where: `Check #2220 in Bidspoke:` or `Finish #1437 in Bidspoke.`
 2. What to read first: the issue and its comments, naming the comment date that matters.
@@ -164,23 +162,24 @@ step for it (step 8).
 ### 5. Check for an existing row
 
 Read every row (follow `next_cursor`). A row whose Task or Description names the same issue is a
-match. Show it beside the new draft and ask with a picker: update that row, add a second row, or
-leave it. An update that changes Start Date also sets Reminder Saved to false, because the reminder
-Dan set is for the old date.
+match. Where the draft says something the row does not, update that row, and keep the row's old text for
+step 9. Where the draft adds nothing, leave the row. Where the two are different checks on one issue,
+add a second row. An update that changes Start Date also sets Reminder Saved to false, because the
+reminder Dan set is for the old date.
 
-### 6. Show Dan each draft
+### 6. Decide each draft
 
-One AskUserQuestion per row, one question per call. Put any correction from step 2 in the question.
-The recommended option carries a preview holding Task, Start Date, Project, reminder time and the
-Description, and the comment from step 4 when there is one. A new row's Description shows
-`<record id>` where its own id will go, and the question says step 7 fills it in. Options: add it as drafted (Recommended), change the date, change the wording, skip it.
-Nothing is written before Dan picks.
+Dan gave a standing answer for these rows (2026-12-22, `reminders` in
+`~/.claude/hooks/lib/standing-answers.json`): add each as drafted, with no question. Where that file
+is missing, does not read, or holds no `reminders` answer, show him each draft first, one
+AskUserQuestion per row, with the Task, Start Date, Project, reminder time and Description, and write
+nothing he did not pick.
 
 ### 7. Write and read back
 
 Post the step 4 comment first, where there is one (`gh issue comment <n> --body-file <file>`), so the
 row never names a comment that is not there. Then `slack_add_list_record` (or
-`slack_update_list_record` for an approved update). Keep the Link and the record id each call
+`slack_update_list_record` for an update). Keep the Link and the record id each call
 returns. For a new row, replace `<record id>` in its Description with the record id the add
 returned and write that Description again with `slack_update_list_record`, so the cold session can
 find the row it has to close. Then read the list back and confirm each Description holds no line
@@ -205,8 +204,9 @@ else is `not-done`.
 
 ### 9. Report
 
-Say which rows were added or updated, each start date and reminder time, and every correction from
-step 2, in plain words.
+Under "Decided for you", say which rows were added or updated, each start date and reminder time, what
+an updated row said before, and every correction from step 2, in plain words. Say he can have any of
+them changed or taken off the list.
 
 ## Common mistakes
 

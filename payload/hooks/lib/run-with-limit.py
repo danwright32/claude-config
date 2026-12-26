@@ -471,8 +471,6 @@ def marker_folder():
     import subprocess    # here, so a run outside a session does not pay for loading it
     reader =os.path.join(os.path.dirname(os.path.abspath(__file__)), 'agent-leftovers.py')
     try:
-        # -I as the launcher starts this program: no PYTHON variable and no file beside the reader
-        # changes what it loads.
         got = subprocess.run([sys.executable or 'python3', '-I', reader, 'dir', session], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=HELPER_SECONDS)
     except (OSError, subprocess.SubprocessError) as e:

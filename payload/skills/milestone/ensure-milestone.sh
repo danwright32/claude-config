@@ -1,52 +1,10 @@
 #!/usr/bin/env bash
-# ensure-milestone.sh: resolve a milestone title to a real GitHub milestone,
-# reusing an existing one wherever possible and refusing to invent a twin.
-#
-# Every path that files an issue funnels through here, so "an issue always belongs
-# to a milestone" is one implementation rather than a rule each caller remembers.
-#
-# Usage:
-#   ensure-milestone.sh <owner/name> <title> [options]
-#
-# Options:
-#   --create-approved        permit creating the milestone when nothing matches.
-#                            Without it this script NEVER creates, so the decision
-#                            to open a new milestone cannot happen by momentum.
-#   --for-issues <n>         how many issues will go into it. REQUIRED to create
-#                            anything but the catch-all, and refused below 2. The
-#                            count is stated by the caller, not verified here.
-#   --description <text>     milestone description (only used when creating)
-#   --due <iso8601>          milestone due date (only used when creating)
-#
-# Env:
-#   DRY_RUN=1                read and classify, but write nothing: no create and
-#                            no reopen. Its only gh calls are the read below.
-#
-# Output (first token is the verdict, so callers can branch on it):
-#   MILESTONE-EXISTS  <number> <title> <url>     reused an open milestone
-#   MILESTONE-CREATED <number> <title> <url>     created it
-#   WOULD-CREATE-MILESTONE repo=<r> title=<t>    dry run
-#   WOULD-REOPEN-MILESTONE <number> <title> <url>  dry run, the catch-all is closed
-#   CLOSED-MATCH / NEAR-DUPLICATE / NO-MATCH     needs a human decision
-#
-# Exit codes:
-#   0  reused or created
-#   2  usage error
-#   3  a milestone with this title exists but is CLOSED
-#   4  a near duplicate open milestone exists
-#   5  nothing matched and creating was not approved
-#   6  the milestone list could not be read (fails loud, never creates blind)
-#   8  a new title is not shaped like a feature name
-#  10  a new milestone was asked for without a count, or for fewer than 2 issues
-#  75  the milestone list stopped at the GitHub allowance floor kept for merges
-#      (hooks/lib/gh-allowance.sh); nothing was created, run it after the reset
-
 set -uo pipefail
 
 repo="${1:-}"
 title="${2:-}"
 if [[ -z "$repo" || -z "$title" || "$repo" == --* ]]; then
-  echo "Usage: ensure-milestone.sh <owner/name> <title> [--create-approved] [--description <text>] [--due <iso8601>]" >&2
+  echo "Usage: ensure-milestone.sh <owner/name> <title> [--create-approved --for-issues <n>] [--description <text>] [--due <iso8601>]" >&2
   exit 2
 fi
 shift 2
@@ -348,12 +306,12 @@ except Exception:
     elif [[ -z "$create_approved" ]]; then
       echo "NO-MATCH \"$title\" matches no open milestone in $repo."
       echo "Open milestones: $f2"
-      echo "You almost certainly do not want to create one. A new milestone is a PLANNING decision, made when a feature is planned through /plan-council, /plan-lite or /milestone. It never makes sense to open a milestone for a one-off issue."
-      echo "So pick one of these two instead:"
+      echo "You almost certainly do not want to create one. A new milestone is for a feature planned through /plan-council, /plan-lite or /milestone, or for two or more issues going into it at once, counting any you would move from \"$CATCH_ALL\", that belong together. It never makes sense to open a milestone for a one-off issue."
+      echo "For anything else, pick one of these two instead:"
       echo "  1. An existing open milestone from the list above, if the work ships with that feature."
       echo "  2. The catch-all milestone \"$CATCH_ALL\", which needs no approval. This is a REAL milestone that holds the standalone issues, not the absence of one:"
       echo "     bash ~/.claude/skills/milestone/ensure-milestone.sh \"$repo\" \"$CATCH_ALL\""
-      echo "Only if this genuinely is a feature being planned right now, ask the user first, then re-run with --create-approved."
+      echo "For two or more issues going into it at once, counting any you would move from \"$CATCH_ALL\", or a feature the user approved being planned right now, re-run with --create-approved --for-issues <n>. The rule is in ~/.claude/skills/milestone/NAMING.md."
       exit 5
     fi
     ;;

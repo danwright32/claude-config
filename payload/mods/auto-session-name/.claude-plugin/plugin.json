@@ -1,7 +1,7 @@
 {
   "name": "auto-session-name",
   "version": "0.1.0",
-  "description": "Names an unnamed interactive session once, ten minutes in or after its first exchange, with one Haiku call. Never overwrites a name already set.",
+  "description": "Names an unnamed interactive session ten minutes in or after its first exchange, with one Haiku call, and names it again when it gets a new Remote Control entry under another account. Never rewords a name Dan typed.",
   "author": { "name": "Dan Wright" },
   "types": "./types/index.d.ts",
   "dependencies": ["mod-kit"]

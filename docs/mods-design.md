@@ -1196,7 +1196,7 @@ and open to his correction.
   retry after a failure. A session idle at the time of a failure retries after Dan's next message.
   The mark is read from when the session started as well as from the timer, so a write that failed
   at the mark still leaves the next idle point to name it, as the failure line says (#701).
-- One Haiku call and one name per session (#701). `/rename` waits for the session to go idle, so a
+- One Haiku call and one name for the first naming (#701). `/rename` waits for the session to go idle, so a
   mark that falls mid turn waits out the rest of that turn; the attempt keeps its claim fresh while
   it waits, so the turn's end starts no second attempt. The name Haiku made is kept with the record,
   so an attempt that takes over from one a reload cut off uses it rather than asking again.
@@ -1205,8 +1205,19 @@ and open to his correction.
   configuration" at 9:39:43 AM ET, ten minutes after the session started at 9:29:42, at the mark.
 - The fallback route checks before it sets: when `/rename` refuses or answers with nothing
   recognisable, Dan's next message carries the name as `sessionTitle` only if that message shows
-  the session still has no name. A different name on it, or a `/rename` of Dan's first, wins.
-- After a `/clear` (a new session id with no fresh start event) the new conversation is not named.
+  the session still has no name, or still has the one being replaced after an account switch (#5752).
+  Any other name on it, or a `/rename` of Dan's first, wins.
+- After a `/clear` (a new session id with no fresh start event) the new conversation is not named by
+  itself, only at its next new Remote Control entry under another account (#5752).
+- A new Remote Control entry gets the name again (#5752, Dan's pick on 2026-12-25: every new entry,
+  after an account switch or a plain reconnect). Under another account a name the mod or Claude Code
+  made is made fresh, with one Haiku call and no retry, and a name Dan typed keeps its words. On the
+  same account the name is set only where the session's record shows it was lost, since a reconnect
+  was measured to keep it. Its lines are: "Auto session name couldn't make a fresh name after the
+  account switch: Haiku's reply was empty. It keeps the current name."; "... could not see this
+  session's Remote Control entry, so it cannot check the name there. ..."; and,
+  after two checks in a row fail, "... could not check whether this session needs its name set again
+  (the reason). It keeps checking. ...", the last two once each.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -1741,7 +1752,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   failed keeps nothing, so the next minute asks again. A minute's check that finds nothing left
   reads afresh before winding down ends, so a kept reading (a push since Dan chose to leave a PR
   open, say) never finishes it. For three open PRs with two issues each that
-  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register.test.tsx` counts them),
+  is 4 reads per PR in the first ten minutes instead of 30 (`tests/register-winddown.test.tsx` counts them),
   and nothing at all once each is merged with its issues closed.
 - Held while away: opening anything (`open`, BBEdit), AppleScript that types, clicks or brings an app
   forward, cliclick and Peekaboo. Since the milestone audit (#702) also an AppleScript dialog
@@ -2146,63 +2157,75 @@ the ban list knowing that an action it does not name is approved.
   --get`. Each is a read only in that form: `gh pr view` with `--json` and nothing but `--repo` or
   `-R` beside it, and `git config` with `--get` as its only option and one or two words after it.
   `gh issue view`, `sed -n` and `awk` stay off: no night listed one.
-- The ban list (`hooks/overnight.ts`), judged by effect through mod-kit's readers and by the
-  repository a call reaches, and refused at `tool.call` in every session while asleep: issue,
-  label and milestone writes by gh or gh api. Every other gh call is judged by two short lists,
-  read by one parser, mod-kit's `hooks/gh.ts` (`$.modkit.gh`, moved from scope-modes in #961), as gh reads it (`--flag=value`, `-XDELETE`, `-Rowner/x`,
-  clustered `-sd`, global flags before the subcommand, a dotted owner): a known read (view, list,
-  status, diff, checks, watch, search, a GET to the API) goes ahead anywhere; the writes overnight
-  work needs (an issue or PR comment, `pr create`, `pr edit` of title or body, `pr ready`, `pr
-  merge`, a POST to an issue or PR comment endpoint) go only to the repository the checkout is,
-  resolved from `-R`, a link, the endpoint, `GH_REPO` and the folder after any `cd`; everything
-  else, on any repository, is refused (repo delete, release, secret, a workflow run, `pr close`,
-  any other API write, every GraphQL mutation). A write whose repository cannot be told is refused
-  (L75): a gh whose operands xargs feeds, text `eval` or `source` runs, gh named with a gh
-  subcommand after it by any other command (a wrapper mod-kit's reader does not read past), any
-  `GH_` variable or GitHub token set, another `--hostname`, a flag before the subcommand or its
-  action that gh does not know, a folder the line does not spell out, or a folder whose remotes
-  name two repositories. Each is refused in the words of its own cause (#4382): until then one
-  sentence, "the repository it reaches could not be resolved", stood for all of them, and for a
-  write that named its repository from a folder that is no checkout, which the rule never read.
-  `GH_HOST` set in the session's own environment is read too (#4382): gh sends every call that
-  names no host of its own there, so while it names any host but github.com every write is
-  refused, where before `-R owner/name` passed as a write to that repository on github.com.
-  From a folder that is no checkout (#4382; the disk shows a folder is there and in no working
-  tree, by mod-kit's walk, and a walk that fails is said as that and refuses; a path with nothing
-  at it, or with a file at it, is refused as that, since the walk finds no `.git` above it either
-  and a `cd` to it fails, leaving gh to run where the shell already was), one thing is allowed: a
-  post, which is
-  an issue or PR comment, a POST to a comment endpoint, or `issue create`, to the repository the
-  command itself names (`-R`, a link or the endpoint; `GH_REPO` alone does not count), where the
-  session is one of the night's workers and the night's lists hold that repository open
-  (`postRefusal` in `hooks/mergedeploy.ts`: `policyOf` answers deploy or merge only). `pr create`,
-  `pr edit`, `pr ready` and `pr merge` stay tied to a checkout, since they act on a branch and
-  their judges read one. The choices recorded on #4382's pull request: the tie to the night is the
-  lists, never the goal's words, and only those two kinds of post. A repository open on the lists
-  is one a worker in a checkout of it may already post to, whatever a merge there does (a
-  `mergeOnly` entry whose merge deploys, or does not say, is open for a post while its merges stay
-  refused), so nothing outside tonight's lists becomes writable; what widens is that a worker in
-  no checkout reaches every open repository, with or without a checkout of it on the Mac. `/sleep`
-  says so in one line when a worker with a goal stands in no checkout, naming the repositories
-  open tonight or saying there are none (`noCheckoutSaid`). A runner the reader
-  reads past (`env`, `nohup`, `sudo`, `timeout`, a shell's `-c`) changes nothing about where gh
-  goes, so the gh it runs meets the same lists. Every command is read by mod-kit's reader, never a
-  quote reader of the mod's own. The lessons file by any write route; every
-  claude.ai, Chrome and PostHog MCP tool whose name does not say it only reads (a read only tool
-  whose name has no read word is refused too, which fails closed);
-  Supabase and psql writes; `git checkout` or `switch` in a primary checkout (H7); force pushes and
-  branch deletes in every spelling git takes (`--forc` is `--force`; a merge with `--delete-branch`
-  included); `claude-sync` send, sync, apply-only and install (install-autosync, install-schedule),
-  by any path to the script, a shell's own options before it read past (`bash -x`, `-o pipefail`,
-  `--rcfile F`); a claude-sync a shell names after an option this cannot read or a script of its
-  own is refused whatever its subcommand. `claude-sync pull` is not on this list when it is the live sync
-  clone's (`~/claude-config-sync/claude-sync`, by that path, `bash` and the path, or `./claude-sync`
-  after a `cd` there): that pull is claude-config's deploy step, judged by phase 7 below (#1106).
+- The ban list (`hooks/overnight.ts`), refused at `tool.call` in every session while asleep and the
+  same in every repository. Rewritten on 2026-12-22 (#4583, Dan: "The goal of sleep mode is to work
+  autonomously and not ask me questions. I don't want to hobble that work with restrictions"): it
+  had grown into a short list of what was allowed, with everything else and everything unreadable
+  refused. It now names what is banned, and a call it does not name goes ahead, one it cannot read
+  included. `hooks/nightbans.ts` holds the four bans Dan approved:
+  1. A message to a person. Every Slack tool but drafts, canvases and lists; a calendar change; a tool
+     on any connector whose name sends, shares, invites, notifies or replies, or changes a status
+     page, a team member, an incident or a campaign; a mail program and `git send-email`; curl that
+     posts to a message service, to a chat webhook, or to a variable whose name says it is a
+     webhook. A read from a message service (`conversations.history`, a GET) is not a send.
+  2. A force push in every spelling git takes, by the API, `gh pr update-branch --rebase` and
+     `gh repo sync --force` included, and the delete of a branch whose work is not merged.
+     `hooks/branchmerged.ts` answers that: the branch's last commit is on the default branch, or is
+     the head of a merged pull request whose head is that branch (a squash merge leaves no trace in
+     git). When it cannot be told the delete is refused, saying so. A branch GitHub answers "not
+     found" for counts as gone only when the repository itself reads, since a repository gh cannot
+     see answers the same. A delete pushed to an address, or to a remote other than origin, is
+     judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
+     deletes only what it merged; `gh pr close --delete-branch` is refused.
+  3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
+     changes none), a service's own secret commands by any package runner, `kubectl create secret`,
+     a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
+     a secrets address. A tool's settings on this Mac (`gcloud config set`, `sf config set`,
+     `kubectl config delete-context`) and a key in a key value store are not secrets.
+  4. A delete, archive, disable or pause in an outside service, by gh, a service's command line tool
+     (through a package runner too), a connector or curl. The verbs that stop a service count:
+     `terminate-` and `stop-` in aws, `stop` and `deallocate` in gcloud and az, a scale to zero in
+     fly, heroku and kubectl, `terraform apply -destroy`, `pulumi down`, `railway down`,
+     `aws s3 sync --delete`, a connector update whose input sets `paused`, `api.delete(` in a
+     connector's code, and a curl that writes to a `/pause` address. The words for deleting and
+     pausing (`disable`, `deactivate` and `suspend` among them) are one list, read by a connector's
+     tool names and a command line tool's subcommands alike.
+     Rows and tables in a database are not in this ban, a row deleted by its REST address included:
+     Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
+     with `--linked` or `--db-url`, which empties a live database. Rerunning a check
+     (`check-suites/N/rerequest`) is not a write to what green checks rest on.
+  Green checks stay a condition of every merge, so a merge through the GitHub API is refused
+  (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
+  branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
+  told, or that `GH_HOST` or `GH_REPO` sends elsewhere, is refused too. An admin merge is allowed
+  wherever a merge is, held to a squash pinned to a head whose required checks are green
+  (`hooks/adminmerge.ts`). A write sent to `api.github.com` by curl or wget is read again as the
+  `gh api` call that sends the same thing (`hooks/webrequest.ts`), so every rule for `gh api` judges
+  it. Each call's commands are expanded once, by `expandCommands` in `hooks/nightbans.ts`, and that
+  one list is what the bans, the admin merge judge and phase 7's lists all judge (the review of
+  #4583 found each of the three reading a different list). The expansion adds, inside a subshell so
+  a `cd` in it moves nothing after it, the git, gh, claude-sync and service commands written out in
+  inline code, and the command handed to a program the reader does not look past (`noglob`,
+  `chronic`, `unbuffer`, `script`, `op run --`, `mise exec --`, `doppler run --`, `builtin command`,
+  a package runner): where a later word names gh, git, claude-sync, the merge helper or a service
+  tool, the words from there on are read again as a command. What `find -exec` runs is read by
+  mod-kit's own reader; any other searcher or printer is taken to run none of its words, so a call
+  inside `awk 'BEGIN{system(...)}'` is not seen. Of a package manager's words only those after
+  `exec`, `dlx`, `x`, `run` or `--`, or with no subcommand before the tool, are read, `gha_gh` (the
+  shared allowance helper) is read as gh, and a program that runs its command on another machine
+  (ssh, docker) is left alone. The expansion only adds
+  commands to judge: nothing is refused for being wrapped. A call code builds as it runs is not
+  seen: that is the known gap this list accepts.
+  Beside the four stay LESSONS.md, the awake marks, a branch switch in a primary checkout (H7), and
+  every `claude-sync pull`, or other subcommand that installs or sends, but the live sync clone's
+  (`~/claude-config-sync/claude-sync`), which is claude-config's deploy step, judged by phase 7
+  below (#1106).
   Any other pull is refused here: a bare `claude-sync` (whichever copy PATH finds), another clone
   or a development checkout (which installs whatever branch it is on), and a pull whose
-  environment the line changes where the words do not show it (any assignment, since the reader
-  takes it off the words and claude-sync reads `SYNC_REPO` and `CLAUDE_HOME`; `env` with a flag;
-  `sudo`; a file sourced in the line).
+  environment the line changes where the words do not show it (a setting named in
+  capitals or `path`, since the reader takes it off the words and claude-sync reads `SYNC_REPO` and
+  `CLAUDE_HOME`; `env` with a flag; `sudo`; a file sourced in the line). `echo exit=$?` after a pull
+  is none.
   Both hooks are classic events, listed in `tools/sec-default-bypassed-hooks.tsv`: without the
   managed settings file (#876) nothing is approved overnight.
 - Git is judged by where its writes land (#1124). On 2026-10-13 sleep mode refused suites that
@@ -2228,21 +2251,10 @@ the ban list knowing that an action it does not name is approved.
   folder or built by the shell, TMPDIR set in the line, and git given `--git-dir`, `--work-tree`
   or `GIT_DIR` in the line. Not followed: a symlink under the temp folder, and GIT_DIR in the
   session's own environment; the wake check reads what really happened. A suite run from its file
-  is not read at all, as before. Inline code that can run a process is refused for git only where
-  git would run: starting a quoted string or a shell command inside one (`['git', ...]`,
-  `'/usr/bin/git'`, `"cd x && git push"`, a backtick), or followed by a git subcommand or option;
-  a git repository, the .gitignore or `--git-dir` in prose runs nothing. gh in such code is judged
-  the same way, by the same reading with gh's subcommands (#1132); the database clients and
-  claude-sync are still refused by the word in such code.
-- A line that sources a file is judged by where gh would run in it, never by the word anywhere in
-  it (#1132). On 2026-10-12 and 13 sleep mode refused `source ~/.claude/hooks/lib/sleep.sh &&
-  sleep_note '{...}'` calls whose JSON text named `gh run rerun` and `gh pr edit`. The file can
-  still set where a gh in the line goes, so a gh the line runs is refused as before; and text the
-  line runs as code is still refused when it names gh at all (what `eval` or `source` is given,
-  the string `env -S` splits). A word handed to any other command counts only when mod-kit's
-  reader, reading it as a command line of its own, finds gh in command position (`retry "gh pr
-  merge 5"`, `retry 'cd /x && sudo gh issue close 5'`), since a function the file defines may run
-  it; a note or JSON naming gh in prose runs nothing, as it does in a line that sources nothing.
+  is not read at all, as before.
+- A merge in a line that sources a file, sets a `GH_` variable or a GitHub token, feeds gh through
+  xargs or runs text through `eval` is refused (#1132), since any of those can send it to a
+  repository the words do not show.
 - The wake check (`hooks/wakecheck.ts`), at `/wake` and when the record ends by itself: issues
   created (events and search, since either can lag), milestones touched and deploy runs in each
   repository with an event overnight, each repository the night's notes name (a private one the
@@ -2486,8 +2498,8 @@ is still asked once at bedtime and closed if unanswered.
   GitHub at wake by the checks each entry was let through with, for each not already recorded as
   failed or ended, inside the one budget the report's reads of GitHub share, with what was held
   after a failure and what was let past it; before wake it asks GitHub nothing. A failed deploy, one
-  still unconfirmed at wake, and a record of deploys that could not be read are also rows of what
-  the morning puts to Dan (`needs.json`), ahead of every other row, since he reads the night there
+  still unconfirmed at wake, and a record of deploys that could not be read are also rows of
+  the morning (`needs.json`), asked only where one needs him (#5715), ahead of every other row, since he reads the night there
   and not in the report. A deploy check skipped beside a check that failed is a failed row. A
   repository's record that could not be read is a row naming that repository, ahead of the rest.
   A live deploy, a merge that deployed nothing and a merge GitHub shows unmerged are detail in the
@@ -2622,7 +2634,8 @@ is still asked once at bedtime and closed if unanswered.
 ### Sleep mode phase 9: waking (#837), built
 
 Dan's decisions of 2026-10-07: only `/wake` or "I'm up" ends sleep, in every session, and the
-morning offers what the night proposed, filing nothing he has not picked.
+morning offers what the night proposed. Since 2026-12-24 the waking session files those worth
+filing itself and says which it left (#5715).
 
 - Nothing opens the report and no sentence tells Dan it exists or where it is (#4613; Dan,
   2026-12-07: "I literally never need to read this"). Each render also writes the whole night's
@@ -2631,9 +2644,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   put to Dan, in pickers after it or as steps card items, only what needs him and was not already
   put to him: a session or claim gone quiet, a limit reached, an overnight check that failed or did
   not run, work that stopped partway. A limit at 100% and a lasting save held for Dan are each also
-  a Needs a look row, so they reach the one picker deterministically. A morning with no pickers of
-  its own counts as asking only once the judgment asks one (`asksOwn`), so an unanswered one is
-  asked again and an empty one says nothing.
+  a Needs a look row, asked only where a reason needs him and otherwise settled (#5715). A morning with no pickers of
+  its own and no proposed issue to file counts as having work left only once the judgment asks one
+  (`asksOwn`), so an unanswered one is asked again and an empty one says nothing.
   The mod watches that morning turn: a successful Read tool result on that exact path marks it
   judged; a turn that completes without one toasts `REPORT_UNREAD_TOAST` and
   keeps `reportUnread` in state, so the next message carries `reportUnreadNote`, once. A file that
@@ -2649,20 +2662,20 @@ morning offers what the night proposed, filing nothing he has not picked.
   once the record is gone, submits its own morning (`morningOf`, then `morningPrompt`): its summary
   if it worked, what it held (#1284), each question it noted (`by` itself, read from the notes by
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
-  (kept with its reason, 4.n), each asked of him (since #4561 as a row of the one morning picker,
-  below), and an unanswered picker kept for the
-  next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
-  about Bidspoke's overnight issues when I turn sleep off") each session offers only its own
-  repository's proposed issues and the questions of closed sessions there, keyed by `repoKey` (owner/name
+  (kept with its reason, 4.n), those that need him asked as rows of the one morning picker (#4561,
+  below) and the rest settled on the session's recommendation and told to him (#5715), and an
+  unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
+  about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
+  own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
   in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
-  by a wake or its noon end, also offers the lessons (`_lessons`) and what names no repository
-  (`_unattributed`). Each key is claimed for the night by linking a file at
+  by a wake or its noon end, also offers the lessons (`_lessons`) and takes up what names no repository
+  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him. Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
-  offers it, and a session's own earlier claim is still its own when its morning is asked again; a
-  claim that cannot be written offers nothing and is logged. A repository with no session open when
+  takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
+  claim that cannot be written takes up nothing and is logged. A repository with no session open when
   the night ends keeps its proposals: a session started there reads, once while awake, the notes of
-  the last 14 days' nights (by the time in their generation) and offers its repository's unclaimed
-  issues, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
+  the last 14 days' nights (by the time in their generation) and takes up its repository's
+  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
   only a fresh claim, so it never repeats what this session's own morning offered. The session that
   ended sleep says nothing was proposed only where nothing was, never where another session holds
   the claim. A session with nothing of
@@ -2682,9 +2695,9 @@ morning offers what the night proposed, filing nothing he has not picked.
   that names no session or whose session has closed is handed over by the session that ended sleep,
   whatever its repository, so a repository with no session open never keeps it from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
-  asked about at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
-  command keeps nothing. Every row and action is in the one data block, and since #4561 each is a row
-  of the one morning picker (below), where until then each was its own picker. A needs file
+  taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
+  command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
+  the one morning picker (#4561, below), and the tool settles the others (#5715). A needs file
   that cannot be read, or is not there, is said, sending the session to the report's two sections.
   Every morning also says that anything a session kept for Dan outside the notes is delivered too.
 - One morning picker (#4561; Dan, 2026-12-06: "there are far too many prompts that I have to deal
@@ -2699,11 +2712,11 @@ morning offers what the night proposed, filing nothing he has not picked.
   no answer record nothing and are asked again. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
   a tick records one and no tick the other, each recorded and posted as a single answer is
-  (`questionAnswered`). A 3.n question with more or fewer than two choices, one noted with none included, is refused as
+  (`questionAnswered`). A 3.n question that needs him, noted with more or fewer than two choices, is refused as
   a row and is still its own picker (on a night with no other row the tool builds no call and
   answers with which to ask),
-  as are the proposed issues and lessons (1.n, 2.n) and the paths taken when the notes or the needs
-  file cannot be read. Rows past the four questions go on a page the tool writes at
+  as are the proposed lessons (2.n) and the paths taken when the notes or the needs file cannot be
+  read. The session files the proposed issues (1.n) itself, with no picker (#5715). Rows past the four questions go on a page the tool writes at
   `~/.claude/state/sleep/morning/<id>.html`, opened in Chrome as the bigger is better explain page
   is: Dan ticks there, the page copies one line ("Morning ticks <id>: ..."), he pastes it, and a
   second picker reads the ticks back. Only his "Record these ticks" there acts on them. The call is
@@ -2738,13 +2751,21 @@ morning offers what the night proposed, filing nothing he has not picked.
   every session writes in the same minute and a write replaces the whole file. The next night's
   report sums the files and says the count, as a Needs a look row when one session asked more than
   two, a file cannot be read, or the record of a night that may be the one before cannot be read
-  (`last_morning` in `hooks/lib/sleep-report.py`). `tests/morningpicker.test.tsx` replays a morning of that shape and
+  (`last_morning` in `hooks/lib/sleep-report.py`). Since #5715 (Dan, 2026-12-24) a row is asked only
+  where it carries `needs`, a reason on the short list picker manners holds every question to
+  (`mod-kit/hooks/needsdan.ts`), and the reason passes the same plain checks. A risk is asked only on a row the session recommends ticking, save a 3.n question, whose two answers may either of them take it. Every other row but
+  one already put to Dan, which is asked again, is settled by the tool on the session's own `recommend`: the tool says which to do now and which to leave, and
+  the session lists each under "Decided for you". A 3.n question settled this way carries `answer`, one
+  of its noted choices or, where it was noted with none, what the session settled on; it is recorded with
+  `how: 'settled'` and posted by `settledComment`, whose heading `decisionIn` never reads as Dan's
+  decision. With no row left to ask, no call is built. While an interview he started is running, or
+  where that cannot be read, every 3.n question is asked. Proposed issues (1.n) are filed by the session,
+  and the ones it leaves out go in `unfiled`, which records them as left unfiled by a session. `tests/morningpicker.test.tsx` replays a morning of that shape and
   counts 2 pickers.
 - Its own morning turn (`morningPrompt` in `hooks/wake.ts`) is a turn of its own after `/wake`,
   started with `$.prompt.submit` once the command is done, or the turn "I'm up" starts: its summary,
-  then the proposed issues in the end of turn issue review's multi select picker (each option ending
-  with its proposed priority, labels and milestone) and each proposed lesson in the durable lesson
-  picker. Notes that could not be read are said, and the proposals offered from the report instead.
+  then the proposed issues, which the session files itself since #5715, and each proposed lesson in the durable lesson
+  picker. Notes that could not be read are said, and the issues filed and lessons offered from the report instead.
   Since #3245 each lesson is asked the rungs first, as steps 3 to 5 of
   `hooks/durable-lesson-check.sh` describe, and its picker carries the check line the morning
   session arrives at. That line is never read from the night's notes: the block of overnight text
@@ -8803,12 +8824,74 @@ facts and the bar are unchanged.
   python or node program's write named by an argument with no word of which argument names it, so
   reading the script cannot show the checkout is only read. One that only reads and prints, its
   output sent to a file by the command, is read as writing nothing and runs (#2920).
+- **A reader decides its own held command, and an agent with no decide tool is told what to do
+  (#5706).** Measured on the personal MacBook over the 14 days to 2026-12-24: 1,527 held Bash
+  commands, 61 of them on 51 agents of the reader type, which had no decide tool. After 37 of the
+  61 the reader's next call was a search for the tool, none handed back at once, and the median
+  reader made 31 more calls. The rule that an agent without the tool reports the hold had been in
+  the agent rules since 2026-12-05 and was not followed. Two changes. First, the reader type now
+  lists `mcp__area-check`, which reverses the choice #4412 tested (a reader had no tool of the
+  area check's, since it changes nothing in a repository). What a reader may decide is narrower
+  than what a builder may, and the tool enforces it (`readerProblem` in `rules.ts`, asked before
+  `decideProblem`): on a held command its only decision is `proceed` with a reason, so a `fold`
+  or a `restructure` is refused, and on a held Edit or Write no decision of a reader's is taken,
+  because a held edit always changes a file in a repository. The rule is asked on every route a
+  decision takes, the one for a call the check could not judge included
+  (`unjudgedReaderProblem` in `unjudged.ts`): there a reader may proceed on a command and on
+  nothing else, and its pass is kept with the key of that command (`command` on the entry and
+  on its `proceed`), so only that command failing again spends it. A failure of the check on a
+  command is counted under the key of the file it names, which an Edit or Write of that file
+  shares (review 2 found the reader's pass spent by its own later Edit), so any other failure
+  under that key, an Edit, a Write or another command, is counted and held and ends the pass
+  unspent. A builder's pass is not tied and is spent as before. A reader's `proceed` lets that
+  one command through once and claims nothing for good (review 1 of this change found that
+  claiming the named file, as a builder's decision does, left the reader's later Write to that
+  file unheld and unrecorded). The hold keeps the key of its command (`command` on the held
+  entry, written by `gateShell`), and the decision stores a one time pass in the list of
+  claims for that command and each file the hold listed. The next send of that command is
+  judged with those files counted as claimed for that one call (`coveredOnce`, by the call's
+  id), so any other held file the command writes holds it again under a new id, with its own
+  decision and record (review 3 found one decision running a command over every held file it
+  named). Once nothing holds the command its passes are spent in one write and it runs, and where that
+  write does not land the command is judged again with no pass, so nothing runs unspent; a send
+  after that is held again, and so is any Edit or Write to the file. Its record carries
+  `once: true`, and
+  `readDecisions` and `escalations` leave out a `once` record whose `agentType` is `reader`, so
+  a reader's decision asks for no line in a pull request and does not move a file toward
+  escalation: a reader that kept its rule changed nothing the branch carries. A `once` record
+  of an agent whose type was unread is kept by both, since that agent may be a builder whose
+  command wrote the file. The weekly line's count of proceeds still counts every record. Dan's
+  restructure question, which the main session may ask about any hold, offers no Fold in on
+  the hold of a reader or of an agent whose type is unread, since their fold is refused. The
+  agent's type is read from `$.agent.list()` by its id (`agentTypeOf` in
+  `register.ts`), once for each decision and before anything is released. An agent whose type
+  cannot be read is held to the reader's rule and told why, with the reason the list gave: the
+  building session's choice of 2026-12-24, not a decision of Dan's, made so that a failed read
+  never widens what an agent may decide. Its cost is that a Workflow's agents, which Claude
+  Code's type file says no list names, get the reader's rule whatever they are, and so would
+  every builder if the live list gave no type. A reader the live list named under any other
+  type would get the builder's whole rule, which only the log would show. The other option is that an unread type gets the
+  builder's rule. Second, every hold on a subagent's call, a command or an edit, now ends with
+  `noDecideTool`: an agent with no decide tool, once one search finds none, treats the hold as
+  final for that one call, does not send it again or reach the same end another way, goes on
+  with the work that does not need it, and reports the call's id, the call and the reason in
+  its hand back. The hold on a call the check could not judge twice says the same in its own
+  words, where waiting and sending again is the one way on. That a hold ends only the one
+  call, and not the agent's whole run, is the building session's choice of 2026-12-24, not a
+  decision of Dan's: the other option is that such an agent stops and hands back at once. The
+  main session's own hold is unchanged, since it always has the tool. Every `decided` record of
+  a subagent's call now carries `agentType` (still version 3: `readDecisions` reads the fields
+  it names and ignores the rest), and so does the `unjudged` record of a pass that was spent,
+  from the type kept with the decision. Where the type cannot be read, the record carries
+  `agentType: null` and `agentTypeUnread` with the reason. Which calls are held did not change.
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline
   script's own targets. The area check calls the shared reader itself, so no write reading lives in
   the mod. Each existing named file goes through the same judgement as an edit, the first held one
-  refusing the command, and a decision claims the file, so a later Edit to it is not judged again. A
+  refusing the command, and a decision claims the file, so a later Edit to it is not judged again
+  (a `proceed` by a reader, or by an agent whose type cannot be read, claims nothing for good:
+  the #5706 entry above). A
   named path the reader marks `tree`, a write that may reach everything under it (a `find -exec` over
   a folder, git putting a path back), is also judged by each tracked file under it the area check
   could hold (`heldUnder`: fast growing, named by a structural issue, or in a folder one names), each
@@ -8818,7 +8901,8 @@ facts and the bar are unchanged.
   say it cannot be read, only `proceed` is taken (fold and restructure need a file to name), and the
   claim is keyed on the command (`shellKey`, a full SHA-256 of its whole text, since a short hash
   let another command sharing it through), so its unchanged resend runs and any other command is
-  judged. It passes where its folder is in no checkout, or where `couldHold` is false (no fast
+  judged (for a reader, or an agent whose type cannot be read, that resend runs once and a later
+  send is held again). It passes where its folder is in no checkout, or where `couldHold` is false (no fast
   growing file and no structural issue at a held priority naming a file the session does not work
   on), since nothing there could hold it. Removals, `touch`, `mkdir`, mode changes and a folder
   handed to a script add no lines and are not judged. Measured blind spot: a program that builds
@@ -8834,7 +8918,9 @@ facts and the bar are unchanged.
   and only from the session or subagent it was held for, so no file can be cleared ahead of its
   edit. `proceed` needs a reason that says something (`reasonProblem` refuses a placeholder, a
   template slot, a fragment), `fold` one of the issues the hold showed; either claims the file for
-  that actor, logs a `decided` record and tells Claude to send the edit again, unchanged.
+  that actor, logs a `decided` record and tells Claude to send the edit again, unchanged. The
+  `proceed` of a reader, or of an agent whose type cannot be read, is the exception (#5706): it
+  claims no file and lets its one command through for the files the hold listed.
 - **Restructure asks Dan.** `restructure` stores a pending question in `$.store` under the
   repository and file, so every session reads it (L636). In the main session, awake and at home,
   Claude is told to ask with AskUserQuestion under the source `area-check:<call id>`; the hook
@@ -8867,7 +8953,9 @@ facts and the bar are unchanged.
     resend is judged like any first edit.
   - A second failure in a row for the same call inside ten minutes is still refused, and offers two
     ways on: wait a minute and send it again, or call `decide` with `proceed` and a reason under the
-    held call's id. A decided call is let through once, and only if the check fails yet again; the
+    held call's id. A reader, or an agent whose type cannot be read, may decide this only for a
+    command, never an Edit or Write, and its pass is spent only by that same command failing
+    again (#5706). A decided call is let through once, and only if the check fails yet again; the
     log then holds an `unjudged` record with the decision, the reason and how many times the check
     failed. If the check answers on the resend, the call is judged and the decision is dropped
     unused. `fold` and `restructure` are refused for such a hold, since there are no issues to act
@@ -8923,13 +9011,14 @@ facts and the bar are unchanged.
 Phase 5.2 makes every decision visible where the change is reviewed: each file decided on a branch
 carries one line in the pull request made from it, `Area check: <file>: <decision>, <reason>` (a
 fold line names `Refs #N` or `Closes #N` for the issue folded in; a standing answer of Dan's reads
-`Dan chose Proceed anyway` or `Dan chose Restructure first`). The rules and the words are in
+`Dan chose Proceed anyway` or `Dan chose Restructure first`). The one decision that asks for no
+line is a reader's one time `proceed` on a held command (#5706). The rules and the words are in
 `hooks/prline.ts`, which is pure; `hooks/register.ts` reads the facts.
 
 - **Which commands.** A `tool.call` hook on Bash, for the main session and subagents alike, reads
   each command through mod-kit's readers. `gh pr create`, `gh pr edit` given a description, and
   `gh pr merge` are refused while the description lacks a line for a decided file, with every line
-  to paste. A merge counts whether it is run by itself, with `--auto`, or through the merge helper;
+  to paste (a file with only a reader's one time decision needs none). A merge counts whether it is run by itself, with `--auto`, or through the merge helper;
   `--disable-auto` is not a merge and passes. A merge reads the description from GitHub.
 - **The record it matches.** `decided` records are now version 3, carrying the branch and merge
   base the edit was held on; version 2 is left as it was (L1010), and its records, which carry no
@@ -9005,7 +9094,7 @@ fold line names `Refs #N` or `Closes #N` for the issue folded in; a standing ans
   `hooks/lib/area-check-review.mjs` under `node --experimental-strip-types`, which imports the pure
   `payload/mods/area-check/hooks/weekly.ts`. The cooldown is read above the spool, because the
   runner has to run before the spool is read for a note it makes to show in the same review. An
-  urgent review (findings waiting) skips the cooldown, but the runner still waits for it, so the
+  urgent review (a new finding waiting, never only `kept` ones) skips the cooldown, but the runner still waits for it, so the
   node start is paid at most once per cooldown window per project.
 - **The weekly line.** `weeklyLine(log, errors, now)` counts the last 7 days: sessions loaded, first
   writes judged and held, decisions by kind and those let through by Dan's standing answer,
@@ -9019,7 +9108,8 @@ fold line names `Refs #N` or `Closes #N` for the issue folded in; a standing ans
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
   payload does not restart the week (L98).
 - **Escalation.** For the review's own repository only (read from `origin`), a file is escalated
-  when five distinct sessions decided `proceed` on it in 30 days and the newest judgement of it in
+  when five distinct sessions decided `proceed` on it in 30 days (a reader's one time `proceed`
+  is not counted, #5706) and the newest judgement of it in
   that window read the issue list in full (`issues.state` read) and matched no issue. With no
   judgement in the window there is no escalation: an unread list cannot say no issue exists. Each
   escalation is one spool note (`escalationNote`, the path capped at 200 characters) asking for one

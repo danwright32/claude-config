@@ -992,9 +992,9 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(decideId).not.toBe('t1')
   expect(kept(w)[0]?.answer).toBeUndefined()
   const waiting = await merge($, w)
-  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(waiting.deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
-  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and have not said what happens next.` })
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: you judged the result for ${SHOWN} partly or not met, and what happens next is not settled.` })
   const decide = await recommended($, waiting.deny, 'ship', 'One slow load in ten.')
   expect(textOf(decide).split('\n').slice(0, 3)).toEqual([`${NAME} is not live yet and short of its promise: what now?`, '', 'You judged it partly or not met on 2026-12-02.'])
   expect(textOf(decide)).not.toContain('Promised')
@@ -1005,6 +1005,29 @@ test('R5, R10: Partly or no records his judgment, owes the decide step at once w
   expect(await merge($, w)).toEqual(RAN)
   // His judgment is his own answer in the dialog: each step's decisions line says which step it was.
   expect(of(w.decisions(), 'owed-answered').map(l => [l.step, l.chose, l.recommended])).toEqual([['judge', 'not-met', 'not-met'], ['decide', 'ship', 'ship']])
+})
+
+test('a judgment his standing answer made is never worded as his: the next step is owed at once, and the hold, the question and the kept record all name the standing answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w, WORDS_ONLY)
+  const deny = await unjudged($, w)
+  const asking = /"question": "([^"]+)"/.exec(deny ?? '')?.[1] as string
+  w.tctl.standing = JSON.stringify({ choices: { results: { said: 'take what you recommend', on: '2026-12-01' } } })
+  const settle = async (question: string, recommend: string) => (await $.tool.call({ tool: RECOMMEND, tool_use_id: `rec-${question}`, question, why: 'One load showed a wait.', recommend } as never)) as R
+  const told = said(await settle(asking, 'not-met'))
+  expect(told).toContain('The judgment is recorded, and the guard now owes him the next step')
+  expect(told).not.toContain('His judgment')
+  expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { answer: { chose: 'not-met', by: 'standing', on: '2026-12-01' } } })
+  const decideId = String(kept(w)[0]?.question)
+  expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ parts: { facts: ['Your standing answer of 2026-12-01 judged it partly or not met on 2026-12-02.'] } })
+  const waiting = await merge($, w)
+  expect(waiting.deny).toContain("Dan's standing answer of 2026-12-01 judged its result partly or not met")
+  expect(waiting.deny).not.toContain('Dan judged')
+  await settle(decideId, 'keep-going')
+  expect(kept(w)[0]).toMatchObject({ answer: { chose: 'keep-going', by: 'standing', on: '2026-12-01' } })
+  const held = await merge($, w)
+  expect(held.deny).toContain("Dan's standing answer of 2026-12-01 chose Keep building until it meets it on its result")
+  expect(held.deny).not.toContain('Dan chose')
 })
 
 test('R5: where the session ended after Dan judged partly or no and before the next step was owed, the next session start owes the decide step, and a merge sent before he answers it is held', KIT, async ($, on) => {
@@ -1023,7 +1046,7 @@ test('R5: where the session ended after Dan judged partly or no and before the n
   expect(w.kept('owed:').find(o => o.id === decideId)).toMatchObject({ v: 4, parts: { step: 'decide', facts: ['You judged it partly or not met on 2026-12-02.'] } })
   expect(kept(w)[0]?.answer).toBeUndefined()
   const waiting = await merge($, w)
-  expect(waiting.deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect(waiting.deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['decide-unanswered'] })
   expect(w.reached.filter(t => t === 'Bash')).toEqual([])
 })
@@ -1612,7 +1635,7 @@ test('a judgment Dan gave of a result counts for that result alone: where the st
   // Still possible: a judgment of the result that stands is carried on to its decide step.
   const told = await chose($, w, await recommended($, held.deny, 'not-met', 'Two loads showed a wait.'), 'Partly or no, ask me what next (Recommended)')
   expect(said(told)).toContain('the guard now owes him the next step')
-  expect((await merge($, w)).deny).toContain('Dan judged its result partly or not met and has not said what happens next.')
+  expect((await merge($, w)).deny).toContain('Dan judged its result partly or not met, and what happens next is not settled.')
 })
 
 test('a judge step still waiting from a replaced result, which the store would not remove, is never asked of the result that replaces it: the next merge asks the new result its own question, an answer to the old one settles nothing, and the old one is taken back once the store removes it', KIT, async ($, on) => {
@@ -3292,6 +3315,7 @@ const PULL_FIRST = "A newer version of the guard wrote it, which this session's 
 const PULL_SAFE = 'A new session, started once the config is pulled, sends the same merge.'
 const CLAIM_SAFE = 'The session claims the work again under your pick, then sends the same merge again.'
 const HELD_JOB = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}), a job built under Dan's pick of the bigger version (offer o1). `
+const HELD_UNREAD = HELD_JOB.replace("Dan's pick", 'the pick on record')
 const HELD_RECORD = `The bigger is better guard is holding this merge of pull request #34 (${SHOWN}): `
 const unreadResult = (why: string) => `${FAILED}read the result of offer o1, kept in its store as result:o1 (${why}), so its merge is held; the error is kept in ${ERRORS_FILE}. `
 /** The key the store keeps the pass of `subject` under. */
@@ -3431,7 +3455,7 @@ test('#4600: where the stored offer cannot be read, a pull request deleting a fi
   w.store['offer:o1'] = { ...good, v: 9 }
   const newer = await merge($, w)
   expect(newer.deny).toContain(
-    `${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 was written under format 9, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules), so its merge is held for the 1 file pull request 34 deletes (src/legacy/query.ts); the error is kept in ${ERRORS_FILE}. ${PULL_FIRST} Then send the same merge again.`,
+    `${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 was written under format 9, and this version of the guard reads only format 1, 2, 3, 4: nothing of it is read under another format's rules), so its merge is held for the 1 file pull request 34 deletes (src/legacy/query.ts); the error is kept in ${ERRORS_FILE}. ${PULL_FIRST} Then send the same merge again.`,
   )
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['offer-unread'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it deletes 1 file for ${SHOWN}, and the guard cannot read the offer that says which files the bigger version deletes.`, safeWay: PULL_SAFE })
@@ -3439,13 +3463,13 @@ test('#4600: where the stored offer cannot be read, a pull request deleting a fi
   // Its own format, and no offer any more.
   w.store['offer:o1'] = { ...good, state: 'mislaid' }
   const broken = await merge($, w)
-  expect(broken.deny).toContain(`${HELD_JOB}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 no longer reads as an offer: `)
+  expect(broken.deny).toContain(`${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (what the store holds under offer:o1 no longer reads as an offer: `)
   expect(broken.deny).toContain(
     'Tell Dan so in one line. To go on without that offer, put it back on the branch, or make a new offer for this work with mcp__bigger-is-better__offer and, once Dan has picked a version, claim the branch under it: the files it deletes are then checked against that pick. Then send the same merge again.',
   )
   expect(w.drawn.at(-1)).toMatchObject({ safeWay: 'The session tells you what failed, then sends the same merge again.' })
   delete w.store['offer:o1']
-  expect((await merge($, w)).deny).toContain(`${FAILED}read the files offer o1 lists among those it deletes (the offer is no longer stored as one of two versions), so its merge is held for the 1 file pull request 34 deletes`)
+  expect((await merge($, w)).deny).toContain(`${HELD_UNREAD}${FAILED}read the files offer o1 lists among those it deletes (the offer is no longer stored as one of two versions), so its merge is held for the 1 file pull request 34 deletes`)
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['offer-unread'] })
   expect(of(w.events(), 'merge-hold-unread')).toEqual([])
   expect(of(w.decisions(), 'removed')).toEqual([])
@@ -5035,12 +5059,12 @@ test('R28: on a Claude Code too old for the guard, a merge held because its resu
   for (const k of Object.keys(w.store)) if (k.startsWith('claimed:') || k.startsWith('offer:')) delete w.store[k]
   w.ctl.release = OLD_RELEASE
   const first = await merge($, w)
-  expect(first.deny).toBe(`${HELD_JOB}${TOO_OLD}`)
+  expect(first.deny).toBe(`${HELD_UNREAD}${TOO_OLD}`)
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
   expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: the guard cannot read the result it keeps for ${SHOWN}.` })
   expect(JSON.stringify(w.drawn.at(-1))).not.toContain('again')
   const second = await merge($, w)
-  expect(second.deny).toBe(`${HELD_JOB}${TOLD_BEFORE}`)
+  expect(second.deny).toBe(`${HELD_UNREAD}${TOLD_BEFORE}`)
   expect(w.logs.filter(l => l === TOO_OLD)).toHaveLength(1)
 })
 

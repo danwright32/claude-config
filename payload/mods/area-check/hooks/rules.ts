@@ -542,11 +542,6 @@ export const repoIssues = (issues: readonly CachedIssue[]): Match[] =>
     .map(i => ({ n: i.n, how: 'repo' as const, structural: i.structural, priority: i.priority }))
     .sort((a, b) => a.n - b.n)
 
-/**
- * A command's own key, so its unchanged resend after a decision runs and any other command is judged:
- * a full SHA-256 of its whole text, since a short hash lets another command sharing it pass unjudged
- * (#2142 lessons review: two commands differing in one number shared the 32 bit one first used).
- */
 export const shellKey = async (command: string): Promise<string> => `shell:${await sha256(command)}`
 
 /** The SHA-256 of a text as 64 hex digits, the one hash every key here is made with. */
@@ -906,6 +901,7 @@ export type Held = {
    * nothing about what is held.
    */
   declined?: string
+  command?: string
 }
 
 /** Every file one hold stands for: the file it names, and the others held under the same folder (#2920). */
@@ -1072,17 +1068,40 @@ export const handBack = (h: Held): string =>
     ? ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
     : ''
 
-/** What the held session reads: the facts, how to decide under this call's id, and what a subagent that may not decide a held command hands back. */
-export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}`
+const heldKind = (h: Held): 'command' | 'edit' => (h.tool === 'Bash' ? 'command' : 'edit')
 
-/** The restructure question as Dan reads it in the dialog; Fold in only where an issue was shown. */
-export const restructureQuestion = (h: Held): { question: string; options: { label: Answer; description: string }[] } => {
+export const noDecideTool = (h: Held): string =>
+  h.agent === null
+    ? ''
+    : ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this ${heldKind(h)}. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason above.`
+
+export const READER_TYPE = 'reader'
+
+export type AgentKind = { agentType: string } | { agentType: null; agentTypeUnread: string }
+
+export const unreadTypeLead = (unread?: string): string =>
+  unread === undefined ? '' : `The area check could not read which type of agent you are (${unread}), so it holds you to the rule for a reader. `
+
+export const readerProblem = (input: { decision?: unknown }, h: Held, unread?: string): string | undefined => {
+  const report = `go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason it was held`
+  if (h.tool !== 'Bash') return `${unreadTypeLead(unread)}A reader changes nothing in a repository, and this ${h.tool} would change ${h.rel} there, so no decision of yours lets it through: leave it unmade, ${report}.`
+  return input.decision === 'fold' || input.decision === 'restructure'
+    ? `${unreadTypeLead(unread)}A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, ${report}.`
+    : undefined
+}
+
+export const onceProblem = (h: Held): string | undefined =>
+  h.command ? undefined : 'This hold does not record which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.'
+
+export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
+
+export const restructureQuestion = (h: Held, mayFold = true): { question: string; options: { label: Answer; description: string }[] } => {
   const facts = holdCard(h).reason
   const options: { label: Answer; description: string }[] = [
     { label: 'Restructure first', description: 'The structural fix is done before this work, and the file is released for it.' },
     { label: 'Proceed anyway', description: 'This work goes ahead on the file as it is.' },
   ]
-  if (foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
+  if (mayFold && foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
   return { question: `Restructure ${heldNames(h)} before this work? ${facts}`, options }
 }
 
