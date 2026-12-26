@@ -873,3 +873,51 @@ test('#5709: where the guard cannot tell whether the respelled command would run
   w.ctl.kitFails = undefined
   expect((await asked()).includes(WAY)).toBe(true)
 })
+
+test('#5709: the way to try first names only the checks: a plain bash -x, -e or -eu that runs its script keeps its spelling, so the check beside it is still named, and a command holding a carriage return, a form feed, a vertical tab or a non-breaking space is answered with its hold and nothing logged as unread, the way given only where the respelled command runs', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...SWAP_FILES, '/w/slate/tools/says.sh': 'echo ok\n' } })
+  const WAY = 'send this command again'
+  const LOGGED = 'could not be read, so the refusal does not say'
+  const way = (check: string) => `Before asking Dan anything, send this command again with the check spelled \`${check}\`: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
+  const saidTo = async (command: string, extra: Record<string, unknown> = {}) => refusalOf(await call($, { tool: 'Bash', command, ...extra }))
+  expect(await saidTo('bash -x tools/says.sh')).toBe('')
+  expect(w.ran.length).toBe(1)
+  const hinted: [command: string, check: string, respelled: string][] = [
+    ['bash -x tools/says.sh; bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh', 'bash -x tools/says.sh; /bin/bash -n tools/writes.sh'],
+    ['bash -eu tools/says.sh && bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh', 'bash -eu tools/says.sh && /bin/bash -n tools/writes.sh'],
+    ['bash -n tools/writes.sh; bash -e tools/says.sh', '/bin/bash -n tools/writes.sh', '/bin/bash -n tools/writes.sh; bash -e tools/says.sh'],
+    ['bash -e -u tools/says.sh; bash -x -n tools/writes.sh', '/bin/bash -x -n tools/writes.sh', 'bash -e -u tools/says.sh; /bin/bash -x -n tools/writes.sh'],
+  ]
+  for (const [command, check, respelled] of hinted) {
+    const main = await saidTo(command)
+    const agent = await saidTo(command, { agentId: 'agent-a1' })
+    expect({ command, main: main.includes(`${way(check)} If it is held then too, Dan decides the look`), agent: agent.includes(`${way(check)} If it is held then too, stop this change and report it`) }).toEqual({ command, main: true, agent: true })
+    expect({ respelled, said: await saidTo(respelled) }).toEqual({ respelled, said: '' })
+  }
+  expect(w.ran.length).toBe(1 + hinted.length)
+  for (const command of ['bash -x tools/writes.sh', 'bash -x tools/writes.sh; bash -n tools/writes.sh', 'bash -eu tools/writes.sh && bash -n tools/lib.sh']) {
+    const main = await saidTo(command)
+    expect({ command, held: main.includes(SKIP_QUESTION), way: main.includes(WAY) }).toEqual({ command, held: true, way: false })
+  }
+  expect(w.ran.length).toBe(1 + hinted.length)
+  w.logged.length = 0
+  const marks = ['\r', '\f', '\v', '\u00a0']
+  const heldAsRuns = marks.flatMap(c => [`bash -n tools/writes.sh${c}\nbash tools/writes.sh`, `bash tools/writes.sh;${c}bash -n tools/writes.sh`, `bash -n${c}tools/writes.sh; bash tools/writes.sh`, `bash tools/writes.sh ${c} x; bash -n tools/writes.sh`])
+  const answered: { command: string; held: boolean; way: boolean }[] = []
+  for (const command of heldAsRuns) for (const extra of [{}, { agentId: 'agent-a1' }]) {
+    const said = await saidTo(command, extra)
+    answered.push({ command, held: said.includes(SKIP_QUESTION) || said.includes('report it to the main session as waiting on Dan'), way: said.includes(WAY) })
+  }
+  expect(answered).toEqual(heldAsRuns.flatMap(command => [0, 1].map(() => ({ command, held: true, way: false }))))
+  expect(w.logged.filter(l => l.text.includes(LOGGED))).toEqual([])
+  expect(w.ran.length).toBe(1 + hinted.length)
+  const told: { command: string; way: boolean; respelledRuns: boolean }[] = []
+  const withTheMark = marks.map(c => `echo a${c}b; bash -n tools/writes.sh`)
+  for (const [n, command] of withTheMark.entries()) {
+    const said = await saidTo(command)
+    told.push({ command, way: said.includes(`${way('/bin/bash -n tools/writes.sh')} If it is held then too, Dan decides the look`), respelledRuns: (await saidTo(`echo a${marks[n]}b; /bin/bash -n tools/writes.sh`)) === '' })
+  }
+  expect(told).toEqual(withTheMark.map(command => ({ command, way: true, respelledRuns: true })))
+  expect(w.logged.filter(l => l.text.includes(LOGGED))).toEqual([])
+  expect(w.ran.length).toBe(1 + hinted.length + withTheMark.length)
+})

@@ -118,6 +118,7 @@ import {
   holdsAsFile,
   restoredSaid,
   checksRespelled,
+  subscriptIsLive,
   respelledChecks,
   respellWay,
   TRY_FIRST,
@@ -5050,6 +5051,165 @@ test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as
     ['echo $#; bash -n x.sh', 'echo $#; /bin/bash -n x.sh'],
   ]
   for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
+})
+
+test('#5709: checksRespelled ends on every input: a carriage return, a form feed, a vertical tab, a non-breaking space and every other character JavaScript calls white space but the shell does not is a character of a word, so the walk reads past it and a bash joined to one is not a command word', () => {
+  const wide = Array.from({ length: 0x10000 }, (_, n) => String.fromCharCode(n)).filter(c => /\s/.test(c) && !' \t\n'.includes(c))
+  expect(wide.length).toBe(22)
+  expect(['\r', '\f', '\v', '\u00a0'].every(c => wide.includes(c))).toBe(true)
+  const wrong: string[] = []
+  const reads = (command: string, want: string) => {
+    let got: string
+    try {
+      got = checksRespelled(command)
+    } catch (err) {
+      got = `threw: ${String(err)}`
+    }
+    if (got !== want) wrong.push(`${JSON.stringify(command)} gave ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
+  }
+  for (const c of wide) {
+    reads(c, c)
+    reads(`${c}${c}`, `${c}${c}`)
+    reads(`bash -n a.sh${c}\nbash -n b.sh`, `/bin/bash -n a.sh${c}\n/bin/bash -n b.sh`)
+    reads(`bash -n a.sh ${c} b.sh; bash -n c.sh`, `/bin/bash -n a.sh ${c} b.sh; /bin/bash -n c.sh`)
+    reads(`ls;${c}bash -n x.sh`, `ls;${c}bash -n x.sh`)
+    reads(`bash${c}-n x.sh`, `bash${c}-n x.sh`)
+    reads(`bash -n${c}x.sh`, `bash -n${c}x.sh`)
+    reads(`bash ${c}-n x.sh`, `bash ${c}-n x.sh`)
+    reads(`ls${c}# bash -n x.sh; bash -n y.sh`, `ls${c}# bash -n x.sh; /bin/bash -n y.sh`)
+    reads(`cat <<EOF${c}\nbash -n x.sh\nEOF${c}\nbash -n y.sh`, `cat <<EOF${c}\nbash -n x.sh\nEOF${c}\n/bin/bash -n y.sh`)
+    reads(`cat <<EOF${c}\nbash -n x.sh\nEOF\nbash -n y.sh`, `cat <<EOF${c}\nbash -n x.sh\nEOF\nbash -n y.sh`)
+    reads(`cat <<${c}\nbash -n x.sh\n${c}\nbash -n y.sh`, `cat <<${c}\nbash -n x.sh\n${c}\n/bin/bash -n y.sh`)
+    reads(`echo "a${c}b" '${c}' $'${c}'; bash -n x.sh`, `echo "a${c}b" '${c}' $'${c}'; /bin/bash -n x.sh`)
+  }
+  expect(wrong).toEqual([])
+})
+
+test('#5709: checksRespelled returns on random text, bytes and shell marks alike, within its own step bound (a walk that stops moving throws, it never spins), and what it returns is the text it was given with nothing changed but /bin/ written before a bash, the same when read again', () => {
+  const seeded = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const next = seeded(5709)
+  const upTo = (n: number) => Math.floor(next() * n)
+  const marks = ['bash', 'bash -n x.sh', 'bash -n x.sh', '; bash -nx y.sh ', '\nbash -x -n z.sh\n', 'bash -x x.sh', ' -n ', ' -x ', ' ', ' ', '\t', '\n', '\n', '\r', '\f', '\v', '\u00a0', ';', '&', '|', '(', ')', '<', '>', '<<', '<<-', '<<<', "'", '"', '\\', '$', "$'", '#', 'EOF', 'if ', 'then ', '! ', '{ ', 'time ']
+  const texts: string[] = []
+  for (let n = 0; n < 3000; n++) {
+    let text = ''
+    for (let k = upTo(40); k >= 0; k--) {
+      const kind = next()
+      text += kind < 0.7 ? (marks[upTo(marks.length)] as string) : String.fromCharCode(upTo(kind < 0.9 ? 256 : 0x10000))
+    }
+    texts.push(text)
+  }
+  for (let n = 0; n < 1500; n++) texts.push(Array.from({ length: upTo(200) }, () => String.fromCharCode(upTo(256))).join(''))
+  const onlyRespelled = (given: string, got: string): boolean => {
+    let g = 0
+    for (let i = 0; i < given.length; i++, g++) {
+      if (given[i] === got[g]) continue
+      if (!got.startsWith('/bin/bash', g) || !given.startsWith('bash', i)) return false
+      g += 5
+    }
+    return g === got.length
+  }
+  const wrong: string[] = []
+  let respelled = 0
+  let untouched = 0
+  for (const text of texts) {
+    let got: string
+    try {
+      got = checksRespelled(text)
+    } catch (err) {
+      wrong.push(`${JSON.stringify(text)} threw: ${String(err)}`)
+      continue
+    }
+    if (!onlyRespelled(text, got)) wrong.push(`${JSON.stringify(text)} gave ${JSON.stringify(got)}`)
+    else if (checksRespelled(got) !== got) wrong.push(`${JSON.stringify(got)} is respelled again when read again`)
+    if (got === text) untouched++
+    else respelled++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(texts.length).toBe(4500)
+  expect(respelled).toBeGreaterThan(500)
+  expect(untouched).toBeGreaterThan(500)
+})
+
+test('#5709: checksRespelled respells a plain bash only where its option clusters hold an n, as the syntax check rule asks, so a bash -x, -e or -eu that runs its script keeps its spelling and the check beside it is still respelled', () => {
+  const rows: [string, string][] = [
+    ['bash -x t.sh', 'bash -x t.sh'],
+    ['bash -e t.sh', 'bash -e t.sh'],
+    ['bash -eu t.sh', 'bash -eu t.sh'],
+    ['bash -eux t.sh', 'bash -eux t.sh'],
+    ['bash -e -u t.sh', 'bash -e -u t.sh'],
+    ['bash -x n.sh', 'bash -x n.sh'],
+    ['bash -x t.sh -n', 'bash -x t.sh -n'],
+    ['bash -x t.sh -n y.sh', 'bash -x t.sh -n y.sh'],
+    ['bash -x -y -n t.sh', 'bash -x -y -n t.sh'],
+    ['bash -x t.sh; bash -n y.sh', 'bash -x t.sh; /bin/bash -n y.sh'],
+    ['bash -n y.sh; bash -eu t.sh', '/bin/bash -n y.sh; bash -eu t.sh'],
+    ['if bash -e t.sh; then bash -n y.sh; fi', 'if bash -e t.sh; then /bin/bash -n y.sh; fi'],
+    ['bash -n t.sh', '/bin/bash -n t.sh'],
+    ['bash -xn t.sh', '/bin/bash -xn t.sh'],
+    ['bash -eun t.sh', '/bin/bash -eun t.sh'],
+    ['bash -nx t.sh', '/bin/bash -nx t.sh'],
+    ['bash -x -n t.sh', '/bin/bash -x -n t.sh'],
+    ['bash -n -x t.sh', '/bin/bash -n -x t.sh'],
+    ['bash -e -u -n t.sh', '/bin/bash -e -u -n t.sh'],
+    ['bash  -x\t-n  t.sh', '/bin/bash  -x\t-n  t.sh'],
+  ]
+  for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
+})
+
+test('#5709: subscriptIsLive reads a word once, start to end, and answers as the pattern it replaced did on every word: a backtick anywhere, or a dollar sign with an opening square bracket after it on the same line', () => {
+  const rows: [string, boolean][] = [
+    ['', false],
+    ['x.sh', false],
+    ['a[1]', false],
+    ['[$a', false],
+    ['$a', false],
+    ['$a]', false],
+    ['$a[1]', true],
+    ['${a[1]}', true],
+    ['"$a b["', true],
+    ['$[', true],
+    ['$$$$[', true],
+    ['`', true],
+    ['a`b', true],
+    ['[`', true],
+    ['$a\n[', false],
+    ['$a\r[', false],
+    ['$a\u2028[', false],
+    ['$a\u2029[', false],
+    ['$a\n$b[', true],
+    ['$a\f[', true],
+    ['$a\u00a0[', true],
+  ]
+  for (const [word, want] of rows) expect({ word, live: subscriptIsLive(word) }).toEqual({ word, live: want })
+  const replaced = /\$.*\[|`/
+  for (const [word] of rows) expect({ word, live: subscriptIsLive(word) }).toEqual({ word, live: replaced.test(word) })
+  let seed = 5709
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const marks = ['$', '$', '[', ']', 'a', 'b', '\n', '\r', '\u2028', '\u2029', '\f', ' ', '{', '}', '"']
+  const wrong: string[] = []
+  let live = 0
+  for (let n = 0; n < 6000; n++) {
+    let word = ''
+    for (let k = Math.floor(next() * 12); k >= 0; k--) word += next() < 0.02 ? '`' : (marks[Math.floor(next() * marks.length)] as string)
+    if (subscriptIsLive(word) !== replaced.test(word)) wrong.push(JSON.stringify(word))
+    if (subscriptIsLive(word)) live++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(live).toBeGreaterThan(1000)
+  expect(6000 - live).toBeGreaterThan(1000)
+  expect(subscriptIsLive('$'.repeat(200_000))).toBe(false)
+  expect(subscriptIsLive(`${'$'.repeat(200_000)}[`)).toBe(true)
 })
 
 test('#5709: respelledChecks names each check the respelling made, and none where the respelled line differs from the line as sent in anything but the shell word of a check, a word of another command and the body of a here document included', () => {

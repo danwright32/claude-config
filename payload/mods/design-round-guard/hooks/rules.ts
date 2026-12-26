@@ -1983,7 +1983,17 @@ const REAIMS = new Set([
 ])
 const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
 const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
-const LIVE_SUBSCRIPT = /\$.*\[|`/
+const ENDS_A_LINE = '\n\r\u2028\u2029'
+export const subscriptIsLive = (word: string): boolean => {
+  let afterDollar = false
+  for (let i = 0; i < word.length; i++) {
+    const ch = word[i] as string
+    if (ch === '`' || (ch === '[' && afterDollar)) return true
+    if (ch === '$') afterDollar = true
+    else if (ENDS_A_LINE.includes(ch)) afterDollar = false
+  }
+  return false
+}
 const reaims = (c: RunCommand): boolean => {
   const [first = '', name = '', third] = c.words
   return (
@@ -1996,7 +2006,7 @@ const reaims = (c: RunCommand): boolean => {
     REAIMS.has(first) ||
     (COUNTS.has(first) && c.words.slice(1).some(w => !/^[0-9]+$/.test(w))) ||
     (first === 'for' && !(third === 'in' && /^[a-z]$/.test(name))) ||
-    c.words.some((w, i) => /[(){}]/.test(w) || (LIVE_SUBSCRIPT.test(w) && c.unexpanded?.[i] !== true)) ||
+    c.words.some((w, i) => /[(){}]/.test(w) || (subscriptIsLive(w) && c.unexpanded?.[i] !== true)) ||
     (c.heredocs ?? []).some(h => !h.quoted && /[$`]/.test(h.body))
   )
 }
@@ -2033,10 +2043,16 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
-const PLAIN_BASH_CHECK = /^bash(?=[ \t]+-[enux]+[ \t])/
+const PLAIN_BASH_CHECK = /bash(?=(?:[ \t]+-[eux]+)*[ \t]+-[enux]*n[enux]*[ \t])/y
 const LEADS_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
-const HEREDOC_START = /^<<(-?)[ \t]*((?:\\.|'[^']*'|"[^"]*"|[^\s;&|<>()'"\\])+)/
-const ENDS_A_WORD = /[\s;&|()<>]/
+const HEREDOC_START = /<<(-?)[ \t]*((?:\\[^\n]|'[^']*'|"[^"]*"|[^ \t\n;&|<>()'"\\])+)/y
+const SHELL_BLANK = ' \t\n'
+const ENDS_A_COMMAND = ';&|()'
+const ENDS_A_WORD = `${SHELL_BLANK}${ENDS_A_COMMAND}<>`
+const readAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
+  pattern.lastIndex = at
+  return pattern.exec(text)
+}
 export const checksRespelled = (command: string): string => {
   let out = ''
   let atCommand = true
@@ -2046,6 +2062,7 @@ export const checksRespelled = (command: string): string => {
     return to
   }
   for (let i = 0; i < command.length; ) {
+    const at = i
     const ch = command[i] as string
     if (ch === '\n') {
       i = copyTo(i + 1, i)
@@ -2060,17 +2077,17 @@ export const checksRespelled = (command: string): string => {
       atCommand = true
     } else if (ch === ' ' || ch === '\t') i = copyTo(i + 1, i)
     else if (ch === '\\' && command[i + 1] === '\n') i = copyTo(i + 2, i)
-    else if (';&|()'.includes(ch)) {
+    else if (ENDS_A_COMMAND.includes(ch)) {
       i = copyTo(i + 1, i)
       atCommand = true
-    } else if (ch === '#' && (i === 0 || /[\s;&|()]/.test(command[i - 1] as string))) {
+    } else if (ch === '#' && (i === 0 || SHELL_BLANK.includes(command[i - 1] as string) || ENDS_A_COMMAND.includes(command[i - 1] as string))) {
       const stop = command.indexOf('\n', i)
       i = copyTo(stop < 0 ? command.length : stop, i)
     } else if (command.startsWith('<<<', i)) {
       i = copyTo(i + 3, i)
       atCommand = false
-    } else if (ch === '<' && HEREDOC_START.test(command.slice(i))) {
-      const [all, tabs, word] = HEREDOC_START.exec(command.slice(i)) as unknown as [string, string, string]
+    } else if (ch === '<' && readAt(HEREDOC_START, command, i)) {
+      const [all, tabs, word] = readAt(HEREDOC_START, command, i) as unknown as [string, string, string]
       bodies.push({ end: word.replace(/['"\\]/g, ''), tabs: tabs === '-' })
       i = copyTo(i + all.length, i)
       atCommand = false
@@ -2079,7 +2096,7 @@ export const checksRespelled = (command: string): string => {
       atCommand = false
     } else {
       const start = i
-      while (i < command.length && !ENDS_A_WORD.test(command[i] as string)) {
+      do {
         const c = command[i] as string
         if (c === '\\') i += 2
         else if (c === '$' && command[i + 1] === "'") {
@@ -2094,12 +2111,13 @@ export const checksRespelled = (command: string): string => {
           while (i < command.length && command[i] !== '"') i += command[i] === '\\' ? 2 : 1
           i++
         } else i++
-      }
+      } while (i < command.length && !ENDS_A_WORD.includes(command[i] as string))
       i = Math.min(i, command.length)
       const word = command.slice(start, i)
-      out += atCommand && word === 'bash' && PLAIN_BASH_CHECK.test(command.slice(start)) ? '/bin/bash' : word
+      out += atCommand && word === 'bash' && readAt(PLAIN_BASH_CHECK, command, start) ? '/bin/bash' : word
       atCommand = atCommand && LEADS_A_COMMAND.has(word)
     }
+    if (i <= at) throw new Error(`the respelling stopped moving at character ${at} of ${command.length}`)
   }
   return out
 }

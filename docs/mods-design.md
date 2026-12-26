@@ -4590,7 +4590,11 @@ guard suite).
 How it is decided, never by matching text. rules.ts `checksRespelled` reads the command a
 character at a time and writes `/bin/bash` only for a `bash` that stands as a command word (at
 the start, after `;`, `&`, `|`, `(`, `)` or a new line, or after `if`, `then`, `else`, `elif`,
-`do`, `while`, `until`, `!`, `{` or `time`) before a cluster of e, n, u and x. It leaves a `bash`
+`do`, `while`, `until`, `!`, `{` or `time`) before option clusters of e, n, u and x of which one
+holds an n, which is what the syntax check rule asks. So a `bash -x t.sh`, `bash -e t.sh` or
+`bash -eu t.sh`, which runs its script, keeps its spelling, and the check beside it is still
+named (`bash -x tools/says.sh; bash -n tools/writes.sh`; the build before respelled a `bash`
+before any one cluster, so that line was told no way). It leaves a `bash`
 that is an argument (`echo then bash -n later`), one inside single, double or `$'...'` quotes,
 one after a backslash, one in a comment and one in the body of a here document as they are (the
 first build respelled with one pattern over the whole text, bodies and quoted text included). A
@@ -4609,6 +4613,35 @@ shell get the hold as it was. Where the second reading or the second judgement f
 is given without the way and the failure is logged, never a pass and never the guard's own
 could not check refusal: the guard suite makes each fail (the test world's `kitFails`) for the
 main session, a subagent and a check with no call id. What is held and what runs do not change.
+
+The walk ends on every input (2026-12-25). Only a space, a tab and a new line are blanks, as the
+shell reads them: a carriage return, a form feed, a vertical tab, a non-breaking space and the
+other 18 characters JavaScript calls white space are characters of a word. The build before
+ended a word at any of JavaScript's white space and read past only those three, so one such
+character outside quotes left the walk where it stood for good, inside the guard's own hook
+(measured on that build: a row holding a carriage return was still running after 45 seconds and
+was stopped, and the same row without it was done in half a second). Now every step of the walk
+reads at least one character. A word's first character is taken before its end is looked for,
+the characters that end a word are one list that the earlier branches read in full, and a step
+that did not move throws, so the walk takes at most as many steps as the command has characters
+and can never spin. `withRespelling` reads the respelling inside its try, so that throw would
+give the hold as it was, logged. The same list reads the word of a here document and what a `#`
+must follow to start a comment, so `cat <<EOF` with a carriage return after it ends at the line
+that carries one too, as the shell ends it. Rows: each of the 22 characters in 13 places, and
+4,500 seeded random texts of shell marks, bytes and other characters, each of which must come
+back as the text given with nothing changed but `/bin/` written before a `bash`, and unchanged
+when read again (1,088 of them are respelled). The other text this change walks moves by
+construction: `staysQuiet` and `respelledChecks` step through a list of words.
+
+One pattern this change added ended but took time that grew with the square of a word's length.
+The rule that nothing on the line re-aims `/bin/bash` asked of each word whether a `$` has a `[`
+after it on its line, or the word holds a backtick, with the pattern `/\$.*\[|`/`, which starts
+again from every `$`. Measured on a word of nothing but `$`: 288 ms at 25,000 characters, 1,209
+at 50,000, 4,952 at 100,000 and 20,716 at 200,000. `subscriptIsLive` reads the word once: 0.4,
+0.8, 1.6 and 3.2 ms at the same sizes, each read twice. It answers as the pattern did on 21 named
+words and 6,000 seeded random ones, the pattern kept in the test as the reference, so nothing it
+decides changes. On 200,000 characters of 20 other shapes (unclosed quotes, here documents never
+ended, comments, long option clusters) the respelling took 0 to 82 ms, read once each.
 
 The 4 recorded commands, replayed through the whole guard in its test world with this tree's
 text of the 26 files they check and the folder they `cd` to mapped onto the world's checkout:

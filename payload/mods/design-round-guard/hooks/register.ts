@@ -3103,9 +3103,9 @@ const drawCard = async ($: EngineInterface, toolUseId: string, reason: string, s
 const withRespelling = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, v: Exclude<Verdict, { pass: true }>): Promise<Exclude<Verdict, { pass: true }>> => {
   const command = tool === 'Bash' ? input.command : undefined
   if (typeof command !== 'string' || !('missing' in v)) return v
-  const sent = checksRespelled(command)
-  if (sent === command) return v
   try {
+    const sent = checksRespelled(command)
+    if (sent === command) return v
     const at = await whereOf($, asks)
     const read = (line: string): Promise<readonly RunCommand[]> => kitPipeline($, asks, { command: line, cwd: at.cwd, home: at.home })
     const checks = respelledChecks(await read(command), await read(sent))
