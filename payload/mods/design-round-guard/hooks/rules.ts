@@ -1846,6 +1846,7 @@ export type RunCommand = {
   behind?: readonly string[]
   xargs?: boolean
   found?: readonly string[]
+  substitution?: true
 }
 
 // The words the shell reads as its own grammar where a command begins, which no expansion ever is,
@@ -1942,6 +1943,84 @@ export const MODULES_MAX = 32
 /** How deep shell scripts running scripts are followed (#2855): the script a command runs, and those it runs in turn. */
 export const SHELL_DEPTH = 2
 
+const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
+const SHELL_WORD = /^\/bin\/bash$/
+export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
+  const at = words.indexOf(script, 1)
+  const flags = at < 0 ? [] : words.slice(1, at)
+  return SHELL_WORD.test(words[0] ?? '') && words.every(w => PLAIN_ELEMENT.test(w) || REDIRECT_WORD.test(w)) && flags.length > 0 && flags.every(f => SYNTAX_CHECK_FLAGS.test(f)) && flags.some(f => f.includes('n'))
+}
+
+const REDIRECT_WORD = /^(?:[0-9]*[<>]|&>)/
+export const staysQuiet = (words: readonly string[]): boolean => {
+  let outToNull = false
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i] as string
+    if (!REDIRECT_WORD.test(w)) continue
+    if (w === '2>&1' && outToNull) continue
+    if (words[i + 1] !== '/dev/null' || !/^(?:[12]?>>?|&>>?|>&)$/.test(w)) return false
+    if (!w.startsWith('2')) outToNull = true
+    i++
+  }
+  return true
+}
+
+const CARRIES_OTHERS = new Set([...RESERVED, '(', ')', 'exec', 'eval', 'source', '.', 'trap', 'command', 'builtin'])
+const carriesOthers = (c: RunCommand): boolean => {
+  const first = c.words[0] ?? ''
+  return CARRIES_OTHERS.has(first) || /^[0-9]*[<>&]/.test(first) || /\(\)$/.test(first) || (c.behind?.length ?? 0) > 0
+}
+
+const REAIMS = new Set([
+  ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate'],
+  ...['unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
+  ...['export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
+  ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history'],
+  ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],
+  ...['compctl', 'compcall', 'compadd', 'compset', 'comparguments', 'compdescribe', 'compfiles', 'compgroups', 'compquote', 'comptags', 'comptry', 'compvalues'],
+  ...['zpty', 'zftp', 'ztcp', 'zsocket', 'zstat', 'stat', 'strftime', 'zselect', 'zsystem', 'sysopen', 'sysread', 'sysseek', 'syswrite', 'syserror', 'zcurses', 'clone', 'getrandom'],
+  ...['pcre_compile', 'pcre_study', 'pcre_match', 'zgetattr', 'zsetattr', 'zdelattr', 'zlistattr', 'ztie', 'zuntie', 'zgdbmpath'],
+])
+const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
+const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
+const ENDS_A_LINE = '\n\r\u2028\u2029'
+export type Counted = { steps: number }
+export const subscriptIsLive = (word: string, counted?: Counted): boolean => {
+  let afterDollar = false
+  for (let i = 0; i < word.length; i++) {
+    if (counted) counted.steps++
+    const ch = word[i] as string
+    if (ch === '`' || (ch === '[' && afterDollar)) return true
+    if (ch === '$') afterDollar = true
+    else if (ENDS_A_LINE.includes(ch)) afterDollar = false
+  }
+  return false
+}
+const reaims = (c: RunCommand): boolean => {
+  const [first = '', name = '', third] = c.words
+  return (
+    c.unread !== undefined ||
+    (c.env?.length ?? 0) > 0 ||
+    (c.behind ?? []).some(b => RUNS_BUILTINS.has(b)) ||
+    !PLAIN_ELEMENT.test(first) ||
+    ASSIGNS.test(first) ||
+    first.startsWith('=') ||
+    REAIMS.has(first) ||
+    (COUNTS.has(first) && c.words.slice(1).some(w => !/^[0-9]+$/.test(w))) ||
+    (first === 'for' && !(third === 'in' && /^[a-z]$/.test(name))) ||
+    c.words.some((w, i) => /[(){}]/.test(w) || (subscriptIsLive(w) && c.unexpanded?.[i] !== true)) ||
+    (c.heredocs ?? []).some(h => !h.quoted && /[$`]/.test(h.body))
+  )
+}
+
+const unseenSender = (commands: readonly RunCommand[]): boolean => commands.some(d => d.pipedFrom !== undefined && !commands.some(c => d.pipedFrom?.length === c.words.length && c.words.every((w, i) => w === d.pipedFrom?.[i])))
+
+export const syntaxChecksStay = (commands: readonly RunCommand[], withSettings: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
+  const loud = (c: RunCommand): boolean => !staysQuiet(c.words) || commands.some(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
+  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || withSettings.some(reaims)
+  return c => !wide && !c.substitution && !c.behind?.length && !loud(c)
+}
+
 /**
  * The script file a command runs whose own text is read for what it writes (#2847, #2855), or
  * undefined: an interpreter's script operand (python's, node's, and a shell's, `bash x.sh`, which
@@ -1951,12 +2030,12 @@ export const SHELL_DEPTH = 2
  * the file's extension (scriptLanguage). Inline code and a script on standard input are programs,
  * read already as such.
  */
-export const scriptOf = (c: RunCommand): { word: string; shell?: true } | undefined => {
+export const scriptOf = (c: RunCommand, checkStays = false): { word: string; shell?: true } | undefined => {
   if (c.program !== undefined) return undefined
   if (c.script) {
     const word = c.script.stdin ? undefined : c.script.files[0]
     if (word === undefined) return undefined
-    if (c.language === undefined) return { word, shell: true }
+    if (c.language === undefined) return checkStays && onlyChecksSyntax(c.words, word) ? undefined : { word, shell: true }
     return c.language === 'python' || c.language === 'node' ? { word } : undefined
   }
   const [first, second] = c.words
@@ -1964,6 +2043,140 @@ export const scriptOf = (c: RunCommand): { word: string; shell?: true } | undefi
   if (c.language !== undefined || first === undefined) return undefined
   return /^\.\.?\//.test(first) || /\.(?:py|[cm]?js|[cm]?ts|sh|bash|zsh)$/i.test(first) ? { word: first } : undefined
 }
+export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
+
+const CHECK_LETTERS = 'enux'
+const INLINE_BLANK = ' \t'
+const startsPlainCheck = (text: string, from: number, counted?: Counted): boolean => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
+  let i = from
+  while (i < text.length) {
+    const blanks = i
+    while (i < text.length && INLINE_BLANK.includes(text[i] as string)) {
+      step()
+      i++
+    }
+    if (i === blanks || text[i] !== '-') return false
+    step()
+    const letters = ++i
+    let holdsN = false
+    while (i < text.length && CHECK_LETTERS.includes(text[i] as string)) {
+      step()
+      if (text[i] === 'n') holdsN = true
+      i++
+    }
+    if (i === letters || i >= text.length || !INLINE_BLANK.includes(text[i] as string)) return false
+    if (holdsN) return true
+  }
+  return false
+}
+const LEADS_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
+const HEREDOC_START = /<<(-?)[ \t]*((?:\\[^\n]|'[^']*'|"[^"]*"|[^ \t\n;&|<>()'"\\])+)/y
+const SHELL_BLANK = ' \t\n'
+const ENDS_A_COMMAND = ';&|()'
+const ENDS_A_WORD = `${SHELL_BLANK}${ENDS_A_COMMAND}<>`
+const readAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
+  pattern.lastIndex = at
+  return pattern.exec(text)
+}
+export const checksRespelled = (command: string, counted?: Counted): string => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
+  let out = ''
+  let atCommand = true
+  const bodies: { end: string; tabs: boolean }[] = []
+  const copyTo = (to: number, from: number): number => {
+    out += command.slice(from, to)
+    return to
+  }
+  for (let i = 0; i < command.length; ) {
+    step()
+    const at = i
+    const ch = command[i] as string
+    if (ch === '\n') {
+      i = copyTo(i + 1, i)
+      for (const body of bodies.splice(0)) {
+        while (i < command.length) {
+          step()
+          const stop = command.indexOf('\n', i)
+          const line = command.slice(i, stop < 0 ? command.length : stop)
+          i = copyTo(stop < 0 ? command.length : stop + 1, i)
+          if ((body.tabs ? line.replace(/^\t+/, '') : line) === body.end) break
+        }
+      }
+      atCommand = true
+    } else if (ch === ' ' || ch === '\t') i = copyTo(i + 1, i)
+    else if (ch === '\\' && command[i + 1] === '\n') i = copyTo(i + 2, i)
+    else if (ENDS_A_COMMAND.includes(ch)) {
+      i = copyTo(i + 1, i)
+      atCommand = true
+    } else if (ch === '#' && (i === 0 || SHELL_BLANK.includes(command[i - 1] as string) || ENDS_A_COMMAND.includes(command[i - 1] as string))) {
+      const stop = command.indexOf('\n', i)
+      i = copyTo(stop < 0 ? command.length : stop, i)
+    } else if (command.startsWith('<<<', i)) {
+      i = copyTo(i + 3, i)
+      atCommand = false
+    } else if (ch === '<' && readAt(HEREDOC_START, command, i)) {
+      const [all, tabs, word] = readAt(HEREDOC_START, command, i) as unknown as [string, string, string]
+      bodies.push({ end: word.replace(/['"\\]/g, ''), tabs: tabs === '-' })
+      i = copyTo(i + all.length, i)
+      atCommand = false
+    } else if (ch === '<' || ch === '>') {
+      i = copyTo(i + 1, i)
+      atCommand = false
+    } else {
+      const start = i
+      do {
+        step()
+        const c = command[i] as string
+        if (c === '\\') i += 2
+        else if (c === '$' && command[i + 1] === "'") {
+          i += 2
+          while (i < command.length && command[i] !== "'") {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
+          i++
+        } else if (c === "'") {
+          const stop = command.indexOf("'", i + 1)
+          i = stop < 0 ? command.length : stop + 1
+        } else if (c === '"') {
+          i++
+          while (i < command.length && command[i] !== '"') {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
+          i++
+        } else i++
+      } while (i < command.length && !ENDS_A_WORD.includes(command[i] as string))
+      i = Math.min(i, command.length)
+      const word = command.slice(start, i)
+      out += atCommand && word === 'bash' && startsPlainCheck(command, i, counted) ? '/bin/bash' : word
+      atCommand = atCommand && LEADS_A_COMMAND.has(word)
+    }
+    if (i <= at) throw new Error(`the respelling stopped moving at character ${at} of ${command.length}`)
+  }
+  return out
+}
+
+export const respelledChecks = (before: readonly RunCommand[], after: readonly RunCommand[]): string[] => {
+  if (before.length !== after.length) return []
+  const checks = new Set<string>()
+  for (const [i, a] of after.entries()) {
+    const b = before[i] as RunCommand
+    const restSame = b.words.length === a.words.length && b.words.every((w, j) => j === 0 || w === a.words[j]) && JSON.stringify(b.heredocs ?? []) === JSON.stringify(a.heredocs ?? [])
+    if (restSame && b.words[0] === a.words[0]) continue
+    if (!restSame || b.words[0] !== 'bash' || !checksSyntax(a)) return []
+    checks.add(a.words.join(' '))
+  }
+  return [...checks]
+}
+
+export const respellWay = (checks: readonly string[]): string =>
+  `${TRY_FIRST}send this command again with the check${checks.length === 1 ? '' : 's'} spelled ${listed(checks.map(c => `\`${c}\``))}: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
 
 /**
  * Where the word a command names a script file by puts it (#2855): a word with no expansion as
@@ -2102,7 +2315,7 @@ export const importedFiles = (lang: 'python' | 'node', text: string, dir: string
 /** How the guard reaches the disk and mod-kit's reading of a command, for scriptsRunIn. */
 export type ScriptIo = {
   /** Each command a line runs, with the folder it runs in (mod-kit's pipeline, given `cwd`). */
-  pipeline: (command: string, cwd: string) => Promise<readonly RunCommand[]>
+  pipeline: (command: string, cwd: string, assignments?: boolean) => Promise<readonly RunCommand[]>
   /** The file's kind and size, a link followed; undefined where nothing is there. */
   stat: (path: string) => Promise<{ kind: string; size?: number } | undefined>
   /** The file's text; throws where it cannot be read. */
@@ -2177,8 +2390,10 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     // The text each file an earlier command in the line wrote from a heredoc now holds.
     const written = new Map<string, string>()
     let files: readonly { word: string; path?: string }[] | undefined
-    for (const c of await io.pipeline(line, at)) {
-      const run = scriptOf(c)
+    const cmds = await io.pipeline(line, at)
+    const stays = depth === 1 && cmds.some(checksSyntax) ? syntaxChecksStay(cmds, await io.pipeline(line, at, true), line) : () => false
+    for (const c of cmds) {
+      const run = scriptOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
       const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot

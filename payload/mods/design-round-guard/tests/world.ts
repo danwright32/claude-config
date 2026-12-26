@@ -202,6 +202,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // #3620: what mod-kit's write reader answers, changed before the guard is given it (a mark
     // taken off a word, or put there as something other than the reader's own `true`).
     reading?: (reading: ReturnType<typeof commandWrites>) => unknown
+    kitFails?: (read: 'writes' | 'pipeline', command: string) => string | undefined
     // #3990: git answered as real git answered in a real repository. A test file cannot run a
     // process, so tests/test-design-round-merge-routes.sh asks real git each question the guard
     // puts and hands the answers in: `says` holds each by its whole command line (the words as
@@ -332,6 +333,8 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     }
     if (cmd === '__modkit' && args[0] === 'writes') {
       const input = JSON.parse(String(args[1])) as { command: string; cwd: string; home: string }
+      const fails = ctl.kitFails?.('writes', input.command)
+      if (fails !== undefined) return { value: { exitCode: 1, stdout: '', stderr: fails, isStdoutTruncated: false, isStderrTruncated: false } } as never
       const reading = commandWrites(input.command, input.cwd, input.home)
       return ok(JSON.stringify(ctl.reading ? ctl.reading(reading) : reading))
     }
@@ -340,6 +343,8 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       // With the commands that only set a value where the caller asks for them (#3093), as mod-kit's
       // own handler passes that on: without it a reading that asks for them here was given none (#3416).
       const input = JSON.parse(String(args[1])) as { command: string; cwd?: string; home?: string; assignments?: boolean }
+      const fails = ctl.kitFails?.('pipeline', input.command)
+      if (fails !== undefined) return { value: { exitCode: 1, stdout: '', stderr: fails, isStdoutTruncated: false, isStderrTruncated: false } } as never
       const opts = input.assignments === true ? { assignments: true } : {}
       return ok(JSON.stringify(input.cwd === undefined ? pipeline(input.command, opts) : pipelineIn(input.command, input.cwd, input.home ?? '', opts)))
     }
