@@ -362,6 +362,8 @@ class SetupFailed(Exception):
 
 SETUP_FAILED = "setup_failed"  # the receipt's stopped_by for a run SetupFailed ended
 SETUP_POLL_S = 0.2  # how often the wait for setup looks for a stop that was asked for meanwhile
+TURN_POLL_S = 5
+TURN_SAY_S = 60
 
 
 def time_scale(name="VERIFICATION_TIME_SCALE"):
@@ -2584,6 +2586,38 @@ def repo_key(repo):
     return hashlib.sha256(repo.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
+def project_of(repo):
+    return os.path.realpath(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+
+
+def take_turn(home, repo, limit_s, give_up):
+    lock_fd = os.open(repo_lock(home, project_of(repo)), os.O_RDWR | os.O_CREAT, 0o600)
+    waited = 0
+    try:
+        while True:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return lock_fd
+            except BlockingIOError:
+                ahead = os.pread(lock_fd, 200, 0).decode(errors="replace").strip()
+            if give_up():
+                v.fail("run-busy", "told to stop while waiting for run %s of the same project as %s, so no run was"
+                       " started" % (ahead or "unknown", repo))
+            if waited >= limit_s:
+                v.fail("run-busy", "a verification run of the same project as %s is live (receipt %s), and this one"
+                       " waited %d minutes for it, the longest one run may take: see how it is with run_session.py"
+                       " status %s, and stop it only if it is yours"
+                       % (repo, ahead or "unknown", waited // 60, ahead or "<id>"))
+            if waited % TURN_SAY_S == 0:
+                say("verification: %s for run %s, which has this project's app: %d of at most %d minutes so far"
+                    % ("still waiting" if waited else "waiting", ahead or "unknown", waited // 60, limit_s // 60))
+            nap(TURN_POLL_S)
+            waited += TURN_POLL_S
+    except BaseException:
+        os.close(lock_fd)
+        raise
+
+
 def older_lock(home, repo):
     """The lock a harness from before the runs' own folders holds for a project for as long as a
     run of it is live: in a folder a served app can write in, which is why it is no longer the
@@ -2713,7 +2747,7 @@ def end_unready(rdir, t, attempts, last):
     raise v.VerificationError(ready_timeout())
 
 
-def start(repo, sha, areas_csv, scripts_of=None):
+def start(repo, sha, areas_csv, scripts_of=None, give_up=lambda: False):
     if not v.SHA_RE.match(sha or ""):
         v.fail("bad-sha", "%r is not a full 40 character commit SHA (use the PR's headRefOid)" % sha)
     shared = None if scripts_of is None else running_copy_of(scripts_of)
@@ -2740,14 +2774,8 @@ def start(repo, sha, areas_csv, scripts_of=None):
     lifeline = caller_lifeline()
 
     home = v.verification_home()
-    lock_fd = os.open(repo_lock(home, repo), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        holder = os.read(lock_fd, 200).decode(errors="replace").strip()
-        os.close(lock_fd)
-        v.fail("run-busy", "a verification run of %s is live (receipt %s): stop it with run_session.py stop %s"
-               % (repo, holder or "unknown", holder or "<id>"))
+    longest = doc["timeouts"]["setup_s"] + doc["timeouts"]["max_run_s"] + doc["timeouts"]["stop_s"]
+    lock_fd = take_turn(home, repo, int(longest), give_up)
     try:
         older = held_by_an_older_run(home, repo)
     except OSError as e:
@@ -3221,7 +3249,8 @@ def run_base(rid, head, base_sha, wanted, areas):
 
     was = {s: signal.signal(s, on_signal) for s in STOP_SIGNALS}
     try:
-        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid)
+        phase["base"] = start(head["repo"], base_sha, ",".join(wanted), scripts_of=rid,
+                              give_up=lambda: phase["signal"] is not None)
         try:
             shoot_and_stop(phase["base"], areas, phase)
         except StopRequested:

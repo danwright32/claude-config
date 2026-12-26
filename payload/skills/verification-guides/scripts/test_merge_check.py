@@ -2014,6 +2014,17 @@ class Tally(unittest.TestCase):
         self.judged(200, 0.3)
         self.assertEqual(v.tally_due(home=self.home), [])
 
+    def test_only_a_refused_merge_counts_toward_the_reasons_for_refusal(self):
+        self.judged(50, 0.3)
+        self.judged(40, 1.0, kinds_=())
+        path = v.tally_file(SLUG, home=self.home)
+        with open(path, errors="replace") as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.write(text.replace('"passed": true, "kinds": []', '"passed": true, "kinds": ["screenshots-missing"]'))
+        due = v.tally_due(home=self.home, now=self.t)
+        self.assertEqual([(d["passed"] + d["refused"], d["kinds"]) for d in due], [(50, {"no-record": due[0]["refused"]})])
+
     def test_fewer_pull_requests_than_the_window_never_ask(self):
         self.judged(v.TALLY_WINDOW - 1, 1.0)
         self.assertEqual(v.tally_due(home=self.home, now=self.t + 30 * DAY), [])

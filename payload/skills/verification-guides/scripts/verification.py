@@ -1816,7 +1816,7 @@ def tally_due(home=None, mark=False, now=None):
             continue
         counts = {}
         for e in window:
-            for k in e.get("kinds") or []:
+            for k in (e.get("kinds") or []) if e.get("passed") is not True else []:
                 counts[k] = counts.get(k, 0) + 1
         passed = sum(1 for e in window if e.get("passed") is True)
         due.append({"repo": slug, "why": why, "rate": rate, "last_rate": last["rate"], "last_at": _iso(last["at"]),

@@ -342,7 +342,7 @@ class RunSessionTests(RunFixture):
         sha = self.commit()
         first = self.start(sha)
         self.assertEqual(first.returncode, 0, first.stderr)
-        second = self.start(sha)
+        second = self.start(sha, scale="0")
         self.assertEqual(second.returncode, 5, second.stderr)
         self.assertIn("run-busy", second.stderr)
         self.assertIn(json.loads(first.stdout)["receipt_id"], second.stderr)
