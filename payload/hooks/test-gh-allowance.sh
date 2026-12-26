@@ -17,6 +17,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/gh-allowance.sh"
+CKPT_LIB="$DIR/lib/gh-allowance-checkpoint.sh"
 PY="$DIR/lib/gh_allowance.py"
 FIX="$DIR/gh-allowance-fixtures"
 WORKDIR="$(mktemp -d)"
@@ -29,7 +30,7 @@ check(){ if [[ "$3" == *"$2"* ]]; then ok; else bad "$1"; echo "  expected to co
 check_not(){ if [[ "$3" != *"$2"* ]]; then ok; else bad "$1"; echo "  must not contain: $2"; echo "  actual: ${3:0:2000}"; fi; }
 check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3')"; fi; }
 
-for f in "$LIB" "$PY"; do
+for f in "$LIB" "$CKPT_LIB" "$PY"; do
   [ -f "$f" ] || { bad "#4841 $(basename "$f") exists"; printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"; exit 1; }
 done
 
@@ -105,7 +106,7 @@ calls(){ awk 'END { print NR }' "$FAKE_LOG"; }
 # Runs shell in a process of its own with the library sourced; standard error joined to the output.
 # The call goes into a driver file, never a bash -c string (claude-config#2538).
 run_sh(){
-  printf '. %q || exit 99\n%s\n' "$LIB" "$1" > "$WORKDIR/driver.sh"
+  printf '. %q || exit 99\n%s\n' "${RUN_LIB:-$LIB}" "$1" > "$WORKDIR/driver.sh"
   bash "$WORKDIR/driver.sh" 2>&1
 }
 
@@ -593,6 +594,13 @@ check_eq "#4830 Python: ... for the same reset" "562 after 1|" "$(sleeps)"
 #     GitHub only for the rest. Each answer is written whole and then renamed, so a crash mid write
 #     leaves nothing that is read as an answer.
 # =================================================================================================
+check_eq "#5757 a reader that keeps no checkpoint loads none of its code, nor the pid lock it takes" "" "$(run_sh 'declare -F gha_checkpoint_open gha_checkpoint_release take_pid_lock pid_running')"
+mkdir -p "$WORKDIR/alone"
+installed="$(python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORKDIR/alone" gh-allowance-checkpoint.sh 2>&1)"; irc=$?
+check_eq "#5757 the checkpoint installs with what it sources: ${installed:0:300}" "0" "$irc"
+rm "$WORKDIR/alone/gh-allowance.sh"
+check_eq "#5757 the checkpoint refuses to load with no floor beside it" "99" "$(RUN_LIB="$WORKDIR/alone/gh-allowance-checkpoint.sh" run_sh 'gha_checkpoint_open k k' >/dev/null; echo $?)"
+RUN_LIB="$CKPT_LIB"
 scenario $'core 4000 5000 1796938557 -\t[1]' $'core 3999 5000 1796938557 -\t[2]' $'core 3998 5000 1796938557 -\t[3]'
 out="$(run_sh 'gha_checkpoint_open gap "acme/widget 7d"; echo "resumed=[$GHA_CKPT_RESUMED]"; gha_gh api x; gha_gh api y; gha_gh api -X POST z >/dev/null')"
 check "#4830 a first run starts a checkpoint fresh" "resumed=[]" "$out"
@@ -725,7 +733,7 @@ check "#4830 ... and names the setting the sweep reads the folder's age against"
 die_at(){   # die_at before|after COMMAND PATTERN SCRIPT
   rm -f "$WORKDIR/fired"
   printf '. %q || exit 99\n%s(){ case "$*" in %s) [ %s = before ] || command %s "$@"; : > %q; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137 ;; esac; command %s "$@"; }\n%s\n' \
-    "$LIB" "$2" "$3" "$1" "$2" "$WORKDIR/fired" "$2" "$4" > "$WORKDIR/driver.sh"
+    "$CKPT_LIB" "$2" "$3" "$1" "$2" "$WORKDIR/fired" "$2" "$4" > "$WORKDIR/driver.sh"
   ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
   check_eq "#4830 the kill $1 $2 $3 fired, in: $4" "fired" "$(fired)"
 }
@@ -735,7 +743,7 @@ die_at(){   # die_at before|after COMMAND PATTERN SCRIPT
 die_mid_rm(){   # die_mid_rm SCRIPT
   rm -f "$WORKDIR/fired"
   printf '. %q || exit 99\nrm(){ if [ "$1" = -rf ] && [[ "${2##*/}" =~ ^(\\.del\\.)?[0-9a-f]{32}(\\.[0-9]+)?$ ]] && [ -f "$2/started" ]; then command rm -f "$2/started"; : > %q; kill -9 $$; sh -c "kill -9 \$PPID"; exit 137; fi; command rm "$@"; }\n%s\n' \
-    "$LIB" "$WORKDIR/fired" "$1" > "$WORKDIR/driver.sh"
+    "$CKPT_LIB" "$WORKDIR/fired" "$1" > "$WORKDIR/driver.sh"
   ( bash "$WORKDIR/driver.sh" >/dev/null 2>&1; true ) 2>/dev/null
   check_eq "#4830 the kill part way through an rm -rf fired, in: $1" "fired" "$(fired)"
 }
@@ -802,7 +810,7 @@ check_eq "#4830 killed holding an old checkpoint's lock in the sweep, the next s
 # Something else making the folder just before the rename would have mv put the new one inside it:
 # that is undone, refused, and what the other made is left as it was.
 scenario
-printf '. %q || exit 99\nmv(){ case "$1" in */.new.*) command mkdir "$2"; printf keep > "$2/mine.txt" ;; esac; command mv "$@"; }\ngha_checkpoint_open krace k; echo "rc=$?"\n' "$LIB" > "$WORKDIR/driver.sh"
+printf '. %q || exit 99\nmv(){ case "$1" in */.new.*) command mkdir "$2"; printf keep > "$2/mine.txt" ;; esac; command mv "$@"; }\ngha_checkpoint_open krace k; echo "rc=$?"\n' "$CKPT_LIB" > "$WORKDIR/driver.sh"
 out="$(bash "$WORKDIR/driver.sh" 2>&1)"
 check "#4830 a folder made in the checkpoint's place just before the rename is not opened as one" "rc=1" "$out"
 check_eq "#4830 ... and is left holding only what was put there" "mine.txt" "$(ls -A "$GH_ALLOWANCE_CHECKPOINT_DIR"/krace/*/)"
@@ -916,6 +924,12 @@ check "#4830 Python: the next run resumes it, its pinned value and its answer re
 check_eq "#4830 Python: ... GitHub asked once over both runs" "1" "$(calls)"
 check_eq "#4830 Python: closing it removes it" "" "$(ls "$GH_ALLOWANCE_CHECKPOINT_DIR"/py/ 2>/dev/null)"
 
+scenario $'core 4000 5000 1796938557 -\t[1]' $'core 4000 5000 1796938557 -\t[2]'
+out="$(run_sh 'gha_checkpoint_open child k; bash '"$(printf %q "$LIB")"' call api x; gha_checkpoint_release')"
+check_eq "#5757 a child process of a run with a checkpoint keeps its answer there through the floor's file alone" "[1]" "$out"
+out="$(run_sh 'gha_checkpoint_open child k; bash '"$(printf %q "$LIB")"' call api x')"
+check_eq "#5757 ... and a resumed run's child reads it back" "[1]|1" "$out|$(calls)"
+RUN_LIB=""
 # =================================================================================================
 # 13. TypeScript and JavaScript reach the library through mod-kit's hooks/ghallowance.ts, which builds
 #     the command its call mode runs, with the run's id in it (#4886). Driven here by the real file,
@@ -1011,8 +1025,8 @@ scenario $'core 4000 5000 1796938557 - 502\t{"m":1}' $'core 4000 5000 1796938557
 out="$(GH_ALLOWANCE_RETRIES=1 GH_ALLOWANCE_WAIT=0 run_sh 'gha_gh api repos/a/b >/dev/null; gha_gh api repos/a/c >/dev/null; gha_read_counts; echo "tries=$GHA_N_TRIES refused=$GHA_N_REFUSED same=$([ "$GHA_N_TRIES $GHA_N_REFUSED" = "$(gha_tries) $(gha_refused)" ] && echo yes || echo no)"')"
 check "#4934 the counts read without a subshell are the counts gha_tries and gha_refused print" "tries=1 refused=1 same=yes" "$out"
 scenario $'core 4000 5000 1796938557 -\t[1]'
-run_sh 'gha_checkpoint_open cnt k; gha_gh api x' >/dev/null
-out="$(run_sh ". $(printf %q "$WORKDIR/count.sh"); gha_checkpoint_open cnt k; gha_gh api x >/dev/null; echo \"replays=\$(count replays1) n=\$(gha_read_replays; echo \$GHA_N_REPLAYS) printed=\$(gha_replays)\"")"
+RUN_LIB="$CKPT_LIB" run_sh 'gha_checkpoint_open cnt k; gha_gh api x' >/dev/null
+out="$(RUN_LIB="$CKPT_LIB" run_sh ". $(printf %q "$WORKDIR/count.sh"); gha_checkpoint_open cnt k; gha_gh api x >/dev/null; echo \"replays=\$(count replays1) n=\$(gha_read_replays; echo \$GHA_N_REPLAYS) printed=\$(gha_replays)\"")"
 check "#4934 reading a checkpoint's replays starts no subshell, and reads what gha_replays prints" "replays=0 n=1 printed=1" "$out"
 
 # =================================================================================================

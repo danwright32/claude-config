@@ -6518,6 +6518,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: each repository needs its own workflow scan, and Slate's is being built under slate#3008
 
 ## UX completeness
+- **L949. Content that appears when a field loses focus must not move the button being pressed: the press lands where the button was and the click is lost.**
+  (slate#6724, 2026-12-26)
+  NO CHECK: a page moving on blur shows only in a browser, one form at a time
 - **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
   (bidspoke#5069, 2026-12-11)
   NO CHECK: whether a date can be old depends on the data, which no scan can see
