@@ -7110,3 +7110,62 @@ Not covered:
 - The largest thing left alone: the count runs only on a Mac where a main session makes a Bash
   call, so a tally on a Mac nobody uses goes stale, which is said as the rate possibly reading
   high the next time it is read there.
+
+## A suite run in parts is chosen, run and judged whole (#5668)
+
+`tests/test-claude-sync.sh` run by its own path is part 1 of 17. Parts 2 and up run only through
+`tests/test-claude-sync-part<n>.sh`, and each of those names nothing but the suite file and the
+deadline library. The pick rule (`hooks/lib/touched-suites.sh`) chose a suite whose own file
+changed or whose text names a changed file, so a branch that changed `claude-sync` chose the suite
+file, whose text holds every part's sections, and no other part. On 2026-12-22 the opening check
+passed `fix/5018-shared-turn` at 925673f that way, on part 1 alone. In the outputs it recorded from
+2026-12-14 to 2026-12-25, 4 of 96 passes had run the suite in part and none had run it whole. Dan
+picked the version asked for on #5668: the check runs every part and refuses while a part has no
+passing result. The choices:
+
+- **The whole suite is the pick rule's, in its one library, so the merge helper and the receive get
+  it too** (L370). `touched_suites_parts` reads which paths are parts: `<suite>-part<n>.sh` is part
+  n of `<suite>.sh` when the tree holds that file, and the suite file is part 1 when the tree holds
+  any such file beside it. `touched_suites_whole` then gives every part among the suites offered
+  the reason of the part that was hit, the suite file's first, as "runs with <that part>, a part of
+  the same suite, which names <file>". Considered: choosing the parts in the opening check alone.
+  The merge helper would then go on reading a red part 5 as a suite a `claude-sync` change does
+  not touch, and updating past it.
+- **A part is read with the suite file it runs, offered or not.** The merge helper offers only the
+  suites the checks left untested, or the ones that failed, which can be one part without the suite
+  file. `touched_suites_beside` lists the suite files the pick reads beside the suites offered, and
+  the caller that copies suites out one by one (`untouched_red`) fetches those too. A suite file
+  that cannot be read is a pick that could not be made (4), never a pick made without it.
+- **A part is known by its name, never by what its file says.** Reading the file for
+  `SUITE_PART=` would miss a part written another way, and a name is what the runner, CI and the
+  cost records already key on. A file named like a part with no suite file beside it is no part.
+- **The opening check applies the same rule to everything it picks.** Its pattern pick, its folder
+  mark pick and the push gate's own list do not come from the library, so the suites they choose
+  go through `touched_suites_whole` with the library's.
+- **The pass is checked against the runner's list, not the pick.** Before a pass is said, every
+  part the head's runner deals of a suite with a part chosen needs a result line, chosen or not.
+  A guard that read the pick's own output would pass whatever the pick left out (L345). It shares
+  the reading of which files are parts with the pick, so a part named some other way is seen by
+  neither.
+- **A part that did not pass is named with its suite.** `tests/test-claude-sync.sh part 2 of 17
+  (tests/test-claude-sync-part2.sh)` in the `FAILED` line, the closing line and the record, from
+  one place (`fail_add`). The part's own file stays in the name because it is the command that
+  reproduces the failure.
+
+Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
+to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the
+runner's own deal, so a check that picks the suite runs 9 to 16 minutes longer at the three suites
+it runs at once. The whole suite is 3,090 of the 5,400 seconds the check takes on at its default
+deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less with each
+suite at the seconds the deal records today, and with the whole suite 1 does: 11 more would be
+refused at once with the deadline that fits, and run again with it.
+
+Not covered:
+
+- A part unmeasured line (`SUITE-PART-UNMEASURED`, a check a suite could not drive on this Mac) is
+  still a note and never a refusal. 12 of the 96 passes carried one, 7 for a reason no commit on
+  the branch can clear.
+- The push gate runs what it lists and nothing here changes it.
+- The largest thing left alone: the ceiling. A branch that picks the suite now usually needs
+  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal names. Raising the default,
+  or running more than three suites at once, would remove that second run and was not asked for.

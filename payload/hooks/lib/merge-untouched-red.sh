@@ -153,11 +153,13 @@ untouched_red(){
   missing="$(printf '%s\n' "$paths" | awk -F'\t' '$2 == "" { print $1 }' | sed -n 1p)"
   [ -z "$missing" ] || { uc_no "the tree at ${head:0:7} does not hold $missing exactly once, so whether #$pr touches it cannot be read"; return 1; }
   printf '%s\n' "$paths" | cut -f2 > "$uc_dir/paths"
+  { cat "$uc_dir/paths" && touched_suites_beside "$uc_dir/tree" "$uc_dir/paths"; } > "$uc_dir/read" \
+    || { uc_no "which suite files the failed suites run could not be read at ${head:0:7}"; return 1; }
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     mkdir -p "$uc_dir/s/$(dirname "$s")" && git -C "$uc_dir/wt" show "refs/mwr/head:$s" > "$uc_dir/s/$s" 2>/dev/null \
       || { uc_no "suite $s could not be read at ${head:0:7}"; return 1; }
-  done < "$uc_dir/paths"
+  done < "$uc_dir/read"
   touched_suites_pick "$uc_dir" "$uc_dir/s" "this pull request" || { uc_no "the suites at ${head:0:7} could not be read to tell which of them #$pr touches"; return 1; }
   if [ -s "$uc_dir/chosen" ]; then
     uc_no "this pull request touches $(awk -F'\t' '{ n = split($1, p, "/"); print p[n] " (" $2 ")" }' "$uc_dir/chosen" | uc_join)"

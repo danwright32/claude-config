@@ -161,6 +161,22 @@ check "and says so, naming the nightly full run as what checks it" \
   "grep -F 'no hook suite was run here' <<< \"\$out4\" | grep -F 'none of the 4 suites' | grep -qF 'nightly full run'" "$out4"
 check "and leaves the record as it was" "[ \"\$(cat '$R/.hook-tests')\" = \"\$before4\" ]" "$(cat "$R/.hook-tests")"
 
+printf '#!/usr/bin/env bash\necho "e${SUITE_PART:-1}" >> "%s/runs"\ncase "${SUITE_PART:-1}" in 2) . "$(dirname "$0")/lib/ts-e.sh" ;; esac\necho "SUITE-RESULT passed=1 failed=0"\n' "$T" > "$R/payload/hooks/test-ts-e.sh"
+printf '#!/usr/bin/env bash\nSUITE_PART=2 exec bash "$(dirname "$0")/test-ts-e.sh"\n' > "$R/payload/hooks/test-ts-e-part2.sh"
+chmod +x "$R/payload/hooks/test-ts-e.sh" "$R/payload/hooks/test-ts-e-part2.sh"
+printf ': e\n' > "$R/payload/hooks/lib/ts-e.sh"; commit seven
+out5a="$(ts_pull)"
+check "(fixture) a pull that adds a suite run in two parts runs both parts, and passes" \
+  "[ \"\$(ran)\" = 'e1 e2 ' ] && grep -q '^outcome=passed' '$R/.hook-tests'" "ran: $(ran)
+$out5a"
+printf ': e, changed\n' > "$R/payload/hooks/lib/ts-e.sh"; commit eight
+out5="$(ts_pull)"
+check "#5668 a pull changing a library only the suite file names runs every part of that suite" "[ \"\$(ran)\" = 'e1 e2 ' ]" "ran: $(ran)
+$out5"
+check "#5668 and the record says it ran both of the six suites" \
+  "head -1 '$R/.hook-tests' | grep -q '	scope=some	chosen=2	of=6'" "$(head -1 "$R/.hook-tests")"
+check "#5668 and lists the second part as passed" "grep -qE '^suite	test-ts-e-part2\\.sh	ok	[0-9]+s\$' '$R/.hook-tests'" "$(cat "$R/.hook-tests")"
+
 echo ""
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -1053,7 +1053,14 @@ dirty="$(git -C "$top" status --porcelain --untracked-files=no 2>/dev/null)" || 
 if [ -n "$dirty" ]; then
   cannot "the folder $top has changes that are not committed ($(printf '%s\n' "$dirty" | awk 'NR <= 3 { sub(/^.. /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0 }')), and the pull request opens on commits. Commit them, then run this again."
 fi
-fail_add(){ failures+="$1"$'\t'"$2"$'\n'; say "FAILED: $1: $2"; }
+parts_map=""
+named(){
+  local said=""
+  [ -z "$parts_map" ] || said="$(awk -F'\t' -v p="$1" '{ of[$2]++ } $1 == p { s = $2; n = $3 }
+    END { if (s == "") exit; printf "%s part %s of %d", s, n, of[s]; if (p != s) printf " (%s)", p }' "$parts_map" 2>/dev/null)"
+  printf '%s' "${said:-$1}"
+}
+fail_add(){ local nm; nm="$(named "$1")"; failures+="$nm"$'\t'"$2"$'\n'; say "FAILED: $nm: $2"; }
 unread_add(){ failures+="$1"$'\t'"$2"$'\n'; unread+="$1"$'\n'; say "NOT READ: $1: $2"; }
 names_of(){ tr '\n' ',' | sed 's/,$//; s/,/, /g'; }
 
@@ -1492,7 +1499,8 @@ over_ceiling(){
   # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
   need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
-  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
+  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) { w = $2; sub(/^runs with .*, a part of the same suite, which /, "", w) }
+    ($1 in added) && w ~ /^names / { f = substr(w, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
     END { for (f in n) print n[f] "\t" f }' "$work/touched/added" "$work/touched/chosen" 2>/dev/null | LC_ALL=C sort -k1,1nr -k2,2 | head -n 3 | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }')"
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0
@@ -1578,7 +1586,12 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
       || { touched_why="the suites at $short could not be read for a pattern naming a suite the branch changes"; return 1; }
   fi
   folder_pick "$1" "$d" || return 1
-  cat "$d/reads/chosen" "$d/pattern" "$d/folder" | LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 > "$d/chosen" \
+  touched_suites_parts "$d/tree" "$d/suites" > "$d/parts" || { touched_why="the suites at $short could not be read for which of them are parts of one suite"; return 1; }
+  parts_map="$d/parts"
+  awk '$0 != "" { print $0 "\tlisted by the push gate" }' "$work/chosen" > "$d/listed" \
+    && cat "$d/reads/chosen" "$d/pattern" "$d/folder" "$d/listed" > "$d/hits" \
+    && touched_suites_whole "$d/parts" "$d/hits" "$d/suites" > "$d/whole" \
+    && LC_ALL=C sort -u -t "$(printf '\t')" -k1,1 "$d/whole" > "$d/chosen" \
     || { touched_why="the suites picked could not be read"; return 1; }
   awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $1 != "" && !($1 in have) { print $1 }' "$work/chosen" "$d/chosen" > "$d/added" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
   touched_n="$(grep -c . "$d/added" || true)"; touched_n="${touched_n:-0}"
@@ -1811,7 +1824,7 @@ BAD
       fail_add "the suites chosen" "$ceiling_said"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue
@@ -1839,15 +1852,22 @@ DIRECT
           || unread_add "the suite runner" "$job_unread, so whether it ran every suite it was dealt is not known and none is counted as passed"
         run_rc="$job_rc"; runner_pid=""
         bad_lines="$(failed_names "$kept")"
-        # Every suite listed has a result line of its own in the report, or it is not shown to
-        # have run: a report that names one suite as failed says nothing of one it leaves out.
         missing=""
+        need="$(cat "$work/chosen")"
+        if [ -n "$parts_map" ]; then
+          rest="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") c[$0] = 1; next } { s[$1] = $2; if ($1 in c) on[$2] = 1 }
+            END { for (p in s) if (s[p] in on) print p }' "$work/chosen" "$parts_map")" \
+            || fail_add "the suites run in parts" "which parts each of them has could not be read from $parts_map, so a part that was left out could not be told from one that ran"
+          need="$(printf '%s\n%s\n' "$need" "$rest" | LC_ALL=C sort -u)"
+        fi
         while IFS= read -r p; do
           [ -n "$p" ] || continue
           nm="${p##*/}"
-          same="$(awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }' "$work/chosen")"
+          same="$(printf '%s\n' "$need" | awk -v nm="$nm" '{ n = split($0, q, "/"); if (q[n] == nm) c++ } END { print c + 0 }')"
           [ "$(lines_in "$kept" "$nm")" -ge "$same" ] || missing+="$p"$'\n'
-        done < "$work/chosen"
+        done <<NEED
+$need
+NEED
         if [ "$run_rc" = 0 ] && [ -z "$bad_lines" ] && [ -z "$missing" ] && grep -qxF "ALL $k SUITES PASSED" "$kept"; then
           say "All $k whole repository suites passed on $short."
         elif [ -z "$bad_lines" ] && [ -z "$missing" ]; then
@@ -1929,7 +1949,11 @@ BAD
           done < "$work/compare"
           while IFS= read -r p; do
             [ -n "$p" ] || continue
-            fail_add "$p" "the runner's report holds no result line for it, so nothing shows that it ran, and a suite not shown to pass is held against the branch"
+            if grep -qxF -- "$p" "$work/chosen"; then
+              fail_add "$p" "the runner's report holds no result line for it, so nothing shows that it ran, and a suite not shown to pass is held against the branch"
+            else
+              fail_add "$p" "it was not among the $k suites run here, and a suite run in parts passes only when every part of it does"
+            fi
           done <<MISSING
 $missing
 MISSING

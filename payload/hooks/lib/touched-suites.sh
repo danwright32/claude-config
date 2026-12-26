@@ -1,30 +1,4 @@
 #!/usr/bin/env bash
-# touched-suites.sh: the one reading of which suites a change touches (claude-config#3312, #4432).
-# Source it; it defines two functions and sets nothing.
-#
-# The merge helper runs the suites the checks left untested that a pull request touches, and
-# claude-sync's receive runs the installed suites the files a pull wrote touch. Both read the rule
-# here, so the two cannot come to decide differently about one change (L370).
-#
-# THE RULE: a suite is touched when its own file changed, or when it names a changed file as a path,
-# a slash and then the file's key, followed by no further name character. A file's key is the
-# shortest end of its path that no other path in the tree has (b-code.sh for hooks/lib/b-code.sh,
-# one/register.ts for mods/one/register.ts). A mention in a fixture counts as well, which runs more,
-# never less. What it cannot see is a suite that reaches code without naming it (a glob, a scan of
-# every file). A file no suite can name alone has an empty key and is listed for the caller to say
-# or act on: one whose whole path ends another's (DESIGN.md beside payload/DESIGN.md), and one that
-# is not in the tree at all.
-#
-#   touched_suites_keys <tree> <files> [<mark>]
-#       each file as <file><TAB><key><TAB><mark>, the key named against the tree's paths, one a line.
-#   touched_suites_pick <dir> <scan root> <the change, as a noun phrase>
-#       reads, in <dir>: tree (the paths of the tree the change left), changed (its changed files),
-#       deleted (its deleted files; absent or empty for none), tree.base (the tree those were deleted
-#       from, needed only when deleted holds any), paths (the candidate suites, each a path under
-#       <scan root>). Writes there: keys, chosen (<suite><TAB><why>, sorted), and cannot (<file><TAB>
-#       <"deleted" or empty>). <why> is "changed by <the change>" or "names <file>", with ", which
-#       <the change> deletes" for a deleted file. Returns 2 when the changed files could not be named,
-#       3 when the deleted ones could not, 4 when the suites could not be read; 0 otherwise.
 
 touched_suites_keys(){
   awk -F/ -v mark="${3:-}" '
@@ -38,6 +12,48 @@ touched_suites_keys(){
       print ch "\t" key "\t" mark }' "$1" "$2"
 }
 
+touched_suites_parts(){
+  awk '
+    FILENAME == ARGV[1] {
+      there[$0] = 1
+      if (match($0, /-part[0-9]+\.sh$/)) cut[substr($0, 1, RSTART - 1) ".sh"] = 1
+      next
+    }
+    $0 == "" { next }
+    {
+      if (match($0, /-part[0-9]+\.sh$/)) {
+        b = substr($0, 1, RSTART - 1) ".sh"
+        if (b in there) { print $0 "\t" b "\t" substr($0, RSTART + 5, RLENGTH - 8); next }
+      }
+      if ($0 in cut) print $0 "\t" $0 "\t1"
+    }' "$1" "$2"
+}
+
+touched_suites_beside(){
+  local parts
+  parts="$(touched_suites_parts "$1" "$2")" || return 1
+  printf '%s\n' "$parts" | awk -F'\t' 'FILENAME == ARGV[1] { have[$0] = 1; next } $2 != "" && !($2 in have) && !said[$2]++ { print $2 }' "$2" -
+}
+
+touched_suites_whole(){
+  awk -F'\t' '
+    FILENAME == ARGV[1] { suite[$1] = $2; suite[$2] = $2; next }
+    FILENAME == ARGV[2] {
+      if ($1 == "" || ($1 in why)) next
+      why[$1] = $2
+      if (!($1 in suite) || $2 ~ /^runs with /) next
+      s = suite[$1]
+      if ($1 == s || !(s in lead) || (lead[s] != s && ($1 "") < (lead[s] ""))) lead[s] = $1
+      next
+    }
+    $0 == "" { next }
+    ($0 in why) { print $0 "\t" why[$0]; next }
+    ($0 in suite) && (suite[$0] in lead) {
+      l = lead[suite[$0]]
+      print $0 "\truns with " l ", a part of the same suite, which " (why[l] ~ /^names / ? "" : "is ") why[l]
+    }' "$1" "$2" "$3"
+}
+
 touched_suites_pick(){
   local d="$1" root="${2%/}/" by="$3" s
   touched_suites_keys "$d/tree" "$d/changed" > "$d/keys" || return 2
@@ -45,15 +61,16 @@ touched_suites_pick(){
     touched_suites_keys "$d/tree.base" "$d/deleted" deleted >> "$d/keys" || return 3
   fi
   awk -F'\t' '$2 == "" { print $1 "\t" $3 }' "$d/keys" > "$d/cannot" || return 4
-  awk -v why="changed by $by" 'FILENAME == ARGV[1] { own[$0] = 1; next } ($0 in own) { print $0 "\t" why }' "$d/changed" "$d/paths" > "$d/chosen" || return 4
+  cat "$d/paths" "$d/changed" > "$d/concerned" || return 4
+  touched_suites_parts "$d/tree" "$d/concerned" > "$d/parts" || return 4
+  { cat "$d/paths" && touched_suites_beside "$d/tree" "$d/paths"; } > "$d/judged" || return 4
+  awk -v why="changed by $by" '$0 != "" { print $0 "\t" why }' "$d/changed" > "$d/hits" || return 4
   : > "$d/scan"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     grep -qxF -- "$s" "$d/changed" || printf '%s\n' "$root$s" >> "$d/scan"
-  done < "$d/paths"
+  done < "$d/judged"
   if [ -s "$d/scan" ]; then
-    # One awk over every suite still to judge: its first line naming a key, as /<key> followed by no
-    # name character, chooses it, naming the file.
     tr '\n' '\0' < "$d/scan" | xargs -0 awk -F'\t' -v root="$root" -v by="$by" '
       FILENAME == ARGV[1] { if ($2 != "") { key[++nk] = "/" $2; file[nk] = $1 ($3 == "deleted" ? ", which " by " deletes" : "") }; next }
       FNR == 1 { done = 0 }
@@ -65,7 +82,8 @@ touched_suites_pick(){
             if (nx !~ /[A-Za-z0-9_.-]/) { print substr(FILENAME, length(root) + 1) "\tnames " file[i]; done = 1; break }
             line = substr(line, at + 1)
           }
-        } }' "$d/keys" >> "$d/chosen" || return 4
+        } }' "$d/keys" >> "$d/hits" || return 4
   fi
+  touched_suites_whole "$d/parts" "$d/hits" "$d/paths" > "$d/chosen" || return 4
   LC_ALL=C sort -o "$d/chosen" "$d/chosen" || return 4
 }
