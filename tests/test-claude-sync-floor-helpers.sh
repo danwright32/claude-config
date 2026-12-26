@@ -41,15 +41,18 @@ chmod +x "$STUB"
 LIFTED="$WORK/lifted.sh"
 {
   printf 'sync_gh(){ printf %%s "%s"; }\n' "$STUB"
-  printf '%s\n' 'GHA_RUN_NAMED=1'
-  sed -n '/^MERGED_PRS_LOADED=""$/,/^\[ -n "\$GHA_RUN_NAMED" \] || export -n GHA_RUN$/p;/^floor_gh(){/,/^}/p;/^floor_gh_run(){/,/^}/p' "$SCRIPT" 2>/dev/null
+  sed -n '/^FLOOR_RESTORE=/p;/^FLOOR_UNLOADED=/p;/^floor_lib(){/,/^}/p;/^floor_lost(){/,/^}/p;/^floor_gh(){/,/^}/p;/^floor_gh_run(){/,/^}/p' "$SCRIPT" 2>/dev/null
   printf '%s\n' \
-    'if declare -F gha_gh >/dev/null; then echo "gha_gh=yes"; else echo "gha_gh=no"; fi' \
     'floor_gh 0 api repos/acme/widgets/commits/abc/status >/dev/null 2>"$FLOOR_ERR"; echo "first=$?"' \
-    'floor_gh 0 api repos/acme/widgets/commits/def/status >/dev/null 2>>"$FLOOR_ERR"; echo "second=$?"'
+    'floor_gh 0 api repos/acme/widgets/commits/def/status >/dev/null 2>>"$FLOOR_ERR"; echo "second=$?"' \
+    'if declare -F gha_gh >/dev/null; then echo "loaded_here=yes"; else echo "loaded_here=no"; fi' \
+    'if [ -n "${FLOOR_SWAP:-}" ]; then' \
+    '  cp "$FLOOR_SWAP" "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"' \
+    '  floor_gh 0 api repos/acme/widgets/commits/fed/status >/dev/null 2>>"$FLOOR_ERR"; echo "swapped=$?"' \
+    'fi'
 } > "$LIFTED"
-lifted_heads="$(grep -c -E '^(MERGED_PRS_LOADED=""|floor_gh[(][)][{]|floor_gh_run[(][)][{]|\[ -n "\$GHA_RUN_NAMED" \] [|][|] export -n GHA_RUN)$' "$LIFTED")"
-check "(fixture) the floor's loader and its two readers were lifted out of claude-sync" "[ '$lifted_heads' = 4 ]" "$(cat "$LIFTED")"
+lifted_heads="$(grep -c -E '^(FLOOR_RESTORE=.*|FLOOR_UNLOADED=.*|floor_lib[(][)][{]|floor_lost[(][)][{]|floor_gh[(][)][{]|floor_gh_run[(][)][{])$' "$LIFTED")"
+check "(fixture) the floor's loader, its cause and its two readers were lifted out of claude-sync" "[ '$lifted_heads' = 6 ]" "$(cat "$LIFTED")"
 
 clone(){
   local name="$1" d="$WORK/$1"; shift
@@ -67,9 +70,9 @@ run_help(){
 }
 lifted=""
 run_lifted(){
-  local d="$1"
+  local d="$1" swap="${2:-}"
   : > "$d/calls"; mkdir -p "$d/allowance"
-  lifted="$(SYNC_SELF_PAYLOAD="$d/payload" FLOOR_CALLS="$d/calls" FLOOR_ERR="$d/err" \
+  lifted="$(SYNC_SELF_PAYLOAD="$d/payload" FLOOR_CALLS="$d/calls" FLOOR_ERR="$d/err" FLOOR_SWAP="$swap" \
     GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED" 2>&1)"
   lifted="$(tr '\n' ' ' <<< "$lifted") calls=$(grep -c call "$d/calls") said=$(tr '\n' ' ' < "$d/err")"
 }
@@ -81,27 +84,34 @@ run_help "$d"
 check "with both there claude-sync runs and says nothing about the floor" \
   "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
 run_lifted "$d"
-check "with both there the floor is loaded: an answer under it stops the next read before gh is asked" \
-  "line_has \"\$lifted\" 'gha_gh=yes' 'first=0' 'second=75' 'calls=1 '"
+check "with both there the floor holds: an answer under it stops the next read before gh is asked" \
+  "line_has \"\$lifted\" 'first=0' 'second=75' 'calls=1 '"
+check "and each read loads the helper for itself, never into claude-sync's own shell" \
+  "line_has \"\$lifted\" 'second=75' 'loaded_here=no'"
+
+BROKEN="$WORK/broken-allowance.sh"; printf '%s\n' 'return 1' > "$BROKEN"
+d="$(clone both-then-broken merged-prs.sh)"
+run_lifted "$d" "$BROKEN"
+check "a helper broken on disk after a good read refuses the very next read in the same process" \
+  "line_has \"\$lifted\" 'first=0' 'swapped=78' 'calls=1 ' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
 
 d="$(clone only-allowance gh-allowance.sh)"
 check "(fixture) the clone holds gh-allowance.sh and no merged-prs.sh" \
   "[ -f '$d/payload/hooks/lib/gh-allowance.sh' ] && [ ! -e '$d/payload/hooks/lib/merged-prs.sh' ]"
-run_help "$d"
-check "gh-allowance.sh without merged-prs.sh is said, with how to restore it" \
-  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'merged-prs.sh is missing' 'asks GitHub nothing that the allowance floor' 'git checkout -- payload/hooks/lib/merged-prs.sh'"
 run_lifted "$d"
-check "gh-allowance.sh without merged-prs.sh: a floor read is refused and gh is never asked" \
-  "line_has \"\$lifted\" 'gha_gh=no' 'first=1' 'second=1' 'calls=0 ' 'this read of GitHub was not made'"
+check "gh-allowance.sh without merged-prs.sh: a floor read is refused, saying how to restore it, and gh is never asked" \
+  "line_has \"\$lifted\" 'first=78' 'second=78' 'calls=0 ' 'merged-prs.sh is missing' 'this read of GitHub was not made. Restore them with git checkout -- payload/hooks/lib/merged-prs.sh'"
 
 d="$(clone broken merged-prs.sh)"
-printf '%s\n' 'return 1' > "$d/payload/hooks/lib/gh-allowance.sh"
+cp "$BROKEN" "$d/payload/hooks/lib/gh-allowance.sh"
 run_help "$d"
-check "gh-allowance.sh that fails to load through merged-prs.sh is said, with how to restore it" \
-  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh'"
-run_lifted "$d"
+check "a run that reads nothing from GitHub says nothing about a helper that would not load" \
+  "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
+run_lifted "$d" "$HERE/../payload/hooks/lib/gh-allowance.sh"
 check "gh-allowance.sh that fails to load: a floor read is refused and gh is never asked" \
-  "line_has \"\$lifted\" 'gha_gh=no' 'first=1' 'calls=0 ' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
+  "line_has \"\$lifted\" 'first=78' 'second=78' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
+check "and once it is fixed on disk the next read in the same process keeps the floor and asks gh" \
+  "line_has \"\$lifted\" 'second=78' 'swapped=0' 'calls=1 '"
 
 d="$(clone neither)"
 run_help "$d"
@@ -109,7 +119,7 @@ check "with neither there claude-sync runs and says nothing about the floor, as 
   "[ '$help_rc' = 0 ] && ! grep -q 'allowance floor' <<< \"\$help_said\"" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with neither there each read goes to gh as it always did" \
-  "line_has \"\$lifted\" 'gha_gh=no' 'first=0' 'second=0' 'calls=2 '"
+  "line_has \"\$lifted\" 'first=0' 'second=0' 'calls=2 '"
 
 SB="$WORK/sync"; mkdir -p "$SB/bin"
 printf '{"prependPlugins": []}\n' > "$SYNC_MANAGED_SETTINGS"
