@@ -86,9 +86,6 @@ _MAH_LIB="${BASH_SOURCE[0]%/*}"; [ "$_MAH_LIB" != "${BASH_SOURCE[0]}" ] || _MAH_
 # shellcheck source=pid-lock.sh
 . "$_MAH_LIB/pid-lock.sh" 2>/dev/null
 
-# Settings, not measurements: how many faults running write a breaker, how long it stands, and how
-# many failed reads running of a switch that was on are worth a note, and how long a run waits for
-# the lock on the switch's record, which another run holds only for the moment it takes to write it.
 MAH_FAULTS=3
 MAH_SWITCH_FAILS=3
 MAH_LOCK_SECONDS=10

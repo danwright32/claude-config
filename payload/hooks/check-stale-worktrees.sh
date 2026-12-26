@@ -193,7 +193,10 @@ LIST_GH="$GH"
 floor_gh(){ GH_ALLOWANCE_GH="$GH" gha_gh "$@"; }
 if [ -z "$ONLY" ]; then
   LIST_GH=floor_gh
-  . "$_HD/lib/gh-allowance.sh" 2>/dev/null || true
+  . "$_HD/lib/gh-allowance.sh" 2>/dev/null || {
+    echo "check-stale-worktrees: lib/gh-allowance.sh is missing, so the sweep could not keep the GitHub allowance floor and asked GitHub nothing. Reinstall the hooks with claude-sync pull." >&2
+    exit 2
+  }
 fi
 . "$_HD/lib/agent-lock.sh" || {
   echo "check-stale-worktrees: lib/agent-lock.sh is missing, so whether a locked worktree's agent is still running cannot be read." >&2

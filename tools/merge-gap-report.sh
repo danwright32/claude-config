@@ -93,7 +93,7 @@
 #
 # One run finishes the job (#4830): under the allowance floor it waits for GitHub's hourly reset and
 # carries on, saying so on stderr (GH_ALLOWANCE_WAIT=0 stops it instead). It keeps a checkpoint of
-# what it read for its repository, window and number of windows (gh-allowance.sh, THE CHECKPOINT),
+# what it read for its repository, window and number of windows (gh-allowance-checkpoint.sh),
 # under ~/.claude/state/gh-checkpoints: a run stopped or killed part way, run again with the same
 # arguments within a day, says it resumed, keeps the clock the stopped run's windows ended at, reads
 # back what that run read and asks GitHub for the rest, and calls= counts only what it asked. The
@@ -110,7 +110,7 @@
 #
 # Exit: 0 every window measured or empty, 1 GitHub did not answer for something a window needed, 75 it
 # stopped at the GitHub allowance floor (what it printed is partial; run again, it resumes), 64 arguments it cannot read, 3
-# the allowance helper (payload/hooks/lib/gh-allowance.sh) could not be loaded, so nothing was asked, 4
+# the allowance helper (payload/hooks/lib/gh-allowance-checkpoint.sh or gh-allowance.sh) could not be loaded, so nothing was asked, 4
 # another report with the same arguments still has the checkpoint open (the helper names its pid on
 # stderr), so nothing was asked. Every
 # number in this header is one the code sets or a definition, not measured.
@@ -187,11 +187,6 @@ summary="$work/summary"; : > "$summary"
 say(){ printf '%s\n' "$1"; printf '%s\n' "$1" >> "$summary"; }
 failed=""
 
-# The checkpoint (gh-allowance.sh, THE CHECKPOINT): the same repository, window and number of windows
-# is the same report, so one stopped or killed part way and run again within a day reads back what it
-# had read and asks GitHub for the rest. It keeps the clock of the run it resumes, so a relative
-# window ends where that run's did. It is closed when the report ends whole, and kept when a window
-# went unmeasured, so the next run asks only for what failed.
 ckpt=0; gha_checkpoint_open merge-gap-report "$repo $window $windows" || ckpt=$?
 # Another report with the same arguments is still going, which the helper has named on stderr.
 [ "$ckpt" != 2 ] || exit 4

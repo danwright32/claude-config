@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gh-allowance-serve.sh DIR: the one helper gh_allowance.py starts for the life of a Python process,
-# answering every call it sends, each one as `gh-allowance.sh COMMAND` would (claude-config#4977).
+# answering every call it sends, each one as a command of its own would (claude-config#4977).
 # Starting bash and reading gh-allowance.sh costs more than most of a call, so the Python twin pays
 # it once. The allowance rules are gh-allowance.sh's alone: this file only carries requests to
 # gha_checkpoint_command and the answers back.
@@ -24,7 +24,7 @@
 #     STDIN is inherit (the Python process's own), null, or fifo (DIR/ID.in); CWD the folder to
 #     run in. The names are unset and the pairs exported, which turns the helper's environment into
 #     the caller's. Its output and errors go down the fifos DIR/ID.out and DIR/ID.err, which the
-#     caller has opened, so no answer is ever put in a file; what gha__command returned is written
+#     caller has opened, so no answer is ever put in a file; what gha_checkpoint_command returned is written
 #     to DIR/ID.rc.
 #   reap PID   waits for that call to end.
 # The answers are lines on standard output: "ID pid PID" once the call is started, "ID go" once it

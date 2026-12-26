@@ -89,8 +89,8 @@
 #   So that one run prices a whole window, price (and price-check, whose prices it runs) waits for
 #   GitHub's hourly reset when the allowance falls under the floor, rather than stopping, unless the
 #   caller set GH_ALLOWANCE_WAIT=0; a reset more than an hour and five minutes away still stops it, as
-#   allowance-floor. It keeps a checkpoint for its repository, window and source (gh-allowance.sh,
-#   THE CHECKPOINT): a price stopped at the floor or killed, run again with the same arguments within
+#   allowance-floor. It keeps a checkpoint for its repository, window and source
+#   (gh-allowance-checkpoint.sh): a price stopped at the floor or killed, run again with the same arguments within
 #   a day, reads back what it had read and asks GitHub for the rest, saying so on stderr, and calls=
 #   counts only what it asked. So does one unreadable for api-error, so a read GitHub did not answer
 #   costs none of the good ones; any other answer closes the checkpoint. Pricing reads GitHub about 6 to
@@ -581,8 +581,6 @@ cmd_price(){
   linux_rate
   mktmp
   bulk_reader
-  # The same window and source is the same price: one stopped or killed part way picks up from what
-  # it had read (gh-allowance.sh, THE CHECKPOINT).
   local ckpt=0
   gha_checkpoint_open merge-ahead-price "$repo $since $until $source" || ckpt=$?
   # Another price with the same arguments still has it open, as the helper said on stderr.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The checkpoint of lib/gh-allowance.sh (THE CHECKPOINT) through its whole lifecycle, one table of
+# The checkpoint of lib/gh-allowance-checkpoint.sh through its whole lifecycle, one table of
 # steps: a first run opening it fresh, a second resuming it, a third closing it, a run keeping it,
 # a run removing its own expired one, a run whose open sweeps another reader's, and two runs at
 # once (claude-config#4945). Each step is run whole, and then once killed just after each of its
