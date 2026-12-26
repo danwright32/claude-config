@@ -20182,7 +20182,7 @@ _wt_gate="payload-write-gate"
 _wt_picked="$(SYNC_REPO="$_wt_root" bash -c "$_wt_pick_fns"'
 send_suites_covering "$1"' _ "$_wt_gate.sh" 2>&1 | sed 's|.*/||' | LC_ALL=C sort)"
 for _wt_s in test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh; do
-  check "#5659 a send changing the payload write gate runs $_wt_s, which tests it through its harness" \
+  check "#5659 a send changing the payload write gate runs $_wt_s, which names it" \
     "printf '%s\n' \"\$_wt_picked\" | grep -qxF '$_wt_s'"
 done
 SYNC_NO_SEND_TESTS=1

@@ -66,3 +66,23 @@ frozen_reads() {
     *) check "$name" "it asked about ${got%%/*} path(s) of this checkout ($(reads_under "$2" "$REPO" list "$control_cache" ${3:+"$3"})) and ${got#*/} of the reference commit's copy ($ref_tree)" ;;
   esac
 }
+cost_times_probe() {
+  local name="no judgement of a cost case is added to the hook times the live gate is read by (#5688)"
+  local home="$T/timed-home" control_cache="" leaked
+  mkdir -p "$home/hooks" && cp "$DIR/slack-drafts-only-gate.sh" "$DIR/slack_drafts_only_gate.py" "$home/hooks/" \
+    && cp "$DIR/slack-drafts-only-gate.sh" "$home/hooks/timed-control.sh" && cp -RL "$DIR/lib" "$home/hooks/lib" \
+    && printf '%s\n' '{"hooks": {}}' > "$home/settings.json" \
+    || { check "$name" "the gate could not be copied beside a settings.json"; return; }
+  HOOK="$home/hooks/slack-drafts-only-gate.sh" cost_control
+  SLACK_GATE_COST_LABEL=hook-times SLACK_GATE_COST_LOG="$home/cost.log" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING \
+    python3 -B "$T/cost.py" "$home/hooks/slack-drafts-only-gate.sh" "$CS" 1000 --line "bash $T/control.sh" > "$home/said" 2>&1
+  check "the gate that would record its time was judged through both of the ways the cost cases run it (#5688)" \
+    "$([ -n "$(ls "$control_cache" 2> /dev/null)" ] && grep -q '^hook-times ' "$home/cost.log" 2> /dev/null && echo ok || echo "the control kept nothing in '$control_cache', or cost.py wrote no record and said '$(cut -c1-300 "$home/said")'")"
+  printf '{}' | env -u HOOK_TIME_OFF -u HOOK_TESTS_RUNNING bash "$home/hooks/timed-control.sh" > /dev/null 2>&1
+  if hang_wait 'grep -q "	timed-control[.]sh	" "$home/state/hook-times.tsv" 2>/dev/null'; then
+    window_wait 1 'grep -q "	slack-drafts-only-gate[.]sh	" "$home/state/hook-times.tsv"'; leaked=$?
+    check "$name" "$([ "$leaked" = 1 ] && echo ok || echo "$(grep -c '	slack-drafts-only-gate[.]sh	' "$home/state/hook-times.tsv") of them were written to its hook-times.tsv")"
+  else
+    check "$name" "a run of the same gate with its times on left no line, so a missing one shows nothing"
+  fi
+}

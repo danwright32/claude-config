@@ -23,6 +23,7 @@ check(){   # $1 = name  $2 = a command string that succeeds when the check holds
   return 0
 }
 
+. "$DIR/lib/settings-file.sh" 2>/dev/null || hook_settings_file() { return 1; }
 . "$DIR/lib/touched-suites.sh" 2>/dev/null || true
 . "$DIR/lib/merge-gates.sh" 2>/dev/null || true
 if ! command -v touched_suites_pick >/dev/null 2>&1; then
@@ -171,7 +172,8 @@ grep -E '^test-[^/]*\.sh$' "$R/tree" > "$R/paths"
 guarded="$(cd "$DIR" && grep -l '^gmg_world$' test-*.sh)"
 check "#5662 the suites that send merges through the guard on gh are found" \
   "[ $(printf '%s\n' "$guarded" | grep -c .) -ge 7 ]" "$guarded"
-SETTINGS="$DIR/../settings.hooks.json"; [ -f "$SETTINGS" ] || SETTINGS="$DIR/../settings.json"
+SETTINGS="$(hook_settings_file "$DIR/..")"; settings_rc=$?
+check "the settings that register the merge gates are beside the hooks, as settings.hooks.json or settings.json" "[ $settings_rc -eq 0 ]" "neither is in $DIR/.."
 gates="$(mg_gate_files "$SETTINGS" "$DIR")"
 check "#5690 the gates the guard on gh asks are read from the settings" "[ $(printf '%s\n' "$gates" | grep -c .) -ge 5 ]" "$gates"
 asked="bin/gh lib/gh-merge-gates-harness.sh lib/merge-selector.py work_names_publish_gate.py $(printf '%s ' $gates)"

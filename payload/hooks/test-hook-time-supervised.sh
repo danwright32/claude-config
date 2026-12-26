@@ -88,9 +88,10 @@ compare() {
     || check "#5688 $label: the gate took the route this case is about" "no '$want_words' in: $on"
 }
 
+CALL_KILL="$(wall_deadline "${SCANNERS_TEST_FIRE_DEADLINE:-60}")"
 budgeted() {
   local rc
-  D_MODE="$1" D_STOP="$2" bounded_run "${3:-$FIRE_DEADLINE}" bash "$INSTALLED/hooks/budgeted-gate.sh" < /dev/null
+  D_MODE="$1" D_STOP="$2" bounded_run "$CALL_KILL" bash "$INSTALLED/hooks/budgeted-gate.sh" < /dev/null
   rc="$BOUNDED_RC"
   printf '%s' "$BOUNDED_OUT"
   return "$rc"
@@ -119,7 +120,7 @@ sed 's/ & )$/ )/' "$DIR/lib/hook-time.sh" > "$INSTALLED/hooks/lib/hook-time.sh"
 if cmp -s "$DIR/lib/hook-time.sh" "$INSTALLED/hooks/lib/hook-time.sh"; then
   check "#5688 a recorder the gate waits for is seen as a hang by this suite" "the recorder's line was not changed, so nothing was tried"
 else
-  budgeted pass 45 8 > /dev/null; held_rc=$?
+  CALL_KILL=8 budgeted pass 45 > /dev/null; held_rc=$?
   [ "$held_rc" -eq 124 ] \
     && check "#5688 a recorder the gate waits for is seen as a hang by this suite" ok \
     || check "#5688 a recorder the gate waits for is seen as a hang by this suite" "exit=$held_rc"

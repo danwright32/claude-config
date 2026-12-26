@@ -2,10 +2,10 @@
 # Tests for tools/check-mods.sh, the gate that holds every mod in payload/mods to what Claude Code
 # itself accepts (claude-config#606), on fixture mods: sections 1 to 7c. Then the other mod scans
 # (10 to 13: the goal tracker's notifications, each mod's dependencies, nouns that wait, and tool
-# calls left in flight), and last section 14, which holds the three mods suites together.
+# calls left in flight), and last section 14, which holds the mods suites together.
 #
 # The claude binary is a stub for every case here: a test must never start a real Claude Code (L2).
-# The real tree is checked with the real binary in tests/test-mods.sh alone.
+# The real tree is checked with the real binary in the real tree's parts (tests/mods-real-tree.sh) alone.
 # Run at the opening check whenever a branch changes a file under payload/mods, which this suite
 # reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
 OPENING_CHECK_WHEN_CHANGED="payload/mods/"

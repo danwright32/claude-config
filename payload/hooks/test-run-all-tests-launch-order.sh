@@ -303,8 +303,8 @@ esac
 printf '1200 1 1\n' > "$ST4/$(key only)"
 r="$(record_after "$FX4" "$ST4" only 4 4)"
 case "$r" in
-  '600 1 1') check "#5664 a suite with the checks its record counts keeps its one slot time, as before" ok ;;
-  *) check "#5664 a suite with the checks its record counts keeps its one slot time, as before" "it reads '$r', expected '600 1 1'" ;;
+  '600 1 1') check "#5664 a suite with the checks its record counts keeps its figure at one slot, lowered only to the most this run proves it takes there" ok ;;
+  *) check "#5664 a suite with the checks its record counts keeps its figure at one slot, lowered only to the most this run proves it takes there" "it reads '$r', expected '600 1 1'" ;;
 esac
 
 # ---------------------------------------------------------------------------

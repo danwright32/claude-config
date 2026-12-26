@@ -13288,9 +13288,10 @@ fail on it.
 The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
 yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
 runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
-nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the main suite's own
-command judged from the repository folder (where the gate follows the suite into what it names, and
-on the personal MacBook on 2026-12-13 read 62.8 to 66.2 units, about six times its 10.4 to 10.9 from
+nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the line that
+starts the drafts gate's suite and its three cost suites, judged from the repository folder (where
+the gate follows each suite into what it names; when the line started one suite, it read 62.8 to
+66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
 standard deviation over three, since nine runs make a single window). A row with no line yet can be
@@ -15038,7 +15039,8 @@ it, and the one minute load average when it ended. The command is never written.
 in a separate Perl process the hook does not wait on, which ends when the hook's process does,
 killed or not. The file is moved to `hook-times.tsv.1` past 256 KB, so the two hold the last few
 thousand runs. Nothing is recorded where no settings.json sits above the hooks folder (the
-repository's `payload/`), with `HOOK_TIME_OFF=1`, in a run the hooks' own suites make
+repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for what it runs as it arms,
+in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
 starts of itself (`_SC_SUPERVISED` or `PS_READING` set), whose first process is already timed. To
 see which checks come near their limit:
@@ -22511,9 +22513,9 @@ the code they share in `tests/mods-real-tree.sh`, the one place the real claude 
 checks those mods of the folder, each exactly as in a whole run, and refuses a name that is not a
 mod there). The deal reads every mod from disk and gives each to the part with the fewest seconds so
 far, by the measured seconds in `tests/mods-real-tree-seconds.tsv` (a mod it does not name counts as
-5). Measured on the work MacBook on 2026-11-25: 67, 64 and 60 seconds, against 168 for one run.
-`scope-modes` alone takes about 50 of part 1's, the engine building its hooks module afresh for each
-of its 559 register tests, and no part can be cheaper than that one mod's `claude plugin test`.
+5). The first deal, into three parts, read 67, 64 and 60 seconds on the work MacBook on 2026-11-25,
+against 168 for one run. No part can be cheaper than the one dearest mod's `claude plugin test`: `scope-modes`, at 201.8
+seconds in that file, whose hooks module the engine builds afresh for each of its register tests.
 
 The mods' tests grew, and by 2026-12-22 parts 2 and 3 were recorded at 907 and 966 seconds in a full
 run on the work MacBook, past the 600 second ceiling (#5661). So there are seven parts, and the

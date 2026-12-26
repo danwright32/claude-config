@@ -14,6 +14,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$HERE/lib/settings-file.sh" || {
+  echo "FAIL: $(basename "$0"): lib/settings-file.sh is missing, so the hooks registered for Bash could not be read. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 passed=0; failed=0
 pass() { passed=$((passed + 1)); }
 fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
@@ -21,7 +26,8 @@ fail() { echo "  FAIL: $1"; failed=$((failed + 1)); }
 T="$(mktemp -d "${TMPDIR:-/tmp}/hook-time.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/home/hooks/lib"
-cp "$HERE/lib/hook-time.sh" "$HERE/lib/hook-time.pl" "$HERE/lib/hang-wait.sh" "$T/home/hooks/lib/"
+python3 -B "$HERE/lib/install-hook-libs.py" "$HERE/lib" "$T/home/hooks/lib" hook-time.sh hook-time.pl hang-wait.sh > /dev/null \
+  || fail "the recorder could not be installed beside the stand in hooks"
 cat > "$T/home/settings.json" <<'JSON'
 {"hooks": {"PreToolUse": [
   {"matcher": "Bash", "hooks": [{"type": "command", "command": "/h/hooks/fake-gate.sh", "timeout": 7, "onFailure": "block"}]},
@@ -170,7 +176,8 @@ if [ -e "$T/home/state" ]; then fail "a hooks folder with no settings.json besid
 echo "hook-time: every hook registered before a Bash command records its time, but rtk-rewrite.sh, whose text rtk holds to the checksum recorded in .rtk-hook.sha256 and refuses to run without (#5688)"
 missing=""; checked=0; exempt=""
 timed_by='. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true'
-names="$(jq -r '.hooks.PreToolUse[] | select(.matcher as $m | "Bash" | test("^(" + $m + ")$")) | .hooks[] | .command | sub(".*/"; "")' "$HERE/../settings.hooks.json")"; jq_rc=$?
+if settings="$(hook_settings_file "$HERE/..")"; then pass; else fail "neither settings.hooks.json nor settings.json is beside $HERE, so the hooks registered for Bash could not be read"; fi
+names="$(jq -r '.hooks.PreToolUse[] | select(.matcher as $m | "Bash" | test("^(" + $m + ")$")) | .hooks[] | .command | sub(".*/"; "")' "$settings" < /dev/null)"; jq_rc=$?
 while IFS= read -r name; do
   [ -n "$name" ] && [ -f "$HERE/$name" ] || continue
   checked=$((checked + 1))

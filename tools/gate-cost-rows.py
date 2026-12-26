@@ -199,8 +199,9 @@ ROW_LINES = {
     "long-lines-outside": 0.867,
     "own-suite-folder": 1.328,
 }
-# OWN-SUITE-FOLDER (#4991), the drafts gate's own suite judged from the repository folder. Its line
-# is fitted from the nine runs of main that ended its warn only, c9c5cc83f back to 0e9ea6835: one
+# OWN-SUITE-FOLDER (#4991), the line that starts the drafts gate's suite and its cost suites, judged
+# from the repository folder. Its line is fitted from the nine runs of main that ended its warn
+# only, c9c5cc83f back to 0e9ea6835: one
 # run 0.709 to 1.327, median 1.080, one run's sd 0.181. The line is that median plus 3.29 times 1.25
 # of the sd over three, the cold row's fit, and sits 0.001 over the highest of the nine. It is over
 # 1 because the folder reading follows the suite into what it names, which the limit was not set on.

@@ -19,6 +19,11 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
+. "$DIR/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so no wait here would have a ceiling. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 . "$DIR/lib/slack-drafts-gate-cost-folder.sh" || {
   echo "FAIL: $(basename "$0"): lib/slack-drafts-gate-cost-folder.sh is missing. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -78,6 +83,7 @@ own_line_whole() {
 check "the line judged is every suite the drafts gate's cost cases were dealt from, this one among them (#5659)" "$(own_line_whole)"
 if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; then
   cost_folder_probe
+  cost_times_probe
   own_ceiling="$(cost_limit own-suite)"
   several="$several own-suite"
   own_warm="$(mktemp -d "$T/warm.XXXXXX")"
