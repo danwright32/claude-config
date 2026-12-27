@@ -54,6 +54,7 @@ payload/hooks/test-suite-modes.sh
 payload/hooks/test-suite-result-line.sh
 payload/hooks/test-suite-scratch-isolation.sh
 payload/hooks/test-this-mac.sh
+payload/hooks/test-touched-suites.sh
 payload/hooks/test-two-file-awk.sh
 payload/hooks/test-unwaited-children.sh
 payload/hooks/test-wall-clock-rows.sh
@@ -73,6 +74,7 @@ tests/test-moved-to-local.sh
 tests/test-payload-secret-scan.sh
 tests/test-readme-line-length.sh
 tests/test-readme-mods-table.sh
+tests/test-receive-touched-suites.sh
 tests/test-stat-order.sh
 tests/test-suite-runs-pass-write-gate.sh
 tests/test-undated-measurements.sh
@@ -89,5 +91,5 @@ WHEN-A-SUITE-CHANGES payload/hooks/test-skill-helper-exits.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-integrity.sh
 WHEN-A-SUITE-CHANGES payload/hooks/test-skill-python-tests.sh
 WHEN-A-SUITE-CHANGES payload/skills/design-rounds/test-headless-chrome.sh
-AT-OPENING payload/hooks/test-merge-file-word.sh
+AT-OPENING payload/hooks/test-merge-file-word-zsh.sh
 AT-OPENING tests/test-sleep-silence.sh

@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py, the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302): the draft tool and reading Slack
-# still work, every send and schedule tool is refused, a command or a script that posts is refused
-# and one that only names an endpoint passes, and a Python script is followed into the modules it
-# imports, wherever its first line, PYTHONPATH, sys.path or a shell variable places them.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -44,10 +24,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# The helpers every case is driven through, copied as they are into each of the six suites: the
-# gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
-# #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
-# unknown program running that command, and refuse a plain run of this suite.
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
@@ -66,7 +42,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -253,20 +229,13 @@ allowed "a script that does not exist runs nothing"
 printf '%s\n' '#!/bin/bash' 'echo "chat.postMessage is only test data here"' "python3 - <<'PY'" 'print(1)' 'PY' > "$T/heredoc-clean.sh"
 run_bash "bash $T/heredoc-clean.sh"
 allowed "a script whose heredoc names no endpoint, beside a line that does"
-# This suite since the split (#3575); test-slack-drafts-only-gate.sh, which held this case until
-# then, is judged by its own cost checks, which need it allowed.
-run_bash "bash $DIR/test-slack-drafts-only-gate-scripts.sh"
-allowed "running this suite itself"
-# And each of the other five suites cut from it (#3575). Each holds its own copy of the helpers
-# because the gate knows a function only where the text calling it defines it: with them in a
-# sourced file it refused the suite's start command as a post (measured 2026-11-24). So the start
-# command of every one of them is judged here, and a suite whose helpers move out is refused.
-for sdg_suite in test-slack-drafts-only-gate-written-files.sh \
-  test-slack-drafts-only-gate-file-arguments.sh test-slack-drafts-only-gate.sh \
-  test-slack-drafts-only-gate-runners.sh test-slack-drafts-only-gate-tools-cache.sh; do
-  run_bash "bash $DIR/$sdg_suite"
-  allowed "running $sdg_suite itself"
+sdg_judged=0
+for sdg_suite in "$DIR"/test-slack-drafts-only-gate*.sh; do
+  run_bash "bash $sdg_suite"
+  allowed "running ${sdg_suite##*/} itself"
+  sdg_judged=$((sdg_judged + 1))
 done
+check "the start command of each of this gate's own suites was judged, nine at least" "$([ "$sdg_judged" -ge 9 ] && echo ok || echo "$sdg_judged judged")"
 # Every suite sources lib/suite-deadline.sh, which sources its readers from inside its functions,
 # where a global's value cannot be proved (a function runs with whatever its caller set), so it names
 # them by its own BASH_SOURCE, which the gate reads (claude-config#2465).

@@ -10,8 +10,11 @@ native screen is an offscreen test in the project's own test build, and the fram
 A project whose drive helper also drives its checks dispatches `screenshot-native` here and handles
 the rest itself; any other first argument exits 2.
 
-It runs the run's `commands.native_shot` (from areas.json in VERIFICATION_RECEIPT_DIR, the copy the
-run uses for every other command) with /bin/sh in VERIFICATION_WORKTREE, handing the test what to
+It runs the run's `commands.native_shot` with /bin/sh in VERIFICATION_WORKTREE. The command reaches
+it in VERIFICATION_NATIVE_SHOT, which run_session.py drive sets from the run's own copy of
+areas.json, the copy the run uses for every other command. That copy is in the run's own folder,
+which no drive helper can read, and the receipt folder is the served app's to write in, so no file
+there is ever read for the command (claude-config#5598). It hands the test what to
 draw in the environment, each name both bare (swift test passes it through) and with the
 TEST_RUNNER_ prefix (xcodebuild passes a test only those, and strips the prefix):
 
@@ -66,7 +69,6 @@ FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.png\Z")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # ASCII digits only: str.isdigit() is also true for a superscript, which int() then refuses.
 WHOLE_RE = re.compile(r"[0-9]{1,9}")
-AREAS_MOST = 1 << 20
 ROWS_MOST = 1 << 10
 PNG_HEAD = 24
 
@@ -102,21 +104,13 @@ def parse_shot(argv, env):
             "name": name, "rdir": rdir, "worktree": wt, "out": os.path.join(rdir, name)}
 
 
-def shot_command(rdir):
-    try:
-        with open(os.path.join(rdir, "areas.json"), "rb") as f:
-            doc = v.parse_areas(v.read_capped(f, "areas.json", AREAS_MOST).decode("utf-8", errors="strict"))
-    except (OSError, UnicodeDecodeError) as e:
-        if getattr(e, "errno", None) == errno.EFBIG:
-            raise Usage("the run's areas.json in %s was not read: %s. A project's areas.json is a few kilobytes, so"
-                        " look at what wrote this one" % (rdir, e.strerror))
-        raise Usage("the run's areas.json in %s could not be read: %s" % (rdir, e))
-    except v.VerificationError as e:
-        raise Usage("the run's areas.json is not valid: %s"
-                    % v.quoted("; ".join(m for _, m in e.problems), v.QUOTED_LOG_MOST))
-    cmd = doc["commands"].get("native_shot")
+def shot_command(env):
+    cmd = env.get(v.NATIVE_SHOT_ENV)
     if not cmd:
-        raise Usage("the run's areas.json has no commands.native_shot, the command that runs the offscreen test")
+        raise Usage("%s is unset, so nothing names the command that runs the offscreen test: either the run's"
+                    " areas.json has no commands.native_shot, or this was not run through run_session.py drive,"
+                    " which hands that command over from the run's own copy of areas.json, or the run was started"
+                    " before drive handed it over, in which case start a new head run" % v.NATIVE_SHOT_ENV)
     return cmd
 
 
@@ -260,7 +254,7 @@ def main(argv, env=None):
     env = dict(os.environ if env is None else env)
     try:
         o = parse_shot(argv, env)
-        cmd = shot_command(o["rdir"])
+        cmd = shot_command(env)
         deadline = timeout_s(env)
     except Usage as e:
         print("shoot_native: %s" % e, file=sys.stderr)

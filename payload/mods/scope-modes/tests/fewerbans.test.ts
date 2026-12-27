@@ -12,16 +12,35 @@ const REPO = `${HOME}/repo`
 const WORKTREE = `${HOME}/wt`
 const OTHER = `${HOME}/theirs`
 
-const MERGED = new Set(['shipped', 'also-shipped'])
-const UNKNOWN = new Set(['unreadable'])
+const MERGED = new Set(['shipped', 'also-shipped', 'review/12-throwaway', 'review/14-throwaway', 'review/15-throwaway'])
+const UNKNOWN = new Set(['unreadable', 'review/11-throwaway'])
+const HELD_BY: Record<string, readonly string[] | 'checked out' | null> = {
+  'review/7-a-throwaway': ['review/7-b-throwaway'],
+  'review/7-b-throwaway': ['review/7-a-throwaway'],
+  'review/8-throwaway': ['shipped'],
+  'review/9-throwaway': 'checked out',
+  'review/10-throwaway': [],
+  'review/11-throwaway': null,
+  'review/12-throwaway': null,
+  'review/13-throwaway': null,
+  'review/14-throwaway': 'checked out',
+  'review/15-throwaway': [],
+}
 
 const places: BranchPlace[] = []
+const spared: { dir: string; branch: string; gone: string[] }[] = []
 const look: Look = {
   repoOf: async dir => (dir === OTHER ? 'other/x' : dir === REPO || dir === WORKTREE ? 'o/r' : null),
   isPrimary: async dir => (dir === WORKTREE ? false : dir === REPO || dir === OTHER ? true : null),
   branchMerged: async (at, branch) => {
     places.push(at)
     return at.repo === null || UNKNOWN.has(branch) ? null : MERGED.has(branch)
+  },
+  spareBranch: async (dir, branch, gone) => {
+    spared.push({ dir, branch, gone: [...gone] })
+    const held = HELD_BY[branch]
+    if (held === null || held === 'checked out') return held
+    return (held ?? ['main']).some(b => !gone.includes(b)) ? 'spare' : 'only copy'
   },
 }
 
@@ -741,4 +760,403 @@ describe('false refusals the review found, now let through (#4583)', () => {
       ['curl -X DELETE https://abc.supabase.co/auth/v1/admin/users/1', 'delete with curl'],
       ['gh auth login', 'change a secret with gh auth login'],
     ]))
+})
+
+const ONLY_COPY = (branch: string) => `delete the branch ${branch}, whose last commit is on no other branch that stays`
+const UNMERGED = (branch: string) => `delete the branch ${branch}, whose work is not merged`
+
+describe("a reviewer's throwaway branch goes overnight once no commit is lost with it (#4465)", () => {
+  test('one whose last commit is on a branch that stays is deleted, by every local spelling', () =>
+    passes([
+      'git branch -D review/5-1-throwaway',
+      'git branch -d review/5-throwaway review/5-shots-throwaway',
+      'git branch --delete --force review/5-2-throwaway',
+      'git update-ref -d refs/heads/review/5-1-throwaway',
+      `git -C ${REPO} branch -D review/5-1-throwaway`,
+      'git branch -D review/8-throwaway 2>&1',
+      'git branch -D shipped review/5-1-throwaway',
+    ]))
+
+  test('a branch holding a commit found on no other branch is never deleted', () =>
+    refused([
+      ['git branch -D review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -d review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git update-ref -d refs/heads/review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -D review/5-1-throwaway review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+    ]))
+
+  test('two review branches holding the same commit and deleted together are refused, in one command or across one call, and either goes alone', async () => {
+    await refused([
+      ['git branch -D review/7-a-throwaway review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+      ['git branch -D review/7-a-throwaway && git branch -D review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+      ['git branch -D review/7-b-throwaway; git update-ref -d refs/heads/review/7-a-throwaway', ONLY_COPY('review/7-b-throwaway')],
+      [`git branch -D review/7-a-throwaway\ngit -C ${REPO} branch -d review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+      [`sh -c 'git branch -D review/7-a-throwaway' && git branch -D review/7-b-throwaway`, UNMERGED('review/7-a-throwaway')],
+    ])
+    await passes(['git branch -D review/7-a-throwaway', 'git branch -D review/7-b-throwaway'])
+  })
+
+  test('the branch that holds its commit going in the same call leaves it the only copy', async () => {
+    await refused([
+      ['git branch -D shipped review/8-throwaway', ONLY_COPY('review/8-throwaway')],
+      ['git branch -D review/8-throwaway && git branch -D shipped', ONLY_COPY('review/8-throwaway')],
+      ['git update-ref -d refs/heads/shipped; git branch -D review/8-throwaway', ONLY_COPY('review/8-throwaway')],
+    ])
+    await passes(['git branch -D review/8-throwaway', 'git branch -D review/8-throwaway && git branch -D also-shipped'])
+  })
+
+  test('one a worktree still has checked out is refused, in words that say so', () =>
+    refused([['git branch -D review/9-throwaway', 'delete the branch review/9-throwaway, which a worktree still has checked out']]))
+
+  test('when git cannot answer, it is refused unless its work is merged, as any branch is', async () => {
+    await refused([
+      ['git branch -D review/13-throwaway', UNMERGED('review/13-throwaway')],
+      ['git branch -D review/11-throwaway', 'delete the branch review/11-throwaway, and whether its work is merged could not be told'],
+    ])
+    await passes(['git branch -D review/12-throwaway'])
+  })
+
+  test('one whose work is merged goes as any merged branch does, checked out or the only copy of its commit', () =>
+    passes(['git branch -D review/14-throwaway', 'git branch -D review/15-throwaway', 'git update-ref -d refs/heads/review/14-throwaway', 'git branch -D review/15-throwaway review/14-throwaway']))
+
+  test('a name the command does not spell, or a repository named apart from the folder, is never asked about', async () => {
+    spared.length = 0
+    await refused([
+      ['git branch -D "review/$N-throwaway"', /could not be told/],
+      ['git branch -D review/*-throwaway', /could not be told/],
+      [`git --git-dir=${REPO}/.git branch -D review/5-1-throwaway`, UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('a branch on GitHub is not deleted by this route', async () => {
+    spared.length = 0
+    await refused([
+      ['git push origin --delete review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['git push origin :review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['git push origin :refs/heads/review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['gh api -X DELETE repos/o/r/git/refs/heads/review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('every other branch delete is judged exactly as before: only a name beginning review/ and ending -throwaway is asked about', async () => {
+    spared.length = 0
+    const others = ['wip', 'review/5-1', 'throwaway', 'review-5-throwaway', 'reviews/5-throwaway', 'my/review/5-throwaway', 'review/5-throwaway-kept', 'Review/5-throwaway', 'review/5-Throwaway', 'review/5throwaway']
+    await refused(others.map((b): [string, string] => [`git branch -D ${b}`, UNMERGED(b)]))
+    await refused(others.map((b): [string, string] => [`git update-ref -d refs/heads/${b}`, UNMERGED(b)]))
+    await passes(['git branch -D -r origin/review/5-1-throwaway', 'git branch -D shipped'])
+    expect(spared).toEqual([])
+  })
+
+  test('git is asked in the folder the command runs in, about every local branch the call deletes', async () => {
+    spared.length = 0
+    await bash(`git branch -D shipped && git -C ${REPO} branch -d review/5-1-throwaway review/5-2-throwaway; git update-ref -d refs/heads/also-shipped`)
+    const gone = ['shipped', 'review/5-1-throwaway', 'review/5-2-throwaway', 'also-shipped']
+    expect(spared).toEqual([
+      { dir: REPO, branch: 'review/5-1-throwaway', gone },
+      { dir: REPO, branch: 'review/5-2-throwaway', gone },
+    ])
+  })
+
+  const DELETE = 'git branch -D review/5-1-throwaway'
+  test('any other git command in the same call turns the route off: the branch is never asked about and is judged as before', async () => {
+    spared.length = 0
+    const beside = [
+      `git fetch --prune && ${DELETE}`,
+      `git fetch -p origin; ${DELETE}`,
+      `git fetch origin && ${DELETE}`,
+      `git pull --prune && ${DELETE}`,
+      `git remote prune origin && ${DELETE}`,
+      `git remote remove origin && ${DELETE}`,
+      `git reset --hard HEAD~1 && ${DELETE}`,
+      `git -C ${REPO} reset --hard HEAD~1; ${DELETE}`,
+      `git rebase main && ${DELETE}`,
+      `git commit --amend --no-edit && ${DELETE}`,
+      `git merge --abort; ${DELETE}`,
+      `git stash drop; ${DELETE}`,
+      `git gc --prune=now && ${DELETE}`,
+      `git frobnicate && ${DELETE}`,
+      `git branch -f feature main && ${DELETE}`,
+      `git branch -M other feature && ${DELETE}`,
+      `git branch -m feature renamed && ${DELETE}`,
+      `git branch another && ${DELETE}`,
+      `git branch --list -f feature main && ${DELETE}`,
+      `git branch --show-current && ${DELETE}`,
+      `git branch --merged main; ${DELETE}`,
+      `git branch --contains HEAD; ${DELETE}`,
+      `git branch --format='%(refname)' && ${DELETE}`,
+      `${DELETE} && git branch -rd origin/feature`,
+      `${DELETE} && git branch -d -r origin/feature`,
+      `${DELETE} && git branch -D --remotes origin/feature`,
+      `${DELETE} && git update-ref -d refs/remotes/origin/feature`,
+      `${DELETE} && git update-ref -d HEAD`,
+      `git update-ref refs/heads/feature main && ${DELETE}`,
+      `git update-ref -d refs/heads/shipped refs/remotes/origin/feature; ${DELETE}`,
+      `${DELETE}; printf 'delete refs/heads/feature\\n' | git update-ref --stdin`,
+      `git switch review/5-1-throwaway && git commit -qam probe && git switch - && ${DELETE}`,
+      `git worktree add ${HOME}/rw review/5-1-throwaway && git -C ${HOME}/rw commit -qam probe && git worktree remove ${HOME}/rw && ${DELETE}`,
+      `git worktree move ${HOME}/rw ${HOME}/rw2 && ${DELETE}`,
+      `git branch -f review/5-1-throwaway HEAD && ${DELETE}`,
+      `git push . HEAD:refs/heads/review/5-1-throwaway && ${DELETE}`,
+      `sh -c 'git fetch --prune' && ${DELETE}`,
+      `${DELETE}; bash -c "git reset --hard HEAD~1"`,
+      `git update-ref -d refs/heads/review/5-1-throwaway && git fetch --prune`,
+    ]
+    await refused(beside.map((c): [string, string] => [c, UNMERGED('review/5-1-throwaway')]))
+    expect(spared).toEqual([])
+  })
+
+  test('a plain cleanup call reads as it did: a read, a listing, a worktree removed or pruned, and other local deletes leave the route on', async () => {
+    const cleanups = [
+      `git worktree remove ${HOME}/wt-review && ${DELETE}`,
+      `git worktree remove --force ${HOME}/wt-review; ${DELETE}`,
+      `git worktree prune && ${DELETE}`,
+      `git worktree list --porcelain; ${DELETE}; git branch --list 'review/*'`,
+      `git status --short && ${DELETE} && git branch -vv`,
+      `git log --oneline -3 review/5-1-throwaway; git rev-parse review/5-1-throwaway; ${DELETE}`,
+      `git for-each-ref refs/heads/review && git branch -d review/5-1-throwaway review/5-2-throwaway`,
+      `${DELETE} && git update-ref -d refs/heads/review/5-2-throwaway`,
+      `git branch -D shipped; ${DELETE}`,
+      `${DELETE}; git branch; git branch -a; git branch -r -v`,
+      `cd ${REPO} && ${DELETE}`,
+      `echo cleaning; ${DELETE} 2>&1`,
+    ]
+    for (const c of cleanups) {
+      spared.length = 0
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+      expect({ c, asked: spared.map(s => s.branch).includes('review/5-1-throwaway') }).toEqual({ c, asked: true })
+    }
+    await refused([
+      [`git worktree prune && git branch -D review/10-throwaway`, ONLY_COPY('review/10-throwaway')],
+      [`git status; git branch -D review/7-a-throwaway; git branch -D review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+      [`git worktree remove ${HOME}/wt-review && git branch -D review/9-throwaway`, 'delete the branch review/9-throwaway, which a worktree still has checked out'],
+    ])
+  })
+
+  const UNNAMED = 'delete branches the command does not name, and whether their work is merged could not be told'
+  test('a git command xargs or find hands its words turns the route off for the whole call, whatever the command is', async () => {
+    spared.length = 0
+    await refused([
+      [`echo HEAD | xargs git log --oneline; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`echo x | xargs git status && ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`${DELETE}; git for-each-ref --format='%(refname)' | xargs -n1 git rev-parse`, UNMERGED('review/5-1-throwaway')],
+      [`echo x | xargs git worktree prune; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`find . -maxdepth 0 -exec git status {} + ; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`sh -c 'echo x | xargs git status' && ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('a local branch delete that gets names from outside its own words (xargs, find, standard input, HEAD) is refused as one that does not name its branches, merged names and review names alike', async () => {
+    spared.length = 0
+    await refused([
+      ['echo feature | xargs git branch -D review/8-throwaway', UNNAMED],
+      ['echo feature | xargs rtk git branch -D review/8-throwaway', UNNAMED],
+      ['echo feature | xargs git branch -D review/5-1-throwaway', UNNAMED],
+      ['echo feature | xargs git branch -D shipped', UNNAMED],
+      ['echo feature | xargs -n1 git branch -d shipped also-shipped', UNNAMED],
+      ['git branch --merged | xargs git branch -d', UNNAMED],
+      ['echo refs/heads/feature | xargs git update-ref -d', UNNAMED],
+      ['echo x | xargs git update-ref -d refs/heads/shipped', UNNAMED],
+      ['echo refs/heads/feature | xargs git update-ref -d refs/tags/v1', UNNAMED],
+      [`sh -c 'echo feature | xargs git branch -D shipped'`, UNNAMED],
+      ['find . -maxdepth 0 -exec git branch -D shipped {} +', UNNAMED],
+      ['git branch -D shipped; echo feature | xargs git branch -D also-shipped', UNNAMED],
+      [`printf 'delete refs/heads/feature\\n' | git update-ref --stdin`, UNNAMED],
+      ['git update-ref --stdin -z < deletes.txt', UNNAMED],
+      ['git update-ref -d --stdin', UNNAMED],
+      ['git update-ref -d HEAD', UNNAMED],
+      ['git update-ref -m cleanup -d HEAD', UNNAMED],
+      [`git update-ref -d HEAD; ${DELETE}`, UNNAMED],
+    ])
+    expect(spared).toEqual([])
+    await refused([
+      ['git branch -D @{-1}', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D review/8-throwaway @{-1}', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D @{-1}; git branch -D review/8-throwaway', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D $(git branch --merged)', 'delete the branch $(git branch --merged), and whether its work is merged could not be told'],
+    ])
+    await passes(['echo x | xargs git branch --list', 'echo origin/x | xargs git branch -dr', 'echo x | xargs echo git branch -D shipped', 'git branch -D shipped also-shipped', 'git update-ref -d refs/tags/v1'])
+  })
+
+  const REVIEW_8 = 'git branch -D review/8-throwaway'
+  test('the route is on only when every program in the call is on the short list: inline code, a wrapper, a runner, a shell string or any other program beside the delete turns it off', async () => {
+    spared.length = 0
+    const off = [
+      `python3 -c 'import subprocess; subprocess.run(["git", "branch", "-D", "review/8-throwaway"] + names)'`,
+      `python3 -c 'import os; os.system("git branch -D review/8-throwaway " + name)'`,
+      `python3 - <<'EOF'\nimport subprocess\nsubprocess.run(["git", "branch", "-D", "review/8-throwaway"] + names)\nEOF`,
+      `node -e 'require("child_process").execSync("git branch -D review/8-throwaway " + n)'`,
+      `perl -e 'system("git branch -D review/8-throwaway")'`,
+      `ruby -e 'system("git branch -D review/8-throwaway #{n}")'`,
+      `bash -c '${REVIEW_8}'`,
+      `sh -c '${REVIEW_8}'`,
+      `eval '${REVIEW_8}'`,
+      `chronic ${REVIEW_8}`,
+      `frobnicate ${REVIEW_8}`,
+      `noglob ${REVIEW_8}`,
+      `timeout 5 ${REVIEW_8}`,
+      `env ${REVIEW_8}`,
+      `sudo ${REVIEW_8}`,
+      `rtk proxy ${REVIEW_8}`,
+      `rtk proxy '${REVIEW_8}'`,
+      `rtk err ${REVIEW_8}`,
+      `rtk summary ${REVIEW_8}`,
+      `rtk chronic ${REVIEW_8}`,
+      `chronic rtk ${REVIEW_8}`,
+      `rtk ls; rtk ${REVIEW_8}`,
+      `rtk git fetch --prune; rtk ${REVIEW_8}`,
+      `command ${REVIEW_8}`,
+      `nice ${REVIEW_8}`,
+      `rtk proxy 'git status'; ${REVIEW_8}`,
+      `time ${REVIEW_8}`,
+      `echo x | xargs git status; ${REVIEW_8}`,
+      `$CMD ${REVIEW_8}`,
+      `$CMD; ${REVIEW_8}`,
+      `"$TOOL" x; ${REVIEW_8}`,
+      `./cleanup.sh; ${REVIEW_8}`,
+      `rm .git/refs/heads/shipped; ${REVIEW_8}`,
+      `make clean; ${REVIEW_8}`,
+      `ls; ${REVIEW_8}`,
+      `gh pr list; ${REVIEW_8}`,
+      `cat notes.txt | head -3; ${REVIEW_8}`,
+      `echo x | tee log.txt; ${REVIEW_8}`,
+      `echo $(frobnicate); ${REVIEW_8}`,
+      `B=$(frobnicate); ${REVIEW_8}`,
+      `source ./x.sh; ${REVIEW_8}`,
+      `alias g=git; ${REVIEW_8}`,
+      `trap '${REVIEW_8}' EXIT`,
+      `/tmp/bin/echo hi; ${REVIEW_8}`,
+      `sort -o .git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --output=.git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --out=.git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --o .git/refs/heads/shipped names; ${REVIEW_8}`,
+      `git branch | sort -uo .git/refs/heads/shipped; ${REVIEW_8}`,
+      `sh -c 'git status' && ${REVIEW_8}`,
+      `${REVIEW_8}; sh -c 'echo done'`,
+      `{ ${REVIEW_8}; }`,
+      `if git rev-parse -q --verify review/8-throwaway; then ${REVIEW_8}; fi`,
+      `echo feature | xargs chronic ${REVIEW_8}`,
+      `echo feature | xargs op run -- ${REVIEW_8}`,
+      `echo feature | xargs mise exec -- ${REVIEW_8}`,
+      `echo feature | parallel ${REVIEW_8}`,
+      `echo feature | /usr/bin/xargs chronic ${REVIEW_8}`,
+      `echo feature | gxargs chronic ${REVIEW_8}`,
+      `echo feature | "xargs" chronic ${REVIEW_8}`,
+      `echo feature | xa""rgs chronic ${REVIEW_8}`,
+      `echo feature | x\\args chronic ${REVIEW_8}`,
+      `echo feature | xar\\\ngs chronic ${REVIEW_8}`,
+      'echo feature | xargs -n1 chronic git update-ref -d refs/heads/review/8-throwaway',
+      `find . -maxdepth 0 -exec chronic ${REVIEW_8} {} +`,
+      `find . -maxdepth 0 -okdir chronic ${REVIEW_8} {} \\;`,
+      `find . -name x; ${REVIEW_8}`,
+      `sh -c 'echo feature | xargs chronic ${REVIEW_8}'`,
+      `bash -c "echo feature | parallel ${REVIEW_8}"`,
+      `echo feature | xargs chronic git status; ${REVIEW_8}`,
+      `${REVIEW_8}; echo feature | parallel chronic git branch -D`,
+    ]
+    const wrong: string[] = []
+    for (const c of off) {
+      const r = await bash(c)
+      if (r !== UNMERGED('review/8-throwaway')) wrong.push(`${r ?? 'RUNS'} <= ${c}`)
+    }
+    expect(wrong).toEqual([])
+    expect(spared).toEqual([])
+    await passes(['chronic git branch -D review/12-throwaway', 'echo x | parallel echo done; git branch -D review/12-throwaway', `python3 -c 'import os; os.system("git branch -D shipped")'`])
+  })
+
+  test('the plain shapes of a cleanup still go: the delete alone, after a cd, with -C, two in one call, and beside echo, printf, true or a reader of what git printed', async () => {
+    const plain = [
+      'git branch -D review/8-1-throwaway',
+      `cd ${REPO} && git branch -D review/8-1-throwaway`,
+      `git -C ${REPO} branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway && git branch -D review/8-2-throwaway',
+      'git branch -D review/8-1-throwaway; git branch -D review/8-2-throwaway',
+      'echo cleaning up; git branch -D review/8-1-throwaway',
+      'git branch -D review/8-1-throwaway; echo "no xargs here"',
+      `printf 'done\\n'; git branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway || true',
+      ': ; git branch -D review/8-1-throwaway',
+      'git branch -D review/8-1-throwaway 2>&1 | tail -3',
+      `git branch --list 'review/*' | grep throwaway | wc -l; git branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway; git branch | grep review | head -5 | sort',
+      'git branch -D review/8-1-throwaway; git branch | sort -r',
+      `(cd ${REPO} && git branch -D review/8-1-throwaway)`,
+      'B=review/8-1-throwaway; git branch -D review/8-1-throwaway',
+      'rtk git branch -D review/8-1-throwaway',
+      `cd ${REPO} && rtk git branch -D review/8-1-throwaway`,
+      'rtk git worktree list; rtk git branch -D review/8-1-throwaway && rtk git branch -D review/8-2-throwaway',
+    ]
+    for (const c of plain) {
+      spared.length = 0
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+      expect({ c, asked: spared.map(s => s.branch).includes('review/8-1-throwaway') }).toEqual({ c, asked: true })
+    }
+    await refused([
+      ['echo cleaning; git branch -D review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -D review/7-a-throwaway 2>&1 | tail -3; git branch -D review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+    ])
+  })
+
+  test('a push that deletes and is handed words by xargs or find is refused as one that does not name its branches, and a push that deletes nothing is judged as before', async () => {
+    spared.length = 0
+    await refused([
+      ['echo feature | xargs git push origin --delete shipped', UNNAMED],
+      ['echo feature | xargs -n1 git push origin --delete shipped also-shipped', UNNAMED],
+      ['echo feature | xargs git push origin :shipped', UNNAMED],
+      ['echo feature | xargs git push -d origin shipped', UNNAMED],
+      ['echo feature | xargs git push origin --delete refs/tags/v1', UNNAMED],
+      ['echo feature | xargs git push origin :refs/tags/v1', UNNAMED],
+      ['echo feature | xargs git push origin --delete review/5-1-throwaway', UNNAMED],
+      ['find . -maxdepth 0 -exec git push origin --delete shipped {} +', UNNAMED],
+      [`sh -c 'echo feature | xargs git push origin --delete shipped'`, UNNAMED],
+      ['git push origin --delete shipped; echo feature | xargs git push origin --delete also-shipped', UNNAMED],
+      ['echo x | xargs git push origin --force', 'force push'],
+      ['echo x | xargs git push origin --delete +shipped', 'force push'],
+      ['git push origin --delete feature', UNMERGED('feature')],
+    ])
+    expect(spared).toEqual([])
+    await passes([
+      'echo feature | xargs git push origin',
+      'echo main | xargs git push origin HEAD',
+      'echo x | xargs git push -u origin feature',
+      'git push origin --delete shipped',
+      'git push origin :shipped also-shipped',
+      'git push origin --delete refs/tags/v1',
+    ])
+  })
+
+  test('a git update-ref -d whose reference the command does not spell is refused as one that names no branch, and one that spells a branch, a tag or a remote reference is judged as before', async () => {
+    spared.length = 0
+    await refused([
+      ['git update-ref -d "$REF"', UNNAMED],
+      ['git update-ref -d $REF', UNNAMED],
+      ['for r in $(git for-each-ref --format="%(refname)" refs/heads/review); do git update-ref -d "$r"; done', UNNAMED],
+      ['git update-ref -d $(git symbolic-ref HEAD)', UNNAMED],
+      ['git update-ref -d `git symbolic-ref HEAD`', UNNAMED],
+      ['git update-ref -d "refs/$KIND/x"', UNNAMED],
+      ['git update-ref -d refs/{heads,tags}/x', UNNAMED],
+      ['git update-ref -d refs/*/feature', UNNAMED],
+      ['git update-ref --no-deref -d "$REF"', UNNAMED],
+      ['git update-ref -m cleanup -d "$REF"', UNNAMED],
+      ['git update-ref -d "$REF" refs/heads/shipped', UNNAMED],
+      [`git -C ${REPO} update-ref -d "$REF"`, UNNAMED],
+      [`sh -c 'git update-ref -d "$1"' _ refs/heads/feature`, UNNAMED],
+      [`git update-ref -d "$REF"; ${REVIEW_8}`, UNNAMED],
+      ['git update-ref -d "refs/heads/$B"', 'delete the branch $B, and whether its work is merged could not be told'],
+      ['git update-ref -d refs/heads/feature "$OLD"', UNMERGED('feature')],
+    ])
+    expect(spared).toEqual([])
+    await passes([
+      'git update-ref -d "refs/tags/$T"',
+      'git update-ref -d "refs/remotes/origin/$B"',
+      'git update-ref -m "drop (old)" -d refs/heads/shipped',
+      'git update-ref -d refs/heads/shipped "$OLD"',
+      'git update-ref "$REF" main',
+      'git update-ref -d refs/heads/shipped',
+      'T=$(mktemp -d); cd "$T" && git init -q && git update-ref -d "$REF"',
+      'T=$(mktemp -d); cd "$T" && git init -q && git branch -D "$B"',
+    ])
+  })
 })

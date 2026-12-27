@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse deleting a branch on GitHub while an open pull request is based on it
 # (claude-config#1723).
 #
@@ -64,19 +65,7 @@
 payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 
 payload="$(cat)"
-# Every Bash call passes through here, and nearly none can delete a branch: answer those at once,
-# before anything is loaded. What can: a DELETE method, a --delete or --delete-branch, a short flag
-# cluster holding d (git push -d, gh pr merge -sd), or a refspec that is a bare :branch, or any
-# GraphQL call, whose deleteRef can sit in a query file the command only names (#1758). A backslash
-# closes a word too: in a tool input sent as one JSON string the command's last word is followed by
-# an escaped quote, and a bare :branch there passed unread (claude-config#2057). A word written
-# across a backslash and line break is in the payload in two pieces, so a payload that holds that
-# pair, by any way JSON spells it, is not answered here (claude-config#3739).
 fast_re='(^|[[:space:]"'"'"'])(-[A-Za-z]*d|\+?:[A-Za-z0-9_./-]+)([[:space:]"'"'"'\\]|$)'
-# A pair of braces the shells expand makes each of those words in a payload that holds none of
-# them (`git push origin --del{ete,ete} x`, `gh pr merge 7 -{d,s}`, claude-config#5178), so a
-# payload holding one is read. Which payload holds one is lib/brace-pair.sh's to say, loaded from
-# this file's own folder.
 case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
 # shellcheck source=lib/brace-pair.sh
 { . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
@@ -126,8 +115,6 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 . "$HOOK_DIR/lib/stacked-prs.sh" 2>/dev/null || cannot_read "$HOOK_DIR/lib/stacked-prs.sh, which lists them, could not be loaded"
 command -v python3 >/dev/null 2>&1 || cannot_read "python3 is not on PATH, and the command's words are read with it"
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
-# parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).

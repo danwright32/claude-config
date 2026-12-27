@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that breaks one of the hard rules of the global CLAUDE.md
 # that the command's own words show, before it runs, and name the form to write
 # (claude-config#5333).
