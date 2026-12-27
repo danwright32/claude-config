@@ -228,3 +228,18 @@ test('None ticked beside a job records nothing and hands back one question that 
   await ask($, again)
   expect(answers(w).slice(3).map(l => l.chose)).toEqual(['keep', 'keep'])
 })
+
+test('where the question that settles None ticked beside a job cannot be kept, none is handed over: nothing is recorded and the batch is asked again (#5794)', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  const call = callIn(await batch($, { bigger: [], why: WHY }))
+  w.ctl.answer = 'None of these: keep each as built (Recommended), Making report 2 faster'
+  w.ctl.whileOpen = () => void (w.ctl.stateFails = true)
+  const told = said(await ask($, call))
+  w.ctl.whileOpen = undefined
+  w.ctl.stateFails = false
+  expect(told).toContain('Dan ticked None as well as Making report 2 faster, so nothing is recorded')
+  expect(told).toContain('Tell him the two cannot both stand, then ')
+  expect(told).not.toContain('Ask him now which he meant')
+  expect(answers(w)).toEqual([])
+  expect((await end($, w)).block).toContain(`ask them together: call ${BATCH}`)
+})

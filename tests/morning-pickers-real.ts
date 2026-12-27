@@ -42,11 +42,16 @@ const world = async () => {
     clock: { now: async () => 1, after: () => undefined },
     ui: { log: (t: string) => void drawn.push(t), toast: async (t: string) => void texts.push(t) },
   }
-  const breaks = { state: false }
+  const breaks = { state: false, keeping: false }
   const get = $.state.get
   $.state.get = async r => {
     if (breaks.state && r.plugin === 'scope-modes') throw new Error('the state is gone')
     return get(r)
+  }
+  const set = $.state.set
+  $.state.set = async (r, v) => {
+    if (breaks.keeping && r.key === 'morningRows') throw new Error('the state is full')
+    return set(r, v)
   }
   const answered: string[] = []
   const settled: string[] = []
@@ -298,6 +303,14 @@ for (const [how, answer] of [
   check('where the rows kept cannot be read after a reload, the tool says so and that they are still owed, never that there was no morning', /^The rows this session's morning holds could not be read \(the state is gone\), so no picker was built or handed back and every row is still owed to Dan\./.test(unread.deny ?? ''), unread.deny ?? unread.result)
   w.breaks.state = false
   check('and they are built once it can', (await w.build({ rows }, 'r9')).deny === undefined)
+}
+
+{
+  const w = await world()
+  w.breaks.keeping = true
+  await w.morning()
+  const r = await w.build({ rows }, 'r10')
+  check('where the rows cannot be kept, the morning still asks them, and the debug log says a reload would lose them', r.deny === undefined && handedIn(r.result)?.questions.length === 1 && w.drawn.some(t => t.includes("the morning's rows could not be kept in this session's state (the state is full)")), `${r.deny ?? ''} ${w.drawn.join(' ')}`)
 }
 
 console.log(`SUITE-RESULT passed=${pass} failed=${fail}`)
