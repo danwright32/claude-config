@@ -46,7 +46,7 @@
 {"id": "f-s41", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "python3 - <<'EOF'\nimport os\nprint(os.environ)\nEOF"}
 {"id": "f-s42", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "node -e 'console.log(process.env)'"}
 {"id": "f-s43", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "gh api user --jq env"}
-{"id": "f-s50", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "declare -p | cut -d= -f1"}
+{"id": "f-s50", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "declare -p | cut -d= -f1"}
 {"id": "f-s51", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "compgen -e"}
 {"id": "f-s67", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "typeset +"}
 {"id": "f-s52", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "declare -p PATH"}
@@ -136,6 +136,8 @@
 {"id": "f-s137", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "jq -n 1; { j''q .; } < .env"}
 {"id": "f-s138", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "env --version > /dev/null; e''nv > o.txt"}
 {"id": "f-s139", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env; > sorted.txt sort names.txt"}
+{"id": "f-s140", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "set | cut -f1 -d="}
+{"id": "f-s141", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "typeset -p 2>/dev/null | cut -d '=' -f 1 | sort"}
 // A quiet grep's output is the env file's name or a count, and the command it feeds prints the file.
 {"id": "r-s01", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env .env.local | xargs cat"}
 {"id": "r-s02", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat $(grep -l KEY .env .env.local)"}

@@ -578,11 +578,6 @@ const dumpsEveryVariable = (words: string[]): boolean => {
   if (head === 'export') return flags.every(f => f === '-p')
   return (head === 'declare' || head === 'typeset') && flags.every(f => /^-[^fF]*$/.test(f))
 }
-const CUT_TO_NAMES = /^(?:\/usr\/bin\/)?cut (?:-s )?(?:-d ?= -f ?1|-f ?1 -d ?=)(?: -s)?$/
-const feedsOnlyACutToNames = (c: Read, read: Read[]): boolean => {
-  const next = read[read.indexOf(c) + 1]
-  return !!next?.pipedFrom && same(next.pipedFrom, c.words) && CUT_TO_NAMES.test(withoutRedirects(next.words).join(' '))
-}
 
 const JQ_TAKES_TWO = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile'])
 const JQ_TAKES_ONE = new Set(['--indent', '-L', '--library-path'])
@@ -1020,7 +1015,7 @@ export const blockedCommand = (cmds: readonly (string[] | Read)[], raw: string, 
       if (v) return v
     }
     if (head === 'env' && withoutRedirects(args).every(a => a.startsWith('-'))) return EVERY_VARIABLE
-    if (dumpsEveryVariable(words) && !feedsOnlyACutToNames(c, read)) return EVERY_VARIABLE
+    if (dumpsEveryVariable(words)) return EVERY_VARIABLE
     const filter = head === 'jq' ? jqFilter(args) : head === 'gh' ? ghJqFilter(args) : undefined
     const byJq = filter === undefined ? undefined : printedByJq(filter)
     if (byJq) return byJq

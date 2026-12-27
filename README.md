@@ -18839,7 +18839,8 @@ file standing where a command's name should be, which is how mod-kit's reader ha
 too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an array
 of the names pass). And a command that prints the whole environment is refused in every session,
 the main one included (#4762): a `declare`, `typeset`, `export` or `set` that names no variable
-(sent to a file or piped on included, all but one piped straight into `cut -d= -f1`), `jq` or
+(sent to a file or piped on included, one piped into `cut -d= -f1` too, since that cut leaves
+the later lines of a value that spans lines in), `jq` or
 `gh --jq` naming `env` or `$ENV` (one variable by name passes unless its name is a secret's, and
 so do its names, their count, whether it has one, and the field `env` read by its name,
 `{name, env}`), python printing `os.environ` and node printing `process.env` (handed as `env` to
@@ -18850,8 +18851,8 @@ call's own argument (its length passes, and so does a check of whether it is set
 jq code is read with its strings and comments masked, and node's regular expressions too, so the
 words inside one count for nothing and a quote inside one hides no code. The text that refusal
 hands the session names what to run instead, `typeset +` in zsh or `compgen -e` in bash, never
-`declare -p | cut -d= -f1`, which `env-print-gate.sh` refuses from an agent because cut leaves the
-later lines of a value in. The blocked card on screen keeps the sentence settled with Dan on
+`declare -p | cut -d= -f1`, which this guard refuses in every session and `env-print-gate.sh`
+refuses from an agent. The blocked card on screen keeps the sentence settled with Dan on
 2026-10-03 for every refusal, and so does the text of a refusal that has no card (a call with no
 id, whose row shows the text). What still passes: a check that an env file exists, a listing of
 the files, a count or a yes or no from grep (#5329), also through a variable the call set to the
