@@ -23134,8 +23134,9 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    name begins `review/` and ends `-throwaway`, no worktree has it checked out, and its last commit
    is on another branch, on this Mac or on a remote as this Mac last fetched it. Nothing else in
    the same call may be able to move or drop that other branch, local or remote: beside the delete
-   the call may hold only git commands that read (`git status`, `git log`, a listing of branches
-   or worktrees), `git worktree remove` or `prune`, and deletes of other branches on this Mac,
+   the call may hold only a short list of git commands that read (`git status`, `git log`, a plain
+   listing of branches or worktrees), `git worktree remove` or `prune`, and deletes of other
+   branches on this Mac,
    and a branch one of those deletes does not count as holding the commit. With any other git
    command in the call (a fetch, a reset, a rebase, a commit, one the guard does not know), a
    review branch is judged as any other branch is. So two review branches holding the same commit
