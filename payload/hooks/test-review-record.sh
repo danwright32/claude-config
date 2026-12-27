@@ -300,6 +300,40 @@ record('handed', '--transcript', ts)
 add(ts, [NOTICE('p2'), json.dumps(side), assistant()])
 said("a subagent's line marked as typed is not Dan typing in this conversation", earlier(ts), ('none', 'handed'))
 
+
+def queued_attachment(kind='human', mode='prompt', sidechain=False, what='queued_command'):
+    attachment = {'type': what, 'commandMode': mode, 'delivery_id': 'd1', 'origin': {'kind': kind}, 'prompt': 'one more thing', 'source_uuid': 'u1', 'timestamp': '2026-12-27T05:00:00.000Z'}
+    if kind == 'human':
+        attachment['humanTurn'] = True
+    return json.dumps({'type': 'attachment', 'isSidechain': sidechain, 'sessionId': 's', 'uuid': 'a1', 'parentUuid': 'u0', 'timestamp': '2026-12-27T05:00:00.000Z', 'attachment': attachment})
+
+
+tq = transcript('queued', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', tq)
+add(tq, [NOTICE('p2'), assistant('Bash'), queued_attachment(), user('p2'), assistant()])
+said('a message Dan typed while a woken turn was running, kept only as a queued command attachment, is him typing: the earlier review is not reached back to from that turn', earlier(tq), ('none', None))
+code, out, err = record('answered', '--transcript', tq)
+check('and the last step there marks nothing, and says so (queued command attachment)', None if code == 0 and 'nothing to mark' in out.lower() and not os.path.exists(ANSWERED(tq)) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(tq))))
+add(tq, [NOTICE('p3'), assistant()])
+said('nor from a turn woken after it (queued command attachment)', earlier(tq), ('none', None))
+code, out, err = record('answered', '--transcript', tq)
+check('where the last step still marks nothing (queued command attachment)', None if code == 0 and 'nothing to mark' in out.lower() and not os.path.exists(ANSWERED(tq)) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(tq))))
+for what, line in (
+    ("a task notification's queued command attachment", queued_attachment(kind='task-notification', mode='task-notification')),
+    ("another session's queued command attachment", queued_attachment(kind='peer')),
+    ("a subagent's queued command attachment marked human", queued_attachment(sidechain=True)),
+    ('an attachment of another type marked human', queued_attachment(what='hook_additional_context')),
+):
+    tk = transcript('queued-other', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+    record('handed', '--transcript', tk)
+    add(tk, [NOTICE('p2'), assistant('Bash'), line, user('p2'), assistant()])
+    said('%s is not Dan typing: the earlier review can still be answered' % what, earlier(tk), ('none', 'handed'))
+    os.remove(HANDED(tk))
+tb = transcript('queued-before', [DAN('p1'), assistant('Edit'), queued_attachment(), user('p1'), assistant()])
+record('handed', '--transcript', tb)
+add(tb, [NOTICE('p2'), assistant()])
+said("a message Dan typed in the hand over's own turn before that turn's last line came before the hand over, and does not end it", earlier(tb), ('none', 'handed'))
+
 tn = transcript('0a1b2c3d-woken', [DAN('p1'), assistant('Edit'), user('p1'), assistant()], folder=os.path.join(work, 'projects-woken', '-Users-somebody-repo'))
 record('handed', '--transcript', tn)
 add(tn, [NOTICE('p2'), assistant()])

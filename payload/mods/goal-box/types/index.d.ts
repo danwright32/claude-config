@@ -92,12 +92,24 @@ declare module 'claude-code' {
       /**
        * #3843: a review found handed over and not answered at a turn's end of the main conversation
        * since Dan last typed a message. `now`: found at the latest end of the turn still current.
-       * `earlier`: found at the end of a turn that has since passed. `at`: when the oldest review
-       * still standing was handed over, in ms, by which the record's word that an earlier review
-       * is answered is matched to it (#5039). Null when neither, once he types, and once that
-       * review is on record as answered.
+       * `earlier`: found at the end of a turn that has since passed. `at`: when the review that
+       * holds was handed over, in ms, by which the record's word that an earlier review is
+       * answered is matched to it (#5039). While only `now` stands it is the hand over on record
+       * at the latest end of the turn still current, so a newer hand over within that turn takes
+       * the older one's place; once `earlier` stands it is the oldest such review's and a later
+       * turn's hand over does not move it. Null when neither, once he types, and once that review
+       * is on record as answered.
        */
       reviewOpen: { earlier: boolean; now: boolean; at?: number } | null
+      /**
+       * #5039: the met /goal whose own prompt was held over a review found unanswered. `turn`:
+       * held at an end of the turn still current, where a later end of that turn that finds the
+       * review answered sends it. `typed`: the review was an earlier turn's, or that turn passed
+       * with it still standing, so the prompt waits for a message Dan types whatever becomes of
+       * the review (his answer of 2026-11-28: "Hold it until I type"). Null once he types, and
+       * once the turn passes with no review standing.
+       */
+      metHeld: { id: string; until: 'turn' | 'typed' } | null
       /**
        * #3843: why the review's record could not be read at a turn's end of the main conversation
        * since Dan last typed a message; null when every reading since came back, once a prompt

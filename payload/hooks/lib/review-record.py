@@ -110,14 +110,19 @@ def _lines_from_end():
     return module.lines_from_end
 
 
-def _main_user_line(raw):
+def _main_line(raw):
     try:
         obj = json.loads(raw.decode("utf-8", "replace"))
     except Exception:
         return None
-    if not isinstance(obj, dict) or obj.get("type") != "user" or obj.get("isSidechain") is True:
+    if not isinstance(obj, dict) or obj.get("isSidechain") is True:
         return None
     return obj
+
+
+def _main_user_line(raw):
+    obj = _main_line(raw)
+    return obj if obj is not None and obj.get("type") == "user" else None
 
 
 def turn_of(transcript):
@@ -142,6 +147,11 @@ def typed_by_dan(obj):
     return isinstance(origin, dict) and origin.get("kind") in DANS_KINDS
 
 
+def queued_by_dan(obj):
+    attachment = obj.get("attachment")
+    return obj.get("type") == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command" and typed_by_dan(attachment)
+
+
 def untyped_since(transcript, recorded):
     marks = DANS_MARKS + (recorded.encode("ascii", errors="strict"),) if PLAIN_TURN.match(recorded) else None
     try:
@@ -150,8 +160,12 @@ def untyped_since(transcript, recorded):
             for raw in reader(f, [0]):
                 if marks is not None and not any(mark in raw for mark in marks):
                     continue
-                obj = _main_user_line(raw)
+                obj = _main_line(raw)
                 if obj is None:
+                    continue
+                if queued_by_dan(obj):
+                    return False
+                if obj.get("type") != "user":
                     continue
                 if obj.get("promptId") == recorded:
                     return True
