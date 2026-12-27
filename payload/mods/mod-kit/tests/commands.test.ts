@@ -2844,6 +2844,13 @@ describe('the commands a lone & puts in the background (#3770)', () => {
     expect(bg("bash -c 'p1 &'")).toEqual(['p1'])
     expect(bg('p1 $(p2) &')).toEqual(['p2', 'p1'])
   })
+  test('#5800: a reading added for a command a lone & ends is marked as that command is, and one added for a command that is not is left unmarked', () => {
+    const marks = (cmd: string) => pipeline(cmd).map(c => `${c.second ? 'added ' : ''}${c.words.join(' ')}${c.background ? ' &' : ''}`)
+    expect(marks('noglob bash x.sh &')).toEqual(['noglob bash x.sh &', 'added bash x.sh &'])
+    expect(marks('noglob bash x.sh & noglob bash y.sh')).toEqual(['noglob bash x.sh &', 'noglob bash y.sh', 'added bash x.sh &', 'added bash y.sh'])
+    expect(marks('source /dev/stdin < x.sh &')).toEqual(['source /dev/stdin < x.sh &', 'added source x.sh < x.sh &'])
+    expect(marks('noglob bash x.sh; sleep 5 &')).toEqual(['noglob bash x.sh', 'sleep 5 &', 'added bash x.sh'])
+  })
   test('&&, a redirect, |&, a case clause\'s ;& and a quoted or escaped & mark nothing', () => {
     for (const cmd of ['p1 && p2', 'p1 > f 2>&1', 'p1 &> f', 'p1 |& p2', "case x in a) p1 ;& b) p2 ;; esac", "echo 'a & b'", 'echo "a & b"', 'echo a\\&b', 'p1 >&2'])
       expect(bg(cmd)).toEqual([])

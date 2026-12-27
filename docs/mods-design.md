@@ -5100,7 +5100,9 @@ form was run in a real shell by this build: the probe that would have was refuse
 that cannot read what a shell fed on its input runs, so what each form runs rests on the issues'
 own measurements and the shells' manuals.
 
-What is still not read, said so it is not claimed: a script run by its own name behind these
+What the reader still does not read, said so it is not claimed (the guard has held a script
+behind most of these since #5800, by the reading "The measured list of run forms" below
+describes): a script run by its own name behind these
 words (`noglob ./x.sh`, `- tools/x.sh`), and any command behind them that is no shell and no
 interpreter; a process substitution that is anything but a plain `cat` of names written out, one
 handed to python or node, one feeding a group (`{ bash; } < <(cat x.sh)`), and zsh's `=( )` fed
@@ -5109,9 +5111,9 @@ on standard input (`zsh < =(cat x.sh)`), whose words the reader splits; a
 never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
 one command, or 256 readings or 131,072 characters of filled lines for a call, which a script
 of 20,000 characters reaches at its seventh filling; what a filled
-line writes itself, read by the write reader from the line as typed alone, so a text a loop word
-makes a shell read (`for f in -s; do bash $f <<'EOF'` with a write in the heredoc) is read only
-for the scripts it runs; a git move, a typed array and every other reading of the register,
+line writes itself, read by the write reader from the line as typed alone (but, since #5800,
+where a loop word makes a shell read a text: `for f in -s; do bash $f <<'EOF'` with a write in
+the heredoc is held); a git move, a typed array and every other reading of the register,
 which see the line as typed; a script behind one of these forms with a `cd` after it on the
 same line; and a script after a `cd` to a folder only a value names. Three the third lessons
 review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
@@ -5121,29 +5123,81 @@ mark on an added reading. Beside them, found while measuring those: a `cd` insid
 that the list "Where each reading is placed" above marks wrong: the `cd` after the command
 named earlier in this paragraph, two that later reviews named, and six found by printing
 the list. Main makes no second reading, so each is a hold this build misses or adds
-beside main's, never one of main's holds lost.
+beside main's, never one of main's holds lost. Since #5800 the guard holds a script behind
+every one of these, and the write a loop feeds a shell from a heredoc, and the `&` mark is
+carried: the next two parts say how.
 
-**Two sourcing forms read since #5800, 2026-12-26.** Main read neither, and each ran unasked
-around a script that writes a screen file (measured in the guard's test world; the issue's own
-probe saw each run in a real shell).
+**The measured list of run forms (#5800, 2026-12-27).** `payload/mods/mod-kit/tests/run-forms.ts`
+is the list of the ways bash and zsh run a script, measured and never written by hand, with a
+byte copy in the design round guard's tests.
 
-- `builtin source x.sh` and `builtin . x.sh`. The reader gives the command as typed, as it did.
-  The guard reads the file as an added script (rules.ts `sourcedBehindBuiltin`): `scriptsRunIn`
-  reads the command once in its first pass, exactly as main does, and once more among the
-  second readings, where the file is found.
-- A file `source` or `.` is fed on the standard input it is handed by name
-  (`source /dev/stdin < x.sh`, `. /dev/fd/0 < x.sh`, `cat x.sh y.sh | source /dev/stdin`,
-  `builtin source /dev/stdin < x.sh`). The reader gives the command as typed, still marked as
-  running text it cannot read, then one second reading for each file, the file's name standing
-  where the name of standard input stood, with that name in `behind` (commands.ts `emit`,
-  `fedSources`). A text fed there (a heredoc, a here-string) is read as it was, and adds nothing.
+- **How it is made.** `tools/run-forms.py --write` builds 4,455 forms: every builtin and reserved
+  word bash 3.2.57 and zsh 5.9 list for themselves in front of a run, every option letter and
+  name each lists for bash, sh and zsh, and the parts written out in that file (feeds, sources,
+  shapes, startup files, placings, loops, marks, texts). It runs each as a `-c` text in each
+  shell inside a throwaway folder fenced by `sandbox-exec`, where `tools/writes.sh` adds the
+  folder it ran in to a log, and it stops unless a write outside the folder is refused first.
+  1,819 forms ran the script in one shell or both, and 2,636 in neither.
+- **Who runs it.** Dan. Auto mode refuses a session's run of it, twice so far, so the list is
+  measured again only when he runs it. `--same-forms` tells whether the shells here still build
+  the forms the list holds; no suite runs it yet, for the same reason.
+- **The nine runs stopped at the limit**, all in zsh, named and judged in mod-kit's
+  `tests/run-forms.test.ts`. Six ran the script again and again with no end, and are listed as
+  runs: `while bash tools/writes.sh`, `while tools/writes.sh`, and each behind `eval` and
+  `time`. Three never ran it, and are not listed: `until 'bash tools/writes.sh'`,
+  `until /dev/stdin < tools/writes.sh` and `while < tools/writes.sh`.
+- **The guard's rows** (`design-round-guard/tests/run-forms.test.ts`): every listed form, typed
+  around a script that writes a screen file, is held. On main 214 of the 1,819 ran unasked.
+- **The reader's rows** (mod-kit's `tests/run-forms.test.ts`): the reader names the script where
+  it stands for 1,586 forms (a shell's script, a file run by its own name, a file sourced), says
+  it cannot read what runs for 75, and shows neither for 158, which the test lists by name so a
+  form joining or leaving them fails it. Those 158 are the forms only the guard reads: loops,
+  which the guard fills, the wrong placings of the list above, and the words and feeds below.
 
-Both are added readings, so the script is judged for what it writes and never lets a line run:
-`builtin source tools/counts.sh app/page.tsx` is held on main and here, where
-`source tools/counts.sh app/page.tsx` runs. A `/bin/bash -n` check beside either is read as a
-run of the checked script, as main reads it beside any `source`. Still not read: `source` behind
-`noglob` or `nocorrect`, which is no shell and no interpreter (`noglob source x.sh`), and
-`source` handed another descriptor (`source /dev/fd/3 3< x.sh`).
+**How the guard holds what the reader does not show** (rules.ts `scriptsRunIn`). Each is an
+added reading, so a script found this way is judged for what it writes and never lets a line run.
+
+- **A word left standing in front** (`noglob`, `nocorrect`, zsh's `-`, `builtin`, `coproc`): the
+  command behind it is read once more as a line of its own, in that command's folder, at most 256
+  times a call (`behindLeftStanding`). So `noglob tools/x.sh`, `builtin command bash x.sh`,
+  `builtin source x.sh` and `coproc x.sh` are read as the command behind is.
+- **A line the guard cannot tie down**: a command the reader marks unread (`eval`, a text a value
+  spells), a shell with no script and no text or one fed what the reader cannot read
+  (`exec < x.sh; bash`, `{ bash; } < x.sh`), a startup file (`BASH_ENV=`, `ENV=`,
+  `PROMPT_COMMAND=`, `--rcfile`, `--init-file` before the script), zsh's `emulate` with a text, a
+  script named by a value no reader follows or by a descriptor (`bash $p/x.sh`,
+  `bash /dev/fd/3 3< x.sh`), and a script `find` or `xargs` names. Every name the line spells
+  is then looked for in the folder the call starts in and each folder a command of the line
+  runs in, alone and under each folder the line names, and each one found that is a shell script
+  (by its name, or its first line) is judged as a script the line may run (`named`). At most 48
+  names, 6 folders, 256 lookups and 16 scripts a call.
+- **A script that is not where it was placed** is looked for in those folders by its own name
+  alone. This is what holds the wrong placings of the list above and a `cd` inside a plain
+  `bash -c` text: the reader's placing is as it was, and the guard finds the script anyway.
+- **A loop word that is an option, standing where a shell takes its script**
+  (`for f in -s; do bash $f <<'EOF'`, `for f in -c; do bash $f 'text'; done`) makes the shell
+  read a text. The command as the loop fills it is then judged whole, as a shell text run in the
+  line's folder, so a write typed in that text is held as it is when the option is typed.
+- **The reader's own two**: a file `source` or `.` is fed on the standard input it is handed by
+  name (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`) is given as a second reading
+  for each file (commands.ts `emit`, `fedSources`), and a reading added for a command a lone `&`
+  ends carries the `background` mark as that command does.
+
+What it costs, measured in the guard's test world against main over 5,410 lines (the 4,455 built
+forms and the lines written around them): no line held on main runs, and 921 that ran are held. 209 of
+those are built forms that run in a shell. 356 are built forms that run in neither, 250 of them an
+`eval` of words that are no command, with the script named. The rest are lines written around the
+new readings. A line that reads, lists or stages the script (`cat`, `git add`, `chmod`), with
+nothing on it the guard cannot tie down, runs as before. Two known false holds: `eval` beside a
+`cat` of such a script on one line, and `ssh host 'bash tools/x.sh'`, whose script is the other
+machine's.
+
+Still not held: a `find` that hands a shell every script a pattern matches
+(`find tools -name '*.sh' -exec bash {} \;`), since the pattern names no file, which a row pins
+as on main; and what any other filled line writes itself, which is still read from the line as
+typed. A reading added inside a substitution of a backgrounded command is not marked. The reader
+still places the readings of "Where each reading is placed" as that list says, so a direct
+write after one of them is placed as before.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was

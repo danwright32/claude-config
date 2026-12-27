@@ -2047,10 +2047,70 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
-export const sourcedBehindBuiltin = (c: RunCommand): { word: string; shell: true } | undefined => {
-  const [builtin, first, second] = c.words
-  if (builtin !== 'builtin' || c.program !== undefined || c.script !== undefined) return undefined
-  return (first === 'source' || first === '.') && second !== undefined && !second.startsWith('-') ? { word: second, shell: true } : undefined
+export const FILLED_COMMAND = 'the command, with the words its loop gives filled in,'
+const NAMED_PIECES_MAX = 48
+export const NAMED_FOLDERS_MAX = 6
+export const NAMED_LOOKUPS_MAX = 256
+export const NAMED_SCRIPTS_MAX = 16
+const LEFT_STANDING = new Set(['noglob', 'nocorrect', '-', 'builtin', 'coproc'])
+const OPENS_A_LIST = new Set(['while', 'until', 'if', 'then', 'elif', 'else', 'do', '{', '(', '!', 'time'])
+const SHELL_PROGRAM = /^(?:.*\/)?(?:ba|z|da|k)?sh$/
+const SHELL_FILE = /\.(?:sh|bash|zsh|ksh)$/i
+const SHELL_FIRST_LINE = /^#![^\n]*\b(?:ba|z|da|k)?sh\b/
+const STARTUP_SETTING = /^(?:BASH_ENV|ENV|PROMPT_COMMAND)=/
+const STARTUP_OPTION = /^--(?:rcfile|init-file)(?:=|$)/
+const OWN_INPUT = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/self\/fd\/\d+)$/
+const REDIRECT_ALONE = /^\d*(?:<<<|<<-?|<>|>>|>\||[<>]&?|&>>?)$/
+const REDIRECT_JOINED = /^\d*[<>]/
+const SETS_A_VARIABLE = /(?:^|[\s;&|(])[A-Za-z_]\w*=/
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,.\/~<>&$\{\}-]+$/
+
+export const behindLeftStanding = (c: RunCommand): string | undefined => {
+  let from = 0
+  while (from < c.words.length && LEFT_STANDING.has(c.words[from] as string)) from++
+  if (from === 0 || from === c.words.length) return undefined
+  return c.words
+    .slice(from)
+    .map(word => (PLAIN_WORD.test(word) ? word : `'${word.split("'").join("'\\''")}'`))
+    .join(' ')
+}
+
+export const runsABareShell = (c: RunCommand): boolean => {
+  if (c.program !== undefined || (c.script !== undefined && c.script.files.length > 0)) return false
+  let at = 0
+  while (at < c.words.length) {
+    const word = c.words[at] as string
+    if (OPENS_A_LIST.has(word)) at++
+    else if (REDIRECT_ALONE.test(word)) at += 2
+    else if (REDIRECT_JOINED.test(word)) at++
+    else break
+  }
+  return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string)
+}
+
+export const namesAStartupFile = (c: RunCommand): boolean => {
+  const option = c.words.findIndex(word => STARTUP_OPTION.test(word))
+  const operand = scriptOf(c)
+  return option >= 0 && (operand === undefined || c.words.indexOf(operand.word) > option)
+}
+
+export const emulatesWithText = (c: RunCommand): boolean => c.words[0] === 'emulate' && c.words.includes('-c')
+
+export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'object' && c.program !== null && 'unreadable' in c.program
+
+export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => STARTUP_SETTING.test(word)) || c.words.some(word => STARTUP_SETTING.test(word))
+
+export const namedPieces = (word: string): string[] => {
+  const pieces: string[] = []
+  for (const typed of word.split(/[\s'"]+/)) {
+    const value = /^(?:[A-Za-z_]\w*|--?[\w-]+)=/.test(typed) ? typed.slice(typed.indexOf('=') + 1) : typed
+    value.split(/\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z_]\w*|\$./).forEach((part, n) => {
+      const piece = (n === 0 ? part : part.replace(/^\/+/, '')).replace(/\/+$/, '')
+      if (piece === '' || piece === '.' || piece === '..' || piece.length > 256 || piece.startsWith('-') || /[*?[\]<>|&;(){}!\\=,]/.test(piece)) return
+      pieces.push(piece)
+    })
+  }
+  return pieces
 }
 
 const CHECK_LETTERS = 'enux'
@@ -2434,6 +2494,11 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
   const deeper: Fill[] = []
   let adding = false
   const give = (run: ScriptRun) => out.push(adding ? { ...run, added: true } : run)
+  type LooseLine = { line: string; at: string; cmds: readonly RunCommand[] }
+  const looseLines: LooseLine[] = []
+  let behindReads = 0
+  const looseRuns = new Map<string, boolean>()
+  const lostLines: LooseLine[] = []
   let modules = 0
   const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
   // The text of a file there to read, null for one not there or too large, or why it cannot be read.
@@ -2471,7 +2536,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
   }
   // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: LooseLine; back?: boolean }) => {
     // The text each file an earlier command in the line wrote from a heredoc now holds.
     const written = new Map<string, string>()
     let files: readonly { word: string; path?: string }[] | undefined
@@ -2480,25 +2545,48 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const lineStays = depth === 1 && first.some(checksSyntax) ? syntaxChecksStay(first, (await io.pipeline(line, at, true)).filter(c => !c.second), line) : () => false
     const firstStays = typed ? (c: RunCommand) => lineStays(c) && stayedAsTyped(typed, c) : lineStays
     const stays = (c: RunCommand) => !c.second && firstStays(c)
-    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined) ?? (adding ? sourcedBehindBuiltin(c) : undefined)
+    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
+    const topLine = depth === 1 && via === undefined
+    const looseLine: LooseLine = from?.loose ?? { line, at, cmds }
+    const loose = () => {
+      if (topLine && !looseLines.includes(looseLine)) looseLines.push(looseLine)
+    }
+    const lostRun = (run: { word: string; shell?: true }) => {
+      if (!topLine || /[$`*?[]/.test(run.word)) return
+      looseRuns.set(run.word, looseRuns.get(run.word) === true || run.shell === true)
+      if (!lostLines.includes(looseLine)) lostLines.push(looseLine)
+    }
     const filledAs = new Set<string>()
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
-    let wentBack = false
+    let wentBack = from?.back === true
     const read = async (c: RunCommand) => {
       const run = runOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
-      const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
+      const path = run ? scriptPath(run.word, from?.whole ?? line, folder, home, self) : undefined
+      const fillings = fillsOf(loops, c)
+      if (c.unread !== undefined || runsABareShell(c) || setsAStartupFile(c) || emulatesWithText(c) || fedUnreadably(c) || namesAStartupFile(c)) loose()
+      if (run && (OWN_INPUT.test(run.word) || c.xargs === true || c.found !== undefined || (path === undefined && fillings.length === 0))) loose()
       if (goesBack(c.words)) wentBack = true
       const lost = wentBack && via === undefined && folder === undefined ? runOf(c) : undefined
       if (lost && !/[$`]/.test(lost.word) && scriptPath(lost.word, line, folder, home, self) === undefined && !seen.has(`\n${lost.word}`)) {
         seen.add(`\n${lost.word}`)
         give({ word: lost.word, unread: scriptFolderGone(lost.word) })
       }
-      for (const fill of fillsOf(loops, c)) {
+      for (const fill of fillings) {
         const filled = filledLine(line, fill)
         if (filledAs.has(filled)) continue
         filledAs.add(filled)
-        ;(depth === 1 ? fills : deeper).push({ text: filled.length, read: () => visit(filled, at, depth, via, self, { first, stays: firstStays }) })
+        const fedAText = topLine && run?.shell === true && fill.some(([name, word]) => word.startsWith('-') && usesOf(name).test(run.word))
+        ;(depth === 1 ? fills : deeper).push({
+          text: filled.length,
+          read: async () => {
+            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: looseLine })
+            if (fedAText && !seen.has(`\n\n${filled}`)) {
+              seen.add(`\n\n${filled}`)
+              give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
+            }
+          },
+        })
       }
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
       // be read: given as unread, once for each spelling, for the guard to hold as could not check.
@@ -2506,7 +2594,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       // left as before, not read and not held: a file it sources, or whatever runs it, may set the
       // variable, and with the hold built there too this reading gave 156 of this Mac's 63,505 Bash
       // calls recorded over the 14 days to 2026-11-18 as unread, against 1 for the command itself.
-      const unset = run && path === undefined && via === undefined ? neverSetVariable(run.word, line) : undefined
+      const unset = run && path === undefined && via === undefined ? neverSetVariable(run.word, from?.whole ?? line) : undefined
       if (run && unset !== undefined && !seen.has(`${unset}\n${run.word}`)) {
         seen.add(`${unset}\n${run.word}`)
         give({ word: run.word, unread: scriptNeverSet(run.word, unset) })
@@ -2517,6 +2605,8 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         const made = written.get(path)
         const text = made ?? (await textOf(path))
         const lang: ScriptLang | undefined = run.shell ? 'shell' : (scriptLanguage(path, c.language) ?? (/\.(?:sh|bash|zsh)$/i.test(path) ? 'shell' : undefined))
+        if (text === null && /[$`]/.test(run.word)) loose()
+        else if (text === null) lostRun(run)
         if (text !== null && typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
         else if (text !== null && lang) {
           give({ word, path, lang, folder, text })
@@ -2532,11 +2622,69 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     }
     for (const c of cmds) {
       if (c.second && !adding) seconds.push(() => read(c))
-      else {
-        await read(c)
-        if (!adding && sourcedBehindBuiltin(c)) seconds.push(() => read(c))
+      else await read(c)
+      const behind = behindLeftStanding(c)
+      if (behind !== undefined && behindReads++ < ADDED_READS_MAX) {
+        const back = wentBack
+        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: looseLine, back }))
+      } else if (behind !== undefined) loose()
+    }
+  }
+  const named = async () => {
+    const pieces = new Map<string, { run: boolean; shell: boolean }>()
+    const folders = new Set<string>([cwd])
+    for (const [word, shell] of looseRuns) pieces.set(word, { run: true, shell })
+    for (const { at, cmds } of lostLines) {
+      folders.add(at)
+      for (const c of cmds) if (typeof c.folder === 'string') folders.add(c.folder)
+    }
+    for (const { line, at, cmds } of looseLines) {
+      folders.add(at)
+      for (const c of SETS_A_VARIABLE.test(line) ? await io.pipeline(line, at, true) : cmds) {
+        if (typeof c.folder === 'string') folders.add(c.folder)
+        for (const word of [...c.words, ...(c.env ?? []), ...(c.script?.files ?? [])]) for (const piece of namedPieces(word)) if (!pieces.has(piece)) pieces.set(piece, { run: false, shell: false })
       }
     }
+    const from = [...folders].filter(folder => folder !== UNPLACED && !folder.startsWith(`${UNPLACED}/`)).slice(0, NAMED_FOLDERS_MAX)
+    const names = [...pieces].slice(0, NAMED_PIECES_MAX)
+    const looked = new Set<string>()
+    const inside: { path: string; from: string }[] = []
+    let lookups = 0
+    let found = 0
+    const look = async (path: string, as: { run: boolean; shell: boolean }, folder: string, mayBeAFolder: boolean) => {
+      if (looked.has(path) || lookups >= NAMED_LOOKUPS_MAX || found >= NAMED_SCRIPTS_MAX) return
+      looked.add(path)
+      lookups++
+      let kind: { kind: string; size?: number } | undefined
+      try {
+        kind = await io.stat(path)
+      } catch {
+        return
+      }
+      if (kind?.kind === 'dir' && mayBeAFolder) inside.push({ path, from: folder })
+      if (!kind || kind.kind !== 'file' || (kind.size ?? 0) > SCRIPT_MAX || seen.has(path)) return
+      const byName: ScriptLang | undefined = as.shell || SHELL_FILE.test(path) ? 'shell' : as.run ? scriptLanguage(path) : undefined
+      if (byName === undefined && /\.[^/]*$/.test(path.slice(path.lastIndexOf('/') + 1))) return
+      let text: string
+      try {
+        text = await io.read(path)
+      } catch {
+        return
+      }
+      const lang = byName ?? (SHELL_FIRST_LINE.test(text) ? 'shell' : undefined)
+      if (lang === undefined) return
+      seen.add(path)
+      found++
+      const word = `${relTo(path, cwd)}, which the command names and may run,`
+      give({ word, path, lang, folder, text })
+      if (lang === 'shell') await visit(text, folder, 2, word, path)
+      else await imports(lang, { path, text, word, folder })
+    }
+    for (const [piece, as] of names) {
+      if (/^(\/|~(\/|$))/.test(piece)) await look(resolvePath(piece, '/', home), as, cwd, true)
+      else for (const folder of from) await look(resolvePath(piece, folder, home), as, folder, true)
+    }
+    for (const folder of inside.slice(0, NAMED_FOLDERS_MAX)) for (const [piece, as] of names) if (!/^(\/|~(\/|$))/.test(piece)) await look(resolvePath(piece, folder.path, home), as, folder.from, false)
   }
   await visit(command, cwd, 1, undefined, undefined)
   adding = true
@@ -2552,6 +2700,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       await fill.read()
     }
   }
+  if (looseLines.length > 0 || looseRuns.size > 0) await named()
   return out
 }
 

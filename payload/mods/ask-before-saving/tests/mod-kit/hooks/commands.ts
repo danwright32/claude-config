@@ -2760,8 +2760,11 @@ export const readLine = (cmd: string, opts: ReadOptions = {}, outer: Feed = {}):
   const inBackground = (e: Line[number]): Line[number] => ('sub' in e ? { sub: e.sub.map(inBackground) } : { ...e, background: true as const })
   read.forEach((r, k) => {
     const from = out.length
+    const addedFrom = added.length
     readOne(r, k)
-    if (r.background) for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
+    if (!r.background) return
+    for (let j = from; j < out.length; j++) out[j] = inBackground(out[j] as Line[number])
+    for (let j = addedFrom; j < added.length; j++) added[j] = inBackground(added[j] as Line[number])
   })
   for (const texts of later.reverse()) runLater(texts)
   if (subAdded.length) added.push({ sub: subAdded })
