@@ -2047,6 +2047,12 @@ export const scriptOf = (c: RunCommand, checkStays = false): { word: string; she
 }
 export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
 
+export const sourcedBehindBuiltin = (c: RunCommand): { word: string; shell: true } | undefined => {
+  const [builtin, first, second] = c.words
+  if (builtin !== 'builtin' || c.program !== undefined || c.script !== undefined) return undefined
+  return (first === 'source' || first === '.') && second !== undefined && !second.startsWith('-') ? { word: second, shell: true } : undefined
+}
+
 const CHECK_LETTERS = 'enux'
 const INLINE_BLANK = ' \t'
 const startsPlainCheck = (text: string, from: number, counted?: Counted): boolean => {
@@ -2474,7 +2480,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const lineStays = depth === 1 && first.some(checksSyntax) ? syntaxChecksStay(first, (await io.pipeline(line, at, true)).filter(c => !c.second), line) : () => false
     const firstStays = typed ? (c: RunCommand) => lineStays(c) && stayedAsTyped(typed, c) : lineStays
     const stays = (c: RunCommand) => !c.second && firstStays(c)
-    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
+    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined) ?? (adding ? sourcedBehindBuiltin(c) : undefined)
     const filledAs = new Set<string>()
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
     let wentBack = false
@@ -2526,7 +2532,10 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     }
     for (const c of cmds) {
       if (c.second && !adding) seconds.push(() => read(c))
-      else await read(c)
+      else {
+        await read(c)
+        if (!adding && sourcedBehindBuiltin(c)) seconds.push(() => read(c))
+      }
     }
   }
   await visit(command, cwd, 1, undefined, undefined)

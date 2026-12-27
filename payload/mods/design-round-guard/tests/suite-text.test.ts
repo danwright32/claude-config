@@ -940,6 +940,14 @@ const RUN_FORMS: [string, string][] = [
   ['#5759, a process substitution fed on standard input', 'bash < <(cat tools/writes.sh)'],
   ['#5755, a loop variable standing as a flag', 'for f in -x; do bash $f tools/writes.sh; done'],
   ['#5755, a loop variable the line names again', 'for f in tools/writes.sh; do bash "$f"; done; f=x'],
+  ['#5800, source behind builtin', 'builtin source tools/writes.sh'],
+  ['#5800, . behind builtin', 'builtin . tools/writes.sh'],
+  ['#5800, source handed its own standard input by name, the script fed there', 'source /dev/stdin < tools/writes.sh'],
+  ['#5800, . handed its own standard input by name', '. /dev/stdin < tools/writes.sh'],
+  ['#5800, source handed /dev/fd/0', 'source /dev/fd/0 < tools/writes.sh'],
+  ['#5800, a cat piped to source reading its own standard input', 'cat tools/writes.sh | source /dev/stdin'],
+  ['#5800, builtin source handed its own standard input', 'builtin source /dev/stdin < tools/writes.sh'],
+  ['#5800, builtin . handed a process substitution', 'builtin . <(cat tools/writes.sh)'],
 ]
 for (const [form, command] of RUN_FORMS)
   test(`${form}: \`${command}\` is held as a run of the script, which writes a screen file`, withKit, async ($, on) => {
@@ -1086,6 +1094,22 @@ test('#5762, #5755: a script read only by a reading this change adds never lets 
   for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
   expect(w.ran).toEqual([])
   const runs = ['bash tools/counts.sh app/page.tsx; bash - tools/counts.sh', 'bash - tools/counts.sh; bash tools/counts.sh app/page.tsx', `${check}; noglob bash tools/counts.sh`]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800: a script read only behind builtin source, or as the file source is fed on the standard input it is handed by name, is judged for what it writes and never lets a line run, so one that writes no screen file is still held where it is handed one, which main holds too; such a script is held where a script the command runs sources it, after a cd, in a shell\'s text and beside a script behind noglob, and refused after a cd back as the same script sourced plainly is; and a /bin/bash -n check beside one is read as a run of the checked script, as main reads it beside any source', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/outer.sh': 'builtin source tools/writes.sh\n', '/w/slate/tools/fed.sh': '. /dev/stdin < tools/writes.sh\n' } })
+  const held = ['builtin source tools/counts.sh app/page.tsx', 'builtin . tools/counts.sh app/page.tsx', 'source /dev/stdin < tools/writes.sh app/page.tsx', 'bash tools/outer.sh', 'bash tools/fed.sh', 'cd tools && builtin source writes.sh', 'builtin source tools/writes.sh; cd -', "bash -c 'builtin . tools/writes.sh'", 'noglob builtin source tools/writes.sh; noglob bash tools/writes.sh']
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+  for (const command of ['cd -; builtin source tools/writes.sh', 'cd -; source /dev/stdin < tools/writes.sh']) {
+    const { said } = await saidOf($, command)
+    expect({ command, refused: said.includes(GONE_BACK) }).toEqual({ command, refused: true })
+  }
+  expect(w.ran).toEqual([])
+  const check = '/bin/bash -n tools/counts.sh app/page.tsx'
+  const added = ['builtin source tools/counts.sh', 'builtin . tools/counts.sh', 'source /dev/stdin < tools/counts.sh', 'cat tools/counts.sh | . /dev/stdin', 'builtin source /dev/fd/0 < tools/counts.sh']
+  const runs = [...added, ...added.flatMap(run => [`${check}; ${run}`, `${run}; ${check}`]), `${check}; source tools/counts.sh`, 'bash tools/counts.sh app/page.tsx; builtin source tools/counts.sh', 'builtin echo tools/writes.sh', 'builtin source', 'echo /dev/stdin < tools/writes.sh']
   for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(runs.length)
 })

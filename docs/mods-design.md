@@ -5121,10 +5121,29 @@ mark on an added reading. Beside them, found while measuring those: a `cd` insid
 that the list "Where each reading is placed" above marks wrong: the `cd` after the command
 named earlier in this paragraph, two that later reviews named, and six found by printing
 the list. Main makes no second reading, so each is a hold this build misses or adds
-beside main's, never one of main's holds lost. Two more that main does
-not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
-source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
-(`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
+beside main's, never one of main's holds lost.
+
+**Two sourcing forms read since #5800, 2026-12-26.** Main read neither, and each ran unasked
+around a script that writes a screen file (measured in the guard's test world; the issue's own
+probe saw each run in a real shell).
+
+- `builtin source x.sh` and `builtin . x.sh`. The reader gives the command as typed, as it did.
+  The guard reads the file as an added script (rules.ts `sourcedBehindBuiltin`): `scriptsRunIn`
+  reads the command once in its first pass, exactly as main does, and once more among the
+  second readings, where the file is found.
+- A file `source` or `.` is fed on the standard input it is handed by name
+  (`source /dev/stdin < x.sh`, `. /dev/fd/0 < x.sh`, `cat x.sh y.sh | source /dev/stdin`,
+  `builtin source /dev/stdin < x.sh`). The reader gives the command as typed, still marked as
+  running text it cannot read, then one second reading for each file, the file's name standing
+  where the name of standard input stood, with that name in `behind` (commands.ts `emit`,
+  `fedSources`). A text fed there (a heredoc, a here-string) is read as it was, and adds nothing.
+
+Both are added readings, so the script is judged for what it writes and never lets a line run:
+`builtin source tools/counts.sh app/page.tsx` is held on main and here, where
+`source tools/counts.sh app/page.tsx` runs. A `/bin/bash -n` check beside either is read as a
+run of the checked script, as main reads it beside any `source`. Still not read: `source` behind
+`noglob` or `nocorrect`, which is no shell and no interpreter (`noglob source x.sh`), and
+`source` handed another descriptor (`source /dev/fd/3 3< x.sh`).
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
