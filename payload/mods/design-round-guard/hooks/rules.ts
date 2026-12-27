@@ -2106,7 +2106,7 @@ export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'o
 
 export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => STARTUP_SETTING.test(word)) || c.words.some(word => STARTUP_SETTING.test(word))
 
-const SHELL_SIGNS = /\$\{[#!]?\w*(?::?[-=+?])?|\$[A-Za-z_]\w*|\$[^\s('"]|[\s'"`<>|&;(){}$]/
+const SHELL_SIGNS = /\$\{[#!]?(?:\w+(?:\[[^\]]*\])?|[@*])?(?::{0,2}[-=+?])?|\$[A-Za-z_]\w*|\$[^\s('"]|[\s'"`<>|&;(){}$]/
 export const namedPieces = (word: string): string[] =>
   word
     .split(SHELL_SIGNS)
@@ -2669,7 +2669,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
     }
     const from = [...folders].filter(folder => folder !== UNPLACED && !folder.startsWith(`${UNPLACED}/`)).slice(0, NAMED_FOLDERS_MAX)
-    const likeliest = ([piece, as]: [string, { run: boolean }]): number => (as.run ? 0 : SHELL_FILE.test(piece) || piece.includes('/') ? 1 : 2)
+    const likeliest = ([piece, as]: [string, { run: boolean }]): number => (as.run ? 0 : SHELL_FILE.test(piece) ? 1 : piece.includes('/') ? 2 : 3)
     const names = [...pieces].sort((a, b) => likeliest(a) - likeliest(b)).slice(0, NAMED_PIECES_MAX)
     const inside: { path: string; from: string }[] = []
     const look = async (path: string, as: { run: boolean; shell: boolean }, folder: string, mayBeAFolder: boolean) => {

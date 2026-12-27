@@ -1257,6 +1257,10 @@ test('#5800, lessons review: where the guard cannot tie down what a line runs, a
     `eval 'bash \${S:-/w/slate/${script}}; echo ok'`,
     `eval 'x=\${y:=$(${script})}'`,
     `eval 'bash \${S-\${T-${script}}}; echo ok'`,
+    `eval 'bash \${S::=${script}}; echo ok'`,
+    `eval 'bash \${@:-${script}}; echo ok'`,
+    `eval 'bash \${a[0]:-${script}}; echo ok'`,
+    `eval 'cat ${Array.from({ length: 60 }, (_, i) => `docs/a${i}.md`).join(' ')}; bash ${script}'`,
     `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; bash ${script}'`,
   ]
   const ranUnasked: string[] = []
@@ -1266,6 +1270,13 @@ test('#5800, lessons review: where the guard cannot tie down what a line runs, a
   const runs = against('tools/counts.sh')
   for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(runs.length)
+})
+
+test('#5800, lessons review: a script with no ending, named past more plain words than the lookup takes, is still looked for, since a path is looked for before a bare word', withKit, async ($, on) => {
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/writes': `#!/bin/bash\n${RUN_FORM_FILES['/w/slate/tools/writes.sh']}` } })
+  const command = `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; tools/writes'`
+  expect(await heldOf($, command)).toEqual({ command, held: true })
+  expect(w.ran).toEqual([])
 })
 
 test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
