@@ -1160,9 +1160,7 @@ def _script_name_ok(name):
     """Whether the command may set a shell variable of this name. An assignment to a name already
     exported changes the environment of every program after it, and exported names are, by
     convention, upper case: so only a single letter or a name with a lower case letter in it, never
-    one naming a proxy (http_proxy is lower case too), and never one listed above. zsh's path is its
-    PATH, so zsh's own names are refused in lower case too. A name ending in + is one NAME+=value
-    adds to: the value kept for the name would not be the one the shell puts in."""
+    one naming a proxy (http_proxy is lower case too), and never one listed above."""
     return (not name.endswith("+") and name not in ZSH_OWN_NAMES and name not in SCRIPT_DENIED_NAMES
             and not name.startswith(SCRIPT_DENIED_PREFIXES) and "proxy" not in name.lower() and (len(name) == 1 or name != name.upper()))
 SCRIPT_RESERVED = {"do", "done", "then", "else", "elif", "fi", "if", "while", "until", "case", "esac",
