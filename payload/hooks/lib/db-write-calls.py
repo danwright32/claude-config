@@ -131,8 +131,10 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
   - psql, mysql, mariadb and sqlite3: every statement in the command's words is judged (-c, -e,
     sqlite3's words after the database file and its -cmd). Statements in a file or on its input,
     an option this file does not know, a shell variable or substitution in a statement, and a psql
-    variable in one, cannot be classified and are asked about. A file's text is never read: the
-    same command can write it first, so what was read would not be what runs (L64).
+    variable in one, cannot be classified and are asked about. A file's text is not read: the
+    same command can write it first, so what was read would not be what runs (L64). psql run by
+    docker exec in a throwaway container on this Mac is not asked about where
+    lib/local-test-db.py can read all it is given, its files included.
   - the Supabase CLI: `db query` by its statement, `db push` (unless --dry-run), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. Measured as the write routes in use here: 76
     sqlite3 runs, 8 `supabase db query`, 2 `db push` and 1 `migration up` in 107,120 Bash calls
@@ -146,8 +148,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     nothing before it but cd (plain_supabase()), nothing in the command can write a file before
     that run reads it, so its `db query -f` file IS read and each statement judged, the same as
     execute_sql; L64 is why a file is read in no other command, but one whose only writes are its
-    own heredocs (the next item). A file that cannot be read
-    (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
+    own heredocs (the next item), or a run in a local test database (above). A file that
+    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
     is asked about. Such a `db push`, and such a `db query` write from a file it read, is
     Applicable, which db-write-ask.sh lets through when Dan's /db-apply Apply covers it
     (lib/db-apply-approval.py). cli_read_approval() is what
@@ -187,10 +189,13 @@ API (curl, a script). The setting in supabase/config.toml is never read; the she
 would apply it is asked about whatever its flags.
 """
 import contextlib
+import importlib.util
 import json
 import os
 import re
 import stat
+import sys
+import types
 
 SUPABASE = "mcp__claude_ai_Supabase__"
 # Asked about whatever the call holds: its statements are not in it.
@@ -243,8 +248,8 @@ DB_WORDS = {
     "aurora", "rds",
 }
 MAX_DEPTH = 4
-# The largest `db query -f` file read (#2763); a larger one is asked about unread. A read back is a
-# line or two; the hook has ten seconds in all.
+# The largest `db query -f` file (#2763), or file fed to psql in a local test database, that is read;
+# a larger one is asked about unread. The hook has ten seconds in all.
 STATEMENT_FILE_MAX = 1 << 20
 NO_STATEMENT = "its statements are not in the command, so it reads them from its input"
 SHELL_VALUE = "it holds a shell variable or a substitution, known only as it runs"
@@ -916,7 +921,8 @@ def _workdir(here, flags):
 
 def read_statement_file(here, name, flags):
     """(the text of a `db query -f` file, None), or (None, the clause saying why it could not be
-    read). Read only for a plain Supabase run, where nothing in the command writes it first."""
+    read). Read only for a plain Supabase run, where nothing in the command writes it first, and
+    for a run in a local test database, where local-test-db.py follows what the command writes."""
     if not name or "$" in name or "`" in name:
         return None, "its name is filled in only as the command runs"
     if not os.path.isabs(name):
@@ -1030,8 +1036,8 @@ def _run(words, judge, sw, depth, here=None):
     return out
 
 
-def _line(command, judge, sw, depth, plain=None):
-    out = []
+def _line(command, judge, sw, depth, plain=None, cwd=""):
+    out, throwaway = [], None
     for _, text, wrapper, why, _ in sw.every_command(command):
         if why:
             # A string handed to a shell or eval that cannot be read (`eval "$RUNNER psql ..."`) is
@@ -1049,8 +1055,39 @@ def _line(command, judge, sw, depth, plain=None):
         if any(name == "command" for name, _ in passed) and re.search(r"(?:^|\s)command\s+-[A-Za-z]*[vV]", text):
             continue
         here = plain[0] if plain is not None and depth == 0 and text == plain[1] else None
-        out.extend(_run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here))
+        found = _run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here)
+        if found and depth == 0 and not wrapper and "docker" in text:
+            if throwaway is None:
+                throwaway = _throwaway_runs(command, sw, cwd)
+            if LOOP_BODY.sub("", text.strip()) in throwaway:
+                continue
+        out.extend(found)
     return out
+
+
+LOOP_BODY = re.compile(r"\Ado\s+")
+_containers = []
+
+
+def _local_test_db():
+    sys.dont_write_bytecode = True
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local-test-db.py")
+    spec = importlib.util.spec_from_file_location("local_test_db", path)
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    return lib
+
+
+def _throwaway_runs(command, sw, cwd):
+    try:
+        lib = _local_test_db()
+        if not _containers:
+            _containers.append(lib.Containers())
+        reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
+                                       strip_redirects=strip_redirects, psql=PSQL)
+        return lib.runs_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+    except Exception:
+        return frozenset()
 
 
 def plain_supabase(command, sw, cwd):
@@ -1109,6 +1146,13 @@ SCRIPT_VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z
 # Names whose value changes what the shell, cd, python or the Supabase CLI does.
 SCRIPT_DENIED_NAMES = {"PATH", "IFS", "CDPATH", "HOME", "ENV", "PWD", "OLDPWD", "SHELLOPTS", "BASHOPTS",
                        "GLOBIGNORE", "PS4"}
+ZSH_OWN_NAMES = set("""
+    aliases argv builtins cdpath commands dirstack dis_aliases dis_builtins dis_functions dis_functions_source
+    dis_galiases dis_patchars dis_reswords dis_saliases fignore fpath funcfiletrace funcsourcetrace funcstack
+    functions functions_source functrace galiases histchars history historywords jobdirs jobstates jobtexts
+    mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus prompt psvar
+    reswords saliases status userdirs usergroups zsh_eval_context
+""".split())
 SCRIPT_DENIED_PREFIXES = ("BASH", "LD_", "DYLD_", "PYTHON", "SUPABASE", "PG")
 
 
@@ -1117,8 +1161,8 @@ def _script_name_ok(name):
     exported changes the environment of every program after it, and exported names are, by
     convention, upper case: so only a single letter or a name with a lower case letter in it, never
     one naming a proxy (http_proxy is lower case too), and never one listed above."""
-    return (name not in SCRIPT_DENIED_NAMES and not name.startswith(SCRIPT_DENIED_PREFIXES)
-            and "proxy" not in name.lower() and (len(name) == 1 or name != name.upper()))
+    return (not name.endswith("+") and name not in ZSH_OWN_NAMES and name not in SCRIPT_DENIED_NAMES
+            and not name.startswith(SCRIPT_DENIED_PREFIXES) and "proxy" not in name.lower() and (len(name) == 1 or name != name.upper()))
 SCRIPT_RESERVED = {"do", "done", "then", "else", "elif", "fi", "if", "while", "until", "case", "esac",
                    "select", "function", "time", "!", "{", "}", "(", ")"}
 # python3 -c, read only: these modules, imported under their own names; sys only for its streams,
@@ -1391,9 +1435,7 @@ def scripted_queries(command, sw, cwd):
                 return False
             for w in words:
                 name, _, value = w.partition("=")
-                # NAME+=value adds to what the name holds, which this reading does not follow: the
-                # value kept for the name would not be the one the shell puts in.
-                if name.endswith("+") or not _script_name_ok(name):
+                if not _script_name_ok(name):
                     return False
                 env[name] = value
             return True
@@ -1926,7 +1968,7 @@ def _bash_findings(command, judge, sw, cwd):
     if scripted is not None:
         found = _scripted_findings(scripted, judge)
     else:
-        found = _line(command, judge, sw, 0, plain_supabase(command, sw, cwd))
+        found = _line(command, judge, sw, 0, plain_supabase(command, sw, cwd), cwd)
     if read_crudely(command, sw, cwd):
         found = list(found) + [(UNTOLD, None)]
     return found

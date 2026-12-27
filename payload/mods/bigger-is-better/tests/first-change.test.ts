@@ -3,6 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { GUARD } from '../hooks/feature.ts'
 import { judgesAhead } from '../hooks/first-change.ts'
 import { cutCall } from '../hooks/mod-kit/hold.ts'
+import { PASS_IDLE_DAYS } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { TWO } from './fixtures.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, MADE, OLD_RELEASE, answered, offer, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -122,6 +123,61 @@ test('a change on a branch whose pass ended at its merge is refused as a new job
   const r = await edit(w, $)
   expect(r.deny).toContain('src/report.ts is in 12-faster-report in app, whose pass has ended (its pull request merged, or its pairing is no longer exempt), so a change there now is a new job')
   expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, why: 'pass-ended' })
+})
+
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
+const IDLE_HELD = 'src/report.ts is in 12-faster-report in app, whose pass ended after 14 days without use, so a change there now is a new job'
+
+test('#4186: a pass ends 14 days after its last use, and a use inside those days keeps it', KIT, async ($, on) => {
+  expect(PASS_IDLE_DAYS).toBe(14)
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await own($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await w.clock.advance(PASS_IDLE_DAYS * DAY - HOUR)
+  expect(await edit(w, $)).toEqual(RAN)
+  await w.clock.advance(PASS_IDLE_DAYS * DAY)
+  expect(await edit(w, $)).toEqual(RAN)
+  await w.clock.advance(PASS_IDLE_DAYS * DAY + 1)
+  const r = await edit(w, $)
+  expect(r.deny).toContain(IDLE_HELD)
+  expect(r.deny).toContain(`make the offer with ${OFFER}`)
+  expect(w.reached.filter(t => t === 'Edit')).toHaveLength(2)
+  expect(held(w)).toHaveLength(1)
+  expect(held(w)[0]).toMatchObject({ subject: `${APP}@12-faster-report`, tool: 'Edit', file: 'src/report.ts', why: 'pass-idle' })
+  expect(w.drawn).toHaveLength(1)
+  expect(String(w.drawn[0]?.reason)).toBe('This would change src/report.ts, and the pass of 12-faster-report in app ended after 14 days without use.')
+  expect(failures(w)).toEqual([])
+})
+
+test('#4186: a pass that ended for its days without use stands in the way of no new pass, so an exemption or a claim under a new pick passes again', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await own($, CLAIM, { offer: 'o1', path: FILE })).deny).toBeUndefined()
+  await w.clock.advance(PASS_IDLE_DAYS * DAY + 1)
+  expect((await edit(w, $)).deny).toContain(IDLE_HELD)
+  expect((await own($, EXEMPT, SMALL)).deny).toBeUndefined()
+  expect(await edit(w, $)).toEqual(RAN)
+  await w.clock.advance(PASS_IDLE_DAYS * DAY + 1)
+  expect((await edit(w, $)).deny).toContain(IDLE_HELD)
+  await answered($, w, 'o2')
+  expect((await own($, CLAIM, { offer: 'o2', path: FILE })).deny).toBeUndefined()
+  expect(await edit(w, $)).toEqual(RAN)
+})
+
+test('#4186: a pass on an issue that ended for its days without use covers no branch that names the issue, while a pass used since still does', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  await w.clock.advance(PASS_IDLE_DAYS * DAY - HOUR)
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  expect(await edit(w, $)).toEqual(RAN)
+  await w.clock.advance(2 * HOUR)
+  expect(await edit(w, $)).toEqual(RAN)
+  w.trees[APP] = onBranch('13-export-rows', [13])
+  const r = await edit(w, $)
+  expect(r.deny).toContain('src/report.ts is in 13-export-rows in app, whose pass ended after 14 days without use, so a change there now is a new job')
+  expect(held(w).map(l => [l.subject, l.why])).toEqual([[`${APP}@13-export-rows`, 'pass-idle']])
 })
 
 test('a command mod-kit reads as writing a file with no pass is refused, and one that names no write runs', KIT, async ($, on) => {
