@@ -1341,7 +1341,7 @@ esac
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")")"
 [ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a commit passes (#5864)" ok || check "with lib/db-apply-approval.py missing, a commit passes (#5864)" "$(decision "$r")"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'ls -la' "$TESTP" s1 "$NONE_T")")"
-[ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a command naming neither the list nor a commit passes (#2989)" ok || check "with lib/db-apply-approval.py missing, a command naming neither the list nor a commit passes (#2989)" "$(decision "$r")"
+[ "$(decision "$r")" = "none rc=0" ] && check "with lib/db-apply-approval.py missing, a command not naming the list passes (#2989)" ok || check "with lib/db-apply-approval.py missing, a command not naming the list passes (#2989)" "$(decision "$r")"
 rm -rf "$WORK/part"
 PYFAIL="$APPLY/pyfail"; mkdir -p "$PYFAIL"
 printf '#!/bin/sh\nexit 1\n' > "$PYFAIL/python3"; chmod +x "$PYFAIL/python3"

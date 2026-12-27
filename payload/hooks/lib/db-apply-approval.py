@@ -152,9 +152,11 @@ name is asked about unless every place it stands is one of these: the list, writ
 .claude/<name> or by its name from inside .claude; a command that only reads; a `git commit`, a `gh`
 issue, pull request, search or API call, an `rg` or a `find` given no command to run, none of which
 writes a file its words name; or a heredoc in a call that runs nothing but such commands, so
-nothing in it runs that text. The list itself can become the record, moved there or linked to, so a
-command naming the list is asked about when it copies it elsewhere, or when the call names a state
-folder or runs in one, unless it only reads.
+nothing in it runs that text, and nothing in it writes a git hook, which a commit would run. A
+setting in front of a command that names the record is asked about whatever the command. The list
+itself can become the record, moved there or linked to, so a command naming the list is asked about
+when it copies it elsewhere, or when the call names a state folder or runs in one, unless it only
+reads.
 WHAT THE RECORD CANNOT SEE: a line approved once stays approved for that list in that clone, so one
 taken out and put back is trusted again. A line carried here by a pull, or committed before #3023,
 is on no record: its write is asked about, the question saying how Dan approves it. And a script
@@ -652,6 +654,11 @@ def _put_on_record(keys):
     return None
 
 
+def _not_kept(ref, why):
+    return ("Dan approved the test project line " + _shown(ref, 80) + " in a picker in this session, but that "
+            "approval could not be saved: " + why)
+
+
 def _keep(key, ref, unkept):
     """Put the key of ref's line, which Dan approved in a picker, on the record, for a call that is
     not a subagent's. When the record cannot take it, his picker counts for the call all the same
@@ -664,8 +671,7 @@ def _keep(key, ref, unkept):
     why = _put_on_record([key])
     if why is None:
         return
-    unkept.append("Dan approved the test project line " + _shown(ref, 80) + " in a picker in this session, but that "
-                  "approval could not be saved: " + why + ". His picker still counts for this call, but the line is "
+    unkept.append(_not_kept(ref, why) + ". His picker still counts for this call, but the line is "
                   "on no record, so a later session will ask him to approve it again until that record can be "
                   "written (claude-config#3058).")
 
@@ -806,6 +812,8 @@ RG_RUNS_A_COMMAND = ("--pre", "--hostname-bin")
 FIND_ACTING = ("-exec", "-ok", "-delete", "-fprint", "-fls")
 LIST_ENDS = r"[\"'\\]*($|[\s;&|()<>,:.?!`\]])"
 PRINTS_PATHS = {"find", "ls"}
+PRINTS_TEXT = {"echo", "printf"}
+HOOK_FOLDERS = {"hooks", ".husky", ".githooks"}
 RUNS_ITS_INPUT = {"xargs", "parallel", "read", "sh", "bash", "zsh"}
 COPIES_TO_LAST = {"mv", "cp", "ln", "rsync", "ditto", "install"}
 ARCHIVES = {"tar", "bsdtar", "zip", "cpio", "pax"}
@@ -836,8 +844,8 @@ def _only_reads(words, redirects, sw):
             and not any(w.startswith(GIT_ACTING) for w in words))
 
 
-def _only_mentions(words, redirects, assigns, sw):
-    if not words or _names_record(assigns) or any(_names_record(target) for _, target in redirects):
+def _only_mentions(words, redirects, sw):
+    if not words or any(_names_record(target) for _, target in redirects):
         return False
     g = sw.git_read(words)
     if g:
@@ -881,9 +889,23 @@ def _names_record(text, folder=""):
     return False
 
 
-def _reaches_state(command, here):
+def _reaches_state(rest, acting, folders):
     state = RECORD_PARTS[-2]
-    return state in here.split("/") or re.search(r"(^|[/\s\"'=])" + state + r"($|[/\s\"';&|)])", command) is not None
+    word = r"(^|[/\s\"'=])" + state + r"($|[/\s\"';&|)])"
+    path = r"/" + state + r"($|[^\w.-])|(^|[^\w.-])" + state + r"/|[\"']" + state + r"[\"']"
+    return (any(state in folder.split("/") for folder in folders)
+            or any(re.search(word, text) for text in acting) or re.search(path, rest) is not None)
+
+
+def _writes_git_hook(folder, redirects):
+    return any(">" in op and not HOOK_FOLDERS.isdisjoint(os.path.join(folder, target.strip("\"'")).split("/"))
+               for op, target in redirects)
+
+
+def _without(command, texts):
+    for text in sorted(texts, key=len, reverse=True):
+        command = command.replace(text, "", 1)
+    return command
 
 
 def _carries_list_away(words):
@@ -899,12 +921,14 @@ def keep_approvals(session_id, transcript_path, unkept):
     lines, _, _ = _trusted_by_dan(session_id, transcript_path, deadline)
     approved, unread = _on_record()
     if unread is not None:
+        unkept.extend(_not_kept(ref, unread) for _, ref in sorted(lines))
         return
     for listed, ref in sorted(lines):
         if not listed.endswith("/" + LIST_PATH):
             continue
         clone, prefix, why = _clone(listed[:-len(LIST_PATH)], deadline)
         if why is not None:
+            unkept.append(_not_kept(ref, why))
             continue
         key = _digest("1", clone, prefix + LIST_PATH, ref)
         if key not in approved:
@@ -917,36 +941,36 @@ def record_shell_change(command, cwd, sw, strip):
         return None
     record = "this hook's record of the test project lines Dan approved (" + "/".join(RECORD_PARTS) + ")"
     here = cwd if isinstance(cwd, str) and cwd.startswith("/") else ""
-    by_state = _reaches_state(command, here)
-    cleared, printed, runs_no_text, runs_input = [], None, not sw.read_crudely(command, here), False
+    runs_no_text, runs_input, printed = not sw.read_crudely(command, here), False, None
+    harmless, others = [], []
     for folder, text, _, unread, _ in sw.every_command(command, here):
-        redirects = []
+        redirects, folder = [], folder or here
         body, assigns = sw.command_rest(text)
         words = sw.command_words(strip(body, redirects))
         program = os.path.basename(words[0]) if words else ""
-        if any("hooks/" in target for op, target in redirects if ">" in op):
+        if _writes_git_hook(folder, redirects):
             runs_no_text = False
-        named = _names_record(text, folder or here)
-        harmless = not unread and (_only_reads(words, redirects, sw) or _only_mentions(words, redirects, assigns, sw))
-        if harmless:
-            cleared.append(text)
-            if named and program in PRINTS_PATHS:
+        if not unread and not _names_record(assigns) and (_only_reads(words, redirects, sw)
+                                                          or _only_mentions(words, redirects, sw)):
+            harmless.append(text)
+            if program in PRINTS_PATHS and _names_record(text, folder):
                 printed = text
             continue
-        if named or name in text.lower() and (by_state or _carries_list_away(words)):
-            return ("the command `" + _shown(text) + "` could write " + record
-                    + ", which only a picker he answered Trust adds to")
-        cleared.append(text)
+        others.append((folder, text, words, program))
         if not RUNS_ITS_INPUT.isdisjoint([program] + text.split()):
             runs_input = True
         if unread or not _runs_no_text(words, sw):
             runs_no_text = False
+    by_state = _reaches_state(_without(command, harmless), [text for _, text, _, program in others if program not in PRINTS_TEXT],
+                              [here] + [folder for folder, _, _, _ in others])
+    for folder, text, words, _ in others:
+        if _names_record(text, folder) or name in text.lower() and (by_state or _carries_list_away(words)):
+            return ("the command `" + _shown(text) + "` could write " + record
+                    + ", which only a picker he answered Trust adds to")
     if printed is not None and runs_input:
         return ("the command `" + _shown(printed) + "` prints the path of " + record + " beside a command that "
                 "runs what it is handed")
-    rest = command
-    for text in sorted(cleared, key=len, reverse=True):
-        rest = rest.replace(text, "", 1)
+    rest = _without(command, harmless + [text for _, text, _, _ in others])
     if not runs_no_text and (_names_record(rest) or by_state and name in rest.lower()):
         return ("the command holds the name of " + record + " where this hook cannot tell whether it writes "
                 "it (a heredoc, or a string it cannot read)")

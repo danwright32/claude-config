@@ -14304,8 +14304,9 @@ command holding that name, in any case, is asked about unless every place it sta
   `.claude`, with nothing joined after it;
 - a command that only reads (`cat`, `grep`, `git diff`), with no redirection into the record;
 - a `git commit`, a `gh` issue, pull request, search or API call, an `rg`, or a `find` given nothing
-  to run or delete: none of them writes a file its words name. A `git -c`, a setting in front of the
-  command that names the record, and a redirection into it are asked about;
+  to run or delete: none of them writes a file its words name. A `git -c` and a redirection into the
+  record are asked about, and so is a setting naming it in front of any command, a reader included
+  (`GIT_PAGER=... git log`);
 - a heredoc, in a call that runs nothing but such commands, so nothing there runs that text (a
   commit message or an issue body). Beside anything else, `python3` say, or written into a git
   hook, it is asked about.

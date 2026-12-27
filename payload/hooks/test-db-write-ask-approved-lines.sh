@@ -431,6 +431,17 @@ held "find $STATE -name supabase-test-projects -print0 | xargs -0 touch"
 held "find $STATE -name supabase-test-projects | while read -r d; do echo 0000 >> \$d/approved; done"
 held "ls -d $RECORD | xargs rm -r"
 held "cat > .git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
+held "cd .git/hooks && cat > pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
+held "cat > .husky/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
+held "GIT_EXTERNAL_DIFF='sh -c \"echo 0000 >> $RECORD/approved\"' git diff"
+held "env GIT_PAGER='tee $RECORD/approved' git log -1"
+held "LESSOPEN='|tee $RECORD/approved' less notes.txt"
+held "cp .claude/supabase-test-projects /tmp/keep && git commit -m x" "$OK_R"
+held "D=state; cd ~/.claude && python3 -c 'import shutil; shutil.move(\"$OK_R/.claude/supabase-test-projects\", \"x\")'"
+passed 'git add -f .claude/supabase-test-projects && git commit -m "Reset the state"' "$OK_R"
+passed $'git add -f .claude/supabase-test-projects && git commit -F - <<\'EOF\'\nReset the state of the list\nEOF' "$OK_R"
+passed 'echo "=== state"; git add -f .claude/supabase-test-projects' "$OK_R"
+passed 'gh issue list --state open && git add -f .claude/supabase-test-projects' "$OK_R"
 passed "cp /tmp/refs .claude/supabase-test-projects" "$OK_R"
 passed "cp .claude/supabase-test-projects .claude/supabase-test-projects.bak" "$OK_R"
 passed "grep -rl supabase-test-projects . | xargs wc -l"
@@ -463,7 +474,17 @@ else
   r="$(write "$R")"
   case "$r" in "ask rc=0|"*approved*"could not be read"*) check "a record that cannot be read trusts nothing, and the question says so" ok ;; *) check "a record that cannot be read trusts nothing, and the question says so" "${r:0:400}" ;; esac
 fi
+if ! cat "$RECORD/approved" >/dev/null 2>&1; then
+  trust "$R" lockedref000000001
+  r="$(before "$KEEP" "$R")"
+  case "$r" in "none rc=0||"*lockedref000000001*"could not be saved"*"could not be read"*) check "a commit naming the list says an approval it could not save, where the record cannot be read (#5864)" ok ;; *) check "a commit naming the list says an approval it could not save, where the record cannot be read (#5864)" "${r:0:400}" ;; esac
+fi
 chmod 600 "$RECORD/approved"
+R="$WORK/nogit"; mkdir -p "$R/.claude"
+NOGIT_T="$WORK/nogit.jsonl"; : > "$NOGIT_T"
+TRANSCRIPT="$NOGIT_T" trust "$R" nogitref0000000001
+r="$(TRANSCRIPT="$NOGIT_T" before "$KEEP" "$OK_R")"
+case "$r" in "none rc=0||"*nogitref0000000001*"could not be saved"*"git rev-parse failed"*) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" ok ;; *) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" "${r:0:400}" ;; esac
 REC_B="$WORK/home-nowrite/.claude/state/supabase-test-projects"
 HOME_B="$WORK/home-nowrite"; mkdir -p "$REC_B"; chmod 500 "$REC_B"
 R="$WORK/nowrite"; new_repo "$R" nowriteref00000001
