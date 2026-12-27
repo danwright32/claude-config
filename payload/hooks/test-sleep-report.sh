@@ -1297,9 +1297,6 @@ check_eq "a fold with refusals still undone is not settled, nor is any row liste
 check_eq "the control: that night's fold is among the rows read (#4561)" 1 "$(settled_of "$SLEEPDIR/notes/g31.needs.json" | grep -c '^none|10 calls were refused')"
 
 # ---- how many pickers the morning before asked (#4561) ----
-# The morning of 2026-12-06 asked 35 pickers. The scope modes mod now keeps how many each session's
-# morning asked, by the night it followed, and the next night's report says it: as a sentence when
-# no session asked more than two, and as a Needs a look row when one did.
 S0=$SINCE
 PICKERS="$SLEEPDIR/morning-pickers"
 mkdir -p "$PICKERS"
@@ -1332,7 +1329,7 @@ r="$(report_of g62)"
 has "a morning where one session asked more than eight is a Needs a look row, with the count (#5123)" \
   "The morning before this night asked 35 pickers in one session (aaaa1111), over the 8 a morning should take, and 36 across 2 sessions." "$(section_rows "$r" 'Needs a look')"
 has "and the row is handed to the morning (#4561)" "look|||The morning before this night asked 35 pickers in one session" "$(needs_rows "$SLEEPDIR/notes/g62.needs.json")"
-lacks "the morning two nights back is never said again (#4561)" "asked 3 pickers" "$r"
+lacks "the morning two nights back is never said again (#4561)" "asked 9 pickers" "$r"
 # Night g63 follows a morning that kept no count: nothing is said, and the count from two mornings back is not said in its place.
 night_after g63 4
 lacks "a morning that kept no count is not reported, nor is an older one in its place (#4561)" "The morning before this night" "$(report_of g63)"
