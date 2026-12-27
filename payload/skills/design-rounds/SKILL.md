@@ -950,6 +950,14 @@ score, on itself and on the milestone's "Match the settled design" issue:
 python3 ~/.claude/skills/design-rounds/score/design_score.py post <capture folder>/score.json --repo <owner/name> --pr <number>
 ```
 
+The comment is public, so it names the settled design by its path inside the repository and says
+nothing of where files are on the Mac that made the score (claude-config#5734). The post writes
+nothing, and names the field, where any value in the score holds a path that starts at the root of
+a disk, a `~/` path, a `file:` address or this Mac's home folder, or where the design is in no git
+repository: commit the design to the app's repository, capture and score again, then post that
+score. A web address, a route of the app such as `/reports` and a path inside the repository are
+posted as they are. The score file on disk is left as it was.
+
 `design-score-gate.sh` refuses to close that issue, or the milestone, unless the newest score
 posted on it for the code being closed on (the default branch's head, or the head of a pull request
 whose closing keywords name it; a squash merge of the scored branch has the same tree and counts)

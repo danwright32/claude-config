@@ -838,6 +838,11 @@ def post(score_path, repo, pr):
     if problems:
         print("design-score post: nothing posted: %s %s" % (score_path, "; ".join(problems)))
         return 2
+    try:
+        s = sg.posted_score(s)
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     gh = sg.GitHub()
     try:
         view = json.loads(gh.call(["pr", "view", str(pr), "--repo", repo, "--json",
@@ -856,16 +861,18 @@ def post(score_path, repo, pr):
                 % ((score.get("commit") or "no commit")[:7], head[:7], counts))
 
     notes = [elsewhere(s)]
-    body = sg.score_comment(s, render(s), notes[0])
-    # GitHub refuses a comment past its limit, and the list is the one part of a score that grows with
-    # the app. Without it the score still posts, and counts as a score with no list does.
-    if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
-        left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
-                    "longer than GitHub takes, so this score counts only on the code it was measured on."
-                    % len(s["reads"]))
-        s = dict(s, reads=None)
-        notes = [elsewhere(s), left_out]
-        body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    try:
+        body = sg.score_comment(s, render(s), notes[0])
+        if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
+            left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
+                        "longer than GitHub takes, so this score counts only on the code it was measured on."
+                        % len(s["reads"]))
+            s = dict(s, reads=None)
+            notes = [elsewhere(s), left_out]
+            body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     fd, body_file = tempfile.mkstemp(suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
         fh.write(body)
