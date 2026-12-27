@@ -453,6 +453,26 @@ if [[ "$shape" != "OK" ]]; then
   echo "TITLE-SHAPE-OVERRIDDEN \"$title\" ($shape), allowed by ALLOW_ANY_MILESTONE_TITLE."
 fi
 
+# shellcheck source=public-text-check.sh
+if ! source "$HERE/public-text-check.sh"; then
+  echo "WORK-NAME-CHECK-DID-NOT-RUN $HERE/public-text-check.sh could not be loaded, so whether the new milestone's title and description name a work organization or repository could not be checked. No name was found, because none was looked for. Reinstall the skills with claude-sync pull." >&2
+  echo "Nothing was created." >&2
+  exit 14
+fi
+text_checked="$(ptc_digest "$repo" "$title" "$description")"
+if [[ -z "$text_checked" || "${MILESTONE_TEXT_CHECKED:-}" != "$text_checked" ]]; then
+  ptc_open
+  ptc_text "the title" "$title"
+  ptc_text "the description" "$description"
+  ptc_check "$repo"
+  text_rc=$?
+  ptc_close
+  if [[ "$text_rc" -ne 0 ]]; then
+    echo "Nothing was created." >&2
+    exit "$text_rc"
+  fi
+fi
+
 # --- create, only ever on the approved NONE path --------------------------
 if [[ -n "${DRY_RUN:-}" ]]; then
   echo "WOULD-CREATE-MILESTONE repo=$repo title=$title"
