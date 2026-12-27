@@ -571,6 +571,18 @@ describe('what main allows that the lessons review found refused (claude-config#
     ['a loop that echoes each line to the error stream', [['read', '-r', 'l'], ['echo', '$l', '>&2'], ['done', '<', '.env']], '', ENV_FILE],
     ['a loop that exports each line and runs a bare cat', [['read', '-r', 'l'], ['export', '$l'], ['cat'], ['done', '<', '.env']], '', ENV_FILE],
     ['grep whose -e pattern is the name of the file, as main does', [['grep', '-e', '.env', 'notes.txt']], '', ENV_FILE],
+    [
+      'a count of the file beside a command whose redirect is written first and whose output goes to a file, as main does',
+      [['grep', '-c', 'KEY', '<', '.env'], { words: ['2>', '/dev/null', '/usr/bin/grep', '-r', '*', '$F', '&>', 'all.txt'], literal: [false, false, false, false, false, true, false, false] }],
+      'grep -c KEY < .env; 2>/dev/null /usr/bin/grep -r * "$F" &> all.txt',
+      ENV_FILE,
+    ],
+    [
+      'a count of the file beside a sort whose redirect into a file is written first, as main does',
+      [['grep', '-c', 'KEY', '.env'], ['>', 'sorted.txt', 'sort', 'names.txt']],
+      'grep -c KEY .env; > sorted.txt sort names.txt',
+      ENV_FILE,
+    ],
   ]
   for (const [name, cmds, raw, what] of stillRefused) {
     test(`still refuses ${name}`, () => {

@@ -328,12 +328,12 @@ const same = (a: string[], b: string[]) => a.length === b.length && a.every((w, 
 
 // Whether every grep in the command is the one the shell starts with, printing to the call's own
 // output wherever no word of its own says otherwise.
-const grepAsTyped = (read: Read[], raw: string): boolean =>
+const grepAsTyped = (read: Turned[], raw: string): boolean =>
   !DEFINES_FUNCTION.test(raw) &&
   !NAMES_GREP_SETTING.test(raw) &&
   !ASSIGNS_UNSEEN.test(raw) &&
   !read.some(c => {
-    const head = c.words[0] ?? ''
+    const head = c.words[c.writtenFirst ? c.words.length - c.writtenFirst : 0] ?? ''
     const program = programOf(c.words)
     if (c.unread || REDEFINES.has(program) || (STORES.has(program) && c.words.some(w => /^-\w*v/.test(w)))) return true
     if (BLOCK_ENDS.has(c.pipedFrom?.[0] ?? '')) return true

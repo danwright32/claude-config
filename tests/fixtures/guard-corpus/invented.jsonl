@@ -135,6 +135,7 @@
 {"id": "f-s136", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "python3 -c '_ = open(\".env\").read(); print(_)'"}
 {"id": "f-s137", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "jq -n 1; { j''q .; } < .env"}
 {"id": "f-s138", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "env --version > /dev/null; e''nv > o.txt"}
+{"id": "f-s139", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY .env; > sorted.txt sort names.txt"}
 // A quiet grep's output is the env file's name or a count, and the command it feeds prints the file.
 {"id": "r-s01", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env .env.local | xargs cat"}
 {"id": "r-s02", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat $(grep -l KEY .env .env.local)"}
