@@ -1,21 +1,15 @@
-// The morning picker's wiring (claude-config#4561): the tool that builds the one call, the checks
-// that settle a row before it is asked, the record of what Dan ticked, and the count of pickers a
-// morning asked. What it needs of the mod around it (the sleep folder, a whole file write, gh, the
-// record of an answered question) is handed in already bound to the session, so it can be read
-// without the rest of the mod. The words Dan reads and what his answers tick are morningbatch.ts's.
 import type { EngineInterface } from 'claude-code'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
-import { MORNING_TOOL, besideOf, listOf, morningCall, pageOf, pastedTicks, readBackCall, rowsOf, settledSaid, tickedIn, type HisWords, type KeptMorning, type Offered } from './morningbatch.ts'
+import { MORNING_TOOL, isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
-import type { ItemState, Named } from './settled.ts'
+import { settledKey, type ItemState, type Named } from './settled.ts'
 import { lookKinds, questionRow, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
-
 
 /** What the wiring needs of the mod around it, each already bound to the session. */
 export type MorningIo = {
@@ -41,43 +35,177 @@ export type MorningIo = {
   his: () => Promise<HisWords>
 }
 
-export type Recorded = { said: string[]; kept: boolean; overruled?: true }
+export type Recorded = { said: string[]; told?: string[]; again?: string; kept: boolean; overruled?: true }
+
+export type Answered = { told: string[]; handed: string[] }
 
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
+const morningRowsRef = { plugin: 'scope-modes', key: 'morningRows' } as const
+
+export type Numbered = { q: NightQuestion; repo: string | null }
+type KeptRows = {
+  required: [string, readonly string[] | null][] | null
+  put: string[]
+  facts: string[]
+  key: string | null
+  keys: string[]
+  his: string[]
+  unsettled: string[]
+  ticked: string[]
+  numbered: [string, Numbered][]
+}
 
 let morningRows: Offered | undefined
-const nowBuilt = (rows: readonly { n: string; fact?: boolean }[], newPage = false) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, paged: newPage ? new Set() : morningRows.paged, built: new Set(rows.map(r => r.n)), facts: new Set([...(morningRows.facts ?? []), ...rows.filter(r => r.fact).map(r => r.n)]) }
+let morningKey: string | undefined
+const keysGiven = new Set<string>()
+const hisQuestions = new Set<string>()
+const unsettled = new Set<string>()
+const tickedBefore: string[] = []
+const numbered = new Map<string, Numbered>()
+let rowsRead = false
+
+const why = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
+const pairs = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.filter((p): p is [string, unknown] => Array.isArray(p) && p.length === 2 && typeof p[0] === 'string') : [])
+const isQuestion = (v: unknown): v is Numbered => typeof v === 'object' && v !== null && typeof (v as { q?: unknown }).q === 'object' && (v as { q?: unknown }).q !== null
+const forget = () => {
+  morningRows = undefined
+  morningKey = undefined
+  keysGiven.clear()
+  hisQuestions.clear()
+  unsettled.clear()
+  tickedBefore.length = 0
+  numbered.clear()
 }
+const takeKept = (v: unknown) => {
+  forget()
+  if (typeof v !== 'object' || v === null) return
+  const k = v as Partial<Record<keyof KeptRows, unknown>>
+  if (Array.isArray(k.required))
+    morningRows = { required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])), put: new Set(strings(k.put)), facts: new Set(strings(k.facts)) }
+  morningKey = typeof k.key === 'string' ? k.key : undefined
+  for (const key of strings(k.keys)) keysGiven.add(key)
+  for (const n of strings(k.his)) hisQuestions.add(n)
+  for (const n of strings(k.unsettled)) unsettled.add(n)
+  tickedBefore.push(...strings(k.ticked))
+  for (const [n, a] of pairs(k.numbered)) if (isQuestion(a)) numbered.set(n, a)
+}
+async function ready($: EngineInterface): Promise<void> {
+  if (rowsRead) return
+  const v: unknown = (await $.state.get(morningRowsRef)).value
+  if (rowsRead) return
+  takeKept(v)
+  rowsRead = true
+}
+async function readyOrAsHeld($: EngineInterface): Promise<void> {
+  try {
+    await ready($)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows this session kept could not be read (${why(err)}), so this morning starts from what this copy of the mod holds: a question numbered or put to Dan before a reload of the mods is not known to it`, { to: 'debug' })
+    rowsRead = true
+  }
+}
+async function readyOrAsIs($: EngineInterface): Promise<void> {
+  try {
+    await ready($)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows this session kept could not be read (${why(err)}), so this call goes by what this copy of the mod holds`, { to: 'debug' })
+  }
+}
+async function keepRows($: EngineInterface): Promise<void> {
+  const kept: KeptRows = {
+    required: morningRows === undefined ? null : [...morningRows.required].map(([n, options]) => [n, options ?? null]),
+    put: [...(morningRows?.put ?? [])],
+    facts: [...(morningRows?.facts ?? [])],
+    key: morningKey ?? null,
+    keys: [...keysGiven],
+    his: [...hisQuestions],
+    unsettled: [...unsettled],
+    ticked: [...tickedBefore],
+    numbered: [...numbered],
+  }
+  try {
+    await $.state.set(morningRowsRef, kept as never)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows could not be kept in this session's state (${why(err)}), so a reload of the mods before they are answered loses them`, { to: 'debug' })
+  }
+}
+export async function morningEnded($: EngineInterface): Promise<void> {
+  forget()
+  rowsRead = true
+  await $.state.set(morningPickerRef, null as never)
+  await $.state.set(morningRowsRef, null as never)
+}
+export async function numberAsked($: EngineInterface, asked: readonly Numbered[]): Promise<NightQuestion[]> {
+  await readyOrAsHeld($)
+  const now = new Map<string, NightQuestion>()
+  for (const a of asked) {
+    const key = settledKey(a.repo, a.q)
+    const had = [...numbered].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
+    const n = had ?? `3.${numbered.size + 1}`
+    const q = { ...a.q, n }
+    numbered.set(n, { q, repo: a.repo })
+    now.set(n, q)
+  }
+  if (asked.length) await keepRows($)
+  return [...now.values()]
+}
+export async function numbersGiven($: EngineInterface): Promise<Set<string>> {
+  await readyOrAsIs($)
+  return new Set(numbered.keys())
+}
+export async function questionNumbered($: EngineInterface, n: string): Promise<Numbered | undefined> {
+  await readyOrAsIs($)
+  return numbered.get(n)
+}
+const heldSaid = (lead: string, last: boolean): string => {
+  const one = tickedBefore.length === 1
+  return `${lead}He ticked ${tickedBefore.join('; ')} in the pickers he answered before. Do ${one ? 'it' : 'each'} now, checking first that it is still needed${last ? '.' : `: ${one ? 'it does' : 'they do'} not wait on the rows still owed to him.`}`
+}
+const handHeld = (lead = '', last = false): string => {
+  if (!tickedBefore.length) return ''
+  const said = heldSaid(lead, last)
+  tickedBefore.length = 0
+  return said
+}
+const isOfThisMorning = (r: TickRow): boolean => morningRows === undefined || (morningKey !== undefined && r.of === morningKey)
+const isNumberedHere = (r: TickRow): boolean => isNoted(r) && r.of !== undefined && keysGiven.has(r.of)
 const nowPut = (rows: readonly string[]) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]), paged: new Set([...(morningRows.paged ?? [])].filter(n => !rows.includes(n))), built: new Set([...(morningRows.built ?? [])].filter(n => !rows.includes(n))) }
+  if (morningRows !== undefined) morningRows = { ...morningRows, put: new Set([...(morningRows.put ?? []), ...rows]) }
 }
-const nowPaged = (rows: readonly string[]) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, paged: new Set([...(morningRows.paged ?? []), ...rows]), built: new Set([...(morningRows.built ?? [])].filter(n => !rows.includes(n))) }
+const nowFacts = (rows: readonly { n: string; fact?: boolean }[]) => {
+  if (morningRows !== undefined) morningRows = { ...morningRows, facts: new Set([...(morningRows.facts ?? []), ...rows.filter(r => r.fact).map(r => r.n)]) }
 }
-export const morningAsked = (kept: { rows: readonly { n: string }[]; page: readonly string[]; readback?: readonly string[] }) => {
-  const onPage = kept.readback === undefined ? kept.page : kept.rows.map(r => r.n)
-  nowPut(kept.rows.map(r => r.n).filter(n => !onPage.includes(n)))
-  nowPaged(onPage)
+export async function morningAsked($: EngineInterface, kept: KeptMorning): Promise<void> {
+  await ready($)
+  nowPut(kept.rows.filter(isOfThisMorning).map(r => r.n))
+  await keepRows($)
 }
 const onlyStillOpen = (open: (n: string) => boolean) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
+  if (morningRows === undefined) return
+  morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
+  for (const n of [...unsettled]) if (!morningRows.required.has(n)) unsettled.delete(n)
 }
-const alreadyPutSaid = (named: readonly string[] = []): string => {
-  const unnamed = [...(morningRows?.required.keys() ?? [])].filter(n => !named.includes(n))
-  const built = unnamed.filter(n => morningRows?.built?.has(n))
-  const paged = unnamed.filter(n => morningRows?.paged?.has(n) && !built.includes(n))
-  const put = unnamed.filter(n => morningRows?.put?.has(n) && !built.includes(n) && !paged.includes(n))
+const putSaidOf = (built: ReadonlySet<string>, named: readonly string[] = []): string => {
+  const put = [...(morningRows?.required.keys() ?? [])].filter(n => !named.includes(n) && !built.has(n) && morningRows?.put?.has(n))
   const one = put.length === 1
-  const builtSaid = built.length ? `${built.join(', ')} ${built.length === 1 ? 'is' : 'are'} in the picker already built and not asked yet: ask Dan with it.` : ''
-  const putSaid = put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
-  const pagedSaid = paged.length ? `${paged.join(', ')} ${paged.length === 1 ? 'waits' : 'wait'} on this morning's page for Dan to tick and paste back: ask him for that, or name ${paged.length === 1 ? 'it' : 'them'} again to ask in the picker.` : ''
-  return [builtSaid, pagedSaid, putSaid].filter(Boolean).join(' ')
+  return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
 }
-export const askedAlone = (questions: unknown) =>
-  nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined))
-export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
-export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
+export async function askedAlone($: EngineInterface, questions: unknown): Promise<void> {
+  const asked = (Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined)
+  if (!asked.length) return
+  await ready($)
+  for (const n of asked) if (morningRows?.required.has(n)) hisQuestions.add(n)
+  nowPut(asked)
+  await keepRows($)
+}
+export async function answeredAlone($: EngineInterface, n: string): Promise<void> {
+  await ready($)
+  onlyStillOpen(other => other !== n)
+  await keepRows($)
+}
+export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }): Promise<void> {
+  await readyOrAsHeld($)
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(questionRow(q, k), q.options ?? []))
   for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
@@ -85,22 +213,21 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   sameRows(o.parked).forEach((_, k) => required.set(`8.${k + 1}`, undefined))
   for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
   morningRows = { required }
-  morningPage = undefined
-  morningPageId = undefined
+  morningKey = undefined
+  unsettled.clear()
+  await keepRows($)
 }
-export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
+export async function addMorningQuestions($: EngineInterface, questions: readonly NightQuestion[]): Promise<void> {
+  await readyOrAsHeld($)
   const added = questions.map((q, k) => [questionRow(q, k), q.options ?? []] as const)
   const put = new Set(morningRows?.put)
-  const built = new Set(morningRows?.built)
-  const paged = new Set(morningRows?.paged)
   const facts = new Set(morningRows?.facts)
   for (const [n] of added) {
     put.delete(n)
-    built.delete(n)
-    paged.delete(n)
     facts.delete(n)
   }
-  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), built, paged, put, facts }
+  morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
+  await keepRows($)
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -234,6 +361,7 @@ export const MORNING_PICKER_SCHEMA = {
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
           needs: { type: 'string', enum: Object.keys(NEEDS), description: `Only where the row needs Dan, the one reason that is true of it: ${Object.entries(NEEDS).map(([kind, means]) => `${kind} (${means})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
           quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session.' },
+          waitsOn: { type: 'string', description: 'An 8.n row only, where a tick would only pick it up now and what it waits on has not happened yet: what that is, in one plain line. The row is left out of the pickers and the tool itself shows it to Dan in one line, unless it was already put to him or gives a reason in needs: those are asked.' },
           answer: { type: 'string', description: 'A 3.n row you settle: the noted choice you take, word for word, or what you settled on where it was noted with none.' },
           yes: { type: 'string', description: 'A 3.n row: the noted choice a tick records, word for word.' },
           no: { type: 'string', description: 'A 3.n row: the noted choice no tick records, word for word.' },
@@ -241,14 +369,12 @@ export const MORNING_PICKER_SCHEMA = {
         required: ['n', 'kind', 'says', 'recommend'],
       },
     },
-    alone: { type: 'array', items: { type: 'string' }, description: 'The 3.n questions noted with more or fewer than two choices, which you ask in their own pickers after this one. Only ones that need Dan: settle any other as a row with an answer.' },
+    alone: { type: 'array', items: { type: 'string' }, description: 'The 3.n questions noted with more or fewer than two choices, which you ask in their own pickers after these. Only ones that need Dan: settle any other as a row with an answer.' },
     unfiled: { type: 'array', items: { type: 'string' }, description: 'The proposed issues (1.n) you did not file, so no later morning offers them again. Kept whatever becomes of the rows, and may be sent alone.' },
-    beside: { type: 'object', description: 'What the bigger is better guard\'s batch tool answered as "beside", unchanged.' },
-    pasted: { type: 'string', description: 'Only after Dan ticked the page: the line he pasted, as he pasted it. The tool reads it back to him, and only his choice there records anything.' },
   },
 } as const
 export const MORNING_PICKER_DESCRIPTION =
-  'Build this morning\'s one picker after a night of sleep mode: every row that needs Dan in ONE AskUserQuestion call of up to four questions, rows of a kind as tick boxes, with the rest on a page he ticks. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input to ask him with where a row is left to ask. After he ticks the page and pastes his selection, call it again with "pasted" for the read back. Only his choice in a dialog acts on a row asked.'
+  'Build this morning\'s pickers after a night of sleep mode: every row that needs Dan, asked in AskUserQuestion pickers of one question each, rows of a kind as up to three tick boxes, one picker after another. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input of the first picker; each answer of his hands you the next. Called with nothing, it hands back the picker still to ask. Only his choice in a dialog acts on a row asked.'
 
 export const FILED_ALREADY = 'it is filed already'
 export const leftOutSaid = (n: string, failed: string | null): string =>
@@ -258,11 +384,22 @@ export const leftOutSaid = (n: string, failed: string | null): string =>
       ? `${n} is filed already, so no later morning offers it.`
       : `${n} could not be kept as left unfiled (${failed}), so a later morning may bring it up again.`
 
-const HANDED_INPUT = 'exactly this input:'
-const morningPagePath = (dir: string, id: string) => `${dir}/morning/${id}.html`
+export const notMatched = (n: string, answer: string): string => `Your answer to ${n}, "${answer}", could not be matched to its question, so a later morning may ask it again.`
 
-// The morning picker tool: builds the one call from the rows the session names, or the read back of
-// the page from the line Dan pasted, keeps it in this mod's own state, and hands back the input.
+const HANDED_INPUT = 'exactly this input:'
+const callOf = (kept: KeptMorning) => JSON.stringify({ questions: kept.questions, metadata: kept.metadata })
+const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${callOf(kept)}`
+async function keptNow($: EngineInterface): Promise<KeptMorning | undefined> {
+  const kept = (await $.state.get(morningPickerRef)).value as KeptMorning | null | undefined
+  return Array.isArray(kept?.later) ? kept : undefined
+}
+export async function morningWaits($: EngineInterface): Promise<boolean> {
+  return (await keptNow($)) !== undefined
+}
+const isWordedRight = (kept: KeptMorning): boolean => [kept, ...kept.later].every(p => p.before === true || p.rows.every(isOfThisMorning))
+const wordedAgain = (id: string, rows: readonly TickRow[]): KeptMorning | undefined =>
+  keptOf(id, [...morningPickers(id, rows.filter(isOfThisMorning)), ...pickersFromBefore(id, rows.filter(r => !isOfThisMorning(r)))])
+
 export async function morningPickerTool($: EngineInterface, io: MorningIo, input: Record<string, unknown>, callId: unknown): Promise<{ deny: string } | { result: string }> {
   if (input.agentId !== undefined) return { deny: 'Only the main session asks Dan the morning picker. Hand what you have back to it in your report.' }
   const id = typeof callId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(callId) ? callId : `m${(await $.clock.now()).toString(36)}`
@@ -273,51 +410,40 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     leftOut.push(leftOutSaid(n, await io.leftUnfiled(n)))
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
-  const beside = input.beside === undefined ? undefined : besideOf(input.beside)
-  if (input.beside !== undefined && beside === undefined) return { deny: withLeftOut('The morning picker was not built: "beside" is not a question a guard handed over. Pass what the guard\'s tool answered as "beside", unchanged, or leave it out.') }
-  const dir = await io.sleepDir()
-  const handed = (kept: KeptMorning) => `Ask Dan now with AskUserQuestion and ${HANDED_INPUT} ${JSON.stringify({ questions: kept.questions, metadata: kept.metadata })}`
-  const unread = (kept: KeptMorning) => askFault({ questions: kept.questions, metadata: kept.metadata })
-  if (input.pasted !== undefined) {
-    const ticks = typeof input.pasted === 'string' ? pastedTicks(input.pasted) : undefined
-    const pageId = morningPageId
-    if (!morningPage || pageId === undefined) return { deny: withLeftOut('There is no morning page to read back: no row of this morning was put on one.') }
-    if (ticks === undefined || ticks.id !== pageId) return { deny: withLeftOut(`That is not the line this morning's page copies. Ask Dan to press Copy selection on the page and paste what it copies; it begins "Morning ticks ${pageId}:".`) }
-    const stray = ticks.rows.find(n => !morningPage?.page.includes(n))
-    if (stray !== undefined) return { deny: withLeftOut(`The pasted line names ${stray}, which is no row on this morning's page.`) }
-    const other = morningPage.besideRows ?? []
-    if (ticks.other.some(k => !other.some(r => r.key === k))) return { deny: withLeftOut('The pasted line names a row of another guard that is not on this morning\'s page.') }
-    if (ticks.other.length && beside === undefined)
-      return { deny: withLeftOut(`The page also holds the bigger is better guard's rows, which only that guard reads back: call mcp__bigger-is-better__batch again with "ticked": ${JSON.stringify(ticks.other)} beside the same "bigger" and "why", then call this tool again with the same "pasted" and what it answers as "beside".`) }
-    // A page of the other guard's rows alone, with none ticked, leaves this mod nothing to read back:
-    // a call of no questions is never built. Only that guard's own picker keeps or builds its rows.
-    if (!morningPage.page.length && beside === undefined)
-      return { result: withLeftOut('Nothing was built to ask: the page held no row of this morning\'s own, and Dan ticked none of the bigger is better guard\'s rows on it. If he chose to pick those himself, call mcp__bigger-is-better__batch again with "ticked": [] beside the same "bigger" and "why", and ask with the input it hands back: his answer there is what keeps each as built. If he already answered the guard\'s question in the picker, nothing more is needed.') }
-    const kept = readBackCall(id, morningPage, ticks.rows, beside)
-    const fault = unread(kept)
-    if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked.`) }
-    await $.state.set(morningPickerRef, kept as never)
-    nowBuilt(kept.rows)
-    return { result: withLeftOut(`The read back of the page is built. ${handed(kept)}`) }
+  try {
+    await ready($)
+  } catch (err) {
+    return { deny: withLeftOut(`The rows this session's morning holds could not be read (${why(err)}), so no picker was built or handed back and every row is still owed to Dan. Call this tool again.`) }
   }
-  if (leftOut.length && input.rows === undefined && input.alone === undefined && beside === undefined) {
-    const waiting = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n) && !morningRows?.paged?.has(n) && !morningRows?.built?.has(n))
-    return {
-      result: withLeftOut(
-        [
-          waiting.length ? `${waiting.join(', ')} still ${waiting.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '',
-          alreadyPutSaid(),
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      ),
-    }
+  const dir = await io.sleepDir()
+  const had = await keptNow($)
+  const waiting = had === undefined || isWordedRight(had) ? had : wordedAgain(id, rowsLeft(had))
+  const waitingRows = waiting === undefined ? [] : rowsLeft(waiting)
+  const own = waitingRows.filter(isOfThisMorning)
+  const built = new Set(own.map(r => r.n))
+  if (input.rows === undefined && input.alone === undefined) {
+    if (waiting !== had) await $.state.set(morningPickerRef, waiting as never)
+    const unnamed = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n) && !built.has(n))
+    const tickedSaid = handHeld()
+    if (tickedSaid) await keepRows($)
+    const said = [
+      tickedSaid,
+      waiting !== undefined ? handed(waiting) : '',
+      unnamed.length ? `${unnamed.join(', ')} still ${unnamed.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '',
+      putSaidOf(built),
+    ].filter(Boolean)
+    if (said.length || leftOut.length) return { result: withLeftOut(said.join('\n')) }
+    if (morningRows !== undefined) return { deny: 'No row of this morning is left to ask Dan.' }
   }
   if (morningRows === undefined) return { deny: withLeftOut('There is no morning to ask about in this session: sleep mode handed it no rows.') }
-  const read = rowsOf(input, morningRows, await io.his())
+  const read = rowsOf(input, { ...morningRows, built, hisQuestions }, await io.his())
   if ('problem' in read) return { deny: withLeftOut(read.problem) }
-  const putSaid = alreadyPutSaid([...read.rows.map(r => r.n), ...read.settled.map(r => r.n), ...read.alone])
+  const putSaid = putSaidOf(built, [...read.rows, ...read.settled, ...read.waiting].map(r => r.n).concat(read.alone))
+  const key = morningKey ?? id
+  const given = new Set(read.rows.map(r => r.n))
   const settle = async (): Promise<string> => {
+    morningKey = key
+    keysGiven.add(key)
     const said: string[] = []
     const done = new Set(read.settled.map(s => s.n))
     const stands = new Set(done)
@@ -327,93 +453,144 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
       said.push(...recorded.said)
       if (!recorded.kept) done.delete(s.n)
       if (!recorded.kept || recorded.overruled) stands.delete(s.n)
+      if (recorded.kept) unsettled.delete(s.n)
+      else unsettled.add(s.n)
     }
+    if (read.waiting.length) $.ui.log(waitingTold(read.waiting))
+    for (const r of read.waiting) done.add(r.n)
+    for (const n of [...given, ...read.alone]) unsettled.delete(n)
     onlyStillOpen(n => !done.has(n))
-    return withLeftOut([settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
+    await keepRows($)
+    return withLeftOut([waitingSaid(read.waiting), settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
   }
-  // A night whose every row is a question asked alone has no call to build, and the morning sent
-  // the session here all the same: it is answered with what to ask, never refused.
-  if (!read.rows.length && beside === undefined && read.alone.length) {
-    const several = read.alone.length > 1
+  const today =[...read.rows.map(r => ({ ...r, of: key })), ...own.filter(r => !given.has(r.n))]
+  const before = waitingRows.filter(r => !isOfThisMorning(r) && !(isNumberedHere(r) && morningRows?.required.has(r.n)))
+  const alone = read.alone.length ? `ask ${listOf(read.alone)}${read.alone.length > 1 ? ', each' : ''} in its own AskUserQuestion picker, as the morning says` : ''
+  const kept = !read.rows.length && own.length + before.length === waitingRows.length ? waiting : keptOf(id, [...morningPickers(id, today), ...pickersFromBefore(id, before)])
+  if (kept === undefined) {
+    if (!alone && !read.settled.length && !read.waiting.length) return { deny: withLeftOut(`The morning picker was not built: there is no row to ask.${putSaid ? ` ${putSaid}` : ''}`) }
+    if (had !== undefined) await $.state.set(morningPickerRef, null as never)
     const settledFirst = await settle()
-    return { result: `${settledFirst ? `${settledFirst}\n` : ''}No row named in this call is one to tick, so it builds no picker. Ask ${several ? `${read.alone.slice(0, -1).join(', ')} and ${read.alone.at(-1)}` : read.alone[0]} now, ${several ? 'each in its own AskUserQuestion picker' : 'in its own AskUserQuestion picker'}, as the morning says.` }
+    return { result: [settledFirst, alone ? `No row named in this call is one to tick, so it builds no picker. Now ${alone}.` : 'No row named in this call needs Dan, so it builds no picker.'].filter(Boolean).join('\n') }
   }
-  const kept = morningCall(id, read.rows, beside)
-  if (kept === undefined && read.settled.length) return { result: `No row named in this call needs Dan, so it builds no picker.\n${await settle()}` }
-  if (kept === undefined) return { deny: withLeftOut(`The morning picker was not built: there is no row to ask and no question beside it.${putSaid ? ` ${putSaid}` : ''}`) }
-  const fault = unread(kept)
-  if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
-  let page = ''
-  const makesPage = kept.page.length > 0 || Boolean(kept.besideRows?.length)
-  const pageStands = !makesPage && morningPage !== undefined && !morningPage.page.some(n => read.rows.some(r => r.n === n)) && !(beside !== undefined && morningPage.besideRows?.length)
-  const dropped = pageStands ? [] : [...(morningRows?.paged ?? [])].filter(n => morningRows?.required.has(n) && !read.rows.some(r => r.n === n))
-  if (dropped.length) return { deny: withLeftOut(`The morning picker was not built: it would replace this morning's page, where ${listOf(dropped)} still ${dropped.length === 1 ? 'waits' : 'wait'} for Dan. Name ${dropped.length === 1 ? 'it' : 'them'} in "rows" too, or read back what he ticked on the page first.`) }
-  if (makesPage) {
-    const path = morningPagePath(dir, id)
-    const failed = await io.writeWhole(path, pageOf(kept))
-    if (failed) return { deny: withLeftOut(`The morning picker was not built: the page for the rows past it could not be written (${failed}). Send the call again, and if it fails again tell Dan.`) }
-    morningPage = kept
-    morningPageId = id
-    page = ` ${kept.page.length ? `${kept.page.length} ${kept.page.length === 1 ? 'row does' : 'rows do'} not fit in the picker (${kept.page.join(', ')}) and ${kept.page.length === 1 ? 'is' : 'are'} on a page` : 'The other guard\'s rows are on a page, for where he chooses them himself'}: ${path}. Open it for him with: open -a "Google Chrome" "${path}". He ticks there, presses Copy selection and pastes the line to you; then call this tool again with "pasted". Nothing on the page is done until he confirms the read back.`
-  }
-  if (!pageStands && !makesPage) {
-    morningPage = undefined
-    morningPageId = undefined
+  const pickers = [kept, ...kept.later]
+  for (const picker of pickers) {
+    const fault = askFault({ questions: picker.questions, metadata: picker.metadata })
+    if (fault !== undefined) return { deny: withLeftOut(`${fault.what} would not reach Dan as written: ${fault.fault}. Nothing was asked. Say each row in fewer, plainer words.`) }
   }
   await $.state.set(morningPickerRef, kept as never)
-  nowBuilt(kept.rows, !pageStands)
+  nowFacts(today)
+  for (const r of today.filter(isNoted)) hisQuestions.add(r.n)
   const settledToo = await settle()
-  const alone = read.alone.length ? ` After it, ask ${read.alone.join(', ')} each in its own picker, as the morning says.` : ''
-  return { result: `This morning's one picker is built, ${kept.questions.length} ${kept.questions.length === 1 ? 'question' : 'questions'}. ${handed(kept)}\nSend exactly that.${page}${alone}${settledToo ? `\n${settledToo}` : ''}` }
+  const count = pickers.length
+  const older = pickers.filter(p => p.before)
+  const olderRows = older.flatMap(p => p.rows).length
+  return {
+    result: [
+      `This morning has ${count === 1 ? 'one picker' : `${count} pickers, each of one question, asked one after another: his answer to one hands you the next`}. ${handed(kept)}`,
+      `Send exactly that.${alone ? ` After ${count === 1 ? 'it' : 'the last of them'}, ${alone}.` : ''}`,
+      older.length ? `The last ${older.length === 1 ? 'of them holds' : `${older.length} of them hold`} ${olderRows === 1 ? 'a row' : `${olderRows} rows`} still waiting from an earlier morning.` : '',
+      settledToo,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }
 }
-// The picker whose rows are on the page, kept until its read back: the page's rows are read from it.
-let morningPage: KeptMorning | undefined
-let morningPageId: string | undefined
 
-// What Dan gave the morning picker (#4561): each row ticked or left is said to the session, and a
-// row that is a question noted overnight has its choice recorded and posted as a single answer is.
-export async function morningRecorded($: EngineInterface, io: MorningIo, kept: KeptMorning, result: { result?: unknown }): Promise<string[]> {
-  const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  const t = tickedIn(kept, answers)
+const isStillAsked = (now: KeptMorning | undefined, kept: KeptMorning): now is KeptMorning => now !== undefined && callOf(now) === callOf(kept)
+
+export async function morningRecorded($: EngineInterface, io: MorningIo, kept: KeptMorning, result: { result?: unknown }): Promise<Answered> {
+  await ready($)
+  const t = tickedIn(kept, (result.result as { answers?: unknown } | undefined)?.answers)
+  const rows = listOf(kept.rows.map(r => r.n))
+  const now = await keptNow($)
+  const stands = isStillAsked(now, kept)
+  if ('open' in t) {
+    const still = now ?? kept
+    const owed = `${kept.rows.length === 1 ? 'It is' : 'They are'} still owed to him${kept.later.length ? ', and so is every row after' : ''}`
+    if (t.open === 'unanswered') {
+      const tickedSaid = handHeld()
+      if (tickedSaid) await keepRows($)
+      return {
+        told: [`Nothing is recorded for ${rows}: you gave no answer, so ${kept.rows.length === 1 ? 'it is' : 'they are'} asked again the next time you write here.`],
+        handed: [
+          `Nothing is recorded for ${rows}: he gave that question no answer. ${owed}. Do not ask it again now: the next time he writes in this session, ask him with AskUserQuestion and ${HANDED_INPUT} ${callOf(still)}`,
+          ...(tickedSaid ? [tickedSaid] : []),
+        ],
+      }
+    }
+    if (t.open === 'typed')
+      return {
+        told: [`Nothing is recorded for ${rows}: you typed words in place of an answer, so ${kept.rows.length === 1 ? 'it is' : 'they are'} asked again.`],
+        handed: [`Nothing is recorded for ${rows}: he typed "${t.words.slice(0, 80)}" in place of ticking, so answer what he said first. ${owed}, so ask again. ${handed(still)}`],
+      }
+    const settle = stands ? settling(kept, t.ticked) : still
+    if (stands) await $.state.set(morningPickerRef, settle as never)
+    return {
+      told: [`Nothing is recorded yet for ${rows}: you ticked None as well as ${listOf(t.ticked)}, so you are asked which you meant.`],
+      handed: [`Nothing is recorded for ${rows}: he ticked None as well as ${listOf(t.ticked)}. ${owed}, so ask him which he meant. ${handed(settle)}`],
+    }
+  }
+  const told: string[] = []
   const said: string[] = []
   const unkept = new Set<string>()
   const dir = await io.sleepDir()
-  const rowOf = (n: string) => kept.rows.find(r => r.n === n)
-  for (const [ns, chose] of [[t.ticked, 'yes'], [t.left, 'no']] as const) {
-    for (const n of ns) {
-      const row = rowOf(n)
-      const answer = row?.[chose]
-      if (!n.startsWith('3.') || answer === undefined) continue
-      const recorded = await io.questionAnswered(dir, n, answer)
-      said.push(...recorded.said)
-      if (!recorded.kept) unkept.add(n)
+  for (const r of kept.rows) {
+    const answer = t.ticked.includes(r.n) ? r.yes : r.no
+    if (!isNoted(r) || answer === undefined) continue
+    if (r.of !== undefined && !isNumberedHere(r)) {
+      told.push(notMatched(r.n, answer))
+      said.push(`${r.n} (${r.says}) is recorded for no question: this session's mods were reloaded since it was numbered. "${answer}" stands here only, so a later morning may offer that question again.`)
+      continue
     }
+    const recorded = await io.questionAnswered(dir, r.n, answer)
+    told.push(...(recorded.told ?? []))
+    said.push(...recorded.said)
+    if (!recorded.kept) unkept.add(r.n)
+    if (!recorded.kept && recorded.again !== undefined && isOfThisMorning(r)) said.push(recorded.again)
   }
-  const names = (ns: readonly string[]) => ns.map(n => `${n} (${rowOf(n)?.says ?? ''})`).join('; ')
-  const ticked = t.ticked.filter(n => !unkept.has(n))
-  const left = t.left.filter(n => !unkept.has(n))
-  if (ticked.length) said.push(`Dan ticked ${names(ticked)}. Do each now, checking first that it is still needed.`)
-  if (left.length) said.push(`Dan left ${left.join(', ')} unticked: do none of them.`)
-  for (const o of t.open) {
-    const why = o.why === 'typed' ? `he typed "${(o.words ?? '').slice(0, 80)}" in place of ticking, so answer what he said` : o.why === 'mixed' ? 'he ticked a row beside the answer that ticks none, so tell him the two cannot both stand' : o.why === 'change' ? 'he asked to change his ticks, so he ticks again on the page and pastes the new line' : 'he gave that question no answer'
-    said.push(`Nothing is recorded for ${o.rows.join(', ')}: ${why}. ${o.why === 'change' ? `Then call ${MORNING_TOOL} again with "pasted".` : `Then ask ${o.rows.length === 1 ? 'it' : 'them'} again: call ${MORNING_TOOL} with those rows and ask with the input it hands back.`}`)
+  const done = kept.rows.filter(r => !unkept.has(r.n))
+  const ticked = done.filter(r => t.ticked.includes(r.n))
+  const left = done.filter(r => !t.ticked.includes(r.n))
+  const carried = stands ? kept.rows.filter(r => unkept.has(r.n) && !isOfThisMorning(r)) : []
+  const next = stands ? keptOf(kept.id, [...kept.later, ...pickersFromBefore(kept.id, carried)]) : now
+  if (carried.length) {
+    const one = carried.length === 1
+    said.push(`${listOf(carried.map(r => r.n))} ${one ? 'is a row' : 'are rows'} of an earlier morning, which the tool no longer takes by name: ${one ? 'it is' : 'they are'} kept in the pickers left, so ask ${one ? 'it' : 'them'} from there.`)
   }
-  // An answered picker is spent: the same call is built again before it is asked again.
-  await $.state.set(morningPickerRef, null as never)
-  if (kept.readback !== undefined && !t.open.length) {
-    nowPut(kept.rows.map(r => r.n))
-    morningPage = undefined
-    morningPageId = undefined
+  const named = (r: TickRow): string => (kept.before ? `${r.n} (${r.says})` : r.n)
+  const shown = [
+    ticked.some(r => !isNoted(r)) ? `Ticked: ${ticked.filter(r => !isNoted(r)).map(r => `${r.n} (${r.says})`).join('; ')}.` : '',
+    left.some(r => !isNoted(r)) ? `Left unticked: ${listOf(left.filter(r => !isNoted(r)).map(named))}.` : '',
+  ].filter(Boolean)
+  if (shown.length) told.push(shown.join(' '))
+  if (ticked.length) said.push(`Dan ticked ${ticked.map(r => `${r.n} (${r.says})`).join('; ')}. Do ${ticked.length === 1 ? 'it' : 'each'} ${next === undefined ? 'now' : 'once he has answered the pickers left'}, checking first that it is still needed.`)
+  const chosen = left.filter(r => isNoted(r) && r.no !== undefined)
+  const dropped = left.filter(r => !chosen.includes(r))
+  if (chosen.length) said.push(`Dan left ${chosen.map(r => `${named(r)} unticked, which is his answer "${r.no}"`).join('; ')}: go by ${chosen.length === 1 ? 'it' : 'each'}.`)
+  if (dropped.length) said.push(`Dan left ${listOf(dropped.map(named))} unticked: ${dropped.length === 1 ? 'do not do it' : 'do none of them'}.`)
+  if (stands) {
+    await $.state.set(morningPickerRef, (next ?? null) as never)
+    const closed = new Set(done.filter(r => isOfThisMorning(r) || isNumberedHere(r)).map(r => r.n))
+    onlyStillOpen(n => !closed.has(n))
+    if (next !== undefined) tickedBefore.push(...ticked.map(r => `${r.n} (${r.says})`))
   }
-  const still = new Set(t.open.flatMap(o => o.rows))
-  onlyStillOpen(n => !(ticked.includes(n) || left.includes(n)) || still.has(n))
-  return said
+  if (next === undefined) {
+    const tickedSaid = handHeld('That was the last picker. ', true)
+    if (tickedSaid) said.push(tickedSaid)
+  }
+  if (next === undefined && morningKey !== undefined) {
+    const open = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n))
+    const unasked = open.filter(n => !unsettled.has(n))
+    const toSettle = open.filter(n => unsettled.has(n))
+    if (unasked.length) said.push(`That was the last of this morning's pickers of rows. Still to ask, each in its own AskUserQuestion picker: ${unasked.join(', ')}.`)
+    if (toSettle.length) said.push(`What you settled for ${listOf(toSettle)} could not be recorded, so ${toSettle.length === 1 ? 'it is' : 'they are'} still to settle: name ${toSettle.length === 1 ? 'it' : 'each'} to ${MORNING_TOOL} again.`)
+  }
+  if (next !== undefined) said.push(`${1 + next.later.length === 1 ? 'One picker is' : `${1 + next.later.length} pickers are`} left. ${handed(next)}`)
+  await keepRows($)
+  return { told, handed: said }
 }
 
-// How many pickers this session's morning asked (#4561), kept by the night for the next report: one
-// line a morning turn, in a file of this session's own. Every open session keeps its count in the
-// same minute, and the only write there is replaces a whole file, so two sessions writing one file
-// would each drop the other's line. A session's own counts are kept one after another.
 const fileSafe = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_')
 const morningCountPath = (dir: string, generation: string, session: string) => `${dir}/morning-pickers/${fileSafe(generation)}/${fileSafe(session)}.jsonl`
 let countKept: Promise<void> = Promise.resolve()
@@ -434,8 +611,7 @@ export async function noteMorningCount($: EngineInterface, io: MorningIo, genera
   return countKept
 }
 
-/** The morning picker a call is, to the letter, where this mod's own state keeps one: nothing a session can set. */
 export async function morningKeptFor($: EngineInterface, call: Record<string, unknown>): Promise<KeptMorning | undefined> {
-  const kept = (await $.state.get(morningPickerRef)).value as KeptMorning | null | undefined
-  return kept && sameCall(kept, call) ? kept : undefined
+  const kept = await keptNow($)
+  return kept !== undefined && sameCall(kept, call) ? kept : undefined
 }

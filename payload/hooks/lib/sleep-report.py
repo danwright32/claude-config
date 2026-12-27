@@ -929,7 +929,7 @@ def no_verdict_folds(notes):
     return folds
 
 
-MORNING_PICKERS_MAX = 2
+MORNING_PICKERS_MAX = 8
 
 
 def last_morning(path, record):
