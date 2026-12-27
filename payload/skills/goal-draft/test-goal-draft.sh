@@ -328,6 +328,8 @@ kept_title=(
   'ID allowed list'
   'Phase I rollout'
   'Wi-Fi setup'
+  'Permission to record calls'
+  'Request approval to merge'
 )
 for i in "${!kept_title[@]}"; do
   n=$((200 + i))
