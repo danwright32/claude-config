@@ -1,5 +1,5 @@
-// The readings repository's calls: listing, reading and writing the Macs' readings files through
-// `gh api`, for the account room mod and the board helper alike, so both read and write the
+// The readings repository's calls: listing, reading and writing the Macs' readings files and their
+// notes of deleted accounts through `gh api`, for the account room mod and the board helper alike, so both read and write the
 // repository one way. Requests and answers are built and read in github.ts.
 //
 // Every call goes through the runner the caller passes, with the sleep and clock it passes, and
@@ -12,8 +12,8 @@
 import { WRITE_RETRY_MAX_MS } from './board.ts'
 import { answerOf, contentsPath, entriesOf, fileOf, headedOf, putBody, shaAfterPut, unseenWhy } from './github.ts'
 import type { Answer, Entry, Failure, RepoFile } from './github.ts'
-import { macFiles, parseMacFile, serialize } from './store.ts'
-import type { MacFile } from './store.ts'
+import { deleteNoteFiles, deleteNotePath, macFiles, parseDeleteNote, parseMacFile, serialize, serializeDeleteNote, withDeletion } from './store.ts'
+import type { DeleteNote, MacFile } from './store.ts'
 
 /** One program's run as the runner reports it, whatever its exit code. */
 export type Run = { exitCode: number; stdout: string; stderr: string }
@@ -113,57 +113,58 @@ export const putFile = async (io: ReadingsIo, repo: string, path: string, text: 
   return r.status === 404 ? unseen(io, repo, deadline) : r
 }
 
-/** A Mac whose readings GitHub could not give, with why. */
 export type MacUnavailable = { mac: string; kind: Failure['kind']; why: string }
 
-/**
- * Every Mac's readings file, read and parsed, and the Macs whose file could not be, each with its
- * kind and why. A folder GitHub cannot list is a failure, never read as no readings.
- */
-export const readEveryMac = async (io: ReadingsIo, repo: string): Promise<Answer<{ files: MacFile[]; unavailable: MacUnavailable[] }>> => {
+export const deleteNoteUnread = (why: string) => `its note of deleted accounts could not be read: ${why}`
+
+export type EveryMac = { files: MacFile[]; notes: DeleteNote[]; unavailable: MacUnavailable[] }
+
+export const readEveryMac = async (io: ReadingsIo, repo: string): Promise<Answer<EveryMac>> => {
   const listed = await listReadings(io, repo)
   if (!listed.ok) return listed
-  const read = await Promise.all(macFiles(listed.value).map(async m => ({ m, f: await readFile(io, repo, `readings/${m.file}`) })))
-  const files: MacFile[] = []
   const unavailable: MacUnavailable[] = []
-  for (const { m, f } of read) {
-    if (!f.ok) unavailable.push({ mac: m.mac, kind: f.kind, why: f.why })
-    else if (f.value === undefined) unavailable.push({ mac: m.mac, kind: 'not-found', why: 'gone from the repository' })
-    else {
-      const parsed = parseMacFile(f.value.text)
-      if (typeof parsed === 'string') unavailable.push({ mac: m.mac, kind: 'unparseable', why: parsed })
-      else files.push(parsed)
-    }
+  const readAll = async <T extends object>(named: { mac: string; file: string }[], parse: (text: string) => T | string, saying: (why: string) => string): Promise<T[]> => {
+    const read = await Promise.all(named.map(async m => ({ mac: m.mac, f: await readFile(io, repo, `readings/${m.file}`) })))
+    return read.flatMap(({ mac, f }) => {
+      const lost = (kind: Failure['kind'], why: string): T[] => {
+        unavailable.push({ mac, kind, why: saying(why) })
+        return []
+      }
+      if (!f.ok) return lost(f.kind, f.why)
+      if (f.value === undefined) return lost('not-found', 'gone from the repository')
+      const parsed = parse(f.value.text)
+      return typeof parsed === 'string' ? lost('unparseable', parsed) : [parsed]
+    })
   }
-  return { ok: true, value: { files, unavailable } }
+  const [files, notes] = await Promise.all([
+    readAll(macFiles(listed.value), parseMacFile, why => why),
+    readAll(deleteNoteFiles(listed.value), parseDeleteNote, deleteNoteUnread),
+  ])
+  return { ok: true, value: { files, notes, unavailable } }
 }
 
-/** A Mac's readings file as last read or written, with the sha GitHub holds it at. */
-export type Held = { file: MacFile | undefined; sha: string | undefined }
+export const macName = async (run: (argv: readonly string[]) => Promise<Run>): Promise<string | null> => {
+  const r = await run(['scutil', '--get', 'LocalHostName']).catch(() => undefined)
+  return (r?.exitCode === 0 && r.stdout.trim()) || null
+}
 
-export type MacWrite = {
+export type HeldFile<T> = { file: T | undefined; sha: string | undefined }
+export type Held = HeldFile<MacFile>
+
+type OwnWrite<T> = {
   path: string
-  /** The copy last read or written, tried first without a read. */
-  held: Held | undefined
-  /** The file to write over what GitHub holds, or undefined when it is not worth a write. */
-  next: (file: MacFile | undefined, now: number) => MacFile | undefined
+  held: HeldFile<T> | undefined
+  next: (file: T | undefined, now: number) => T | undefined
   commit: string
-  /** How long to wait after a stale refusal before reading again; 0 reads again at once. */
   pauseMs: number
 }
+export type MacWrite = OwnWrite<MacFile>
+type Format<T> = { what: string; parse: (text: string) => T | string; serialize: (file: T) => string }
 
 const MIN = 60_000
 const stale = (n: number) => `GitHub refused the write ${n === 1 ? 'once' : `${n} times`} as stale`
 
-/**
- * A Mac's readings file written over the sha it was read at, so GitHub refuses a write made over a
- * newer file; a refused write reads the file again and merges, up to WRITE_TRIES times, never
- * forcing. A file that cannot be parsed is never written over. The whole of it, retries and
- * pauses included, ends within WRITE_RETRY_MAX_MS on the clock passed: no call is given longer than
- * what is left, and work cut off there is named `out-of-time`. On success, the copy GitHub now
- * holds, or undefined when it cannot be told; on failure the caller drops its copy.
- */
-export const writeMacFile = async (io: ReadingsIo, repo: string, w: MacWrite): Promise<Answer<{ held: Held | undefined; wrote: boolean }>> => {
+const writeOwnFile = async <T extends object>(io: ReadingsIo, repo: string, w: OwnWrite<T>, format: Format<T>): Promise<Answer<{ held: HeldFile<T> | undefined; wrote: boolean }>> => {
   const deadline = (await io.now()) + WRITE_RETRY_MAX_MS
   let refusals = 0
   let refused = ''
@@ -178,25 +179,32 @@ export const writeMacFile = async (io: ReadingsIo, repo: string, w: MacWrite): P
     if (!copy) {
       const got = await readFile(io, repo, w.path, deadline)
       if (!got.ok) return failed(got)
-      const parsed = got.value === undefined ? undefined : parseMacFile(got.value.text)
-      // Never rewritten from one sighting: that would erase every other account's readings it
-      // holds (L105). It is left for repair, and the card names it as unavailable.
-      if (typeof parsed === 'string') return { ok: false, kind: 'unparseable', why: `this Mac's readings file on GitHub could not be read (${parsed}), so nothing is written over it until it is repaired or removed` }
+      const parsed = got.value === undefined ? undefined : format.parse(got.value.text)
+      if (typeof parsed === 'string') return { ok: false, kind: 'unparseable', why: `this Mac's ${format.what} on GitHub could not be read (${parsed}), so nothing is written over it until it is repaired or removed` }
       copy = { file: parsed, sha: got.value?.sha }
     }
     const file = w.next(copy.file, await io.now())
     if (!file) return { ok: true, value: { held: copy, wrote: false } }
-    const put = await putFile(io, repo, w.path, serialize(file), copy.sha, w.commit, deadline)
+    const put = await putFile(io, repo, w.path, format.serialize(file), copy.sha, w.commit, deadline)
     if (put.ok) return { ok: true, value: { held: put.value === undefined ? undefined : { file, sha: put.value }, wrote: true } }
     copy = undefined
     if (put.kind !== 'stale') return failed(put)
     refusals++
     refused = put.why
     if (refusals < WRITE_TRIES && w.pauseMs > 0) {
-      // A pause that would end past the deadline leaves no time to read and write again.
       if ((await io.now()) + w.pauseMs >= deadline) return outOfTime(refused)
       await io.sleep(w.pauseMs)
     }
   }
   return { ok: false, kind: 'stale', why: `${stale(WRITE_TRIES)}, the last time with: ${refused}` }
 }
+
+export const writeMacFile = (io: ReadingsIo, repo: string, w: MacWrite) => writeOwnFile(io, repo, w, { what: 'readings file', parse: parseMacFile, serialize })
+
+export const writeDeletion = (io: ReadingsIo, repo: string, d: { mac: string; id: string; seenAt: number }) =>
+  writeOwnFile<DeleteNote>(
+    io,
+    repo,
+    { path: deleteNotePath(d.mac), held: undefined, next: (note, now) => withDeletion(note, d.mac, d.id, d.seenAt, now), commit: `Accounts deleted on ${d.mac}`, pauseMs: 0 },
+    { what: 'note of deleted accounts', parse: parseDeleteNote, serialize: serializeDeleteNote },
+  )

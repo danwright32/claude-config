@@ -170,7 +170,7 @@ export const againSaid = (b: {
             : ''
   const unended =
     b.unended > 0
-      ? ` It could not end ${many(b.unended, 'pass', 'passes')} it had given there that this rule does not give, so ${b.unended === 1 ? 'that one still passes' : 'those still pass'}${b.isLast ? `, and it tries no more: its record names ${b.unended === 1 ? 'it' : 'each'}.` : ': a session start ten minutes on tries again.'}`
+      ? ` It could not end ${many(b.unended, 'pass', 'passes')} it had given there that this rule does not give, so ${b.unended === 1 ? 'that one is left as it was' : 'those are left as they were'}${b.isLast ? `, and it tries no more: its record names ${b.unended === 1 ? 'it' : 'each'}.` : ': a session start ten minutes on tries again.'}`
       : ''
   const stand = b.kept > 0 && b.ended + b.unended > 0 ? ` The ${many(b.kept, 'other pass', 'other passes')} it had given there ${b.kept === 1 ? 'stands' : 'stand'}.` : ''
   const added = b.added > 0 ? ` It gave a pass to the ${many(b.added, 'job', 'jobs')} already under way there that had none.` : ' It found no job already under way there without a pass, so it gave none.'
@@ -811,7 +811,7 @@ const noneEnded = (): Ended => ({ ended: 0, kept: 0, left: 0, changedSince: 0, u
 // Ends every live pass the baseline gave, in a repository `s` read, on a branch the rule gives
 // none. `kept` counts the ones the rule gives, `left` the ones in a repository `s` did not read,
 // and `changedSince` the ones no longer the baseline's when it came to end them. One on a branch
-// GitHub said nothing of is not ended. A pass that cannot be ended still passes, which is said,
+// GitHub said nothing of is not ended. A pass that cannot be ended is left as it was, which is said,
 // with `isLast` where no later start tries again. `did.ended` is moved as each one ends, and the
 // run stops at the pass it finds its hold lost before. Throws where the hold cannot be read or written.
 async function passesEnded($: EngineInterface, s: Swept, standing: Standing, did: { ended: number }, hold: Hold, isLast: boolean): Promise<Ended> {
@@ -845,7 +845,7 @@ async function passesEnded($: EngineInterface, s: Swept, standing: Standing, did
     await fault(
       $,
       `end ${many(out.unended.length, 'pass', 'passes')} its baseline gave that the rule it has now does not give`,
-      isLast ? 'each still passes, and it tries no more: its record names each' : 'each still passes, and a session start ten minutes on tries again',
+      isLast ? 'each is left as it was, and it tries no more: its record names each' : 'each is left as it was, and a session start ten minutes on tries again',
       out.unended[0],
     )
   return out

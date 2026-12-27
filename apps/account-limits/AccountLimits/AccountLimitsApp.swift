@@ -102,22 +102,22 @@ struct ListWindowRoot: View {
   }
 }
 
-/// The Settings window's rows, the row the keyboard is on, and the account whose switch could not
-/// be saved.
 @MainActor
 @Observable
 final class SettingsStore {
   var model = SettingsModel(rows: [])
-  var focus = SettingsFocus()
+  var keyboard = SettingsKeyboard()
   var unsaved = SettingsUnsaved()
+  var editing = AccountEditing()
+  var openMenu: String?
 }
 
 struct SettingsWindowRoot: View {
   let store: SettingsStore
-  let onSwitch: (String, Bool) -> Void
+  let handlers: SettingsHandlers
 
   var body: some View {
-    ThemedSettingsView(model: store.model, focus: store.focus, onSwitch: onSwitch)
+    ThemedSettingsView(model: store.model, keyboard: store.keyboard, openMenu: store.openMenu, handlers: handlers)
   }
 }
 
@@ -147,6 +147,8 @@ final class AppModel: NSObject, NSWindowDelegate {
   private var keeper: HiddenAccountsKeeper?
   private let settings = SettingsStore()
   private var settingsWindow: SettingsWindow?
+  private var morePlaces: [String: CGRect] = [:]
+  private var reader: FiguresReader?
 
   private var hidden: Set<String> { keeper?.hidden ?? [] }
 
@@ -171,6 +173,7 @@ final class AppModel: NSObject, NSWindowDelegate {
 
   func apply(_ event: AppEvent) {
     state = reduce(state, event)
+    if let rows = accountsRead(by: event, state, now: clock.nowMs()) { edited(.boardRead(rows)) }
     redraw()
     notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs(), hidden: hidden))
   }
@@ -181,7 +184,7 @@ final class AppModel: NSObject, NSWindowDelegate {
     let model = listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)
     if model != store.model { store.model = model }
     panel?.hasSettingsButton = model.settingsButton
-    let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)
+    let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved, editing: settings.editing)
     if rows != settings.model { settings.model = rows }
     painter?.show(fractions: model.menuBar)
   }
@@ -224,13 +227,18 @@ final class AppModel: NSObject, NSWindowDelegate {
   private func settingsPressed() {
     interacted()
     let window = settingsWindow ?? makeSettingsWindow()
-    if !window.isShown { settings.focus = SettingsFocus() }
+    if !window.isShown { settings.keyboard = SettingsKeyboard() }
     openSettings(window, visible: NSScreen.screens.first?.visibleFrame)
   }
 
   private func makeSettingsWindow() -> SettingsWindow {
     let window = SettingsWindow()
-    let host = NSHostingController(rootView: SettingsWindowRoot(store: settings, onSwitch: { [weak self] key, shown in self?.switchPressed(key, shown: shown) }))
+    var handlers = SettingsHandlers()
+    handlers.onSwitch = { [weak self] key, shown in self?.switchPressed(key, shown: shown) }
+    handlers.onMore = { [weak self] row in self?.morePressed(row) }
+    handlers.onMorePlaced = { [weak self] key, place in self?.morePlaces[key] = place }
+    handlers.onEdit = { [weak self] event in self?.edited(event) }
+    let host = NSHostingController(rootView: SettingsWindowRoot(store: settings, handlers: handlers))
     host.sizingOptions = [.preferredContentSize]
     window.contentViewController = host
     window.onKey = { [weak self] key in self?.settingsKey(key) }
@@ -239,29 +247,77 @@ final class AppModel: NSObject, NSWindowDelegate {
     return window
   }
 
-  /// The words about a switch that could not be saved were about one press, so a window opened
-  /// again shows none.
   private func settingsClosed() {
     settings.unsaved = settings.unsaved.after(.windowClosed)
-    redraw()
+    edited(.windowClosed)
   }
 
   private func settingsKey(_ key: SettingsKey) {
-    let (focus, pressed) = settings.focus.after(key, rows: settings.model.rows.count)
-    settings.focus = focus
+    if let sheet = settings.model.sheet {
+      let (focus, pressed) = SheetButton.after(key, from: settings.keyboard.sheet, in: sheet)
+      settings.keyboard.sheet = focus
+      if let pressed { edited(pressed == .delete ? .confirmed : .cancelChosen) }
+      return
+    }
+    if key == .cancel { return edited(.cancelChosen) }
+    let (focus, pressed) = settings.keyboard.row.after(key, rows: settings.model.rows.count)
+    settings.keyboard.row = focus
     if let pressed, settings.model.rows.indices.contains(pressed) {
       let row = settings.model.rows[pressed]
-      switchPressed(row.id, shown: !row.on)
+      switch focus.control {
+      case .more: morePressed(row)
+      case .show: switchPressed(row.id, shown: !row.on)
+      }
     }
   }
 
-  /// A press on a switch, by the mouse or the keyboard. The keeper is there from the start, before
-  /// any window can be opened.
+  private func morePressed(_ row: SettingsRow) {
+    guard settings.model.canEdit, row.renaming == nil else { return }
+    settings.openMenu = row.id
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated { self?.showMenu(for: row) }
+    }
+  }
+
+  private func showMenu(for row: SettingsRow) {
+    defer { settings.openMenu = nil }
+    guard let place = morePlaces[row.id], let view = settingsWindow?.contentView else { return say("the place of an account's menu is not known") }
+    AccountMenu(canDelete: row.canDelete) { [weak self] chosen in
+      self?.edited(chosen == .rename ? .renameChosen(account: row.id, name: row.name) : .deleteChosen(account: row.id, name: row.name))
+    }.show(under: place, in: view)
+  }
+
+  private func edited(_ event: AccountEditEvent) {
+    let was = settings.editing
+    let (editing, asked) = was.after(event, now: clock.nowMs())
+    settings.editing = editing
+    if editing.clearsUnsavedSwitch(after: event, asked: asked) { settings.unsaved = settings.unsaved.after(.editStarted) }
+    if editing.isDeleting && !was.isDeleting { settings.keyboard.sheet = nil }
+    redraw()
+    if editing.isDeleting && !was.isDeleting, let sheet = settings.model.sheet { announce(sheet.spoken) }
+    if let problem = editing.problem, problem != was.problem { announce(problem) }
+    if let asked { save(asked) }
+  }
+
+  private func save(_ edit: AccountEdit) {
+    let seconds = Task { [weak self] in
+      await repeating(every: .seconds(1), pause: { try await Task.sleep(for: $0) }) { self?.redraw() }
+    }
+    Task { [weak self, reader] in
+      let outcome = await reader?.edit(edit) ?? .notSaved
+      seconds.cancel()
+      self?.edited(.finished(edit, outcome))
+    }
+  }
+
+  private func announce(_ words: String) {
+    AccessibilityNotification.Announcement(words).post()
+  }
+
   private func switchPressed(_ key: String, shown: Bool) {
     guard let keeper else { return say("a Show in list switch was pressed before the hidden accounts were read") }
-    let announce: (String) -> Void = { words in AccessibilityNotification.Announcement(words).post() }
     settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)
-    redraw()
+    edited(.switchPressed)
   }
 
   /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
@@ -342,6 +398,7 @@ final class AppModel: NSObject, NSWindowDelegate {
     let reader = FiguresReader(runner: runner, clock: SystemWallClock(), files: files, paths: paths) { [weak self] event in
       await self?.apply(event)
     }
+    self.reader = reader
     tasks.append(Task { await reader.loop(clock: ContinuousClock()) })
     sender.listen()
     tasks.append(Task { [notifier] in await notifier.run() })

@@ -46,7 +46,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync,
 const [root, base] = process.argv.slice(2)
 const MOD = `${root}/payload/mods/bigger-is-better`
 const { ROTATE_BYTES, ROTATE_SCRIPT, lineOf, rotationStamp } = await import(`${MOD}/hooks/records.ts`)
-const { COUNTED_KINDS, COUNTED_VERDICTS, MIN_PICKS_TEST_BAR, NOT_WRITTEN_YET, WEEKLY_STAMP, reviewLines, tally, weeklyLine } = await import(`${MOD}/hooks/review.ts`)
+const { COUNTED_KINDS, COUNTED_VERDICTS, NOT_WRITTEN_YET, PAIRING_OFFER_BAR, WEEKLY_STAMP, reviewLines, tally, weeklyLine } = await import(`${MOD}/hooks/review.ts`)
 const { readPairings } = await import(`${MOD}/hooks/pairings-format-1.ts`)
 const REVIEW = `${root}/payload/hooks/lib/bigger-is-better-review.mjs`
 const WEEKLY = `${root}/payload/hooks/lib/bigger-is-better-weekly.sh`
@@ -66,9 +66,6 @@ const X = 'branch:/w/app#12-faster-report'
 const W = 'branch:/w/app#15-tidy-imports'
 const picked = (at, session, offer, pair, pick, recommended) => rec('picked', at, session, { offer, ...pair, picked: pick, recommended, label: 'a label', question: 'a question' })
 
-// Invented lines: five picks in one pairing and two in another, one would have held line followed
-// by an offer, a pick and the claim, one followed by an exemption that grew, a refused offer then an
-// accepted one, a question two days old, a merge with no result, a job under an exempt pairing.
 const DECISIONS = [
   picked(NOW - 6 * DAY, 's0', 'oA1', A, 'asked', 'asked'),
   picked(NOW - 6 * DAY + MIN, 's0', 'oA2', A, 'asked', 'asked'),
@@ -76,6 +73,9 @@ const DECISIONS = [
   picked(NOW - 6 * DAY + 3 * MIN, 's0', 'oA4', A, 'bigger', 'bigger'),
   picked(NOW - 6 * DAY + 4 * MIN, 's0', 'oB1', B, 'asked', 'asked'),
   picked(NOW - 6 * DAY + 5 * MIN, 's0', 'oB2', B, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 6 * MIN, 's0', 'oA6', A, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 7 * MIN, 's0', 'oA7', A, 'asked', 'asked'),
+  picked(NOW - 6 * DAY + 8 * MIN, 's0', 'oA8', A, 'asked', 'asked'),
   rec('offered', NOW - 5 * DAY + MIN, 's1', { offer: 'oA5', ...A, recommended: 'bigger' }),
   picked(NOW - 5 * DAY + 2 * MIN, 's1', 'oA5', A, 'bigger', 'bigger'),
   rec('claimed', NOW - 5 * DAY + 3 * MIN, 's1', { offer: 'oA5', subject: X, picked: 'bigger', ...A, lasting: true }),
@@ -160,7 +160,7 @@ const NONE = { pairings: [] }
     '    then an exemption that crossed its bar: 1',
     '  Offers refused: 1, in 1 run. Followed by an accepted offer in that session (a catch): 1. Never followed: 0.',
     '  Offers wrongly refused: not measured (no line records one).',
-    '  new feature, customer screen: 5 picks. Asked for 3, bigger 2, no bigger version confirmed 0. Followed the recommendation in 4 of 5 (bigger against it 0, asked for against it 1). Bigger picks: ceiling met 1, short 0, not judged 0, still pending 0, no result yet 1.',
+    '  new feature, customer screen: 8 picks. Asked for 6, bigger 2, no bigger version confirmed 0. Followed the recommendation in 7 of 8 (bigger against it 0, asked for against it 1). Bigger picks: ceiling met 1, short 0, not judged 0, still pending 0, no result yet 1.',
     '  Left out of the picks: 0 releases, 0 seeded passes, 0 picks whose job was offered again.',
     '  By reason: small mechanical edit 1.',
     '  Crossed their bar: 1.',
@@ -175,10 +175,10 @@ const NONE = { pairings: [] }
   const printed = r.stdout.split('\n')
   const absent = each.filter(l => !printed.includes(l))
   n++; say('the review prints each tally the phase names, by its own line', absent.length === 0, `not printed: ${absent.join(' | ')} in ${r.stdout}`)
-  const two = `  upkeep, config and tooling: not yet measured (2 picks, under the test bar of ${MIN_PICKS_TEST_BAR}).`
+  const two = `  upkeep, config and tooling: not yet measured (2 picks, under the bar of ${PAIRING_OFFER_BAR.picks}).`
   n++; say('a pairing with two picks prints as not yet measured', printed.includes(two), r.stdout)
   const offered = printed.filter(l => l.includes('"asking":"exempt"'))
-  n++; say('and only a pairing at or over the test bar is offered for exemption', offered.length === 1 && offered[0].includes('"kindOfWork":"new feature"') && !r.stdout.includes('"kindOfWork":"upkeep"'), offered.join(' | ') || r.stdout)
+  n++; say('and only a pairing at or over the bar is offered for exemption', offered.length === 1 && offered[0].includes('"kindOfWork":"new feature"') && !r.stdout.includes('"kindOfWork":"upkeep"'), offered.join(' | ') || r.stdout)
   const names = ['/w/app', 'faster-report', 'tidy-imports', 'tidying', 'No space left', 'a question two days old', 'src/', 'oA5']
   n++; say('the printed review holds no path, branch, offer or words a record carried', r.status === 0 && r.stdout.includes('Picks by pairing') && names.every(x => !r.stdout.includes(x)), `${names.filter(x => r.stdout.includes(x)).join(' ')} ${shown(r)}`)
   const w = weekly(d, 'line')

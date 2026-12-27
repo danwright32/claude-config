@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { lineOf } from '../hooks/records.ts'
-import { MIN_PICKS_TEST_BAR, NOT_WRITTEN_YET, dayStart, reviewLines, tally, weeklyLine, weeklySince, type Records, type Source } from '../hooks/review.ts'
+import { NOT_WRITTEN_YET, PAIRING_OFFER_BAR, dayStart, reviewLines, tally, weeklyLine, weeklySince, type Records, type Source } from '../hooks/review.ts'
 
 // Invented records: a made up app checked out at /w/app, its branches and its sessions. Every
 // expected line below is written out here and never taken from the code under test.
@@ -177,19 +177,44 @@ test('a refused offer followed by an accepted one in its session is a catch at t
   expect(out).toContain('  Offers wrongly refused: not measured (no line records one).')
 })
 
+const morePicks = (pair: object, name: string, picks: readonly string[]) => picks.map((pick, i) => picked(NOW - 7 * DAY + i * MIN, 's0', `${name}${i}`, pair, pick, pick === 'none-bigger-confirmed' ? 'none-bigger' : pick))
+const EXEMPT_ASK = 'To have Dan asked whether to exempt it'
+const exemptCall = (pair: { kindOfWork: string; whatItIsFor: string }) => `load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"${pair.kindOfWork}","whatItIsFor":"${pair.whatItIsFor}","asking":"exempt"}`
+const NONE_BIGGER = 'none-bigger-confirmed'
+
 test('a pairing prints its picks, the recommendation against the pick, and what its bigger picks came to, the latest result of an offer standing', () => {
-  expect(printed()).toContain(
-    '  new feature, customer screen: 5 picks. Asked for 2, bigger 3, no bigger version confirmed 0. Followed the recommendation in 3 of 5 (bigger against it 1, asked for against it 1). Bigger picks: ceiling met 1, short 1, not judged 0, still pending 0, no result yet 1.',
+  const eight = [...DECISIONS, ...morePicks(A, 'oN', [NONE_BIGGER, NONE_BIGGER, NONE_BIGGER])]
+  expect(printed({ ...RECORDS, decisions: read(eight) })).toContain(
+    '  new feature, customer screen: 8 picks. Asked for 2, bigger 3, no bigger version confirmed 3. Followed the recommendation in 3 of 5 (bigger against it 1, asked for against it 1). Bigger picks: ceiling met 1, short 1, not judged 0, still pending 0, no result yet 1.',
   )
 })
 
-test('a pairing with fewer picks than the test bar prints as not yet measured, and is not offered for exemption', () => {
-  expect(MIN_PICKS_TEST_BAR).toBe(5)
+test('#4186: a pairing with fewer picks than the bar prints as not yet measured, and is not offered for exemption', () => {
+  expect(PAIRING_OFFER_BAR).toEqual({ picks: 8, askedShare: 0.5 })
   const out = printed()
-  expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
-  expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the test bar of 5). Refused a claim of no bigger version: 1.')
-  expect(out.filter(l => l.includes('To have Dan asked whether to exempt it'))).toEqual([
-    '  new feature, customer screen has 5 picks, at or over the test bar. To have Dan asked whether to exempt it: load mcp__bigger-is-better__pairing with ToolSearch, then call it with {"kindOfWork":"new feature","whatItIsFor":"customer screen","asking":"exempt"}',
+  expect(out).toContain('  new feature, customer screen: not yet measured (5 picks, under the bar of 8).')
+  expect(out).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the bar of 8).')
+  expect(out).toContain('  bug fix, background job: not yet measured (1 pick, under the bar of 8). Refused a claim of no bigger version: 1.')
+  expect(out.filter(l => l.includes(EXEMPT_ASK))).toEqual([])
+  const seven = [...DECISIONS, ...morePicks(B, 'oM', ['asked', 'asked', 'asked', 'asked', 'asked'])]
+  const under = printed({ ...RECORDS, decisions: read(seven) })
+  expect(under).toContain('  upkeep, config and tooling: not yet measured (7 picks, under the bar of 8).')
+  expect(under.filter(l => l.includes(EXEMPT_ASK))).toEqual([])
+})
+
+test('#4186: a pairing at the bar is offered for exemption only where at least half of its picks between two versions went to the version asked for', () => {
+  const D = { kindOfWork: 'number goal', whatItIsFor: 'integration or data' }
+  const decisions = [
+    ...morePicks(A, 'oA', ['asked', 'asked', 'asked', 'asked', 'bigger', 'bigger', 'bigger', 'bigger']),
+    ...morePicks(B, 'oB', ['asked', 'asked', 'asked', 'bigger', 'bigger', 'bigger', 'bigger', 'bigger', NONE_BIGGER]),
+    ...morePicks(C, 'oC', [NONE_BIGGER, NONE_BIGGER, NONE_BIGGER, NONE_BIGGER, NONE_BIGGER, NONE_BIGGER, NONE_BIGGER, NONE_BIGGER]),
+    ...morePicks(D, 'oD', ['asked', 'asked', 'asked', 'asked', 'asked', 'asked', NONE_BIGGER, 'bigger', 'bigger']),
+  ]
+  const out = printed({ ...RECORDS, decisions: read(decisions) })
+  expect(out.filter(l => l.includes('not yet measured'))).toEqual([])
+  expect(out.filter(l => l.includes(EXEMPT_ASK))).toEqual([
+    `  number goal, integration or data has 9 picks, and 6 of the 8 between two versions went to the version asked for, at or over the bar. ${EXEMPT_ASK}: ${exemptCall(D)}`,
+    `  new feature, customer screen has 8 picks, and 4 of the 8 between two versions went to the version asked for, at or over the bar. ${EXEMPT_ASK}: ${exemptCall(A)}`,
   ])
 })
 
@@ -230,7 +255,7 @@ test('with no seeded line in the records seeded passes print as zero: the baseli
 
 test('a pick written twice for one offer is one pick', () => {
   const twice = [...DECISIONS, picked(NOW - DAY, 's0', 'oB1', B, 'asked', 'asked')]
-  expect(printed({ ...RECORDS, decisions: read(twice) })).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the test bar of 5).')
+  expect(printed({ ...RECORDS, decisions: read(twice) })).toContain('  upkeep, config and tooling: not yet measured (2 picks, under the bar of 8).')
 })
 
 test('an answer labeled outside the two lists is in no pairing, and is said', () => {
