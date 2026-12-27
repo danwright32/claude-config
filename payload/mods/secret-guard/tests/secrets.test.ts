@@ -639,6 +639,307 @@ describe('printing forms the lessons review found still passing (claude-config#5
   }
 })
 
+describe('code behind a comment or a regular expression (claude-config#5412)', () => {
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['python printing the environment under a comment that holds an apostrophe', [python("import os\n# don't log this\nprint(os.environ)")], EVERY],
+    ['python printing the file under a comment that holds an apostrophe', [python("# don't\nprint(open('.env').read())")], ENV_FILE],
+    ['python printing the environment under a comment that holds a quote', [python('import os\n# the "raw one\nprint(os.environ)')], EVERY],
+    ['python printing the environment after a comment at the end of a line', [python("import os  # isn't sorted\nprint(os.environ)")], EVERY],
+    ['python printing the environment after a text in three quotes that holds its own quote', [python("x = '''it's'''\nimport os\nprint(os.environ)")], EVERY],
+    ['python printing one secret after a text in three quotes that spans lines', [python('"""\nDon\'t print "it\n"""\nimport os\nprint(os.environ["DEMO_TOKEN"])')], 'DEMO_TOKEN'],
+    ['node logging the environment under a line comment that holds an apostrophe', [node("// don't\nconsole.log(process.env)")], EVERY],
+    ['node logging the environment after a block comment that holds an apostrophe', [node("/* it's */ console.log(process.env)")], EVERY],
+    ['node logging the environment after a regular expression that holds a quote', [node('const q = /"/g; console.log(process.env)')], EVERY],
+    ['node logging the environment after a regular expression whose class holds a slash and a quote', [node("const q = /['/]/; console.log(process.env)")], EVERY],
+    ['node logging one secret after a division and a regular expression that holds an apostrophe', [node("const h = n / 2; const q = /'/; console.log(process.env.DEMO_TOKEN)")], 'DEMO_TOKEN'],
+    ['node logging one secret after two divisions around a text that holds a slash', [node('const h = a / 2 + "x/y"; console.log(process.env.DEMO_TOKEN)')], 'DEMO_TOKEN'],
+    ['node logging the environment after a text left open at the end of its line', [node("const s = 'open\nconsole.log(process.env)")], EVERY],
+    ['node logging one secret inside a template text', [node('console.log(`${process.env.DEMO_TOKEN}`)')], 'DEMO_TOKEN'],
+    ['jq printing its env under a comment that holds a quote', [jq('# say "hi\nenv')], EVERY],
+    ['jq printing one secret of env after a comment at the end of a line', [jq('. # "\n| env.DEMO_API_KEY')], 'DEMO_API_KEY'],
+  ]
+  for (const [name, cmds, what] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBe(what)
+    })
+  }
+
+  const allowed: [string, (string[] | Read)[]][] = [
+    ['python whose comment names the print of the environment', [python("# print(os.environ) would show it\nprint('ok')")]],
+    ['python whose comment at the end of a line names the environment', [python('import os\nprint("ok")  # not os.environ')]],
+    ['python whose comment names the file it opens to write', [python("# print(open('.env').read()) would show it\nopen('.env', 'a').write('X=1')\nprint('ok')")]],
+    ['python printing a plain text that holds the environment in braces', [python('print("{os.environ}")')]],
+    ['node whose line comment names the log of the environment', [node("// console.log(process.env)\nconsole.log('ok')")]],
+    ['node whose block comment names the log of the environment', [node("/* console.log(process.env) */ console.log('ok')")]],
+    ['node whose regular expression holds process.env', [node('const r = /console\\.log\\(process\\.env\\)/; console.log(r.test(s))')]],
+    ['node logging a plain text that holds the environment in braces', [node('console.log("${process.env}")')]],
+    ['jq whose comment names env', [jq('# env is not read here\n.name', 'x.json')]],
+  ]
+  for (const [name, cmds] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBeUndefined()
+    })
+  }
+})
+
+describe('a flag that takes no value (claude-config#5412)', () => {
+  const printed: [string, (string[] | Read)[], string, string][] = [
+    ['cat -e of a name ending in a star', [['cat', '-e', '.env*']], 'cat -e .env*', 'the secrets in .env*'],
+    ['tail -f of a name ending in a star', [['tail', '-f', '.env*']], 'tail -f .env*', 'the secrets in .env*'],
+    ['cat -e of a variable set to the file', [['X=.env'], ['cat', '-e', '$X']], 'X=.env; cat -e $X', ENV_FILE],
+    ['less behind a cluster ending in f, of a name that holds a question mark', [['less', '-Sf', '.env.loca?']], 'less -Sf .env.loca?', 'the secrets in .env.loca?'],
+    ['grep whose pattern is -e, given by -e, over a name ending in a star', [['grep', '-e', '-e', '.env*']], 'grep -e -e .env*', 'the secrets in .env*'],
+    ['grep whose pattern -e follows a double dash, over a name ending in a star', [['grep', '--', '-e', '.env*']], 'grep -- -e .env*', 'the secrets in .env*'],
+    ['grep whose pattern follows a cluster ending in e, over the file', [{ words: ['grep', '-ne', '.*$', '.env'], unexpanded: [false, false, true, false] }], "grep -ne '.*$' .env", ENV_FILE],
+  ]
+  for (const [name, cmds, raw, what] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBe(what)
+    })
+  }
+
+  const allowed: [string, (string[] | Read)[], string][] = [
+    ['grep whose pattern follows a cluster ending in e', [{ words: ['grep', '-ne', '.*$', 'notes.txt'], unexpanded: [false, false, true, false] }], "grep -ne '.*$' notes.txt"],
+    ['ripgrep whose pattern follows a cluster ending in e', [{ words: ['rg', '-ie', '.*$', 'notes.txt'], unexpanded: [false, false, true, false] }], "rg -ie '.*$' notes.txt"],
+    ['sed whose script follows a cluster ending in e', [{ words: ['sed', '-ne', '/.*$/p', 'notes.txt'], unexpanded: [false, false, true, false] }], "sed -ne '/.*$/p' notes.txt"],
+    ['cat -e of another file', [['cat', '-e', 'notes.txt']], 'cat -e notes.txt'],
+  ]
+  for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+})
+
+describe('a secret that is only checked, and an environment handed to a child (claude-config#5412)', () => {
+  const allowed: [string, (string[] | Read)[]][] = [
+    ['python saying set or missing by a condition', [python('import os; print("set" if os.environ.get("DEMO_API_KEY") else "missing")')]],
+    ['python saying set or missing by a condition on getenv', [python('import os; print("set" if os.getenv("DEMO_API_KEY", "") else "missing")')]],
+    ['python printing not of a secret', [python('import os; print(not os.getenv("DEMO_TOKEN"))')]],
+    ['python saying whether a secret is empty', [python('import os; print(os.environ.get("DEMO_TOKEN", "") == "")')]],
+    ['python saying whether a secret is in a list', [python('import os; print(os.environ["DEMO_TOKEN"] in known)')]],
+    ['node saying set or missing by a condition', [node('console.log(process.env.DEMO_TOKEN ? "set" : "missing")')]],
+    ['node printing set or missing by a condition with -p', [node('process.env.DEMO_TOKEN ? "set" : "missing"', '-p')]],
+    ['node logging the length of a secret that may be missing', [node('console.log(process.env.DEMO_TOKEN?.length)')]],
+    ['node logging the type of a secret', [node('console.log(typeof process.env.DEMO_TOKEN)')]],
+    ['node saying whether a secret equals a text', [node('console.log(process.env.DEMO_TOKEN === "")')]],
+    ['python running a child with the environment and its own output stream', [python('import os, subprocess, sys; subprocess.run(["make"], env=dict(os.environ), stdout=sys.stdout)')]],
+    ['python starting a child with the environment and both of its own streams', [python('import os, subprocess, sys; subprocess.Popen(["make"], env=os.environ, stdout=sys.stdout, stderr=sys.stderr).wait()')]],
+    ['node starting a child with the environment and its own three streams', [node('require("child_process").spawn("make", [], { env: { ...process.env }, stdio: [process.stdin, process.stdout, process.stderr] })')]],
+    ['node starting a child with the environment and two of its own streams', [node('spawn("make", { env: process.env, stdio: ["ignore", process.stdout, process.stderr] })')]],
+    ['python printing what a child given the environment wrote', [python('import os, subprocess; print(subprocess.run(["make"], env={**os.environ, "CI": "1"}, capture_output=True, text=True).stdout)')]],
+    ['python printing the exit code of a child given the environment', [python('import os, subprocess; print(subprocess.run(["make"], env=os.environ).returncode)')]],
+    ['node logging what a child given the environment wrote', [node('console.log(execSync("make", { env: { ...process.env, CI: "1" } }).toString())')]],
+    ['python that reads the file, writes it again and prints a fixed word', [python('import re; s = open(".env").read(); open(".env", "w").write(re.sub("a", "b", s)); print("done")')]],
+    ['python that copies the environment for a child and prints a fixed word', [python('import os, subprocess; e = {k: v for k, v in os.environ.items() if k != "X"}; subprocess.run(["make"], env=e); print("done", end="")')]],
+    ['node that copies the file and logs a fixed word', [node('const fs = require("fs"); fs.writeFileSync(".env.bak", fs.readFileSync(".env", "utf8")); console.log("copied")')]],
+  ]
+  for (const [name, cmds] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBeUndefined()
+    })
+  }
+
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['node logging a secret or a default', [node('console.log(process.env.DEMO_TOKEN ?? "missing")')], 'DEMO_TOKEN'],
+    ['node logging a secret or another word', [node('console.log(process.env.DEMO_TOKEN || "none")')], 'DEMO_TOKEN'],
+    ['node logging a secret as the first answer of a condition', [node('console.log(process.env.DEMO_TOKEN ? process.env.DEMO_TOKEN : "none")')], 'DEMO_TOKEN'],
+    ['node logging a secret trimmed when it is there', [node('console.log(process.env.DEMO_TOKEN?.trim())')], 'DEMO_TOKEN'],
+    ['python printing a secret when a condition holds', [python('import os; print(os.environ.get("DEMO_TOKEN") if show else "hidden")')], 'DEMO_TOKEN'],
+    ['python printing a secret when a condition fails', [python('import os; print("none" if hide else os.environ["DEMO_TOKEN"])')], 'DEMO_TOKEN'],
+    ['python printing a secret or a default', [python('import os; print(os.environ.get("DEMO_TOKEN") or "none")')], 'DEMO_TOKEN'],
+    ['python handing the environment to standard output by keyword', [python('import os, json, sys; json.dump(dict(os.environ), fp=sys.stdout)')], EVERY],
+    ['python printing the environment to the error stream', [python('import os, sys; print(os.environ, file=sys.stderr)')], EVERY],
+    ['node writing the environment to standard output', [node('process.stdout.write(JSON.stringify(process.env))')], EVERY],
+    ['node piping the environment into standard output', [node('stream.pipeline(Readable.from(JSON.stringify(process.env)), process.stdout, () => {})')], EVERY],
+    ['python that reads the file and prints what it read', [python('s = open(".env").read(); print(s)')], ENV_FILE],
+    ['python that walks the environment and prints each pair', [python('import os\nfor k, v in os.environ.items(): print(k, v)')], EVERY],
+    ['node that reads the file and logs each line', [node('require("fs").readFileSync(".env", "utf8").split("\\n").forEach(l => console.log(l))')], ENV_FILE],
+    ['node logging an object whose env field is the environment', [node('console.log({ env: process.env })')], EVERY],
+    ['node logging the text of an object that holds the environment under env', [node('console.log(JSON.stringify({ cwd: process.cwd(), env: process.env }))')], EVERY],
+    ['python printing a dict whose env key is the environment', [python('import os; print(dict(env=os.environ))')], EVERY],
+    ['python printing the text of a dict that copies the environment under env', [python('import os, json; print(json.dumps(dict(env=dict(os.environ))))')], EVERY],
+    ['python that reads the file into a name that is one underscore and prints it', [python('_ = open(".env").read(); print(_)')], ENV_FILE],
+    ['node that reads the file into a name that is one dollar sign and logs it', [node('const $ = require("fs").readFileSync(".env", "utf8"); console.log($)')], ENV_FILE],
+    ['python that walks the environment and prints each pair by a name that is one underscore', [python('import os\nfor _ in os.environ.items(): print(_)')], EVERY],
+  ]
+  for (const [name, cmds, what] of printed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBe(what)
+    })
+  }
+})
+
+describe('a block fed the file that shows nothing of it (claude-config#5412)', () => {
+  const quiet = (flag: string): Read => ({ words: ['grep', flag, 'KEY'] })
+  const allowed: [string, (string[] | Read)[], string][] = [
+    ['a jq that reads no input before a loop that exports each line', [{ words: ['jq', '-n', '{ok:true}'], literal: [false, false, true] }, ['read', '-r', 'l'], ['export', '$l'], ['done', '<', '.env']], 'jq -n \'{ok:true}\'; while read -r l; do export "$l"; done < .env'],
+    ['a tr before a block that reads nothing', [['tr', 'a', 'b'], ['echo', 'hi'], ['}', '<', '.env']], 'tr a b; { echo hi; } < .env'],
+    ['a sort before an if fed the file', [['sort'], ['x'], ['y'], ['fi', '<', '.env']], 'sort; if x; then y; fi < .env'],
+    ['a yes or no grep inside a block fed the file', [quiet('-q'), ['}', '<', '.env']], '{ grep -q KEY; } < .env'],
+    ['a counting grep inside a block fed the file', [quiet('-c'), ['}', '<', '.env']], '{ grep -c KEY; } < .env'],
+    ['a cat sent to a file inside a block fed the file', [['cat', '>', 'copy.txt'], ['}', '<', '.env']], '{ cat > copy.txt; } < .env'],
+    ['a block fed the file whose output is sent to a file', [['cat'], ['}', '<', '.env', '>', 'out.txt']], '{ cat; } < .env > out.txt'],
+    ['a loop fed the file whose echo of each line is sent to a file at its end', [['read', '-r', 'l'], ['echo', '$l'], ['done', '<', '.env', '>', 'copy.txt']], 'while read -r l; do echo "$l"; done < .env > copy.txt'],
+    ['a loop that stores each value with printf -v', [{ words: ['read', '-r', 'k', 'v'], env: ['IFS=='] }, ['printf', '-v', '$k', '%s', '$v'], ['export', '$k'], ['done', '<', '.env']], 'while IFS=\'=\' read -r k v; do printf -v "$k" %s "$v"; export "$k"; done < .env'],
+    ['a loop that stores each line with print -v', [['read', '-r', 'l'], ['print', '-r', '-v', 'last', '--', '$l'], ['done', '<', '.env']], 'while read -r l; do print -r -v last -- "$l"; done < .env'],
+  ]
+  for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['a grep that prints lines inside a block fed the file', [['grep', 'KEY'], ['}', '<', '.env']], '{ grep KEY; } < .env'],
+    ['a counting grep piped on inside a block fed the file', [quiet('-c'), { words: ['cat'], pipedFrom: ['grep', '-c', 'KEY'] }, ['}', '<', '.env']], '{ grep -c KEY | cat; } < .env'],
+    ['a block fed the file whose errors alone are sent to a file', [['cat'], ['}', '<', '.env', '2>', 'err.txt']], '{ cat; } < .env 2> err.txt'],
+    ['a block fed the file whose output is sent to standard output by name', [['cat'], ['}', '<', '.env', '>', '/dev/stdout']], '{ cat; } < .env > /dev/stdout'],
+    ['a loop that prints each value with printf', [['read', '-r', 'k', 'v'], ['printf', '%s', '$v'], ['done', '<', '.env']], 'while read -r k v; do printf %s "$v"; done < .env'],
+    ['a loop whose printf holds -v after its format', [['read', '-r', 'l'], ['printf', '%s %s', '-v', '$l'], ['done', '<', '.env']], 'while read -r l; do printf "%s %s" -v "$l"; done < .env'],
+    ['a sort inside a block fed the file, after a sort before it', [['sort'], ['sort'], ['}', '<', '.env']], 'sort; { sort; } < .env'],
+    ['a sort before a block fed the file, when how the command was typed is not known', [['sort'], ['echo', 'hi'], ['}', '<', '.env']], ''],
+    ['a jq that reads its input raw inside a block fed the file', [{ words: ['jq', '-nR', 'inputs'], literal: [false, false, true] }, ['}', '<', '.env']], "{ jq -nR 'inputs'; } < .env"],
+    ['a cat inside a loop fed the file, after a text that holds the word do', [['read', 'l'], ['cat'], ['echo', 'do it'], ['done', '<', '.env']], 'while read l; do cat; echo "do it"; done < .env'],
+    ['a cat sent to the error stream inside a block whose output is sent to a file', [['cat', '>&2'], ['}', '<', '.env', '>', 'out.txt']], '{ cat >&2; } < .env > out.txt'],
+    ['a cat sent to the terminal inside a block whose output is sent to a file', [['cat', '>', '/dev/tty'], ['}', '<', '.env', '>', 'out.txt']], '{ cat > /dev/tty; } < .env > out.txt'],
+    ['a cat piped into a tee that names the terminal, inside a block whose output is sent to a file', [['cat'], { words: ['tee', '/dev/tty'], pipedFrom: ['cat'] }, ['}', '<', '.env', '>', 'out.txt']], '{ cat | tee /dev/tty; } < .env > out.txt'],
+    ['a loop whose echo of each line goes to the error stream, with its output sent to a file at its end', [['read', '-r', 'l'], ['echo', '$l', '>&2'], ['done', '<', '.env', '>', 'copy.txt']], 'while read -r l; do echo "$l" >&2; done < .env > copy.txt'],
+    ['a jq inside a block fed the file whose name is typed in two pieces, after a jq before it', [['jq', '-n', '1'], ['jq', '.'], ['}', '<', '.env']], "jq -n 1; { j''q .; } < .env"],
+    ['a cat inside a block fed the file whose name is typed in two pieces, after a cat before it', [['cat', 'x'], ['cat'], ['}', '<', '.env']], "cat x; { c''at; } < .env"],
+  ]
+  for (const [name, cmds, raw] of printed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBe(ENV_FILE)
+    })
+  }
+})
+
+describe('base64 told where to write, and jq reading one thing of env (claude-config#5412)', () => {
+  const allowed: [string, (string[] | Read)[]][] = [
+    ['base64 decoding into the file named by -o', [['base64', '-d', '-i', 'key.b64', '-o', '.env']]],
+    ['base64 decoding into the file named by --output', [['base64', '--decode', '--input', 'key.b64', '--output', '.env.local']]],
+    ['jq reading an ordinary variable of env through a pipe', [jq('env | .HOME')]],
+    ['jq saying whether env has a secret', [jq('env | has("DEMO_API_KEY")')]],
+    ['jq saying whether $ENV has a secret', [jq('$ENV | has("DEMO_TOKEN")')]],
+    ['jq counting the variables of env', [jq('env | length')]],
+    ['jq listing the names of env one to a line', [jq('env | keys[]')]],
+    ['jq listing the names of env without one of them', [jq('env | keys - ["PATH"]')]],
+    ['jq counting the names of env', [jq('env | keys | length')]],
+    ['jq listing the names of env that start with a word', [jq('[env | keys[] | select(startswith("DEMO"))]')]],
+    ['jq printing the length of one secret of env through a pipe', [jq('env | .DEMO_API_KEY | length')]],
+  ]
+  for (const [name, cmds] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBeUndefined()
+    })
+  }
+
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['base64 of the file named by -i', [['base64', '-i', '.env']], ENV_FILE],
+    ['base64 of the file named by -i into another file named by -o', [['base64', '-i', '.env', '-o', 'out.b64']], ENV_FILE],
+    ['base64 of the file after another file named by -o', [['base64', '-o', 'out.b64', '.env']], ENV_FILE],
+    ['jq printing the names of env and then all of it', [jq('env | keys, .')], EVERY],
+    ['jq printing an ordinary variable of env and then all of it', [jq('env | .HOME, .')], EVERY],
+    ['jq printing one secret of env through a pipe', [jq('env | .DEMO_API_KEY')], 'DEMO_API_KEY'],
+    ['jq printing an ordinary variable of env joined to a secret', [jq('env | .HOME + .DEMO_TOKEN')], EVERY],
+    ['jq printing all of env after naming one variable of it', [jq('env | .HOME as $h | .')], EVERY],
+    ['jq printing env as pairs', [jq('env | to_entries')], EVERY],
+    ['jq printing each value of env', [jq('env | .[]')], EVERY],
+  ]
+  for (const [name, cmds, what] of printed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBe(what)
+    })
+  }
+})
+
+describe('env asked for its version, and the list of a short loop (claude-config#5412)', () => {
+  const envWith = (...redirect: string[]): Read => ({ words: redirect, behind: ['env'] })
+  const shortLoop = (opener: string, ...list: string[]): string[][] => [[opener, 'f'], ['('], list, [')']]
+  const allowed: [string, (string[] | Read)[], string][] = [
+    ['env asked for its version with its errors joined in', [envWith('2>&1'), { words: ['head', '-1'], pipedFrom: ['2>&1'] }], 'env --version 2>&1 | head -1'],
+    ['env asked for its help with its errors joined in', [envWith('2>&1'), { words: ['head', '-3'], pipedFrom: ['2>&1'] }], 'env --help 2>&1 | head -3'],
+    ['env at its full path asked for its version with its errors dropped', [envWith('2>', '/dev/null')], '/usr/bin/env --version 2>/dev/null'],
+    ['env asked for its version after an env that runs a command in a folder', [{ words: ['pwd'], behind: ['env'] }, envWith('2>&1')], "sh -c 'env -C a pwd' 2>&1; env --version 2>&1"],
+    ['env asked for its version after an env that sets a value for a command', [{ words: ['node', '-v'], behind: ['env'] }, envWith('2>&1')], 'env -i X=1 node -v > v.txt; /usr/bin/env --version 2>&1'],
+    ['env asked for its version after an env that runs a command past a double dash', [{ words: ['pwd'], behind: ['env'] }, envWith('2>&1')], 'env -u X -- pwd; env --help 2>&1'],
+    ['a short loop that tests each file is there', [...shortLoop('for', '.env', '.env.local'), ['test', '-f', '$f']], 'for f (.env .env.local) test -f $f'],
+    ['a foreach loop that tests each file is there', [...shortLoop('foreach', '.env', '.env.local'), ['test', '-f', '$f'], ['end']], 'foreach f (.env .env.local) test -f $f; end'],
+  ]
+  for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+
+  const printed: [string, (string[] | Read)[], string, string][] = [
+    ['a bare env with its errors joined in', [envWith('2>&1'), { words: ['head', '-1'], pipedFrom: ['2>&1'] }], 'env 2>&1 | head -1', EVERY],
+    ['a bare env after an env asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env --version 2>&1; env 2>&1', EVERY],
+    ['env with a redirect when how the command was typed is not known', [envWith('2>&1')], '', EVERY],
+    ['env given a flag that only starts like the one for its version', [envWith('2>&1')], 'env --versions 2>&1', EVERY],
+    ['env given another flag and a redirect', [envWith('2>&1')], 'env -0 2>&1', EVERY],
+    ['a bare env after an env that runs a command', [{ words: ['pwd'], behind: ['env'] }, envWith('2>&1')], 'env -C a pwd; env 2>&1', EVERY],
+    ['env given only a folder to run in, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env -C a 2>&1; env --version 2>&1', EVERY],
+    ['env given only a search path, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env -P /bin 2>&1; env --version 2>&1', EVERY],
+    ['env given only a variable to drop, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env -u X 2>&1; env --version 2>&1', EVERY],
+    ['env given only a value to set, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env X=1 2>&1; env --version 2>&1', EVERY],
+    ['env whose only word is a variable, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env $FLAGS 2>&1; env --version 2>&1', EVERY],
+    ['env whose words stop at a quote, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env -S "-0" 2>&1; env --version 2>&1', EVERY],
+    ['env given a flag this guard does not know and one word, beside one asked for its version', [envWith('2>&1'), envWith('2>&1')], 'env --frobnicate x 2>&1; env --version 2>&1', EVERY],
+    ['a bare env whose name is typed in two pieces, beside one asked for its version', [envWith('>', '/dev/null'), envWith('>', 'o.txt')], "env --version > /dev/null; e''nv > o.txt", EVERY],
+    ['a short loop that prints each file', [...shortLoop('for', '.env', '.env.local'), ['cat', '$f']], 'for f (.env .env.local) cat $f', ENV_FILE],
+    ['a short loop over the file that prints it inside braces', [...shortLoop('for', '.env'), ['cat', '$f', '}']], 'for f (.env) { cat $f }', ENV_FILE],
+    ['the file standing as a command after an opening bracket alone', [['('], ['.env'], [')']], '( .env )', ENV_FILE],
+  ]
+  for (const [name, cmds, raw, what] of printed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBe(what)
+    })
+  }
+})
+
+describe('a quoted pattern that names no file, and code that only counts the file (claude-config#5412)', () => {
+  const quoted = (words: string[], at: number): Read => ({ words, unexpanded: words.map((_, n) => n === at) })
+  const allowed: [string, (string[] | Read)[]][] = [
+    ['cat given a quoted pattern that ends in a dollar sign', [quoted(['cat', '.*$', 'notes.txt'], 1)]],
+    ['tr deleting the characters of a quoted pattern', [quoted(['tr', '-d', '.*$'], 2)]],
+    ['tr deleting the characters of a pattern that holds a variable', [['tr', '-d', '.*$x']]],
+    ['jq handed a quoted pattern as an argument', [{ words: ['jq', '-r', '--arg', 're', '.*$', '.[]', 'items.json'], unexpanded: [false, false, false, false, true, false, false], literal: [false, false, false, false, false, true, false] }]],
+    ['grep reading its patterns from a file and a quoted pattern beside it', [quoted(['grep', '-f', '-e', '.*$', 'KEY', 'notes.txt'], 3)]],
+    ['python printing how many lines the file has', [python('lines = open(".env").readlines(); print(len(lines))')]],
+    ['python printing a label and how long the file is', [python('print("characters:", len(open(".env").read()))')]],
+    ['python printing the names a dotenv read of the file gives', [python('from dotenv import dotenv_values; print(sorted(dotenv_values(".env").keys()))')]],
+    ['node printing how many lines the file has', [node('const fs = require("fs"); console.log(fs.readFileSync(".env", "utf8").split("\\n").length)')]],
+    ['node printing a label and how long the file is', [node('const s = require("fs").readFileSync(".env", "utf8"); console.log("characters", s.length)')]],
+  ]
+  for (const [name, cmds] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBeUndefined()
+    })
+  }
+
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['cat given a bare pattern the file answers', [['cat', '.en*', 'notes.txt']], 'the secrets in .en*'],
+    ['cat given a bare pattern and a variable after it', [['cat', '.en*$x']], 'the secrets in .en*$x'],
+    ['cat given the file in quotes beside a dollar sign in another word', [quoted(['cat', '.env', 'costs$'], 2)], ENV_FILE],
+    ['tr given the file by name', [['tr', 'a', 'b', '.env']], ENV_FILE],
+    ['python printing the count of the lines and then the lines', [python('lines = open(".env").readlines(); print(len(lines), lines)')], ENV_FILE],
+    ['python printing the last line by its count', [python('lines = open(".env").readlines(); print(lines[len(lines) - 1])')], ENV_FILE],
+    ['python printing a count joined to the text', [python('s = open(".env").read(); print(str(len(s)) + s)')], ENV_FILE],
+    ['python printing the values a dotenv read of the file gives', [python('from dotenv import dotenv_values; print(dotenv_values(".env").values())')], ENV_FILE],
+    ['python printing the names and then the pairs of a dotenv read', [python('from dotenv import dotenv_values; print(dotenv_values(".env").keys(), dotenv_values(".env"))')], ENV_FILE],
+    ['node printing the length of the text and then the text', [node('const s = require("fs").readFileSync(".env", "utf8"); console.log(s.length, s)')], ENV_FILE],
+    ['node printing the text joined to a length', [node('const s = require("fs").readFileSync(".env", "utf8"); console.log(s + s.length)')], ENV_FILE],
+    ['node printing the text inside the bracket whose length it prints', [node('const s = require("fs").readFileSync(".env", "utf8"); console.log((console.log(s), s).length)')], ENV_FILE],
+  ]
+  for (const [name, cmds, what] of printed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBe(what)
+    })
+  }
+})
+
 describe('what to run instead', () => {
   test('a refusal of the whole environment names the names only forms', () => {
     expect(commandRefusal(EVERY)).toBe(
