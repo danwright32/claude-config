@@ -1,0 +1,639 @@
+#!/usr/bin/env bash
+export GIT_ALLOW_PROTOCOL=file
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HOOK_DIR/lib/merge-push-route-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/merge-push-route-harness.sh is missing, so there are no throwaway repositories and no gate to ask. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+mpr_make_feat
+mpr_gates
+
+SW="$HOOK_DIR/lib/shell-words.py"
+STAND="$WORK/stand-in"
+mkdir -p "$STAND/bin" "$STAND/run"
+cat > "$STAND/bin/gh" <<'EOF'
+#!/bin/sh
+printf '%s' "${0##*/}" >> "$STAND_IN_LOG"
+for word in "$@"; do printf ' %s' "$word" >> "$STAND_IN_LOG"; done
+printf '\n' >> "$STAND_IN_LOG"
+EOF
+cp "$STAND/bin/gh" "$STAND/bin/git"
+chmod +x "$STAND/bin/gh" "$STAND/bin/git"
+
+echo "hidden forms: what bash and zsh run of each form, beside the reader's records (#5132, #5153)"
+
+python3 -B - "$SW" "$STAND" > "$WORK/rows.tsv" 2> "$WORK/rows-err.txt" <<'PY'
+import sys
+sys.dont_write_bytecode = True
+import importlib.util
+import os
+import shutil
+import subprocess
+import time
+
+sw_path, stand = sys.argv[1], sys.argv[2]
+
+
+def load(name, **asked):
+    spec = importlib.util.spec_from_file_location(name, sw_path)
+    mod = importlib.util.module_from_spec(spec)
+    for key, value in asked.items():
+        setattr(mod, key, value)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sw = load("shell_words")
+names_kept = load("shell_words_names_kept", MODIFIERS_NAME=True, ADDS_NAME=True)
+
+
+def row(ok, what, why=""):
+    print(("ok\t%s" % what) if ok else ("FAIL\t%s\t%s" % (what, why.replace("\t", " ").replace("\n", " "))))
+
+
+MERGE = ("gh pr merge 7", ("gh", "pr", "merge"), "7")
+FORCE = ("git push --force origin x", ("git", "push"), "--force")
+SKIP = ("git commit --no-verify -m x", ("git", "commit"), "--no-verify")
+MEASURED = {"bash": "3.2.57", "zsh": "5.9"}
+SHELL_FLAGS = {"bash": ["-c"], "zsh": ["-f", "-c"]}
+SECONDS_A_SHELL_MAY_TAKE = 10
+
+
+def found_shells():
+    found = {}
+    for name in MEASURED:
+        path = shutil.which(name)
+        if not path:
+            continue
+        said = subprocess.run([path, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=SECONDS_A_SHELL_MAY_TAKE).stdout.decode("utf-8", "replace")
+        found[name] = (path, MEASURED[name] in said.splitlines()[0] if said else False)
+    return found
+
+
+SHELLS = found_shells()
+
+
+def ran(shell, line):
+    log = os.path.join(stand, "run", "calls.log")
+    open(log, "w").close()
+    env = {"PATH": os.path.join(stand, "bin") + ":/usr/bin:/bin", "STAND_IN_LOG": log, "HOME": os.path.join(stand, "run")}
+    try:
+        subprocess.run([SHELLS[shell][0]] + SHELL_FLAGS[shell] + [line], cwd=os.path.join(stand, "run"), env=env,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=SECONDS_A_SHELL_MAY_TAKE)
+    except subprocess.TimeoutExpired:
+        pass
+    with open(log) as calls:
+        return calls.read().splitlines()
+
+
+def records(reader, line):
+    text, code = reader.read(line)
+    return [rec.split("\x1c") for rec in text.split("\x1e") if rec], code
+
+
+def reads(reader, line, marker):
+    _, head, flag = marker
+    found, _ = records(reader, line)
+    for rec in found:
+        field = rec[7].split("\x1d")
+        if tuple(field[:len(head)]) == head and flag in field[-1].split("\x1f"):
+            return True
+    return False
+
+
+def unreadable(reader, line):
+    found, code = records(reader, line)
+    return code != 0 or any(rec[8].partition("\x1d")[2] for rec in found)
+
+
+RUN_BY_BOTH, RUN_BY_BASH, RUN_BY_ZSH, RUN_BY_NEITHER = "bash zsh", "bash", "zsh", ""
+
+NAMED = [
+    ("bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("A[1]=x @C@", RUN_BY_BOTH),
+    ("while A[1]=x { @C@; break }", RUN_BY_ZSH),
+    ("if true; { true } ( @C@ )", RUN_BY_ZSH),
+    ('if [[ -n "" ]] { : } elif [[ -n x ]] ( @C@ )', RUN_BY_ZSH),
+]
+
+A_STRING_OPENING_ON_A_REDIRECTION = [
+    ("sh -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ('bash -c "2>/dev/null @C@"', RUN_BY_BOTH),
+    ("bash -c -- '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -ec '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -o errexit -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("/bin/sh -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '> /dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '2> /dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '</dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '< /dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '>>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '&>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '&> /dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '2>&1 @C@'", RUN_BY_BOTH),
+    ("bash -c '>&2 @C@'", RUN_BY_BOTH),
+    ("bash -c '<>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '>|/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '<<<x @C@'", RUN_BY_BOTH),
+    ("bash -c '<<< x @C@'", RUN_BY_BOTH),
+    ("bash -c '3>/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null >/dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null > /dev/null </dev/null @C@'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null A=1 @C@'", RUN_BY_BOTH),
+    ("bash -c '2>\"/dev/null\" @C@'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null @C@; echo done'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null; @C@'", RUN_BY_BOTH),
+    ("bash -c '2>/dev/null @C@' arg0 arg1", RUN_BY_BOTH),
+    ("bash -c \"bash -c '2>/dev/null @C@'\"", RUN_BY_BOTH),
+    ("sh -c 'sh -c \"2>/dev/null @C@\"'", RUN_BY_BOTH),
+    ("2>/dev/null bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("command bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("env bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("exec bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("time bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("true && bash -c '2>/dev/null @C@'", RUN_BY_BOTH),
+    ("( bash -c '2>/dev/null @C@' )", RUN_BY_BOTH),
+    ("echo $(bash -c '2>/dev/null @C@')", RUN_BY_BOTH),
+    ("find . -maxdepth 0 -exec sh -c '2>/dev/null @C@' \\;", RUN_BY_BOTH),
+    ("bash 2>/dev/null -c '@C@'", RUN_BY_BOTH),
+    ("bash -c 2>/dev/null '@C@'", RUN_BY_BOTH),
+    ("bash -c '@C@' 2>/dev/null", RUN_BY_BOTH),
+    ("bash -c '@C@' '2>/dev/null'", RUN_BY_BOTH),
+    ("eval '2>/dev/null @C@'", RUN_BY_BOTH),
+]
+
+A_SUBSCRIPTED_SETTING = [
+    ("A[1]+=x @C@", RUN_BY_BOTH),
+    ("A[1]= @C@", RUN_BY_BOTH),
+    ("_A[1]=x @C@", RUN_BY_BOTH),
+    ("A[1]=x B[2]=y @C@", RUN_BY_BOTH),
+    ("A=1 B[2]=y @C@", RUN_BY_BOTH),
+    ("B[2]=y A=1 @C@", RUN_BY_BOTH),
+    ("A[1]=x 2>/dev/null @C@", RUN_BY_BOTH),
+    ("2>/dev/null A[1]=x @C@", RUN_BY_BOTH),
+    ('A["1"]=x @C@', RUN_BY_BOTH),
+    ("A[$((1+1))]=x @C@", RUN_BY_BOTH),
+    ("A[${i:-1}]=x @C@", RUN_BY_BOTH),
+    ("A[$(echo 1)]=x @C@", RUN_BY_BOTH),
+    ("A[`echo 1`]=x @C@", RUN_BY_BOTH),
+    ("A[(1+1)]=x @C@", RUN_BY_BOTH),
+    ("A[(r)x]=y @C@", RUN_BY_BOTH),
+    ("A[1,2]=x @C@", RUN_BY_BOTH),
+    ("A[-1]=x @C@", RUN_BY_BOTH),
+    ("A[@]=x @C@", RUN_BY_BOTH),
+    ('A[1]="x y" @C@', RUN_BY_BOTH),
+    ("A[1]=$(echo x) @C@", RUN_BY_BOTH),
+    ("A[1]=(x y) @C@", RUN_BY_BOTH),
+    ("A[1]=x command @C@", RUN_BY_BOTH),
+    ("A[1]=x env @C@", RUN_BY_BOTH),
+    ("A[1]=x bash -c '@C@'", RUN_BY_BOTH),
+    ("A[1]=x eval '@C@'", RUN_BY_BOTH),
+    ("bash -c 'A[1]=x @C@'", RUN_BY_BOTH),
+    ("eval 'A[1]=x @C@'", RUN_BY_BOTH),
+    ("if A[1]=x @C@; then :; fi", RUN_BY_BOTH),
+    ("true && A[1]=x @C@", RUN_BY_BOTH),
+    ("( A[1]=x @C@ )", RUN_BY_BOTH),
+    ("echo $(A[1]=x @C@)", RUN_BY_BOTH),
+    ("{ A[1]=x @C@; }", RUN_BY_BOTH),
+    ("! A[1]=x @C@", RUN_BY_BOTH),
+    ("for i in 1; do A[1]=x @C@; done", RUN_BY_BOTH),
+    ("A[1]=x GH_REPO=acme/widget @C@", RUN_BY_BOTH),
+    ("A[1]=x noglob @C@", RUN_BY_ZSH),
+    ("A[1 + 1]=x @C@", RUN_BY_BASH),
+    ("A[ 1 ]=x @C@", RUN_BY_BASH),
+    ('A["a b"]=x @C@', RUN_BY_BASH),
+    ("A['a b']=x @C@", RUN_BY_BASH),
+    ("A[a[1 2]]=x @C@", RUN_BY_BASH),
+    ("A[1 2]+=x @C@", RUN_BY_BASH),
+    ("B=1 A[1 2]=x @C@", RUN_BY_BASH),
+    ("A[;]=x @C@", RUN_BY_BASH),
+    ("A[1;2]=x @C@", RUN_BY_BASH),
+    ("A[1|2]=x @C@", RUN_BY_BASH),
+    ("A[1&&1]=x @C@", RUN_BY_BASH),
+    ("A[1<2]=x @C@", RUN_BY_BASH),
+    ("A[1>0]=x @C@", RUN_BY_BASH),
+    ("A[1 # 2]=x @C@", RUN_BY_BASH),
+    ("A[1]=x A[;]=y @C@", RUN_BY_BASH),
+    ("if A[1 2]=x @C@; then :; fi", RUN_BY_BASH),
+    ("{ A[1 2]=x @C@; }", RUN_BY_BASH),
+    ("( A[;]=x @C@ )", RUN_BY_BASH),
+    ("bash -c 'A[;]=x @C@'", RUN_BY_BOTH),
+    ("env A[1]=x @C@", RUN_BY_BASH),
+]
+
+BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND = [
+    ("if true; { true } (@C@)", RUN_BY_ZSH),
+    ("if true; { true; } ( @C@ )", RUN_BY_ZSH),
+    ("if true; { true }\t( @C@ )", RUN_BY_ZSH),
+    ("if true; { (true) } ( @C@ )", RUN_BY_ZSH),
+    ("if true; { { true } } ( @C@ )", RUN_BY_ZSH),
+    ("if { true } ( @C@ )", RUN_BY_ZSH),
+    ("if true; { true } ( @C@ ) 2>/dev/null", RUN_BY_ZSH),
+    ("if true; { true } ( ( @C@ ) )", RUN_BY_ZSH),
+    ("if true; { true } ( { @C@ } )", RUN_BY_ZSH),
+    ("if true; { true } ( A=1 @C@ )", RUN_BY_ZSH),
+    ("if true; { true } ( A[1]=x @C@ )", RUN_BY_ZSH),
+    ("if true; { true } ( bash -c '@C@' )", RUN_BY_ZSH),
+    ("if true; { true } ( bash -c '2>/dev/null @C@' )", RUN_BY_ZSH),
+    ("if true; { true } ( echo a; @C@ )", RUN_BY_ZSH),
+    ("if true; { true } ( @C@ ); echo after", RUN_BY_ZSH),
+    ("if true; { true } ( @C@ ) | cat", RUN_BY_ZSH),
+    ("if true; { true } ( @C@ ) && echo and", RUN_BY_ZSH),
+    ("! if true; { true } ( @C@ )", RUN_BY_ZSH),
+    ("true && if true; { true } ( @C@ )", RUN_BY_ZSH),
+    ("( if true; { true } ( @C@ ) )", RUN_BY_ZSH),
+    ("{ if true; { true } ( @C@ ) }", RUN_BY_ZSH),
+    ("case x in x) if true; { true } ( @C@ );; esac", RUN_BY_ZSH),
+    ("f() { if true; { true } ( @C@ ) }; f", RUN_BY_ZSH),
+    ("zsh -c 'if true; { true } ( @C@ )'", RUN_BY_BOTH),
+    ("eval 'if true; { true } ( @C@ )'", RUN_BY_ZSH),
+    ('if [[ -n "" ]] { : } elif (true) ( @C@ )', RUN_BY_ZSH),
+    ('if [[ -n "" ]] { : } elif true; { true } ( @C@ )', RUN_BY_ZSH),
+    ("if false; then :; elif true; { true } ( @C@ )", RUN_BY_ZSH),
+    ("if false; { false } { echo no } elif { true } ( @C@ )", RUN_BY_ZSH),
+    ("if true; { true } always { true } ( @C@ )", RUN_BY_ZSH),
+    ("if true; { true } 2>/dev/null ( @C@ )", RUN_BY_ZSH),
+    ("if true; { true } @C@", RUN_BY_ZSH),
+    ("if { true } @C@", RUN_BY_ZSH),
+    ("if true; { true } then @C@; fi", RUN_BY_ZSH),
+    ("if { true } then @C@; fi", RUN_BY_ZSH),
+    ("while { true } do @C@; break; done", RUN_BY_ZSH),
+    ("while true; { true } @C@ && break", RUN_BY_ZSH),
+    ("if true; { true } A=1 @C@", RUN_BY_ZSH),
+    ("if true; { true } A[1]=x @C@", RUN_BY_ZSH),
+    ("if true; { true } 2>/dev/null @C@", RUN_BY_ZSH),
+    ("if true; { true } 2>/dev/null A=1 @C@", RUN_BY_ZSH),
+    ("if true; { true } noglob @C@", RUN_BY_ZSH),
+    ("if true; { true } command @C@", RUN_BY_ZSH),
+    ("if true; { true } ! @C@", RUN_BY_ZSH),
+    ("if true; { true } bash -c '@C@'", RUN_BY_ZSH),
+    ("if true; { true } eval '@C@'", RUN_BY_ZSH),
+    ("if { true } always { true } @C@", RUN_BY_ZSH),
+    ("if false; { false } { echo no } elif { true } @C@", RUN_BY_ZSH),
+    ("if if true; then true; fi @C@", RUN_BY_ZSH),
+    ("if case x in x) true;; esac ( @C@ )", RUN_BY_ZSH),
+    ("if case x in x) true;; esac @C@", RUN_BY_ZSH),
+    ("if for i in 1; do true; done @C@", RUN_BY_ZSH),
+]
+
+STILL_READ_WHERE_NO_SHELL_RUNS_IT = [
+    "bash -c '2>/dev/null true' '@C@'",
+    "bash -c '2>/dev/null' '@C@'",
+    "bash '2>/dev/null' -c '@C@'",
+    "find . -maxdepth 0 -exec '>x' @C@ \\;",
+    "if true; { true }; ( @C@ )",
+    "if true; { true } { @C@ }",
+    "A[; @C@; ]=x true",
+    "A[1]=x; @C@",
+]
+
+NEVER_READ_AS_THE_COMMAND = [
+    "A[1][2]=x @C@",
+    "A[a]b]=x @C@",
+    "A[1] =x @C@",
+    "A[1=x @C@",
+    "1A[1]=x @C@",
+    "'A[1]=x' @C@",
+    "A\\[1]=x @C@",
+    "A['x]=y' @C@",
+    "echo '2>/dev/null @C@'",
+    "bash -c '2>/dev/null echo @C@'",
+    "bash -c 'echo \"2>/dev/null @C@\"'",
+    "echo A[1]=x @C@",
+    "A[1]=x echo @C@",
+    "echo 'A[1]=x @C@'",
+    "if true; { true } ( echo @C@ )",
+    "echo 'if true; { true } ( @C@ )'",
+    "echo fi @C@",
+    "echo done @C@",
+    "echo esac @C@",
+]
+
+families = [("a form the issues name", NAMED, (MERGE, FORCE, SKIP)),
+            ("a string opening on a redirection", A_STRING_OPENING_ON_A_REDIRECTION, (MERGE,)),
+            ("a subscripted setting", A_SUBSCRIPTED_SETTING, (MERGE,)),
+            ("behind the word that closes a compound command", BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND, (MERGE,))]
+
+for name in MEASURED:
+    row(name in SHELLS or name == "zsh", "%s is on this machine to run each form" % name,
+        "not found, so no form was run by it")
+for name, (path, as_measured) in sorted(SHELLS.items()):
+    calls = ran(name, MERGE[0])
+    row(calls == [MERGE[0]], "control: %s runs the stand in for a merge typed plainly" % name, "it logged %r" % (calls,))
+
+unread_by_the_reader, hidden, misclaimed, run_somewhere = [], [], [], 0
+for family, forms, markers in families:
+    for form, claimed in forms:
+        for marker in markers:
+            line = form.replace("@C@", marker[0])
+            seen = reads(sw, line, marker) or unreadable(sw, line)
+            if not seen:
+                unread_by_the_reader.append(line)
+            for name, (path, as_measured) in sorted(SHELLS.items()):
+                if "zsh -c" in line and "zsh" not in SHELLS:
+                    continue
+                it_ran = marker[0] in ran(name, line)
+                run_somewhere += it_ran
+                if it_ran and not seen:
+                    hidden.append("%s runs [%s]" % (name, line))
+                if as_measured and it_ran != (name in claimed.split()):
+                    misclaimed.append("%s %s [%s]" % (name, "runs" if it_ran else "does not run", line))
+    row(not [l for l in unread_by_the_reader if any(l == f.replace("@C@", m[0]) for f, _ in forms for m in markers)],
+        "the reader reads the command in each of %d lines of %s" % (len(forms) * len(markers), family),
+        "; ".join(l for l in unread_by_the_reader if any(l == f.replace("@C@", m[0]) for f, _ in forms for m in markers))[:900])
+row(not hidden, "wherever bash or zsh runs the command, the reader reads it or says the line is unreadable",
+    "%d hidden, the first: %s" % (len(hidden), "; ".join(hidden[:4])))
+row(not misclaimed, "each form runs in the shells its row says, on the versions the rows were measured on",
+    "%d differ, the first: %s" % (len(misclaimed), "; ".join(misclaimed[:4])))
+row(run_somewhere >= len(SHELLS) * 3, "control: the shells on this machine ran the command in several forms",
+    "only %d runs across %d shells, so the rows above compared the reader with nothing" % (run_somewhere, len(SHELLS)))
+
+dropped = [f for f in STILL_READ_WHERE_NO_SHELL_RUNS_IT if not reads(sw, f.replace("@C@", MERGE[0]), MERGE)]
+row(not dropped, "a command the reading gave before is still given, in %d lines no shell runs it in" % len(STILL_READ_WHERE_NO_SHELL_RUNS_IT),
+    "; ".join(dropped))
+taken = [f for f in NEVER_READ_AS_THE_COMMAND if reads(sw, f.replace("@C@", MERGE[0]), MERGE)]
+row(not taken, "control: words that only mention the command are no command, in %d lines" % len(NEVER_READ_AS_THE_COMMAND),
+    "; ".join(taken))
+for name, (path, as_measured) in sorted(SHELLS.items()):
+    if not as_measured:
+        continue
+    spoken = [f for f in NEVER_READ_AS_THE_COMMAND if MERGE[0] in ran(name, f.replace("@C@", MERGE[0]))]
+    row(not spoken, "control: %s runs the command in none of those lines" % name, "; ".join(spoken))
+
+
+def settings(line):
+    found, _ = records(sw, line)
+    return [rec[6].split("\n") for rec in found if rec[7].startswith("gh\x1d")]
+
+
+def answer(what, got, want):
+    row(got == want, what, "got %r, not %r" % (got, want))
+
+
+answer("a subscripted setting and the setting behind it are both the command's",
+       settings("A[1]=x GH_REPO=acme/widget gh pr merge 7"), [["A[1]=x", "GH_REPO=acme/widget"]])
+answer("a subscripted setting that adds is kept as written", settings("A[1]+=x gh pr merge 7"), [["A[1]+=x"]])
+answer("a subscript is kept as written and its value read as any value is",
+       settings("A[\"a b\"]='x y' gh pr merge 7"), [['A["a b"]=x y']])
+answer("a subscript holding a separator is one setting", settings("A[1;2]=x gh pr merge 7")[-1:], [["A[1;2]=x"]])
+answer("a subscript holding blanks is one setting", settings("A[1 + 1]=x gh pr merge 7"), [["A[1 + 1]=x"]])
+answer("a subscript holding brackets of its own is one setting",
+       settings("A[a[1 2]]+=x gh pr merge 7"), [["A[a[1 2]]+=x"]])
+answer("a setting env is handed with a subscript is the command's", settings("env A[1]=x gh pr merge 7"), [["A[1]=x"]])
+
+
+def rests(line):
+    return [rec[5].strip() for rec in records(sw, line)[0]]
+
+
+STILL_NAMED_AS_BEFORE = [
+    ("A[1]=x gh pr merge 7", "A[1]=x gh pr merge 7"),
+    ("A[1 + 1]=x gh pr merge 7", "A[1 + 1]=x gh pr merge 7"),
+    ("A[;]=x gh pr merge 7", "]=x gh pr merge 7"),
+    ("while A[1]=x { gh pr merge 7; break }", "A[1]=x { gh pr merge 7"),
+    ("if true; { true } gh pr merge 7", "} gh pr merge 7"),
+    ("if true; { true } ( gh pr merge 7 )", "} ( gh pr merge 7 )"),
+    ('if [[ -n "" ]] { : } elif [[ -n x ]] ( gh pr merge 7 )', "} elif [[ -n x ]] ( gh pr merge 7 )"),
+    ("if if true; then true; fi gh pr merge 7", "fi gh pr merge 7"),
+]
+renamed = ["%s gives no record %r" % (line, before) for line, before in STILL_NAMED_AS_BEFORE if before not in rests(line)]
+row(not renamed, "the record a gate refuses by its name is given as before, in %d lines" % len(STILL_NAMED_AS_BEFORE),
+    "; ".join(renamed))
+answer("the command behind a subscripted setting is a second record, after the one named for the setting",
+       [(rec[5], rec[9]) for rec in records(sw, "A[1]=x gh pr merge 7")[0]],
+       [("A[1]=x gh pr merge 7", "0"), ("gh pr merge 7", "1")])
+answer("a setting alone makes no second record", rests("A[1]=x"), ["A[1]=x"])
+answer("a group closed in front of a redirection alone makes no second record",
+       rests("{ gh pr view 7; } 2>/dev/null"), ["gh pr view 7", "} 2>/dev/null"])
+answer("the split every caller is handed reads a subscripted word as it did",
+       sw.split("A[1]=x gh pr merge 7"), ([], "A[1]=x gh pr merge 7"))
+answer("a cd behind the word that closes a compound command moves the commands after it",
+       [rec[0] for rec in records(sw, "if true; { true } cd /usr && gh pr merge 7")[0] if rec[7]], ["/usr"])
+answer("a cd behind a subscripted setting moves the commands after it",
+       [rec[0] for rec in records(sw, "A[1]=x cd /usr && gh pr merge 7")[0] if rec[7]], ["/usr"])
+answer("a caller that keeps a word that adds as the command's name keeps a subscripted one too",
+       (names_kept.split("A[1]=x gh pr merge 7"), reads(names_kept, "A[1]=x gh pr merge 7", MERGE)),
+       (([], "A[1]=x gh pr merge 7"), False))
+answer("a -c string opening on a redirection is the string",
+       sw.wrapped("bash -c '2>/dev/null gh pr merge 7'"), ("bash -c", "2>/dev/null gh pr merge 7", ""))
+answer("the word the reading took for the string before is still read, in a shell of its own, ahead of the string",
+       sw.wrapped("bash -c '2>/dev/null true' 'gh pr merge 7'"),
+       ("bash -c", "(\ngh pr merge 7\n)\n2>/dev/null true", ""))
+STRING_THAT_COULD_TAKE_THE_WORD_AFTER_IT = [
+    "bash -c '2>/dev/null true' 'gh pr merge 7'",
+    "bash -c '>x ( {' 'gh pr merge 7'",
+    "bash -c '>x if true; then' 'gh pr merge 7'",
+    "bash -c '>x cat <<EOF' 'gh pr merge 7'",
+    "bash -c '>x echo \\' 'gh pr merge 7'",
+    "bash -c '>x echo \"' 'gh pr merge 7'",
+    "parallel '>x done } esac ( true && { ( cd /usr ; fi' 'gh pr merge 7'",
+    "find . -exec '>x' gh pr merge 7 \\;",
+]
+taken = [line for line in STRING_THAT_COULD_TAKE_THE_WORD_AFTER_IT
+         if not reads(sw, line, MERGE) and not unreadable(sw, line)]
+row(not taken, "the word read as the string before is read whatever the string in front of it holds, in %d lines"
+    % len(STRING_THAT_COULD_TAKE_THE_WORD_AFTER_IT), "; ".join(taken))
+answer("the string and the word read as the string before are each read alone, the word of before first",
+       getattr(sw.wrapped("bash -c '2>/dev/null true' 'gh pr merge 7'")[1], "readings", None),
+       ("gh pr merge 7", "2>/dev/null true"))
+answer("both are commands of the line, the word of before first",
+       [rec[5] for rec in records(sw, "bash -c '2>/dev/null gh pr view 7' 'gh pr merge 7'")[0][1:]],
+       ["gh pr merge 7", "gh pr view 7"])
+answer("a word of before that could close the shell it is put in is given as it stands, and the reading says so",
+       sw.wrapped("bash -c '>x' 'git push ) --force'")[1:], ("git push ) --force\n>x", sw.WHY_REDIRECTION_WORD))
+answer("a word of before that does not read alone is given alone, and the reading says so",
+       sw.wrapped("bash -c '>x' '( gh pr merge 7'")[1:], ("( gh pr merge 7", sw.WHY_REDIRECTION_WORD))
+answer("the words of a force push split by a parenthesis in the word of before are one command's as before",
+       reads(sw, "bash -c '>x' 'git push ) --force origin x'", FORCE), True)
+WORD_BEFORE_THAT_DOES_NOT_READ_ALONE = [
+    "bash -c '>x' '( gh pr merge 7'",
+    "sh -c '2>/dev/null true' '( A[1 # 2]=x gh pr merge 7'",
+    "zsh -c '<in' '( true && case x in x) true;; esac gh pr merge 7'",
+]
+sure = [line for line in WORD_BEFORE_THAT_DOES_NOT_READ_ALONE if not unreadable(sw, line)]
+row(not sure, "a word read as the string before that does not read alone leaves the line unreadable, in %d lines"
+    % len(WORD_BEFORE_THAT_DOES_NOT_READ_ALONE), "; ".join(sure))
+SUBSHELL_BEHIND_A_CLOSER_THAT_NEVER_CLOSES = [
+    "if true; { true } ( gh pr merge 7",
+    "if true; { true } ( # 'x; )",
+    "if true; { true } ( gh pr merge 7 # )",
+    "if true; { true } ( echo 'a )",
+]
+sure = [line for line in SUBSHELL_BEHIND_A_CLOSER_THAT_NEVER_CLOSES if records(sw, line)[1] != 3]
+row(not sure, "a subshell behind the word that closes a compound command that never closes is unreadable, in %d lines"
+    % len(SUBSHELL_BEHIND_A_CLOSER_THAT_NEVER_CLOSES), "; ".join(sure))
+answer("the commands of a subshell behind a closer are records right after the one named for the closer",
+       rests("if true; { true } ( gh pr merge 7 )")[2:4], ["} ( gh pr merge 7 )", "gh pr merge 7"])
+answer("a cd in a subshell behind a closer moves the commands in it and none after it",
+       [(rec[0], rec[5].strip()) for rec in records(sw, "if true; { true } ( cd /usr && gh pr merge 7 ) && gh pr view 7")[0]
+        if rec[7]], [("/usr", "gh pr merge 7"), ("", "gh pr view 7")])
+answer("a parenthesis behind a closer that a case pattern closes leaves the commands after it read as before",
+       reads(sw, "while true; { true } ( true \n case x in x) true;; esac; git commit --no-verify -m x", SKIP), True)
+answer("a comment sign in a subshell behind a closer leaves the commands after it read as before",
+       reads(sw, "if true; { true } ( A[1 # 2]=x true ) ; git commit --no-verify -m x", SKIP), True)
+answer("control: a redirection written bare among a shell's words is passed over",
+       (sw.wrapped("bash 2>/dev/null -c 'gh pr merge 7'"), sw.wrapped("bash -c 2> /dev/null 'gh pr merge 7'")),
+       (("bash -c", "gh pr merge 7", ""),) * 2)
+answer("control: a shell handed a quoted word that opens on a redirection and no -c reads its input as before",
+       sw.wrapped("bash '2>/dev/null'"), ("bash", None, sw.WHY_INPUT))
+answer("an escaped operator is no redirection",
+       sw.wrapped("bash -c 2\\>/dev/null\\ gh\\ pr\\ merge\\ 7"), ("bash -c", "2>/dev/null gh pr merge 7", ""))
+
+
+def least_pair(short_of, long_of, n=3):
+    shorts, longs = [], []
+    for _ in range(n):
+        shorts.append(short_of())
+        longs.append(long_of())
+    return min(shorts), min(longs)
+
+
+def read_time(text):
+    def once():
+        t0 = time.perf_counter()
+        sw.read(text)
+        return time.perf_counter() - t0
+    return once
+
+
+GROWS = [
+    ("a subscript of many characters", lambda n: "A[" + "1+" * n + "1]=x true", 20000),
+    ("a subscript of many brackets", lambda n: "A" + "[" * n + "]" * n + "=x true", 20000),
+    ("a subscript that never closes", lambda n: "A[" + "a " * n, 20000),
+    ("a subscript of many quoted pieces", lambda n: "A[" + "'a'" * n + "]=x true", 20000),
+    ("a subscript that never closes, holding many separators", lambda n: "A[" + "a; " * n, 5000),
+    ("many subscripts that never close, each holding a separator", lambda n: "A[a; " * n, 1000),
+    ("a word of many opening brackets behind a name", lambda n: "A[1]=x true " + "A[" * n, 20000),
+    ("a -c string opening on a redirection with many words behind it",
+     lambda n: "bash -c '2>/dev/null echo " + "a " * n + "'", 20000),
+    ("a shell handed many quoted words", lambda n: "bash -c '2>/dev/null true' " + "'>a' " * n, 5000),
+    ("many lines of a group and then a subshell", lambda n: "if true; { true } ( true )\n" * n, 400),
+    ("a group and then a subshell, one inside another", lambda n: "if true; { true } ( " * n + " )" * n, 400),
+    ("many commands each behind a subscripted setting", lambda n: "A[1]=x true\n" * n, 400),
+]
+for what, text_of, n in GROWS:
+    small, big = least_pair(read_time(text_of(n)), read_time(text_of(4 * n)))
+    ratio = big / max(small, 1e-6)
+    row(ratio < 8, "%s, four times as long, is read in about four times the time" % what,
+        "%.0f ms at %d and %.0f ms at %d, %.1f times" % (small * 1000, n, big * 1000, 4 * n, ratio))
+PY
+rows_rc=$?
+if [ "$rows_rc" -eq 0 ]; then pass; else fail "the comparison did not run to its end: python exited $rows_rc: $(tail -3 "$WORK/rows-err.txt" | tr '\n' ' ')"; fi
+rows=0
+while IFS=$'\t' read -r verdict what why; do
+  [ -n "$verdict" ] || continue
+  rows=$((rows + 1))
+  if [ "$verdict" = ok ]; then pass; else fail "$what ($why)"; fi
+done < "$WORK/rows.tsv"
+if [ "$rows" -ge 40 ]; then pass; else fail "the comparison printed only $rows rows of the 40 or more it makes"; fi
+
+echo "hidden forms: an agent's commit that skips its hooks and its force push, at the two gates (#5132, #5153)"
+
+agent_asks() {
+  local payload
+  payload="$(python3 -c '
+import json, sys
+print(json.dumps({"session_id": "s-5132", "transcript_path": "/tmp/s-5132.jsonl", "cwd": "/tmp",
+                  "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]},
+                  "tool_use_id": "toolu_01", "agent_id": "a1b2c3d4", "agent_type": "general-purpose"}))
+' "$2")"
+  printf '%s' "$payload" | bash "$HOOK_DIR/$1" >/dev/null 2>&1
+}
+agent_refused() {
+  agent_asks "$1" "$2"; local rc=$?
+  if [ "$rc" -eq 2 ]; then pass; else fail "$1 answered an agent's [$2] with exit $rc, not a refusal"; fi
+}
+agent_allowed() {
+  agent_asks "$1" "$2"; local rc=$?
+  if [ "$rc" -eq 0 ]; then pass; else fail "control: $1 answered an agent's [$2] with exit $rc, not 0"; fi
+}
+
+SKIPS='git commit --no-verify -m x'
+FORCES='git push --force origin x'
+agent_refused no-verify-gate.sh "$SKIPS"
+agent_refused amend-force-push-gate.sh "$FORCES"
+agent_allowed no-verify-gate.sh 'git commit -m x'
+agent_allowed amend-force-push-gate.sh 'git push origin x'
+
+HIDING_FORMS=(
+  "bash -c '2>/dev/null @C@'"
+  "sh -c '> /dev/null @C@'"
+  "bash -c '2>/dev/null >/dev/null @C@'"
+  'A[1]=x @C@'
+  'A[1]+=x @C@'
+  'A[1 + 1]=x @C@'
+  'while A[1]=x { @C@; break }'
+  'if true; { true } ( @C@ )'
+  'if [[ -n "" ]] { : } elif [[ -n x ]] ( @C@ )'
+  'if true; { true } @C@'
+)
+for form in "${HIDING_FORMS[@]}"; do
+  agent_refused no-verify-gate.sh "${form//@C@/$SKIPS}"
+  agent_refused amend-force-push-gate.sh "${form//@C@/$FORCES}"
+  agent_allowed no-verify-gate.sh "${form//@C@/git commit -m x}"
+  agent_allowed amend-force-push-gate.sh "${form//@C@/git push origin x}"
+done
+
+echo "hidden forms: a merge in each form, as every merge gate judges the same merge typed plainly (#5132, #5153)"
+
+REFUSED_BY_NAME_BEFORE=(
+  'A[1]=x gh pr merge 7'
+  'A[1]+=x gh pr merge 7'
+  'A[1]=x GH_REPO=acme/other gh pr merge 7'
+  'GH_REPO[1]=x gh pr merge 7'
+  'while A[1]=x { gh pr merge 7; break }'
+  'if true; { true } ( gh pr merge 7 )'
+  'if [[ -n "" ]] { : } elif [[ -n x ]] ( gh pr merge 7 )'
+  'if true; { true } gh pr merge 7'
+)
+for c in "${REFUSED_BY_NAME_BEFORE[@]}"; do
+  MT_API_WHY=""
+  if mt_api_merge_untold "$c" && holds "$MT_API_WHY" "no gate reads"; then pass; else fail "the merge gates refused [$c] for the word it is named by before this reading, and no longer do: [$MT_API_WHY]"; fi
+done
+MT_API_WHY=""
+if mt_api_merge_untold 'gh pr merge 7'; then fail "control: the merge gates' reader cannot tell the merge typed plainly: [$MT_API_WHY]"; else pass; fi
+
+MERGES='gh pr merge 7'
+MERGING_FORMS=(
+  "bash -c '2>/dev/null @C@'"
+  "sh -c '> /dev/null @C@'"
+  'A[1]=x @C@'
+  'A[1]+=x @C@'
+  'while A[1]=x { @C@; break }'
+  'if true; { true } ( @C@ )'
+  'if [[ -n "" ]] { : } elif [[ -n x ]] ( @C@ )'
+  'if true; { true } @C@'
+)
+for form in "${MERGING_FORMS[@]}"; do
+  if mt_is_pr_merge "${form//@C@/$MERGES}" "$FEAT"; then pass; else fail "the merge gates' reader did not read a merge in [${form//@C@/$MERGES}]"; fi
+  if mt_is_pr_merge "${form//@C@/gh pr view 7}" "$FEAT"; then fail "control: the merge gates' reader read a merge in [${form//@C@/gh pr view 7}]"; else pass; fi
+done
+
+n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"
+if [ "$n_gates" -ge 6 ]; then pass; else fail "control: only $n_gates merge gates are listed, so the rows below were asked of few gates or none: [$merge_gates]"; fi
+refusing=0
+for g in $merge_gates; do
+  typed="$(gate "$g" "$FEAT" "$MERGES")"
+  read_only="$(gate "$g" "$FEAT" 'gh pr view 7')"
+  if refused "$read_only"; then fail "control: $g refused a read of the pull request, so its refusals below say nothing: $read_only"; else pass; fi
+  refused "$typed" || continue
+  refusing=$((refusing + 1))
+  for form in "${MERGING_FORMS[@]}"; do
+    out="$(gate "$g" "$FEAT" "${form//@C@/$MERGES}")"
+    if refused "$out"; then pass; else fail "$g refuses the merge typed plainly and not [${form//@C@/$MERGES}]: $out"; fi  # row-may-skip: asked only of a gate that refuses the plain merge in this world
+  done
+done
+if [ "$refusing" -ge 1 ]; then pass; else fail "control: no merge gate refused the merge typed plainly in this world, so no form was compared with it"; fi
+
+mpr_harness_result

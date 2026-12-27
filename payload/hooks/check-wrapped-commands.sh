@@ -333,6 +333,7 @@ why_category() {   # $1 = the reason, as the reader says it; sets REASON
     "its "*" command never ends"*) REASON=unended ;;
     "its name is written with braces"*) REASON=brace ;;
     "one of its words is written with braces"*) REASON=brace-word ;;
+    "one of its quoted words opens on a redirection"*) REASON=redirection-word ;;
     *) REASON=other ;;
   esac
 }

@@ -6223,6 +6223,9 @@ script run by its path, `source` for one sourced), a reason category
 (`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, `brace`,
 `brace-word`, or why it
 could not judge at all) and whether it was refused or overridden. Never the command and never a path.
+The reader has an eleventh reason, `redirection-word` (#5132). It is given only to a caller of
+`wrapped()`, and no record holds it, so this gate never meets it and the ledger never holds it; it
+has its category so that it is not counted as `other` should a record ever hold it.
 Per Mac and never synced, and capped, keeping the newest (5,000 by default, set by `WRAPPED_REFUSAL_LEDGER_MAX`). A record it cannot
 write never changes the decision; the gate says so once in what it prints. Read it on each Mac with:
 
@@ -9478,6 +9481,65 @@ Not read, and passed by the gates that judge by words: a filter that makes a com
 words the call holds (`rev`, `base64 -d`), and a script written by `cp`, `mv`, `curl -o` or an
 inline script and then run, which the reader still gives as a script file whose commands are in
 the file.
+
+### A command behind a redirection, a subscripted setting or a word that closes a compound command
+
+The reader missed a command written three ways, so a gate that reads through it was silent on a
+merge, a force push or a commit that skips its hooks (#5132, #5153). Each was run under bash
+3.2.57 and zsh 5.9 with stand ins for `gh` and `git` that record their words and run nothing.
+
+- **A string that opens on a redirection.** `bash -c '2>/dev/null gh pr merge 7'` runs the merge.
+  The reader took the quoted word for a redirection and passed over it, as it rightly does for one
+  written bare (`bash 2>/dev/null -c '...'`). A word is now a redirection only where its operator
+  was written outside quotes (`split_as_written` says how much of each word was), for a shell's
+  `-c` string and for the words of `find -exec`, `watch`, `script`, `parallel` and `rtk` (`eval`
+  and `env -S` already read every word). Where the two readings differ, the word the reader took for the string before is
+  still read, alone and first, and then the string (`_either_reading`), so `bash -c '>x'
+  'gh pr merge 7'` reads the merge as it did. A caller of `wrapped()` is handed both in one text:
+  the earlier word in a subshell of its own where that reads the same, and otherwise as it stands
+  with the reason `WHY_REDIRECTION_WORD`.
+- **A subscripted setting in front of a command.** `A[1]=x gh pr merge 7` sets an element and runs
+  the merge in both shells, and so does `A[1]+=x`. bash reads the subscript to its closing bracket
+  with the blanks and separators in it (`A[1 + 1]=x`, `A[1;2]=x`, neither of which zsh runs). The
+  reader took `A[1]=x` for the command's name.
+- **A command behind a word that closes a compound command.** zsh runs `if true; { true } gh pr
+  merge 7`, `if true; { true } ( gh pr merge 7 )` and `if [[ -n "" ]] { : } elif [[ -n x ]] ( gh
+  pr merge 7 )`. The reader took `}` for the command's name.
+
+For the last two, the command's first record stays exactly what it was, named for the setting or
+the closing word, and the command behind it is a second record right after it
+(`_command_behind_what_names_it`). The commands of a subshell behind a closing word are read as a
+command line of their own and follow it (`_subshell_behind_a_closer`). So a gate that refused such
+a line by that name still does: the merge gates refuse each as a merge handed to a program no gate
+reads (#5432), measured before and after. A gate that judges the command now sees it:
+`no-verify-gate.sh` and `amend-force-push-gate.sh` passed all three forms and now refuse them. A
+`cd` behind a subscripted setting or a closing word moves the commands after it, as both shells
+do. A caller that keeps a word that adds as the command's name (the Slack drafts gate,
+`ADDS_NAME`) is given no second record.
+
+What keeps it true is `test-shell-words-hidden-forms.sh`: 157 written forms of the three, each
+with the shells that run it, and every one run under the bash and zsh this machine has, under a
+time limit. A form a shell ran its command from that the reader neither
+reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
+row says, where the shells are the versions measured. It also holds the records a gate refuses by
+name, the lines no shell runs and the lines that only look like these forms, the reader's time on
+a text four times as long (nine shapes), and each form at `no-verify-gate.sh`,
+`amend-force-push-gate.sh` and every merge gate.
+
+Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
+after, counts only. Over the 148,905 distinct Bash commands in this Mac's transcripts, 60,496
+hold a character the change can read differently and were read by both, with one in 25 of the
+rest (3,536) as the control on that filter, which found no difference. No record and no
+unreadable mark given before is missing, 4 commands gain a record (each behind a word that closes
+a compound command, two of them a `git diff`), and none is newly marked unreadable or newly read
+by the crude cut. For a caller that keeps a word that adds as the command's name, none of them
+reads differently. Over 150,000 made up lines that put the forms together with wrappers, groups,
+subshells and each other (one seed), nothing given before is missing for either caller.
+
+Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
+(`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), and a
+subscripted name a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`;
+the reader gives the setting as written).
 
 ### Gates that ask the reader which lines it is unsure of
 
