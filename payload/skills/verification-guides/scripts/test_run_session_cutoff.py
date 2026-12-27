@@ -3035,10 +3035,14 @@ class DriveCallTests(unittest.TestCase):
                    egress_drive_sandbox=self.wrap, run_folder=os.path.join(self.ledgers, self.RID + ".run"))
         rec.update(over)
 
-        def helper(argv, **kwargs):
+        popen = subprocess.Popen
+
+        def helper(argv, *a, **kwargs):
+            if run_session.HELD_START not in argv:
+                return children.adopt(popen(argv, *a, **kwargs))
             self.order.append("the helper")
             self.ran.append(list(argv))
-            return subprocess.CompletedProcess(argv, 0)
+            return children.adopt(popen(argv[argv.index("/bin/sh"):], *a, **kwargs))
 
         def beat(receipt_id, ledger, sandbox, call, side):
             self.order.append((side, call, receipt_id, ledger, sandbox))
@@ -3050,7 +3054,7 @@ class DriveCallTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, VERIFICATION_HOME=self.tmp.name), \
                 mock.patch.object(run_session, "supervisor_alive", return_value=True), \
-                mock.patch.object(run_session.subprocess, "run", helper), \
+                mock.patch.object(run_session.subprocess, "Popen", helper), \
                 mock.patch.object(run_session.egress, "drive_beat", beat), \
                 mock.patch.object(run_session.egress, "drive_harness", harness):
             run_session.update_receipt(self.rdir, first=True, **rec)
@@ -3390,7 +3394,8 @@ class CompareTests(unittest.TestCase):
 
     section = ScreenshotsSectionTests.section
 
-    def fake_start(self, repo, sha, areas_csv, scripts_of=None):
+    def fake_start(self, repo, sha, areas_csv, scripts_of=None, base=None, give_up=None):
+        self.judged_against = base
         self.steps.append(("start", repo, sha, areas_csv, scripts_of))
         self.start_does()
         return self.ts.RID_B
@@ -3428,6 +3433,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.steps, [("start", self.repo, self.base, "invoices", self.ts.RID_H),
                                       ("shoot", self.ts.RID_B, "base"), ("stop", self.ts.RID_B)])
+        self.assertEqual(self.judged_against, self.base)
         said = json.loads(out.strip().splitlines()[-1])
         self.assertEqual((said["written"], said["pr"]), (True, 7))
         self.assertEqual((self.section()["written"], self.section()["base_receipt"]), (True, self.ts.RID_B))

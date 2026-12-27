@@ -6,6 +6,9 @@ Full provenance per rule: ~/.claude/audits/2026-07-27-issue-audit/. Numbering is
 for reference; L6 was reviewed and deliberately not adopted.
 
 ## Proof over green
+- **L1047. A pattern or text walker run on input it does not control must be timed on long adversarial input, since tests of its answers alone pass a hang.**
+  (claude-config#5783, 2026-12-25)
+  NO CHECK: no scan can tell a backtracking pattern from a safe one; claude-config#5783 adds a timing test for one guard only
 - **L1041. A proof that a monitor is live, retried until it succeeds, proves only that it saw once. Every attempt that went unseen is a moment the monitor was blind, so count them and call the run unmeasured when there is one.**
   (claude-config#3576, 2026-11-24)
   NO CHECK: the monitor's own rule is filed as claude-config#3576 and is not built yet
@@ -6515,6 +6518,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: each repository needs its own workflow scan, and Slate's is being built under slate#3008
 
 ## UX completeness
+- **L949. Content that appears when a field loses focus must not move the button being pressed: the press lands where the button was and the click is lost.**
+  (slate#6724, 2026-12-26)
+  NO CHECK: a page moving on blur shows only in a browser, one form at a time
 - **L920. A date shown as month and day alone must fall in the current year; one that can be older carries its year, or it reads as this year's and looks recent.**
   (bidspoke#5069, 2026-12-11)
   NO CHECK: whether a date can be old depends on the data, which no scan can see

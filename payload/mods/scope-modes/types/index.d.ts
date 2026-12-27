@@ -15,6 +15,8 @@ export type ScopeModesHeld = { id: string; label: string; prompt: string }
 export type ScopeModesTarget = { root: string; branch: string; isDefault: boolean; issues: number[]; pr: number | null; closes?: number[]; main?: string; repo?: string }
 /** A PR this session opened (a `gh pr create` by the session or any of its agents), in the repository its link names. */
 export type ScopeModesOpened = { repo: string; number: number; closes?: number[] }
+export type ScopeModesNightTree = { night: string; root: string }
+export type ScopeModesNightMerge = { night: string; repo: string; number: number }
 /**
  * A PR Dan himself chose to leave open (#917), from his answer to leave_pr_open: the repository and
  * number, the head commit it was on when he answered (a new push asks again), and why, as asked.
@@ -104,6 +106,8 @@ declare module 'claude-code' {
       target: ScopeModesTarget | null | { unreadable: string }
       /** The PRs this session opened, which winding down finishes when the session's own branch has none (#702). */
       opened: ScopeModesOpened[]
+      nightTrees: ScopeModesNightTree[]
+      nightMerges: ScopeModesNightMerge[]
       /**
        * The PRs Dan chose to leave as they are: open (#917), settled at that head, or closed without
        * merging, settled while closed, either by his answer to leave_pr_open (#1033) or by his own

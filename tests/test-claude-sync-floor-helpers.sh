@@ -80,7 +80,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$WORK/gh-fails"; chmod +x "$WORK
 LIFTED_OC="$WORK/lifted-notice.sh"
 {
   printf 'sync_gh(){ printf %%s "%s"; }\n' "$WORK/gh-fails"
-  printf '%s\n' 'repo_slug(){ printf acme/widgets; }' 'pr_landing(){ printf "open\t0"; }'
+  printf '%s\n' 'repo_slug(){ printf acme/widgets; }'
   sed -n '/^FLOOR_RESTORE=/p;/^FLOOR_UNLOADED=/p;/^floor_lib(){/,/^}/p;/^floor_lost(){/,/^}/p;/^OC_MERGED=""; OC_MERGED_READ=0$/p;/^other_clone_branch_notice(){/,/^}/p' "$SCRIPT" 2>/dev/null
   printf '%s\n' 'other_clone_branch_notice /work/other topic abc123 2 origin/main'
 } > "$LIFTED_OC"
@@ -93,12 +93,12 @@ run_notice(){
   notice="$(SYNC_SELF_PAYLOAD="$d/payload" GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED_OC" 2>&1)"
 }
 
-d="$(clone both merged-prs.sh)"
-check "(fixture) installing merged-prs.sh brings gh-allowance.sh with it" \
+d="$(clone both merged-prs.sh gh-allowance.sh)"
+check "(fixture) the clone holds both helpers" \
   "[ -f '$d/payload/hooks/lib/gh-allowance.sh' ] && [ -f '$d/payload/hooks/lib/merged-prs.sh' ]"
 run_help "$d"
 check "with both there claude-sync help runs and says nothing about a helper that did not load" \
-  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'but did not (both )?load|is missing from'" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with both there the floor holds: an answer under it stops the next read before gh is asked" \
   "line_has \"\$lifted\" 'first=0' 'second=75' 'calls=1 '"
@@ -106,39 +106,49 @@ check "and each read loads the helper for itself, never into claude-sync's own s
   "line_has \"\$lifted\" 'second=75' 'loaded_here=no'"
 run_notice "$d"
 check "the control: with both loaded and gh failing, the other clone notice says only that the read failed" \
-  "line_has \"\$notice\" 'behind origin/main' 'whether its PR has merged could not be read' && out_lacks \"\$notice\" 'did not load through lib/merged-prs.sh'"
+  "line_has \"\$notice\" 'behind origin/main' 'whether its PR has merged could not be read' && out_lacks \"\$notice\" 'but did not (both )?load|is missing from'"
 
 BROKEN="$WORK/broken-allowance.sh"; printf '%s\n' 'return 1' > "$BROKEN"
-d="$(clone both-then-broken merged-prs.sh)"
+d="$(clone both-then-broken merged-prs.sh gh-allowance.sh)"
 run_lifted "$d" "$BROKEN"
 check "a helper broken on disk after a good read refuses the very next read in the same process" \
-  "line_has \"\$lifted\" 'first=0' 'swapped=78' 'calls=1 ' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
+  "line_has \"\$lifted\" 'first=0' 'swapped=78' 'calls=1 ' 'gh-allowance.sh is in .* but did not load, so this read of GitHub was not made'"
 
 d="$(clone only-allowance gh-allowance.sh)"
 check "(fixture) the clone holds gh-allowance.sh and no merged-prs.sh" \
   "[ -f '$d/payload/hooks/lib/gh-allowance.sh' ] && [ ! -e '$d/payload/hooks/lib/merged-prs.sh' ]"
 run_lifted "$d"
-check "gh-allowance.sh without merged-prs.sh: a floor read is refused, saying how to restore it, and gh is never asked" \
-  "line_has \"\$lifted\" 'first=78' 'second=78' 'calls=0 ' 'merged-prs.sh is missing' 'this read of GitHub was not made. Restore them with git checkout -- payload/hooks/lib/merged-prs.sh'"
+check "gh-allowance.sh without merged-prs.sh still keeps the floor, since only the merged list needs merged-prs.sh" \
+  "line_has \"\$lifted\" 'first=0' 'second=75' 'calls=1 '"
+run_notice "$d"
+check "and the other clone notice names merged-prs.sh as missing and how to restore it" \
+  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/merged-prs.sh is missing from' 'Restore them with git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh'"
 
-d="$(clone broken merged-prs.sh)"
+d="$(clone only-merged merged-prs.sh)"
+check "(fixture) the clone holds merged-prs.sh and no gh-allowance.sh" \
+  "[ -f '$d/payload/hooks/lib/merged-prs.sh' ] && [ ! -e '$d/payload/hooks/lib/gh-allowance.sh' ]"
+run_notice "$d"
+check "merged-prs.sh without gh-allowance.sh: the other clone notice asks GitHub nothing and names the missing helper" \
+  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh is missing from'"
+
+d="$(clone broken merged-prs.sh gh-allowance.sh)"
 cp "$BROKEN" "$d/payload/hooks/lib/gh-allowance.sh"
 run_help "$d"
 check "a run that reads nothing from GitHub says nothing about a helper that would not load" \
-  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'but did not (both )?load|is missing from'" "exit $help_rc: $help_said"
 run_notice "$d"
 check "the other clone notice names the helper that did not load and how to restore it" \
-  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'Restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh'"
+  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh and lib/merged-prs.sh are in .* but did not both load' 'Restore them with git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh'"
 run_lifted "$d" "$HERE/../payload/hooks/lib/gh-allowance.sh"
 check "gh-allowance.sh that fails to load: a floor read is refused and gh is never asked" \
-  "line_has \"\$lifted\" 'first=78' 'second=78' 'did not load through lib/merged-prs.sh, so this read of GitHub was not made'"
+  "line_has \"\$lifted\" 'first=78' 'second=78' 'gh-allowance.sh is in .* but did not load, so this read of GitHub was not made'"
 check "and once it is fixed on disk the next read in the same process keeps the floor and asks gh" \
   "line_has \"\$lifted\" 'second=78' 'swapped=0' 'calls=1 '"
 
 d="$(clone neither)"
 run_help "$d"
 check "with neither there claude-sync help runs and says nothing about a helper that did not load, as before #5757" \
-  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'did not load through lib/merged-prs.sh|merged-prs.sh is missing'" "exit $help_rc: $help_said"
+  "[ '$help_rc' = 0 ] && line_has \"\$help_said\" 'claude-sync' 'two-way sync of selected' && out_lacks \"\$help_said\" 'but did not (both )?load|is missing from'" "exit $help_rc: $help_said"
 run_lifted "$d"
 check "with neither there each read goes to gh as it always did" \
   "line_has \"\$lifted\" 'first=0' 'second=0' 'calls=2 '"
@@ -195,12 +205,12 @@ o="$(sync_as "$FL/claude-sync" B sync SYNC_IN_WATCH=1)"
 check "a tick whose gh-allowance.sh did not load asks GitHub for no verdict and applies nothing" \
   "! grep -q check-runs '$FS_CALLS' && ! applied one" "$o"
 check "and it names the helper that did not load and how to restore it, not gh's login" \
-  "line_has \"\$o\" 'passed its tests: lib/gh-allowance.sh is in .* but did not load through lib/merged-prs.sh' 'restore them with git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh' 'Once they are restored' && out_lacks \"\$o\" 'check that gh is installed' i && out_lacks \"\$o\" 'Nothing needs fixing on this Mac'"
+  "line_has \"\$o\" 'passed its tests: lib/gh-allowance.sh is in .* but did not load,' 'restore them with git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh' 'Once they are restored' && out_lacks \"\$o\" 'check that gh is installed' i && out_lacks \"\$o\" 'Nothing needs fixing on this Mac'"
 check "and its cost trend alarm read names the helper too, never that a later sync asks again" \
   "line_has \"\$o\" 'cost trend alarm is red on the shared commit' 'could not be read: lib/gh-allowance.sh is in .* but did not load' 'no sync reads it until they are restored with git checkout' && out_lacks \"\$o\" 'A later sync asks again'"
 o="$(sync_as "$FL/claude-sync" B status)"
 check "status names the helper that did not load as why the clone behind main was not read" \
-  "line_has \"\$o\" 'behind main' 'did not load through lib/merged-prs.sh' 'until they are restored' && out_lacks \"\$o\" 'check that gh is installed' i"
+  "line_has \"\$o\" 'behind main' 'gh-allowance.sh is in .* but did not load' 'until they are restored' && out_lacks \"\$o\" 'check that gh is installed' i"
 check "and as the cause of the verdict it could not read" \
   "line_has \"\$o\" 'The cause, as the last run to try read it' 'lib/gh-allowance.sh is in .* but did not load'"
 : > "$FS_CALLS"

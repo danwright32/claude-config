@@ -221,28 +221,34 @@ else
   WHOLE_NUMBER_MISSING="lib/whole-number.sh, which reads whole number settings, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks. Restore it with git checkout -- payload/hooks/lib/whole-number.sh"
   whole_above_zero(){ return 1; }
 fi
-FLOOR_RESTORE="git checkout -- payload/hooks/lib/merged-prs.sh payload/hooks/lib/gh-allowance.sh"
+FLOOR_RESTORE="git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh"
 FLOOR_UNLOADED=78
 floor_lib(){
   local what="$1"; shift
   (
-    if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" \
-       && { declare -F gha_gh >/dev/null || [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; }; then
-      case "$what" in
-        gh) gha_gh "$@" ;;
-        merged) MERGED_PRS_FLOOR=1 merged_prs "$@" ;;
-        said) gha__command said ;;
-      esac
-    else
-      exit "$FLOOR_UNLOADED"
-    fi
+    [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" \
+      && declare -F gha_gh >/dev/null || exit "$FLOOR_UNLOADED"
+    case "$what" in
+      gh) gha_gh "$@"; exit ;;
+      said) gha__command said; exit ;;
+    esac
+    [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" \
+      && declare -F merged_prs >/dev/null && declare -F pr_landing >/dev/null || exit "$FLOOR_UNLOADED"
+    case "$what" in
+      merged) merged_prs gha_gh "$@" ;;
+      landing) pr_landing "$@" ;;
+    esac
   )
 }
 floor_lost(){
-  if [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ]; then
-    printf 'lib/merged-prs.sh is missing from %s/hooks, and it is what loads lib/gh-allowance.sh here' "$SYNC_SELF_PAYLOAD"
+  if [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; then
+    printf 'lib/gh-allowance.sh is missing from %s/hooks' "$SYNC_SELF_PAYLOAD"
+  elif [ "${1:-}" != merged ]; then
+    printf 'lib/gh-allowance.sh is in %s/hooks but did not load' "$SYNC_SELF_PAYLOAD"
+  elif [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ]; then
+    printf 'lib/merged-prs.sh is missing from %s/hooks' "$SYNC_SELF_PAYLOAD"
   else
-    printf 'lib/gh-allowance.sh is in %s/hooks but did not load through lib/merged-prs.sh' "$SYNC_SELF_PAYLOAD"
+    printf 'lib/gh-allowance.sh and lib/merged-prs.sh are in %s/hooks but did not both load' "$SYNC_SELF_PAYLOAD"
   fi
 }
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac
@@ -17306,21 +17312,8 @@ report_my_push(){
   return 0
 }
 
-# ---------- the merge line's breakers on this Mac (claude-config#4839) ----------
-#
-# The merge helper keeps a breaker file for a repository whose merge line it has switched off for a
-# while, in the line's folder (hooks/lib/merge-ahead-call.sh), and says so only to whoever runs a
-# merge there. Status says each breaker that stands, and until when, so it can be seen without one.
-# It reads a breaker by the rule the helper acts on (mah_breaker_look), in a subshell so nothing
-# that library sets reaches the rest of this tool, and it writes nothing: a breaker past its end is
-# the helper's to remove, so it is not said, and one that cannot be read is the helper's to write
-# again, so it is said as a file that could not be read, with no end made up for it. Of why a
-# breaker stands it says the reason the file records and nothing the file does not hold. A
-# repository with no breaker file is not mentioned. The folders are listed with dotglob set, since
-# an owner or a repository may be named with a leading dot (.github). The clock is read through
-# SYNC_MERGE_LINE_NOW when a test sets it, and is the real clock otherwise.
-MERGE_LINE_CALL_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-ahead-call.sh"
-[ -f "$MERGE_LINE_CALL_LIB" ] || MERGE_LINE_CALL_LIB="$CLAUDE_HOME/hooks/lib/merge-ahead-call.sh"
+MERGE_LINE_BREAKER_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/merge-line-breaker.sh"
+[ -f "$MERGE_LINE_BREAKER_LIB" ] || MERGE_LINE_BREAKER_LIB="$CLAUDE_HOME/hooks/lib/merge-line-breaker.sh"
 merge_line_now(){
   case "${SYNC_MERGE_LINE_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_MERGE_LINE_NOW" ;; esac
 }
@@ -17334,18 +17327,18 @@ report_merge_line_breakers(){
   )" || true
   [ -n "$found" ] || return 0
   # A breaker file nothing here can read is said, never passed over as no breaker.
-  if [ ! -f "$MERGE_LINE_CALL_LIB" ]; then
+  if [ ! -f "$MERGE_LINE_BREAKER_LIB" ]; then
     echo "--- the merge line's breakers could not be read ---"
-    echo "  $root holds a breaker file, and lib/merge-ahead-call.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-ahead-call.sh"
+    echo "  $root holds a breaker file, and lib/merge-line-breaker.sh, which reads one, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks, so which repositories the merge line is off for on this Mac is not known. Restore it with git checkout -- payload/hooks/lib/merge-line-breaker.sh"
     return 0
   fi
   (
     set +e
-    # shellcheck source=payload/hooks/lib/merge-ahead-call.sh
-    . "$MERGE_LINE_CALL_LIB"
+    # shellcheck source=payload/hooks/lib/merge-line-breaker.sh
+    . "$MERGE_LINE_BREAKER_LIB"
     if ! declare -F mah_breaker_look >/dev/null || ! declare -F mah_why_said >/dev/null; then
       echo "--- the merge line's breakers could not be read ---"
-      echo "  $root holds a breaker file, and $MERGE_LINE_CALL_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
+      echo "  $root holds a breaker file, and $MERGE_LINE_BREAKER_LIB did not load the functions that read one and say why it stands, so which repositories the merge line is off for on this Mac is not known. Reinstall the hooks with claude-sync pull."
       exit 0
     fi
     now="$(merge_line_now)"; said=""; span="$(duration_in_words "$MAH_BREAKER_SECONDS" exact)"
@@ -18022,9 +18015,9 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if slug="$(repo_slug)" && [ -n "$slug" ]; then
-      OC_MERGED="$(floor_lib merged "$(sync_gh)" 400 --repo "$slug")" || rc=$?
+      OC_MERGED="$(GH_ALLOWANCE_GH="$(sync_gh)" floor_lib merged 400 --repo "$slug")" || rc=$?
     else
-      OC_MERGED="$(cd "$SYNC_REPO" && floor_lib merged "$(sync_gh)" 400)" || rc=$?
+      OC_MERGED="$(cd "$SYNC_REPO" && GH_ALLOWANCE_GH="$(sync_gh)" floor_lib merged 400)" || rc=$?
     fi
     case "$rc" in
       0) OC_MERGED_READ=1 ;;
@@ -18032,7 +18025,7 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
     esac
   fi
   verdict="unread"
-  [ "$OC_MERGED_READ" -eq 1 ] && IFS=$'\t' read -r verdict num <<<"$(pr_landing "$d" "$br" "$head" "$OC_MERGED")"
+  [ "$OC_MERGED_READ" -eq 1 ] && IFS=$'\t' read -r verdict num <<<"$(floor_lib landing "$d" "$br" "$head" "$OC_MERGED")"
   if [ "$verdict" = "landed" ]; then
     if [ -f "$d/.git" ]; then
       main="$(cd "$d" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P)"
@@ -18044,7 +18037,7 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   fi
   local why=""
   [ "$verdict" = "unread" ] && why=" It may be finished: whether its PR has merged could not be read."
-  [ "$OC_MERGED_READ" -ne 3 ] || why=" It may be finished: whether its PR has merged was not read, because $(floor_lost). Restore them with $FLOOR_RESTORE."
+  [ "$OC_MERGED_READ" -ne 3 ] || why=" It may be finished: whether its PR has merged was not read, because $(floor_lost merged). Restore them with $FLOOR_RESTORE."
   echo "claude-sync: the checkout at $d is $n commit(s) behind $up, on $br rather than ${up#*/}, so a pull there would update $br and never bring ${up#*/} in.$why To bring in the current ${up#*/}: git -C $d rebase $up" >&2
 }
 

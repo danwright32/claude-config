@@ -52,14 +52,17 @@ The bundle is a folder the hook writes:
   allow-no-screenshots         present when the merge command carries ALLOW_NO_SCREENSHOTS=1
 
 CLI: merge_check.py verdict <bundle> [--final]
-  Prints {"need": {"guides": [{area, path}], "compares": [sha], "diffs": [{from, to}], "modes":
+  Prints {"need": {"guides": [{area, path}], "head_guides" (only when a run at an older commit tried
+  wording the pull request proposes, read at the head into head-guides/<area>.md), "compares": [sha], "diffs": [{from, to}], "modes":
   null or {query, variables}, "listings": [{commit, folder}], "repo": true or false}} while the
   bundle lacks something a verdict needs; the hook fetches those (diffs into
   compare/<from>...<to>.json, the modes by the reads modes-calls below prints, their answers joined
   by modes-join into modes.json, listings into shots/<commit>.json, the repository into repo.json)
   and asks again,
   since one answer can call for another, and the last time
-  with --final, where anything still missing is GitHub unreadable. Otherwise the verdict: {"mode", "passed",
+  with --final, where anything still missing is GitHub unreadable. {"approval": {"edits": [{area, id,
+  old, new, was}]}} asks for Dan's word on checks the pull request rewrites (#5686): the hook writes
+  approval.json, {"verdict": covered, refuse or unasked, "reason"}, and asks again. Otherwise the verdict: {"mode", "passed",
   "decision" (allow or refuse), "text", "problems" [{kind, area, message}], "touched_areas",
   "head_sha", "say" (hand the text to the session on an allow), "ownership" {unowned, ambiguous,
   added_owners (path: area, the files the pull request adds and owns itself), head_not_used (why
@@ -67,7 +70,7 @@ CLI: merge_check.py verdict <bundle> [--final]
   adds, which owns nothing)}, "screenshots" {mode,
   problems, note, overridden}}. The bundle may also hold allow-no-screenshots. In mode warn the verdict is also
   appended to the warn tally, and the decision is allow for a run that was attempted, whatever it
-  found, and refuse for a pull request that needs a run (as `need` below judges it) with none
+  found but for check-edit-unapproved and check-edit-untried, and refuse for a pull request that needs a run (as `need` below judges it) with none
   attempted at its head, one of which that cannot be told, and a merge that does not pin the head
   judged where a run verifies an area it touches, since a later push could then merge with no run
   attempted (claude-config#5284). A run is
@@ -100,12 +103,13 @@ CLI: merge_check.py need --repo <owner/name> --pr <n>   (claude-config#5226)
 CLI: merge_check.py unseen [--detach] [--repo <owner/name>]...   (claude-config#5284)
   Counts the merges no hook saw into the warn tally: for each repository named, or each one whose
   count is due, reads through gh the pull requests merged into its default branch since its tally
-  began and appends each one the gate did not judge at the head that merged, as not passed with the
-  kind unseen-merge (see unseen() for what is left out). A repository is read as the active gh
+  began and appends each one the gate did not judge at the head that merged, judged by need: a pass
+  where that says merge, and otherwise not passed with the kind unseen-merge. Left out: a merge
+  whose base commit has no areas.json, one in block mode, or one that does not read. A repository is read as the active gh
   account, or as another signed in one where the active one cannot see it. Prints [{repo, ok,
-  running, added, skipped, error}]: `running` is a count another process already has in hand, which
-  this one leaves alone. Exit 0 when every count was whole and 4 when a read failed, which adds
-  nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
+  running, added, judged, skipped, error}]: `running` is a count another process already has in hand, which
+  this one leaves alone. Exit 0 when every count was whole and 4 when the list of merges or its areas.json could not be read,
+  which adds nothing, is recorded beside the tally and is said wherever the pass rate is. With --detach it starts the
   count in a process of its own and looks for it ending for at most DETACH_LOOK_S: it returns 0,
   printing nothing, while the count still runs or once it ended well, and 4 with the exit said on
   stderr when it failed inside that look. That is how hooks/verification-tally-notice.sh starts it.
@@ -114,7 +118,13 @@ Every problem has its own kind, so distinct causes never share a message (L11): 
 base-areas-invalid, base-guide-missing, base-guide-invalid, model-check-area (a model check guide
 on the base branch, which no run record verifies, #3471), base-guide-kind-unknown,
 files-incomplete, unowned-file,
-ambiguous-file, no-record, malformed-record, failing-record, record-not-base-guide,
+ambiguous-file, no-record, malformed-record, failing-record (the app fails a check or a done when
+item), guide-fault (the runner blames the guide for a failing check), check-unreached (the run never
+got to see it), each counted apart in the tally and none a pass (#5697), record-not-base-guide,
+base-guide-changed (the run was judged by an older copy of the base branch's guide),
+check-edit-unapproved (a check this pull request rewrites did not pass, the app meets the new
+wording, and Dan has not approved that wording), check-edit-untried (that wording changed after the run,
+or the run has another fault, so the area is run again before he is asked),
 done-when-changed, stale-record, receipt-other-machine, receipt-missing, receipt-unreadable,
 run-not-kept (a run with no record of its own, which a runner from before the kept folder leaves),
 receipt-disagrees (the receipt beside a run is not the run's own record, #5370; a record still
@@ -598,6 +608,7 @@ class _Verdict:
         # `record` False is need() asking before a merge: the same judgment, with nothing tallied.
         self.bundle, self.home, self.record = bundle, home, record
         self.problems = []
+        self.edits, self.approved = {}, []
         self.need = {"guides": [], "compares": [], "diffs": [], "modes": None, "listings": [], "repo": False}
         # Every (commit, path) whose mode some area asked about in this pass, and whether one of them
         # is not in the bundle yet. They are asked for together, in one read (asking).
@@ -620,6 +631,7 @@ class _Verdict:
         self.head = str(self.view.get("headRefOid") or "").lower()
         self.number = self.view.get("number")
         base_sha = str(self.view.get("baseRefOid") or "")
+        self.base = base_sha.lower()
         self.where = "%s at %s" % (self.view.get("baseRefName") or "the base branch", base_sha[:7] or "an unknown commit")
 
     def add(self, kind, area, message):
@@ -686,8 +698,10 @@ class _Verdict:
                     sha = rec["record"]["head_sha"]
                     if not final and sha not in self.need["compares"]:
                         self.need["compares"].append(sha)
+                if how == "older" and rewritten(rec["record"])[0] and not final and not self.have(("head-guides", name)):
+                    self.need.setdefault("head_guides", []).append({"area": name, "path": adef["guide"]})
         self.judge_screenshots(areas, touched, pr_files, final)
-        if not final and any(self.need[k] for k in ("guides", "compares", "listings", "repo")):
+        if not final and any(self.need.get(k) for k in ("guides", "head_guides", "compares", "listings", "repo")):
             # What every judgment starts from. An area is judged only once these are in.
             self.asking()
             return {"need": self.need}
@@ -700,7 +714,65 @@ class _Verdict:
             # whose change it was. The pictures and every area ask in this one pass, so a round of
             # reads answers them all and neither waits on the other (#3838).
             return {"need": self.need}
-        return self.finish(mode, touched)
+        asked = self.hold(mode, touched)
+        return asked or self.finish(mode, touched)
+
+    def hold(self, mode, touched):
+        kinds, held = [kind for kind, _, _ in CAUSES], []
+        for name, edits in self.edits.items():
+            mine = [p for p in self.problems if p["area"] == name]
+            first, *others = [p for p in mine if p["kind"] in kinds]
+            first["message"] = ". ".join(p["message"] for p in [first] + others)
+            self.problems = [p for p in self.problems if not any(p is o for o in others)]
+            if len(others) + 1 == len(mine):
+                first["kind"] = "check-edit-unapproved"
+                held.append((first, edits))
+            else:
+                first["kind"] = "check-edit-untried"
+                first["message"] += ". This run has another fault, so Dan is not asked to approve that wording on" \
+                                    " it: run %s again at %s" % (name, self.head[:7])
+        if not held:
+            return None
+        rest = [p for p in self.problems if p["kind"] != "check-edit-unapproved"]
+        untried = any(p["kind"] == "check-edit-untried" for p in rest)
+        if (rest and mode == "block") or untried or self.pictures_refuse() or any(self.run_owed(touched)):
+            for p, _ in held:
+                p["message"] += ". Dan is asked to approve that wording once nothing else holds this merge"
+            return None
+        edits = [e for _, es in held for e in es]
+        raw = _read(self.path("approval.json"))
+        if raw is None:
+            return {"approval": {"edits": edits}}
+        try:
+            said = json.loads(raw)
+            answer, reason = said["verdict"], str(said.get("reason") or "")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            answer, reason = "unreadable", "Whether he has approved it could not be read"
+        if answer == "covered":
+            self.problems = rest
+            self.approved = edits
+            return None
+        for p, _ in held:
+            p["message"] += ", so this merge waits for him to approve that wording"
+        if reason:
+            held[-1][0]["message"] += ". " + reason
+        return None
+
+    def pictures_refuse(self):
+        sh = self.shots or {"problems": [], "mode": "warn"}
+        return bool(sh["problems"]) and sh["mode"] == "block" and not os.path.exists(self.path("allow-no-screenshots"))
+
+    def head_wording(self, name, gpath, edits):
+        head, _ = self.head_areas()
+        moved = head is not None and gpath not in [a["guide"] for a in head["areas"] if a["name"] == name]
+        text = _read(self.path("head-guides", name + ".md"))
+        if text is None and not os.path.exists(self.path("head-guides", name + ".absent")):
+            return None
+        try:
+            now = {c["id"]: c["text"] for c in v.parse_guide_of_either_kind(text or "")["checks"]}
+        except v.VerificationError:
+            now = {}
+        return not moved and all(now.get(e["id"]) == e["new"] for e in edits)
 
     def asking(self):
         """Whether this pass leaves something for the hook to fetch. The modes are asked for here,
@@ -861,14 +933,50 @@ class _Verdict:
             return
         self.attempted.add(name)
         if not rec["passed"]:
-            bad = [c for c in rec["checks"] + rec["done_when"] if c["result"] == "fail"]
-            self.add("failing-record", name, "%s fails %s: %s" % (
-                at, ", ".join(c["id"] for c in bad), "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3])))
+            edits, why = rewritten(rec)
+            settled = settled_by_its_note(rec)
+            if edits and how == "older":
+                gpath = next(a["guide"] for a in areas["areas"] if a["name"] == name)
+                same = self.head_wording(name, gpath, edits)
+                if same is None:
+                    self.add("github-unreadable", None, "GitHub could not be read for the guide of %s at the head, so"
+                             " whether it still words %s as the run tried cannot be told. %s" % (
+                                 name, ", ".join(e["id"] for e in edits), self.retry()))
+                    return
+                if not same:
+                    self.attempted.discard(name)
+                    self.add("check-edit-untried", name, "%s tried this pull request's wording of %s, and the head words it"
+                             " another way. Run %s again at %s" % (
+                                 at, ", ".join(e["id"] for e in edits), name, self.head[:7]))
+                    return
+            for kind, says, step in CAUSES:
+                bad = [c for c in rec["checks"] + rec["done_when"] if cause(c) == kind]
+                if bad:
+                    told = "".join(why.get(c["id"], "") for c in bad)
+                    if any(c["id"] not in settled for c in bad):
+                        told += ". " + step
+                    self.add(kind, name, "%s %s %s: %s%s" % (
+                        at, says, ", ".join(c["id"] for c in bad),
+                        "; ".join("%s %s" % (c["id"], c["note"]) for c in bad[:3]), told))
+            if edits:
+                self.edits[name] = [dict(e, area=name) for e in edits]
+            elif met_rewrites(rec):
+                self.add("check-edit-untried", name, "%s shows the app meeting this pull request's new wording of %s, which"
+                         " is Dan's to approve, and something else in it did not pass, so he is not asked on it. Settle what"
+                         " did not pass, then run %s again at the new head" % (
+                             at, ", ".join(e["id"] for e in met_rewrites(rec)), name))
         if guide is not None:
             mine = {c["id"]: c["text"] for c in rec["checks"]}
             missing = [c["id"] for c in guide["checks"] if c["id"] not in mine]
             differ = [c["id"] for c in guide["checks"] if c["id"] in mine and mine[c["id"]] != c["text"]]
-            if missing or differ:
+            theirs = {c["id"]: c["text"] for c in guide["checks"]}
+            if (missing or differ) and rec.get("guide_from") not in (None, self.base):
+                self.add("base-guide-changed", name, "%s was judged by the guide of %s as the base branch held it at %s,"
+                         " and that guide has changed since: %s. Run %s again; no other area needs it for this" % (
+                             at, name, rec["guide_from"][:7], "; ".join(
+                                 "%s is new and reads %r" % (c, theirs[c]) if c in missing else
+                                 "%s read %r and now reads %r" % (c, mine[c], theirs[c]) for c in missing + differ), name))
+            elif missing or differ:
                 what = []
                 if missing:
                     what.append("it has no %s" % ", ".join(missing))
@@ -1275,27 +1383,30 @@ class _Verdict:
         scope = "every area it touches (%s)" % ", ".join(touched) if touched else "no area (it changes only exempt files)"
         if mode == "block":
             if passed:
-                text = "%s: %s has a passing verification run at its head." % (pr, scope[0].upper() + scope[1:])
+                text = "%s: %s has a passing verification run at its head.%s" % (
+                    pr, scope[0].upper() + scope[1:], self.approved_said())
                 return self.answer(mode, True, "allow", text, touched)
             text = "Refusing to merge %s until every area it touches has a passing verification run there. Judged" \
                    " against %s and its guides on %s, which this pull request cannot change:\n%s\nDeliberate" \
                    " override: ALLOW_UNVERIFIED_MERGE=1 <the same command>." % (pr, v.AREAS_PATH, self.where, "\n".join(lines))
             return self.answer(mode, False, "refuse", text, touched)
-        # warn: a run that was attempted merges whatever it found, said in full; a pull request that
+        held = [p for p in self.problems if p["kind"] in ("check-edit-unapproved", "check-edit-untried")]
+        # warn: a run that was attempted merges whatever else it found, said in full; a pull request that
         # needs a run and has none attempted at its head does not (claude-config#5284). Either way
         # the verdict is tallied by pull request.
         if passed:
-            body = "%s would pass: %s has a passing verification run at its head." % (pr, scope)
+            body = "%s would pass: %s has a passing verification run at its head.%s" % (pr, scope, self.approved_said())
         else:
             body = "%s would be refused in block mode:\n%s" % (pr, "\n".join(lines))
         untold, owed, unpinned, left_out = self.run_owed(touched)
         tally = self.tally(passed) if self.record else "Not tallied: asked before the merge, not by it."
         says_warn = "%s on %s says mode warn" % (v.AREAS_PATH, self.where)
         override = "Deliberate override: ALLOW_UNVERIFIED_MERGE=1 <the same command>."
+        but = "but for a check this pull request rewrites that waits on Dan's approval or on a new run"
         if untold:
             text = "Refusing to merge %s: whether it needs a verification run first cannot be told. Warn mode (%s)" \
-                   " merges on a run that failed, never on one that cannot be shown to have been tried:\n%s\n%s\n%s" % (
-                       pr, says_warn, "\n".join("- this merge: %s" % p["message"] for p in untold), tally, override)
+                   " merges on a run that failed (%s), never on one that cannot be shown to have been tried:\n%s\n%s\n%s" % (
+                       pr, says_warn, but, "\n".join("- this merge: %s" % p["message"] for p in untold), tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if owed:
             names = _named(owed)
@@ -1306,21 +1417,33 @@ class _Verdict:
                 " %s. Refused, by the id that names this head: %s" % (
                     names, "; ".join("run %s (%s: %s)" % one for one in left_out))
             text = "Refusing to merge %s: %s. Warn mode (%s) merges" \
-                   " on a run that failed, never on no run. Do the verification-guides skill's RUN step for %s" \
+                   " on a run that failed (%s), never on no run. Do the verification-guides skill's RUN step for %s" \
                    " (python3 ~/.claude/skills/verification-guides/scripts/merge_check.py need --repo %s --pr %s says" \
                    " what it needs), post the record it renders, and merge again. A run counts as attempted for an" \
                    " area once this pull request's comments hold a well formed record for it that speaks for this" \
                    " head, or this machine keeps the record of a run run_session.py start made at this head naming" \
                    " it, with the receipt beside that run still that record." \
-                   " %s\n%s\n%s" % (pr, found, says_warn, names, self.slug, self.number, body, tally, override)
+                   " %s\n%s\n%s" % (pr, found, says_warn, but, names, self.slug, self.number, body, tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         if unpinned:
             text = "Refusing to merge %s: it does not pin the head its verification run was judged at, so a later push" \
                    " could merge with no run attempted. Warn mode (%s) merges on a run attempted at the head being" \
-                   " merged, whatever that run found. %s\n%s\n%s" % (pr, says_warn, body, tally, override)
+                   " merged, whatever that run found (%s). %s\n%s\n%s" % (pr, says_warn, but, body, tally, override)
+            return self.answer(mode, passed, "refuse", text, touched)
+        if held:
+            text = "Refusing to merge %s: it rewrites a check that did not pass in the base branch's words, and the new wording is" \
+                   " Dan's to approve in either mode" \
+                   " (claude-config#5686).\n%s\n%s\n%s" % (
+                       pr, "\n".join("- %s: %s" % (p["area"], p["message"]) for p in held), tally, override)
             return self.answer(mode, passed, "refuse", text, touched)
         text = "Verification merge check, warn mode (%s), so this merge is allowed. %s\n%s" % (says_warn, body, tally)
         return self.answer(mode, passed, "allow", text, touched)
+
+    def approved_said(self):
+        if not self.approved:
+            return ""
+        return " Dan approved the new wording of %s, which the app meets." % _named(
+            ["%s %s" % (e["area"], e["id"]) for e in self.approved])
 
     def run_owed(self, touched):
         """What keeps a warn mode merge from going ahead: the problems that leave it unknown whether
@@ -1342,7 +1465,8 @@ class _Verdict:
         # A run speaks for the head it was judged at. A merge that does not pin that head can land a
         # later push no run was attempted at, so where a run verifies an area it touches it is held
         # for the pin whatever its run found.
-        unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] if sorted_["passing"] or sorted_["run"] else []
+        unpinned = [p for p in self.problems if p["kind"] in PIN_KINDS] \
+            if sorted_["passing"] or sorted_["run"] or sorted_["held"] else []
         return untold, owed, unpinned, left_out if owed else []
 
     def tally(self, passed):
@@ -1379,7 +1503,7 @@ class _Verdict:
             if allow_no:
                 text += "\nScreenshots overridden for this command with ALLOW_NO_SCREENSHOTS=1, so these do not" \
                         " refuse it:\n" + lines
-            elif sh["mode"] == "block":
+            elif self.pictures_refuse():
                 decision = "refuse"
                 text += "\nRefusing to merge until this pull request's body carries its screenshots (screenshots.mode" \
                         " is block in %s on %s):\n%s\nDeliberate override: ALLOW_NO_SCREENSHOTS=1 <the same command>." % (
@@ -1538,11 +1662,62 @@ SHA_PAIR = re.compile(r"^[0-9a-f]{40}\Z")
 SHOTS_FOLDER = re.compile(r"^pr-[1-9][0-9]*/[0-9a-f]{40}\Z")
 
 
+CAUSES = (
+    ("failing-record", "fails", "Fix the app, then run it again at the new head"),
+    ("guide-fault", "says the guide, and not the app, is wrong about",
+     "Fix the guide with the wording the record gives, then run it again at the new head"),
+    ("check-unreached", "could not reach",
+     "That says nothing about the app: give the run a way to reach it, or reword the check, then run it again"),
+)
+
+
+def cause(item):
+    if item["result"] == "pass":
+        return None
+    if item["result"] == v.UNREACHED:
+        return "check-unreached"
+    return "guide-fault" if item.get("blame") == "guide" else "failing-record"
+
+
+def settled_by_its_note(rec):
+    return {p["id"] for p in rec.get("proposed") or [] if p["new"] is None or p["result"] == "pass"}
+
+
+def rewrites_of_failed(rec):
+    tried = {p["id"]: p for p in rec.get("proposed") or []}
+    return [(c, tried[c["id"]]) for c in rec["checks"]
+            if c["result"] != "pass" and c["id"] in tried and tried[c["id"]]["old"] == c["text"]]
+
+
+def met_rewrites(rec):
+    return [{"id": c["id"], "old": p["old"], "new": p["new"], "was": c["result"]}
+            for c, p in rewrites_of_failed(rec) if p["result"] == "pass"]
+
+
+def rewritten(rec):
+    fails = [c for c in rec["checks"] if c["result"] != "pass"]
+    ours = rewrites_of_failed(rec)
+    why = {}
+    for c, p in ours:
+        if p["new"] is None:
+            why[c["id"]] = ". This pull request takes %s out, which Dan is not asked about: take it out in a pull" \
+                           " request of its own first" % c["id"]
+        elif p["result"] == "fail":
+            why[c["id"]] = ". The app fails the new wording of %s too: %s" % (c["id"], p["note"])
+        elif p["result"] == v.UNREACHED:
+            why[c["id"]] = ". The run could not reach the new wording of %s either: %s" % (c["id"], p["note"])
+        else:
+            why[c["id"]] = ". The app meets this pull request's new wording of %s" % c["id"]
+    met = met_rewrites(rec)
+    whole = len(met) == len(fails) and all(d["result"] == "pass" for d in rec["done_when"])
+    return met if whole else [], why
+
+
 def sort_areas(problems, touched):
     """Each touched area by what its faults call for, read by need() and by the warn mode merge
     check so the two never ask a run for different areas: {faults (area: [kinds]), passing, run
-    (a run can mend every fault), model_check, not_by_a_run [(area, kinds)]}."""
-    out = {"faults": {}, "passing": [], "run": [], "model_check": [], "not_by_a_run": []}
+    (a run can mend every fault), held (Dan's answer mends it), model_check, not_by_a_run [(area, kinds)]}."""
+    out = {"faults": {}, "passing": [], "run": [], "held": [], "model_check": [], "not_by_a_run": []}
     for p in problems:
         if p["area"] is not None and p["kind"] not in out["faults"].setdefault(p["area"], []):
             out["faults"][p["area"]].append(p["kind"])
@@ -1552,6 +1727,8 @@ def sort_areas(problems, touched):
             out["passing"].append(name)
         elif "model-check-area" in kinds:
             out["model_check"].append(name)
+        elif "check-edit-unapproved" in kinds:
+            out["held"].append(name)
         elif any(k in NOT_BY_A_RUN for k in kinds):
             out["not_by_a_run"].append((name, kinds))
         else:
@@ -1725,7 +1902,22 @@ def _hint_said(h, added, refused):
             " %s no owner: %s" % (files, h["not_counted"], it, "has" if one else "have", fix))
 
 
-def need(slug, number, gh=_gh, home=None):
+def _posted_by(comments, merged_at):
+    last = v._utc_seconds(merged_at)
+    if last is None:
+        v.fail("github-unreadable", "GitHub gave no time this pull request merged that can be read: %s" % v.quoted(merged_at))
+    kept = []
+    for c in _pages(comments):
+        at = v._utc_seconds(c.get("created_at")) if isinstance(c, dict) else None
+        if at is None:
+            v.fail("github-unreadable", "GitHub gave a comment with no time it was posted, so whether it was there when"
+                   " this pull request merged cannot be told")
+        if at <= last:
+            kept.append(c)
+    return json.dumps(kept)
+
+
+def need(slug, number, gh=_gh, home=None, merged_at=None):
     """Whether a pull request needs a verification run before it merges (claude-config#5226).
 
     Asked by the merge steps of /next-issue and /orchestrate before the merge, so the run happens
@@ -1744,7 +1936,7 @@ def need(slug, number, gh=_gh, home=None):
     (an exemption or an area it adds), `head_areas_not_used`, `refused_owners`, each hint's
     `not_counted` and `say` state it, so a session is never told only to add what is already there.
 
-    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, faults
+    Returns {repo, pr, opted_in, mode, base, head, touched_areas, passing_at_head, run_areas, held_areas (Dan is asked at the merge), faults
     (area: [kinds]), model_check_areas, unowned, ambiguous, added_owners (path: area, the files the
     pull request adds and owns itself), head_areas_not_used (why, or None), refused_owners (path: the
     bucket its own areas.json gave it, which owns nothing), owner_hints, unverified (problems no run
@@ -1773,7 +1965,7 @@ def need(slug, number, gh=_gh, home=None):
     if not (isinstance(base, str) and v.SHA_RE.match(base) and isinstance(head, str) and v.SHA_RE.match(head)):
         v.fail("github-unreadable", "GitHub did not report the base and head commits of pull request %s" % pr)
     out = {"repo": slug, "pr": int(pr), "opted_in": False, "mode": None, "base": base, "head": head,
-           "touched_areas": [], "passing_at_head": [], "run_areas": [], "faults": {}, "model_check_areas": [],
+           "touched_areas": [], "passing_at_head": [], "run_areas": [], "held_areas": [], "faults": {}, "model_check_areas": [],
            "unowned": [], "ambiguous": [], "added_owners": {}, "head_areas_not_used": None, "refused_owners": {},
            "owner_hints": [], "unverified": [], "screenshots": [], "decision": "merge"}
     areas_text = read("%s at the base commit %s" % (v.AREAS_PATH, base),
@@ -1783,6 +1975,8 @@ def need(slug, number, gh=_gh, home=None):
         return out
     files = read("pull request %s's changed files" % pr, ["api", "--paginate", "repos/%s/pulls/%s/files?per_page=100" % (slug, pr)])
     comments = read("pull request %s's comments" % pr, ["api", "--paginate", "repos/%s/issues/%s/comments?per_page=100" % (slug, pr)])
+    if merged_at is not None:
+        comments = _posted_by(comments, merged_at)
 
     with tempfile.TemporaryDirectory(prefix="verify-need.") as work:
         def put(name, text):
@@ -1832,10 +2026,11 @@ def need(slug, number, gh=_gh, home=None):
         while "need" in answer:
             rounds += 1
             ask = answer["need"]
-            for g in ask.get("guides") or []:
-                enc = "/".join(urllib.parse.quote(p, safe="") for p in g["path"].split("/"))
-                fetch(os.path.join("guides", g["area"] + ".md"), "the guide %s at the base commit %s" % (g["path"], base),
-                      raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, base)], absent=".absent")
+            for key, folder, what, sha in (("guides", "guides", "base", base), ("head_guides", "head-guides", "head", head)):
+                for g in ask.get(key) or []:
+                    enc = "/".join(urllib.parse.quote(p, safe="") for p in g["path"].split("/"))
+                    fetch(os.path.join(folder, g["area"] + ".md"), "the guide %s at the %s commit %s" % (g["path"], what, sha),
+                          raw + ["repos/%s/contents/%s?ref=%s" % (slug, enc, sha)], absent=".absent")
             for sha in ask.get("compares") or []:
                 if SHA_PAIR.match(sha):
                     fetch(os.path.join("compare", sha + ".json"), "the changes from %s to the head %s" % (sha, head),
@@ -1862,6 +2057,9 @@ def need(slug, number, gh=_gh, home=None):
                     fetch(os.path.join("shots", lst["commit"] + ".json"), "the pictures in %s at %s" % (lst["folder"], lst["commit"]),
                           ["api", "repos/%s/contents/%s?ref=%s" % (slug, lst["folder"], lst["commit"])])
             answer, judged = judge(final=rounds >= NEED_ROUNDS)
+        if "approval" in answer:
+            put("approval.json", json.dumps({"verdict": "unasked"}))
+            answer, judged = judge(final=True)
 
     problems = answer["problems"]
     stops = [(p["kind"], p["message"]) for p in problems if p["kind"] in NEED_STOPS]
@@ -1882,7 +2080,8 @@ def need(slug, number, gh=_gh, home=None):
     out["unverified"] = [p["message"] for p in problems
                          if p["area"] is None and p["kind"] not in ("unowned-file", "ambiguous-file")]
     s = sort_areas(problems, answer["touched_areas"])
-    out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"])
+    out.update(faults=s["faults"], passing_at_head=s["passing"], model_check_areas=s["model_check"], run_areas=s["run"],
+               held_areas=s["held"])
     out["unverified"] += ["%s: %s, which a run cannot mend" % (name, ", ".join(kinds)) for name, kinds in s["not_by_a_run"]]
     owed = [_hint_said(h, added, own["refused"]) for h in out["owner_hints"]]
     if out["ambiguous"]:
@@ -1898,13 +2097,23 @@ def need(slug, number, gh=_gh, home=None):
             "; ".join(owed),
             "In mode block the merge check refuses this merge until they are." if out["mode"] == "block" else
             "In mode warn the merge goes ahead without them, unverified there, and the merge check records it."))
+    if out["held_areas"]:
+        first = ["settle everything else named here"] if out["run_areas"] or (owed and out["mode"] == "block") else []
+        if judged.pictures_refuse():
+            first.append("put right the pictures its body must show (%s)" % _named(out["screenshots"]))
+        then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
+                 " new wording, so the merge check"
+                 " holds the merge in either mode until Dan approves that wording, and whether he already has is not read here:"
+                 " %ssend the merge, and ask him the"
+                 " question its refusal gives." % (_named(out["held_areas"]), "first %s, since no question is given until then, and only then "
+                                                    % " and ".join(first) if first else ""))
     if out["run_areas"]:
         out["decision"] = "run"
         out["say"] = ("Pull request %s touches %s with no run record the merge check would accept at its head %s: run the"
                       " verification-guides RUN step for %s, and merge once its record is posted. In either mode the"
                       " merge check refuses the merge while no run was attempted there.%s" % (
                           pr, _named(out["run_areas"]), head[:7], ",".join(out["run_areas"]), then))
-    elif owed:
+    elif owed or out["held_areas"]:
         out["decision"] = "unverified"
         out["say"] = "Pull request %s needs no run, but is not verified.%s" % (pr, then)
     elif answer["touched_areas"]:
@@ -1917,6 +2126,7 @@ def need(slug, number, gh=_gh, home=None):
 # The most pages of closed pull requests one count reads, a hundred a page. Chosen, not measured:
 # a count that would need more says so and adds nothing, never a count of the pages it reached.
 UNSEEN_PAGES = 30
+UNSEEN_ASKS = 40
 # How far behind the last whole count the next one reads again, since GitHub's listing can trail a
 # merge. Chosen, not measured. A pull request read twice is counted once: the tally is keyed by it.
 UNSEEN_OVERLAP_S = 3600
@@ -1994,7 +2204,7 @@ def _unseen_found(slug, gh, home):
     by reason. Every read is made before anything is returned, so a read that fails adds nothing."""
     events = v.tally_summary(slug, home)["events"]
     if not events:
-        return [], {}
+        return [], {}, gh
     began = min(t for t, _e in events)
     through = v.tally_unseen_read(slug, home)["through"]
     since = began if through is None else max(began, through - UNSEEN_OVERLAP_S)
@@ -2074,29 +2284,36 @@ def _unseen_found(slug, gh, home):
             skipped[why] = skipped.get(why, 0) + 1
         else:
             found.append(m)
-    return found, skipped
+    return found, skipped, gh
+
+
+def _unseen_need(slug, m, gh, home):
+    try:
+        got = need(slug, m["pr"], gh=gh, home=home, merged_at=m["merged_at"])
+    except v.VerificationError as e:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "; ".join(said for _k, said in e.problems)}}
+    except (OSError, UnicodeError, ValueError, TypeError) as e:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": "%s: %s" % (type(e).__name__, e)}}
+    if got["head"] != m["head"]:
+        return {"passed": False, "kinds": [], "need": {"decision": "unread", "why": (
+            "GitHub answered about the head %s, and %s is the one that merged" % (got["head"][:7], m["head"][:7]))}}
+    found = {k for ks in got["faults"].values() for k in ks}
+    found |= {k for k, paths in (("unowned-file", got["unowned"]), ("ambiguous-file", got["ambiguous"])) if paths}
+    return {"passed": got["decision"] == "merge", "kinds": sorted(found),
+            "need": {"decision": got["decision"], "why": got["say"]}}
+
+
+def _unseen_unjudged(slug, home, found):
+    new = {m["pr"] for m in found}
+    return [{"pr": pr, "head": e["head_sha"], "merged_at": e.get("merged_at"), "need": e.get("need")}
+            for pr, e in v.tally_summary(slug, home)["prs"].items()
+            if pr not in new and v.TALLY_UNSEEN in (e.get("kinds") or [])
+            and (e.get("need") or {}).get("decision", "unread") == "unread"]
 
 
 def unseen(slug, gh=_gh, home=None, now=None):
-    """Count one repository's merges no hook saw into its warn tally (claude-config#5284).
-
-    Reads the pull requests merged into the default branch since the tally began (since the last
-    whole count, once there is one) and appends each one the gate did not judge at the head that
-    merged as not passed, with the kind unseen-merge. A pull request is left out, with the reason
-    counted in `skipped`, where the gate would not have tallied it either: its base commit holds no
-    areas.json, or one in block mode, or one that does not read. A pull request is one entry of the
-    tally however often it is read, and a line the gate writes for it later is its verdict.
-
-    Returns {repo, ok, running, added [pull request numbers], skipped {reason: n}, error}. A read
-    GitHub did not answer, an answer cut short and a stop for the GitHub allowance add nothing and
-    are recorded beside the tally, where tally_unseen_state reads them: never as nothing unseen.
-
-    One count of a repository runs at a time (verification.py tally_unseen_lock). Started while
-    another runs, this one reads nothing, records nothing and says `running`: the other's result
-    is the count.
-    """
     now = time.time() if now is None else now
-    out = {"repo": slug, "ok": True, "running": False, "added": [], "skipped": {}, "error": None}
+    out = {"repo": slug, "ok": True, "running": False, "added": [], "judged": [], "skipped": {}, "error": None}
     lock = None
     try:
         lock = v.tally_unseen_lock(slug, home)
@@ -2104,10 +2321,26 @@ def unseen(slug, gh=_gh, home=None, now=None):
             out["running"] = True
             return out
         v.tally_unseen_write(slug, home, started=now)
-        found, out["skipped"] = _unseen_found(slug, gh, home)
-        for m in found:
-            v.tally_append(slug, m["pr"], m["head"], False, [v.TALLY_UNSEEN], home=home, merged_at=m["merged_at"])
+        found, out["skipped"], gh = _unseen_found(slug, gh, home)
+        before = _unseen_unjudged(slug, home, found)
+        later = {"passed": False, "kinds": [], "need": {"decision": "unread", "why": (
+            "one count asks about at most %d merges, so the next count asks about this one" % UNSEEN_ASKS)}}
+        for n, m in enumerate(found):
+            got = _unseen_need(slug, m, gh, home) if n < UNSEEN_ASKS else later
+            v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
+                           home=home, merged_at=m["merged_at"], need=got["need"])
             out["added"].append(m["pr"])
+        room = max(0, UNSEEN_ASKS - len(found))
+        if len(before) > room:
+            turn = int(now // v.TALLY_UNSEEN_RETRY_S) % len(before)
+            before = before[turn:] + before[:turn]
+        for m in before[:room]:
+            got = _unseen_need(slug, m, gh, home)
+            if got["need"]["decision"] == "unread" and m["need"]:
+                continue
+            v.tally_append(slug, m["pr"], m["head"], got["passed"], got["kinds"] + [v.TALLY_UNSEEN] * (not got["passed"]),
+                           home=home, merged_at=m["merged_at"], need=got["need"], rejudges=True)
+            out["judged"].append(m["pr"])
         v.tally_unseen_write(slug, home, through=now, error=None)
     except v.VerificationError as e:
         out.update(ok=False, error="; ".join(m for _k, m in e.problems))

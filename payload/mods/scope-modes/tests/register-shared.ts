@@ -96,7 +96,7 @@ export const asleepWorker = (extra: Record<string, unknown> = {}) => asleepRecor
 export const kinds = (w: { appended: { line: string }[] }) => w.appended.map(a => (JSON.parse(a.line) as { kind: string }).kind)
 export const stopFailure = async ($: $T, error: string, message = 'API Error: 429 rate limited') =>
   (await ($ as unknown as { classic: { StopFailure: (e: never) => Promise<unknown> } }).classic.StopFailure({ error, last_assistant_message: message } as never))
-export const BREAKER = 'circuit breaker: 3 blocks in a row with no new commit, claim or note'
+export const BREAKER = 'circuit breaker: 3 blocks in a row with no new commit, merge, claim or note'
 export const noted = (n: Record<string, unknown>, at = T0 - 2 * 24 * 60 * MIN) => JSON.stringify({ v: 1, generation: 'g-old', at, by: 's7', ...n })
 export const madeOwn = async ($: $T, branch = 'scope-modes-616') => {
   expect(await call($, bash(`git push -u origin ${branch}`, 'own'))).toBe('ran')

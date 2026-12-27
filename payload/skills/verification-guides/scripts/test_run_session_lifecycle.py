@@ -207,7 +207,7 @@ class ReportStreamTests(RunFixture):
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
                        pass_fds=self.tie[:1])
         said = wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120)
@@ -278,7 +278,7 @@ class NativeRunTests(RunFixture):
     def test_a_second_start_is_still_refused_while_a_native_run_is_live(self):
         sha = self.commit(**self.native)
         self.assertEqual(self.start(sha).returncode, 0)
-        again = self.start(sha)
+        again = self.start(sha, scale="0")
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("run-busy", again.stderr)
 
@@ -329,13 +329,13 @@ class StartSetupFailureTests(RunFixture):
             stack.enter_context(mock.patch.dict(os.environ, self.env()))
             for p in patches:
                 stack.enter_context(p)
-            return run_session.start(self.repo, sha, "invoices")
+            return run_session.start(self.repo, sha, "invoices", base=sha)
 
     def worktree_of(self, rid):
         return os.path.join(self.home, "receipts", rid, "worktree")
 
     def assert_lock_released(self):
-        fd = os.open(run_session.repo_lock(self.home, self.repo), os.O_RDWR)
+        fd = os.open(run_session.repo_lock(self.home, run_session.project_of(self.repo)), os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # BlockingIOError while still held
         finally:
@@ -385,7 +385,7 @@ class StartSetupFailureTests(RunFixture):
     def test_a_disk_full_copying_a_guide(self):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL))
+            self.start_in_process(sha, mock.patch.object(run_session.egress, "keep_guides", side_effect=DISK_FULL))
         self.assert_refused(ctx, "disk-full", "No space left on device")
         self.assert_abandoned("start_error", "No space left on device")
 
@@ -407,7 +407,7 @@ class StartSetupFailureTests(RunFixture):
     def test_an_interrupt_during_setup_is_cleaned_up_and_raised_again(self):
         sha = self.commit()
         with self.assertRaises(KeyboardInterrupt):
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfileobj",
+            self.start_in_process(sha, mock.patch.object(run_session.egress, "keep_guides",
                                                          side_effect=KeyboardInterrupt()))
         self.assert_abandoned("start_interrupted", "KeyboardInterrupt")
 
@@ -415,7 +415,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         refusal = v.VerificationError(("guide-unreadable", "the guide could not be read"))
         with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.v, "load_guide", side_effect=refusal))
+            self.start_in_process(sha, mock.patch.object(run_session, "guides_from_base", side_effect=refusal))
         self.assert_refused(ctx, "guide-unreadable", "the guide could not be read")
         rec = self.assert_abandoned("start_failed", "the guide could not be read")
         # A project that names no egress method was to be measured, and the receipt says so.
@@ -427,7 +427,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         refusal = v.VerificationError(("guide-unreadable", "the guide could not be read"))
         with self.assertRaises(v.VerificationError):
-            self.start_in_process(sha, mock.patch.object(run_session.v, "load_guide", side_effect=refusal))
+            self.start_in_process(sha, mock.patch.object(run_session, "guides_from_base", side_effect=refusal))
         rec = self.assert_abandoned("start_failed", "the guide could not be read")
         self.assertEqual((rec["egress"]["verdict"], rec["egress"]["method"], rec["egress"]["monitor"]),
                          ("unmeasured", "refuse", run_session.egress.REFUSING_MONITOR))
@@ -436,7 +436,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.egress, "keep_guides", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree",
                                                     side_effect=OSError(errno.EACCES, "Permission denied")))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
@@ -454,7 +454,7 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         with self.assertRaises(v.VerificationError) as ctx:
             self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL),
+                                  mock.patch.object(run_session.egress, "keep_guides", side_effect=DISK_FULL),
                                   mock.patch.object(run_session, "remove_worktree", return_value=False))
         problems = self.assert_refused(ctx, "disk-full", "No space left on device")
         cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
@@ -478,9 +478,9 @@ class StartSetupFailureTests(RunFixture):
         sha = self.commit()
         err = io.StringIO()
         with contextlib.redirect_stderr(err), \
-                mock.patch.object(run_session.shutil, "copyfileobj", side_effect=DISK_FULL), \
+                mock.patch.object(run_session.egress, "keep_guides", side_effect=DISK_FULL), \
                 mock.patch.dict(os.environ, self.env()):
-            code = run_session.main(["start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"])
+            code = run_session.main(["start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"])
         self.assertEqual(code, 8, err.getvalue())
         self.assertIn("disk-full", err.getvalue())
         self.assertIn("No space left on device", err.getvalue())

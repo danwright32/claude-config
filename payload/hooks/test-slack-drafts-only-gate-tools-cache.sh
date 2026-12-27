@@ -485,9 +485,9 @@ everyday_repeats() {
     lib/issue-spool.sh) echo "" ;;
     lib/suite-deadline.sh) echo "hooks/lib/kill-tree.sh 4 hooks/lib/load-average.sh 3 hooks/lib/pid-lock.sh 2 hooks/lib/recorded-pid.sh 3 hooks/lib/suite-deadline.sh 4 hooks/lib/suite-isolation.sh 3 hooks/lib/whole-number.sh 5" ;;
     lib/push-scope.sh) echo "hooks/lib/shell-words.py 9" ;;
-    claude-sync) echo "hooks/lib/pid-lock.sh 3 hooks/lib/whole-number.sh 4" ;;
+    claude-sync) echo "hooks/lib/whole-number.sh 3" ;;
     tools/load-window.sh) echo "" ;;
-    tests/test-claude-sync.sh) echo "hooks/lib/kill-tree.sh 4 hooks/lib/load-average.sh 4 hooks/lib/pid-lock.sh 3 hooks/lib/recorded-pid.sh 2 hooks/lib/suite-deadline.sh 3 hooks/lib/suite-isolation.sh 2 hooks/lib/wall_yardstick.py 5 hooks/lib/whole-number.sh 8" ;;
+    tests/test-claude-sync.sh) echo "hooks/lib/kill-tree.sh 4 hooks/lib/load-average.sh 4 hooks/lib/pid-lock.sh 2 hooks/lib/recorded-pid.sh 2 hooks/lib/suite-deadline.sh 3 hooks/lib/suite-isolation.sh 2 hooks/lib/wall_yardstick.py 5 hooks/lib/whole-number.sh 8" ;;
     *) echo "none recorded" ;;
   esac
 }
