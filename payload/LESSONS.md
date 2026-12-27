@@ -3368,6 +3368,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L1048. A step that records an outcome by reading state once, when the command that asked for it returns, records nothing once that command only queues the work, so read until the outcome is final or a deadline passes, and alarm when every reading says not yet.** (claude-config#5847, 2026-12-27)
+  NO CHECK: whether a read comes before a queued outcome settles depends on the route that calls it, which no scan can see
+  SHORT: Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
 - **L950. Set the exit code and return, never call process.exit after printing: a full pipe drops the end of a failing run's output, which holds the reason.** (slate#6742, 2026-12-26)
   NO CHECK: whether output is still waiting at an exit depends on how much was printed, which no scan can read
 - **L937. A script that runs only when it is the entry point must compare the REAL paths of the invoked file and of itself, because under a linked folder a plain resolved path differs and the script exits 0 having done nothing.** (bidspoke#5610, 2026-12-18)
