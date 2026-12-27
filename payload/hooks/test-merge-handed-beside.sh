@@ -30,6 +30,21 @@ if [ "$(grep -c "^ps_handed_push() {" "$LIBS/push-scope.sh")" = 1 ]; then pass; 
 if grep -q "^mt__push_handed() {" "$LIBS/merge-target.sh"; then fail "lib/merge-target.sh still defines mt__push_handed, a second copy of the shared reader's ps_handed_push"; else pass; fi
 homes="$(grep -l '_RUNS_NO_WORD=" ' "$LIBS"/*.sh | tr '\n' ' ')"
 if [ "$homes" = "$LIBS/push-scope.sh " ]; then pass; else fail "the list of words that run nothing is written out in [$homes], not in lib/push-scope.sh alone"; fi
+CUTLIB="$WORK/cut-lib"; mkdir -p "$CUTLIB/whole" "$CUTLIB/cut"
+cp "$LIBS"/*.sh "$CUTLIB/whole/"; cp "$LIBS"/*.sh "$CUTLIB/cut/"
+cut_above="$(grep -n '^ps__flat() {' "$LIBS/push-scope.sh" | head -n 1 | cut -d: -f1)"
+head -n "$((${cut_above:-1} - 1))" "$LIBS/push-scope.sh" > "$CUTLIB/cut/push-scope.sh"
+cut_holds="$(grep -c -E '^(ps_parse_payload|ps_handed_push)\(\) \{' "$CUTLIB/cut/push-scope.sh")"
+if [ "$cut_holds" = 1 ] && bash -n "$CUTLIB/cut/push-scope.sh" 2>/dev/null; then pass
+else fail "control: the shared reader cut above the handed reading should parse and hold ps_parse_payload without ps_handed_push; it holds $cut_holds of the two"; fi
+for cut_copy in whole cut; do
+  printf '%s\n' '. "${BASH_SOURCE[0]%/*}/merge-target.sh" >/dev/null 2>&1' 'printf "%s|%s" "$?" "${MT_UNLOADED:-}"' > "$CUTLIB/$cut_copy/drive-load.sh"
+done
+loaded_whole="$(bash "$CUTLIB/whole/drive-load.sh" 2>&1)"
+if [ "$loaded_whole" = "0|" ]; then pass; else fail "control: lib/merge-target.sh did not load beside the shared reader whole: $loaded_whole"; fi
+loaded_cut="$(bash "$CUTLIB/cut/drive-load.sh" 2>&1)"
+if [ "$loaded_cut" = "1|push-scope.sh" ]; then pass
+else fail "lib/merge-target.sh loaded beside a shared reader cut above the handed reading ($loaded_cut), so the merge gates would ask a ps_handed_push that is not there and refuse no handed push; its load line should ask for ps_handed_push and stop at push-scope.sh"; fi
 
 echo "merge-handed-beside: the shared reader answers alone, with no merge library loaded (#5764)"
 

@@ -114,7 +114,7 @@ MT_UNLOADED=""
 # Missing, this file does not load either (claude-config#1900). It carried on before, so every gate
 # sourcing it read it as loaded, then found no ps_ function to ask, read no merge, and allowed it.
 # shellcheck source=push-scope.sh
-{ . "$_MT_LIB/push-scope.sh" && declare -F ps_parse_payload >/dev/null; } || { MT_UNLOADED=push-scope.sh; return 1; }
+{ . "$_MT_LIB/push-scope.sh" && declare -F ps_parse_payload ps_handed_push >/dev/null; } || { MT_UNLOADED=push-scope.sh; return 1; }
 # The half of the reading that asks GitHub. Missing, this file does not load, as above.
 # shellcheck source=merge-read.sh
 { . "$_MT_LIB/merge-read.sh" && declare -F mt_pr_view >/dev/null; } || { MT_UNLOADED=merge-read.sh; return 1; }

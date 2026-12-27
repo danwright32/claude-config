@@ -5336,7 +5336,11 @@ longer in the merge library (the second of the four phases, claude-config#5764):
 is handed (`ps__handed_at`), which functions run their words (`ps__fn_scan`), the list of words
 that run nothing, and the question of a handed push (`ps_handed_push`), which takes the
 predicate that says whether a suite keeps its pass. The merge gates ask it and refuse in its
-words. `ps_is_git_push`, which the push hooks ask, answers as it did until the third phase
+words. The merge library asks for `ps_handed_push` on the line that loads the shared reader, so
+a copy of that file cut above the handed reading stops the merge library loading and every
+merge gate refuses, where it would otherwise ask a question that is not there and refuse no
+handed push. The handed reading sits above `ps_base_ref`, which stays the last function the
+shared reader defines. `ps_is_git_push`, which the push hooks ask, answers as it did until the third phase
 (claude-config#5765). For this phase the reading as it stood in the merge library is kept in
 `merge-handed-fixtures/reading-before.sh`, which no hook loads, and
 `test-merge-handed-beside.sh` asks both side by side over every case of
