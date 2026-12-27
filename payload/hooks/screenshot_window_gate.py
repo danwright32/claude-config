@@ -15,6 +15,12 @@ not check, so the command is refused saying so. Refusing by either reading means
 refuses less than not asking did. When the second reading cannot be made at all (the door or the
 library behind it missing, a reader that cannot be asked), that is exit 4.
 
+Reading a script asks the reader the same questions of the same text many times over: which word
+comes first, where a cd goes, what stands behind a command's settings and runners (KEPT). This
+process works each answer out once for each text and gives it again from memory, over both
+readings (claude-config#5658). Each answer depends on the text alone, never on a file or on which
+reading is being made, and nothing is kept once this process ends.
+
 Every command the line runs is read by lib/shell-words.py, the reading every gate shares: after a cd,
 in a chain, a pipe, a subshell or a substitution, behind assignments, redirections and the runners it
 passes over (env, sudo, command, exec, nohup, timeout, time, rtk proxy, xargs), inside bash -c, zsh
@@ -25,6 +31,7 @@ The options are read as screencapture's getopt reads them (its manual page, macO
 clustered, a letter taking a value takes the rest of its word or the next word, and reading stops at
 -- or at the first word that is not an option, so a -l after the file name is a file name.
 """
+import functools
 import importlib.util
 import json
 import os
@@ -68,6 +75,48 @@ try:
 except Exception:
     say(os.path.join(HOOKS, "lib", "shell-words.py") + ", the reader of the command, could not be loaded"
         " (reinstall the hooks with claude-sync pull)", 4)
+
+
+KEPT = ("first_word", "cd_target", "_command_rest")
+KEPT_AT_MOST = 8192
+KEPT_TEXT_AT_MOST = 1024
+
+
+def answered_once(ask):
+    """ask(), its answer for each text up to KEPT_TEXT_AT_MOST characters worked out once."""
+    kept = functools.lru_cache(maxsize=KEPT_AT_MOST)(ask)
+
+    def answer(text, *more):
+        return kept(text, *more) if len(text) <= KEPT_TEXT_AT_MOST else ask(text, *more)
+
+    return answer
+
+
+def command_rest_answered_once(command_rest):
+    """command_rest(text, passed, ...), which also adds each runner it passes over to the list passed."""
+    def with_runners(text, *more):
+        runners = []
+        return command_rest(text, runners, *more), tuple(runners)
+
+    answer = answered_once(with_runners)
+
+    def asked(text, passed, *more):
+        got, runners = answer(text, *more)
+        if passed is not None:
+            passed.extend(runners)
+        return got
+
+    return asked
+
+
+def keep_answers(reader):
+    for name in KEPT:
+        ask = getattr(reader, name, None)
+        if ask is not None:
+            setattr(reader, name, (command_rest_answered_once if name == "_command_rest" else answered_once)(ask))
+
+
+keep_answers(sw)
 
 
 def options(args):

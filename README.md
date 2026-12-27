@@ -10187,7 +10187,11 @@ nor a shell script leaves before python starts; 0.055 to 0.090 seconds on a capt
 which the judge reads. Since #3472 the judge reads the command a second time, asking the reader
 which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
 2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
-and 63.1
+and 63.1. A command that runs a long script costs the most, since the judge reads the script twice.
+On `pr-opening-check.sh` (129 KB, 2,993 commands) it took 0.70 to 0.77 seconds on 2026-12-27, eight
+readings on the personal MacBook at a load average of 34, and since #5658, which has the judge work
+out each answer once for each text (`KEPT` in the judge), 0.36 to 0.44 in the readings taken turn
+about with them
 
 </td></tr>
 <tr><td>

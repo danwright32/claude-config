@@ -233,6 +233,145 @@ out="$(printf '{"tool_name": "Bash", "tool_input": {"command": "screencapture -x
 check_eq "#2908 a payload nothing can read, running screencapture, is refused" "2" "$rc"
 check "#2908 and says it could not be read" "could not be read" "$out"
 
+REPEATS="$WORKDIR/repeats.sh"
+{
+  printf '#!/bin/bash\nset -u\n'
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    cat <<'BLOCK'
+if [ -n "${A:-}" ]; then
+  A=1 env -u B git -C "$here" status 2>/dev/null | grep -c . || true
+  ( cd /tmp && ls -la > "$out" 2>&1 )
+  echo f.png | xargs screencapture -l 5
+fi
+say() { printf '%s\n' "$*" >&2; }
+BLOCK
+    printf 'say "step %s" && screencapture -l %s /tmp/w%s.png\n' "$n" "$n" "$n"
+  done
+} > "$REPEATS"
+allowed "#5658 a script that repeats itself, capturing one window at a time" "bash $REPEATS"
+{ cat "$REPEATS"; echo 'screencapture -x /tmp/shot.png'; } > "$WORKDIR/repeats-shot.sh"
+refused "#5658 a full screen capture on the last line of a script that repeats itself" "bash $WORKDIR/repeats-shot.sh"
+{ cat "$REPEATS"; echo 'echo f.png | xargs screencapture'; } > "$WORKDIR/repeats-xargs.sh"
+refused "#5658 a capture handed to xargs on the last line of a script that repeats itself" "bash $WORKDIR/repeats-xargs.sh"
+check "#5658 and it is still refused for the words xargs adds" "with words xargs adds that nobody wrote" "$out"
+{ cat "$REPEATS"; echo 'bash '"$WORKDIR"'/shot.sh'; } > "$WORKDIR/repeats-inner.sh"
+refused "#5658 a capture in a script that a script that repeats itself runs" "bash $WORKDIR/repeats-inner.sh"
+{ cat "$REPEATS"; printf 'foo \\# screencapture -x /tmp/shot.png\n'; } > "$WORKDIR/repeats-hash.sh"
+printf 'foo \\# screencapture -x /tmp/shot.png\n' > "$WORKDIR/hash.sh"
+judge "bash $WORKDIR/hash.sh"; alone_rc="$rc"; alone_out="$out"
+judge "bash $WORKDIR/repeats-hash.sh"
+check_eq "#5658 a line the reader is unsure of is answered alike alone and after a script's repeats" "$alone_rc|$alone_out" "$rc|$out"
+
+kept_rows="$(python3 - "$DIR" "$REPEATS" <<'PY' 2>&1
+import ast, collections, importlib.util, os, sys
+
+sys.dont_write_bytecode = True
+hooks, repeats = sys.argv[1:]
+reader_file = os.path.join(hooks, "lib", "shell-words.py")
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def row(name, wanted, got):
+    print("ROW\t%s\t%s\t%s" % (name, wanted, got))
+
+
+QUESTIONS = ("first_word", "cd_target", "_command_rest")
+judge = load("judge", os.path.join(hooks, "screenshot_window_gate.py"))
+command = "bash " + repeats
+
+
+def worked_out(run):
+    asked = collections.Counter()
+
+    def watch(frame, event, _):
+        code = frame.f_code
+        if event == "call" and code.co_name in QUESTIONS and code.co_filename == reader_file:
+            told = tuple(repr(frame.f_locals[v]) for v in code.co_varnames[:code.co_argcount] if v != "passed")
+            asked[(code.co_name,) + told] += 1
+
+    sys.setprofile(watch)
+    try:
+        run()
+    finally:
+        sys.setprofile(None)
+    return asked
+
+
+def both_readings():
+    def read():
+        return judge.refusal(judge.sw.every_command(command, "/tmp", []))
+
+    read()
+    judge.unsure_door()[0].second(judge.sw, read)
+
+
+asked = worked_out(both_readings)
+for name in QUESTIONS:
+    texts = [n for key, n in asked.items() if key[0] == name]
+    row("#5658 control: the script asks %s of some text" % name, "True", bool(texts))
+    row("#5658 over both readings %s is worked out once for each text" % name, len(texts), sum(texts))
+
+plain = load("plain", reader_file)
+scripts = [repeats] + [os.path.join(hooks, "lib", name) for name in ("brace-pair.sh", "run-with-limit.sh", "pid-lock.sh")]
+for script in scripts:
+    line = "cd /tmp && bash %s one two" % script
+    for turn in ("first", "second"):
+        got = judge.sw.every_command(line, "/tmp", [])
+        row("#5658 every command of %s is found, %s asking" % (os.path.basename(script), turn), "True",
+            len(got) > 20 and got == plain.every_command(line, "/tmp", []))
+
+for name in ("first_word", "cd_target", "command_rest"):
+    for text in ("cd /tmp", "A=1 env -u B git push", "echo f | cat", "then sudo xargs -n 1 screencapture", "'open", ""):
+        answers = {repr(getattr(judge.sw, name)(text)) for _ in range(3)}
+        row("#5658 %s answers %r as the reader does" % (name, text), {repr(getattr(plain, name)(text))}, answers)
+for turn in ("first", "second"):
+    passed, told = [], []
+    judge.sw.command_rest("sudo xargs -n 1 screencapture", passed)
+    plain.command_rest("sudo xargs -n 1 screencapture", told)
+    row("#5658 the runners passed over are named, %s asking" % turn, told, passed)
+
+long_text = "echo " + "word " * 4000
+again = worked_out(lambda: [judge.sw.first_word(long_text) for _ in range(2)])
+row("#5658 a very long text is never kept, so it is worked out each time it is asked", 2, sum(again.values()))
+
+tree = ast.parse(open(reader_file, encoding="utf-8").read())
+made = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+rebound = {name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names}
+OUTSIDE = rebound | {"open", "os", "commands", "_commands_read", "_records", "script_text", "_READING_AGAIN"}
+
+
+def reached(name):
+    seen, waiting = set(), [name]
+    while waiting:
+        at = waiting.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        waiting.extend(n.id for n in ast.walk(made[at]) if isinstance(n, ast.Name) and n.id in made)
+    return {n.id for at in seen for n in ast.walk(made[at]) if isinstance(n, ast.Name)}
+
+
+kept = getattr(judge, "KEPT", ())
+row("#5658 the questions whose answers are kept", sorted(QUESTIONS), sorted(kept))
+row("#5658 control: a question that reads files or cuts commands is told apart", "True",
+    bool(reached("script_text") & OUTSIDE) and bool(reached("quoting_off") & OUTSIDE))
+for name in kept:
+    row("#5658 %s is answered from its text alone, by no file and no reading in force" % name, [],
+        sorted(reached(name) & OUTSIDE))
+print("ROWS-DONE")
+PY
+)"
+check "#5658 the rows on kept answers ran to their end" "ROWS-DONE" "$kept_rows"
+while IFS=$'\t' read -r mark name wanted got; do
+  [[ "$mark" == ROW ]] && check_eq "$name" "$wanted" "$got"
+done <<< "$kept_rows"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
