@@ -13,7 +13,7 @@ import { pairingStands } from './pairings-file.ts'
 import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
-import { clearedDaily, idlePast, reads } from './settled.ts'
+import { PASS_IDLE_DAYS, clearedDaily, idlePast, reads } from './settled.ts'
 import { standingSince } from './standing-answers.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
@@ -283,7 +283,7 @@ export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
   'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
   'An agent the main session dispatched calls this once its worktree is made and before its first change, with "issue" in place of "offer" and the folder of its worktree as the path: it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
-  'On a branch that names an issue the claim lasts until its pull request merges; on any other branch it lasts for this session. ' +
+  `On a branch that names an issue the claim lasts until its pull request merges, or until it has gone ${PASS_IDLE_DAYS} days without use; on any other branch it lasts for this session. ` +
   "A checkout on no branch takes no claim from the main session, and an agent's claim there is kept for its issue."
 
 export const COVER_SCHEMA = {
@@ -1195,7 +1195,7 @@ async function claimUnder($: EngineInterface, input: Record<string, unknown>, by
     `write the decisions line for the claim of offer ${id}`,
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
+  const lasts = subject.lasting ? `It lasts until the guard sees this branch's pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.` : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
   return {
     result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${await claimReplaced($, kept, id, subject.shown)}`,
   }
@@ -1305,7 +1305,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const whys = unread.map(u => (theirs.length > 1 ? `issue #${u.issue}: ${u.why}` : u.why))
   const over = unread.length ? replacedTold.unread(whys, await errorsShown($), 'cover', listed(theirs)) : ''
   return {
-    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.${instead}${over}`,
+    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.${instead}${over}`,
   }
 }
 

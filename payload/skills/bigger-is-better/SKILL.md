@@ -422,7 +422,9 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   cover's answer says the same for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
   and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
-  request under no pass ("The result", step 4).
+  request under no pass ("The result", step 4). A claim on a branch that names an issue has two
+  endings: the merge of its pull request, and 14 days without use, after which a change there
+  is a new job.
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -717,8 +719,9 @@ record beside that promise before it merges, and the guard holds the merge until
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
-until its bar is set (#4186). It writes the size once GitHub says the pull request merged, however
-long after the merge command that is, up to a day.
+until its bar is set (#4186). #4186 set no bar for size: it only logs until merges have been sized
+for two weeks and the count is taken again (#5847). It writes the size once GitHub says the pull
+request merged, however long after the merge command that is, up to a day.
 
 A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
 make the offer again, or declare the exemption that fits.

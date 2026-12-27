@@ -10684,13 +10684,14 @@ sized for two weeks (#5847) and the count is taken again.
   `why: pass-idle`, in words that name the days, and the pass stands in the way of no new one: a
   claim, an exemption or a dispatch is written over it, and a cover that ended this way binds no
   later session. A dispatch under a cover is a use of it. The daily clearing out still writes a
-  `pass-idle` line naming each such pass, and does not move it out of the store.
+  `pass-idle` line that counts the lasting passes ended this way and names up to 20 of them, and
+  it moves none of them out of the store.
 - **What the merge reading does not see.** A merge made anywhere but a command of this session
   (the web page, another session, a merge queue finishing more than a day later, `gh api`). A
   pull request in a repository that is not the checkout's origin, which writes `merge-unread`.
   And an issue the branch names when the pull request does not close it and this session never
   read that branch, since a branch's issues are read from a checkout that is on it. Such a pass
-  stays until the idle ending is turned on.
+  ends 14 days after its last use.
 - **A merge waited on outlives its folder (#4407, a p0 patch built 2026-12-04).** The folder a
   merge ran in can be removed before the merge is read (a worktree taken away once its branch
   merged), and no program starts in a folder that is gone. So gh is always handed `--repo` with
@@ -14180,8 +14181,14 @@ in the session's folder.
   (`MERGE_SIZE_WAIT`), by a timer of the guard's own and after any later command that returns,
   until GitHub says `MERGED` (sized, with `waitedMs`) or `CLOSED`, or a day has passed
   (`merge-unsized`, with the state, how long it waited and how often it was read). A reading
-  that fails while it waits is taken again at the next turn and said only in that last line. At
-  most 20 wait at once in a session, and the oldest past that is written down as unsized. The
+  that fails while it waits is taken again at the next turn, and a first reading that fails
+  keeps the pull request waiting too where its number was read before the merge
+  (`merge-size-waiting` with state `UNREAD` and why). A last reading that failed is written
+  `merge-unsized` with state `UNREAD` and why, never `OPEN`, since no state was read. A waiting
+  entry whose own step fails (its offer no longer stored) is said as the guard's failure, and
+  the others are still read by the timer. At
+  most 20 wait at once in a session, and the oldest past that is written down as unsized with
+  state `WAITING`. The
   merge command's return waits on none of it: on the test clock it is held 0 ms for sizing, as
   before. Not built: a waiting size outlives no session (it is kept in the session's state), so
   one whose session ends first leaves only its `merge-size-waiting` line. A state other than

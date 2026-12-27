@@ -833,7 +833,7 @@ test('a claim that replaces a live claim under another offer and sets aside a pa
   const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    " It lasts until the guard sees this branch's pull request merge. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+    " It lasts until the guard sees this branch's pull request merge, or until it has gone 14 days without use. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
   )
   expect(w.store[elsewhere]).toBeUndefined()
 })
@@ -1103,7 +1103,7 @@ test('#4768: a cover written over a claim under another offer and over a pass th
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    " Each issue's pass lasts until the guard sees its pull request merge. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
+    " Each issue's pass lasts until the guard sees its pull request merge, or until it has gone 14 days without use. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.",
   )
   expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({
     offer: 'o2',

@@ -60,11 +60,7 @@ import { MERGE_ASK_AGAIN_MS, MERGE_WAIT_MS, behind, expands, mergeOf, originOf, 
 
 // ---- The bars and the limits ----
 
-/**
- * How far past the size the picked version stated a merged pull request goes before the job is
- * written down as grown: more than this many times its lines, or its files. A bar for the tests
- * and the log, and nothing is held for it until the measured bar is set (#4186).
- */
+// Logs only, and holds nothing, until merges have been sized for two weeks and the count is taken again: https://github.com/danwright32/claude-config/issues/5847
 export const GREW_TEST_BAR = { ratio: 3 } as const
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -1777,7 +1773,6 @@ async function jobJudged($: EngineInterface, callId: unknown, job: Standing, mai
   return holds
 }
 
-/** A merge whose pull request is sized once it has returned: the jobs it may be the work of, and the pull request where it was already read. */
 type After = { root: string; main: string; gh: MergeCommand; pr: string; jobs: Standing[]; pull?: Pull }
 
 /**
@@ -2667,8 +2662,6 @@ async function judgedIn($: EngineInterface, callId: unknown, at: Repo, on: { bra
   if (asked === null) return anyHeld($, at, kept.passes, 'another-repository', { ...MERGES, what: 'it names no pull request', way: NAME_IT, safe: SAFE_NAMED }, left, heldFor)
   const pr = named ?? 'of this branch'
   const branch = branchOf(gh)
-  // A job with no bigger pick is sized once its merge has returned, whatever is read ahead of it.
-  // A merge of a branch most often has no pull request to size, so none is asked for after it.
   const sizedAfter = () => {
     if (branch === undefined && mine.length && !bigger(mine).length) after.push({ root, main, gh, pr, jobs: mine })
   }
@@ -2951,16 +2944,17 @@ async function sizeRead($: EngineInterface, a: Sizing, jobsFor: (pull: Pull) => 
   return 'settled'
 }
 
-async function waitingKept($: EngineInterface, a: After, pull: Pull, jobs: readonly SizedJob[]): Promise<void> {
+async function waitingKept($: EngineInterface, a: After, read: { open: Pull } | { number: number; unread: string }, jobs: readonly SizedJob[]): Promise<void> {
   const now = await $.clock.now()
   const kept = keptIn((await $.state.get(resultsRef)).value)
-  const was = kept.waiting.find(w => sameWaiting(w, { main: a.main, pull: pull.number }))
+  const pull = 'open' in read ? read.open.number : read.number
+  const was = kept.waiting.find(w => sameWaiting(w, { main: a.main, pull }))
   const entry: SizeWaiting = {
     root: a.root,
     main: a.main,
     gh: a.gh,
     pr: a.pr,
-    pull: pull.number,
+    pull,
     jobs: jobs.map(j => ({ offer: j.offer, picked: j.picked, subject: j.subject })),
     began: was?.began ?? now,
     next: now + MERGE_SIZE_WAIT.firstMs,
@@ -2970,8 +2964,10 @@ async function waitingKept($: EngineInterface, a: After, pull: Pull, jobs: reado
   const waiting = [...kept.waiting.filter(w => w !== was), entry]
   const crowded = waiting.slice(0, Math.max(0, waiting.length - MERGE_SIZE_WAIT.pulls))
   await $.state.set(resultsRef, { ...kept, waiting: waiting.slice(crowded.length) })
-  for (const w of crowded) await event($, 'merge-unsized', { pr: w.pull, state: 'OPEN', waitedMs: now - w.began, reads: w.reads, why: 'too-many-waiting' })
-  if (was === undefined) await event($, 'merge-size-waiting', { pr: pull.number, state: pull.state, offers: [...new Set(jobs.map(j => j.offer))], until: iso(entry.until) })
+  for (const w of crowded) await event($, 'merge-unsized', { pr: w.pull, state: 'WAITING', waitedMs: now - w.began, reads: w.reads, why: 'too-many-waiting' })
+  if (was !== undefined) return
+  const seen = 'open' in read ? { state: read.open.state } : { state: 'UNREAD', unread: read.unread }
+  await event($, 'merge-size-waiting', { pr: pull, ...seen, offers: [...new Set(jobs.map(j => j.offer))], until: iso(entry.until) })
 }
 
 const sizeTimers = new Map<string, { cancel: () => void }>()
@@ -2981,9 +2977,10 @@ async function sizeTimerSet($: EngineInterface): Promise<void> {
     const session = await $.session.id()
     sizeTimers.get(session)?.cancel()
     sizeTimers.delete(session)
-    const waiting = keptIn((await $.state.get(resultsRef)).value).waiting
-    if (!waiting.length) return
-    const wait = Math.max(0, Math.min(...waiting.map(w => w.next)) - (await $.clock.now()))
+    const now = await $.clock.now()
+    const ahead = keptIn((await $.state.get(resultsRef)).value).waiting.filter(w => w.next > now)
+    if (!ahead.length) return
+    const wait = Math.min(...ahead.map(w => w.next)) - now
     sizeTimers.set(
       session,
       $.clock.after(wait, () => {
@@ -3001,12 +2998,17 @@ async function sized($: EngineInterface, after: readonly After[]): Promise<void>
       const read = await sizeRead($, { root: a.root, main: a.main, gh: a.gh, pr: a.pr, ...(a.pull !== undefined ? { pull: a.pull.number } : {}) }, jobsFor)
       if (read === 'settled') return
       if ('unread' in read) {
-        await fault($, `read the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(read.unread))
+        if (a.pull === undefined) {
+          await fault($, `read the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(read.unread))
+          return
+        }
+        await waitingKept($, a, { number: a.pull.number, unread: read.unread }, a.jobs)
+        waits = true
         return
       }
       const jobs = await jobsFor(read.open)
       if (!jobs.length) return
-      await waitingKept($, a, read.open, jobs)
+      await waitingKept($, a, read, jobs)
       waits = true
     })
   }
@@ -3016,9 +3018,8 @@ async function sized($: EngineInterface, after: readonly After[]): Promise<void>
 async function waitingSized($: EngineInterface): Promise<void> {
   const kept = await step($, 'read the pull requests whose size waits on their merge', SIZE_UNLOGGED, async () => keptIn((await $.state.get(resultsRef)).value).waiting)
   if ('said' in kept || !kept.value.length) return
-  let failed = false
   for (const w of kept.value) {
-    const one = await step($, `log the size of pull request ${w.pull} once it has merged`, SIZE_UNLOGGED, async () => {
+    await step($, `log the size of pull request ${w.pull} once it has merged`, SIZE_UNLOGGED, async () => {
       const now = await $.clock.now()
       if (w.next > now) return
       const reads = w.reads + 1
@@ -3027,11 +3028,11 @@ async function waitingSized($: EngineInterface): Promise<void> {
       await waitingChanged($, all => (last ? all.filter(x => !sameWaiting(x, w)) : all.map(x => (sameWaiting(x, w) ? { ...x, reads, next: again } : x))))
       const read = await sizeRead($, w, async () => w.jobs, now - w.began)
       if (read === 'settled' || !last) return
-      await event($, 'merge-unsized', { pr: w.pull, state: 'OPEN', waitedMs: now - w.began, reads, ...('unread' in read ? { unread: read.unread } : {}) })
+      const seen = 'unread' in read ? { state: 'UNREAD', unread: read.unread } : { state: read.open.state }
+      await event($, 'merge-unsized', { pr: w.pull, ...seen, waitedMs: now - w.began, reads })
     })
-    if ('said' in one) failed = true
   }
-  if (!failed) await sizeTimerSet($)
+  await sizeTimerSet($)
 }
 
 let sizing: Promise<void> = Promise.resolve()
