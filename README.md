@@ -20592,8 +20592,8 @@ branch its words do not. The branch is then judged as any other is. A command th
 not read for this. A delete that takes names from outside its words is refused as one that names
 no branch (`namesElsewhere` in `hooks/overnight.ts`): a `git branch -d` or `git update-ref -d`
 that `xargs` or `find` hands words, `git update-ref --stdin`, and `git update-ref -d HEAD`, which
-deletes the branch checked out. Until #4465 each of those ran overnight unjudged, or judged only
-by the names in its words. A merge has to
+deletes the branch checked out. Until #4465 the forms `xargs` feeds and the two plain `update-ref`
+forms ran overnight unjudged, or judged only by the names in their words. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches

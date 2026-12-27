@@ -2238,8 +2238,8 @@ the ban list knowing that an action it does not name is approved.
      lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete that takes
      names from outside its words is refused as one that names no branch: a `git branch -d` or
      `git update-ref -d` that `xargs` or `find` hands words, `git update-ref --stdin`, and
-     `git update-ref -d HEAD`. Until then each ran unjudged, or judged only by the names in its
-     words.
+     `git update-ref -d HEAD`. Until then the forms `xargs` feeds and the two plain `update-ref`
+     forms ran unjudged, or judged only by the names in their words.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
