@@ -1,29 +1,5 @@
 #!/usr/bin/env bash
-#
-# slack-drafts-gate-cost-reads.sh: what the drafts gate's cost cases in test-slack-drafts-only-gate.sh
-# judged, read from the judgements their caches kept, so a case can be shown to judge a frozen copy
-# of its input (claude-config#4870, #4932). Sourced, never run, by that suite, after the harness: it
-# uses check, T, HOOK, REPO, ref_tree and control_cache as the suite sets them. Kept out of the
-# suite because the gate's shared shell reader reads a script of at most 256 KiB, and past that
-# the payload write gate refuses the command that runs the suite from a session.
 
-# reads_under <cache folder> <folder>: how many paths under the folder the judgements kept in that
-# cache asked about, or "none kept" where the cache holds no judgement (#4870). Every question the
-# kept record holds about a path counts: a read, its first bytes, whether it is there or is a
-# file, folder or link, its real path, a folder's entries, and a pattern, taken as the folder
-# before its first wildcard, as cost.py's untouched() takes it. A path written from the
-# directory the judgement ran in is not counted, so this relies on every judgement in the caches it
-# is handed having been made from /, never from the checkout.
-# reads_under <cache folder> <folder> list: those paths themselves, for a failure to name.
-# reads_under <cache folder> <folder> count|list <control cache folder>: leaving out every path the
-# judgements kept in the control cache asked about. The gate asks whether files beside itself are
-# there on any script it judges, whatever the script, so a control judgement of a script that
-# touches nothing gives those questions, which belong to the gate's code and not to its input.
-# reads_under <folder of caches> <folder> count|list <control cache folder> <gate folder>: the same
-# over the caches inside the first folder that one gate filled, told apart by the gate asking
-# about files beside itself. cost.py makes each later sample's cache, and the reference gate's,
-# beside the one it was handed, so a case handed a cache alone in a folder of its own leaves all
-# of its judgements, and the reference gate's, in that folder (#4932).
 reads_under() {
   python3 -B - "$@" <<'PY' 2>&1
 import json, os, re, sys
@@ -70,8 +46,6 @@ else:
 PY
 }
 
-# The control: the checkout's gate judging, from an empty cache, a script outside the checkout that
-# names nothing of it, so whatever of the checkout it asks about is the gate's own question.
 cost_control() {
   control_cache=""
   if [ -n "$REPO" ]; then
@@ -81,11 +55,6 @@ cost_control() {
       | SLACK_GATE_CACHE_DIR="$control_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING -u SLACK_GATE_PHASE_LOG bash "$HOOK" > /dev/null 2>&1
   fi
 }
-# A row handed a cache alone in a folder of its own (row_cache) leaves every judgement it made in
-# that folder. frozen_reads <the row> <that folder> <the folder of the gate it judged with>: the
-# check that those judgements asked about the reference commit's copy and no path of this
-# checkout, so a change that only grows claude-sync cannot move the row (#4932). With no gate
-# folder named, the second is one cache, and every judgement in it is read.
 row_cache() { local d; d="$(mktemp -d "$T/row.XXXXXX")" && mktemp -d "$d/cold.XXXXXX"; }
 frozen_reads() {
   [ -n "$ref_tree" ] && [ -n "$control_cache" ] || return 0
@@ -96,4 +65,24 @@ frozen_reads() {
     *"none kept"*) echo "SUITE-PART-UNMEASURED #4932: the $1 row kept no judgement of its gate in $2, every one having run out of the gate's seconds, so which claude-sync it judged is not known" ;;
     *) check "$name" "it asked about ${got%%/*} path(s) of this checkout ($(reads_under "$2" "$REPO" list "$control_cache" ${3:+"$3"})) and ${got#*/} of the reference commit's copy ($ref_tree)" ;;
   esac
+}
+cost_times_probe() {
+  local name="no judgement of a cost case is added to the hook times the live gate is read by (#5688)"
+  local home="$T/timed-home" control_cache="" leaked
+  mkdir -p "$home/hooks" && cp "$DIR/slack-drafts-only-gate.sh" "$DIR/slack_drafts_only_gate.py" "$home/hooks/" \
+    && cp "$DIR/slack-drafts-only-gate.sh" "$home/hooks/timed-control.sh" && cp -RL "$DIR/lib" "$home/hooks/lib" \
+    && printf '%s\n' '{"hooks": {}}' > "$home/settings.json" \
+    || { check "$name" "the gate could not be copied beside a settings.json"; return; }
+  HOOK="$home/hooks/slack-drafts-only-gate.sh" cost_control
+  SLACK_GATE_COST_LABEL=hook-times SLACK_GATE_COST_LOG="$home/cost.log" SLACK_GATE_COST_ATTEMPTS=1 SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING \
+    python3 -B "$T/cost.py" "$home/hooks/slack-drafts-only-gate.sh" "$CS" 1000 --line "bash $T/control.sh" > "$home/said" 2>&1
+  check "the gate that would record its time was judged through both of the ways the cost cases run it (#5688)" \
+    "$([ -n "$(ls "$control_cache" 2> /dev/null)" ] && grep -q '^hook-times ' "$home/cost.log" 2> /dev/null && echo ok || echo "the control kept nothing in '$control_cache', or cost.py wrote no record and said '$(cut -c1-300 "$home/said")'")"
+  printf '{}' | env -u HOOK_TIME_OFF -u HOOK_TESTS_RUNNING bash "$home/hooks/timed-control.sh" > /dev/null 2>&1
+  if hang_wait 'grep -q "	timed-control[.]sh	" "$home/state/hook-times.tsv" 2>/dev/null'; then
+    window_wait 1 'grep -q "	slack-drafts-only-gate[.]sh	" "$home/state/hook-times.tsv"'; leaked=$?
+    check "$name" "$([ "$leaked" = 1 ] && echo ok || echo "$(grep -c '	slack-drafts-only-gate[.]sh	' "$home/state/hook-times.tsv") of them were written to its hook-times.tsv")"
+  else
+    check "$name" "a run of the same gate with its times on left no line, so a missing one shows nothing"
+  fi
 }

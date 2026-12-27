@@ -1454,19 +1454,6 @@ runner_deal_from(){   # $1 = a file of suite paths, $2 = where the deal goes, be
     NF >= 2 && $1 ~ /^[0-9]+$/ { print (($2 in mine) ? 1 : 2) "\t" $2; if ($2 in mine) got++ }
     END { if (got != want) exit 3 }' "$1" "$2.all" > "$2"
 }
-# WHAT READS THE BRANCH'S CHANGES (claude-config#5515). The push gate lists the suites that scan the
-# whole tree. CI runs every other suite on the head as well, and nothing else is certain to have
-# run one of them on this head first, so the listed suites are joined by every suite the head's
-# runner deals that the branch changes, and every one that names a file the branch changes or
-# deletes, by lib/touched-suites.sh's rule. Whether main changed the suite makes no difference: a
-# suite main changed since the branch was cut is one of them, read as the merged head holds it.
-# Two more picks join them for what naming a file cannot see: a suite that reaches a suite the
-# branch changes through a pattern of suite names, and a suite marked to run when a folder the
-# branch changes does (folder_pick, A SUITE THAT READS A WHOLE FOLDER).
-# What the branch changes is read from where it left the base it now holds, so a file the merge
-# brought in from main is not the branch's.
-# Adds to $work/chosen and sets touched_n to how many it added; returns 1 with touched_why saying
-# what could not be read.
 touched_n=0; touched_why=""; k_listed=0
 # The head's deal: the suites the gate lists and those that read what the branch changes. A pick
 # that could not be read fails the check by name and leaves the listed suites to run, so every
@@ -1492,14 +1479,13 @@ over_ceiling(){
   # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
   need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
-  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^names / { f = substr($2, 7); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
+  top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) && $2 ~ /^(names|reaches) / { f = $2; sub(/^[a-z]+ /, "", f); sub(/ through .*/, "", f); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
     END { for (f in n) print n[f] "\t" f }' "$work/touched/added" "$work/touched/chosen" 2>/dev/null | LC_ALL=C sort -k1,1nr -k2,2 | head -n 3 | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $2, $1 }')"
   ceiling_said="the $k suites chosen ($k_listed the push gate lists, $touched_n more picked for what this branch changes${top:+, most of them for $top}) took $(dur "$cost") one after another when last measured on this Mac, past the $(dur "$SUITE_CEILING") a run of $(dur "$DEADLINE") takes on (PR_OPENING_CHECK_SUITE_SECONDS). So none was run, rather than stopping them at the deadline with nothing counted. To run them all, run this again with PR_OPENING_CHECK_DEADLINE_SECONDS=$need ($(dur "$need"))"
   return 0
 }
-# touched_suites_pick in one folder, with what it could not name said as a note.
-pick_in(){   # $1 = the clone, $2 = the folder
-  local rc=0 s gone l
+pick_in(){
+  local rc=0 s gone l unsure
   touched_suites_pick "$2" "$1" "this branch" || rc=$?
   case "$rc" in
     0) ;;
@@ -1514,6 +1500,13 @@ pick_in(){   # $1 = the clone, $2 = the folder
     else l="Which suites read $s could not be told: another file in the tree has a path ending the same way, so no suite can name it alone."; fi
     notes+="$l"$'\n'; say "$l"
   done < "$2/cannot"
+  unsure="$(touched_suites_unsure "$2")" || { touched_why="the suites whose libraries could not be read at $short could not be listed"; return 1; }
+  while IFS=$'\t' read -r s gone; do
+    [ -n "$s" ] || continue
+    l="$s loads $gone, which could not be read at $short, so whether it reads what this branch changes is not known."
+    case $'\n'"$notes" in *$'\n'"$l"$'\n'*) continue ;; esac
+    notes+="$l"$'\n'; say "$l"
+  done <<< "$unsure"
 }
 # A SUITE THAT READS A WHOLE FOLDER (claude-config#5482), such as every mod under payload/mods, names
 # no file a branch changes, so no pick above sees it, and the branch's builder has no file name
@@ -1550,15 +1543,10 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
     git -C "$1" ls-tree -r --name-only "$mb" > "$d/tree.base" 2>/dev/null || { touched_why="the tree the branch deleted files from (${mb:0:7}) could not be listed"; return 1; }
   fi
   awk -F'\t' 'NF >= 2 && $1 ~ /^[0-9]+$/ { print $2 }' "$2" > "$d/suites" 2>/dev/null || { touched_why="the runner's list of its suites could not be read"; return 1; }
-  # Every suite the branch changes, and every suite that names a file it changes or deletes.
   mkdir -p "$d/reads" 2>/dev/null || { touched_why="no folder could be made to pick them in"; return 1; }
   cp "$d/tree" "$d/changed" "$d/deleted" "$d/reads/" 2>/dev/null && { [ ! -f "$d/tree.base" ] || cp "$d/tree.base" "$d/reads/"; } \
     && cp "$d/suites" "$d/reads/paths" 2>/dev/null || { touched_why="what the branch changed could not be copied to pick from"; return 1; }
   pick_in "$1" "$d/reads" || return 1
-  # And those that reach a changed suite through a pattern of suite names, such as test-foo-*.sh,
-  # which names no path. A pattern must name something past `test-`: a bare test-*.sh is a suite
-  # reading every suite, which the push gate runs whenever a suite changes, and is written in many
-  # a fixture besides.
   awk 'FILENAME == ARGV[1] { s[$0] = 1; next } ($0 in s)' "$d/suites" "$d/changed" > "$d/changed.suites" \
     || { touched_why="the suites the branch changes could not be read"; return 1; }
   : > "$d/pattern"
@@ -1811,7 +1799,7 @@ BAD
       fail_add "the suites chosen" "$ceiling_said"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue

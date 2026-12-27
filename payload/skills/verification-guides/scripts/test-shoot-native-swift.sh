@@ -184,18 +184,10 @@ PY
 
 RDIR="$T/receipt"
 mkdir -p "$RDIR"
-cat > "$RDIR/areas.json" <<'JSON'
-{"schema": "verification-areas/1", "mode": "warn", "url": "http://127.0.0.1:1",
- "commands": {"serve": "x", "ready": "true", "stop": "true", "drive": "x",
-              "native_shot": "swift test --disable-sandbox --filter \"$VERIFICATION_SHOT_TEST\""},
- "seeds": {"demo": {"synthetic": true, "why": "three rows of made up text"}},
- "areas": [{"name": "fixture", "guide": "g/fixture.md", "owns": ["**"],
-            "screens": [{"name": "rows", "test": "ShotFixtureTests.VerificationShotFixture",
-                         "frame": "three-rows", "seed": "demo", "min_rows": 3}]}]}
-JSON
+NATIVE_SHOT='swift test --disable-sandbox --filter "$VERIFICATION_SHOT_TEST"'
 
 shoot() {  # <frame> <theme> <file> <min rows>: shoot_native.py's exit code, its output in $T/<file>.out
-  VERIFICATION_RECEIPT_DIR="$RDIR" VERIFICATION_WORKTREE="$PKG" \
+  VERIFICATION_RECEIPT_DIR="$RDIR" VERIFICATION_WORKTREE="$PKG" VERIFICATION_NATIVE_SHOT="$NATIVE_SHOT" \
     python3 "$SKILL/scripts/shoot_native.py" screenshot-native ShotFixtureTests.VerificationShotFixture \
     "$1" 480 "$2" "$3" "$4" > "$T/$3.out" 2>&1
 }

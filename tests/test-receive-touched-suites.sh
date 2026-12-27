@@ -161,6 +161,23 @@ check "and says so, naming the nightly full run as what checks it" \
   "grep -F 'no hook suite was run here' <<< \"\$out4\" | grep -F 'none of the 4 suites' | grep -qF 'nightly full run'" "$out4"
 check "and leaves the record as it was" "[ \"\$(cat '$R/.hook-tests')\" = \"\$before4\" ]" "$(cat "$R/.hook-tests")"
 
+printf ': lost\n' > "$R/payload/hooks/lib/ts-lost.sh"
+printf '#!/usr/bin/env bash\necho e >> "%s/runs"\n. "$(dirname "$0")/lib/ts-lost.sh"\necho "SUITE-RESULT passed=1 failed=0"\n' "$T" > "$R/payload/hooks/test-ts-e.sh"
+chmod +x "$R/payload/hooks/test-ts-e.sh"; commit seven
+out5a="$(ts_pull)"
+check "(fixture) a pull bringing suite e and the library it loads runs e alone" "[ \"\$(ran)\" = 'e ' ]" "ran: $(ran)
+$out5a"
+rm -f "$R/payload/hooks/lib/ts-lost.sh"
+ts_pull > /dev/null
+check "(fixture) the library is gone from this Mac while the config still lists it" \
+  "[ ! -e '$H/hooks/lib/ts-lost.sh' ] && git -C '$R' ls-files | grep -q 'lib/ts-lost.sh'"
+printf ': b, once more\n' > "$R/payload/hooks/ts-b.sh"
+out5="$(ts_pull)"
+check "a pull that cannot read a library a suite loads runs every suite (#5690)" "[ \"\$(ran)\" = 'a b c d e ' ]" "ran: $(ran)
+$out5"
+check "and the record says which suite and which library (#5690)" \
+  "head -1 '$R/.hook-tests' | grep -q '	scope=all	scope_why=.*test-ts-e.sh.*lib/ts-lost.sh'" "$(head -1 "$R/.hook-tests")"
+
 echo ""
 echo "PASS=$pass FAIL=$fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

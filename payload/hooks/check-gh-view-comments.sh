@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse `gh issue view --comments` and `gh pr view --comments` as text, which in a
 # Bash call prints only part of the thread, or nothing at all (claude-config#2891).
 #
@@ -25,9 +26,6 @@
 # being off is never silent (L98, lib/hook-notice.sh, #1912).
 
 payload="$(cat)"
-# Nearly every Bash call names no comments flag at all: answer those before anything loads. A
-# word written across a backslash and line break is in the payload in two pieces, so a payload
-# that holds that pair, by any way JSON spells it, is not answered here (claude-config#3739).
 named_whole() { case "$payload" in *--comments*|*-c*) ;; *) return 1 ;; esac; case "$payload" in *view*) ;; *) return 1 ;; esac; }
 # A pair of braces the shells expand makes either word in a payload that holds it nowhere (`gh pr
 # {-R=o/x,vi}ew 7 --comments`, claude-config#5178), so a payload holding one is read. Which

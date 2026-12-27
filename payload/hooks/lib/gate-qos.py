@@ -1,6 +1,7 @@
-"""The Slack drafts gate's scheduling priority (claude-config#2918), loaded by slack_drafts_only_gate.py.
+"""The Slack drafts gate's scheduling priority (claude-config#2918), loaded by slack_drafts_only_gate.py,
+and the screenshot guard's (claude-config#5658), loaded by screenshot_window_gate.py.
 
-WHY. The gate judges a call within an 11 second budget. On 2026-11-16, on the personal MacBook (8
+WHY. The drafts gate judges a call within an 11 second budget. On 2026-11-16, on the personal MacBook (8
 performance cores, 4 efficiency cores), a cold judgement of `bash tests/test-claude-sync.sh` took 4.2
 to 4.5 s on the performance cores, even beside other sessions' full suites, and 11.2 to 11.8 s on the
 efficiency cores, where 2 of 4 runs passed the budget and the call was refused. Claude Code starts
@@ -24,8 +25,8 @@ after both calls. So the level is never taken from what was asked: it is read ba
 (proc_pidinfo, PROC_PIDTHREADID64INFO) and reported as it is.
 
 Nothing here may stop the gate judging: every failure is reported in the line raise_qos returns, which
-the gate traces and puts in a refusal for running out of time, and the judgement goes on at whatever
-level it has. That holds for loading this file too, which the gate does as it starts: a python3 built
+the drafts gate traces and puts in a refusal for running out of time (the screenshot guard drops it and
+records nothing), and the judgement goes on at whatever level it has. That holds for loading this file too, which the gate does as it starts: a python3 built
 without _ctypes has no ctypes to import, and with the import outside any try the gate failed there
 before judging anything (claude-config#3151). So the import's failure is kept (NO_CTYPES) and said
 by raise_qos like any other.

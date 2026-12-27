@@ -2750,25 +2750,39 @@ const heldSaid = (holds: readonly Hold[]): string => {
   return [...(blocks.length ? [`${blocks.join(' ')}${again ? ' Then send the same merge again.' : ''}`] : []), ...notes, ...unplaced, ...maybes].join(' ').replace(/\n /g, '\n')
 }
 
-/**
- * A command judged before it runs: the refusal that holds it, or the merges to size once it has
- * returned. `agent` is whether the call is an agent's, which can claim no offer. Never throws:
- * where the guard cannot judge, the merge is not held and Dan is told.
- */
+type LineCommand = Awaited<ReturnType<EngineInterface['modkit']['pipeline']>>[number]
+type LineRead = { cwd: string; line: LineCommand[]; merges: Map<LineCommand, MergeCommand> } | { err: unknown }
+
+async function mergesRead($: EngineInterface, command: string): Promise<LineRead> {
+  try {
+    const cwd = await $.session.cwd()
+    const home = (await $.env.get('HOME')) ?? ''
+    const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
+    const merges = new Map<LineCommand, MergeCommand>()
+    for (const c of line) {
+      const seen = setsOnly(c) ? undefined : await mergeOf($, c)
+      if (seen !== undefined) merges.set(c, seen)
+    }
+    return { cwd, line, merges }
+  } catch (err) {
+    return { err }
+  }
+}
+
 async function mergeJudged($: EngineInterface, callId: unknown, command: string, agent: boolean): Promise<{ deny?: string; after: After[] }> {
   const after: After[] = []
   const judged = await step($, 'judge a merge before it ran', 'the merge was not held', async (): Promise<{ deny?: string; after: After[] }> => {
+    const said = await mergesRead($, command)
+    if ('merges' in said && said.merges.size === 0) return { after }
     const { jobs, passes, broken, handedUnread, keys } = await standing($)
     if (!jobs.length && !broken.length && !handedUnread.count && !keys.some(k => k.startsWith(OFFER_PREFIX))) return { after }
-    const cwd = await $.session.cwd()
-    const home = (await $.env.get('HOME')) ?? ''
+    if ('err' in said) throw said.err
+    const { cwd, line, merges: found } = said
     const holds: Hold[] = []
     const heldFor = new Set<string>()
     let merges = 0
-    // The stored offers are read once, and only for a command that reads as a merge.
     let unnamed: Unnamed | undefined
     let offersUnread: Unread = { count: 0, why: '' }
-    const line = await $.modkit.pipeline({ command, cwd, home, assignments: true })
     const set = line.filter(setsValues).flatMap(c => c.words)
     // The shell hands a command only what was set before it, so the repository GH_REPO names is
     // read from the settings before the command only, for one that cannot be read too. Only the
@@ -2778,9 +2792,7 @@ async function mergeJudged($: EngineInterface, callId: unknown, command: string,
     let sets: boolean | undefined
     for (const c of line) {
       if (setsValues(c)) setBefore.push(...c.words)
-      // It runs nothing, and mod-kit reads a value ending in the helper's file as a run of the helper.
-      if (setsOnly(c)) continue
-      const seen = await mergeOf($, c)
+      const seen = found.get(c)
       if (seen === undefined) continue
       // The command's own setting comes after the line's, so it is the one that wins.
       const stated = await envRepo($, [...setBefore, ...(c.env ?? [])])
