@@ -76,11 +76,6 @@ export const scope: { name: string; register: Register } = {
       const scopeModes = { isAway: async () => ask('isAway'), isAsleep: async () => ask('isAsleep'), sleepNote: async (note: unknown) => ask('sleepNote', note) }
       return { ...built, scopeModes } as typeof built
     })
-    // The morning picker scope modes keeps in its own state, which only it can write.
-    on('command.run', { command: 'keep-morning' }, async ($, e) => {
-      await $.state.set({ plugin: 'scope-modes', key: 'morningPicker' } as never, JSON.parse(e.args) as never)
-      return { text: 'kept' }
-    })
   },
 }
 export const live: { name: string; register: Register } = {

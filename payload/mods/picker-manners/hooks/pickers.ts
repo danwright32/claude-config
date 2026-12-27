@@ -3,7 +3,6 @@
 import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
-import { MORNING_QUESTIONS } from './mod-kit/morningpicker.ts'
 import { NEEDS, isNeedsKind, isRisk, untrueReason } from './mod-kit/needsdan.ts'
 
 /**
@@ -76,13 +75,13 @@ export const PREFILLED = 'Ask Dan without answers already filled in: only his ch
 export const prefilled = (answers: unknown): boolean =>
   answers !== undefined && (typeof answers !== 'object' || answers === null || Object.keys(answers).length > 0)
 
-/**
- * Why a question is not asked, or undefined when it is. Read by Claude as the call's refusal.
- * `morning` is whether the call is, to the letter, the morning picker scope modes built (#4561):
- * the one call that holds more than one question, up to what the dialog takes.
- */
-export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; source: string | undefined; morning?: boolean }): string | undefined => {
-  if (questions.length < 1 || questions.length > (ctx.morning === true ? MORNING_QUESTIONS : 1)) return 'Ask one question per call: Dan answers pickers one at a time.'
+export const MORNING_CHANGED =
+  'This is not the morning picker scope modes built, to the letter, or that picker was already answered, so nothing was asked and its rows are still owed to Dan. Call mcp__scope-modes__morning_picker with nothing in it and ask with exactly the input it hands back.'
+export const morningUnread = (why: string): string =>
+  `Whether this is the morning picker scope modes built could not be read (${why}), so nothing was asked and its rows are still owed to Dan. Send the same call once more, and if this is said again call mcp__scope-modes__morning_picker with nothing in it and ask with exactly the input it hands back.`
+
+export const refusal = (questions: readonly unknown[], ctx: { quiet: boolean; source: string | undefined }): string | undefined => {
+  if (questions.length !== 1) return 'Ask one question per call: Dan answers pickers one at a time.'
   if (ctx.quiet && ctx.source === 'next-issue') return 'Dan turned off next issue pickers for this session (/pickers on brings them back). Give the suggestions as a plain list instead.'
   return undefined
 }
