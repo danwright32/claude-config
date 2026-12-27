@@ -135,7 +135,8 @@ merge-pinned-elsewhere. The screenshots check (#2516, screenshots.py) has its ow
 screenshots.mode and reported under "screenshots": screenshots-missing, screenshots-malformed,
 screenshots-receipt-unreadable, screenshots-edited, screenshots-stale, screenshots-missing-shot,
 screenshots-bad-link, screenshots-github-unreadable, screenshots-public-not-synthetic,
-screenshots-link-unresolved.
+screenshots-link-unresolved, screenshots-owed (the record judged for an area says its pictures are
+owed, which record render writes where they were not all listed and published, #5632).
 """
 
 import copy
@@ -932,6 +933,7 @@ class _Verdict:
         if how == "older" and not self.still_describes(areas, name, rec, pr_files, final):
             return
         self.attempted.add(name)
+        self.pictures_owed(name, rec, at)
         if not rec["passed"]:
             edits, why = rewritten(rec)
             settled = settled_by_its_note(rec)
@@ -1505,9 +1507,12 @@ class _Verdict:
                         " refuse it:\n" + lines
             elif self.pictures_refuse():
                 decision = "refuse"
-                text += "\nRefusing to merge until this pull request's body carries its screenshots (screenshots.mode" \
+                until = ("while a run record of this pull request says its pictures are owed"
+                         if all(p["kind"] == "screenshots-owed" for p in sh["problems"])
+                         else "until this pull request's body carries its screenshots")
+                text += "\nRefusing to merge %s (screenshots.mode" \
                         " is block in %s on %s):\n%s\nDeliberate override: ALLOW_NO_SCREENSHOTS=1 <the same command>." % (
-                            v.AREAS_PATH, self.where, lines)
+                            until, v.AREAS_PATH, self.where, lines)
             else:
                 text += "\nScreenshots, warn mode (screenshots.mode is warn in %s on %s), so they do not refuse this" \
                         " merge. In block mode it would be refused:\n%s" % (v.AREAS_PATH, self.where, lines)
@@ -1581,6 +1586,21 @@ class _Verdict:
                                         "no answer from GitHub was recorded for %s at %s, so whether its pictures"
                                         " exist cannot be told. %s" % (want["folder"], want["commit"][:7], AGAIN)})
         self.shots = out
+
+    def pictures_owed(self, name, rec, at):
+        owed = (rec.get("pictures") or {}).get("owed")
+        if not owed:
+            return
+        what = []
+        if owed["not_listed"]:
+            what.append("%d of its %d head pictures were not among its screenshots" % (
+                len(owed["not_listed"]), rec["pictures"]["due"]))
+        if not owed["published"]:
+            what.append("no %s section was written from its run" % shots.HEADING)
+        self.shots["problems"].append({"kind": "screenshots-owed", "area": name, "message": (
+            "%s says the pictures of %s are owed (%s): %s. Once they are taken and the section is written (run_session.py"
+            " compare), render the record again without `pictures_owed` (verification.py record render) and post it"
+            % (at, name, " and ".join(what), owed["why"].strip().rstrip(".")))})
 
     def changed_since(self, q, areas, touched, pr_files, final):
         """The pull request's own files changed since the pictures at `q.sha`, None when not yet

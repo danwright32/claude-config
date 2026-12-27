@@ -33,7 +33,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `commands.stop` | The project's own cleanup (containers, a seeded database). Run before serve's process group is stopped. |
 | `commands.drive` | The project's drive helper. Called with the arguments the runner passes, and with `VERIFICATION_URL` (when the run serves), `VERIFICATION_AREA`, `VERIFICATION_WORKTREE` and `VERIFICATION_RECEIPT_DIR` set; it saves screenshots into `VERIFICATION_RECEIPT_DIR`. |
 | `commands.stamp` | Optional. Prints the commit the SERVED build reports (a `/__build` route, a footer). Recorded as the receipt's `build_stamp`; the merge check wants it to equal the head SHA. |
-| `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). |
+| `commands.native_shot` | Required when any screen is native, else absent. Runs the offscreen test that photographs one native screen, from the checkout root, with the shot named in `VERIFICATION_SHOT_*` (below). The drive helper is handed it in `VERIFICATION_NATIVE_SHOT`, from the run's own copy of areas.json. |
 | `timeouts` | Optional seconds: `ready_s` 300, `ready_interval_s` 2, `max_run_s` 3600 (the run's deadline, longer than `ready_s`), `stop_s` 60, `egress_s` 30 (how long each of the egress monitor's canaries may take to show up, at the start and at the end), `setup_s` 600 (how long `commands.setup` may run before it is ended and the run with it). |
 | `egress` | Optional `{"allow": [<host>, ...], "setup_allow": [<host>, ...], "method": "measure"}`. `allow` is the hosts serve and the drive helper may reach during a run, as bare host names or IP addresses (no scheme, port, path or wildcard). `127.0.0.1`, `localhost` and `::1` are always allowed, and by default nothing else is. A run's egress verdict is `clean` only when nothing outside this list was reached. `setup_allow`, written the same way, is the hosts `commands.setup` may reach and nothing else may; it is refused (`areas-setup-allow-no-setup`) where there is no setup command. A package registry belongs on `setup_allow`, never on `allow`. `method` is how the run's egress is judged: `measure`, which is what a project that names none gets, or `refuse` (The egress method, below). Any other value is refused (`areas-bad-egress-method`), and so is `refuse` with a host on either list that is not this machine (`areas-refuse-outside-host`, naming the host). |
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
@@ -100,6 +100,7 @@ result, a note or a check's text, is refused as `record-edited` (claude-config#1
              {"id": "C2", "text": "...", "result": "fail", "note": "...", "blame": "code"}],
   "done_when": [{"id": "D1", "text": "<from the PR body>", "result": "pass", "note": "..."}],
   "screenshots": ["invoices-C1-list.png"],
+  "pictures": {"due": 8, "owed": {"why": "<one line>", "not_listed": ["<a head picture>"], "published": false}},
   "guide_edits": [{"check_id": "C3", "old": "<from the guide>", "new": "...", "why": "..."}],
   "guide_from": "<the base commit whose guide judged it, 40 hex, or null>",
   "proposed": [{"id": "C2", "old": "<the base's text>", "new": "<this branch's>", "result": "pass", "note": "..."}]
@@ -112,6 +113,13 @@ valid record, with `passed` derived (every check and every done when item passed
 block with its problems, and with `--sha` the records made at that head. Exit 3 means no record,
 4 a malformed one, 6 none at that SHA. Keys it does not know are ignored, so a later additive
 field never breaks it; a different major schema is refused by name.
+
+`pictures` is render's own count, never the draft's (claude-config#5632): `due` is how many head
+pictures the run's record says the area owes, and `owed` is null, or says why the area's pictures
+are owed, which of them the record's `screenshots` leaves out and whether the `## Screenshots`
+section was written from the run (Screenshots, below). A record without the key is of a run from
+before pictures were counted: it says nothing of them and reads as it always did. A `pictures`
+that does not read makes the record malformed (`record-bad-pictures`), never one that owes none.
 
 The receipt is written only by `run_session.py`, at
 `~/.claude-verification/receipts/<receipt id>/receipt.json` (`VERIFICATION_HOME` moves it). It is
@@ -531,8 +539,8 @@ How much of a file in the receipt folder is read at all is held to a limit too (
 one read every reader shares, `verification.read_capped`. The end of a log reads only its last
 4096 bytes. Anything read whole has a limit, and a file past it is refused by its name and size,
 unread: a picture past 16 MiB (`screenshots-picture-too-large`), a receipt beside the run past
-1 MiB (refused as `receipt-disagrees`), and, in `shoot_native.py`, an `areas.json` past 1 MiB or
-a row count past 1 KiB. A test in `test_receipt_folder.py` reads the harness and `shoot_native.py`
+1 MiB (refused as `receipt-disagrees`), and, in `shoot_native.py`, a row count past 1 KiB (it
+reads no `areas.json` there at all, claude-config#5598). A test in `test_receipt_folder.py` reads the harness and `shoot_native.py`
 and fails, naming the file and line, on any read of a receipt folder file outside that one read,
 or on a limit handed to it that is not one of the limits the test lists, each with its basis:
 measured from kept runs, fixed by the file's format, or chosen where there was nothing to measure.
@@ -887,7 +895,8 @@ The main session:
 4. Brief it with the text below, filled in. Read its hand back; for each failing check, act on its
    blame, and for each unreached one on what stopped the run, as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
    pull request's description is not known to hold this run's pictures: act on the refusal's own
-   words, as Screenshots below says.
+   words, as Screenshots below says. Where a record says its pictures are owed, that section's
+   last paragraph says how a record that owes none replaces it.
 
 The runner's brief:
 
@@ -945,8 +954,16 @@ The runner's brief:
 >    Render refuses a running receipt, a check list that is not the guide's, done when items that
 >    are not the PR's, a proposed check with no result, a missing screenshot and a guide blame with
 >    no edit; fix the draft, never the guide.
+>    An area's `screenshots` names every picture its record rests on: your own, and every head
+>    picture step 5 shot for it (the `name` of each `head` entry step 5 listed). Render reads from
+>    the run's own record which head pictures each area owes and whether step 7 wrote the section,
+>    and refuses a draft that leaves one of them out (`render-pictures-left-out`) or whose run
+>    wrote no section (`render-pictures-unpublished`). Where the pictures cannot all be shot and
+>    written, because step 7 was refused or because `stop` exited non zero and it never ran, add
+>    `"pictures_owed": "<one line saying what stopped them>"` to that area: the record then says
+>    its pictures are owed, and the merge check reports it. Never add it where nothing is owed.
 > 9. Hand back: the receipt id, the comment's URL, each failing check with its blame and note, each
->    unreached one with what stopped you, and
+>    unreached one with what stopped you, each area whose record says its pictures are owed, and
 >    for the pictures of step 7 what it printed or its refusal word for word.
 
 ### Screenshots, when a touched area declares screens
@@ -965,7 +982,9 @@ the runner's brief are these, in the same run:
    Playwright library, so a web project's helper can hand `screenshot` to it. A native screen is
    called as `screenshot-native <test> <frame> <width> <light|dark> <file.png> <min rows>`, and
    [scripts/shoot_native.py](scripts/shoot_native.py) does exactly that: it runs
-   `commands.native_shot` in the worktree with `VERIFICATION_SHOT_TEST`, `_FRAME`, `_WIDTH`,
+   `commands.native_shot`, which `run_session.py drive` hands it in `VERIFICATION_NATIVE_SHOT`
+   from the run's own copy of areas.json and never from a file in the receipt folder, where the
+   served app can write (claude-config#5598). It runs it in the worktree with `VERIFICATION_SHOT_TEST`, `_FRAME`, `_WIDTH`,
    `_HEIGHT` (900), `_THEME`, `_FILE`, `_ROWS_FILE` and `_MIN_ROWS` set, each also with the
    `TEST_RUNNER_` prefix xcodebuild passes into a test. The app's test draws that frame offscreen
    (a window ordered back outside every display, never front), writes the PNG to `_FILE` and the
@@ -1043,6 +1062,21 @@ What the write holds to:
   owed: run the command again.
 - `screenshots.py publish` and `screenshots.py render` remain, for reading a manifest or a
   description before anything is written: neither one edits the pull request's description.
+
+A record cannot leave the pictures out (claude-config#5632). `run_session.py start` keeps, in the
+run's own record as `pictures_due`, the head pictures each of its areas owes: the ones
+`screenshots.py shots` lists for it from the base's areas.json. `record render` holds a draft to
+them. An area's pictures are all there when its `screenshots` names every one of them and the
+run's record shows the section written (`screenshots_section`). Otherwise the draft either says
+why in that area's `pictures_owed`, one line, or is refused: `render-pictures-left-out` names the
+head pictures the list lacks, and `render-pictures-unpublished` says what the record shows of the
+write. A `pictures_owed` where nothing is owed is refused too (`render-pictures-not-owed`), and
+so is a run record that does not say what is owed in a way that reads (`render-pictures-unknown`).
+A record rendered with `pictures_owed` says "pictures owed" in its area's heading, with the reason
+under it, and the merge check reports it under the pictures check as `screenshots-owed` for as
+long as it is the record judged, whatever the description holds by then. So once the pictures are
+taken and the section is written, the main session takes `pictures_owed` out of the runner's
+draft, renders it again and posts the new record.
 
 If the runner ends without stopping, `run_session.py stop <receipt id>` from the main session
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
@@ -1301,7 +1335,9 @@ render, stale (taken before a later change of the pull request's own to a pictur
 back a change the pictures show included; whose change a file of a pictured area was is told by
 the rules a run record is held to, so a merge of the base branch alone does not make them stale,
 claude-config#3838), linking a file the branch does not
-hold, or showing pictures of a seed not declared synthetic in a public repository. In `warn` the
+hold, or showing pictures of a seed not declared synthetic in a public repository. A run record
+that says its area's pictures are owed is reported here too, as `screenshots-owed` with the
+record's reason, until a record that owes none is posted (claude-config#5632). In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;
 the screenshot kinds are added to the warn tally. The block switch is present and off: a project
 moves to `"screenshots": {"mode": "block"}` once warn has been seen working for a week

@@ -884,6 +884,41 @@ class RecordParseTests(unittest.TestCase):
             v.parse_comment("just prose\n")
         self.assertEqual(kinds_of(cm.exception), ["record-none"])
 
+    OWED = {"why": "stop exited 1, so no base run was taken", "not_listed": ["invoices__list__head__1440__dark.png"],
+            "published": False}
+
+    def test_a_record_from_before_pictures_were_counted_still_reads(self):
+        rec = good_record()
+        self.assertNotIn("pictures", rec)
+        out = v.parse_comment(comment_with(rec))
+        self.assertEqual(out["invalid"], [])
+        self.assertNotIn("pictures", out["records"][0])
+
+    def test_a_record_reads_with_what_it_says_of_its_pictures(self):
+        for said in ({"due": 0, "owed": None}, {"due": 4, "owed": None}, {"due": 4, "owed": self.OWED},
+                     {"due": 4, "owed": dict(self.OWED, not_listed=[], published=False)},
+                     {"due": 4, "owed": self.OWED, "a later key": 1}):
+            with self.subTest(pictures=said):
+                out = v.parse_comment(comment_with(good_record(pictures=said)))
+                self.assertEqual(out["invalid"], [])
+                self.assertEqual(out["records"][0]["pictures"], said)
+
+    def test_a_record_whose_pictures_do_not_read_is_malformed_and_never_one_that_owes_none(self):
+        owed = self.OWED
+        for bad in (None, 3, "owed", [], {}, {"due": 4}, {"owed": None}, {"due": -1, "owed": None},
+                    {"due": "4", "owed": None}, {"due": True, "owed": None}, {"due": 4, "owed": "stop failed"},
+                    {"due": 4, "owed": {}}, {"due": 4, "owed": False}, {"due": 0, "owed": owed},
+                    {"due": 4, "owed": dict(owed, why="")}, {"due": 4, "owed": dict(owed, why="two\nlines")},
+                    {"due": 4, "owed": dict(owed, why="x" * (v.NOTE_MAX + 1))},
+                    {"due": 4, "owed": dict(owed, not_listed="a.png")}, {"due": 4, "owed": dict(owed, not_listed=["../a"])},
+                    {"due": 4, "owed": dict(owed, not_listed=["a.png"] * 5)},
+                    {"due": 4, "owed": dict(owed, published="no")}, {"due": 4, "owed": dict(owed, published=None)},
+                    {"due": 4, "owed": dict(owed, not_listed=[], published=True)}):
+            with self.subTest(pictures=bad):
+                out = v.parse_comment(comment_with(good_record(pictures=bad)))
+                self.assertEqual(out["records"], [])
+                self.assertEqual([e[0] for e in out["invalid"][0]["errors"]], ["record-bad-pictures"])
+
     def test_malformed_json_is_reported_not_skipped(self):
         out = v.parse_comment(comment_with(good_record(), raw='{"schema": "verification-run/1",'))
         self.assertEqual(len(out["records"]), 1)
@@ -1524,6 +1559,121 @@ class RenderTests(unittest.TestCase):
         stopped_receipt(self.home)
         self.refused(self.draft(screenshots=["C2-missing.png"]), "render-screenshot-missing")
 
+    DUE = ["invoices__list__head__%d__%s.png" % (w, t) for w in (1440, 1280) for t in ("light", "dark")]
+    WRITTEN = {"written": True, "kind": None, "detail": None, "repo": "o/app", "pr": 7, "base_receipt": "x"}
+    REFUSED = {"written": False, "kind": "screenshots-missing-shot", "detail": "these pictures are not files"}
+
+    def run_owing(self, section=None, shot=DUE, **over):
+        said = {} if section is None else {"screenshots_section": section}
+        rdir = stopped_receipt(self.home, pictures_due={"invoices": self.DUE}, **said, **over)
+        for name in shot:
+            write(os.path.join(rdir, name), "png")
+
+    def record(self, body):
+        out = v.parse_comment(body, sha=SHA)
+        self.assertEqual(out["invalid"], [])
+        return out["matching"][0]
+
+    def problems(self, draft):
+        with self.assertRaises(v.VerificationError) as cm:
+            self.render(draft)
+        return cm.exception.problems
+
+    def test_a_draft_that_lists_none_of_the_pictures_its_area_owes_is_refused(self):
+        self.run_owing(self.WRITTEN)
+        for listed in ([], ["C1-list.png"], ["C1-list.png"] + self.DUE[:3]):
+            with self.subTest(listed=len(listed)):
+                found = self.problems(self.draft(screenshots=listed))
+                self.assertEqual([k for k, _ in found], ["render-pictures-left-out"], found)
+                said = found[0][1]
+                for name in self.DUE:
+                    self.assertEqual(name in said, name not in listed, said)
+                self.assertIn("invoices", said)
+                self.assertIn("pictures_owed", said)
+        self.assertFalse(os.path.exists(os.path.join(kept_dir(self.home), "rendered.jsonl")),
+                         "a refused draft left a fingerprint a record could pass by")
+
+    def test_pictures_that_were_shot_and_never_published_are_refused(self):
+        listed = ["C1-list.png"] + self.DUE
+        for what, section, word in (("no write was tried", None, "run_session.py compare"),
+                                    ("the write was refused", self.REFUSED, "screenshots-missing-shot")):
+            with self.subTest(section=what):
+                self.run_owing(section)
+                found = self.problems(self.draft(screenshots=listed))
+                self.assertEqual([k for k, _ in found], ["render-pictures-unpublished"], found)
+                self.assertIn(word, found[0][1])
+                self.assertIn("pictures_owed", found[0][1])
+
+    def test_pictures_neither_listed_nor_published_are_refused_for_both(self):
+        self.run_owing(None)
+        found = self.problems(self.draft(screenshots=[]))
+        self.assertEqual(sorted(k for k, _ in found), ["render-pictures-left-out", "render-pictures-unpublished"])
+
+    def test_a_draft_that_says_why_pictures_are_owed_renders_a_record_that_says_so(self):
+        why = "stop exited 1 on a Node module type warning, so no base run was taken"
+        cases = (("shot and never published", None, self.DUE, ["C1-list.png"] + self.DUE, [], False),
+                 ("published and not listed", self.WRITTEN, self.DUE, [], self.DUE, True),
+                 ("neither", self.REFUSED, [], ["C1-list.png"], self.DUE, False))
+        for what, section, shot, listed, not_listed, published in cases:
+            with self.subTest(case=what):
+                self.run_owing(section, shot=shot)
+                body = self.render(self.draft(screenshots=listed, pictures_owed=why))
+                rec = self.record(body)
+                self.assertEqual(rec["pictures"], {"due": 4, "owed": {"why": why, "not_listed": not_listed,
+                                                                      "published": published}})
+                self.assertEqual(rec["screenshots"], listed)
+                heading = next(l for l in body.splitlines() if l.startswith("### invoices"))
+                self.assertIn("pictures owed", heading)
+                self.assertIn(why, body.split("```verification-run")[0])
+
+    def test_every_owed_picture_listed_and_published_renders_a_record_that_owes_none(self):
+        self.run_owing(self.WRITTEN)
+        body = self.render(self.draft(screenshots=["C1-list.png"] + self.DUE))
+        self.assertEqual(self.record(body)["pictures"], {"due": 4, "owed": None})
+        self.assertNotIn("owed", body.split("```verification-run")[0])
+
+    def test_an_area_that_owes_no_pictures_renders_as_it_did(self):
+        stopped_receipt(self.home, pictures_due={"invoices": []})
+        body = self.render(self.draft(screenshots=[]))
+        self.assertEqual(self.record(body)["pictures"], {"due": 0, "owed": None})
+        self.assertNotIn("owed", body.split("```verification-run")[0])
+
+    def test_pictures_owed_is_refused_where_nothing_is_owed(self):
+        stopped_receipt(self.home, pictures_due={"invoices": []})
+        self.refused(self.draft(pictures_owed="none were taken"), "render-pictures-not-owed")
+        self.run_owing(self.WRITTEN)
+        self.refused(self.draft(screenshots=["C1-list.png"] + self.DUE, pictures_owed="none were taken"),
+                     "render-pictures-not-owed")
+
+    def test_a_reason_pictures_are_owed_is_one_line_of_a_note_at_most(self):
+        self.run_owing(None)
+        for bad in ("", "   ", "two\nlines", "x" * (v.NOTE_MAX + 1), 3, ["why"], {"why": "x"}, True):
+            with self.subTest(reason=bad):
+                self.refused(self.draft(screenshots=["C1-list.png"] + self.DUE, pictures_owed=bad), "render-bad-draft")
+
+    def test_a_run_whose_record_names_no_pictures_due_renders_a_record_that_says_nothing_of_them(self):
+        stopped_receipt(self.home)
+        self.assertNotIn("pictures", self.record(self.render(self.draft())))
+        self.refused(self.draft(pictures_owed="none were taken"), "render-pictures-not-owed")
+
+    def test_what_the_runs_record_says_of_its_pictures_is_refused_when_it_does_not_read(self):
+        for bad in (None, 3, "x", [], {"clients": []}, {"invoices": None}, {"invoices": "a.png"},
+                    {"invoices": ["../a.png"]}, {"invoices": [3]}, {"invoices": [self.DUE[0], self.DUE[0]]}):
+            with self.subTest(pictures_due=bad):
+                stopped_receipt(self.home, pictures_due=bad)
+                self.refused(self.draft(), "render-pictures-unknown")
+        for bad in (3, "yes", [], {"written": "yes"}, {"written": 1}, {"kind": None}):
+            with self.subTest(screenshots_section=bad):
+                self.run_owing(bad)
+                found = self.problems(self.draft(screenshots=["C1-list.png"] + self.DUE))
+                self.assertEqual([k for k, _ in found], ["render-pictures-unpublished"], found)
+
+    def test_a_refusal_quotes_a_fixed_size_of_what_the_run_recorded_of_the_write(self):
+        self.run_owing({"written": False, "kind": "k" * 5000, "detail": "d\x1b[2J" * 5000})
+        said = self.problems(self.draft(screenshots=["C1-list.png"] + self.DUE))[0][1]
+        self.assertLess(len(said), 1500)
+        self.assertNotIn("\x1b", said)
+
     def test_area_must_be_one_the_run_served(self):
         stopped_receipt(self.home)
         self.refused(self.draft(area="clients"), "render-area-not-in-run")
@@ -1592,6 +1742,30 @@ class WrongTypeSweepTests(unittest.TestCase):
             body = "## Done when\n- The list loads\n"
             found = self.crashes(case.draft(), lambda d: v.render_comment(d, home=home, transcripts=tr, pr_body=body))
             self.assertEqual(found, [])
+
+    def test_records_that_say_pictures_are_owed(self):
+        rec = good_record(pictures={"due": 4, "owed": RecordParseTests.OWED})
+        self.assertEqual(self.crashes(rec, lambda r: v.parse_comment(comment_with(r), sha=SHA)), [])
+
+    def test_drafts_and_records_of_a_run_that_owes_pictures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, tr = os.path.join(tmp, "home"), os.path.join(tmp, "tr")
+            nonce = v.new_nonce()
+            transcript(os.path.join(tr, "p/s/subagents/agent-a1b2.jsonl"), "brief " + nonce, "a1b2")
+            case = RenderTests("test_a_missing_receipt")
+            case.nonce = nonce
+            body = "## Done when\n- The list loads\n"
+            said = {"pictures_due": {"invoices": RenderTests.DUE}, "screenshots_section": RenderTests.REFUSED}
+            stopped_receipt(home, **said)
+            draft = case.draft(pictures_owed="stop exited 1, so no base run was taken")
+            call = lambda d: v.render_comment(d, home=home, transcripts=tr, pr_body=body)  # noqa: E731
+            self.assertIn("pictures owed", call(draft))
+            self.assertEqual(self.crashes(draft, call), [])
+
+            def with_record(rec):
+                stopped_receipt(home, **(rec if isinstance(rec, dict) else {}))
+                return call(draft)
+            self.assertEqual(self.crashes(said, with_record), [])
 
     def test_areas(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1695,6 +1869,17 @@ class SkillDocTests(unittest.TestCase):
             self.assertFalse(gone in brief, "the runner's brief still has the base run done by hand: %r" % gone)
         for gone in ("gh pr edit", "screenshots.py render --manifest"):
             self.assertFalse(gone in run, "RUN still tells somebody to run %r by hand" % gone)
+
+    def test_the_runners_brief_says_how_a_draft_answers_for_the_pictures_its_areas_owe(self):
+        start = self.text.index("\n## RUN")
+        brief = " ".join(l[1:].strip() for l in self.text[start:].splitlines() if l.startswith(">"))
+        for phrase in ('"pictures_owed"', "every head picture step 5 shot", "render-pictures-left-out",
+                       "render-pictures-unpublished"):
+            self.assertTrue(phrase in brief, "the runner's brief does not say %r, and the runner reads nothing else"
+                            % phrase)
+        run = " ".join(self.text[start:self.text.index("\n## ", start + 1)].split())
+        for phrase in ("pictures_due", "screenshots-owed", "VERIFICATION_NATIVE_SHOT"):
+            self.assertTrue(phrase in run, "RUN does not say %r" % phrase)
 
     def test_the_optional_serve_settings_and_their_refusals_are_documented(self):
         for phrase in ("areas-serve-incomplete", "areas-web-needs-serve", "every area is native"):
