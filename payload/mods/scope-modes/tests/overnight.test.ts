@@ -23,6 +23,7 @@ const look: Look = {
   repoOf: async dir => under(REPOS, dir),
   isPrimary: async dir => under(PRIMARY, dir),
   branchMerged: async () => false,
+  spareBranch: async () => null,
 }
 
 // A word read as a command line of its own, by the same reader (#1132).
