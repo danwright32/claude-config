@@ -330,10 +330,10 @@ struct Broken: CustomTestStringConvertible, Sendable {
         #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
       }
     }
-    // Every list frame, the Settings window's two frames, the frame of the menu bar alone and the
+    // Every list frame, the Settings window's eight frames, the frame of the menu bar alone and the
     // frame of the marked item, in the design's order.
-    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28", "f29"].contains(id) || listFrames.contains { $0.id == id } })
-    #expect(built.count == listFrames.count + 4)
+    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28", "f29"].contains(id) || editFrames.contains { $0.id == id } || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + editFrames.count + 4)
   }
 
   // The frame of the Settings window just after a press that could not be saved, as the score draws
@@ -348,6 +348,23 @@ struct Broken: CustomTestStringConvertible, Sendable {
     #expect(words.count == 2, "the red sentence is drawn \(words.count) times: \(words)")
     #expect(try fixture.facts(for: "f28").settings?.rows.filter(\.notSaved).map(\.name) == ["Personal"])
     #expect(try fixture.facts(for: "f28").settings?.rows.filter { !$0.on }.map(\.name) == ["Personal"], "the switch that could not be saved is not where it was")
+  }
+
+  @Test func theFramesOfRenamingAndDeletingDrawTheAppsOwnStatesAtTheHeightsTheAppGivesThem() throws {
+    let plain = try #require(design.frameSizes["f19"])
+    let models = try editFrames.map { try #require(try fixture.facts(for: $0.id).settings) }
+    for (frame, model) in zip(editFrames, models) {
+      let taller = try Theme.allCases.map { theme in
+        try Picture.draw(SettingsView(model: model, theme: theme).environment(\.fieldsDrawnStill, true), scale: 1).height - Int(SettingsMetrics.height(rows: model.rows.count))
+      }
+      let size = try #require(design.frameSizes[frame.id])
+      #expect(Int(size.height - plain.height) == taller.reduce(0, +), "\(frame.id) is \(size.height) tall, and the app's two windows take \(taller) more than at rest")
+    }
+    #expect(models.map { $0.rows.compactMap(\.renaming).map(\.save) } == [["Save"], ["Saving\u{2026} 3 s"], ["Save"], [], [], []])
+    #expect(models.map { $0.rows.compactMap(\.says) } == [[], [], [.emailRefused], [], [], []])
+    #expect(models.map { $0.sheet?.title } == [nil, nil, nil, "Delete Archive?", "Delete Archive?", "Delete Archive?"])
+    #expect(models.map { $0.sheet?.underWay } == [nil, nil, nil, nil, "Deleting\u{2026} 4 s", nil])
+    #expect(models.map { $0.sheet?.failed } == [nil, nil, nil, false, false, true])
   }
 
   // The frame of the menu bar alone, as the score draws the app's side of it, one pixel a point: on
@@ -469,7 +486,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 29)
+    #expect(design.frameIDs.count == 35)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 
