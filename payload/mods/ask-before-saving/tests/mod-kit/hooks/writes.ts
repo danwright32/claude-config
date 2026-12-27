@@ -2277,6 +2277,7 @@ const sameGitChange = (a: { word: string; path?: string; does: string; from?: st
 
 // The words that change the folder a relative path is read against.
 const MOVES = new Set(['cd', 'pushd', 'popd'])
+const movesTheLine = (c: Command): boolean => !c.second && MOVES.has(baseOf(c.words[0] ?? ''))
 
 // Whether two removals of one thing go to the same place (#3478): both moved by a mv to one
 // destination, read the same way. One with nowhere to go (rm, find -delete, a packer) beside a move
@@ -2542,7 +2543,7 @@ const lineWrites = (line: Line, cwd: string | undefined, home: string, inSubstit
       return c.unread ? [{ words: c.words, why: c.unread, ...(folder ? { folder } : {}) }] : []
     }),
   )
-  const at = cmds.some(c => MOVES.has(baseOf(c.words[0] ?? ''))) ? undefined : cwd
+  const at = cmds.some(movesTheLine) ? undefined : cwd
   for (const c of line) if ('sub' in c) merge(out, lineWrites(c.sub, at, home, true))
   return out
 }
@@ -2553,7 +2554,7 @@ const lineWrites = (line: Line, cwd: string | undefined, home: string, inSubstit
 const lineFolders = (line: Line, cwd: string | undefined, home: string, inSubstitution = false): { c: Command; folder: string | undefined }[] => {
   const cmds = line.filter((c): c is Command => !('sub' in c)).map(c => placed(c, inSubstitution))
   const { folders } = readWrites(cmds, cwd, home)
-  const at = cmds.some(c => MOVES.has(baseOf(c.words[0] ?? ''))) ? undefined : cwd
+  const at = cmds.some(movesTheLine) ? undefined : cwd
   let n = 0
   return line.flatMap(c => {
     if ('sub' in c) return lineFolders(c.sub, at, home, true)

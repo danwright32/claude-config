@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { branchMergedBy } from '../hooks/branchmerged.ts'
+import { branchMergedBy, spareBranchBy } from '../hooks/branchmerged.ts'
 import type { Ran } from '../hooks/adminmerge.ts'
 
 const TIP = 'a'.repeat(40)
@@ -134,5 +134,134 @@ describe('whether the work on a branch is merged', () => {
     expect(await reader({})({ dir: null, remote: false }, 'x')).toBe(null)
     expect(await reader({})({ dir: '/w', repo: null, remote: true }, 'x')).toBe(null)
     expect(await reader({ pulls: [pull(HEAD, true)], inside: { [HEAD]: 128 } })(local, 'x')).toBe(null)
+  })
+})
+
+const BASE = '26e855228b11da74c40b1fb5184c31240bc3ec7e'
+const WORK = '3896b83f2d3a2a07c39e5be7b1bd06d895c506a7'
+const TWINS = 'be8728155c070e773ef8d6a0c97ef395febf72ab'
+const PUSHED = '289d71ce504704f6b79600a7e398d845f560ca3f'
+const OWN = 'c10f6adeea794c36a323f4f772ae3286d459510e'
+const refs = (...names: string[]) => names.map(n => `${n}\n`).join('')
+
+type Disk = {
+  tips: Record<string, string>
+  holders: Record<string, string>
+  worktrees: string
+  says?: Partial<Record<'rev-parse' | 'worktree' | 'for-each-ref', Ran>>
+  asked?: string[][]
+}
+const PROBE: Disk = {
+  tips: {
+    'review/5-1-throwaway': WORK,
+    'review/5-2-throwaway': WORK,
+    'review/6-throwaway': BASE,
+    'review/7-a-throwaway': TWINS,
+    'review/7-b-throwaway': TWINS,
+    'review/8-throwaway': PUSHED,
+    'review/9-throwaway': WORK,
+    'review/10-throwaway': OWN,
+  },
+  holders: {
+    [WORK]: refs('refs/heads/feature', 'refs/heads/review/5-1-throwaway', 'refs/heads/review/5-2-throwaway', 'refs/heads/review/9-throwaway'),
+    [BASE]: refs(
+      'refs/heads/feature',
+      'refs/heads/main',
+      'refs/heads/review/10-throwaway',
+      'refs/heads/review/5-1-throwaway',
+      'refs/heads/review/5-2-throwaway',
+      'refs/heads/review/6-throwaway',
+      'refs/heads/review/7-a-throwaway',
+      'refs/heads/review/7-b-throwaway',
+      'refs/heads/review/8-throwaway',
+      'refs/heads/review/9-throwaway',
+      'refs/remotes/origin/pushed',
+    ),
+    [TWINS]: refs('refs/heads/review/7-a-throwaway', 'refs/heads/review/7-b-throwaway'),
+    [PUSHED]: refs('refs/heads/review/8-throwaway', 'refs/remotes/origin/pushed'),
+    [OWN]: refs('refs/heads/review/10-throwaway'),
+  },
+  worktrees: `worktree /probe/repo\nHEAD ${BASE}\nbranch refs/heads/main\n\nworktree /probe/wt\nHEAD ${WORK}\nbranch refs/heads/review/9-throwaway\n\n`,
+}
+const spare = (d: Disk) =>
+  spareBranchBy({
+    run: async argv => {
+      d.asked?.push(argv)
+      if (argv.includes('rev-parse')) {
+        const tip = d.tips[(argv[argv.length - 1] as string).replace(/^refs\/heads\//, '')]
+        return d.says?.['rev-parse'] ?? (tip === undefined ? ran(1) : ran(0, `${tip}\n`))
+      }
+      if (argv.includes('worktree')) return d.says?.worktree ?? ran(0, d.worktrees)
+      const held = d.holders[(argv.find(a => a.startsWith('--contains=')) as string).slice('--contains='.length)]
+      return d.says?.['for-each-ref'] ?? (held === undefined ? ran(129) : ran(0, held))
+    },
+  })
+const cut = (stdout: string): Ran => ({ ...ran(0, stdout), isStdoutTruncated: true })
+
+describe('whether a local branch can go with no commit lost (#4465), on what git 2.51.1 printed for a repository built for it', () => {
+  test('a branch whose last commit is on another local branch, or on a remote one, is spare', async () => {
+    expect(await spare(PROBE)('/probe/repo', 'review/5-1-throwaway', ['review/5-1-throwaway'])).toBe('spare')
+    expect(await spare(PROBE)('/probe/repo', 'review/6-throwaway', ['review/6-throwaway'])).toBe('spare')
+    expect(await spare(PROBE)('/probe/repo', 'review/8-throwaway', ['review/8-throwaway'])).toBe('spare')
+    expect(await spare(PROBE)('/probe/repo', 'review/8-throwaway', [])).toBe('spare')
+  })
+
+  test('a branch holding a commit found on no other branch is the only copy, named among those going or not', async () => {
+    expect(await spare(PROBE)('/probe/repo', 'review/10-throwaway', ['review/10-throwaway'])).toBe('only copy')
+    expect(await spare(PROBE)('/probe/repo', 'review/10-throwaway', [])).toBe('only copy')
+    const noise = { 'for-each-ref': ran(0, 'warning: refname is ambiguous\nrefs/tags/kept\nrefs/heads/review/10-throwaway\n') }
+    expect(await spare({ ...PROBE, says: noise })('/probe/repo', 'review/10-throwaway', [])).toBe('only copy')
+  })
+
+  test('two branches holding the same commit and deleted together are each the only copy, and either alone is spare', async () => {
+    const both = ['review/7-a-throwaway', 'review/7-b-throwaway']
+    expect(await spare(PROBE)('/probe/repo', 'review/7-a-throwaway', both)).toBe('only copy')
+    expect(await spare(PROBE)('/probe/repo', 'review/7-b-throwaway', both)).toBe('only copy')
+    expect(await spare(PROBE)('/probe/repo', 'review/7-a-throwaway', ['review/7-a-throwaway'])).toBe('spare')
+    expect(await spare(PROBE)('/probe/repo', 'review/7-b-throwaway', ['review/7-b-throwaway'])).toBe('spare')
+  })
+
+  test('a branch that holds the commit and goes in the same call is no other branch, whatever case it is written in', async () => {
+    const all = ['feature', 'review/5-1-throwaway', 'review/5-2-throwaway', 'review/9-throwaway']
+    expect(await spare(PROBE)('/probe/repo', 'review/5-1-throwaway', all)).toBe('only copy')
+    expect(await spare(PROBE)('/probe/repo', 'review/5-1-throwaway', ['Feature', 'review/5-1-throwaway', 'REVIEW/5-2-throwaway', 'review/9-throwaway'])).toBe('only copy')
+    expect(await spare(PROBE)('/probe/repo', 'review/5-1-throwaway', all.slice(1))).toBe('spare')
+    expect(await spare(PROBE)('/probe/repo', 'review/8-throwaway', ['review/8-throwaway', 'pushed', 'origin/pushed'])).toBe('spare')
+  })
+
+  test('a branch a worktree has checked out is not spare, whatever else holds its commit', async () => {
+    expect(await spare(PROBE)('/probe/repo', 'review/9-throwaway', ['review/9-throwaway'])).toBe('checked out')
+    const longer = { ...PROBE, worktrees: PROBE.worktrees.replace('review/9-throwaway', 'review/9-throwaway-2') }
+    expect(await spare(longer)('/probe/repo', 'review/9-throwaway', ['review/9-throwaway'])).toBe('spare')
+    const shorter = { ...PROBE, worktrees: PROBE.worktrees.replace('refs/heads/review/9-throwaway', 'refs/heads/9-throwaway') }
+    expect(await spare(shorter)('/probe/repo', 'review/9-throwaway', ['review/9-throwaway'])).toBe('spare')
+  })
+
+  test('when git cannot answer, nothing is said', async () => {
+    expect(await spare(PROBE)('/probe/repo', 'review/none-throwaway', [])).toBe(null)
+    for (const says of [
+      { 'rev-parse': ran(0, 'abc\n') },
+      { 'rev-parse': ran(128) },
+      { 'rev-parse': ran(-1) },
+      { worktree: ran(128) },
+      { worktree: ran(-1) },
+      { worktree: cut(`worktree /probe/repo\nHEAD ${BASE}\nbranch refs/heads/main\n\nworktree /probe/wt\nHEAD ${WORK}\nbranch refs/heads/review/5-1`) },
+      { 'for-each-ref': ran(128) },
+      { 'for-each-ref': ran(129) },
+      { 'for-each-ref': ran(-1) },
+      { 'for-each-ref': ran(1, refs('refs/heads/feature')) },
+      { 'for-each-ref': cut('refs/heads/feature\nrefs/heads/review/5-1-thr') },
+    ])
+      expect({ says, r: await spare({ ...PROBE, says })('/probe/repo', 'review/5-1-throwaway', ['review/5-1-throwaway']) }).toEqual({ says, r: null })
+  })
+
+  test('it asks git three questions in the folder it is given, and each only reads', async () => {
+    const asked: string[][] = []
+    await spare({ ...PROBE, asked })('/probe/repo', 'review/5-1-throwaway', ['review/5-1-throwaway'])
+    expect(asked).toEqual([
+      ['git', '-C', '/probe/repo', 'rev-parse', '--verify', '--quiet', 'refs/heads/review/5-1-throwaway'],
+      ['git', '-C', '/probe/repo', 'worktree', 'list', '--porcelain'],
+      ['git', '-C', '/probe/repo', 'for-each-ref', `--contains=${WORK}`, '--format=%(refname)', 'refs/heads/', 'refs/remotes/'],
+    ])
   })
 })

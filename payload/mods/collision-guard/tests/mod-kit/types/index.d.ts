@@ -422,6 +422,23 @@ export type ModKitCommand = {
    * takes a command behind anything as not that run.
    */
   behind?: string[]
+  /**
+   * Set on a second reading of a command the reader has given already as it was typed (#5762,
+   * #5759), and on each command read inside one, the commands of a substitution or a heredoc's
+   * body there and a command that only sets variables included: the shell or interpreter behind a
+   * word that only runs the next command and that the reader names as the program (zsh's `-`,
+   * noglob, nocorrect and repeat, coproc, `jobs -x`, `=bash`), the script after a lone `-` handed
+   * to a shell, what a shell named its own standard input is fed, and each file a shell, `source`
+   * or `.` is handed, or a shell is fed on its standard input, as a process substitution that is a
+   * plain cat. Every one stands after all the commands of the call, wherever in it the reading was
+   * found (a substitution, a find -exec, a trap's text), the first readings left as they were and
+   * where they were, and carries in `behind` the word it was found by. The folder each is placed
+   * in, and where that folder is wrong (#5800), is said once, in the list "Where each reading is
+   * placed" in docs/mods-design.md. They are there to be judged as well as the first readings. A
+   * guard that lets a line run because of what a command is read as must leave them out of that,
+   * or a line held before could run.
+   */
+  second?: true
   pipedFrom?: string[]
   heredocs?: { word: number; body: string; quoted: boolean; fd?: number; replaced?: true }[]
   xargs?: true

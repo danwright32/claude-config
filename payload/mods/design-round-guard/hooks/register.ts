@@ -1425,7 +1425,11 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
   // The command and every script text read for it, for #2991's madeTemp: a variable another script it
   // reads in may set is held to every assignment in any of them, and a TMPDIR the command sets
   // (`TMPDIR=app bash suite.sh`) counts as one the script sets.
-  const scriptsText = [command, ...runs.map(r => ('unread' in r ? '' : r.text))].join('\n')
+  const firstRuns = runs.filter(r => !r.added)
+  const textWith = (read: readonly ScriptRun[]) => [command, ...read.map(r => ('unread' in r ? '' : r.text))].join('\n')
+  const scriptsText = textWith(firstRuns)
+  const everyText = firstRuns.length === runs.length ? scriptsText : textWith(runs)
+  const textFor = (s: ScriptRun) => (s.added ? everyText : scriptsText)
   const readings = new Map<ScriptRun, { read: ScriptReading & Awaited<ReturnType<typeof $.modkit.writes>>; commands?: readonly RunCommand[]; text?: string }>()
   for (const s of runs) {
     if ('unread' in s) continue
@@ -1435,7 +1439,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
       continue
     }
     const plain = (await kitPipeline($, at.asks, { command: s.text, cwd, home: at.home })) as readonly RunCommand[]
-    const { text, commands } = await spelt($, at.asks, s.text, plain, cwd, scriptsText, at.home)
+    const { text, commands } = await spelt($, at.asks, s.text, plain, cwd, textFor(s), at.home)
     readings.set(s, { read: await kitWrites($, at.asks, { command: text, cwd, home: at.home }), commands, text })
   }
   // #2924: a shell script that cannot write what it is handed (rules.ts closedScripts: every file its
@@ -1443,7 +1447,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
   // value, no other script run, every file it sources the same), whose arguments are therefore not
   // judged as writes. On 2026-11-13 milestone-candidates.sh handed an issue title naming page.html
   // was held as writing a file of that name.
-  const closed = closedScripts(runs, s => readings.get(s), scriptsText, at.home)
+  const closed = closedScripts(firstRuns, s => readings.get(s), scriptsText, at.home)
   // A script file the command runs (#1586, measured live on 2026-10-23: `python3 gen.py app/page.tsx`
   // and make-settled.py handed a page under docs/design were not held): what it writes cannot be read
   // before it runs, so each file it is handed as an argument is judged as a write of it, as an Edit of
@@ -1677,7 +1681,7 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
       const look = await namesInPieces(text, mentionedLookFiles, pauseTurn($))
       for (const m of look.filter(x => /^(\/|~\/)/.test(x))) {
         const t = await guessAt($, m, s.folder, at, named, text, '')
-        if (t?.path && !inScriptTemp(text, m, u.program ?? text, u.words, scriptsText)) targets.push({ ...t, inScript: s.word })
+        if (t?.path && !inScriptTemp(text, m, u.program ?? text, u.words, textFor(s))) targets.push({ ...t, inScript: s.word })
         await pace()
       }
       // #3279 (Dan, 2026-11-19, "Hold the narrow case"): a relative look changing name in a python

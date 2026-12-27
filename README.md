@@ -432,6 +432,17 @@ list through the same reader (#2111). Whatever it cannot tell is refused: the vi
 the list unreadable, a body file it cannot read, a command it cannot parse, the 35 second budget
 spent. There is no override; the remedy is to rewrite the text.
 
+A milestone and a label are not among those writes, so the two milestone helpers ask the gate
+themselves before they create anything (#5230). `skills/milestone/create-milestone.sh` hands it the
+whole plan (the title, the description, every issue's title and body, and the name and description
+of each label it would create) and `ensure-milestone.sh` a new milestone's title and description,
+through `work_names_publish_gate.py --plan-text <owner/name>`: the gate's own reading of whether the
+repository is judged, and the scanner's own line scan. So a public repository a work owner owns is
+not judged here either, as nothing written there is. A plan that names one creates nothing (exit 13)
+and is told each part and its line, never the name; a check that could not run, or that judged
+fewer texts than it was handed, creates nothing either (exit 14) and says that it did not run. Not
+covered: text written to a public repository through `gh api` calls outside these helpers.
+
 Three readings since claude-config#3020. A posted substitution that lists folders (`$(ls ~/apps)`,
 an unquoted glob) is judged by the names it can print, one level deep, so one that would print a
 work checkout's name is refused from a personal checkout too. A trusted name (git, cat, gh and the
@@ -788,6 +799,18 @@ of them: `skills/next-issue/old-pull-requests.py`.
   steps above its bottom, is asked about as itself (claude-config#5256). A pull request is closed only on his pick of
   the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
   about whatever other pull request the question names.
+  A check that ran more than once on the head is judged by its newest run, by start time, as the
+  merge gates judge it (`mt_check_verdicts`): GitHub lists every run, so a failure a later run of
+  the same check passed held ovation#1188 in ask on 2026-12-22 until an empty commit restarted
+  every check (claude-config#5656). A run not finished makes its check not finished, runs that
+  cannot be put in order all count, and a skipped run never answers for one that ran; checks of
+  one name from different workflows, of different kinds, or whose details links lead to different
+  sites are never read as one. A pull request is Dan's only when its author is an account signed
+  in to gh on this Mac, so where older ones were opened by any other account, `list` ends with one
+  `LEFT OUT` line saying how many and by which account, and `/next-issue` passes it on: on
+  2026-12-26 the work MacBook, not signed in to danwright32, printed nothing for 31 of them here
+  (claude-config#5811). None is merged or offered on that line, since such an account can also be
+  somebody else's. The daily count below still counts only the signed in accounts' pull requests.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
@@ -10203,7 +10226,12 @@ nor a shell script leaves before python starts; 0.055 to 0.090 seconds on a capt
 which the judge reads. Since #3472 the judge reads the command a second time, asking the reader
 which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
 2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
-and 63.1
+and 63.1. A command that runs a long script costs the most, since the judge reads the script twice.
+On `pr-opening-check.sh` (129 KB, 2,993 commands), 18 runs a side taken turn about on 2026-12-27 on
+the personal MacBook (12 cores) at a load average of 60 to 99 gave a median of 0.62 seconds before
+#5658 and 0.33 after, worst 1.46 and 0.38. Since #5658 the judge keeps the reader's answers for texts
+of up to 1,024 characters, the 8,192 last used of each kind (`KEPT`), which is most of that, and
+raises its scheduling priority with `lib/gate-qos.py`, so on a busy Mac it is run ahead of the suites
 
 </td></tr>
 <tr><td>
@@ -11996,7 +12024,7 @@ application role), so the gate first takes the default application role, then as
 (`taskpolicy -c`, a ceiling nothing inside a process can lift) the trace says it was not raised, and
 a refusal for running out of time names the level it ran at. When the level cannot be read back, the
 trace and the refusal say exactly that, never that the raise failed. `test-slack-drafts-gate-qos.sh`
-holds it.
+holds it. `check-screenshot-window.sh` raises its judge the same way (#5658), held by its own suite.
 
 The suite's cost checks (`test-slack-drafts-only-gate.sh`) hold the gate's processor time in units of
 a fixed workload that shares nothing with the gate (0.095 s each on the personal MacBook), the least
@@ -18692,11 +18720,16 @@ A mod holds back mod-kit's own reload of it while it waits on work a reload woul
 its time lets the reload go and says, in the transcript, which wait may have been dropped. Claude
 Code's own reload of a mod whose files changed cannot be held by any mod. The status bar holds its
 reload while its Compact runs.
+A mod's `/remote-control` runs only where the session's own record shows no Remote Control entry
+(#5821). On a connected session it would open a menu, and a command queued during a turn can reach
+one by the turn's end, so it is canceled there and where the record cannot be read. Dan's own
+always runs.
 
 </td><td>
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
-#743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467
+#743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
+#5821
 
 </td></tr>
 <tr><td>
@@ -18916,14 +18949,25 @@ otherwise. So at every look the mod sets that variable, in its own session's pro
 session's name, and the next entry opens as "Chat on kitchen-shelf-paint-order" (Claude Code lower
 cases it and puts hyphens between the words; measured on 2.1.358 on 2026-12-26). The first message
 in a new entry would replace that title with one made from the message, unless the session's name
-has changed since the entry opened, so the mod sets the name again on every new entry with one
-space doubled, or single again the next time (a one word name gains or loses a full stop). The same
-words set again do not hold the title (measured). It does this on the same account too: a
-conversation that came from another account gets a new entry at every reconnect, and nothing on
-this Mac says which account a conversation belongs to. A message that arrives before the mod has
-seen the new entry carries the name itself. An entry that opened before the label was set (a
+has changed since the entry opened, so the mod sets the name again on every new entry Claude Code
+opens, with one space doubled, or single again the next time (a one word name gains or loses a full
+stop). The same words set again do not hold the title (measured). It does this on the same account
+too: a conversation that came from another account gets a new entry at every reconnect, and nothing
+on this Mac says which account a conversation belongs to. A message that arrives before the mod has
+seen such an entry carries the name itself. An entry that opened before the label was set (a
 session resumed under another account) is left alone, since the title made from its first message
-says more than the computer's name. The name is made fresh, with one Haiku call and no retry, only
+says more than the computer's name.
+An account switch also closes every open session's entry, and Claude Code opens the next one only at
+that session's next message. In that gap the mod runs `/remote-control` with the session's name,
+which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
+(#5821), and leaves the name on this Mac as it was. It does this once for each switch, only for a
+session that was connected before it and has a name, and never during a turn, when the command would
+wait and find the session connected. A session whose entry two looks in a row found gone before the
+account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
+`/remote-control` that reaches a connected session. When the command is refused, or no entry is
+open 15 seconds after it answers, or it has not answered in 3 minutes, one line says so and the
+next entry is named as above.
+The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
@@ -18942,7 +18986,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752
+#635, #1067, #1085, #1123, #5752, #5821
 
 </td></tr>
 <tr><td>
@@ -19800,6 +19844,20 @@ on for the main session and before "stop this change and report it" for a subage
 check as to send it, and decided by judging the respelled command, never by matching text
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
+and since #5762, #5759 and #5755 a script run in a form no reader followed judged as that script
+run plainly: named after a lone `-` handed to a shell (`bash - x.sh`), run by a shell or an
+interpreter behind a word that only runs the next command (zsh's `-`, `noglob`, `nocorrect` and
+`repeat`, `coproc`, `jobs -x`, a shell named `=bash`), fed to a shell named its own standard
+input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a process
+substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
+and run through a loop variable mod-kit leaves as written, where the whole line is read
+once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
+node script, one run by its own path or fed on standard input), while a script named by a relative
+path after `cd -`,
+`cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
+added to the ones made before, and a script read only that way is judged for what it writes and
+never lets a line run, so no command held before runs (docs/mods-design.md under #5762 says how,
+and what is still not read),
 a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and
 a look changing file an inline script, or a patch that cannot be read whole or comes on standard
@@ -20147,7 +20205,8 @@ Dan as a change to a message's words.
 
 #978, #1138, #1158, #1191, #1194, #1248, #1275, #1296, #1306, #1322, #1341, #1524, #1576, #1586,
 #1593, #1682, #1773, #1765, #1814, #1815, #1823, #1832, #1841, #1864, #1904, #1911, #1951, #1953,
-#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709
+#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709, #5755, #5759,
+#5762
 
 </td></tr>
 <tr><td>
@@ -20557,7 +20616,47 @@ is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the 
 merged pull request from that branch, since a squash merge leaves no trace in git; one that cannot
 be told is refused, saying so. A branch GitHub answers "not found" for is gone only when the
 repository itself reads (a repository gh cannot see answers the same), and a delete pushed to an
-address or to a remote other than origin is judged in the repository that remote is. A merge has to
+address or to a remote other than origin is judged in the repository that remote is. A local branch
+whose name begins `review/` and ends `-throwaway` is asked about first by `spareBranchBy` in the
+same file (#4465), which only reads: `git worktree list` for a worktree that has it checked out,
+then `git for-each-ref --contains` its last commit over local and remote branches, leaving out
+every local branch the same call deletes (`localDeletes` in `hooks/overnight.ts` reads those from
+each `git branch -d` and `git update-ref -d` of the call). A read that fails or is cut short
+answers nothing, and the branch is then judged as any other is. The reader is asked before the
+call runs, so it is asked only when every command of the call, as the reader gives them, may
+share a call with such a delete (`mayShareSpare` in `hooks/overnight.ts`). The list says what is
+allowed, so a program nobody thought of is off it. A git command is judged by `besideSpare`. The
+subcommands in `GIT_LOCAL_READS`, `status`, and `worktree list`, `remove` and `prune` move or
+drop no local or remote branch. A `branch` may come with no words, or with only the flags in
+`BRANCH_LISTS` (`-a`, `-r`, `-v`, `-vv`, `-l`, `--no-color` and their long forms) and a pattern
+only after `--list`; `--show-current`, `--merged`, `--contains` and `--format` are not on that
+list. A delete of local branches may share the call too, and the branches it deletes are the
+ones left out above. Any other command must be one of `PROGRAMS_BESIDE_SPARE` by its own name,
+typed with no folder in front: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and
+`grep`, `head`, `tail`, `wc` and `sort` for reading what git printed (a `sort` told to write a
+file with `-o` is not one). And each command must be typed as it runs (`typedAsItRuns`): not
+behind a runner, a wrapper, a shell string, `xargs` or `find -exec` (`behind` on its reading),
+not one the reader could not read (`unread`: `eval`, a name kept in a variable, an alias), and no
+inline program (`program`). A plain `rtk` in front is the one exception, since `rtk-rewrite.sh`
+writes it there in a main session (`rtk git branch -D ...`); `rtk proxy` is not. So inline code
+holding the delete, `chronic` or `timeout` in front of it, `bash -c`, a script, `ls` or any other
+program beside it turns the reader off for the whole call, and the branch is then judged as any
+other is: a false match costs only this route. What a listed command writes through a redirect is
+not read. A delete that takes names from outside its words is refused as one that names no branch
+(`namesElsewhere` in `hooks/overnight.ts`): a `git branch -d` or `git update-ref -d` that `xargs` or
+`find` hands words, `git update-ref --stdin`, `git update-ref -d HEAD`, which deletes the branch
+checked out, and a `git update-ref -d` whose reference is a variable, a command substitution or a
+pattern (`unspelledRef`). One that spells its kind first is judged by it as before: `refs/tags/$T`
+is a tag, and `refs/heads/$B` is refused as a branch whose name is not spelled. A `git push` that
+deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs` or `find` is
+refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing is
+judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and the
+reference not spelled ran overnight unjudged, or judged only by the names in their words, but for a
+`git branch -d` or a deleting push that `xargs` feeds and that writes no name, which was refused
+already.
+Still judged by the names in its words alone, as before #4465: a delete with a wrapper between
+`xargs` and git (`xargs chronic git branch -D <a merged branch>`), where the mark that `xargs`
+feeds it is lost, or one `parallel` feeds. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
@@ -22340,7 +22439,10 @@ merge of the pull request it names, so it is held only where that merge would be
 then says the mod cannot tell whether it is a merge and that the word written out gets a command
 that merges nothing through. A command whose sub command and action are one variable
 (`gh $ARGS`), and a script or an alias whose line never says merge, are still not held: the
-second phase looks for those after the fact (#4767). A merge
+second phase looks for those after the fact (#4767). Since #5436 a command is read before any
+stored record: one whose text only says merge (`git merge --ff-only`, a note, a file's name) and
+that holds no merge of a pull request is answered with nothing read from the store and no program
+started, and one mod-kit fails to read is judged with the stored records, as before. A merge
 that names its pull request, where gh fails to read it (an HTTP error, a time out), is held too,
 his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recommended)"): the
 hold quotes what gh said, and the step is to send the
@@ -23101,7 +23203,33 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    the default branch or is the head of a merged pull request from that branch; when that cannot be
    told, the delete is refused. A branch GitHub no longer shows counts as already gone only when
    the repository itself can be read, and a delete pushed to another remote, or to an address, is
-   judged in the repository that remote is. Deleting a tag is not deleting a branch.
+   judged in the repository that remote is. Deleting a tag is not deleting a branch. A reviewer's
+   throwaway branch on this Mac goes too, merged or not, once no commit is lost with it (#4465,
+   where you said on 2026-12-12: "You should be allowed to delete branches in sleep mode"). Its
+   name begins `review/` and ends `-throwaway`, no worktree has it checked out, and its last commit
+   is on another branch, on this Mac or on a remote as this Mac last fetched it. That is read
+   before the call runs, so the guard also reads everything else in the same call, and the
+   branch goes this way only when all of it is on a short list. Beside the delete the call may
+   hold git commands that read (`git status`, `git log`, `git branch` alone or with `-a`, `-r`,
+   `-v` or `--list`, `git worktree list`), `git worktree remove` or `prune`, and deletes of
+   other branches on this Mac, and a branch one of those deletes does not count as holding the
+   commit. It may also hold `cd`, `echo`, `printf`, `true`, a subshell, and `grep`, `head`,
+   `tail`, `wc` or `sort` reading what git printed. With anything else in the call, a review
+   branch is judged as any other branch is: another git command (a fetch, a reset, a rebase, a
+   commit, `git branch --show-current`, one the guard does not know), any other program (`ls`, a
+   script, `xargs`, `find`), or the delete itself written inside `bash -c`, inline code, `eval`
+   or behind a wrapper such as `timeout`. What a listed command writes with `>` is not read.
+   So two review branches holding the same commit cannot both go in one call, unless a third
+   branch that stays holds it too or their work is merged. One holding a commit of its own, or
+   whose worktree is removed in the same call, waits for you unless its work is merged. Who made
+   the branch is not read. The copy of such a branch on GitHub is judged as any other branch is.
+   A delete that takes branch names from outside its own words is refused whatever it names
+   (#4465), in these forms: a `git branch -d` or `git update-ref -d` that `xargs` or `find`
+   hands more words, a `git push` that deletes a branch on GitHub and is fed the same way,
+   `git update-ref --stdin`, `git update-ref -d HEAD`, and `git update-ref -d` with a variable
+   where the branch should be. One form is still judged by the names it writes: a delete with
+   another program between `xargs` and git (`xargs chronic git branch -D ...`), or one
+   `parallel` feeds.
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a

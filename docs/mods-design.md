@@ -1231,6 +1231,24 @@ and open to his correction.
   session until it has its own."; "... could not see this session's Remote Control entry, so it cannot check the name there. ..."; and, after two checks in a row fail, "... could not
   check whether this session needs its name set again (the reason). It keeps checking. ...", each
   once.
+- After an account switch a session is connected again under its exact name (#5821, Dan, 2026-12-26:
+  "can we get rid of "chat on"? and the dashes"). #5752 left this out because a mod cannot disconnect
+  a session, but the switch does it: at a real one on 2026-12-26 all 11 open sessions lost their entry
+  within 2 seconds, and each stayed without one until its next message or `/login`, 45 seconds to 2
+  minutes 50 seconds later. Measured on 2.1.358 the same day in throwaway sessions: a mod's
+  `/remote-control <name>` on a session with no entry gives the exact name, which later messages
+  keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
+  Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
+  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  `command.run` hook does not hear the command that mod runs. A trial of this code with only the
+  account's answer made up connected a session 12 seconds after it lost its entry, and left one
+  disconnected by hand alone. A switch is a change of account since the last look, never since the last
+  entry, so one away and back while a turn runs still counts. The command answers a mod with nothing
+  when it connects, and what a refusal answers was not measured, so no entry 15 seconds
+  after the answer counts as refused, and so does no answer in 3 minutes. The prefix and the changed spacing of #5752 stay for what this does not
+  reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
+  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  exact name (the reason), so the app may show "Chat on" and the name."
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -2202,7 +2220,38 @@ the ban list knowing that an action it does not name is approved.
      found" for counts as gone only when the repository itself reads, since a repository gh cannot
      see answers the same. A delete pushed to an address, or to a remote other than origin, is
      judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
-     deletes only what it merged; `gh pr close --delete-branch` is refused.
+     deletes only what it merged; `gh pr close --delete-branch` is refused. One kind of unmerged
+     branch goes (#4465, Dan on 2026-12-12: "You should be allowed to delete branches in sleep
+     mode"): a local branch whose name begins `review/` and ends `-throwaway`, the name a reviewer's
+     brief gives, once no worktree has it checked out and its last commit is on another local or
+     remote branch (`spareBranchBy` in that file). That is read before the call runs, so every
+     command of the call is read too, and the route is on only when each one is on a list of
+     what is allowed (`mayShareSpare` in `hooks/overnight.ts`), never a list of what is
+     dangerous, so a program nobody thought of is off it. A git command is judged by
+     `besideSpare`: a short list of reads (`GIT_LOCAL_READS`, `status`, `worktree list`, and a
+     `branch` with no words or with only the listing flags in `BRANCH_LISTS`, which leaves out
+     `--show-current`, `--merged`, `--contains` and `--format`), `git worktree remove` or
+     `prune`, and deletes of other local branches, and a branch one of those deletes does not
+     count as holding the commit. Any other command is one of `PROGRAMS_BESIDE_SPARE` by its own
+     name: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and `grep`, `head`,
+     `tail`, `wc` and `sort` (never `sort -o`). Each must be typed as it runs: nothing `behind`
+     it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
+     `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
+     main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the
+     branch is judged as every branch is, which is all a false match costs. So two review branches on one commit go
+     together only when a third branch that stays holds it, or their work is merged.
+     Who made it is not read, since nothing records it and those two proofs already mean no
+     commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
+     that takes names from outside its words is refused as one that names no branch: a
+     `git branch -d` or `git update-ref -d` that `xargs` or `find` hands words, a `git push`
+     that deletes and is fed the same way (a tag it names included), `git update-ref --stdin`,
+     `git update-ref -d HEAD`, and a `git update-ref -d` whose reference is a variable, a command
+     substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
+     those forms ran unjudged, or judged only by the names in their words, but for two refused
+     already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
+     `find` form of either. Still judged by the
+     names in its words alone: a delete with a wrapper between `xargs` and git
+     (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
@@ -4740,6 +4789,373 @@ text of the 26 files they check and the folder they `cd` to mapped onto the worl
 each is held as recorded, each is told the way, naming 3, 10, 1 and 14 checks, the 28, and each
 runs when sent respelled. Not measured: the same in the checkouts they ran in, which the records
 do not keep.
+
+**Run forms no reader followed (#5762, #5759, #5755), built 2026-12-26 for the design round
+guard.** Dan was asleep and had picked no version, so the version asked for was built: hold the
+12 run forms the three issues list, and zsh's `noglob` and `nocorrect` with them, in the shared
+reader and the guard, built so that it only tightens. The bigger version, a list of forms
+generated from the shells' own grammar, waits for him.
+
+What is read now. Each is a line that ran unasked before where the script changes a screen file.
+
+- A lone `-` after a shell ends its options (`bash - x.sh`, `bash -e - x.sh a`), so the word
+  after it is the script. The reading mod-kit gave before is kept: a shell taking its commands
+  from standard input, with whatever is piped to it read as those commands. The script is a
+  second reading beside it. After `-c` the word after the `-` is the text the shell runs, and is
+  read as that.
+- A word that only runs the next command, which mod-kit names as the program on purpose
+  (#3496): zsh's `-`, `noglob`, `nocorrect` and `repeat N`, `coproc` (with a name and a brace
+  too), `jobs -x`, and a program named by `=bash`. The first reading stays the program it was.
+  Where the command behind such words is a shell or an interpreter, looked for past up to 16 of
+  them and past the runners the reader already knows, that command is a second reading. Past 16
+  the second reading is given as unread, saying so.
+- A shell handed its own standard input by name (`bash /dev/stdin < x.sh`, `/dev/fd/0`,
+  `/proc/self/fd/0`): read a second time as the same shell given `-s --`, so the file or the
+  piped text fed there is what it runs, judged as `bash < x.sh` always was. The `--` ends the
+  shell's options there, since every word after the name is an argument of the script: until
+  the second lessons review a bare `-s` stood in its place, `bash /dev/stdin -c release < x.sh`
+  was read as `bash -s -c release`, and the file fed in was dropped for the text `release`.
+- A shell handed a process substitution that is a plain `cat` of file names written out
+  (`bash <(cat x.sh)`, zsh's `=(cat x.sh)`): one second reading for each file, as the script.
+  Since the lessons review of this change, `source` and `.` handed one (`source <(cat x.sh)`)
+  and a shell fed one on its standard input (`bash < <(cat x.sh)`, `sh -s a < <(cat x.sh)`) are
+  read the same way, by the one reading of such a cat (program.ts `catRead`).
+- In the guard alone, a loop variable mod-kit leaves as written (`for f in -x; do bash $f x.sh;
+  done`, a loop followed by a setting of its variable, `$s x.sh` with the shell as the loop's
+  word, `./tools/$f`, `python3 $f gen.py`). `scriptsRunIn` reads the whole line once more for
+  each word the loop writes out for a variable one of its commands holds (rules.ts `loopFills`),
+  with the word written in place of the variable wherever the line names it (`filledLine`). The
+  filled line is read from its start for the scripts it runs, so what stands before the filled
+  command counts as it does when the same words are typed: a cd back, a script the line wrote
+  first from a heredoc, a pipe, a redirect, a heredoc. A file a shell, python or node is fed on
+  its standard input in the filled line is read as the script it is (`fedScript`). The bounds:
+  64 readings for one command (a command holding two loop variables is read for each pair of
+  their words), 256 readings and 131,072 characters of filled lines for a call, and nothing
+  past any of them. The fillings of the command as typed are counted first, in the order its
+  commands stand, then those of each script it runs, whose line is the script's whole text, so
+  a long script with loops of its own cannot use up what the typed loop is read within. The
+  characters are the bound on cost: a filled line costs about 3 microseconds of processor time
+  a character (below), where a reading of one command cost next to nothing. A line is read
+  once for one filling however many of its commands hold the variable. The bounds count
+  filled lines alone. Every
+  second reading the reader gives is read, however many loop words the line holds: until the
+  first lessons review both shared the 256, and a script behind `noglob` after 256 loop words
+  was dropped with nothing said.
+  A word only the shell can work out (`$(ls)`, a pattern) gives no reading, and the reading of
+  the variable as written is kept either way: Dan's answer on #3230 (2026-11-21), that a value
+  the guard cannot read is not held for that alone, stands.
+- In the guard alone, a script named by a relative path after `cd -`, `cd ~-`, `cd $OLDPWD` or
+  `popd` (rules.ts `goesBack`) is refused as one the guard could not find, saying the command
+  goes back to an earlier folder. Only in the command itself, only for a word with no value to
+  fill in, and only where the folder is not known: a path from the root is read as before. A
+  script after `cd "$DIR"` is not held. That wide form is the one #5759 leaves for Dan.
+
+Why a second reading at the end, and not a new reading in place. Two builds in place were tried
+and dropped. Reading the command behind the word where the word stood moved the commands after
+it: `git <&- <&3 merge origin/feat`, held by the place of its two halves (rules.ts
+`cutAtDescriptor`), ran, and a merge typed behind `noglob` came back refused, which is not
+the verdict main gives it (#3990 shipped the guard's reading of those merge spellings and
+closed on 2026-12-04, and the build that shipped here leaves that reading as it was). Reading
+it as a substitution lost its folder on every line holding a `cd`. So the reader gives every
+command it gave before, in the same order and with the same words, and puts each second reading
+after the last of them, marked `second` and carrying in `behind` the word it was found by (`-`,
+`noglob`, `/dev/stdin`, the substitution's text), so no mod reads it as a command typed plain.
+That holds wherever in the line the second reading was found. One found inside a command
+substitution, a heredoc's body, what `find -exec` runs, the text `source` reads from its
+standard input or a trap's text is collected by the line that holds it and stands after every
+command of the whole call, one from a substitution still marked `substitution`. And every
+command read inside a second reading is marked `second` too: the commands of a substitution or
+a heredoc's body in its text, and a command that only sets variables. Until the lessons review
+those three came out unmarked, and a second reading inside a substitution or a `find -exec`
+stood in the middle of the line.
+
+**Where each reading is placed.** The folder the reader gives a reading is where a script or a
+write it names by a relative path is looked for, and this list is the one place that says
+which folder that is: the `second` doc in the types and "What is still not read" below point
+here. `readLine` hands the write reader a call as lines: the call's own line, and one line
+more for each entry below that says "a line of its own". `writes.ts` follows `cd`, `pushd` and
+`popd` along one line at a time, through its commands in the order they stand, first readings
+and second ones alike, and never from one line into another (`readWrites`, `lineFolders`). A
+line of its own starts in the folder the line it hangs under started in, never the folder that
+line had reached. It starts in no folder where that line had none, or where a first reading on
+that line is a `cd`, a `pushd` or a `popd`, before the substitution or after it, since a line
+of its own is read apart from where it stands and may run on either side of the move
+(`movesTheLine`). A `cd` that is a second reading never takes a folder away like that. Each folder below was printed from the
+reader for a call begun in `/w/slate`. Where an entry says where the shell runs a command, zsh
+5.9 printed that folder with `pwd` standing in for the command, bash 3.2 behind `noglob`
+(seventeen lines). Both were done on the personal MacBook on 2026-12-26. Each entry is held by
+the rows carrying its number in the `writes.test.ts` row "where each reading of a call is
+placed". Entries 1 and 2 are main's placing and their rows pass on main's reader. Entries 3 to
+6 came with this build: the 28 of the 41 rows that ask for a second reading fail on main's
+reader, which makes none, and each placing marked wrong below is listed under #5800.
+
+1. **A first reading outside every substitution.** It stands on the call's line where it was
+   typed (a shell's `-c` text where the shell stands, a trap's text after the rest of the
+   line). It gets the call's folder, moved by each `cd` before it:
+   `bash a.sh; cd /tmp; bash b.sh` gives `a.sh` in `/w/slate` and `b.sh` in `/tmp`.
+2. **A first reading inside a substitution.** A line of its own for each substitution, hung
+   under the line the substitution is typed on. `echo $(gh pr view 1)` gives `gh` in
+   `/w/slate`. `cd /tmp; echo $(gh pr view 1)` and `echo $(gh pr view 1); cd /tmp` give it no
+   folder. A `cd` inside the substitution moves what follows it there and ends with it: in
+   `echo $(cd /tmp; gh pr view 1); gh pr view 2` the first `gh` is in `/tmp` and the second in
+   `/w/slate`. A substitution inside another follows the same rule one level down, so
+   `echo $(cd /tmp; echo $(gh pr view 1))` gives `gh` no folder.
+3. **A second reading found outside every substitution** (one found in what `find -exec` runs
+   or in a trap's text included). It stands at the end of the call's line, after every first
+   reading, in the order found. So it gets the folder the first readings end in, moved again
+   by each `cd` in a second reading before it. Right where nothing moves: `noglob bash x.sh`
+   gives `/w/slate`. Wrong three ways. `noglob bash x.sh; cd /tmp` gives `/tmp`, and the shell
+   runs it in `/w/slate`. `(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   it in `/tmp`. `noglob bash -c 'cd /tmp'; noglob bash x.sh` gives `/tmp`, and the shell runs
+   it in `/w/slate`, since nothing ends a second reading's `cd` at that reading's edge. A `cd`
+   that is a second reading moves no first reading.
+4. **A second reading found inside a substitution.** A line of its own: one line for all the
+   second readings found in the substitutions typed on one line, whichever of them each was
+   found in, hung under that line. `echo $(noglob bash x.sh)` gives `/w/slate`. With a
+   `cd /tmp` typed before or after the `echo` it gets no folder. A `cd` in a second reading
+   of entry 3 does not move it: `noglob bash -c 'cd /tmp'; echo $(noglob bash x.sh)` gives
+   `/w/slate`, where the shell runs it. Wrong two ways. A `cd` typed in its own substitution
+   does not move it: `echo $(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   it in `/tmp`. A `cd` in a second reading found in an earlier substitution of the same line
+   does move it: `echo $(noglob bash -c 'cd /tmp'); echo $(noglob bash x.sh)` gives `/tmp`,
+   and the shell runs it in `/w/slate`. One found two substitutions deep gets a line hung
+   under this one. No first reading stands on a line of second readings, so that line always
+   starts where this one started: `echo $(cd /tmp; echo $(noglob bash x.sh))` gives
+   `/w/slate`, and the shell runs it in `/tmp`.
+5. **A command of a substitution inside a second reading.** A line of its own for each such
+   substitution, hung under the line the second reading stands on: the call's line for a
+   reading of entry 3, the line of entry 4 for a reading of entry 4.
+   `noglob bash -c 'echo $(gh pr view 1)'` gives `gh` in `/w/slate`, and no folder behind a
+   `cd /tmp;` typed on the call's line. A `cd` in another second reading does not move it,
+   which is right. Wrong two ways. A `cd` earlier in its own second reading does not move it:
+   `noglob bash -c 'cd /tmp; echo $(gh pr view 1)'` gives `/w/slate`, and the shell runs it
+   in `/tmp`. And every command in it is a second reading, so a `cd` inside it moves what
+   follows it there but never takes the folder from a substitution inside it:
+   `noglob bash -c 'echo $(cd /tmp; echo $(gh pr view 1))'` gives `/w/slate`, and the shell
+   runs it in `/tmp`.
+6. **A second reading found in a substitution inside a second reading.** Placed as entry 4
+   places one, on a line hung under the line the outer second reading stands on.
+   `noglob zsh -c 'echo $(noglob zsh x.sh)'` gives `/w/slate`, and so does
+   `noglob zsh -c 'cd /tmp; echo $(noglob zsh x.sh)'`, which the shell runs in `/tmp`.
+
+What a wrong placing costs is a script or a write looked for in the wrong folder. In
+`noglob bash -c 'cd /tmp'; noglob bash tools/writes.sh` the script is not found in `/tmp` and
+the line runs unasked, as it does on main, which reads nothing behind `noglob` (15 such lines
+of a 213 line probe run on both trees, and no line held on main runs here).
+
+A command behind such a word that is no shell and no interpreter (`noglob cat FILE`,
+`noglob git merge x`, `- ./x.sh`) is read exactly as it was, so the #3496 decision and the
+guard's own #3990 reading do not move.
+
+Why an added reading can never let a line run. A reading that only adds still loosens wherever
+a guard lets a line run because of what it read, and the guard has such a place: a shell script
+it read and found unable to write what it is handed (`closedScripts`, #2924) has its arguments
+left unjudged. In the first build `/bin/bash -n tools/counts.sh app/page.tsx; bash -
+tools/counts.sh` ran. Main holds it, because the checked script is left unread (#5709). The
+second reading read counts.sh, found it closed, and the page handed to the check was no longer
+judged. A probe of 42 lines found four such. So `scriptsRunIn` reads in two passes. The first
+leaves out every `second` command and every loop word, and is main's reading command for
+command. The second reads those, and marks each script it reaches `added`. The register works
+out `closedScripts`, the text `madeTemp` reads, and whether a check stays a check, from the
+first pass alone. An added script is judged for what it writes and never lets anything run. The
+cost is one inconsistency: `bash - tools/counts.sh app/page.tsx` is held where `bash
+tools/counts.sh app/page.tsx` runs, since the script that cannot write its argument was read
+only by an added reading. The same rule has a second cost, measured 2026-12-26: a temp folder
+made inside an added reading earns no relief, so `noglob bash -c 'T=$(mktemp -d); bash
+tools/counts.sh "$T"'` is refused as a write the guard could not check, where `bash -c` with the
+same text runs.
+
+The lessons review of the first commit (f048de4da) found the two passes leaking in two places,
+both reproduced before the fix. Main holds each of these lines, and that commit ran them:
+
+- `/bin/bash -n tools/counts.sh app/page.tsx; bash /dev/stdin <<< 'echo $(bash tools/counts.sh)'`.
+  The reader read the substitution inside the second reading with a feed that dropped the mark,
+  so its `bash tools/counts.sh` came out as a first reading, the first pass read counts.sh, and
+  it was found closed.
+- `/bin/bash -n tools/counts.sh app/page.tsx; bash /dev/stdin <<< 'X=1'`. A command that only
+  sets variables was given without the mark, the guard counted it among the settings that stop
+  a syntax check counting as one, and the checked script was then read as run and found closed.
+
+The reader now marks both, and its suite has a row for each place a line's text is read from
+inside a second reading. The first probe missed them because none of its 20 forms put a
+substitution or a setting inside the text a second reading runs. The probe below has 26 more
+forms that do, and run on f048de4da it finds 35 lines main holds that ran there.
+
+The second lessons review (6464191) found the loop reading a second class reading in three
+ways, all read from the code and each then seen in the guard's test world before the fix.
+That commit read one command again for a loop word, alone, in a reading of its own, and only
+where the command was a shell's or began with a variable.
+
+- The command alone carried nothing of the line. `cd -; bash -x tools/writes.sh` was refused and
+  `cd -; for f in -x; do bash $f tools/writes.sh; done` ran, and a script the line wrote first
+  from a heredoc was read from disk, where it was not yet.
+- A script run by its own path (`for f in writes.sh; do ./tools/$f; done`) and a python or node
+  script (`for f in -u; do python3 $f gen.py; done`) got no reading at all.
+- Rebuilt from its words, each quoted, the command lost its redirects, its heredocs and its
+  pipe, so `for f in -s; do bash $f < tools/writes.sh; done` ran.
+
+All three are one fault, so the fix is one: the line itself is read again with the word in
+place, and whatever a typed line is judged by is there. Two things differ from the words typed,
+both on purpose. A script reached this way is marked `added`, as every script of a second
+reading is, so it never lets a line run. And a `/bin/bash -n` check in the filled line stays a
+check only where it stays one as the filled line is typed and the line as it was typed held the
+same words as a check that stayed one (`stayedAsTyped`). That is what a loop mod-kit itself
+writes out gives (`for f in a.sh b.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done`, which
+#5709 lets run and which is filled only for its `echo`). A check only the filling spells
+(`/bin/bash -n ${f}`, a variable the line names again, `/bin/bash $f x.sh` with `-n` as the
+loop's word) is read as a run, since #5709's rows on main ask that such a check get the verdict
+of the same line without its `-n`. One oddity follows and is pinned by a row: with the same
+check also typed plainly on the line, the filled one stays a check too.
+
+#2855 had left a loop's variable out as one it could not judge precisely, and its row pinned
+`for d in /w/notes/2845; do python3 "$d/gen.py"; done` as running. #5755 asks for the reverse
+where the loop writes its words out, so that row now expects the hold, and a loop whose words
+only the shell can work out still runs beside it.
+
+The third lessons review (e3b13be) found four things of one class: an added reading is put on
+the same flat line as the commands typed, so it carries none of the structure a shell gives it.
+Each was run in the guard's test world on main's tree and on e3b13be before anything changed.
+One was a loosening and is fixed. The other three let nothing through that main holds, and are
+left for #5800, which rebuilds added readings as lines of their own.
+
+- Loosened, fixed. `writes.ts` leaves the folder of every substitution on a line unknown once
+  any command of the line is a `cd`, a `pushd` or a `popd`, and it counted the commands of added
+  readings among them. So `echo $(bash tools/writes.sh); noglob bash -c 'cd /tmp'`, held on
+  main, ran on e3b13be: the `cd` inside the added reading took the folder from the
+  substitution, and its script was never looked for. An added reading runs in a shell of its
+  own and moves no command of the line, so both folder readings (`lineWrites`, `lineFolders`)
+  now leave commands marked `second` out of that test (`movesTheLine`). A `cd` of the line
+  itself still leaves both unknown, as on main. Main reads a `cd` inside a plain `bash -c` text
+  as one of the line itself, so `echo $(bash tools/writes.sh); bash -c 'cd /tmp'` runs on main
+  and here: that is main's reading, left as it is and recorded for #5800.
+- Left: two loop variables in different commands are never filled into one line together. The
+  twelve nested spellings tried are all held here (ten of them run on main), because a script
+  named through a variable the filled line never sets is held as one the guard could not check.
+- Left: a loop variable used in a setting is not filled, so
+  `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done` runs on main and here.
+- Left: the `&` after a command is not carried to its added readings, so
+  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with no background mark. The first
+  reading keeps its mark as on main, and the two mods that read the mark (the collision guard
+  and the goal box) ask whether any command of the line carries it.
+
+The review of that fix (23a4392) found its other edge, by reading: the test now leaves an added
+reading's `cd` out for that reading's own substitutions too, so in
+`noglob bash -c 'cd /w/other; echo $(gh pr merge 12)'` the `gh` is placed in the session's
+folder, where e3b13be left its folder unknown. Run on main's tree, on e3b13be and here over
+1,306 lines (seven words in front, seven moves, ten things inside a substitution, alone and
+beside typed forms): no line held on main runs here, 832 that ran are asked and 10 that ran are
+refused. Main reads nothing behind these words, so it runs every such line. Seven lines that
+e3b13be refused run here as on main, each `cd -; echo $(bash writes.sh)` behind one of the
+seven words, where the same text typed plainly is refused here. Applying a reading's `cd`
+inside that reading and stopping it at the reading's edge needs to know which substitution
+belongs to which reading, which the flat line does not record. Leaving every substitution of
+an added reading unplaced when any added reading holds a `cd`, as e3b13be did, was weighed and
+not built: it lets run the lines this build asks about when the script is found from the
+session's folder. So this is left as it is and listed for #5800.
+
+One over hold of the same class was measured and left with them: a loop inside an added reading
+gives its words to the line itself, so `bash $S/writes.sh; noglob bash -c 'for S in tools; do
+:; done'` is asked here and runs on main.
+
+Timing the guard for that review found one cost with no reading behind it. e3b13be worked out a
+line's loop words once for each command on the line, so a line of 6,550 commands read all 6,550
+that many times. They are now worked out once for the line (`loopWordsOf`), and a row counts how
+often a loop's words are read on a line of 100 commands and of 400 and expects the same number.
+
+Measured, 2026-12-26.
+
+- A probe of 2,160 lines (20 forms around 4 scripts in 12 settings, with and without a screen
+  file handed, and written inside a script), each run through the whole guard in its test world
+  on main's tree and on this one: no line held on main runs here. 325 that ran are asked, 24
+  that ran are refused after a cd back, 8 that were asked are refused.
+- The reader, over the personal MacBook's session records (186,317 recorded Bash calls in 8,388
+  files, 150,066 distinct commands), main's reader against this one: 150,064 are read the same,
+  2 gain second readings, none has a first reading changed, moved or lost, and neither reader
+  throws on any. The write reader gives the same for 150,064 and more for the same 2. The 2 are
+  this build's own probe of real shells, refused before it ran.
+- The scripts the guard reads, over the 133,679 distinct commands whose record keeps its folder,
+  against the disk as it stood: 299 hold a second reading, a cd back or a loop word the guard
+  fills. In all 299, and in 1,503 more drawn one in 20 from the 30,063 others that run a script,
+  the first pass gives exactly the scripts main gives. 13 gain scripts read from disk, 69 in
+  all: 12 are loops running suites and checks one after another, 1 is the probe. Each such
+  script is judged as the same script run plainly is.
+- After the lessons review, the same day. The probe with 26 more forms, 4,920 lines: no line
+  held on main runs here, 1,012 that ran are asked, 110 that ran are refused (after a cd back,
+  inside a substitution after a `cd`, where main refuses the plain spelling too, or with a temp
+  folder made inside an added reading), 22 that were asked are refused. On f048de4da it finds 35
+  lines main holds that ran. The reader's count, rerun: 187,610 recorded calls, 151,019
+  distinct, 151,017 read the same, the same 2 gain readings, none changed, in either reader.
+  The scripts count, rerun over 134,510 distinct commands: 302 touched, the first pass the same
+  as main's in all 302, 14 gain scripts read from disk (13 loops and the probe); the one in 20
+  sample of the others was not drawn again.
+- After the second lessons review, the same day. The probe with 18 more forms built around
+  loops, 6,861 lines, and 29 loop lines beside it: no line held on main runs here, 1,226 that
+  ran are asked, 158 that ran are refused, 38 that were asked are refused. Against 6464191, 8
+  lines that were asked there run again, as they do on main: each is `/bin/bash $f x.sh` with
+  `-n` as the loop's word beside the same check typed plainly, which runs nothing in a real
+  shell. The reader's count, rerun: 188,816 recorded calls, 151,855 distinct, 151,853 read the
+  same, the same 2 gain readings, none changed, in either reader. The scripts count, rerun over
+  135,560 distinct commands and now counting every command a loop word stands in: 3,437
+  touched, the first pass the same as main's in all 3,437, and 14 gain scripts read from disk,
+  84 scripts in all, the same 14 and 84 that 6464191 gives against the same disk. What a
+  filled line costs, in processor time and the middle of five runs on a loaded Mac: a line
+  that runs three of this repository's suites, typed plainly with no loop, 202 ms on main and
+  477 ms here, since each suite's own loops are now filled into its whole text; the most a
+  call can add is 131,072 characters of reading, 386 ms for five loops of 64 words each. With
+  the bound first set at 524,288 characters the same typed line cost 1,014 ms, which is why
+  the bound is where it is.
+- After the third lessons review, the same day. A probe of 418 lines built around a `cd`
+  inside an added reading (15 held forms, 13 moves, both orders) found 96 lines held on main
+  that ran on e3b13be, and finds none here. A second probe of 2,353 lines puts 30 other things
+  an added reading can hold (a setting, a function, an `exit`, a loop, a syntax check) beside
+  13 held forms: no line held on main runs here, and 22 that ran are asked. Both with the two
+  probes of the second review, 9,655 distinct lines: no line held on main runs here, 1,253
+  that ran are asked, 158 that ran are refused, 38 that were asked are refused, and no line of
+  the 6,889 run on e3b13be changed its verdict. The reader's count, rerun over the records as they then stood: 180,770
+  recorded calls, 144,621 distinct, 144,619 read the same, the same 2 gain readings, none
+  changed and no folder changed, in either reader. The scripts count was not rerun.
+- The guard's own time, through the whole guard in its test world, five samples a line in each
+  of two runs a tree, wall time on a Mac whose load average stood between 23 and 86. The 20
+  longest lines of the probe (142 to 151 characters): 3 to 126 ms on main and 5 to 141 ms here
+  once the first call of a run is past. A generated line of 131,070 characters made of 6,550
+  commands and a loop: 2.2 to 7.0 s on main, 2.9 to 4.8 s here, the largest reading on either
+  tree and one main is no faster on. The same length as one heredoc and a loop: under 0.4 s on
+  both. What this change adds shows on a loop of many words: five loops of 64 words each take
+  15 to 226 ms on main and 1.0 to 1.7 s here, a loop of 64 words after 2,000 characters of
+  commands 33 to 298 ms and 1.2 to 1.9 s, and 30,000 characters of commands before a loop of
+  four words 0.5 to 0.8 s and 1.6 to 1.9 s. A mod's guard is cut off at 10 s (#5750).
+
+Not measured: the verdict of the whole guard on the recorded commands. It needs the engine and
+each checkout as it stood, so what was counted is everything a verdict is built from. And no
+form was run in a real shell by this build: the probe that would have was refused by a hook
+that cannot read what a shell fed on its input runs, so what each form runs rests on the issues'
+own measurements and the shells' manuals.
+
+What is still not read, said so it is not claimed: a script run by its own name behind these
+words (`noglob ./x.sh`, `- tools/x.sh`), and any command behind them that is no shell and no
+interpreter; a process substitution that is anything but a plain `cat` of names written out, one
+handed to python or node, one feeding a group (`{ bash; } < <(cat x.sh)`), and zsh's `=( )` fed
+on standard input (`zsh < =(cat x.sh)`), whose words the reader splits; a
+`cd -N` and a `pushd` with no folder, which mod-kit places at the home folder, so the cd hold
+never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
+one command, or 256 readings or 131,072 characters of filled lines for a call, which a script
+of 20,000 characters reaches at its seventh filling; what a filled
+line writes itself, read by the write reader from the line as typed alone, so a text a loop word
+makes a shell read (`for f in -s; do bash $f <<'EOF'` with a write in the heredoc) is read only
+for the scripts it runs; a git move, a typed array and every other reading of the register,
+which see the line as typed; a script behind one of these forms with a `cd` after it on the
+same line; and a script after a `cd` to a folder only a value names. Three the third lessons
+review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
+variables in different commands filled together, a loop variable used in a setting, and the `&`
+mark on an added reading. Beside them, found while measuring those: a `cd` inside a plain
+`bash -c` text, which main reads as one of the line itself. And, for #5800 too, every placing
+that the list "Where each reading is placed" above marks wrong: the `cd` after the command
+named earlier in this paragraph, two that later reviews named, and six found by printing
+the list. Main makes no second reading, so each is a hold this build misses or adds
+beside main's, never one of main's holds lost. Two more that main does
+not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
+source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
+(`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
@@ -7623,7 +8039,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   written alone: the folder, what runs before it on the line, what git says it brings in. Only
   `movedTargets` reads this way. mod-kit's reader is not changed, because looking past zsh's words
   there turns `noglob cat FILE` from a program the mods do not know into a plain read for every
-  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan.
+  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan. Since
+  #5762 the reader adds a second reading behind these words only where the command behind them
+  is a shell or an interpreter, after every command of the line and marked `second`; `noglob cat
+  FILE` and `noglob git merge x` are read as they were, and this reading of the guard's is
+  unchanged.
 - **Text that names git nowhere is not read again**, so `noglob ls` costs no second read.
 - **`noglob`, `nocorrect`, `-` and `builtin`.** The words after them are read again, each as the
   one word it was (quoted whole), so a commit named through a value the shell fills in is still a
@@ -12810,8 +13230,9 @@ Must always be true:
   `unclaimedPicks` adds one thing: a record of an offer's claimed jobs that does not read counts
   as naming that offer, since a claim was once kept under it, and that record's own hold stands
   ("A record of a job in the merge that cannot be read").
-- **Read once, and only for a merge.** `mergeJudged` reads the store's keys with its standing
-  jobs. With no job, no unread record and no stored offer among them it returns at once. The
+- **Read once, and only for a merge.** `mergeJudged` reads the command first and the store's
+  keys with its standing jobs only for a command that holds a merge or cannot be read (#5436,
+  below). With no job, no unread record and no stored offer among them it returns at once. The
   stored offers are read, through `offersKept` in `hooks/offer.ts` (the one walk of them, which
   the sweep in `hooks/passes.ts` uses too), at the first command mod-kit reads as a merge, once
   for the whole command. About 195 offers were stored in those six days, so about 450 at the 14
@@ -14561,6 +14982,65 @@ bigger version of the fix, and that archived records stay readable for one year.
   it moves. The first clearing out of the live store was estimated, from a copy read on
   2026-12-21, to free about 1.6 million characters and leave the store near half full; that is
   an estimate until the first `swept` line with mode and characters is written there.
+
+### The command is read before the store (#5436), built 2026-12-27
+
+On 2026-12-18 on the work MacBook the guard ran out of its 10 seconds on six ordinary commands
+(a `git merge --ff-only`, a `sed -n`, notes to the issue spool) while seven agents ran, and Claude
+Code refused them. #5436 supposed that the guard reads the stored offers on every call. It does
+not:
+
+- **What every call waits on.** `judgedAhead` asks for the session, its folder and `HOME`, and
+  has mod-kit read the command. A call that writes in no checkout ends there: no store read and
+  no program, 2 to 7 ms on the personal MacBook at a load average of 33 to 82 on 12 cores.
+- **What a command that says merge waited on.** `mergeIn` passes any command whose text holds the
+  word, and `mergeJudged` then read every pass and every claimed job the store keeps, one after
+  another, before it had the command read. With 467 such records (the personal MacBook's count
+  that night) a `git merge --ff-only` or a note that says merge waited 1.1 to 2.1 seconds
+  (the middle ones of four runs at a load average of 33 to 82), 4.8 at the
+  most. Of 24,052 commands read from a random part of that Mac's transcripts, 1,495 said merge.
+- **What spends the 10 seconds.** Claude Code counts only the hook's own running time, never the
+  wait for a store read or a program, so a slow store alone does not refuse a call, a merge
+  included (#5415 took it that it does): 56 reads of the stored offers ahead of a merge took over
+  9 seconds in the log, up to 64.6, and none was refused for time.
+  Every read is also a turn in the one worker all mods share, and the wait for that turn is
+  counted. 467 reads are 467 turns, and at about 21 ms of wait each they come to 10 seconds. That
+  is worked out, not seen: the 467 cost 35 to 60 ms of own time here, in sessions with one agent.
+
+So `mergesRead` reads the command first, with nothing but mod-kit's own readers. A command in
+which it finds no merge is answered there. One that holds a merge, and one that fails to be read,
+is judged with the stored records as before, and the failure is said where it was said before
+(only where the guard keeps something). The merges found are handed on, so a command is still read
+once. The same commands then took 3 to 6 ms, 13 at the most, with 3 ms of own time at the most.
+
+One thing changes besides the time: where the store cannot be read, a command that only says merge
+no longer tells Dan that a merge was not held. There was none.
+
+Decided here, each for a reason:
+
+- **The reading is the judging's own.** Whether a command merges is still `mergeOf`'s answer over
+  mod-kit's pipeline, so the early answer and the hold cannot disagree. No list of harmless
+  commands was added: a list would be a second reading, and one entry too many would let a merge
+  through unheld.
+- **A failed reading is not "no merge".** It goes on to the stored records, which is where a
+  merge is held or the failure said.
+
+Proof that nothing held before now passes: 2,545 commands (281 written by hand for shapes that
+look ordinary and are not, 2,264 from that part of the transcripts, 1,264 of which say merge)
+judged by the guard before and after, with mod-kit's real readers, in four states of the
+store. All 10,180 answers and every line said were the same. The same comparison against a copy
+that misses a merge not spelled `gh` reported 99 differences. `tests/ordinary-calls.test.ts`
+counts store reads and programs, never time, so load cannot fail it.
+
+Not covered, each known:
+
+- **The wait for the shared worker.** Another mod, or another agent's call, that keeps the worker
+  busy is counted against whichever hook waits. This guard now takes about ten turns of it for an
+  ordinary call and cannot take none. The refusals on the work MacBook were not reproduced. Its
+  transcripts were not read here, so of the six only the `git merge --ff-only` is known to have
+  read the store, and a refused command that did not say merge was that wait alone.
+- **A real merge, and a change in a checkout,** still read the store, one record after another.
+  The wait of a merge is #5415's.
 
 ## Not design decisions
 

@@ -1530,6 +1530,183 @@ run(opts).then(function (doc) { return {doc: doc}; }, function (e) { return {thr
           r.get("refused") == [] and other + "brand.woff2" in r.get("fetched", [])
           and re.search(r'@font-face[^}]*url\("data:', r.get("doc", "")) is not None and other + "brand" not in r.get("doc", "")
           and "NOT inlined" not in first_comment(r.get("doc")), first_comment(r.get("doc")) or shown)
+
+    os.makedirs(os.path.join(T, "css"), exist_ok=True)
+    write("css/borders.css", """/* a comment holding a brace } and a quote " and </style> */
+:root { --line: rgb(1, 2, 3); --other: rgb(9, 8, 7); --w: 3px; --tw-ring-inset: ; }
+@layer reset, base;
+#section { border: 1px solid var(--line); border-bottom: none; }
+#tab { border: 0 solid var(--line); /* the underline } */ border-bottom-width: var(--w); }
+#strong { border: var(--w) solid var(--line) !important; border-left-width: 0 !important; }
+#pad { padding: var(--w); padding-left: 9px; }
+#whole { border: var(--w) dashed var(--other); }
+#pic { border: var(--w) solid var(--line); border-top-width: 1px; background: url("../mark.svg"); }
+.twin { border: 2px solid var(--line); border-top-width: 5px; }
+.twin { border: 4px dotted var(--other); border-top-width: 5px; }
+.w-\\[\\"x\\{\\"\\] { border: var(--w) solid var(--line); border-right-style: dotted; }
+#quoted::before { content: "} a: ; {"; border: var(--w) solid var(--line); border-right-width: 1px; }
+@media screen { @supports (display: grid) { #media { border: var(--w) solid var(--line); border-left-width: 0; } } }
+@media print { #media { border: 9px solid var(--other); border-left-width: 8px; } }
+@layer base { #layer { border: var(--w) solid var(--line); border-left-width: 0; } }
+#nest { color: rgb(4, 5, 6); & b { border: var(--w) solid var(--line); border-left-width: 0; } }
+@keyframes drawn { from, to { border: var(--w) solid var(--line); border-left-width: 1px; } }
+#moving { animation: drawn 1s infinite paused; }
+#removed { border: var(--w) solid var(--line); border-left-width: 0; }
+""")
+    write("css/unclosed.css", "#section { border: var(--w) solid var(--line); border-left-width: 0")
+    write("css/imported.css", "#imported { border: 3px solid rgb(1, 2, 3); border-left-width: 0; }\n")
+    write("css/twins.css", ".twin { border: 2px solid var(--line); border-top-width: 5px; }\n"
+                           ".twin { border: 4px dotted var(--other); border-top-width: 5px; }\n")
+    BORDER_BODY = "".join(
+        "<p %s><b>x</b></p>" % attr for attr in
+        ['id="section"', 'id="tab"', 'id="strong"', 'id="pad"', 'id="whole"', 'id="pic"', 'id="twin" class="twin"',
+         "id=\"escaped\" class='w-[\"x{\"]'", 'id="quoted"', 'id="media"', 'id="layer"', 'id="nest"', 'id="moving"',
+         'id="removed"', 'id="imported"', 'id="inline"', 'id="added"', 'id="speedy"'])
+    BORDER_IDS = re.findall(r'id="([a-z]+)"', BORDER_BODY)
+
+    def border_run(name, head, script, options):
+        write(name, """<!doctype html><html lang="en"><head><meta charset="utf-8">%s</head><body>%s
+<script>
+var holdKey = location.pathname.slice(1);
+document.write('<iframe title="hold" src="/hold?' + holdKey + '"></iframe>');
+var refused = [], fetched = [], realFetch = window.fetch;
+document.addEventListener("securitypolicyviolation", function (e) { refused.push(e.violatedDirective + " " + e.blockedURI); });
+window.fetch = function (url) { fetched.push(String(url)); return realFetch.apply(this, arguments); };
+var ids = %s;
+function drawn(doc) {
+  var out = {};
+  ids.forEach(function (id) {
+    var el = doc.getElementById(id);
+    [["", el, null], [" b", el.querySelector("b"), null], ["::before", el, "::before"]].forEach(function (t) {
+      var style = doc.defaultView.getComputedStyle(t[1], t[2]);
+      [].forEach.call(style, function (p) {
+        if (p !== "background-image" && /^(border|padding|background|outline|color|content)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
+      });
+    });
+  });
+  return out;
+}
+var said = false;
+function say(r) {
+  if (said) return; said = true;
+  r.fetched = fetched;
+  var pre = document.createElement("pre"); pre.id = "PROBE"; pre.textContent = JSON.stringify(r); document.body.append(pre);
+  realFetch("/release?" + holdKey);
+}
+setTimeout(function () { say({stalled: "the capture had not settled after 30 s"}); }, 30000);
+var run = (%s);
+window.addEventListener("DOMContentLoaded", function () {
+  refused.length = 0;
+  %s
+  run(%s).then(function (doc) {
+    setTimeout(function () {
+      var byCapture = refused.slice(), frame = document.createElement("iframe");
+      frame.onload = function () { say({doc: doc, refused: byCapture, live: drawn(document), captured: drawn(frame.contentDocument)}); };
+      frame.srcdoc = doc.replace(/<iframe title="hold"[^>]*><\\/iframe>/, "");
+      document.body.append(frame);
+    }, 100);
+  }).catch(function (e) { say({threw: String(e && e.stack || e)}); });
+});
+</script></body></html>""" % (head, BORDER_BODY, json.dumps(BORDER_IDS), snippet, script, json.dumps(options)))
+        proc = subprocess.run(["bash", HEADLESS_DOM, "--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", own + name],
+                              capture_output=True, text=True,
+                              env=dict(os.environ, HEADLESS_DOM_CHROME=TEST_CHROME, HEADLESS_DOM_DEADLINE="60"))
+        m = re.search(r'<pre id="PROBE">(.*?)</pre>', proc.stdout, re.S)
+        try:
+            got = json.loads(html_unescape(m.group(1))) if m and proc.returncode == 0 else {}
+        except ValueError:
+            got = {}
+        return got, (repr(got)[:900] if got else proc.stdout[-600:] + proc.stderr[-300:])
+
+    def drawn_apart(got, *ids):
+        live, capd = got.get("live", {}), got.get("captured", {})
+        return ["%s: live %s, captured %s" % (k, live[k], capd.get(k)) for k in sorted(live)
+                if live[k] != capd.get(k) and re.split(r"[ :]", k)[0] in ids]
+
+    LINKED = '<link rel="stylesheet" href="css/borders.css">'
+    got, shown = border_run("borders.html", '<style>@import url("css/imported.css"); '
+                            '#inline { border: var(--w) solid var(--line); border-left-width: 0; }</style>'
+                            + LINKED + "<style></style>", """
+  var own = document.styleSheets[0], linked = document.styleSheets[1], empty = document.styleSheets[2];
+  own.insertRule("#added { border: 2px solid rgb(7, 7, 7); }", own.cssRules.length);
+  empty.insertRule("#speedy { border: 3px solid rgb(6, 6, 6); }", 0);
+  linked.deleteRule([].findIndex.call(linked.cssRules, function (r) { return r.selectorText === "#removed"; }));
+""", {"csp": ""})
+    live = got.get("live", {})
+    note = first_comment(got.get("doc"))
+    WIDTHS = {"section": "1px", "strong": "3px", "pic": "1px", "twin": "5px", "escaped": "3px", "quoted::before": "3px",
+              "media": "3px", "layer": "3px", "nest b": "3px", "moving": "3px", "imported": "3px", "inline": "3px",
+              "added": "2px", "speedy": "3px", "removed": "0px"}
+    seen_widths = {k: live.get(k + " border-top-width") for k in WIDTHS}
+    check("#5754 the live page draws every border this compares, so an unstyled page cannot pass",
+          seen_widths == WIDTHS and live.get("tab border-bottom-width") == "3px", repr(seen_widths) + "\n" + shown)
+    for what, ids in (
+            ("a section rule and a tab underline set through a variable, with one side set apart", ("section", "tab")),
+            ("an important border, a padding and a border beside a picture, set through a variable", ("strong", "pad", "pic")),
+            ("two rules the browser reads back as the same text, from two different variables", ("twin",)),
+            ("an escaped class name and a string that both hold a brace", ("escaped", "quoted")),
+            ("a border inside @media, @supports, @layer, a nested rule and @keyframes", ("media", "layer", "nest", "moving")),
+            ("a border in the page's own <style> element", ("inline",)),
+            ("what was kept before: a whole border, an imported stylesheet, rules a script added, and one it removed left out",
+             ("whole", "imported", "added", "speedy", "removed"))):
+        apart = drawn_apart(got, *ids)
+        check("#5754 the capture draws the same as the live page: " + what, bool(live) and not apart, "\n".join(apart) or shown)
+    check("#5754 a capture that kept every border names none, an empty custom property included",
+          "every stylesheet, font and image inlined" in note and "NOT inlined" not in note, note or shown)
+    check("#5754 the picture a repaired rule names is still inlined, read from the stylesheet's own folder",
+          own + "mark.svg" in got.get("fetched", []) and "../mark.svg" not in got.get("doc", ""), shown)
+    check("#5754 no comment from the stylesheet's source is carried into the capture",
+          "a comment holding" not in got.get("doc", "a comment holding"), shown)
+
+    got, shown = border_run("borders-by-script.html", LINKED + "<style></style>", """
+  var linked = document.styleSheets[0], empty = document.styleSheets[1];
+  empty.insertRule("#speedy { border: var(--w) solid var(--line); border-left-width: 0; }", 0);
+  empty.insertRule("@media screen { #added { padding: var(--w); padding-left: 1px; } }", 1);
+  [].find.call(linked.cssRules, function (r) { return r.selectorText === "#section"; }).style.borderLeftWidth = "7px";
+""", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a rule a script wrote, still read back empty, is named in the first comment with its properties and why",
+          "NOT inlined" in note and "#speedy" in note and "border-top-width" in note and "an inline stylesheet" in note
+          and "@media screen #added" in note and "padding-top" in note and "#section" in note
+          and own + "css/borders.css" in note and "source" in note, note or shown)
+    check("#5754 and only the rules still empty are named, the rest of that stylesheet being kept",
+          bool(got.get("live")) and "#tab" not in note and "#media" not in note and "--tw-ring-inset" not in note
+          and not drawn_apart(got, "tab", "media", "twin"), note or shown)
+
+    got, shown = border_run("borders-no-csp.html", LINKED, "", {})
+    note = first_comment(got.get("doc"))
+    check("#5754 given no csp, the stylesheet's source is not read, and each rule left empty is named with why",
+          got.get("fetched") == [] and "#section" in note and "#tab" in note and "@keyframes drawn" in note
+          and "border-top-width" in note and "no csp given" in note and "#whole" not in note, note or shown)
+
+    got, shown = border_run("borders-twins.html", '<link rel="stylesheet" href="css/twins.css">',
+                            "document.styleSheets[0].deleteRule(0);", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a rule that could be either of two source rules is named, never given the wrong one's border",
+          ".twin" in note and "border-left-width" in note and "solid var(--line)" not in got.get("doc", "solid var(--line)"),
+          note or shown)
+
+    got, shown = border_run("borders-unclosed.html", '<link rel="stylesheet" href="css/unclosed.css">'
+                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; } #tab { border: 5px solid; }</style>", "", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a source rule its file never closed is named, and never swallows the rules after it",
+          "#section" in note and got.get("captured", {}).get("tab border-top-width") == "5px"
+          and not drawn_apart(got, "tab"), note or shown)
+
+    STRICT = "style-src 'self'; connect-src 'self'"
+    _Policed.HEADERS["borders-strict.html"] = STRICT
+    got, shown = border_run("borders-strict.html", LINKED, "", {"csp": STRICT})
+    check("#5754 under a policy that allows no inline style, the repair is made and trips no refusal",
+          "border: 1px solid var(--line)" in got.get("doc", "") and "NOT inlined" not in first_comment(got.get("doc"))
+          and got.get("refused") == [], repr(got.get("refused")) + "\n" + shown)
+
+    RELEASE_ONLY = "connect-src %srelease" % own
+    _Policed.HEADERS["borders-refused.html"] = RELEASE_ONLY
+    got, shown = border_run("borders-refused.html", LINKED, "", {"csp": RELEASE_ONLY})
+    note = first_comment(got.get("doc"))
+    check("#5754 where the policy does not allow reading the stylesheet's source, it is never read and its rules are named",
+          got.get("fetched") == [] and got.get("refused") == [] and "#section" in note and "border-top-width" in note
+          and "does not allow" in note, note or shown)
     policed.shutdown()
     font_host.shutdown()
 
