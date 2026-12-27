@@ -1833,6 +1833,7 @@ export type RunCommand = {
   heredocs?: readonly { word: number; body: string; quoted: boolean; fd?: number; replaced?: true }[]
   folder?: string | null
   second?: true
+  redirectsAlone?: true
   /** Why what it runs cannot be read from its words, as mod-kit says it (#3021); absent where it can. */
   unread?: string
   /** The settings written in front of it, as mod-kit gives them: where a git command names its repository by GIT_DIR or GIT_WORK_TREE (#3337). */
@@ -2087,7 +2088,7 @@ const runsAShell = (c: RunCommand): boolean => {
   return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string)
 }
 
-export const runsABareShell = (c: RunCommand): boolean => c.program === undefined && !(c.script !== undefined && c.script.files.length > 0) && runsAShell(c)
+export const runsABareShell = (c: RunCommand): boolean => c.redirectsAlone !== true && c.program === undefined && !(c.script !== undefined && c.script.files.length > 0) && runsAShell(c)
 
 export const namesAStartupFile = (c: RunCommand): boolean => {
   const option = c.words.findIndex(word => STARTUP_OPTION.test(word))

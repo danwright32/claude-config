@@ -1279,6 +1279,25 @@ test('#5800, lessons review: a script with no ending, named past more plain word
   expect(w.ran).toEqual([])
 })
 
+test('#5800, lessons review: a shell given its command as text whose output goes to a file is no shell reading its own input, so a line that only reads or lists a script that writes a screen file runs, while a bare shell with its output sent to a file is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const runs = [
+    "bash -c 'cat tools/writes.sh' 2>/dev/null",
+    "sh -c 'grep -n a tools/writes.sh' > /tmp/out.txt 2>&1",
+    "bash <<'E' 2>/dev/null\ncat tools/writes.sh\nE",
+    "bash -c 'git status' 2>/dev/null; cat tools/writes.sh",
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+  const held = [
+    '{ bash 2>/dev/null; } < tools/writes.sh',
+    "bash -c 'cat notes.txt' 2>/dev/null; { bash 2>/dev/null; } < tools/writes.sh",
+    "bash -c 'bash tools/writes.sh' 2>/dev/null",
+    "bash -c '{ bash; } < tools/writes.sh' 2>/dev/null",
+  ]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
 test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
   w.ctl.unreadable = '/w/slate/tools/writes.sh'

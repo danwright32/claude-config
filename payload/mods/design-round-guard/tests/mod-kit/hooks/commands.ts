@@ -1664,6 +1664,7 @@ export type Command = {
   followed?: (string | null)[]
   background?: true
   second?: true
+  redirectsAlone?: true
 }
 
 /**
@@ -1862,7 +1863,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
     // saw). They are given as a command of their own, the shell and those redirects, so every
     // reader of redirects sees the file.
     const own = ownRedirects(words)
-    if (own.length) out.push({ words: [words[0] as string, ...own], ...carried(feed) })
+    if (own.length) out.push({ words: [words[0] as string, ...own], ...carried(feed), redirectsAlone: true })
     readAlso()
     return
   }
