@@ -799,6 +799,18 @@ of them: `skills/next-issue/old-pull-requests.py`.
   steps above its bottom, is asked about as itself (claude-config#5256). A pull request is closed only on his pick of
   the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
   about whatever other pull request the question names.
+  A check that ran more than once on the head is judged by its newest run, by start time, as the
+  merge gates judge it (`mt_check_verdicts`): GitHub lists every run, so a failure a later run of
+  the same check passed held ovation#1188 in ask on 2026-12-22 until an empty commit restarted
+  every check (claude-config#5656). A run not finished makes its check not finished, runs that
+  cannot be put in order all count, and a skipped run never answers for one that ran; checks of
+  one name from different workflows, of different kinds, or whose details links lead to different
+  sites are never read as one. A pull request is Dan's only when its author is an account signed
+  in to gh on this Mac, so where older ones were opened by any other account, `list` ends with one
+  `LEFT OUT` line saying how many and by which account, and `/next-issue` passes it on: on
+  2026-12-26 the work MacBook, not signed in to danwright32, printed nothing for 31 of them here
+  (claude-config#5811). None is merged or offered on that line, since such an account can also be
+  somebody else's. The daily count below still counts only the signed in accounts' pull requests.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
@@ -10198,7 +10210,12 @@ nor a shell script leaves before python starts; 0.055 to 0.090 seconds on a capt
 which the judge reads. Since #3472 the judge reads the command a second time, asking the reader
 which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
 2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
-and 63.1
+and 63.1. A command that runs a long script costs the most, since the judge reads the script twice.
+On `pr-opening-check.sh` (129 KB, 2,993 commands), 18 runs a side taken turn about on 2026-12-27 on
+the personal MacBook (12 cores) at a load average of 60 to 99 gave a median of 0.62 seconds before
+#5658 and 0.33 after, worst 1.46 and 0.38. Since #5658 the judge keeps the reader's answers for texts
+of up to 1,024 characters, the 8,192 last used of each kind (`KEPT`), which is most of that, and
+raises its scheduling priority with `lib/gate-qos.py`, so on a busy Mac it is run ahead of the suites
 
 </td></tr>
 <tr><td>
@@ -11991,7 +12008,7 @@ application role), so the gate first takes the default application role, then as
 (`taskpolicy -c`, a ceiling nothing inside a process can lift) the trace says it was not raised, and
 a refusal for running out of time names the level it ran at. When the level cannot be read back, the
 trace and the refusal say exactly that, never that the raise failed. `test-slack-drafts-gate-qos.sh`
-holds it.
+holds it. `check-screenshot-window.sh` raises its judge the same way (#5658), held by its own suite.
 
 The suite's cost checks (`test-slack-drafts-only-gate.sh`) hold the gate's processor time in units of
 a fixed workload that shares nothing with the gate (0.095 s each on the personal MacBook), the least

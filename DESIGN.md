@@ -5667,7 +5667,9 @@ lists. How it works is in README, "Pull requests a session left open". The decis
   (`count`). The project list is read through `hooks/lib/project-list.sh`, the one reader of it.
 - **Whose.** A pull request is Dan's when its author is one of the accounts `gh auth status` names
   on the Mac. `--author @me` names only the active account, and his pull requests are opened under
-  more than one. A teammate's pull request in a work repository is never counted or touched.
+  more than one. One opened by any other account, a teammate's in a work repository included, is
+  never listed as his, merged or offered. `list` says how many old ones it left out and by which
+  account, since such an account can be his on the other Mac (claude-config#5811).
 - **Orphaned means older than 2 days.** A session's own work is usually merged within the hour, so
   a pull request 2 days old has outlived its session. Nothing reads whether the session is still
   alive: a long running session working on one past 2 days can find it in another session's list,
