@@ -21643,9 +21643,9 @@ such, every other prompt `task-notification`, `peer`, `plugin`, `auto-continuati
 at all), the transcript's side of what the mod asks `$.modkit.isDans`; `composer` and `bridge`,
 the engine's names for the same at `prompt.submit`, are taken as his too, though no transcript
 measured holds either. Where the two sides differ over a message, the mod's own note decides
-what holds the box, as before. A hand over from before
-his last message is not reached back to. One record holds one hand over, so a later hand over
-replaces it and the record says nothing more of the one replaced. The mod runs its `state` command before it shows a box:
+what holds the box, as before. A hand over from before his last message is not reached back to.
+One record holds one hand over, so a later hand over replaces it and the record says nothing
+more of the one replaced. The mod runs its `state` command before it shows a box:
 handed over and not answered refuses the box and names the command; nothing handed over refuses it
 only in a turn that has had a main conversation call the review's test counts, whatever became of
 the call, since that turn's review is still to come; answered shows it. That test runs beside the

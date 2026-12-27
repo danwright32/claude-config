@@ -92,7 +92,7 @@ TEMP_NAME = re.compile(r"\.jsonl(?:%s|%s)\.tmp\.[0-9]+\.[0-9a-f]{8}\Z" % (re.esc
 # No record this file writes comes near this size; a larger file under a record's name is not one.
 RECORD_MAX_BYTES = 65536
 DANS_KINDS = ("human", "composer", "bridge")
-DANS_MARKS = tuple(json.dumps(kind).encode("ascii") for kind in DANS_KINDS)
+DANS_MARKS = tuple(json.dumps(kind).encode("ascii", errors="strict") for kind in DANS_KINDS)
 PLAIN_TURN = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 
@@ -143,7 +143,7 @@ def typed_by_dan(obj):
 
 
 def untyped_since(transcript, recorded):
-    marks = DANS_MARKS + (recorded.encode("ascii"),) if PLAIN_TURN.match(recorded) else None
+    marks = DANS_MARKS + (recorded.encode("ascii", errors="strict"),) if PLAIN_TURN.match(recorded) else None
     try:
         reader = _lines_from_end()
         with open(transcript, "rb") as f:
