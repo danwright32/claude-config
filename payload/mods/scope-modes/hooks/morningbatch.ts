@@ -1,4 +1,4 @@
-import { MORNING_SOURCE, TICK_ROWS, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
+import { MORNING_SOURCE, TICKED_ONLY, TICK_ROWS, noneLabel, rowsTicked, settleQuestion, ticksIn, type MorningCall, type MorningQuestion } from './mod-kit/morningpicker.ts'
 import { NEEDS, isNeedsKind, untrueReason } from './mod-kit/needsdan.ts'
 
 export const MORNING_TOOL = 'mcp__scope-modes__morning_picker'
@@ -11,10 +11,10 @@ export type RowKind = (typeof KINDS)[number]
 
 export type SettledRow = { n: string; says: string; does: boolean; answer?: string }
 export type HisWords = { said: readonly string[]; interview: boolean }
-export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean }
+export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean; of?: string }
 export type WaitingRow = { n: string; says: string; on: string }
 export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string> }
-export type AskedMorning = MorningCall & { rows: TickRow[] }
+export type AskedMorning = MorningCall & { rows: TickRow[]; before?: boolean; settles?: string[] }
 export type KeptMorning = AskedMorning & { id: string; later: AskedMorning[] }
 
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -57,7 +57,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     const noted = n.startsWith('3.')
     const alreadyHis = offered.put?.has(n) === true || offered.built?.has(n) === true || (noted && his.interview)
-    if (r.waitsOn !== undefined && !alreadyHis) {
+    if (r.waitsOn !== undefined && r.needs === undefined && !alreadyHis) {
       if (!n.startsWith('8.')) faults.push(`row ${n} gives "waitsOn", which only a parked row (8.n) takes`)
       else if (!oneLine(r.waitsOn, SAYS_MAX)) faults.push(`row ${n} needs "waitsOn" in one plain line of at most ${SAYS_MAX} characters: what it waits on that has not happened yet`)
       else waiting.push({ n, says: String(r.says ?? '').trim(), on: r.waitsOn.trim() })
@@ -100,10 +100,13 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
   return faults.length ? { problem: `The morning picker was not built: ${[...new Set(faults)].join('; ')}.` } : { rows, alone: alone ?? [], settled, waiting }
 }
 
+const waitsLine = (waiting: readonly WaitingRow[]): string => `${waiting.map(r => `${r.n} (${r.says}), waiting on ${r.on.replace(/[.\s]+$/, '')}`).join('; ')}.`
+const notYet = (waiting: readonly WaitingRow[]): string => `since what ${waiting.length === 1 ? 'it waits' : 'each waits'} on has not happened yet`
+
+export const waitingTold = (waiting: readonly WaitingRow[]): string => `Not asked this morning, ${notYet(waiting)}: ${waitsLine(waiting)}`
+
 export const waitingSaid = (waiting: readonly WaitingRow[]): string =>
-  waiting.length
-    ? `Left out of the pickers, since what ${waiting.length === 1 ? 'it waits' : 'each waits'} on has not happened yet: name ${waiting.length === 1 ? 'it' : 'them'} to Dan in one line of the chat, and do nothing more about ${waiting.length === 1 ? 'it' : 'them'}: ${waiting.map(r => `${r.n} (${r.says}), waiting on ${r.on.replace(/[.\s]+$/, '')}`).join('; ')}.`
-    : ''
+  waiting.length ? `Left out of the pickers, ${notYet(waiting)}. He was shown which: do nothing more about ${waiting.length === 1 ? 'it' : 'them'}. ${waitsLine(waiting)}` : ''
 
 const settledRow = (s: SettledRow): string => `${s.n} (${s.says})${s.answer === undefined ? '' : `: ${s.answer}`}`
 
@@ -123,38 +126,62 @@ export const settledSaid = (settled: readonly SettledRow[]): string => {
     .join(' ')
 }
 
-const NONE: Record<RowKind, (n: number) => string> = {
-  merge: n => `None: hold ${n === 1 ? 'it' : 'each one'}`,
-  do: n => `None: run ${n === 1 ? 'nothing' : 'none of these'}`,
-  look: n => `None: leave ${n === 1 ? 'it' : 'each'} as reported`,
+const TICK: Record<RowKind, string> = {
+  merge: 'Tick each pull request to merge once its checks are green.',
+  do: 'Tick each held action to run now.',
+  look: 'Tick each to have looked into now.',
 }
-const ASKS: Record<RowKind, string> = {
-  merge: 'Tick each pull request to merge once its checks are green. One left unticked is held for you to read.',
-  do: 'Tick each held action to run now. One left unticked is not run.',
-  look: 'Tick each to have looked into now. One left unticked stays as the report says it.',
+const UNTICKED: Record<RowKind, string> = {
+  merge: 'left unticked is held for you to read.',
+  do: 'left unticked is not run.',
+  look: 'left unticked stays as the report says it.',
 }
 const HEADER: Record<RowKind, string> = { merge: 'Merge', do: 'Held', look: 'Look' }
 const NONE_DOES: Record<RowKind, string> = { merge: 'Nothing is merged.', do: 'Nothing is run.', look: 'Nothing more is done.' }
+const noneDoes = (kind: RowKind, n: number, noted: boolean): string => {
+  if (kind === 'merge') return `hold ${n === 1 ? 'it' : 'each one'}`
+  if (kind === 'do') return n === 1 ? 'run nothing' : 'run none'
+  return `leave ${n === 1 ? 'it' : 'each'} ${noted ? 'unticked' : 'as reported'}`
+}
+
+export const isNoted = (r: TickRow): boolean => r.n.startsWith('3.')
+
+const asksOf = (kind: RowKind, rows: readonly TickRow[]): string => {
+  const noted = rows.filter(isNoted)
+  const others = rows.length - noted.length
+  const one = noted.length === 1
+  return [
+    others || kind !== 'look' ? TICK[kind] : '',
+    noted.length ? `${listOf(noted.map(r => r.n))} ${one ? 'is a question' : 'are questions'} from the night: ticked or unticked, ${one ? 'it' : 'each'} records the answer its line names as your decision.` : '',
+    others ? `${noted.length ? 'Any other row' : 'One'} ${UNTICKED[kind]}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
 
 /** A row's answer in a question of ticks, without the mark of a recommendation. */
 export const tickLabel = (r: TickRow): string => (r.kind === 'merge' ? `${r.n} Merge #${r.pr}` : `${r.n} ${clip(r.says, LABEL_SAYS)}`)
-// A question noted overnight shows its two noted choices word for word: one of them is what his tick or its absence records.
 const recordsOf = (r: TickRow): string => (r.yes !== undefined && r.no !== undefined ? ` Ticked records "${r.yes}", unticked "${r.no}".` : '')
 const tickDoes = (r: TickRow): string => `${r.kind === 'merge' ? `Changes ${r.control?.replace(/[.\s]+$/, '')}.${r.workCount ? ' Also needs the work MacBook count.' : ''}` : clip(r.says, 110)}${recordsOf(r)}`
 
 /** One question of ticks: up to three rows of one kind, the recommended ones first, and the answer that ticks none. */
-export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: number, parts: number): MorningQuestion => {
+export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: number, parts: number, before = false): MorningQuestion => {
   const first = [...rows.filter(r => r.recommend), ...rows.filter(r => !r.recommend)]
   const any = rows.some(r => r.recommend)
   const facts = first.filter(r => r.fact)
   const judged = first.filter(r => !r.fact)
-  const none = { label: `${NONE[kind](rows.length)}${any || facts.length ? '' : RECOMMENDED}`, description: NONE_DOES[kind] }
+  const noted = rows.filter(isNoted).map(r => r.n)
+  const none = {
+    label: `${noneLabel(rows.length, noneDoes(kind, rows.length, noted.length > 0))}${any || facts.length ? '' : RECOMMENDED}`,
+    description: `${NONE_DOES[kind]}${noted.length ? ` ${listOf(noted)} ${noted.length === 1 ? 'is' : 'are'} recorded as unticked.` : ''}`,
+  }
   const ticks = first.map(r => ({ label: `${tickLabel(r)}${r.recommend ? RECOMMENDED : ''}`, description: tickDoes(r) }))
   const advice = any ? `tick ${listOf(first.filter(r => r.recommend).map(r => r.n))}` : facts.length ? `leave ${listOf(judged.map(r => r.n))} unticked` : 'tick None'
   const says = [judged.length ? `Recommended: ${advice}.` : '', facts.length ? `${listOf(facts.map(r => r.n))} ${facts.length === 1 ? 'is' : 'are'} yours to say.` : ''].filter(Boolean).join(' ')
-  const which = parts > 1 ? `${HEADER[kind]}, part ${part} of ${parts}: ${listOf(rows.map(r => r.n))}.\n\n` : ''
+  const names = listOf(rows.map(r => r.n))
+  const which = [before ? `Still waiting from before: ${names}.` : '', parts > 1 ? `${HEADER[kind]}, part ${part} of ${parts}${before ? '.' : `: ${names}.`}` : ''].filter(Boolean).join(' ')
   return {
-    question: `${which}${ASKS[kind]}\n\n${says}`,
+    question: `${which ? `${which}\n\n` : ''}${asksOf(kind, rows)}\n\n${says}`,
     header: parts > 1 ? `${HEADER[kind]} ${part}/${parts}` : HEADER[kind],
     multiSelect: rows.length > 1,
     options: any || facts.length ? [...ticks, none] : [none, ...ticks],
@@ -163,14 +190,16 @@ export const tickQuestion = (kind: RowKind, rows: readonly TickRow[], part: numb
 
 const chunks = <T>(items: readonly T[], size: number): T[][] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size))
 
-export const morningPickers = (id: string, rows: readonly TickRow[]): AskedMorning[] =>
+export const morningPickers = (id: string, rows: readonly TickRow[], before = false): AskedMorning[] =>
   KINDS.flatMap(kind => {
     const split = chunks(
       rows.filter(r => r.kind === kind),
       TICK_ROWS,
     )
-    return split.map((of, i): AskedMorning => ({ questions: [tickQuestion(kind, of, i + 1, split.length)], metadata: { source: `${MORNING_SOURCE}:${id}` }, rows: of }))
+    return split.map((of, i): AskedMorning => ({ questions: [tickQuestion(kind, of, i + 1, split.length, before)], metadata: { source: `${MORNING_SOURCE}:${id}` }, rows: of, ...(before ? { before } : {}) }))
   })
+
+export const pickersFromBefore = (id: string, rows: readonly TickRow[]): AskedMorning[] => [...new Set(rows.map(r => r.of))].flatMap(of => morningPickers(id, rows.filter(r => r.of === of), true))
 
 export const keptOf = (id: string, pickers: readonly AskedMorning[]): KeptMorning | undefined => {
   const [now, ...later] = pickers
@@ -179,15 +208,20 @@ export const keptOf = (id: string, pickers: readonly AskedMorning[]): KeptMornin
 
 export const rowsLeft = (kept: KeptMorning): TickRow[] => [kept, ...kept.later].flatMap(p => p.rows)
 
-export type Ticked = { ticked: string[]; left: string[] } | { open: 'unanswered' | 'mixed' } | { open: 'typed'; words: string }
+export const settling = (kept: KeptMorning, ticked: readonly string[]): KeptMorning => ({
+  ...kept,
+  questions: [settleQuestion(kept.questions[0], kept.rows.filter(r => ticked.includes(r.n)).map(tickLabel))],
+  settles: [...ticked],
+})
+
+export type Ticked = { ticked: string[]; left: string[] } | { open: 'unanswered' } | { open: 'mixed'; ticked: string[] } | { open: 'typed'; words: string }
 
 export const tickedIn = (kept: KeptMorning, answers: unknown): Ticked => {
   const t = ticksIn(kept.questions[0], answers)
   if (t.state === 'unanswered') return { open: 'unanswered' }
   if (t.state === 'typed') return { open: 'typed', words: t.words }
-  const plain = t.labels.map(l => (l.endsWith(RECOMMENDED) ? l.slice(0, -RECOMMENDED.length) : l))
-  const none = plain.some(l => l.startsWith('None: '))
-  if (none && plain.length > 1) return { open: 'mixed' }
-  const ticked = none ? [] : kept.rows.filter(r => plain.includes(tickLabel(r))).map(r => r.n)
+  const { rows, mixed } = rowsTicked(t.labels)
+  const ticked = kept.settles === undefined ? kept.rows.filter(r => rows.includes(tickLabel(r))).map(r => r.n) : t.labels[0] === TICKED_ONLY ? kept.settles : []
+  if (mixed) return { open: 'mixed', ticked }
   return { ticked, left: kept.rows.map(r => r.n).filter(n => !ticked.includes(n)) }
 }

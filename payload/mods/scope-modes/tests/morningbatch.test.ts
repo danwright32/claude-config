@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, tickedIn, waitingSaid, type Offered, type TickRow } from '../hooks/morningbatch.ts'
-import { sameCall } from '../hooks/mod-kit/morningpicker.ts'
+import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, type Offered, type TickRow } from '../hooks/morningbatch.ts'
+import { NONE_OF_THEM, TICKED_ONLY, sameCall } from '../hooks/mod-kit/morningpicker.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 
 const MERGE_CHOICES = ['Merge it once green', 'Hold it for me to read']
@@ -26,14 +26,14 @@ test('a morning shaped like 2026-12-06 is asked in pickers of one question each,
     expect(askFault({ questions: p.questions, metadata: p.metadata })).toBeUndefined()
   }
   expect(made[0]?.questions[0]).toEqual({
-    question: 'Merge, part 1 of 3: 3.1, 3.2 and 3.3.\n\nTick each pull request to merge once its checks are green. One left unticked is held for you to read.\n\nRecommended: tick 3.1, 3.2 and 3.3.',
+    question: 'Merge, part 1 of 3: 3.1, 3.2 and 3.3.\n\nTick each pull request to merge once its checks are green. 3.1, 3.2 and 3.3 are questions from the night: ticked or unticked, each records the answer its line names as your decision.\n\nRecommended: tick 3.1, 3.2 and 3.3.',
     header: 'Merge 1/3',
     multiSelect: true,
     options: [
       { label: '3.1 Merge #4501 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
       { label: '3.2 Merge #4502 (Recommended)', description: 'Changes what the Slack drafts gate decides. Also needs the work MacBook count. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
       { label: '3.3 Merge #4503 (Recommended)', description: 'Changes what the Slack drafts gate decides. Ticked records "Merge it once green", unticked "Hold it for me to read".' },
-      { label: 'None: hold each one', description: 'Nothing is merged.' },
+      { label: 'None of these: hold each one', description: 'Nothing is merged. 3.1, 3.2 and 3.3 are recorded as unticked.' },
     ],
   })
   const kept = first(rows)
@@ -69,9 +69,9 @@ test('a tick is read for its own row, None leaves every row, and a picker unansw
   const read = (answer?: unknown) => tickedIn(kept, answer === undefined ? {} : { [kept.questions[0].question]: answer })
   expect(read(['3.1 Merge #4501 (Recommended)', '3.3 Merge #4503 (Recommended)'])).toEqual({ ticked: ['3.1', '3.3'], left: ['3.2'] })
   expect(read('3.2 Merge #4502 (Recommended)')).toEqual({ ticked: ['3.2'], left: ['3.1', '3.3'] })
-  expect(read('None: hold each one')).toEqual({ ticked: [], left: ['3.1', '3.2', '3.3'] })
+  expect(read('None of these: hold each one')).toEqual({ ticked: [], left: ['3.1', '3.2', '3.3'] })
   expect(read('Not yet')).toEqual({ open: 'typed', words: 'Not yet' })
-  expect(read(['None: hold each one', '3.1 Merge #4501 (Recommended)'])).toEqual({ open: 'mixed' })
+  expect(read(['None of these: hold each one', '3.1 Merge #4501 (Recommended)'])).toEqual({ open: 'mixed', ticked: ['3.1'] })
   expect(read()).toEqual({ open: 'unanswered' })
 })
 
@@ -82,7 +82,7 @@ test('a parked row whose tick would only pick it up now, while what it waits on 
   expect(read.rows.map(r => r.n)).toEqual(['4.1'])
   expect(read.settled).toEqual([])
   expect(read.waiting).toEqual([{ n: '8.1', says: 'Issue 44 is parked', on: 'the vendor to answer.' }, { n: '8.2', says: 'Issue 45 is parked', on: 'the vendor to answer.' }])
-  expect(waitingSaid(read.waiting)).toBe('Left out of the pickers, since what each waits on has not happened yet: name them to Dan in one line of the chat, and do nothing more about them: 8.1 (Issue 44 is parked), waiting on the vendor to answer; 8.2 (Issue 45 is parked), waiting on the vendor to answer.')
+  expect(waitingSaid(read.waiting)).toBe('Left out of the pickers, since what each waits on has not happened yet. He was shown which: do nothing more about them. 8.1 (Issue 44 is parked), waiting on the vendor to answer; 8.2 (Issue 45 is parked), waiting on the vendor to answer.')
   expect(waitingSaid([])).toBe('')
   const only: Offered = { required: new Map([['8.1', undefined]]) }
   const fault = (r: Record<string, unknown>, offered: Offered = only) => (rowsOf({ rows: [r] }, offered) as { problem?: string }).problem ?? ''
@@ -199,7 +199,7 @@ test('a row asking for a fact only he has is shown with no recommendation, and t
   const alone = asked([fact('7.1')], '7.1')
   expect(alone.ends).toBe('7.1 is yours to say.')
   expect(alone.labels?.join('\n')).not.toContain('(Recommended)')
-  expect(alone.labels?.at(-1)).toMatch(/^None: /)
+  expect(alone.labels?.at(-1)).toMatch(/^None(?: of these)?: /)
   const mixed = asked([fact('7.1'), row('7.2', { recommend: true, needs: 'spending' })], '7.1', '7.2')
   expect(mixed.ends).toBe('Recommended: tick 7.2. 7.1 is yours to say.')
   expect(mixed.labels?.filter(l => l.includes('(Recommended)')).map(l => l.slice(0, 3))).toEqual(['7.2'])
@@ -241,4 +241,36 @@ test('a fact only he has stays his when its row is asked again, whatever reason 
 test('a question put to him during an interview with no reason given can be asked a second time, during it or after (#5715)', () => {
   const put: Offered = { ...offers('3.1'), put: new Set(['3.1']) }
   for (const interview of [true, false]) expect(ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' })] }, put, { said: [], interview }).rows.map(r => r.n)).toEqual(['3.1'])
+})
+
+test('a question from the night is never said to stay as reported when left unticked, since that records its other answer (#5123)', () => {
+  const night = (k: number): TickRow => ({ n: `3.${k}`, kind: 'look', says: `Whether to keep flag ${k}`, recommend: false, yes: 'Keep it', no: 'Drop it' })
+  const report: TickRow = { n: '7.1', kind: 'look', says: 'Two scheduled runs failed overnight', recommend: false }
+  const both = pickers([night(1), night(2), report])[0]?.questions[0]
+  expect(both?.question).toBe('Tick each to have looked into now. 3.1 and 3.2 are questions from the night: ticked or unticked, each records the answer its line names as your decision. Any other row left unticked stays as the report says it.\n\nRecommended: tick None.')
+  expect(both?.options[0]).toEqual({ label: 'None of these: leave each unticked (Recommended)', description: 'Nothing more is done. 3.1 and 3.2 are recorded as unticked.' })
+  const alone = pickers([night(1)])[0]?.questions[0]
+  expect(alone?.question).toBe('3.1 is a question from the night: ticked or unticked, it records the answer its line names as your decision.\n\nRecommended: tick None.')
+  expect(alone?.options[0]).toEqual({ label: 'None: leave it unticked (Recommended)', description: 'Nothing more is done. 3.1 is recorded as unticked.' })
+  for (const p of pickers([night(1), night(2), report])) expect(askFault({ questions: p.questions })).toBeUndefined()
+})
+
+test('a parked row that gives both a reason he is needed and what it waits on is asked (#5123)', () => {
+  const both = { n: '8.1', kind: 'look', says: 'Delete the stale export bucket, which cannot be put back', recommend: true, needs: 'cannot-be-undone', waitsOn: 'the vendor to answer' }
+  const only: Offered = { required: new Map([['8.1', undefined]]) }
+  const read = rowsOf({ rows: [both] }, only)
+  if ('problem' in read) throw new Error(read.problem)
+  expect([read.rows.map(r => r.n), read.waiting]).toEqual([['8.1'], []])
+  expect((rowsOf({ rows: [{ ...both, needs: 'security' }] }, only) as { problem?: string }).problem).toContain('which is no reason to ask Dan')
+})
+
+test('None ticked beside rows is settled by one question whose two answers are read back for the same rows (#5794)', () => {
+  const kept = first([held(1), held(2), held(3), held(4)])
+  const settle = settling(kept, ['4.1', '4.3'])
+  const read = (answer: string) => tickedIn(settle, { [settle.questions[0].question]: answer })
+  expect(settle.later).toEqual(kept.later)
+  expect(settle.questions[0].question).toContain('4.1 Run the merge helper for pull request 4601')
+  expect(read(TICKED_ONLY)).toEqual({ ticked: ['4.1', '4.3'], left: ['4.2'] })
+  expect(read(NONE_OF_THEM)).toEqual({ ticked: [], left: ['4.1', '4.2', '4.3'] })
+  expect(askFault({ questions: settle.questions, metadata: settle.metadata })).toBeUndefined()
 })
