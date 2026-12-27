@@ -52,11 +52,6 @@
 #
 # Each function is defined exactly once. test-push-scope.sh fails on a second
 # definition, because bash keeps the last one without a word (claude-config#440).
-#
-# Every function is pure: it reads its arguments and echoes or returns, touching
-# no globals, so a caller can use one without inheriting the others. The one
-# exception is the reading of a command (ps__read, claude-config#1040), kept per
-# command so one hook asking several questions reads it once; see its comment.
 
 # The exit with which the six questions push-scope-notice.sh asks (ps_pending_merge_of_default,
 # the four ps_unread_ ones and ps_push_to_held_branch) answer no (claude-config#3120). It was 1, which is also what bash
