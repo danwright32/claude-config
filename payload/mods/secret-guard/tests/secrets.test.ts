@@ -11,6 +11,7 @@ import {
   secretsFromEnvText,
   secretsFromEnvList,
   textsRun,
+  valuesSetBy,
 } from '../hooks/secrets.ts'
 
 // Fixture values built at run time so this file holds no literal token shape of its own.
@@ -510,6 +511,126 @@ describe('what main allowed around an env file or the environment and still does
     ['node logging one ordinary variable', [node('console.log(process.env.HOME)')]],
     ['node logging the names', [node('console.log(Object.keys(process.env))')]],
     ['node handing its environment to a program', [node('require("child_process").spawnSync("make", { env: { ...process.env, CI: "1" } }); console.log("done")')]],
+  ]
+  for (const [name, cmds] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBeUndefined()
+    })
+  }
+})
+
+const jq = (filter: string, ...files: string[]): Read => ({ words: ['jq', filter, ...files], literal: [false, true, ...files.map(() => false)] })
+
+describe('what main allows that the lessons review found refused (claude-config#5412)', () => {
+  const allowed: [string, (string[] | Read)[], string][] = [
+    ['a variable set to the path of env', [['PY=/usr/bin/env']], 'PY=/usr/bin/env'],
+    ['a folder named env kept in a variable and sourced from', [['VENV=/x/env'], ['source', '$VENV/bin/activate']], 'VENV=/x/env; source $VENV/bin/activate'],
+    ['a variable set to the path of printenv', [['P=/usr/bin/printenv']], 'P=/usr/bin/printenv'],
+    ['a variable set to the path of cat before a loop that prints nothing', [['CAT=/bin/cat'], ['read', '-r', 'l'], ['export', '$l'], ['done', '<', '.env']], 'CAT=/bin/cat; while read -r l; do export "$l"; done < .env'],
+    ['base64 decoding into the file', [['base64', '-d', 'k', '>', '.env']], 'base64 -d k > .env'],
+    ['base32 decoding into a local one', [['base32', '-d', 'k', '>', '.env.local']], 'base32 -d k > .env.local'],
+    ['perl writing lines onto the end of it', [{ words: ['perl', 'gen.pl', '>>', '.env'], language: 'perl' }], 'perl gen.pl >> .env'],
+    ['a count through the variable of a loop over the files', [['for', 'f', 'in', '.env', '.env.local'], ['grep', '-c', 'KEY', '$f'], ['done']], 'for f in .env .env.local; do grep -c KEY "$f"; done'],
+    ['a count in a loop that first tests each file is there', [['for', 'f', 'in', '.env', '.env.local'], ['test', '-f', '$f'], ['grep', '-c', 'KEY', '$f'], ['done']], 'for f in .env .env.local; do test -f "$f" && grep -c KEY "$f"; done'],
+    ['a yes or no through a variable set to the file', [['f=.env'], { words: ['grep', '-q', '^K=', '$f'], literal: [false, false, true, false] }], 'f=.env; grep -q \'^K=\' "$f"'],
+    ['a yes or no through a braced variable set to the file', [['f=.env'], ['grep', '-q', 'K', '${f}']], 'f=.env; grep -q K ${f}'],
+    ['a yes or no through a variable as the test of an if', [['ENV=.env.local'], { words: ['grep', '-q', '^DEMO_NAME=', '$ENV'], literal: [false, false, true, false] }, ['echo', 'set'], ['fi']], 'ENV=.env.local; if grep -q \'^DEMO_NAME=\' "$ENV"; then echo set; fi'],
+    ['jq reading the fields name and env of each item', [jq('.containers[] | {name, env}', 'pod.json')], ''],
+    ['jq reading the field env first', [jq('{env, name}', 'x.json')], ''],
+    ['jq reading the field env alone', [jq('{env}', 'x.json')], ''],
+    ['jq reading the field env between two others', [jq('{name,env,image}', 'x.json')], ''],
+    ['jq reading the field env inside a list of objects', [jq('[.[] | {name, env}]', 'pods.json')], ''],
+    ['a loop that copies each line into another file', [['read', '-r', 'l'], ['echo', '$l', '>>', '.env.local'], ['done', '<', '.env']], ''],
+    ['a loop that prints each line into another file', [['read', '-r', 'l'], ['printf', '%s\\n', '$l', '>', 'copy.txt'], ['done', '<', '.env']], ''],
+    ['a loop that exports each line, then a jq that reads no file', [['read', '-r', 'l'], ['export', '$l'], ['done', '<', '.env'], { words: ['jq', '-n', '{ok:true}'], literal: [false, false, true] }], ''],
+    ['grep whose -e pattern ends in a dollar sign', [{ words: ['grep', '-e', '.*$', 'notes.txt'], unexpanded: [false, false, true, false] }], "grep -e '.*$' notes.txt"],
+    ['python printing a sentence that holds the word environ', [python('print("set environ first")')], ''],
+    ['python holding the walk of the environment inside a text', [python("s = 'os.environ.items()'; print(len(s))")], ''],
+    ['node logging a sentence that holds process.env', [node('console.log("missing process.env")')], ''],
+  ]
+  for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+
+  const stillRefused: [string, (string[] | Read)[], string, string][] = [
+    ['env after a variable is set', [['A=1'], ['env']], 'A=1; env', EVERY],
+    ['base64 of the file sent to another file', [['base64', '.env', '>', 'out.txt']], '', ENV_FILE],
+    ['cat of another file sent onto the end of it, as main does', [['cat', 'new.txt', '>>', '.env']], '', ENV_FILE],
+    ['a grep that prints lines through a variable set to the file', [['f=.env'], { words: ['grep', '^K=', '$f'], literal: [false, true, false] }], 'f=.env; grep \'^K=\' "$f"', ENV_FILE],
+    ['a count through a loop variable that is also given an option', [['for', 'f', 'in', '--format=%O', '.env'], ['grep', '-c', 'KEY', '$f'], ['done']], 'for f in --format=%O .env; do grep -c KEY "$f"; done', ENV_FILE],
+    ['a count through a variable a short loop sets again', [['f=.env'], ['for', 'f'], ['('], ['--format=%O', '.env'], [')'], ['grep', '-c', 'KEY', '$f']], 'f=.env; for f (--format=%O .env) grep -c KEY $f', ENV_FILE],
+    ['a yes or no through a variable that is added to', [['f=.env'], ['f+= x'], ['grep', '-q', 'K', '$f']], "f=.env; f+=' x'; grep -q K $f", ENV_FILE],
+    ['a count of a file named beside a loop variable, as main does', [['for', 'X', 'in', 'A'], ['grep', '-c', 'KEY', '$X', '.env'], ['done']], 'for X in A; do grep -c KEY $X .env; done', ENV_FILE],
+    ['a yes or no through a variable, piped on',[['f=.env'], ['grep', '-q', 'K', '$f'], { words: ['cat'], pipedFrom: ['grep', '-q', 'K', '$f'] }], 'f=.env; grep -q K "$f" | cat', ENV_FILE],
+    ['jq printing its env as the value of a key', [jq('{a: env}')], '', EVERY],
+    ['jq printing its env in a list inside an object', [jq('{name: [1, env, 2]}')], '', EVERY],
+    ['jq printing its env after an object in a list', [jq('[{a: 1}, env]')], '', EVERY],
+    ['jq printing its env in brackets inside an object', [jq('{a: (1, env)}')], '', EVERY],
+    ['a loop that echoes each line to the error stream', [['read', '-r', 'l'], ['echo', '$l', '>&2'], ['done', '<', '.env']], '', ENV_FILE],
+    ['a loop that exports each line and runs a bare cat', [['read', '-r', 'l'], ['export', '$l'], ['cat'], ['done', '<', '.env']], '', ENV_FILE],
+    ['grep whose -e pattern is the name of the file, as main does', [['grep', '-e', '.env', 'notes.txt']], '', ENV_FILE],
+  ]
+  for (const [name, cmds, raw, what] of stillRefused) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBe(what)
+    })
+  }
+})
+
+describe('printing forms the lessons review found still passing (claude-config#5412, #4762)', () => {
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['python printing one secret by its name', [python('import os; print(os.environ["DEMO_TOKEN"])')], 'DEMO_TOKEN'],
+    ['python printing one secret through get', [python('import os; print(os.environ.get("DEMO_TOKEN"))')], 'DEMO_TOKEN'],
+    ['python printing one secret through get with a default', [python('import os; print("token", os.environ.get("DEMO_TOKEN", ""))')], 'DEMO_TOKEN'],
+    ['python printing one secret through getenv', [python('import os; print(os.getenv("DEMO_API_KEY"))')], 'DEMO_API_KEY'],
+    ['python printing one secret inside a formatted text', [python('import os; print(f"{os.environ[\'DEMO_TOKEN\']}")')], 'DEMO_TOKEN'],
+    ['node logging one secret by its name', [node('console.log(process.env.DEMO_TOKEN)')], 'DEMO_TOKEN'],
+    ['node logging one secret by index', [node('console.log(process.env["DEMO_SECRET"])')], 'DEMO_SECRET'],
+    ['node printing one secret with -p', [node('process.env.DEMO_TOKEN', '-p')], 'DEMO_TOKEN'],
+    ['python handing the environment to standard output through json.dump', [python('import os, json, sys; json.dump(dict(os.environ), sys.stdout)')], EVERY],
+    ['python writing the environment with writelines', [python('import os, sys; sys.stdout.writelines(map(str, [os.environ]))')], EVERY],
+    ['python printing the environment inside a formatted text', [python('import os; print(f"{os.environ}")')], EVERY],
+    ['the file read by a redirect alone inside a substitution', [{ words: ['<.env'], substitution: true }, ['echo', '$(<.env)']], ENV_FILE],
+    ['the file fed to no command at all', [['<', '.env']], ENV_FILE],
+    ['a redirect from the file written before cat', [['<', '.env', 'cat']], ENV_FILE],
+    ['a redirect joined to the file written before base64', [['<.env', 'base64']], ENV_FILE],
+    ['python opening the file to read and write', [python('print(open(".env", "r+").read())')], ENV_FILE],
+    ['python opening the file to read and append', [python('print(open(".env", "a+").read())')], ENV_FILE],
+    ['dd copying the file to standard output', [['dd', 'if=.env', 'of=/dev/stdout']], ENV_FILE],
+    ['dd copying the file to the error stream', [['dd', 'if=.env', 'of=/dev/stderr']], ENV_FILE],
+    ['dd copying the file to the terminal', [['dd', 'if=.env', 'of=/dev/tty']], ENV_FILE],
+    ['a block fed the file around a head given a count', [['head', '-n', '1'], ['}', '<', '.env']], ENV_FILE],
+    ['a block fed the file around a tr', [['tr', 'a-z', 'A-Z'], ['}', '<', '.env']], ENV_FILE],
+  ]
+  for (const [name, cmds, what] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand(cmds, '')).toBe(what)
+    })
+  }
+
+  test('refuses text run by eval that names the file through a variable set outside it', () => {
+    expect(blockedCommand([['cat', '$X']], 'cat $X', valuesSetBy([['X=.env']]))).toBe(ENV_FILE)
+    expect(blockedCommand([['cat', '$X']], 'cat $X', valuesSetBy([['X=notes.txt']]))).toBeUndefined()
+  })
+
+  const allowed: [string, (string[] | Read)[]][] = [
+    ['python printing the length of a secret', [python('import os; print(len(os.environ["DEMO_TOKEN"]))')]],
+    ['python saying whether a secret is missing', [python('import os; print(os.environ.get("DEMO_TOKEN") is None)')]],
+    ['python saying whether getenv finds a secret', [python('import os; print(os.getenv("DEMO_TOKEN") is not None)')]],
+    ['python printing an ordinary variable through getenv', [python('import os; print(os.getenv("HOME"))')]],
+    ['python printing the status of a request sent with a secret', [python('import os, requests; print(requests.get("https://example.test", headers={"Authorization": os.environ["DEMO_TOKEN"]}).status_code)')]],
+    ['node saying whether a secret is set', [node('console.log(process.env.DEMO_TOKEN != null)')]],
+    ['node saying whether a secret is undefined', [node('console.log(process.env.DEMO_TOKEN === undefined)')]],
+    ['node saying whether a secret is set with two bangs', [node('console.log(!!process.env.DEMO_TOKEN)')]],
+    ['node logging the length of a secret', [node('console.log(process.env.DEMO_TOKEN.length)')]],
+    ['node logging the status of a request sent with a secret', [node('fetch("https://example.test", {headers: {a: process.env.DEMO_TOKEN}}).then(r => console.log(r.status))')]],
+    ['python writing json to a file it opened', [python('import os, json; json.dump({"n": len(os.environ)}, open("count.json", "w"))')]],
+    ['another file fed to no command', [['<', 'notes.txt']]],
+    ['a line count with the redirect written first', [['<', '.env', 'wc', '-l']]],
+    ['a redirect into the file written before a sort of another file', [['>', '.env', 'sort', 'names.txt']]],
+    ['a block fed the file around a line count', [['wc', '-l'], ['}', '<', '.env']]],
   ]
   for (const [name, cmds] of allowed) {
     test(`allows ${name}`, () => {

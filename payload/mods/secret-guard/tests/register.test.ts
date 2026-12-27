@@ -66,7 +66,7 @@ for (const command of ['typeset +', 'compgen -e']) {
   })
 }
 
-for (const command of ["emulate sh -c 'cat .env'", "eval 'cat .env'", `eval "emulate sh -c 'cat .env'"`]) {
+for (const command of ["emulate sh -c 'cat .env'", "eval 'cat .env'", `eval "emulate sh -c 'cat .env'"`, "X=.env; eval 'cat $X'", `X=.env; eval "eval 'cat $X'"`]) {
   test(`the text a command runs is read as a command too: ${command}`, withKit, async ($, on) => {
     const w = world(on)
     await start($)
@@ -78,12 +78,14 @@ for (const command of ["emulate sh -c 'cat .env'", "eval 'cat .env'", `eval "emu
   })
 }
 
-test('text a command runs that prints nothing still runs', withKit, async ($, on) => {
-  const w = world(on)
-  await start($)
-  await $.tool.call({ tool: 'Bash', command: "emulate sh -c 'test -f .env'" } as never)
-  expect(w.reached).toContain('Bash')
-})
+for (const command of ["emulate sh -c 'test -f .env'", "X=notes.txt; eval 'cat $X'", "PY=/usr/bin/env; eval 'ls'"]) {
+  test(`text a command runs that prints nothing still runs: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    expect(w.reached).toContain('Bash')
+  })
+}
 
 test('an ordinary command runs', withKit, async ($, on) => {
   const w = world(on)

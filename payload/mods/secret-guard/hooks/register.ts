@@ -11,6 +11,8 @@ import {
   secretsFromEnvList,
   secretsFromEnvText,
   textsRun,
+  type Values,
+  valuesSetBy,
 } from './secrets.ts'
 import { cutCall, neverThrows } from './mod-kit/hold.ts'
 
@@ -138,12 +140,14 @@ const withheld = (content: unknown): unknown[] => {
 }
 
 const TEXT_RUN_AS_A_COMMAND_DEPTH = 4
-const printedBy = async ($: EngineInterface, command: string, depth = 0): Promise<string | undefined> => {
+const printedBy = async ($: EngineInterface, command: string, depth = 0, setOutside?: Values): Promise<string | undefined> => {
   const read = await $.modkit.pipeline({ command, assignments: true })
-  const what = blockedCommand(read, command)
+  const what = blockedCommand(read, command, setOutside)
   if (what || depth >= TEXT_RUN_AS_A_COMMAND_DEPTH) return what
-  for (const text of textsRun(read)) {
-    const inside = await printedBy($, text, depth + 1)
+  const texts = textsRun(read)
+  const set = texts.length ? valuesSetBy(read, setOutside) : undefined
+  for (const text of texts) {
+    const inside = await printedBy($, text, depth + 1, set)
     if (inside) return inside
   }
   return undefined

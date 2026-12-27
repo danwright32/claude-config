@@ -11,15 +11,15 @@ import type { On, Register } from 'claude-code'
 export const kit: { name: string; register: Register } = {
   name: 'mod-kit',
   register: on => {
-    const read = (cmd: string): string[][] =>
+    const read = (cmd: string, assignments: boolean): string[][] =>
       cmd
         .split(/&&|;|\n/)
         .map(part => {
           const words: string[] = []
-          // A word may mix bare and quoted parts (X="a b" is one word), as the shell's are.
           for (const m of part.matchAll(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g)) words.push(m[0].replace(/"([^"]*)"|'([^']*)'/g, '$1$2'))
-          while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')) words.shift()
-          return words
+          const sets: string[] = []
+          while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0] ?? '')) sets.push(words.shift() ?? '')
+          return words.length || !assignments ? words : sets
         })
         .filter(w => w.length > 0)
     on('engine.create', async ($, e, next) => {
@@ -28,7 +28,7 @@ export const kit: { name: string; register: Register } = {
         ...built,
         modkit: {
           blocked: async (b: unknown) => built.ui.log('CARD ' + JSON.stringify(b)),
-          pipeline: async ({ command }: { command: string }) => read(command).map(words => ({ words })),
+          pipeline: async ({ command, assignments }: { command: string; assignments?: boolean }) => read(command, assignments === true).map(words => ({ words })),
           // The kit's other members, which these tests never reach: each refuses by name if one ever is.
           card: async () => { throw new Error("mod-kit's card is not stood in by these tests") },
           writes: async () => { throw new Error("mod-kit's writes is not stood in by these tests") },

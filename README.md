@@ -18797,28 +18797,38 @@ outside a `.env` file, and scrubs secrets from tool results before the transcrip
 #5412 a command that prints an env file is refused in these forms too: grep, sed, awk and rg with
 the pattern after `--` or joined to `-e` (`grep -ec .env`); a name the shell fills in (`.env*`,
 `{.env,/dev/null}`, though never a name that starts with a star, which no shell fills with a dot
-file, so `*.env` and `docs/*.*` pass); a variable the call sets (`X=.env; cat $X`, a `for` loop); `base64`, `rev`,
-`diff`, `perl -pe1`, `ruby -pe1` and their like, and `dd if=`; a loop or a `read` fed the file whose
-variable is then echoed; `cat` behind `noglob`, `nocorrect`, `builtin`, `coproc` or a dash; the text
-`emulate -c` or `eval` runs, read again as a command; inline python or node that reads the file
-and prints; and an env file standing where a command's name should be, which is how mod-kit's reader
-hands over `grep -c KEY (--format=x|y) .env` and `cat (.env|x)` (so `./.env.sh` run as a script is
-refused too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an
-array of the names pass). And a command that prints the whole environment is refused in every session, the main
-one included (#4762): a `declare`, `typeset`, `export` or `set` that names no variable (sent to a
-file or piped on included, all but one piped straight into `cut -d= -f1`), `jq` or `gh --jq` naming
-`env` or `$ENV` (one variable by name passes unless its name is a secret's), python printing
-`os.environ` and node printing `process.env`. The text that refusal hands the session names what to run instead, `typeset +` in
-zsh or `compgen -e` in bash, never `declare -p | cut -d= -f1`, which `env-print-gate.sh` refuses
-from an agent because cut leaves the later lines of a value in. The blocked card on screen keeps the
-sentence settled with Dan on 2026-10-03 for every refusal, and so does the text of a refusal that
-has no card (a call with no id, whose row shows the text). What still passes: a check that an
-env file exists, a listing of the files, a count or a yes or no from grep (#5329), `diff -q`, an
-edit (`>>`, `cp`, `perl -i`), a program run with it loaded (`source`, `--env-file`), and one
-ordinary variable by name. What it cannot see: a value carried through a variable inside python or
-node, a script file's own code, and an env file whose name does not start with `.env` (`prod.env`).
-What it refuses wrongly: `env --version` or `env --help` with a redirect, which the reader hands
-over exactly as it hands a bare `env` with one. A call
+file, so `*.env` and `docs/*.*` pass); a variable the call sets (`X=.env; cat $X`, a `for` loop);
+`base64`, `rev`, `diff`, `perl -pe1`, `ruby -pe1` and their like, and `dd if=` with no `of=` or
+with one that names the screen (`/dev/stdout`); a loop or a `read` fed the file whose variable is
+then echoed anywhere but into a file; a redirect from the file with no command, alone or inside
+`$( )`, or written before its command (`< .env cat`); `cat` behind `noglob`, `nocorrect`,
+`builtin`, `coproc` or a dash; the text `emulate -c` or `eval` runs, read again as a command with
+the variables set outside it; inline python or node that reads the file and prints; and an env
+file standing where a command's name should be, which is how mod-kit's reader hands over
+`grep -c KEY (--format=x|y) .env` and `cat (.env|x)` (so `./.env.sh` run as a script is refused
+too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an array
+of the names pass). And a command that prints the whole environment is refused in every session,
+the main one included (#4762): a `declare`, `typeset`, `export` or `set` that names no variable
+(sent to a file or piped on included, all but one piped straight into `cut -d= -f1`), `jq` or
+`gh --jq` naming `env` or `$ENV` (one variable by name passes unless its name is a secret's, and
+so does the field `env` read by its name, `{name, env}`), python printing `os.environ` and node
+printing `process.env`, and either printing one variable whose name is a secret's as the print
+call's own argument (its length, or whether it is set, passes). Python and node code is read with
+its texts masked, so the words inside a string count for nothing. The text that refusal hands the
+session names what to run instead, `typeset +` in zsh or `compgen -e` in bash, never
+`declare -p | cut -d= -f1`, which `env-print-gate.sh` refuses from an agent because cut leaves the
+later lines of a value in. The blocked card on screen keeps the sentence settled with Dan on
+2026-10-03 for every refusal, and so does the text of a refusal that has no card (a call with no
+id, whose row shows the text). What still passes: a check that an env file exists, a listing of
+the files, a count or a yes or no from grep (#5329), also through a variable the call set to the
+file's plain name, `diff -q`, an edit (`echo ... >> .env`, `cp`, `perl -i`, and `base64 -d`,
+`perl` or another reader #5412 added writing into the file), a program run with it loaded
+(`source`, `--env-file`), a command that only sets a variable, and one ordinary variable by name.
+What it cannot see: a value carried through a variable inside python or node, a script file's own
+code, and an env file whose name does not start with `.env` (`prod.env`). What it refuses wrongly:
+`env --version` or `env --help`, with a redirect or without, which it cannot tell from a bare
+`env`; and, as before #5412, a reader the guard already knew writing into the file
+(`cat new.txt >> .env`, `sed ... > .env`). A call
 another mod answers itself never reaches its `tool.call` hook, so that mod asks first through
 mod-kit's screen, which asks `$.secretGuard.screen`: the same check, card and toast; a check that
 fails refuses. Its own `tool.call` hook refuses too when its check throws (an older mod-kit with no
