@@ -2237,8 +2237,8 @@ the ban list knowing that an action it does not name is approved.
      `tail`, `wc` and `sort` (never `sort -o`). Each must be typed as it runs: nothing `behind`
      it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
      `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
-     main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the branch is judged as
-     every branch is, which is all a false match costs. So two review branches on one commit go
+     main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the
+     branch is judged as every branch is, which is all a false match costs. So two review branches on one commit go
      together only when a third branch that stays holds it, or their work is merged.
      Who made it is not read, since nothing records it and those two proofs already mean no
      commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
@@ -2248,7 +2248,8 @@ the ban list knowing that an action it does not name is approved.
      `git update-ref -d HEAD`, and a `git update-ref -d` whose reference is a variable, a command
      substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
      those forms ran unjudged, or judged only by the names in their words, but for two refused
-     already: an `xargs` delete that writes no name, and the `find` form. Still judged by the
+     already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
+     `find` form of either. Still judged by the
      names in its words alone: a delete with a wrapper between `xargs` and git
      (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
