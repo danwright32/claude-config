@@ -20261,7 +20261,7 @@ check "#809 and it runs to a verdict rather than refusing over another run's loc
   "case \"\$_wt_send_out\" in *'another run is already going'*) false ;; *'SUITE-RESULT passed='*) true ;; *) false ;; esac"
 check "#809 every declared scope exists under payload/" \
   "[ -z '$_wt_missing' ] || { echo '    missing:$_wt_missing' >&2; false; }"
-_wt_pick_fns="$(awk '/^send_hook_name_pattern\(\)\{/ || /^send_suites_reached\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
+_wt_pick_fns="$(awk '/^load_touched_suites\(\)\{/ || /^send_hook_name_pattern\(\)\{/ || /^send_suites_reached\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
 _wt_pick(){
   mkdir -p "$WORK/real-pick-$1"
   SYNC_REPO="$_wt_root" TOUCHED_SUITES_LIB="$_wt_root/payload/hooks/lib/touched-suites.sh" bash -c "$_wt_pick_fns"'

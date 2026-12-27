@@ -352,7 +352,9 @@ HOOK_TESTS_FILE="$SYNC_REPO/.hook-tests"
 HOOK_TESTS_RESULTS_DIR="$SYNC_REPO/.hook-tests-suites"
 TOUCHED_SUITES_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/touched-suites.sh"
 [ -f "$TOUCHED_SUITES_LIB" ] || TOUCHED_SUITES_LIB="$CLAUDE_HOME/hooks/lib/touched-suites.sh"
-load_touched_suites(){ [ -f "$TOUCHED_SUITES_LIB" ] && . "$TOUCHED_SUITES_LIB" && command -v touched_suites_pick >/dev/null 2>&1; }
+load_touched_suites(){
+  [ -f "$TOUCHED_SUITES_LIB" ] && . "$TOUCHED_SUITES_LIB" && command -v touched_suites_pick >/dev/null 2>&1
+}
 # Every write of that record is made under this lock, since a receive that could not read the rerun's
 # claim may give the record up while the claim's holder writes its verdict (claude-config#3601). Named
 # under the claim's own ignore pattern.
