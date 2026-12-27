@@ -123,6 +123,7 @@ HOLDBIN="$TMPROOT/holdbin"; mkdir -p "$HOLDBIN"
 cat > "$HOLDBIN/perl" <<EOF
 #!/usr/bin/env bash
 case "\$1:\$2" in -e:*getppid*)
+  printf '%s %s\n' "\$3" "\$(date +%s)" > "$TMPROOT/hardstop.stop"
   . "$DIR/lib/hang-wait.sh"; . "$DIR/lib/wall-yardstick.sh"
   if hang_wait '[ -s "$TMPROOT/slowshim.pids" ]'; then
     wall_begin hardstop-key
@@ -134,9 +135,16 @@ exec "$REALPERL" "\$@"
 EOF
 chmod +x "$HOLDBIN/perl"
 R3357="$(mkrepo hardstop)"; add_scanner "$R3357" alpha 0; commit_all "$R3357"
+_before3357="$(date +%s)"
 o3357="$(PATH="$HOLDBIN:$SLOWBIN:$PATH" SCANNERS_STATE_DIR="$TMPROOT/hardstop-state" SCANNERS_BUDGET_SECONDS="$HANG_S" \
           SCANNERS_STOP_GRACE_SECONDS=2 FIRE_DEADLINE="$HANG_KILL" FIRE_DEADLINE_LOG="$TMPROOT/hardstop-deadlines" \
           fire "$R3357" "git push")"; c3357=$?
+_stop3357=""; _seen3357=""
+[ ! -s "$TMPROOT/hardstop.stop" ] || read -r _stop3357 _seen3357 < "$TMPROOT/hardstop.stop"
+_told3357=$(( HANG_S + 2 ))
+[ -n "$_stop3357" ] && [ "$_stop3357" -ge "$(( _before3357 + _told3357 ))" ] && [ "$_stop3357" -le "$(( _seen3357 + _told3357 ))" ] \
+  && check "#3357 the gate sets its own stop at its budget and its grace after it started" ok \
+  || check "#3357 the gate sets its own stop at its budget and its grace after it started" "stop at ${_stop3357:-nothing}, gate started between $_before3357 and ${_seen3357:-nothing}, budget and grace $_told3357 s"
 WALL_NAME=hardstop-key; WALL_T0=""; WALL_U0=""
 [ ! -s "$TMPROOT/hardstop.told" ] || read -r WALL_T0 WALL_U0 < "$TMPROOT/hardstop.told"
 wall_within 9 "$HANG_S"; _took3357_rc=$?
