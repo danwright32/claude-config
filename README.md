@@ -11690,7 +11690,7 @@ What passes: every Slack read, `slack_send_message_draft`, a command that only m
 (a grep, an echo, a test assertion), and `/nudge` at `skills/nudge/nudge.py`, the one script let
 through (Dan, 2026-11-05), matched by its real path, so a copy anywhere else is refused.
 
-Since claude-config#3575 the gate's own checks are six suites, not one: on 2026-11-24 the single
+claude-config#3575 cut the gate's own checks from one suite into six: on 2026-11-24 the single
 `hooks/test-slack-drafts-only-gate.sh`, 2,633 checks, ran past the runner's 1,200 second wall limit
 on GitHub's runners, so its sections were cut, in their order and by their measured cost, into
 `test-slack-drafts-only-gate-scripts.sh` (tools, commands, scripts and the Python imports they

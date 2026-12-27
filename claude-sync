@@ -320,8 +320,6 @@ HOOK_TESTS_FILE="$SYNC_REPO/.hook-tests"
 # run stopped at its deadline still says what every finished suite said and how long it took. The
 # runner writes it and empties it; this file only reads it, into the record above.
 HOOK_TESTS_RESULTS_DIR="$SYNC_REPO/.hook-tests-suites"
-# The one rule for which suites a change touches, shared with the merge helper (claude-config#4432),
-# read by hook_suite_select to pick the suites a receive runs.
 TOUCHED_SUITES_LIB="$SYNC_SELF_PAYLOAD/hooks/lib/touched-suites.sh"
 [ -f "$TOUCHED_SUITES_LIB" ] || TOUCHED_SUITES_LIB="$CLAUDE_HOME/hooks/lib/touched-suites.sh"
 # Every write of that record is made under this lock, since a receive that could not read the rerun's

@@ -10865,7 +10865,7 @@ done
 # The control: a WELL formed spec is not refused, or every check above is satisfied by a suite that
 # refuses everything (L159). Asked for a shard count larger than the section count, which is the
 # one well formed spec that still has to refuse, and for a real one, which must not.
-_sh_ok="$(SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 2')"
+_sh_ok="$(SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
 check "#133 the control: a well formed spec gets past the refusals"   "! grep -q 'is not of the form' <<< \"\$_sh_ok\""
 
 # A job count nobody can read decides how many processes start, so it is refused too.
@@ -10876,7 +10876,7 @@ done
 # An EMPTY job count means UNSET, which is what `:-` does everywhere else in this file, so it takes
 # the default rather than being refused. Checked because the refusal above is a `case` and it would
 # be natural to list the empty string in it, which would then refuse a value nobody ever sets.
-_sh_je="$(SUITE_JOBS= SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 2')"
+_sh_je="$(SUITE_JOBS= SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
 check "#133 an empty job count falls back to the default rather than being refused" \
   "! grep -q 'SUITE_JOBS=' <<< \"\$_sh_je\""
 
