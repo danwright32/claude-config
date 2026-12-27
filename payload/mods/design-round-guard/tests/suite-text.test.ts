@@ -1253,6 +1253,10 @@ test('#5800, lessons review: where the guard cannot tie down what a line runs, a
     `eval 'bash "$(git rev-parse --show-toplevel)/${script}"; echo ok'`,
     `eval 'bash \`pwd\`/${script}'`,
     `eval 'cd .; bash $"/w/slate/${script}"; echo ok'`,
+    `eval 'bash \${S:-${script}}; echo ok'`,
+    `eval 'bash \${S:-/w/slate/${script}}; echo ok'`,
+    `eval 'x=\${y:=$(${script})}'`,
+    `eval 'bash \${S-\${T-${script}}}; echo ok'`,
     `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; bash ${script}'`,
   ]
   const ranUnasked: string[] = []

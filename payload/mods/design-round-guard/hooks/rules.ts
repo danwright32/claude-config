@@ -2106,26 +2106,13 @@ export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'o
 
 export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => STARTUP_SETTING.test(word)) || c.words.some(word => STARTUP_SETTING.test(word))
 
-const NAME_SPELLED_BY_SHELL = /\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[^\s('"]/
-const SHELL_SIGNS = /[\s'"`<>|&;(){}$]+/
-export const namedPieces = (word: string): string[] => {
-  const pieces: string[] = []
-  const add = (piece: string): void => {
-    const bare = piece.replace(/\/+$/, '')
-    if (bare === '' || bare === '.' || bare === '..' || bare.length > 256 || bare.startsWith('-') || /[*?[\]!\\=,]/.test(bare)) return
-    pieces.push(bare)
-  }
-  word.split(NAME_SPELLED_BY_SHELL).forEach((part, n) => {
-    part.split(SHELL_SIGNS).forEach((typed, m) => {
-      const afterVariable = n > 0 && m === 0
-      const value = !afterVariable && /^(?:[A-Za-z_]\w*|--?[\w-]+)=/.test(typed) ? typed.slice(typed.indexOf('=') + 1) : typed
-      if (!afterVariable) add(value)
-      if (value.startsWith('/') && (afterVariable || m > 0)) add(value.replace(/^\/+/, ''))
-      else if (afterVariable) add(value)
-    })
-  })
-  return pieces
-}
+const SHELL_SIGNS = /\$\{[#!]?\w*(?::?[-=+?])?|\$[A-Za-z_]\w*|\$[^\s('"]|[\s'"`<>|&;(){}$]/
+export const namedPieces = (word: string): string[] =>
+  word
+    .split(SHELL_SIGNS)
+    .map(typed => typed.replace(/^(?:[A-Za-z_]\w*|--?[\w-]+)=/, '').replace(/\/+$/, ''))
+    .flatMap(named => (named.startsWith('/') ? [named, named.replace(/^\/+/, '')] : [named]))
+    .filter(piece => piece !== '' && piece !== '.' && piece !== '..' && piece.length <= 256 && !piece.startsWith('-') && !/[*?[\]!\\=,]/.test(piece))
 
 const CHECK_LETTERS = 'enux'
 const INLINE_BLANK = ' \t'
@@ -2682,7 +2669,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
     }
     const from = [...folders].filter(folder => folder !== UNPLACED && !folder.startsWith(`${UNPLACED}/`)).slice(0, NAMED_FOLDERS_MAX)
-    const likeliest = ([piece, as]: [string, { run: boolean }]): number => (as.run ? 0 : SHELL_FILE.test(piece) ? 1 : 2)
+    const likeliest = ([piece, as]: [string, { run: boolean }]): number => (as.run ? 0 : SHELL_FILE.test(piece) || piece.includes('/') ? 1 : 2)
     const names = [...pieces].sort((a, b) => likeliest(a) - likeliest(b)).slice(0, NAMED_PIECES_MAX)
     const inside: { path: string; from: string }[] = []
     const look = async (path: string, as: { run: boolean; shell: boolean }, folder: string, mayBeAFolder: boolean) => {
