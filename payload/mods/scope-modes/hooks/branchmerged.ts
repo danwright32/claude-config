@@ -17,7 +17,7 @@ const within = async (reads: MergedReads, dir: string, sha: string, of: string):
   return r.exitCode === 0 ? true : r.exitCode === 1 ? false : null
 }
 
-const localTip = async (reads: MergedReads, dir: string, branch: string): Promise<string | null> => {
+const localTip = async (reads: Pick<MergedReads, 'run'>, dir: string, branch: string): Promise<string | null> => {
   const r = await reads.run(['git', '-C', dir, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
   const sha = r.stdout.trim()
   return r.exitCode === 0 && SHA.test(sha) ? sha.toLowerCase() : null
@@ -96,4 +96,31 @@ export const branchMergedBy =
       if (inside === null) unsure = true
     }
     return unsure ? null : false
+  }
+
+export type Spare = 'spare' | 'checked out' | 'only copy'
+
+const BRANCH_REF = /^refs\/(?:heads|remotes)\/./
+
+const linesOf = (r: Ran): string[] | null =>
+  r.exitCode === 0 && !r.isStdoutTruncated
+    ? r.stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+    : null
+
+export const spareBranchBy =
+  (reads: Pick<MergedReads, 'run'>) =>
+  async (dir: string, branch: string, gone: readonly string[]): Promise<Spare | null> => {
+    const tip = await localTip(reads, dir, branch)
+    if (tip === null) return null
+    const own = `refs/heads/${branch}`.toLowerCase()
+    const worktrees = linesOf(await reads.run(['git', '-C', dir, 'worktree', 'list', '--porcelain']))
+    if (worktrees === null) return null
+    if (worktrees.some(line => line.toLowerCase() === `branch ${own}`)) return 'checked out'
+    const holders = linesOf(await reads.run(['git', '-C', dir, 'for-each-ref', `--contains=${tip}`, '--format=%(refname)', 'refs/heads/', 'refs/remotes/']))
+    if (holders === null) return null
+    const leaving = new Set([own, ...gone.map(name => `refs/heads/${name}`.toLowerCase())])
+    return holders.some(ref => BRANCH_REF.test(ref) && !leaving.has(ref.toLowerCase())) ? 'spare' : 'only copy'
   }

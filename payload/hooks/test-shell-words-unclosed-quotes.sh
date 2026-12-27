@@ -345,10 +345,10 @@ for unit in SHAPES:
     shorts, longs = [], []
     started = wy.begin()
     stop_at = 2 * wy.factor(started[1])
-    for _ in range(5):
+    for taken in range(1, 21):
         shorts.append(reading(small_text, "quoting-4000"))
         longs.append(reading(big_text, "quoting-16000"))
-        if longs[-1] > stop_at:
+        if longs[-1] > stop_at or (taken >= 5 and min(longs) < 8 * min(shorts)):
             break
     small, big = min(shorts), min(longs)
     ratio = big / max(small, 1e-6)

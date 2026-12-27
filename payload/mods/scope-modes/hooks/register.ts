@@ -55,7 +55,7 @@ import {
 } from './mergedeploy.ts'
 import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
-import { branchMergedBy } from './branchmerged.ts'
+import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -1620,6 +1620,7 @@ const lookOf = ($: EngineInterface): Look => ({
       return b && 'defaultBranch' in b ? b.defaultBranch : null
     },
   }),
+  spareBranch: spareBranchBy({ run: argv => run($, argv) }),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # Block `gh issue create` unless the issue carries a milestone, a priority level and
 # at least one category label. Also block gh issue edit and comment, and gh pr create, edit
 # and comment, when their --body-file is one the gate cannot read (claude-config#1435).

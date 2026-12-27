@@ -3368,6 +3368,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L1048. A step that records an outcome by reading state once, when the command that asked for it returns, records nothing once that command only queues the work, so read until the outcome is final or a deadline passes, and alarm when every reading says not yet.** (claude-config#5847, 2026-12-27)
+  NO CHECK: whether a read comes before a queued outcome settles depends on the route that calls it, which no scan can see
+  SHORT: Read an outcome until it is final, not once when the requesting command returns: a command that only queues the work leaves every reading at not yet.
 - **L950. Set the exit code and return, never call process.exit after printing: a full pipe drops the end of a failing run's output, which holds the reason.** (slate#6742, 2026-12-26)
   NO CHECK: whether output is still waiting at an exit depends on how much was printed, which no scan can read
 - **L937. A script that runs only when it is the entry point must compare the REAL paths of the invoked file and of itself, because under a linked folder a plain resolved path differs and the script exits 0 having done nothing.** (bidspoke#5610, 2026-12-18)
@@ -4862,6 +4865,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: eligibility of a denominator is a domain judgment no scan can read.
   SHORT: A rate alert divides only by members that could reach the numerator, or a change in who arrives pages as a fault that does not exist.
 ## State and identity
+
+- **L951. When comparing two timestamps kept at different resolutions (git keeps whole seconds,
+  JavaScript milliseconds, Postgres microseconds), compare them at the coarser one and record what
+  was already counted, because a plain greater than drops an event that came later in the same unit.**
+  (claude-config#5836, 2026-12-27)
+  NO CHECK: no scan can tell which resolution a time value was kept at
+  SHORT: Compare two timestamps of different resolution at the coarser one and record what was counted, or a later event in the same unit is dropped.
+
+- **L952. A verdict built from several separate reads of one record can mix its state before and after a change, so read every deciding field in one query.**
+  (slate#6762, 2026-12-27)
+  NO CHECK: a scan cannot tell which separate reads feed one verdict about one record
 
 - **L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.**
   (ovation#1218, 2026-12-24)
@@ -9363,6 +9377,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L953. A tool other people run on their own computers must work, and be tried, on every operating system they use before it is announced, because it always works on its author's machine and nothing fails until somebody else tries it.**
+  (bidspoke#6057, 2026-12-27)
+  NO CHECK: only a person knows which computers a tool's users have
+  SHORT: A tool others run on their own computers must be tried on every operating system they use before it is announced.
 - **L941. A limit that bounds a total across a burst must keep its count where every spender reads and writes it, because a counter that starts at zero inside each call gives every step, retry or concurrent request its own whole allowance, so the limit holds only when one caller acts alone.**
   (slate#6486, 2026-12-20)
   NO CHECK: whether a counter must be shared is intent that no static scan can read
