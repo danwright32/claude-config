@@ -1,28 +1,73 @@
 import SwiftUI
 
-// What the Settings window holds under its title bar: one line reading Show in list, and a row for
-// every account with its switch, with the words about a switch that could not be saved under the
-// row it belongs to. These views draw a SettingsModel with a Palette and decide nothing; a press on
-// a switch is handed back to the app.
+public struct SettingsHandlers {
+  public var onSwitch: (String, Bool) -> Void = { _, _ in }
+  public var onMore: (SettingsRow) -> Void = { _ in }
+  public var onMorePlaced: (String, CGRect) -> Void = { _, _ in }
+  public var onEdit: (AccountEditEvent) -> Void = { _ in }
+
+  public init() {}
+}
+
+public struct SettingsKeyboard: Equatable, Sendable {
+  public var row = SettingsFocus()
+  public var sheet: SheetButton?
+
+  public init(row: SettingsFocus = SettingsFocus(), sheet: SheetButton? = nil) {
+    self.row = row
+    self.sheet = sheet
+  }
+}
 
 public struct SettingsView: View {
   public let model: SettingsModel
   public let theme: Theme
-  /// The row the keyboard is on, if a key has moved it there.
-  public let focus: SettingsFocus
-  /// Called with an account's key and what its switch is being set to.
-  public let onSwitch: (String, Bool) -> Void
+  public let keyboard: SettingsKeyboard
+  public let openMenu: String?
+  public let handlers: SettingsHandlers
 
-  public init(model: SettingsModel, theme: Theme, focus: SettingsFocus = SettingsFocus(), onSwitch: @escaping (String, Bool) -> Void = { _, _ in }) {
+  private static let space = "settings"
+
+  public init(model: SettingsModel, theme: Theme, keyboard: SettingsKeyboard, openMenu: String? = nil, handlers: SettingsHandlers = SettingsHandlers()) {
     self.model = model
     self.theme = theme
-    self.focus = focus
-    self.onSwitch = onSwitch
+    self.keyboard = keyboard
+    self.openMenu = openMenu
+    self.handlers = handlers
+  }
+
+  public init(model: SettingsModel, theme: Theme, focus: SettingsFocus = SettingsFocus(), openMenu: String? = nil) {
+    self.init(model: model, theme: theme, keyboard: SettingsKeyboard(row: focus), openMenu: openMenu)
   }
 
   private var palette: Palette { .of(theme) }
 
   public var body: some View {
+    ZStack(alignment: .top) {
+      rows.accessibilityHidden(model.sheet != nil)
+      if let sheet = model.sheet {
+        sheetView(sheet).hidden()
+      }
+    }
+    .overlay(alignment: .top) {
+      if let sheet = model.sheet {
+        ZStack(alignment: .top) {
+          Color.black.opacity(theme == .dark ? 0.42 : 0.22).contentShape(Rectangle()).onTapGesture {}
+          sheetView(sheet)
+        }
+      }
+    }
+    .frame(width: SettingsMetrics.width, alignment: .top)
+    .background(palette.window.color)
+    .clipped()
+    .coordinateSpace(name: Self.space)
+  }
+
+  private func sheetView(_ sheet: DeleteSheet) -> some View {
+    DeleteSheetView(sheet: sheet, palette: palette, theme: theme, focus: keyboard.sheet, onEdit: handlers.onEdit)
+  }
+
+  private var rows: some View {
     VStack(alignment: .leading, spacing: 0) {
       Text(SettingsWords.showInList).font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -30,12 +75,13 @@ public struct SettingsView: View {
         .padding(.top, SettingsMetrics.headingAbove).padding(.bottom, SettingsMetrics.headingBelow)
         .accessibilityAddTraits(.isHeader)
       ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-        SettingsRowView(row: row, palette: palette, focused: focus.row == index) { onSwitch(row.id, !row.on) }
+        SettingsRowView(
+          row: row, palette: palette, theme: theme, focused: keyboard.row.row == index ? keyboard.row.control : nil,
+          menuOpen: openMenu == row.id, canEdit: model.canEdit, space: Self.space, handlers: handlers)
       }
     }
     .padding(EdgeInsets(top: SettingsMetrics.topInset, leading: SettingsMetrics.sideInset, bottom: SettingsMetrics.bottomInset, trailing: SettingsMetrics.sideInset))
     .frame(width: SettingsMetrics.width, alignment: .leading)
-    .background(palette.window.color)
   }
 }
 
@@ -43,58 +89,71 @@ public struct SettingsView: View {
 public struct ThemedSettingsView: View {
   @Environment(\.colorScheme) private var scheme
   public let model: SettingsModel
-  public let focus: SettingsFocus
-  public let onSwitch: (String, Bool) -> Void
+  public let keyboard: SettingsKeyboard
+  public let openMenu: String?
+  public let handlers: SettingsHandlers
 
-  public init(model: SettingsModel, focus: SettingsFocus, onSwitch: @escaping (String, Bool) -> Void) {
+  public init(model: SettingsModel, keyboard: SettingsKeyboard, openMenu: String?, handlers: SettingsHandlers) {
     self.model = model
-    self.focus = focus
-    self.onSwitch = onSwitch
+    self.keyboard = keyboard
+    self.openMenu = openMenu
+    self.handlers = handlers
   }
 
   public var body: some View {
-    SettingsView(model: model, theme: scheme == .dark ? .dark : .light, focus: focus, onSwitch: onSwitch)
+    SettingsView(model: model, theme: scheme == .dark ? .dark : .light, keyboard: keyboard, openMenu: openMenu, handlers: handlers)
   }
 }
 
 struct SettingsRowView: View {
   let row: SettingsRow
   let palette: Palette
-  let focused: Bool
-  let onPress: () -> Void
+  let theme: Theme
+  let focused: SettingsFocus.Control?
+  let menuOpen: Bool
+  let canEdit: Bool
+  let space: String
+  let handlers: SettingsHandlers
 
   var body: some View {
     VStack(spacing: 0) {
       Rectangle().fill(palette.line.color).frame(height: 1)
       HStack(spacing: SettingsMetrics.nameGap) {
-        Text(row.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text.color)
-          .lineLimit(1).truncationMode(.tail)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .accessibilityHidden(true)
-        ShowSwitch(look: .of(on: row.on, palette: palette), name: row.switchName, focused: focused, ring: palette.blue, onPress: onPress)
+        if let field = row.renaming {
+          RenameFieldView(account: row.name, field: field, palette: palette, theme: theme, onEdit: handlers.onEdit)
+        } else {
+          Text(row.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text.color)
+            .lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+          MoreButton(name: row.moreName, open: menuOpen, enabled: canEdit, focused: focused == .more, palette: palette) { handlers.onMore(row) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { handlers.onMorePlaced(row.id, $0) }
+        }
+        ShowSwitch(look: .of(on: row.on, palette: palette), name: row.switchName, focused: focused == .show, palette: palette) { handlers.onSwitch(row.id, !row.on) }
           .frame(width: SettingsMetrics.switchCell, alignment: .trailing)
       }
       .frame(height: SettingsMetrics.rowContent)
       .padding(.top, SettingsMetrics.rowPadding)
-      if row.notSaved {
-        NotSavedWords(palette: palette).padding(.top, SettingsMetrics.notSavedAbove)
+      if let words = row.says?.words {
+        ProblemWords(what: words.what, next: words.next, palette: palette, fontSize: SettingsMetrics.notSavedFontSize, lineHeight: SettingsMetrics.notSavedLineHeight)
+          .padding(.top, SettingsMetrics.notSavedAbove)
       }
     }
     .padding(.bottom, SettingsMetrics.rowPadding)
   }
 }
 
-/// What the window says under the row of a switch that could not be saved: what happened, in the
-/// red kept for what needs fixing, then what to do about it. The block is as wide as the row and
-/// wraps, so it is never cut short.
-struct NotSavedWords: View {
+struct ProblemWords: View {
+  let what: String
+  let next: String
   let palette: Palette
+  let fontSize: CGFloat
+  let lineHeight: CGFloat
 
   var body: some View {
     SettledText(
-      text: Text(SettingsWords.notSaved).fontWeight(.semibold).foregroundStyle(palette.red.color)
-        + Text(" " + SettingsWords.notSavedNext).foregroundStyle(palette.note.color),
-      fontSize: SettingsMetrics.notSavedFontSize, lineHeight: SettingsMetrics.notSavedLineHeight
+      text: Text(what).fontWeight(.semibold).foregroundStyle(palette.red.color) + Text(" " + next).foregroundStyle(palette.note.color),
+      fontSize: fontSize, lineHeight: lineHeight
     )
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -106,7 +165,7 @@ struct ShowSwitch: View {
   let look: SwitchLook
   let name: String
   let focused: Bool
-  let ring: RGBA
+  let palette: Palette
   let onPress: () -> Void
 
   private static let box = RoundedRectangle(cornerRadius: SwitchLook.size.height / 2)
@@ -120,12 +179,7 @@ struct ShowSwitch: View {
         .offset(x: look.knobX, y: SwitchLook.knobInset)
     }
     .frame(width: SwitchLook.size.width, height: SwitchLook.size.height)
-    // Where the keyboard is, drawn outside the switch so the switch itself never changes size.
-    .overlay {
-      if focused {
-        RoundedRectangle(cornerRadius: SwitchLook.size.height / 2 + 3).strokeBorder(ring.color, lineWidth: 2).padding(-3)
-      }
-    }
+    .keyboardRing(focused, cornerRadius: SwitchLook.size.height / 2, palette: palette)
     .contentShape(Rectangle())
     .onTapGesture(perform: onPress)
     .accessibilityElement(children: .ignore)

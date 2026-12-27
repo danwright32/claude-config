@@ -9316,8 +9316,8 @@ the spec rather than chosen afresh, and open to Dan changing:
   stands (an entry the first build wrote, with no time, counts as older; an exact tie goes to the
   greater name, so both Macs settle alike). **A skip recorded after a name means nothing**: a skip
   only records that the question was answered, so it never takes a name away, whichever Mac
-  recorded it or when; the way to change a name is `/accounts rename`, and there is no way to
-  clear one back to the email and org. Recording an answer merges rather than replaces, and a
+  recorded it or when; a name is changed with `/accounts rename` or in the account limits app's
+  Settings window (#5849), and there is no way to clear one back to the email and org. Recording an answer merges rather than replaces, and a
   rename is stamped later than the name it replaces even when the other Mac's clock ran ahead.
   Version 1 files still read as written and are rewritten, as version 2, only when the nicknames in
   them change. At each session start, and on every write, any copy the sync set aside beside the
@@ -9330,12 +9330,14 @@ the spec rather than chosen afresh, and open to Dan changing:
   2026-10-05 after the live check found iCloud Drive's upload backlog leaving figures late however
   rarely a file was written; not a gist, which anyone with its link can read). It is named by the
   `readingsRepo` setting, `danwright32/account-room-readings` by default, and each Mac writes only
-  `readings/<LocalHostName>.json`, in the same shape the iCloud file had. iCloud Drive is no longer
+  `readings/<LocalHostName>.json`, in the same shape the iCloud file had, and, once an account is
+  deleted on it in the account limits app, `readings/.deleted-<LocalHostName>.json`, which holds
+  the time of each delete (#5849). iCloud Drive is no longer
   written or read. Writes go through `gh api`'s contents PUT over the sha the file was read at, so a
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
-  it (the whole percent used, or a reset time), an account is new or changed, or its newest reading
-  is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
+  it (the whole percent used, or a reset time), an account is new or changed, the account last seen
+  is another one (#5849), or its newest reading is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
   thousand at the tenth, plus at most six an hour from the 10 minute rule, which also bounds how

@@ -14132,7 +14132,7 @@ command alone in its call, with only the options it knows. It stays silent, so a
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
 sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
-database. A question about a command names every
+database but a local test database (last part of this section). A question about a command names every
 write in it, those the answer covers included. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
 happens without it.
 
@@ -14211,7 +14211,8 @@ the statement and the project named) for:
 - anything it cannot classify: a missing or non text query, a payload it cannot read whose text names
   one of these tools, or `lib/sql-read-only.py` failing to load (then a select is asked about too). For
   a shell client that also means statements in a file or on its input (`-f`, a pipe, a heredoc; the
-  file is never read, since the same command can write it first), an option it does not know, a shell
+  file is not read, since the same command can write it first; a local test database, below, is the
+  exception), an option it does not know, a shell
   variable or a psql variable in a statement, and `lib/db-write-calls.py` or `lib/shell-words.py`
   failing to load. It is registered with `onFailure: "block"`, so a crash or a timeout refuses the call
   rather than letting a write through unasked.
@@ -14417,6 +14418,38 @@ The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
 The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
 ("The repository lines are written from GitHub, and a line that goes wrong is said", below).
+
+### A local test database is not asked about
+
+Since #5861 (Dan's pick, 2026-12-27: "Stop asking for reads and writes"), `psql` run by `docker exec` in a
+throwaway Postgres container on this Mac passes with no question, reads and writes alike. An agent
+testing a migration had been stopped for each file of SQL it ran there. The hook says nothing for such
+a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, and every doubt
+leaves the call to the rules above:
+
+- **Throwaway, by what Docker says of the container and never by its name.** `docker inspect` must show
+  a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
+  it), a network of its own, no privileged mode, and no setting that aims `psql` at another host. The
+  Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
+  only when a command holds such a run, and one that does not answer in time (`DOCKER_SECONDS`) leaves the
+  hook asking.
+- **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
+  knows, no host but the container's own, and a plain database name.
+- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
+  sent to its input. The command is followed step by step (folders, variables, loops, the files its
+  heredocs write), so the text judged is the text that runs. A file asks once a program that may have
+  changed it has run earlier in the command. A pipe, and a file inside the container, always ask.
+- **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
+  a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
+  that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
+
+What this cannot see: SQL that builds such a name from pieces, a function already in the test
+database that reaches out when it is called, and a script earlier in the command that replaces the
+container with another of the same name.
+
+Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
+32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
+so the figure is high. Suite: `test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 
@@ -18246,7 +18279,27 @@ which is each Mac's own: the sync carries no part of that folder. The app writes
 account room mod only reads it. A file the app cannot use hides nothing and is said on standard
 error, and the app never replaces the only copy of it, as with `list-window.json` above. A switch
 whose change could not be saved stays where it was, and the window says so under that account's
-row until a switch next saves or the window closes; the reason goes to standard error.
+row until a switch next saves, a rename or a delete is started, or the window closes; the reason
+goes to standard error.
+
+An account can be renamed or deleted in the same window, for both Macs (#5849), from the button of
+three dots on its row. The app saves neither itself: it runs the board helper with `--rename <key>
+--name <name>` or `--delete <key>`, after any run already under way. A new name goes into the
+nicknames file `/accounts rename` writes, so it shows on this Mac at once and on the other after its
+next sync, and one that looks like an email address is refused, because that file is public. A
+delete asks first, naming the account, and is refused for the account in use on that Mac. It is
+kept as a time in `readings/.deleted-<Mac>.json` in the private readings repository, one file per
+Mac that only that Mac writes. An account last seen at or before that time is on no surface of
+either Mac, and one signed in to since, on either Mac, is back. A Mac still signed in to the
+account when the other one deletes it goes on showing it, and its next recorded use there is a
+later sighting, which brings the account back on both. No reading is removed. The helper's
+exit code says what became of the change: 0, 3 and 8 mean it was saved (8 with the board not
+written, so the app runs the helper once more), and 7 that the name looked like an email address.
+The app takes anything else as not saved and says so, keeping what was typed or asked. That
+includes a run that ran out of time, which can have saved after all: the next board read that
+holds the change closes the message. A Mac whose mod is older than #5849 goes on showing a deleted
+account until it syncs. The rules live in `AccountLimitsCore/AccountEdits.swift` and in the mod's
+`hooks/store.ts` and `bin/board-core.ts`.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
 `isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
@@ -21389,10 +21442,12 @@ transcript the kind as given, its percent used and its reset in the Mac's time (
 Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
 (#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
 and week readings skip one. Each Mac
-writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
+writes only its own files, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
-file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
-or its newest reading is over 10 minutes old; it reads every Mac's only while the card is up,
+file's sha so a stale write is refused, never forced), and only when a figure the card shows moved,
+the account last seen is another one or its newest reading is over 10 minutes old. The accounts
+deleted on a Mac are in its own `readings/.deleted-<LocalHostName>.json` beside it (#5849). The mod
+reads every Mac's files only while the card is up,
 keeping a good read for a minute, and keeps one figure per account and window: the one read later,
 whatever the figures say, and only two read at the same instant are judged by what they hold (the
 later reset, then the higher use; #3979, replacing #848). The readings file is version 2. A version
@@ -21416,7 +21471,8 @@ none has more room when one has room and no more of it than this account, with t
 every account with no reading yet and every account not read for 8 days ("was last seen" and the
 date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one.
+`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
+so does the account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at
