@@ -13,7 +13,7 @@
     "readingsRepo": {
       "type": "string",
       "title": "Readings repository",
-      "description": "The private GitHub repository, as owner/name, where each Mac writes its readings file (readings/<Mac>.json) through gh.",
+      "description": "The private GitHub repository, as owner/name, where each Mac writes its readings file (readings/<Mac>.json) and its note of deleted accounts (readings/.deleted-<Mac>.json) through gh.",
       "default": "danwright32/account-room-readings"
     },
     "logoutCommand": {
