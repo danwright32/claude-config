@@ -1,14 +1,15 @@
 import type { EngineInterface, Register } from 'claude-code'
 import type { SecretGuard } from '../types/index.d.ts'
 import {
-  SAFE_WAY,
   blockedCommand,
   commandRefusal,
   findKnownSecret,
   isEnvFile,
+  safeWayFor,
   scrub,
   secretsFromEnvList,
   secretsFromEnvText,
+  textsRun,
 } from './secrets.ts'
 import { cutCall, neverThrows } from './mod-kit/hold.ts'
 
@@ -135,16 +136,27 @@ const withheld = (content: unknown): unknown[] => {
   })
 }
 
+const TEXT_RUN_AS_A_COMMAND_DEPTH = 4
+const printedBy = async ($: EngineInterface, command: string, depth = 0): Promise<string | undefined> => {
+  const read = await $.modkit.pipeline({ command, assignments: true })
+  const what = blockedCommand(read, command)
+  if (what || depth >= TEXT_RUN_AS_A_COMMAND_DEPTH) return what
+  for (const text of textsRun(read)) {
+    const inside = await printedBy($, text, depth + 1)
+    if (inside) return inside
+  }
+  return undefined
+}
+
 // The one check of a tool call, made for every call reaching this mod's tool.call hook and for one
 // another mod answers itself, through the screen below: the refusal, card and toast included, or
 // undefined when the call carries no secret.
 const refusalFor = async ($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | undefined> => {
   const toolUseId = String(input.tool_use_id ?? '')
   if (input.tool === 'Bash') {
-    const raw = String(input.command ?? '')
-    const what = blockedCommand(await $.modkit.pipeline({ command: raw }), raw)
+    const what = await printedBy($, String(input.command ?? ''))
     if (what) {
-      await $.modkit.blocked({ toolUseId, guard: GUARD, reason: `This would print ${what}.`, safeWay: SAFE_WAY })
+      await $.modkit.blocked({ toolUseId, guard: GUARD, reason: `This would print ${what}.`, safeWay: safeWayFor(what) })
       await $.ui.toast('Blocked a command that would print a secret.')
       return { deny: commandRefusal(what) }
     }
