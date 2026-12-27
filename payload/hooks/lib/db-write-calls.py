@@ -1746,8 +1746,8 @@ def second_reading(command, sw, cwd, first, read):
     what read() gave by the reader's own reading: (first, None) without running read() again when
     the reader gives a caller that asks the very commands it gives one that does not
     (every_command(), every wrapped string and substitution among them), since read() would then
-    be told nothing new; else asked_reading(sw, read). db-write-ask.sh reads a commit this way,
-    whose read() has git look at the checkout (claude-config#3472). The two readings are compared
+    be told nothing new; else asked_reading(sw, read). db-write-ask.sh reads a command holding
+    the name of the record of approved test project lines this way (claude-config#3472). The two readings are compared
     whatever the command holds: it was skipped for one holding no #, and a heredoc the reader
     cannot find the end of holds none."""
     plain = sw.every_command(command, cwd)

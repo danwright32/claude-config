@@ -110,17 +110,15 @@ WHEN DAN HIMSELF APPROVED IT, below); one a session wrote is not, until he has.
 
 The list is trusted only as git has committed it (the coordinator's review of #2643): its bytes must
 be what `git show HEAD:<it>` gives, so an uncommitted or untracked edit, a live ref added by any shell
-command included, is asked about until it is committed. And db-write-ask.sh holds an Edit, Write or
-MultiEdit of the list (is_test_list) as it holds a database write, and since #2989 a shell command
-that writes it, or a `git commit` that would add a line to one (list_shell_change): before that, a
-session that appended a ref with a shell command and then committed it was trusted once the commit
-landed.
+command included, is asked about until it is committed. Changing the list, and committing it, is
+not asked about (Dan, 2026-12-27, claude-config#5864): a line marks nothing until he approves it, so
+those questions decided nothing.
 
-A LINE COUNTS ONLY WHEN DAN HIMSELF APPROVED IT (claude-config#3023). Asking about `git commit` left
-every other way a line reaches HEAD unasked: a git alias for commit, `git commit-tree`, a merge, a
-cherry pick, a rebase, a pull. Naming git commands could never end that, so the list is judged
-where it is used. When a write runs, its project's line must be in HEAD (above) and approved by
-Dan, and whatever route carried a line to HEAD, one he has not approved marks nothing.
+A LINE COUNTS ONLY WHEN DAN HIMSELF APPROVED IT (claude-config#3023). A line can reach HEAD by a
+commit, a git alias, `git commit-tree`, a merge, a cherry pick, a rebase or a pull. Naming git
+commands could never end that, so the list is judged where it is used. When a write runs, its
+project's line must be in HEAD (above) and approved by Dan, and whatever route carried a line to
+HEAD, one he has not approved marks nothing.
   - HIS APPROVAL IS A PICKER, read as his Apply is (WHERE DAN'S ANSWER IS READ, above): an
     AskUserQuestion picker in this session, of one question, that he answered TRUST (`Trust`), not
     one that timed out, failed or came with its answer filled in, whose metadata names the line:
@@ -130,12 +128,12 @@ Dan, and whatever route carried a line to HEAD, one he has not approved marks no
     $CLAUDE_HOME/state/supabase-test-projects on this Mac only (the state folder is never synced).
     One sha256 per line, of the clone (its git common directory, so every worktree of it counts and
     another clone does not), the list's path in it and the ref; no ref is written out. A hook run
-    that reads Dan's picker for a line writes it there (at a write on its project, or at a commit
-    adding it), unless the call is a subagent's (the payload carries agent_id): a subagent's call
-    passes on his picker and writes nothing. When the record cannot take a line, the main
-    session's call still passes on his picker (Dan's picker answer of 2026-11-16, `Keep #3041's
-    old trust`: a line he approved in a picker is trusted for that call even when the record
-    cannot be written), and the failed save is said beside it, naming the line, the record and
+    that reads Dan's picker for a line writes it there (at a write on its project, or at a Bash call
+    naming the list, keep_approvals), unless the call is a subagent's (the payload carries
+    agent_id): a subagent's call passes on his picker and writes nothing. When the record
+    cannot take a line, the main session's call still passes on his picker (Dan's
+    picker answer of 2026-11-16, `Keep #3041's old trust`: a line he approved in a picker is
+    trusted for that call even when the record cannot be written), and the failed save is said beside it, naming the line, the record and
     the error (claude-config#3058), since a line the record did not keep is asked about again in
     the next session. Once the record can be written, the same picker is kept.
 WHY NOT THE HOOK'S OWN QUESTION. The first build of #3023 took a commit that ran after the hook's
@@ -147,17 +145,21 @@ so a prompt can be answered with Dan asleep, and a commit having run proves noth
 never answers a question, and a subagent has no picker to ask with. (That build also paired the
 call after a commit with its question by the command's text, which the rtk hook rewrites before
 the call runs: the payload after carried `rtk git commit ...`. Nothing here reads a call after.)
-A commit adding a line Dan has not approved is still asked about (#2989); its question says a yes
-approves nothing and how he approves the line. One whose every added line he approved passes; a
-line his picker covers that the record could not take passes too, the failed save said beside the
-call (#3058).
-The record is held like the list: a shell command naming it (its path holds the list's name) and an
-Edit, Write or MultiEdit under it (is_list_record) are asked about.
+The record is what decides, so it is what is held (claude-config#5864): an Edit, Write or MultiEdit
+under it (is_list_record) is asked about, and so is a shell command that could write it
+(record_shell_change). The record's folder has the list's own file name, so a command holding that
+name is asked about unless every place it stands is one of these: the list, written as
+.claude/<name> or by its name from inside .claude; a command that only reads; a `git commit`, a `gh`
+issue, pull request, search or API call, an `rg` or a `find` given no command to run, none of which
+writes a file its words name; or a heredoc in a call that runs nothing but such commands, so
+nothing in it runs that text. The list itself can become the record, moved there or linked to, so a
+command naming the list is asked about when it copies it elsewhere, or when the call names a state
+folder or runs in one, unless it only reads.
 WHAT THE RECORD CANNOT SEE: a line approved once stays approved for that list in that clone, so one
-taken out and put back by a route nobody asked about is trusted again. A line carried here by a
-pull, or committed before #3023, is on no record: its write is asked about, the question saying how
-Dan approves it. And a script that writes the record under a name built at run time is not seen,
-nor is one that writes a picker into the transcript, which the Apply shares.
+taken out and put back is trusted again. A line carried here by a pull, or committed before #3023,
+is on no record: its write is asked about, the question saying how Dan approves it. And a script
+that writes the record is not seen when it runs, where an earlier call wrote it or it builds the
+name at run time, nor is one that writes a picker into the transcript, which the Apply shares.
 
   on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None)
       (True, the ref) or (False, why the run's project is not one its checkout marks as test).
@@ -165,18 +167,14 @@ nor is one that writes a picker into the transcript, which the Apply shares.
       is not gives unkept, a list: it gets why Dan's picker for the line could not be saved on the
       record, when it could not, for the caller to say beside the run it lets through (#3058).
       Without a list such a call is refused (TypeError) before the record is written.
-  is_test_list(tool, tool_input)
-      The path an Edit, Write or MultiEdit writes when it is a checkout's TEST_LIST, else None.
-  list_shell_change(command, cwd, sw, strip, session_id=None, transcript_path=None, agent=True,
-                    unkept=None)
-      None, or why a Bash command may write a TEST_LIST or commit a line added to one (#2989).
-      agent and unkept are as for on_test_project: a commit of lines his picker covers passes
-      (None) though the record could not take them, and unkept then holds why.
+  keep_approvals(session_id, transcript_path, unkept)
+      Puts on the record every line Dan approved in a picker of this session, so a later session's
+      first write on it passes. For a main session's call only; unkept is as for on_test_project.
+  record_shell_change(command, cwd, sw, strip)
+      None, or why a Bash command may write the record of approved lines (#5864).
   is_list_record(tool, tool_input)
       The path an Edit, Write or MultiEdit writes when it is under the record of approved lines.
 """
-# datetime and hashlib are imported where they are used: a commit check, which every `git commit`
-# pays for, needs neither (2.6 ms of the two on the personal MacBook, 2026-11-15, #3023).
 import json
 import math
 import os
@@ -201,11 +199,7 @@ REF = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # lines and lines starting with # ignored, read from beside the supabase folder the run uses.
 TEST_LIST = os.path.join(".claude", "supabase-test-projects")
 TEST_LIST_BYTES = 64 * 1024
-# How long any one run of git may take: showing the committed list, naming the clone, listing a
-# checkout or diffing it. The runs of one check share COMMIT_SECONDS besides (_git), so a check ends
-# inside the hook's own limit of 10 seconds however many times it runs git.
 GIT_SECONDS = 4
-# The edits of that list an Edit, Write or MultiEdit makes are held like a database write.
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 SHA = re.compile(r"[0-9a-f]{64}")
 # The command line entry of the shared check of text a person approves in a picker, beside this
@@ -555,18 +549,6 @@ def _linked_ref(workdir):
     return ref, None
 
 
-def is_test_list(tool, tool_input):
-    """The file_path an Edit, Write or MultiEdit writes when it names a .claude/supabase-test-projects
-    (by its last two parts, so a relative path counts too), else None."""
-    if tool not in EDIT_TOOLS or not isinstance(tool_input, dict):
-        return None
-    path = tool_input.get("file_path")
-    if not isinstance(path, str):
-        return None
-    parts = os.path.normpath(path.replace("\\", "/")).split("/")
-    return path if parts[-2:] == TEST_LIST.split(os.sep) else None
-
-
 def is_list_record(tool, tool_input):
     """The file_path an Edit, Write or MultiEdit writes when it is under the record of the list
     lines Dan approved (a state/supabase-test-projects folder, wherever it sits), else None."""
@@ -595,13 +577,7 @@ def _uncommitted(path, raw, deadline):
     return None
 
 
-# THE RECORD OF APPROVED LINES (claude-config#3023; the header says how it is written and why).
-# Where it sits under the Claude home, in parts. Its last part is the list's own file name, so any
-# shell command naming the record names the list, and is asked about by list_shell_change.
 RECORD_PARTS = ("state", TEST_LIST.split(os.sep)[-1])
-# How many added lines one question about a commit names. Its answer approves none of them: only
-# Dan's picker approves a line (HOW_TO_TRUST).
-LINES_SHOWN = 8
 
 
 def _record_dir():
@@ -676,26 +652,22 @@ def _put_on_record(keys):
     return None
 
 
-def _keep(keys, refs, unkept):
-    """Put keys, of the lines of refs Dan approved in a picker, on the record, for a call that is
-    not a subagent's. When the record cannot take them, his picker counts for the call all the same
+def _keep(key, ref, unkept):
+    """Put the key of ref's line, which Dan approved in a picker, on the record, for a call that is
+    not a subagent's. When the record cannot take it, his picker counts for the call all the same
     (his answer of 2026-11-16, module docstring), and why is put on unkept, the caller's list of
     notices, to be said beside the call and never as a question (claude-config#3058). A caller
     giving no list is refused before the write, so the omission shows on its first call and not on
     the first save that fails."""
     if unkept is None:
         raise TypeError("a call that writes the record of approved lines gave no list for what could not be saved")
-    why = _put_on_record(keys)
+    why = _put_on_record([key])
     if why is None:
         return
-    one = len(refs) == 1
-    unkept.append("Dan approved the test project " + ("line " if one else "lines ")
-                  + ", ".join(_shown(r, 80) for r in refs[:LINES_SHOWN]) + (", and more" if len(refs) > LINES_SHOWN else "")
-                  + " in a picker in this session, but " + ("that approval" if one else "those approvals")
-                  + " could not be saved: " + why + ". His picker still counts for this call, but "
-                  + ("the line is" if one else "the lines are") + " on no record, so a later session will ask him "
-                  "to approve " + ("it" if one else "them") + " again until that record can be written "
-                  "(claude-config#3058).")
+    unkept.append("Dan approved the test project line " + _shown(ref, 80) + " in a picker in this session, but that "
+                  "approval could not be saved: " + why + ". His picker still counts for this call, but the line is "
+                  "on no record, so a later session will ask him to approve it again until that record can be "
+                  "written (claude-config#3058).")
 
 
 def _trusted_by_dan(session_id, transcript_path, deadline=None):
@@ -765,7 +737,7 @@ def _unapproved(workdir, ref, deadline, session_id=None, transcript_path=None, a
     line =(os.path.realpath(os.path.join(workdir, TEST_LIST)), ref)
     if line in dan:
         if not agent:
-            _keep([key], [ref], unkept)
+            _keep(key, ref, unkept)
         return None
     unread = untaken.get(line, unread)
     if unread is not None:
@@ -774,46 +746,6 @@ def _unapproved(workdir, ref, deadline, session_id=None, transcript_path=None, a
                 "commit, merge, pull, rebase or cherry pick carried it to HEAD. " + HOW_TO_TRUST)
     return ("Dan has approved that line in no picker, on this Mac's record or in this session, and a line counts "
             "only once he has, whatever commit, merge, pull, rebase or cherry pick carried it to HEAD. " + HOW_TO_TRUST)
-
-
-def _not_approved(folder, added, deadline, session_id, transcript_path, agent, unkept=None):
-    """(the lines of added, as _list_additions gives them for a commit in folder, that Dan has not
-    approved; what the question says of them, reading after "which"). One his picker in this
-    session covers is put on the record unless the call is a subagent's. Fails closed: when the
-    clone, the record or the top of the checkout cannot be read, every line is unapproved, and the
-    question says what could not be read, as it does of a transcript (L11). When the record cannot
-    take the lines his picker covers, they are approved for this commit all the same, and unkept,
-    the caller's list, gets why (_keep, claude-config#3058)."""
-    clone, prefix, why = _clone(folder, deadline)
-    approved, record_why = _on_record()
-    r, top_why = _git(folder, ["rev-parse", "--show-toplevel"], deadline)
-    if why is not None or record_why is not None or r is None or r.returncode != 0:
-        unread = why or record_why or top_why or "git rev-parse failed (exit " + str(r.returncode) + ")"
-        return added, "could not be checked against the lines Dan approved: " + unread
-    top_dir = r.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
-    dan, unread, untaken, left, keys = None, None, {}, [], []
-    for p, line, top in added:
-        # A list git does not track yet is named from folder; the record names every list from the top.
-        rel = p if top else os.path.normpath(prefix + p).replace(os.sep, "/")
-        if not REF.fullmatch(line) or rel.startswith(".."):
-            left.append((p, line, top))
-            continue
-        key = _digest("1", clone, rel, line)
-        if key in approved:
-            continue
-        if dan is None:
-            dan, unread, untaken = _trusted_by_dan(session_id, transcript_path, deadline)
-        here = (os.path.realpath(os.path.join(top_dir, rel)), line)
-        if here in dan:
-            keys.append((key, line))
-        else:
-            left.append((p, line, top))
-            # His picker for this very line was not taken (#3321): the question says why.
-            unread = unread or untaken.get(here)
-    if keys and not agent:
-        _keep([k for k, _ in keys], [line for _, line in keys], unkept)
-    return left, ("Dan has approved in no picker" if unread is None
-                  else "this Mac's record of the lines Dan approved does not hold" + _unlooked(unread))
 
 
 def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent=True, unkept=None):
@@ -866,20 +798,20 @@ def on_test_project(workdir, flags, session_id=None, transcript_path=None, agent
     return True, ref
 
 
-# A shell command naming the list passes only when it is one of these, reading it (#2989), with no
-# redirection writing anywhere but /dev/null. Each takes no option that writes the file it names.
-# A pager (less, more) is left out: its own commands can run a shell.
 LIST_READERS = {"cat", "head", "tail", "grep", "egrep", "fgrep", "wc", "ls", "stat", "file", "diff",
                 "cmp", "md5", "shasum", "sha256sum", "test", "["}
-# And the git subcommands that only read, apart from a --output option.
 GIT_LIST_READS = {"diff", "show", "log", "status", "blame", "ls-files", "cat-file", "grep"}
-# The git subcommands that may come before a commit in its own command, when the checkout holds a
-# list: none of them can write a list the command does not name.
-GIT_BEFORE_COMMIT = GIT_LIST_READS | {"add", "rm"}
-# The whole of the git one check runs: every commit check in one command, one test project check,
-# or the approvals one Bash call earned. The hook's own limit is 10 seconds.
+GH_WRITES_NO_FILE = {"issue", "pr", "search", "api"}
+RG_RUNS_A_COMMAND = ("--pre", "--hostname-bin")
+FIND_ACTING = ("-exec", "-ok", "-delete", "-fprint", "-fls")
+LIST_ENDS = r"[\"'\\]*($|[\s;&|()<>,:.?!`\]])"
+PRINTS_PATHS = {"find", "ls"}
+RUNS_ITS_INPUT = {"xargs", "parallel", "read", "sh", "bash", "zsh"}
+COPIES_TO_LAST = {"mv", "cp", "ln", "rsync", "ditto", "install"}
+ARCHIVES = {"tar", "bsdtar", "zip", "cpio", "pax"}
+RUNS_NO_TEXT = {"cd", "echo", "printf", "mkdir", "true"}
+GIT_RUNS_NO_TEXT = GIT_LIST_READS | {"add", "rm", "mv", "push", "fetch", "rev-parse", "branch"}
 COMMIT_SECONDS = 6
-EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 def _list_name():
@@ -891,36 +823,30 @@ def _shown(text, most=160):
     return t if len(t) <= most else t[:most] + " ..."
 
 
-def _words_of(text, sw, strip, found=None):
-    return sw.command_words(strip(sw.command_rest(text)[0], found))
-
-
-# Git options that write a file or run a command: --output writes its file, git grep -O runs one on
-# the files it matched, --ext-diff runs the configured diff program, and -c in front sets any
-# config, a pager or an external diff among them. -O in git diff only reads an order file, and is
-# refused with the rest rather than told apart.
 GIT_ACTING = ("--output", "-O", "--open-files-in-pager", "--ext-diff")
 
 
-def _only_reads(text, sw, strip, subs, also=()):
-    """Whether one simple command reads and writes nothing: a reader from LIST_READERS, a word in
-    also, or git with a subcommand in subs and none of GIT_ACTING, every redirection an input, a
-    descriptor copy or /dev/null."""
-    found = []
-    words = _words_of(text, sw, strip, found)
-    for op, target in found:
-        if ">" not in op:
-            continue
-        if target == "/dev/null" or (op.endswith("&") and re.fullmatch(r"\d+|-", target)):
-            continue
+def _only_reads(words, redirects, sw):
+    if not words or any(_names_record(target) for op, target in redirects if ">" in op):
         return False
-    if not words:
-        return False
-    if os.path.basename(words[0]) in LIST_READERS or words[0] in also:
+    if os.path.basename(words[0]) in LIST_READERS:
         return True
     g = sw.git_read(words)
-    return (bool(g) and g[0] in subs and "-c" not in g[1]
+    return (bool(g) and g[0] in GIT_LIST_READS and "-c" not in g[1]
             and not any(w.startswith(GIT_ACTING) for w in words))
+
+
+def _only_mentions(words, redirects, assigns, sw):
+    if not words or _names_record(assigns) or any(_names_record(target) for _, target in redirects):
+        return False
+    g = sw.git_read(words)
+    if g:
+        return g[0] == "commit" and "-c" not in g[1] and not _names_record(" ".join(g[1]))
+    tool = sw.tool_read(words)
+    if tool:
+        return tool[1] in GH_WRITES_NO_FILE
+    acting = {"rg": RG_RUNS_A_COMMAND, "find": FIND_ACTING}.get(os.path.basename(words[0]))
+    return acting is not None and not any(w.startswith(acting) for w in words)
 
 
 def _git(folder, args, deadline):
@@ -936,166 +862,94 @@ def _git(folder, args, deadline):
         return None, "git could not be run (" + type(e).__name__ + ")"
 
 
-def _counts(line):
-    s = line.strip()
-    return bool(s) and not s.startswith("#")
+def _runs_no_text(words, sw):
+    if not words or os.path.basename(words[0]) in RUNS_NO_TEXT:
+        return True
+    g = sw.git_read(words)
+    return bool(g) and g[0] in GIT_RUNS_NO_TEXT and "-c" not in g[1]
 
 
-def _list_additions(folder, deadline, untracked=True):
-    """(lists, added, None) for the checkout folder is in: whether it holds any list, tracked or
-    not ignored, and each (path, line, whether the path is as git diff names it, from the top of
-    the checkout) a commit there could add to one, from the index or the working tree (which `git
-    commit -a`, or an add in the same command, stages), a blank line or a comment aside. ([], [],
-    None) when folder is in no checkout; (None, None, why) when git fails.
-
-    untracked False leaves the files git does not track out, for a commit nothing in its command
-    comes before but a cd or a read: no commit can take a file that was never added, and listing
-    them has git walk the whole working tree, which was over half of what git cost a commit here
-    (14.3 ms against 6.7, medians of 15 in this repository on 2026-11-15, claude-config#3023)."""
-    spec = ":(top,glob,icase)**/" + "/".join(TEST_LIST.split(os.sep))
-    listing = ["ls-files", "-z", "-t", "-c"] + (["-o", "--exclude-standard"] if untracked else [])
-    r, why = _git(folder, listing + ["--", spec], deadline)
-    if r is None:
-        return None, None, why
-    if r.returncode != 0:
-        if b"not a git repository" in r.stderr:
-            return [], [], None
-        return None, None, "git ls-files failed (exit " + str(r.returncode) + ")"
-    entries = [e.decode("utf-8", "replace") for e in r.stdout.split(b"\0") if e]
-    lists = sorted({e[2:] for e in entries})
-    added = []
-    for e in entries:
-        if e.startswith("? "):
-            # Not tracked, so all of it would be new: read it as the commit would take it.
-            try:
-                with open(os.path.join(folder, e[2:]), "rb") as f:
-                    text = f.read(TEST_LIST_BYTES).decode("utf-8", "replace")
-            except OSError as err:
-                return None, None, e[2:] + " could not be read (" + type(err).__name__ + ")"
-            added.extend((e[2:], l.strip(), False) for l in text.splitlines() if _counts(l))
-    if len(lists) == len([e for e in entries if e.startswith("? ")]):
-        return lists, added, None
-    r, why = _git(folder, ["rev-parse", "-q", "--verify", "HEAD^{commit}"], deadline)
-    if r is None:
-        return None, None, why
-    base = "HEAD" if r.returncode == 0 else EMPTY_TREE
-    for cached in (["--cached"], []):
-        r, why = _git(folder, ["diff"] + cached + [base, "--text", "--unified=0", "--no-color", "--no-ext-diff",
-                               "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--", spec], deadline)
-        if r is None:
-            return None, None, why
-        if r.returncode != 0:
-            return None, None, "git diff failed (exit " + str(r.returncode) + ")"
-        path = None
-        for line in r.stdout.decode("utf-8", "replace").splitlines():
-            if line.startswith("+++ "):
-                path = line[6:] if line.startswith("+++ b/") else None
-            elif line.startswith("+") and _counts(line[1:]):
-                added.append((path or "a test project list", line[1:].strip(), path is not None))
-    return lists, added, None
+def _names_record(text, folder=""):
+    text, name = text.lower(), _list_name()
+    in_list_folder = os.path.basename(folder.rstrip("/")) == os.path.dirname(TEST_LIST)
+    for m in re.finditer(re.escape(name), text):
+        before, after = text[:m.start()], text[m.end():]
+        by_path = before.endswith(LIST_PATH[:-len(name)])
+        by_name = in_list_folder and re.search(r"(^|[\s>])$", before)
+        if not (by_path or by_name) or not re.match(LIST_ENDS, after):
+            return True
+    return False
 
 
-def _named_thing(text):
-    """What a command naming the list's file name names: the record of approved lines when the name
-    comes under a state folder, else the list."""
-    if "/".join(RECORD_PARTS) in text.lower().replace("\\", "/"):
-        return "this hook's record of the test project lines Dan approved (" + "/".join(RECORD_PARTS) + ")"
-    return TEST_LIST + ", the list of the test Supabase projects of a checkout,"
+def _reaches_state(command, here):
+    state = RECORD_PARTS[-2]
+    return state in here.split("/") or re.search(r"(^|[/\s\"'=])" + state + r"($|[/\s\"';&|)])", command) is not None
 
 
-def list_shell_change(command, cwd, sw, strip, session_id=None, transcript_path=None, agent=True, unkept=None):
-    """None when a Bash command neither writes a checkout's TEST_LIST nor commits a line added to
-    one (claude-config#2989), else why it may. Before this, an `echo <ref> >>` into the list and
-    then `git commit` made the project trusted with no question.
+def _carries_list_away(words):
+    program = os.path.basename(words[0]) if words else ""
+    if program in ARCHIVES:
+        return True
+    return program in COPIES_TO_LAST and (
+        any(w == "-t" or w.startswith("--target-directory") for w in words) or _list_name() not in words[-1].lower())
 
-    A WRITE: any command naming the list (its file name, in any case, since macOS matches either)
-    that is not one only reading it (_only_reads), and a command that names it where no simple
-    command of it does (a heredoc body, a string it cannot read). A COMMIT: a `git commit` whose
-    checkout could add a line, other than a blank or a comment, to any list in it, from the index or
-    the working tree; one only removing lines passes. In a checkout holding a list, a commit after
-    any command other than cd, a reader or a git add, rm or read in the same call is asked about too,
-    since that command could write the list, by a glob or a variable, before the commit stages it.
-    A commit whose checkout cannot be told (a variable, --git-dir, GIT_DIR) is asked about.
 
-    A yes to a question here approves no line (claude-config#3023): a line is trusted only once
-    Dan approved it in a picker (_unapproved). So a commit is asked about only for the added lines
-    he has not approved (_not_approved, reading the record and the transcript of session_id), the
-    question naming up to LINES_SHOWN of them and how he approves one; agent is whether the call is
-    a subagent's, which writes nothing on the record, and unkept the list of a call that is not,
-    which gets why the lines his picker covers could not be saved on the record when they could
-    not: the commit is not asked about for those (_keep, claude-config#3058). A list one of these
-    commands cannot see being committed (a script, a name built at run time, an alias, `git
-    commit-tree`, a merge, a cherry pick, a pull) is not a gap any more: its lines reach HEAD with
-    no question, are approved by nobody, and so mark nothing. sw is lib/shell-words.py and strip
-    db-write-calls' strip_redirects, which with found lists the redirections it took out."""
-    name = _list_name()
-    named = name in command.lower()
-    if not named and "commit" not in command:
-        return None
-    here = cwd if isinstance(cwd, str) and cwd.startswith("/") else ""
-    records = sw.every_command(command, here)
-    rest = command
-    before = []
+def keep_approvals(session_id, transcript_path, unkept):
     deadline = time.monotonic() + COMMIT_SECONDS
-    staged = None
-    for d, text, _, why, _ in records:
-        if name in text.lower():
-            if why or not _only_reads(text, sw, strip, GIT_LIST_READS):
-                held = ("the command `" + _shown(text) + "` names " + _named_thing(text)
-                        + " and is not one that only reads it")
-                # A git add or rm of the list only stages it, so its question waits for the end: a
-                # commit after it in the same command is asked about first, by the question that
-                # names the lines and says how Dan approves them (claude-config#3023).
-                if why or not _only_reads(text, sw, strip, GIT_BEFORE_COMMIT):
-                    return held
-                staged = staged or held
-            rest = rest.replace(text, "", 1)
-        words = _words_of(text, sw, strip)
-        g = sw.git_read(words) if words else None
-        if not g or g[0] != "commit":
-            before.append((text, why))
+    lines, _, _ = _trusted_by_dan(session_id, transcript_path, deadline)
+    approved, unread = _on_record()
+    if unread is not None:
+        return
+    for listed, ref in sorted(lines):
+        if not listed.endswith("/" + LIST_PATH):
             continue
-        front, assigns = g[1], sw.command_rest(text)[1]
-        if any(w.startswith(("--git-dir", "--work-tree")) for w in front) or re.search(r"\bGIT_(DIR|WORK_TREE)\+?=", assigns):
-            return ("the command `" + _shown(text) + "` commits with git pointed at a checkout this hook "
-                    "cannot read, so whether it adds a project to a " + TEST_LIST + " could not be told")
-        where = sw.git_dir(sw.command_rest(text)[0])
-        folder = where if where.startswith("/") else os.path.join(d or here, where) if (d or here) else ""
-        if not folder.startswith("/") or "$" in folder or "`" in folder:
-            return ("the command `" + _shown(text) + "` commits in a checkout this hook cannot tell, so "
-                    "whether it adds a project to a " + TEST_LIST + " could not be told")
-        # Nothing before this commit but a cd or a read: it can take no file git does not track.
-        alone = all(not unread and _only_reads(t, sw, strip, GIT_LIST_READS, ("cd",)) for t, unread in before)
-        lists, added, why = _list_additions(folder, deadline, untracked=not alone)
+        clone, prefix, why = _clone(listed[:-len(LIST_PATH)], deadline)
         if why is not None:
-            return ("the command `" + _shown(text) + "` commits, and whether it adds a project to a "
-                    + TEST_LIST + " could not be told: " + why)
-        if added:
-            # Each line once, though the index and the working tree may both hold it.
-            added, unapproved = _not_approved(folder, list(dict.fromkeys(added)), deadline, session_id,
-                                              transcript_path, agent, unkept)
-        if added:
-            shown = ", ".join("the line " + _shown(l, 80) + " added to " + _shown(p, 120)
-                              for p, l, _ in added[:LINES_SHOWN])
-            return ("the command `" + _shown(text) + "` would commit " + shown
-                    + (", and more" if len(added) > LINES_SHOWN else "")
-                    + ", which " + unapproved + ". A project on a committed " + TEST_LIST + " has its "
-                    "supabase db query -f runs pass without asking only once he has approved its line, so "
-                    "answering yes here approves nothing: the line will mark no project as test. " + HOW_TO_TRUST)
-        if lists:
-            for t, unread in before:
-                # cd, a reader, or a git add, rm or read, writing nothing by a redirection or option.
-                if not unread and _only_reads(t, sw, strip, GIT_BEFORE_COMMIT, ("cd",)):
-                    continue
-                return ("the command commits in a checkout holding " + ", ".join(_shown(p, 120) for p in lists[:3])
-                        + " after `" + _shown(t) + "`, which could write the list before the commit stages it")
-        before.append((text, why))
-    if staged is not None:
-        return staged
-    if named and name in rest.lower():
-        return ("the command names " + TEST_LIST + ", the list of the test Supabase projects of a "
-                "checkout, where this hook cannot tell whether it writes it (a heredoc, or a string it "
-                "cannot read)")
+            continue
+        key = _digest("1", clone, prefix + LIST_PATH, ref)
+        if key not in approved:
+            _keep(key, ref, unkept)
+
+
+def record_shell_change(command, cwd, sw, strip):
+    name = _list_name()
+    if name not in command.lower():
+        return None
+    record = "this hook's record of the test project lines Dan approved (" + "/".join(RECORD_PARTS) + ")"
+    here = cwd if isinstance(cwd, str) and cwd.startswith("/") else ""
+    by_state = _reaches_state(command, here)
+    cleared, printed, runs_no_text, runs_input = [], None, not sw.read_crudely(command, here), False
+    for folder, text, _, unread, _ in sw.every_command(command, here):
+        redirects = []
+        body, assigns = sw.command_rest(text)
+        words = sw.command_words(strip(body, redirects))
+        program = os.path.basename(words[0]) if words else ""
+        if any("hooks/" in target for op, target in redirects if ">" in op):
+            runs_no_text = False
+        named = _names_record(text, folder or here)
+        harmless = not unread and (_only_reads(words, redirects, sw) or _only_mentions(words, redirects, assigns, sw))
+        if harmless:
+            cleared.append(text)
+            if named and program in PRINTS_PATHS:
+                printed = text
+            continue
+        if named or name in text.lower() and (by_state or _carries_list_away(words)):
+            return ("the command `" + _shown(text) + "` could write " + record
+                    + ", which only a picker he answered Trust adds to")
+        cleared.append(text)
+        if not RUNS_ITS_INPUT.isdisjoint([program] + text.split()):
+            runs_input = True
+        if unread or not _runs_no_text(words, sw):
+            runs_no_text = False
+    if printed is not None and runs_input:
+        return ("the command `" + _shown(printed) + "` prints the path of " + record + " beside a command that "
+                "runs what it is handed")
+    rest = command
+    for text in sorted(cleared, key=len, reverse=True):
+        rest = rest.replace(text, "", 1)
+    if not runs_no_text and (_names_record(rest) or by_state and name in rest.lower()):
+        return ("the command holds the name of " + record + " where this hook cannot tell whether it writes "
+                "it (a heredoc, or a string it cannot read)")
     return None
 
 
