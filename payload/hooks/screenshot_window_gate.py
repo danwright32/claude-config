@@ -25,6 +25,7 @@ The options are read as screencapture's getopt reads them (its manual page, macO
 clustered, a letter taking a value takes the rest of its word or the next word, and reading stops at
 -- or at the first word that is not an option, so a -l after the file name is a file name.
 """
+import functools
 import importlib.util
 import json
 import os
@@ -61,6 +62,19 @@ def say(text, code):
     sys.exit(code)
 
 
+def raise_level():
+    try:
+        spec = importlib.util.spec_from_file_location("gate_qos", os.path.join(HOOKS, "lib", "gate-qos.py"))
+        gate_qos = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate_qos)
+        gate_qos.raise_qos()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    raise_level()
+
 try:
     _spec = importlib.util.spec_from_file_location("shell_words", os.path.join(HOOKS, "lib", "shell-words.py"))
     sw = importlib.util.module_from_spec(_spec)
@@ -68,6 +82,46 @@ try:
 except Exception:
     say(os.path.join(HOOKS, "lib", "shell-words.py") + ", the reader of the command, could not be loaded"
         " (reinstall the hooks with claude-sync pull)", 4)
+
+
+KEPT = ("first_word", "cd_target", "_command_rest")
+KEPT_AT_MOST = 8192
+KEPT_TEXT_AT_MOST = 1024
+
+
+def answered_once(ask):
+    kept = functools.lru_cache(maxsize=KEPT_AT_MOST)(ask)
+
+    def answer(text, *more):
+        return kept(text, *more) if len(text) <= KEPT_TEXT_AT_MOST else ask(text, *more)
+
+    return answer
+
+
+def command_rest_answered_once(command_rest):
+    def with_runners(text, *more):
+        runners = []
+        return command_rest(text, runners, *more), tuple(runners)
+
+    answer = answered_once(with_runners)
+
+    def asked(text, passed, *more):
+        got, runners = answer(text, *more)
+        if passed is not None:
+            passed.extend(runners)
+        return got
+
+    return asked
+
+
+def keep_answers(reader):
+    for name in KEPT:
+        ask = getattr(reader, name, None)
+        if ask is not None:
+            setattr(reader, name, (command_rest_answered_once if name == "_command_rest" else answered_once)(ask))
+
+
+keep_answers(sw)
 
 
 def options(args):
