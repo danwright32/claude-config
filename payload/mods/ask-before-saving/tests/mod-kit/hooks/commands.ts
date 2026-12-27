@@ -1840,7 +1840,7 @@ const emit = (words: string[], fed: Fed, feed: Feed, out: Line, opts: ReadOption
   const head = pastBuiltin(words)
   const sources = words[head] === 'source' || words[head] === '.'
   const fedBy = sources ? (words[head + 1] ?? '') : ''
-  const fedFiles = STDIN_NAMES.has(fedBy) && stdin && 'files' in stdin ? stdin.files : []
+  const fedFiles = STDIN_NAMES.has(fedBy) && stdin && 'files' in stdin ? stdin.files.filter(file => !STDIN_NAMES.has(file)) : []
   const fedSources: AlsoRead[] = fedFiles.map(file => ({ words: words.map((w, i) => (i === head + 1 ? file : w)), by: fedBy }))
   const readAlso = () => {
     for (const a of [...(also ?? []), ...(sources ? catRead(words, head + 1) : []), ...fedSources]) {

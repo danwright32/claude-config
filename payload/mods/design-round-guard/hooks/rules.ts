@@ -2412,11 +2412,11 @@ const loopWordsOf = (commands: readonly { words: readonly string[] }[]): LoopWor
   }
   return values
 }
-export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => fillsOf(loopWordsOf(commands), c)
-const fillsOf = (values: LoopWords, c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => {
+export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[]; env?: readonly string[] }): LoopFill[] => fillsOf(loopWordsOf(commands), c)
+const fillsOf = (values: LoopWords, c: { words: readonly string[]; unexpanded?: readonly boolean[]; env?: readonly string[] }): LoopFill[] => {
   if (!values.size) return []
   const live = (i: number): boolean => c.unexpanded?.[i] !== true
-  const used = [...values].filter(([name, listed]) => listed.length > 0 && c.words.some((w, i) => live(i) && usesOf(name).test(w)))
+  const used = [...values].filter(([name, listed]) => listed.length > 0 && (c.words.some((w, i) => live(i) && usesOf(name).test(w)) || (c.env ?? []).some(setting => usesOf(name).test(setting))))
   if (!used.length || used.reduce((count, [, listed]) => count * listed.length, 1) > LOOP_FILLS_MAX) return []
   let fills: (readonly [string, string])[][] = [[]]
   for (const [name, listed] of used) fills = fills.flatMap(fill => listed.map(word => [...fill, [name, word] as const]))
@@ -2548,9 +2548,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         }
       }
   }
-  // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: LooseLine; back?: boolean; written?: ReadonlyMap<string, string> }) => {
-    // The text each file an earlier command in the line wrote from a heredoc now holds.
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string> }) => {
     const written = new Map<string, string>(from?.written ?? [])
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
@@ -2560,17 +2558,20 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const stays = (c: RunCommand) => !c.second && firstStays(c)
     const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
     const topLine = depth === 1 && via === undefined
-    const looseLine: LooseLine = from?.loose ?? { line, at, cmds, written: new Map() }
+    const asLoose: readonly LooseLine[] = from && from.whole !== line ? from.loose : [...(from?.loose ?? []), { line, at, cmds, written: new Map() }]
+    const setLoose = (lines: LooseLine[]) => {
+      for (const one of asLoose) {
+        for (const [path, text] of written) one.written.set(path, text)
+        if (!lines.includes(one)) lines.push(one)
+      }
+    }
     const loose = () => {
-      if (!topLine) return
-      for (const [path, text] of written) looseLine.written.set(path, text)
-      if (!looseLines.includes(looseLine)) looseLines.push(looseLine)
+      if (topLine) setLoose(looseLines)
     }
     const lostRun = (run: { word: string; shell?: true }) => {
       if (!topLine || /[$`*?[]/.test(run.word)) return
-      for (const [path, text] of written) looseLine.written.set(path, text)
       looseRuns.set(run.word, looseRuns.get(run.word) === true || run.shell === true)
-      if (!lostLines.includes(looseLine)) lostLines.push(looseLine)
+      setLoose(lostLines)
     }
     const filledAs = new Map<string, { fedAText: boolean }>()
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
@@ -2601,7 +2602,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         ;(depth === 1 ? fills : deeper).push({
           text: filled.length,
           read: async () => {
-            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: looseLine })
+            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose })
             if (filling.fedAText && !seen.has(`\n\n${filled}`)) {
               seen.add(`\n\n${filled}`)
               give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
@@ -2648,7 +2649,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       if (behind !== undefined && behindReads++ < ADDED_READS_MAX) {
         const back = wentBack
         const made = new Map(written)
-        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: looseLine, back, written: made }))
+        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: asLoose, back, written: made }))
       } else if (behind !== undefined) loose()
     }
   }

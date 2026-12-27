@@ -1216,6 +1216,23 @@ test('#5800, lessons review: a reading one added reading queues is still made, s
   expect(w.ran.length).toBe(runs.length)
 })
 
+test('#5800, lessons review: where the guard cannot tie down what a loop runs, a script whose name only the filled in loop word spells is looked for by that name, behind eval, as a startup file and behind a word left standing, and held only where it writes a screen file', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const looped = (name: string) => [
+    `for f in ${name}; do eval bash tools/$f.sh; done`,
+    `for f in ${name}; do BASH_ENV=tools/$f.sh bash -c :; done`,
+    `for f in ${name}; do noglob eval bash tools/$f.sh; done`,
+    `for f in kept ${name}; do eval "bash tools/$f.sh"; done`,
+  ]
+  const ranUnasked: string[] = []
+  for (const command of looped('writes')) if (!(await heldOf($, command)).held) ranUnasked.push(command)
+  expect(ranUnasked.join('\n')).toBe('')
+  expect(w.ran).toEqual([])
+  const runs = [...looped('counts'), 'for f in writes; do echo $f; done; eval bash tools/counts.sh']
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
 test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
   w.ctl.unreadable = '/w/slate/tools/writes.sh'

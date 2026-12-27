@@ -2882,6 +2882,10 @@ describe('the words a shell runs the next command behind, each read as written a
     expect(pipeline("bash -c 'source /dev/stdin < x.sh'; ls").map(c => [c.words[0], c.second === true, c.behind])).toEqual([['source', false, ['bash']], ['ls', false, undefined], ['source', true, ['bash', '/dev/stdin']]])
     for (const cmd of ["source /dev/stdin <<'EOF'\np2 x\nEOF", "source /dev/stdin <<< 'p2 x'", 'source x.sh', 'source /dev/fd/3 3< x.sh', 'echo /dev/stdin < x.sh', 'source /dev/stdin']) expect({ cmd, added: pipeline(cmd).some(c => c.second) }).toEqual({ cmd, added: false })
   })
+  test('#5800, lessons review: source fed its own standard input by any of its names is not read again as sourcing itself, so a cat that names it several times is read at once and only the files beside it are added', () => {
+    for (const cmd of ['source /dev/stdin < /dev/stdin', '. /dev/fd/0 < /proc/self/fd/0', 'cat /dev/stdin /dev/stdin /dev/fd/0 /proc/self/fd/0 | source /dev/stdin']) expect({ cmd, added: pipeline(cmd).some(c => c.second) }).toEqual({ cmd, added: false })
+    expect(read('cat /dev/stdin x.sh /dev/stdin | source /dev/stdin').slice(2)).toEqual([{ words: ['source', 'x.sh'], behind: ['/dev/stdin'] }])
+  })
   test('the added reading stands after every command of the line, so the commands before it are the ones the line gave without it, in their places', () => {
     expect(read('noglob bash x.sh; echo done')).toEqual([{ words: ['noglob', 'bash', 'x.sh'] }, { words: ['echo', 'done'] }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob'] }])
     expect(read("bash -c 'noglob bash x.sh; p1'; p2")).toEqual([
