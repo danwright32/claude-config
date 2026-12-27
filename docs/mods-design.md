@@ -5146,7 +5146,11 @@ byte copy in the design round guard's tests.
   1,819 forms ran the script in one shell or both, and 2,636 in neither.
 - **Who runs it.** Dan. Auto mode refuses a session's run of it, twice so far, so the list is
   measured again only when he runs it. `--same-forms` tells whether the shells here still build
-  the forms the list holds; no suite runs it yet, for the same reason.
+  the forms the list holds; no suite runs it over the real list yet, for the same reason.
+- **Its own suite.** `tests/test-run-forms.sh` runs the tool's failure handling against a stand in
+  shell and stand in sandboxes, and runs no real form: a listing that errors or comes back empty,
+  a list whose shell version, count or digest moved, a fence that does not hold or a sandbox
+  program that is missing, and a run stopped at its limit with whatever it left running.
 - **The nine runs stopped at the limit**, all in zsh, named and judged in mod-kit's
   `tests/run-forms.test.ts`. Six ran the script again and again with no end, and are listed as
   runs: `while bash tools/writes.sh`, `while tools/writes.sh`, and each behind `eval` and
