@@ -183,6 +183,20 @@ passes("a file read after git, in a named folder, only reads", "git -C " + work 
 asks("a file read after git is given a setting", "git -c core.pager=./x log; " + I + "< " + delete)
 asks("a file read after git writes its output to a file", "git diff --output=" + delete + "; " + I + "< " + delete)
 asks("a file read after a program of the folder named git", "./git log; " + I + "< " + delete)
+for name in ("C", "c", "box"):
+    run = name + "=testdb; %s; docker exec $" + name + " psql -c 'delete from runs'"
+    passes("a container named by " + name, run % "true")
+    asks("a container's name in " + name + " added to by a value nobody can read", run % (name + "+=$SUFFIX"))
+    asks("a container's name in " + name + " added to by a plain value", run % (name + "+=x"))
+    asks("a container's name in " + name + " changed at one letter", run % (name + "[1]=l"))
+    asks("a container's name in " + name + " changed at one letter by a value nobody can read", run % (name + "[1]=$LETTER"))
+for name in ("path", "cdpath", "fpath", "module_path", "commands", "functions", "aliases", "options", "argv"):
+    asks("zsh's own " + name + " set first", name + "=/tmp/x; " + D + "-c 'delete from runs'")
+    asks("zsh's own " + name + " set first to a value nobody can read", name + "=$WHERE; " + D + "-c 'delete from runs'")
+    asks("zsh's own " + name + " set as a list", name + "=(/tmp/x); " + D + "-c 'delete from runs'")
+    asks("zsh's own " + name + " set at one place", name + "[docker]=/tmp/x; " + D + "-c 'delete from runs'")
+    asks("zsh's own " + name + " set by a loop", "for " + name + " in /tmp/x; do " + D + "-c 'delete from runs'; done")
+passes("a variable whose name only holds one of zsh's", "sql_path=/tmp/x; " + D + "-c 'delete from runs'")
 asks("a file written first under its name in other capitals", "echo 'select 1' > " + work + "/sql/Delete.SQL; " + I + "< " + delete)
 asks("a file written over by zsh's own redirect", "echo 'select 1' >! " + delete + "; " + I + "< " + delete)
 asks("a folder reached by going up from a link", "cd " + work + "/link; cd ..; " + I + "< delete.sql", cwd=work + "/project")
@@ -300,10 +314,11 @@ expect "through the hook, a write in a container that keeps its data is asked ab
 expect "a Docker context on another computer is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_HOST=ssh://live
 expect "a Docker host on another computer is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" DOCKER_HOST=tcp://live:2375
 mkdir -p "$WORK/hung" "$WORK/broken"
-printf '#!/usr/bin/env python3\nimport os, time\ntime.sleep(25)\nopen(os.environ["WAITED"], "w").close()\n' > "$WORK/hung/docker"
+printf '#!/usr/bin/env python3\nimport os, time\nopen(os.environ["STARTED"], "w").close()\ntime.sleep(25)\nopen(os.environ["WAITED"], "w").close()\n' > "$WORK/hung/docker"
 printf '#!/bin/sh\nexit 1\n' > "$WORK/broken/docker"
 chmod +x "$WORK/hung/docker" "$WORK/broken/docker"
-expect "a Docker that never answers is asked about" ask "$DIR/db-write-ask.sh" "$WRITE; docker exec plain-postgres psql -c 'delete from t'" PATH="$WORK/hung:$PATH" WAITED="$WORK/waited"
+expect "a Docker that never answers is asked about" ask "$DIR/db-write-ask.sh" "$WRITE; docker exec plain-postgres psql -c 'delete from t'" PATH="$WORK/hung:$PATH" STARTED="$WORK/started" WAITED="$WORK/waited"
+[ -e "$WORK/started" ] && check "the Docker that never answers was started" ok || check "the Docker that never answers was started" "it never ran"
 [ ! -e "$WORK/waited" ] && check "a Docker that never answers is not waited out" ok || check "a Docker that never answers is not waited out" "the hook waited for it"
 expect "a Mac with no working docker is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" PATH="$WORK/broken:$PATH"
 expect "a container Docker does not know is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_DIR="$WORK/nothing"
