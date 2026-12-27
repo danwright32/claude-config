@@ -131,8 +131,10 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
   - psql, mysql, mariadb and sqlite3: every statement in the command's words is judged (-c, -e,
     sqlite3's words after the database file and its -cmd). Statements in a file or on its input,
     an option this file does not know, a shell variable or substitution in a statement, and a psql
-    variable in one, cannot be classified and are asked about. A file's text is never read: the
-    same command can write it first, so what was read would not be what runs (L64).
+    variable in one, cannot be classified and are asked about. A file's text is not read: the
+    same command can write it first, so what was read would not be what runs (L64). psql run by
+    docker exec in a throwaway container on this Mac is not asked about where
+    lib/local-test-db.py can read all it is given, its files included.
   - the Supabase CLI: `db query` by its statement, `db push` (unless --dry-run), `db reset`, and
     `migration up`, `down`, `repair` and `squash`. Measured as the write routes in use here: 76
     sqlite3 runs, 8 `supabase db query`, 2 `db push` and 1 `migration up` in 107,120 Bash calls
@@ -146,7 +148,7 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     nothing before it but cd (plain_supabase()), nothing in the command can write a file before
     that run reads it, so its `db query -f` file IS read and each statement judged, the same as
     execute_sql; L64 is why a file is read in no other command, but one whose only writes are its
-    own heredocs (the next item), or a run in a local test database (the last item). A file that
+    own heredocs (the next item), or a run in a local test database (above). A file that
     cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
     is asked about. Such a `db push`, and such a `db query` write from a file it read, is
     Applicable, which db-write-ask.sh lets through when Dan's /db-apply Apply covers it
@@ -176,9 +178,6 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     be python3 -I -c, which never puts it on the path (#2969).
   - a client run through CARRIERS (docker exec, ssh, npx, a secret runner) is read from the
     client's own name on, or from the quoted command line handed over.
-  - psql run by docker exec in a throwaway Postgres container on this Mac, since #5861: left out of
-    the findings, reads and writes alike, where lib/local-test-db.py can follow the whole command
-    and read all the run is given, its files included. Any doubt leaves it to the rules above.
 
 WHAT IT DOES NOT SEE: a script file's commands (`bash change.sh`), a client run by a name held in a
 variable, a program that opens a database itself (python, node, an ORM's own CLI), and a carrier
@@ -921,7 +920,8 @@ def _workdir(here, flags):
 
 def read_statement_file(here, name, flags):
     """(the text of a `db query -f` file, None), or (None, the clause saying why it could not be
-    read). Read only for a plain Supabase run, where nothing in the command writes it first."""
+    read). Read only for a plain Supabase run, where nothing in the command writes it first, and
+    for a run in a local test database, where local-test-db.py follows what the command writes."""
     if not name or "$" in name or "`" in name:
         return None, "its name is filled in only as the command runs"
     if not os.path.isabs(name):

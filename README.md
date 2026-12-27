@@ -14386,8 +14386,9 @@ leaves the call to the rules above:
   a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
   that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
 
-What this cannot see: SQL that builds such a name from pieces, and a function already in the test
-database that reaches out when it is called.
+What this cannot see: SQL that builds such a name from pieces, a function already in the test
+database that reaches out when it is called, and a script earlier in the command that replaces the
+container with another of the same name.
 
 Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
 32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,

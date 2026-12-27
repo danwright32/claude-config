@@ -48,10 +48,9 @@
 #     or non text query, a payload it cannot read whose raw text names a database tool, and
 #     lib/sql-read-only.py failing to load (then even a select is asked about, naming the file),
 #     and python3 missing from PATH (asked the same way, naming python3). For a shell client it
-#     also covers statements in a file or on its input, an option it does not know, a shell
-#     variable in a statement, and lib/db-write-calls.py or lib/shell-words.py failing to load.
-#     psql run in a throwaway Postgres container on this Mac is the exception, since #5861
-#     (lib/local-test-db.py; README, "A local test database is not asked about").
+#     also covers statements in a file or on its input (except in a local test database,
+#     lib/local-test-db.py), an option it does not know, a shell variable in a statement, and
+#     lib/db-write-calls.py or lib/shell-words.py failing to load.
 #     The registration carries onFailure block, so a crash or a timeout refuses the call rather than
 #     letting a write through unasked.
 #

@@ -124,6 +124,9 @@ passes("a write between commands that only read", "git status --short; " + D + "
 passes("a write in the words after a program that may change files", "python3 build.py; " + D + "-c 'delete from runs'")
 passes("a file after a search over names the shell finds", "grep -n x *.md; cd " + work + "/sql || exit 1; " + I + "< delete.sql")
 passes("a write after a program given a setting of its own", "SUPABASE_DB_URL=postgres://x pnpm types; " + D + "-c 'delete from runs'")
+passes("two files run one after the other", I + "< " + delete + "; " + I + "< " + delete)
+passes("a file run once its throwaway container has started", "docker start testdb; sleep 6; " + I + "< " + delete)
+passes("a long line of escapes", I + "< " + sql_file("seed.sql", "insert into t values (E'" + "\\n/*" * 180000 + "');"))
 passes("a stopped container started first", "docker start testdb; sleep 6; " + D + "-c 'delete from runs'")
 passes("an official Postgres image with an unnamed volume", RUN % "plain-postgres")
 passes("a container whose own settings aim psql at itself", RUN % "aimed-at-itself")
@@ -153,6 +156,20 @@ asks("another Docker context chosen behind a wrapper", "env docker context use l
 asks("docker as a function of the command's own", "docker () ssh x docker; " + D + "-c 'delete from runs'")
 asks("docker as an alias of the command's own", "alias docker='ssh x docker'; " + D + "-c 'delete from runs'")
 asks("a folder put on the path first", "PATH=/tmp/x:$PATH; " + D + "-c 'delete from runs'")
+LIVE = "docker exec $C psql -c 'delete from runs'"
+asks("a container's name set after a loop that may not be reached", "C=live; for x in 1; do true; done || C=testdb; " + LIVE)
+asks("a container's name set by a loop that may not run", "C=live; false && for C in testdb; do true; done; " + LIVE)
+asks("a container's name set by a loop left early", "for C in live testdb; do break; done; " + LIVE)
+asks("a container's name set in a pipeline", "C=live; C=testdb | true; " + LIVE)
+asks("a container's name set at the end of a pipeline", "C=live; true | C=testdb; " + LIVE)
+asks("a folder changed in a pipeline", "cd " + work + "/sql | true; " + I + "< delete.sql", cwd=work + "/project")
+asks("another Docker context named in a setting", "DOCKER_CONTEXT=live; " + D + "-c 'delete from runs'")
+asks("a container made again by docker-compose", "docker-compose up -d; " + D + "-c 'delete from runs'")
+asks("a container made again by another container program", "podman run -d --name testdb postgres; " + D + "-c 'delete from runs'")
+asks("a file written with its errors", "echo 'select 1' >& " + delete + "; " + I + "< " + delete)
+asks("a file opened for writing and reading", "echo 'select 1' 1<> " + delete + "; " + I + "< " + delete)
+asks("a file another container's program may have changed", "docker exec host-folder make-sql; " + I + "< " + delete)
+asks("a file a container started first may have changed", "docker start host-folder; " + I + "< " + delete)
 asks("a container's name read from the input", "C=testdb; read C < name.txt; docker exec $C psql -c 'delete from runs'")
 asks("a container's name set by a print", "C=testdb; printf -v C %s live; docker exec $C psql -c 'delete from runs'")
 asks("a container's name set as another command's words are filled in", "C=testdb; echo ${C:=live}; docker exec $C psql -c 'delete from runs'")
@@ -188,6 +205,7 @@ for label, text in [
         ("a copy to a program split by a comment", "COPY t FROM /* x */ PROGRAM 'curl https://example.com';"),
         ("a copy to a program split by a line comment", "copy t from -- x\n program $$curl$$;"),
         ("a copy to a program split by a comment in a comment", "copy t from /* a /* b */ c */ program 'curl https://example.com';"),
+        ("a copy to a program named by a format", "do $$ begin execute format('copy t to program %L', 'curl https://example.com'); end $$;"),
         ("a library loaded into the server", "load '/tmp/x.so';"),
         ("a link to another database", "select dblink_exec('host=db.example.com', 'delete from runs');"),
         ("a foreign server", "create extension postgres_fdw;"),
@@ -265,14 +283,17 @@ expect "through the hook, a write in a local test database is not asked about" n
 expect "through the hook, a write in a container that keeps its data is asked about" ask "$DIR/db-write-ask.sh" "docker exec named-volume psql -c 'delete from runs'"
 expect "a Docker context on another computer is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_HOST=ssh://live
 expect "a Docker host on another computer is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" DOCKER_HOST=tcp://live:2375
-mkdir -p "$WORK/hung"
-printf '#!/bin/sh\nexec sleep 30\n' > "$WORK/hung/docker"
-chmod +x "$WORK/hung/docker"
-expect "a Docker that never answers is asked about, inside the hook's own time" ask "$DIR/db-write-ask.sh" "$WRITE; docker exec plain-postgres psql -c 'delete from t'" PATH="$WORK/hung:$PATH"
-expect "a Mac with no working docker is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_DIR="$WORK/nothing"
+mkdir -p "$WORK/hung" "$WORK/broken"
+printf '#!/usr/bin/env python3\nimport os, time\ntime.sleep(25)\nopen(os.environ["WAITED"], "w").close()\n' > "$WORK/hung/docker"
+printf '#!/bin/sh\nexit 1\n' > "$WORK/broken/docker"
+chmod +x "$WORK/hung/docker" "$WORK/broken/docker"
+expect "a Docker that never answers is asked about" ask "$DIR/db-write-ask.sh" "$WRITE; docker exec plain-postgres psql -c 'delete from t'" PATH="$WORK/hung:$PATH" WAITED="$WORK/waited"
+[ ! -e "$WORK/waited" ] && check "a Docker that never answers is not waited out" ok || check "a Docker that never answers is not waited out" "the hook waited for it"
+expect "a Mac with no working docker is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" PATH="$WORK/broken:$PATH"
+expect "a container Docker does not know is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_DIR="$WORK/nothing"
 
 : > "$WORK/log"
-decide "$DIR/db-write-ask.sh" "git status; psql -c 'select 1'" STUB_LOG="$WORK/log" > /dev/null
+decide "$DIR/db-write-ask.sh" "docker ps; psql -c 'delete from runs'" STUB_LOG="$WORK/log" > /dev/null
 [ ! -s "$WORK/log" ] && check "docker is not started for a command that runs nothing in a container" ok || check "docker is not started for a command that runs nothing in a container" "started"
 
 mkdir -p "$WORK/copy"

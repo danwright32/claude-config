@@ -16,30 +16,32 @@ EXEC_FLAGS = {"-i", "-t", "-it", "-ti", "--interactive", "--tty"}
 EXEC_VALUED = {"-u", "--user"}
 DOCKER_KEEPING_CONTAINERS = {"exec", "ps", "inspect", "logs", "port", "version", "info", "images", "cp",
                              "start", "stop", "restart", "top", "stats"}
+DOCKER_ONLY_READS = {"ps", "inspect", "logs", "port", "version", "info", "images", "top", "stats"}
+OTHER_CONTAINER_PROGRAMS = {"podman", "nerdctl", "colima", "limactl", "orb", "orbctl"}
 CHANGES_THE_SHELL = {"export", "alias", "unalias", "source", ".", "eval", "function", "declare", "typeset",
                      "local", "readonly", "unset", "shopt", "setopt", "unsetopt", "trap", "exec", "builtin",
                      "command", "hash", "enable", "autoload", "emulate", "zmodload", "pushd", "popd", "env",
                      "read", "mapfile", "readarray", "getopts", "let", "vared", "print", "time", "noglob",
-                     "nocorrect", "repeat", "coproc", "-"}
+                     "nocorrect", "repeat", "coproc", "-", "break", "continue", "return"}
 SETS_A_VARIABLE = re.compile(r"\$\{[^}]*=|\$\(\(|\$\[")
 PLAIN_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+\Z|\[\Z")
 SHELL_OPTION = re.compile(r"[-+][euxo]+\Z|pipefail\Z")
 FUNCTION = re.compile(r"\s*[^\s=()]+\s*\(\s*\)")
 ONLY_READS = {"grep", "egrep", "fgrep", "rg", "head", "tail", "cut", "wc", "tr", "jq", "cat", "echo", "printf",
               "ls", "ps", "date", "sleep", "true", "false", ":", "test", "[", "diff", "shasum", "md5", "pwd",
-              "stat", "docker", "mkdir", "exit"}
+              "stat", "mkdir", "exit"}
 GIT_ONLY_READS = {"status", "log", "diff", "show", "rev-list", "rev-parse", "fetch"}
-OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||&>|&>>)\Z")
+OUTPUT = re.compile(r"[0-9]*(?:>|>>|>\||<>|&>|&>>)\Z")
 DESCRIPTOR = re.compile(r"[0-9]*>&\Z")
 
-COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.S)
+COMMENT_START = re.compile(r"/\*|--")
+PSQL_COMMAND = re.compile(r"\\[a-z]")
+PSQL_OUTPUT = re.compile(r"\\(?:o|out|g|gx|w|write)(?![a-z_])")
 REACHES_OUT = re.compile(r"""
     \\(?:c|connect|!|i|ir|include|include_relative|gexec|setenv|e|edit|ef|ev)(?![a-z_])
   | \\!
-  | \\(?:o|out|g|gx|w|write)(?![a-z_])[^\n]*\|
-  | \\[a-z]+[^\n]*`
-  | \bprogram\s*(?:e?'|\$|:)
-  | \bload\s+(?:e?'|\$|:)
+  | \bprogram\s*(?:e?'|\$|:|%)
+  | \bload\s+(?:e?'|\$|:|%)
   | dblink | _fdw\b | \bforeign\s+data\b | \bcreate\s+server\b | \bimport\s+foreign\b
   | \bpg_net\b | \bnet"?\s*\.\s*"?http | \bhttp(?:_[a-z]+)?"?\s*\( | \bextension\s+(?:if\s+not\s+exists\s+)?"?http
   | \b(?:create|alter)\s+subscription\b
@@ -50,9 +52,38 @@ REACHES_OUT = re.compile(r"""
 """, re.X)
 
 
+def without_comments(text):
+    kept, at, blocks_close = [], 0, True
+    while True:
+        found = COMMENT_START.search(text, at)
+        if not found:
+            return " ".join(kept + [text[at:]])
+        ends = "\n" if found.group() == "--" else "*/"
+        end = text.find(ends, found.end()) if ends == "\n" or blocks_close else -1
+        if end < 0 and ends == "*/":
+            blocks_close = False
+            kept.append(text[at:found.end()])
+            at = found.end()
+            continue
+        kept.append(text[at:found.start()])
+        if end < 0:
+            return " ".join(kept)
+        at = end + len(ends)
+
+
+def follows(line, start, mark):
+    found = start.search(line)
+    return bool(found) and line.find(mark, found.end()) >= 0
+
+
 def reaches_out(text):
     lowered = text.lower()
-    return bool(REACHES_OUT.search(lowered) or REACHES_OUT.search(COMMENT.sub(" ", lowered)))
+    return bool(REACHES_OUT.search(lowered) or REACHES_OUT.search(without_comments(lowered))) or any(
+        follows(line, PSQL_OUTPUT, "|") or follows(line, PSQL_COMMAND, "`") for line in lowered.split("\n"))
+
+
+def writes_a_file(op, target):
+    return bool(OUTPUT.match(op) or DESCRIPTOR.match(op) and not target.isdigit() and target != "-")
 
 
 def is_postgres_image(image):
@@ -209,9 +240,9 @@ class Walk:
             if self.steps > MAX_STEPS:
                 return False
             if node[0] == "for":
-                if not self.loop(node):
+                if before in ("&&", "||") or not self.loop(node):
                     return False
-                before = None
+                before = "||"
                 continue
             if not self.command(node, conditional=before in ("&&", "||")):
                 return False
@@ -233,12 +264,13 @@ class Walk:
         return True
 
     def command(self, node, conditional):
-        _, raw, _, heredoc, piped = node
+        _, raw, how, heredoc, piped = node
+        in_pipeline = piped or how == "|"
         if FUNCTION.match(raw) or SETS_A_VARIABLE.search(raw):
             return False
         text = self.reader.expand(raw, self.env)
         if text is None:
-            return self.command_in_part(raw)
+            return self.command_in_part(raw, in_pipeline)
         redirects = []
         try:
             words = self.words.shell_split(self.reader.strip_redirects(text, redirects))
@@ -251,21 +283,25 @@ class Walk:
         if not words:
             self.note_files(words, redirects, heredoc)
             return True
-        if not self.shell_stays_known(words, conditional):
+        if in_pipeline and self.sets_the_shell(words) or not self.shell_stays_known(words, conditional):
             return False
+        ok = False
         if "psql" in words and words[0] == "docker":
             ok = not piped and self.stays_in_throwaway(words, redirects, heredoc)
             self.verdicts[raw.strip()] = ok and self.verdicts.get(raw.strip(), True)
-        self.note_files(words, redirects, heredoc)
+        self.note_files(words, redirects, heredoc, stayed_inside=ok)
         return True
 
-    def command_in_part(self, raw):
+    def sets_the_shell(self, words):
+        return words[0] in ("cd", "set") or all(self.words.ASSIGNMENT.match(w) for w in words)
+
+    def command_in_part(self, raw, in_pipeline):
         try:
             redirects = []
             words = self.words.shell_split(self.reader.strip_redirects(raw, redirects))
         except ValueError:
             return False
-        if not words:
+        if not words or in_pipeline and self.sets_the_shell(words):
             return False
         if self.words.ASSIGNMENT.match(words[0]):
             name = words[0].partition("=")[0]
@@ -280,7 +316,7 @@ class Walk:
             return False
         if "psql" in words:
             self.verdicts[raw.strip()] = False
-        if any(OUTPUT.match(op) for op, _ in redirects) or not self.only_reads(words):
+        if any(writes_a_file(op, target) for op, target in redirects) or not self.only_reads(words):
             self.any_file_may_have_changed = True
         return True
 
@@ -312,10 +348,12 @@ class Walk:
         return not self.names_docker(words)
 
     def names_docker(self, words):
-        return any(os.path.basename(w) == "docker" for w in words)
+        names = [os.path.basename(w) for w in words]
+        return "docker" in names or "docker" in names[0] or any(
+            n == "docker-compose" or n in OTHER_CONTAINER_PROGRAMS for n in names)
 
-    def note_files(self, words, redirects, heredoc):
-        outputs = [target for op, target in redirects if OUTPUT.match(op)]
+    def note_files(self, words, redirects, heredoc, stayed_inside=False):
+        outputs = [target for op, target in redirects if writes_a_file(op, target)]
         texts = None
         if words == ["cat"] and heredoc is not None and len(redirects) == 2 and [
                 op for op, _ in redirects if op in (">", ">|")]:
@@ -326,12 +364,12 @@ class Walk:
                 self.any_file_may_have_changed = True
             elif path != "/dev/null":
                 self.written.setdefault(path, []).append(texts)
-        if words and not self.only_reads(words):
+        if words and not stayed_inside and not self.only_reads(words):
             self.any_file_may_have_changed = True
 
     def only_reads(self, words):
         program = words[0]
-        if program in ("cd", "set") or all(self.words.ASSIGNMENT.match(w) for w in words):
+        if self.sets_the_shell(words):
             return True
         if program == "git":
             rest = words[1:]
@@ -339,7 +377,8 @@ class Walk:
                 rest = rest[2:]
             return bool(rest) and rest[0] in GIT_ONLY_READS and not any(w.startswith("--output") for w in rest)
         if program == "docker":
-            return words[1] != "cp"
+            return words[1] in DOCKER_ONLY_READS or words[1] in ("start", "restart", "stop") and all(
+                CONTAINER_NAME.match(w) and self.containers.throwaway(w) for w in words[2:])
         return program in ONLY_READS
 
     def heredoc_text(self, heredoc):
@@ -363,7 +402,7 @@ class Walk:
     def input_texts(self, redirects, heredoc):
         texts, inputs = [], 0
         for op, target in redirects:
-            if OUTPUT.match(op) or DESCRIPTOR.match(op) and target.isdigit():
+            if writes_a_file(op, target) or DESCRIPTOR.match(op):
                 continue
             inputs += 1
             if op == "<":
