@@ -11,7 +11,7 @@ import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
 import type { Until } from './programs.ts'
-import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
+import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, shapeKeptSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
 import { clearedDaily, reads } from './settled.ts'
 import { standingSince } from './standing-answers.ts'
@@ -640,22 +640,22 @@ export const NEWER_GUARD = "A newer version of the guard wrote it, which this se
 // What the store holds under `key` where it reads as a pass under no format, for a claim under
 // Dan's pick to be written over it. Nothing is removed here: the claim's own write lands over the
 // value at the version answered, so a claim that then fails leaves the pass where it was. With
-// `keep` the value goes whole to the errors file first, and where it cannot be kept there this
-// throws. One a newer guard wrote is never written over, and throws.
+// `keep` the shape of the value goes to the errors file first, with none of its text, and where
+// it cannot be kept there this throws. One a newer guard wrote is never written over, and throws.
 async function unreadAt($: EngineInterface, key: string, subject: string, keep: boolean): Promise<{ held: Held; why?: string }> {
   const r = await readAt($, key)
   if (r.value === undefined || r.value === null) return { held: { key, version: r.version } }
   const read = isFields(r.value) && typeof r.value.subject === 'string' ? readPass(subject, r.value) : { unread: 'it names no subject' }
   if (!('unread' in read)) return { held: { key, version: r.version, pass: read.pass } }
   if (writtenLater(r.value, PASS_LATEST)) throw new Error(`what the store holds as the pass for ${subject} is not written over: ${read.unread}. ${NEWER_GUARD}`)
-  if (keep) await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${key}, kept here before a claim under Dan's pick is written over it`, read.unread, r.value)
+  if (keep) await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${key}, its shape kept here before a claim under Dan's pick is written over it`, read.unread, r.value)
   return { held: { key, version: r.version }, why: read.unread }
 }
 
 // Removes every pass kept under another key than `key` whose value still names `subject` and
-// reads under no format, once a claim under Dan's pick stands at `key`. Each goes whole to the
-// errors file and only then is removed. One a newer guard wrote is left. It answers why each one
-// removed did not read.
+// reads under no format, once a claim under Dan's pick stands at `key`. The shape of each goes to
+// the errors file, with none of its text, and only then is it removed. One a newer guard wrote is
+// left. It answers why each one removed did not read.
 async function unreadElsewhere($: EngineInterface, key: string, subject: string): Promise<string[]> {
   const whys: string[] = []
   for (const k of (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) && k !== key)) {
@@ -663,7 +663,7 @@ async function unreadElsewhere($: EngineInterface, key: string, subject: string)
     if (!isFields(r.value) || r.value.subject !== subject) continue
     const read = readPass(subject, r.value)
     if (!('unread' in read) || writtenLater(r.value, PASS_LATEST)) continue
-    await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${k}, kept here before it is removed for a claim under Dan's pick`, read.unread, r.value)
+    await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${k}, its shape kept here before it is removed for a claim under Dan's pick`, read.unread, r.value)
     if (!(await deleteAt($, k, r.version))) throw new Error('a pass that does not read was changed by another write as it was removed')
     whys.push(read.unread)
   }
@@ -771,8 +771,8 @@ export async function keepPass(
         await step(
           $,
           `say that a claim under Dan's pick replaced ${passesSaid(aside.length)} it kept for ${first.subject} that did not read as one`,
-          `the claim stands, and ${aside.length === 1 ? 'the pass' : 'each pass'} it replaced is kept in the errors file`,
-          async () => $.ui.log(`${GUARD_SAID} replaced ${passesSaid(aside.length)} it kept that did not read as one (${aside.join('; ')}) with a claim under Dan's pick; ${aside.length === 1 ? 'it is' : 'each is'} kept in ${await errorsShown($)}.`),
+          `the claim stands, and the shape of ${aside.length === 1 ? 'the pass' : 'each pass'} it replaced is kept in the errors file`,
+          async () => $.ui.log(`${GUARD_SAID} replaced ${passesSaid(aside.length)} it kept that did not read as one (${aside.join('; ')}) with a claim under Dan's pick; ${shapeKeptSaid(aside.length, await errorsShown($))}.`),
         )
       return {
         kept: pass,
@@ -1105,11 +1105,11 @@ export const replacedTold = {
     replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : '',
   /**
    * The passes the guard kept that did not read as one, which a claim under Dan's pick was written
-   * over or had removed. `whys` is why each did not read, `kept` where each is kept, `by` the write
+   * over or had removed. `whys` is why each did not read, `kept` where the shape of each is kept, `by` the write
    * that replaced them and `of` what they were kept for. A caller with none to say leaves it out.
    */
   unread: (whys: readonly string[], kept: string, by = 'claim', of = 'it'): string =>
-    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this ${by} replaces ${whys.length === 1 ? 'it: it is' : 'them: each is'} kept in ${kept}.`,
+    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this ${by} replaces ${whys.length === 1 ? 'it' : 'them'}: ${shapeKeptSaid(whys.length, kept)}.`,
   /**
    * A bigger pick of Dan's whose job an offer is offered in place of. `pick` is that pick as Dan
    * reads it, with its offer and when he gave it.

@@ -12,6 +12,7 @@ import settledQuestions from './bigger-is-better-questions.fixture.ts'
 import { HUNDRED, NONE, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
 import { API_MERGE_FIXTURES } from './mod-kit/tests/api-merge-fixtures.ts'
 import { FORMAT_1_PICKED } from './stored-format-1.ts'
+import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { APP, HOME, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, T0, answered, answeredUnread, ask, atRest, daysMeasured, engine, handed, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 daysMeasured()
@@ -3325,7 +3326,7 @@ const passKeyOf = (w: TW, subject: string): string => {
   return key
 }
 
-test('#4600: a result of a job in the merge that no longer reads holds the merge, naming the stored record and why, and a new result is recorded over it once what the store held is kept in the errors file', KIT, async ($, on) => {
+test('#4600: a result of a job in the merge that no longer reads holds the merge, naming the stored record and why, and a new result is recorded over it once the shape of what the store held is kept in the errors file', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   w.tctl.prs['34'] = pr()
@@ -3335,7 +3336,7 @@ test('#4600: a result of a job in the merge that no longer reads holds the merge
   w.store['result:o1'] = broken
   const held = await merge($, w)
   expect(held.deny).toContain(
-    `${HELD_JOB}${unreadResult('its label is none a result has')}Record the result again with ${RESULT}: it is written over what the store holds, which is kept in the errors file first. Then send the same merge again.`,
+    `${HELD_JOB}${unreadResult('its label is none a result has')}Record the result again with ${RESULT}: it is written over what the store holds, whose shape is kept in the errors file first, with none of its text. Then send the same merge again.`,
   )
   expect(w.reached.filter(t => t === 'Bash')).toHaveLength(1)
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ pr: 34, offers: ['o1'], why: ['result-unread'] })
@@ -3347,14 +3348,18 @@ test('#4600: a result of a job in the merge that no longer reads holds the merge
   })
   // Where the errors file does not take what the store held, nothing is written over it.
   w.ctl.appendFails = ['errors.jsonl']
-  expect((await result($, ONE_TEN, 't2')).deny).toContain(`${FAILED}keep what the store held as the result of offer o1 before a new result is written over it (`)
+  expect((await result($, ONE_TEN, 't2')).deny).toContain(`${FAILED}keep the shape of what the store held as the result of offer o1 before a new result is written over it (`)
   expect(w.store['result:o1']).toEqual(broken)
   expect((await merge($, w)).deny).toContain('kept in its store as result:o1')
   w.ctl.appendFails = []
   const again = await result($, ONE_TEN, 't3')
   expect(again.deny).toBeUndefined()
-  expect(said(again)).toContain(`What the store held as its result before did not read as one (its label is none a result has) and was written over: it is kept in ${ERRORS_FILE}.`)
-  expect(w.errors().filter(l => l.replaced !== undefined)).toMatchObject([{ kind: 'error', doing: 'read what the store held as the result of offer o1, kept here before a new result is written over it', error: 'its label is none a result has', replaced: broken }])
+  expect(said(again)).toContain(`What the store held as its result before did not read as one (its label is none a result has) and was written over: its shape is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.errors().filter(l => l.shape !== undefined)).toMatchObject([
+    { kind: 'error', doing: 'read what the store held as the result of offer o1, its shape kept here before a new result is written over it', error: 'its label is none a result has', shape: { v: 1, offer: 'string of 2', label: 'string of 7', verdict: 'string of 3' } },
+  ])
+  expect(w.errors().filter(l => 'replaced' in l)).toEqual([])
+  expect(JSON.stringify(w.errors())).not.toContain('garbage')
   expect(w.store['result:o1']).toMatchObject({ v: 1, offer: 'o1', label: 'measured', verdict: 'met' })
   expect(await merge($, w)).toEqual(RAN)
 })
@@ -3378,7 +3383,7 @@ test('#4600: a result stored under a newer format holds the merge and says to pu
   )
   expect(of(w.events(), 'result-refused').at(-1)).toMatchObject({ why: 'newer-format', offer: 'o1' })
   expect(w.store['result:o1']).toEqual(newer)
-  expect(w.errors().filter(l => l.replaced !== undefined)).toEqual([])
+  expect(w.errors().filter(l => l.shape !== undefined || l.replaced !== undefined)).toEqual([])
 })
 
 test("#4600: a store that fails the read of one job's result holds that merge and asks for it again, and a store that cannot be read at all still passes the merge with a line", KIT, async ($, on) => {
@@ -3535,7 +3540,7 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   w.store[key] = 'not a pass'
   const lost = await merge($, w)
   expect(lost.deny).toContain(`${HELD_RECORD}${FAILED}read the pass it keeps for ${SHOWN}, in its store as ${key} (it names no subject), so this merge is held`)
-  expect(lost.deny).toContain(`Claim it again with ${CLAIM} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first. Then send the same merge again.`)
+  expect(lost.deny).toContain(`Claim it again with ${CLAIM} under an offer Dan picked: the new pass is written over this one, whose shape is kept in the errors file first, with none of its text. Then send the same merge again.`)
   expect(w.drawn.at(-1)).toMatchObject({ safeWay: CLAIM_SAFE })
   // A pass of a newer format is never written over, by a claim either.
   w.store[key] = { ...good, v: 9 }
@@ -3543,15 +3548,15 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   expect(refused.deny).toContain('it was written under format 9, and this version of the guard reads only format 1')
   expect(refused.deny).toContain(PULL_FIRST)
   expect(w.store[key]).toEqual({ ...good, v: 9 })
-  // The way out the hold names, taken: the claim is written over the pass, which is kept in the errors file first.
   w.store[key] = 'not a pass'
   const elsewhere = await passKey(SUBJECT, false, 's9')
   w.store[elsewhere] = { ...good, kind: 'mislaid' }
   expect((await merge($, w)).deny).toContain(`read the pass it keeps for ${SHOWN}, in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
-  expect(said(claimed)).toContain(`The guard kept 2 passes for it that did not read as one (it names no subject; its kind is none a pass has), and this claim replaces them: each is kept in ${ERRORS_FILE}.`)
-  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual(['not a pass', { ...good, kind: 'mislaid' }])
+  expect(said(claimed)).toContain(`The guard kept 2 passes for it that did not read as one (it names no subject; its kind is none a pass has), and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
+  expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
   expect(w.store[elsewhere]).toBeUndefined()
   expect(await merge($, w)).toEqual(RAN)
@@ -3586,6 +3591,43 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   ])
 })
 
+test('#5579: a question holding words Dan typed, mislaid where a pass and a result are kept, is written over with its shape kept and none of its text in a record file or a line', KIT, async ($, on) => {
+  const words = 'does the quokka ledger still run each tuesday'
+  const pieces = ['quokka', 'ledger', 'tuesday', 'run each']
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr()
+  const key = passKeyOf(w, SUBJECT)
+  const elsewhere = await passKey(SUBJECT, false, 's9')
+  const mislaid = { ...FORMAT_4_JUDGE, v: 1, subject: SUBJECT, parts: { ...FORMAT_4_JUDGE.parts, header: words, typed: [{ ...FORMAT_4_JUDGE.parts.typed[0], words }] } }
+  w.store[key] = mislaid
+  w.store[elsewhere] = { ...mislaid, typed: words, [words]: [words] }
+  w.logs.length = 0
+  const held = await merge($, w)
+  expect(held.deny).toContain('so this merge is held')
+  const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
+  expect(claimed.deny).toBeUndefined()
+  expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
+  expect(w.store[elsewhere]).toBeUndefined()
+  w.store['result:o1'] = { ...mislaid, offer: 'o1' }
+  const again = await result($, ONE_TEN, 't2')
+  expect(again.deny).toBeUndefined()
+  expect(w.store['result:o1']).toMatchObject({ v: 1, offer: 'o1', label: 'measured' })
+  const about = w.errors().filter(e => String(e.doing).startsWith('read what the store held as '))
+  expect(about.map(e => String(e.doing).replace(/^read what the store held as (a pass|the result).*$/, '$1'))).toEqual(['a pass', 'a pass', 'the result'])
+  const everywhere = { 'the errors file': w.errors(), 'the events file': w.events(), 'the decisions file': w.decisions(), 'a line Dan is shown': [w.logs, w.debug], 'what the session is told': [held, claimed, again] }
+  for (const [where, written] of Object.entries(everywhere))
+    for (const piece of pieces) expect(`${where}: ${JSON.stringify(written).includes(piece) ? `holds "${piece}"` : 'clean'}`).toBe(`${where}: clean`)
+  expect(about.map(e => String(e.doing).includes(`in its store as ${e === about[0] ? key : elsewhere}, its shape kept here before`))).toEqual([true, true, false])
+  expect(about[0]?.shape).toMatchObject({ v: 1, kind: 'string of 6', subject: `string of ${SUBJECT.length}`, parts: { header: `string of ${words.length}`, typed: [{ words: `string of ${words.length}`, wording: 1 }], wording: 2 } })
+  expect(about[1]?.shape).toMatchObject({ v: 1, typed: `string of ${words.length}`, [`(field 17, a name of ${words.length} characters)`]: [`string of ${words.length}`] })
+  expect(about[2]?.shape).toMatchObject({ offer: 'string of 2', parts: { typed: [{ words: `string of ${words.length}` }] } })
+  expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
+  expect(said(claimed)).toContain(`and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(said(again)).toContain(`and was written over: its shape is kept in ${ERRORS_FILE}, and none of its text.`)
+})
+
 // The world built on mod-kit cannot make this failure: its engine drops a line it could not show
 // and answers the mod as if it had, so the notice is refused on an engine asked directly.
 test("#4600: a claim under Dan's pick whose notice of the passes it replaced cannot be shown still stands, with its job kept and each pass that did not read removed, and the failure to show it is said as the guard's own", async () => {
@@ -3602,14 +3644,15 @@ test("#4600: a claim under Dan's pick whose notice of the passes it replaced can
     throw new Error('the line could not be shown')
   }
   const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
-  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; each is kept in ${ERRORS_FILE}.`])
+  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`])
   expect(w.store[key]).toEqual(pass)
   expect(w.store[elsewhere]).toBeUndefined()
   expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
   expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject', 'its kind is none a pass has'] })
-  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual(['not a pass', { ...pass, kind: 'mislaid' }])
+  expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
+  expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`
-  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
+  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and the shape of each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
   expect(w.errors().at(-1)).toMatchObject({ doing, error: 'the line could not be shown' })
 })
 
@@ -3716,9 +3759,10 @@ test('#4600: a pass of an issue the pull request closes that cannot be read hold
   w.store[key] = { ...(good as object), kind: 'mislaid' }
   const held = await merge($, w)
   expect(held.deny).toContain(`, in its store as ${key} (its kind is none a pass has), so this merge is held`)
-  expect(held.deny).toContain(`Name the issue again with ${COVER} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first. Then send the same merge again.`)
+  expect(held.deny).toContain(`Name the issue again with ${COVER} under an offer Dan picked: the new pass is written over this one, whose shape is kept in the errors file first, with none of its text. Then send the same merge again.`)
   expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
-  expect(w.errors().filter(e => 'replaced' in e).map(e => e.replaced)).toEqual([{ ...(good as object), kind: 'mislaid' }])
+  expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject([{ v: 1, kind: 'string of 7', offer: 'string of 2' }])
+  expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
   expect(await merge($, w)).toEqual(RAN)
 })
