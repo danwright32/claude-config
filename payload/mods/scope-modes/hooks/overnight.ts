@@ -284,10 +284,6 @@ const localDeletes = (sub: string, args: readonly string[]): string[] | undefine
   return heads.length ? heads : undefined
 }
 const handedWords = (c: Cmd): boolean => c.xargs === true || c.found !== undefined
-const namesAFeeder = (raw: string): boolean => {
-  const text = raw.replace(/\\\n/g, '').replace(/["'\\]/g, '')
-  return /xargs|parallel/.test(text) || (/find/.test(text) && /-(?:exec|ok)/.test(text))
-}
 const SPELLED_REF_KIND = /^refs\/[\w.-]+\//
 const unspelledRef = (args: readonly string[]): boolean => {
   const ref = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-m')
@@ -307,6 +303,15 @@ const besideSpare = (sub: string, args: readonly string[]): boolean => {
   if (localDeletes(sub, args) !== undefined) return true
   const flags = args.filter(a => a.startsWith('-'))
   return flags.every(f => BRANCH_LISTS.has(f)) && (flags.length === args.length || flags.includes('-l') || flags.includes('--list'))
+}
+const PROGRAMS_BESIDE_SPARE: ReadonlySet<string> = new Set(['(', ')', 'cd', 'echo', 'printf', 'true', ':', 'grep', 'head', 'tail', 'wc', 'sort'])
+const SORT_WRITES = /^(?:-[a-zA-Z]*o|--output)/
+const typedAsItRuns = (c: Cmd): boolean => !c.behind && c.unread === undefined && !c.program
+const mayShareSpare = (c: Cmd): boolean => {
+  if (!typedAsItRuns(c)) return false
+  if (c.git) return besideSpare(c.git.sub ?? '', withoutRedirects(c.git.args))
+  const [program = '', ...rest] = c.words
+  return PROGRAMS_BESIDE_SPARE.has(program) && !(program === 'sort' && rest.some(w => SORT_WRITES.test(w)))
 }
 const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] | null = null): Promise<string | undefined> => {
   if (!branches.length) return 'delete branches the command does not name, and whether their work is merged could not be told'
@@ -576,8 +581,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
-  const gits = commands.flatMap(c => (c.git ? [{ sub: c.git.sub ?? '', args: withoutRedirects(c.git.args), fed: handedWords(c) }] : []))
-  const gone = !namesAFeeder(call.raw) && gits.every(g => !g.fed && besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
+  const gone = commands.every(mayShareSpare) ? commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : [])) : null
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))

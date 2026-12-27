@@ -2224,20 +2224,21 @@ the ban list knowing that an action it does not name is approved.
      branch goes (#4465, Dan on 2026-12-12: "You should be allowed to delete branches in sleep
      mode"): a local branch whose name begins `review/` and ends `-throwaway`, the name a reviewer's
      brief gives, once no worktree has it checked out and its last commit is on another local or
-     remote branch (`spareBranchBy` in that file). That is read before the call runs, so the
-     other git commands of the call are read too, and only the git commands (`besideSpare` in
-     `hooks/overnight.ts`). The call may hold a short list of reads (`GIT_LOCAL_READS`, `status`,
-     `worktree list`, and a `branch` with no words or with only the listing flags in
-     `BRANCH_LISTS`, which leaves out `--show-current`, `--merged`, `--contains` and `--format`),
-     `git worktree remove` or `prune`, and deletes of other local branches, and a branch one of
-     those deletes does not count as holding the commit. Any other git command in the call, an
-     unknown one included, turns this off and the branch is judged as every branch is, and so
-     does any git command `xargs` or `find` hands its words. That mark is lost behind a wrapper
-     the reader reads again (`xargs chronic git ...`) and `parallel` gets none, so it is off too
-     whenever the call's text, read as typed with quotes and backslashes taken out, names
-     `xargs`, `parallel`, or `find` with `-exec`, `-execdir`, `-ok` or `-okdir` (`namesAFeeder`):
-     coarse on purpose, since a false match costs only this route. So two review branches on one
-     commit go together only when a third branch that stays holds it, or their work is merged.
+     remote branch (`spareBranchBy` in that file). That is read before the call runs, so every
+     command of the call is read too, and the route is on only when each one is on a list of
+     what is allowed (`mayShareSpare` in `hooks/overnight.ts`), never a list of what is
+     dangerous, so a program nobody thought of is off it. A git command is judged by
+     `besideSpare`: a short list of reads (`GIT_LOCAL_READS`, `status`, `worktree list`, and a
+     `branch` with no words or with only the listing flags in `BRANCH_LISTS`, which leaves out
+     `--show-current`, `--merged`, `--contains` and `--format`), `git worktree remove` or
+     `prune`, and deletes of other local branches, and a branch one of those deletes does not
+     count as holding the commit. Any other command is one of `PROGRAMS_BESIDE_SPARE` by its own
+     name: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and `grep`, `head`,
+     `tail`, `wc` and `sort` (never `sort -o`). Each must be typed as it runs: nothing `behind`
+     it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
+     `program`. Anything else turns this off for the whole call and the branch is judged as
+     every branch is, which is all a false match costs. So two review branches on one commit go
+     together only when a third branch that stays holds it, or their work is merged.
      Who made it is not read, since nothing records it and those two proofs already mean no
      commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
      that takes names from outside its words is refused as one that names no branch: a
@@ -2247,7 +2248,8 @@ the ban list knowing that an action it does not name is approved.
      substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
      those forms ran unjudged, or judged only by the names in their words, but for two refused
      already: an `xargs` delete that writes no name, and the `find` form. Still judged by the
-     names in its words alone: a delete behind such a wrapper, or one `parallel` feeds.
+     names in its words alone: a delete with a wrapper between `xargs` and git
+     (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to

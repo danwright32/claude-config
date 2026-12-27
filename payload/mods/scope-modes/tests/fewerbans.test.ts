@@ -791,7 +791,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       ['git branch -D review/7-a-throwaway && git branch -D review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
       ['git branch -D review/7-b-throwaway; git update-ref -d refs/heads/review/7-a-throwaway', ONLY_COPY('review/7-b-throwaway')],
       [`git branch -D review/7-a-throwaway\ngit -C ${REPO} branch -d review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
-      [`sh -c 'git branch -D review/7-a-throwaway' && git branch -D review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+      [`sh -c 'git branch -D review/7-a-throwaway' && git branch -D review/7-b-throwaway`, UNMERGED('review/7-a-throwaway')],
     ])
     await passes(['git branch -D review/7-a-throwaway', 'git branch -D review/7-b-throwaway'])
   })
@@ -920,8 +920,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `git branch -D shipped; ${DELETE}`,
       `${DELETE}; git branch; git branch -a; git branch -r -v`,
       `cd ${REPO} && ${DELETE}`,
-      `echo cleaning; ls; ${DELETE} 2>&1`,
-      `sh -c 'git status' && ${DELETE}`,
+      `echo cleaning; ${DELETE} 2>&1`,
     ]
     for (const c of cleanups) {
       spared.length = 0
@@ -981,16 +980,57 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
   })
 
   const REVIEW_8 = 'git branch -D review/8-throwaway'
-  test('a call whose text names xargs, parallel or a find that runs a command turns the route off, behind any wrapper, quote or shell string', async () => {
+  test('the route is on only when every program in the call is on the short list: inline code, a wrapper, a runner, a shell string or any other program beside the delete turns it off', async () => {
     spared.length = 0
-    const hands = [
+    const off = [
+      `python3 -c 'import subprocess; subprocess.run(["git", "branch", "-D", "review/8-throwaway"] + names)'`,
+      `python3 -c 'import os; os.system("git branch -D review/8-throwaway " + name)'`,
+      `python3 - <<'EOF'\nimport subprocess\nsubprocess.run(["git", "branch", "-D", "review/8-throwaway"] + names)\nEOF`,
+      `node -e 'require("child_process").execSync("git branch -D review/8-throwaway " + n)'`,
+      `perl -e 'system("git branch -D review/8-throwaway")'`,
+      `ruby -e 'system("git branch -D review/8-throwaway #{n}")'`,
+      `bash -c '${REVIEW_8}'`,
+      `sh -c '${REVIEW_8}'`,
+      `eval '${REVIEW_8}'`,
+      `chronic ${REVIEW_8}`,
+      `frobnicate ${REVIEW_8}`,
+      `noglob ${REVIEW_8}`,
+      `timeout 5 ${REVIEW_8}`,
+      `env ${REVIEW_8}`,
+      `sudo ${REVIEW_8}`,
+      `rtk ${REVIEW_8}`,
+      `command ${REVIEW_8}`,
+      `nice ${REVIEW_8}`,
+      `rtk proxy 'git status'; ${REVIEW_8}`,
+      `time ${REVIEW_8}`,
+      `echo x | xargs git status; ${REVIEW_8}`,
+      `$CMD ${REVIEW_8}`,
+      `$CMD; ${REVIEW_8}`,
+      `"$TOOL" x; ${REVIEW_8}`,
+      `./cleanup.sh; ${REVIEW_8}`,
+      `rm .git/refs/heads/shipped; ${REVIEW_8}`,
+      `make clean; ${REVIEW_8}`,
+      `ls; ${REVIEW_8}`,
+      `gh pr list; ${REVIEW_8}`,
+      `cat notes.txt | head -3; ${REVIEW_8}`,
+      `echo x | tee log.txt; ${REVIEW_8}`,
+      `echo $(frobnicate); ${REVIEW_8}`,
+      `B=$(frobnicate); ${REVIEW_8}`,
+      `source ./x.sh; ${REVIEW_8}`,
+      `alias g=git; ${REVIEW_8}`,
+      `trap '${REVIEW_8}' EXIT`,
+      `/tmp/bin/echo hi; ${REVIEW_8}`,
+      `sort -o .git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --output=.git/refs/heads/shipped names; ${REVIEW_8}`,
+      `git branch | sort -uo .git/refs/heads/shipped; ${REVIEW_8}`,
+      `sh -c 'git status' && ${REVIEW_8}`,
+      `${REVIEW_8}; sh -c 'echo done'`,
+      `{ ${REVIEW_8}; }`,
+      `if git rev-parse -q --verify review/8-throwaway; then ${REVIEW_8}; fi`,
       `echo feature | xargs chronic ${REVIEW_8}`,
-      `echo feature | xargs unbuffer ${REVIEW_8}`,
       `echo feature | xargs op run -- ${REVIEW_8}`,
       `echo feature | xargs mise exec -- ${REVIEW_8}`,
-      `echo feature | xargs noglob ${REVIEW_8}`,
       `echo feature | parallel ${REVIEW_8}`,
-      `echo feature | parallel chronic ${REVIEW_8}`,
       `echo feature | /usr/bin/xargs chronic ${REVIEW_8}`,
       `echo feature | gxargs chronic ${REVIEW_8}`,
       `echo feature | "xargs" chronic ${REVIEW_8}`,
@@ -999,19 +1039,51 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `echo feature | xar\\\ngs chronic ${REVIEW_8}`,
       'echo feature | xargs -n1 chronic git update-ref -d refs/heads/review/8-throwaway',
       `find . -maxdepth 0 -exec chronic ${REVIEW_8} {} +`,
-      `find . -maxdepth 0 -execdir chronic ${REVIEW_8} {} +`,
-      `find . -maxdepth 0 -ok chronic ${REVIEW_8} {} \\;`,
       `find . -maxdepth 0 -okdir chronic ${REVIEW_8} {} \\;`,
-      `find . -maxdepth 0 '-exec' chronic ${REVIEW_8} {} +`,
+      `find . -name x; ${REVIEW_8}`,
       `sh -c 'echo feature | xargs chronic ${REVIEW_8}'`,
       `bash -c "echo feature | parallel ${REVIEW_8}"`,
       `echo feature | xargs chronic git status; ${REVIEW_8}`,
       `${REVIEW_8}; echo feature | parallel chronic git branch -D`,
-      `${REVIEW_8}; echo "no xargs here"`,
     ]
-    await refused(hands.map((c): [string, string] => [c, UNMERGED('review/8-throwaway')]))
+    const wrong: string[] = []
+    for (const c of off) {
+      const r = await bash(c)
+      if (r !== UNMERGED('review/8-throwaway')) wrong.push(`${r ?? 'RUNS'} <= ${c}`)
+    }
+    expect(wrong).toEqual([])
     expect(spared).toEqual([])
-    await passes([REVIEW_8, `find . -name x; ${REVIEW_8}`, `ls -exec; ${REVIEW_8}`, 'echo x | parallel echo done; git branch -D review/12-throwaway'])
+    await passes(['chronic git branch -D review/12-throwaway', 'echo x | parallel echo done; git branch -D review/12-throwaway', `python3 -c 'import os; os.system("git branch -D shipped")'`])
+  })
+
+  test('the plain shapes of a cleanup still go: the delete alone, after a cd, with -C, two in one call, and beside echo, printf, true or a reader of what git printed', async () => {
+    const plain = [
+      'git branch -D review/8-1-throwaway',
+      `cd ${REPO} && git branch -D review/8-1-throwaway`,
+      `git -C ${REPO} branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway && git branch -D review/8-2-throwaway',
+      'git branch -D review/8-1-throwaway; git branch -D review/8-2-throwaway',
+      'echo cleaning up; git branch -D review/8-1-throwaway',
+      'git branch -D review/8-1-throwaway; echo "no xargs here"',
+      `printf 'done\\n'; git branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway || true',
+      ': ; git branch -D review/8-1-throwaway',
+      'git branch -D review/8-1-throwaway 2>&1 | tail -3',
+      `git branch --list 'review/*' | grep throwaway | wc -l; git branch -D review/8-1-throwaway`,
+      'git branch -D review/8-1-throwaway; git branch | grep review | head -5 | sort',
+      'git branch -D review/8-1-throwaway; git branch | sort -r',
+      `(cd ${REPO} && git branch -D review/8-1-throwaway)`,
+      'B=review/8-1-throwaway; git branch -D review/8-1-throwaway',
+    ]
+    for (const c of plain) {
+      spared.length = 0
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+      expect({ c, asked: spared.map(s => s.branch).includes('review/8-1-throwaway') }).toEqual({ c, asked: true })
+    }
+    await refused([
+      ['echo cleaning; git branch -D review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -D review/7-a-throwaway 2>&1 | tail -3; git branch -D review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+    ])
   })
 
   test('a push that deletes and is handed words by xargs or find is refused as one that does not name its branches, and a push that deletes nothing is judged as before', async () => {

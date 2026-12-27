@@ -20579,22 +20579,24 @@ then `git for-each-ref --contains` its last commit over local and remote branche
 every local branch the same call deletes (`localDeletes` in `hooks/overnight.ts` reads those from
 each `git branch -d` and `git update-ref -d` of the call). A read that fails or is cut short
 answers nothing, and the branch is then judged as any other is. The reader is asked before the
-call runs, so `besideSpare` in `hooks/overnight.ts` lists the only git commands that may share a
-call with such a delete. The subcommands in `GIT_LOCAL_READS`, `status`, and `worktree list`,
-`remove` and `prune` move or drop no local or remote branch. A `branch` may come with no words,
-or with only the flags in `BRANCH_LISTS` (`-a`, `-r`, `-v`, `-vv`, `-l`, `--no-color` and their
-long forms) and a pattern only after `--list`; `--show-current`, `--merged`, `--contains` and
-`--format` are not on that list. A delete of local branches may share the call too, and the
-branches it deletes are the ones left out above. Any other git command in the call, an unknown
-one included, turns the reader off for the whole call, and so does any git command `xargs` or
-`find -exec` hands its words (`xargs` or `found` on the command's reading), which can name a
-branch its words do not. That mark is lost behind a wrapper the reader reads again (`xargs chronic
-git ...`), and `parallel` never gets one, so the reader is also off whenever the call's text names
-`xargs`, `parallel`, or `find` with `-exec`, `-execdir`, `-ok` or `-okdir` (`namesAFeeder` in
-`hooks/overnight.ts`). It reads the text as typed, with quotes and backslashes taken out, so no
-wrapper, quote or shell string hides one, and any text holding those letters counts, an `echo` or
-a branch name included: a false match costs only this route. The branch is then judged as any
-other is. Beyond that, a command that is not git is not read for this. A delete that takes names
+call runs, so it is asked only when every command of the call, as the reader gives them, may
+share a call with such a delete (`mayShareSpare` in `hooks/overnight.ts`). The list says what is
+allowed, so a program nobody thought of is off it. A git command is judged by `besideSpare`. The
+subcommands in `GIT_LOCAL_READS`, `status`, and `worktree list`, `remove` and `prune` move or
+drop no local or remote branch. A `branch` may come with no words, or with only the flags in
+`BRANCH_LISTS` (`-a`, `-r`, `-v`, `-vv`, `-l`, `--no-color` and their long forms) and a pattern
+only after `--list`; `--show-current`, `--merged`, `--contains` and `--format` are not on that
+list. A delete of local branches may share the call too, and the branches it deletes are the
+ones left out above. Any other command must be one of `PROGRAMS_BESIDE_SPARE` by its own name,
+typed with no folder in front: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and
+`grep`, `head`, `tail`, `wc` and `sort` for reading what git printed (a `sort` told to write a
+file with `-o` is not one). And each command must be typed as it runs (`typedAsItRuns`): not
+behind a runner, a wrapper, a shell string, `xargs` or `find -exec` (`behind` on its reading),
+not one the reader could not read (`unread`: `eval`, a name kept in a variable, an alias), and no
+inline program (`program`). So inline code holding the delete, `chronic` or `timeout` in front of
+it, `bash -c`, a script, `ls` or any other program beside it turns the reader off for the whole
+call, and the branch is then judged as any other is: a false match costs only this route. What a
+listed command writes through a redirect is not read. A delete that takes names
 from outside its words is refused as one that names no branch (`namesElsewhere` in
 `hooks/overnight.ts`): a `git branch -d` or `git update-ref -d` that `xargs` or `find` hands
 words, `git update-ref --stdin`, `git update-ref -d HEAD`, which deletes the branch checked out,
@@ -20605,8 +20607,9 @@ deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs
 refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing
 is judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and
 the reference not spelled ran overnight unjudged, or judged only by the names in their words.
-Still judged by the names in its words alone, as before #4465: a delete behind such a wrapper
-(`xargs chronic git branch -D <a merged branch>`), or one `parallel` feeds. A merge has to
+Still judged by the names in its words alone, as before #4465: a delete with a wrapper between
+`xargs` and git (`xargs chronic git branch -D <a merged branch>`), where the mark that `xargs`
+feeds it is lost, or one `parallel` feeds. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
@@ -23155,16 +23158,17 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    where you said on 2026-12-12: "You should be allowed to delete branches in sleep mode"). Its
    name begins `review/` and ends `-throwaway`, no worktree has it checked out, and its last commit
    is on another branch, on this Mac or on a remote as this Mac last fetched it. That is read
-   before the call runs, so the guard also reads the other git commands in the same call, and
-   only the git commands. Beside the delete the call may hold a short list of git commands that
-   read (`git status`, `git log`, `git branch` alone or with `-a`, `-r`, `-v` or `--list`,
-   `git worktree list`), `git worktree remove` or `prune`, and deletes of other branches on this
-   Mac, and a branch one of those deletes does not count as holding the commit. With any other
-   git command in the call (a fetch, a reset, a rebase, a commit, `git branch --show-current`,
-   one the guard does not know, or any git command that `xargs` or `find` hands its words), a
-   review branch is judged as any other branch is. The same goes for a call whose text names
-   `xargs`, `parallel` or a `find` that runs a command (`-exec`, `-ok`) anywhere at all, even
-   inside an `echo`. Beyond that, a command in the call that is not git is not read for this.
+   before the call runs, so the guard also reads everything else in the same call, and the
+   branch goes this way only when all of it is on a short list. Beside the delete the call may
+   hold git commands that read (`git status`, `git log`, `git branch` alone or with `-a`, `-r`,
+   `-v` or `--list`, `git worktree list`), `git worktree remove` or `prune`, and deletes of
+   other branches on this Mac, and a branch one of those deletes does not count as holding the
+   commit. It may also hold `cd`, `echo`, `printf`, `true`, a subshell, and `grep`, `head`,
+   `tail`, `wc` or `sort` reading what git printed. With anything else in the call, a review
+   branch is judged as any other branch is: another git command (a fetch, a reset, a rebase, a
+   commit, `git branch --show-current`, one the guard does not know), any other program (`ls`, a
+   script, `xargs`, `find`), or the delete itself written inside `bash -c`, inline code, `eval`
+   or behind a wrapper such as `timeout`. What a listed command writes with `>` is not read.
    So two review branches holding the same commit cannot both go in one call, unless a third
    branch that stays holds it too or their work is merged. One holding a commit of its own, or
    whose worktree is removed in the same call, waits for you unless its work is merged. Who made
