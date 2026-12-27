@@ -147,8 +147,10 @@ def untold(s):
 
 
 def _commands(s):
-    """(text, assignments as [(name, value)], words from the command's own name on) for every command
-    s runs, a wrapper's commands included."""
+    return [(text, pairs, words) for text, pairs, words, _rest in _commands_as_written(s)]
+
+
+def _commands_as_written(s):
     try:
         records = sw._records(s, "", 0)[0]
     except Exception:
@@ -166,8 +168,82 @@ def _commands(s):
                 p = _assignment(w)
                 if p:
                     pairs.append(p)
-        out.append((text, pairs, words))
+        out.append((text, pairs, words, rest))
     return out
+
+
+TEST_NAMES = ("[", "[[")
+MADE_IN_QUOTES = re.compile(r"[$`]")
+READ_AS_GIT = ("%s, reading %s as git, since nobody can read what that word holds before the line runs "
+               "(claude-config#5269; write git out if that is the program, or the other program's name if it "
+               "is not)")
+RUN_BEHIND = ("%s, behind %s, which may be a program that runs the words after it, since nobody can read "
+              "what that word holds before the line runs (claude-config#5269; write its name out)")
+BRACES_UNTOLD = "git %s with a word in braces that cannot be worked out"
+NAMES_READ_DEEP = 3
+
+
+def _name_made_as_run(rest):
+    s = rest.lstrip()
+    end = sw._word_end(s, 0, s + "\n")
+    if not end or s[:end] in TEST_NAMES:
+        return None
+    word = s[:end]
+    probe = word + "\n"
+    i, n, quoted, made = 0, len(word), False, False
+    while i < n:
+        c, nx = word[i], word[i + 1:i + 2]
+        if c == "\\":
+            i += 2
+        elif c == '"':
+            quoted = not quoted
+            i += 1
+        elif c == "'" and not quoted:
+            j = sw._past(probe, i)
+            piece = word[i:j]
+            made = bool(MADE_IN_QUOTES.search(piece.rsplit("/", 1)[-1])) or (made and "/" not in piece)
+            i = j
+        elif c == "`" or (c == "$" and nx == "{"):
+            made = True
+            i = sw._past(probe, i)
+        elif c == "$" and nx == "(":
+            made = True
+            i = sw._past(probe, i + 1)
+        elif c == "$" and nx.strip() and nx not in "\"'":
+            made = True
+            i += 2
+        elif c == "/":
+            made = False
+            i += 1
+        else:
+            made = made or (not quoted and c in "*?[")
+            i += 1
+    return (word, s[end:]) if made else None
+
+
+def _braces_untold(text):
+    try:
+        records = sw._records(text, "", 0)[0]
+    except Exception:
+        return True
+    return any(wrap.split("\x1d")[0] == sw.BRACE for _d, _text, wrap, _rest, _assigns, _field, _depth in records)
+
+
+def _by_other_words(rest, depth, read, braces_count, found):
+    cut = _name_made_as_run(rest) if depth < NAMES_READ_DEEP else None
+    if cut is None:
+        return []
+    name, tail = cut
+    as_git = "git" + tail
+    sub = sw.git_path(list(sw.command_words(tail)))[0]
+    parts = []
+    if sub and ("{" in sub or sw.git_unplaced(as_git) == ""):
+        parts = [(READ_AS_GIT, part) for part in read(as_git, depth + 1)]
+        if "{" in tail and ("{" in sub or braces_count(sub)) and _braces_untold(as_git):
+            parts.append((READ_AS_GIT, (BRACES_UNTOLD % sub, as_git, False)))
+    parts.extend((RUN_BEHIND, part) for part in read(tail, depth + 1))
+    return [(how % (what, name), text, persistent) for how, (what, text, persistent) in parts
+            if (what, text, persistent) not in found]
 
 
 def _commit_skips(after):
@@ -372,11 +448,10 @@ def _config_hooks_change(after):
 
 
 def _findings(s, depth=0):
-    """Every git hook skip s runs, as (short description, whether it is a persistent change of where
-    git reads the hooks from). The second is what picks the advice (claude-config#2140)."""
     found = []
+    unread = []
     exported = []
-    for text, pairs, words in _commands(s):
+    for text, pairs, words, rest in _commands_as_written(s):
         switched = [n + "=" + v for n, v in pairs if HOOK_SWITCHES.get(n) == v]
         configured = _config_env(pairs)
         pointed = ["%s=%s, a git directory whose hooks and config git then reads (claude-config#2160)" % (n, v)
@@ -386,14 +461,12 @@ def _findings(s, depth=0):
             continue
         reading = sw.git_read(words)
         if reading is None:
-            # A command that is not git, run with a hook switch or git's environment settings: a
-            # script's own git commands inherit them, and cannot be read before it runs, so it is
-            # refused outright (claude-config#2160).
             inherited = switched + configured + pointed + exported
             if words and inherited:
                 found.append(("a command that is not git, run with %s, which every git command it runs "
-                              "inherits (claude-config#2160): %s" % (", ".join(dict.fromkeys(inherited)),
-                                                                    text.strip()), False))
+                              "inherits (claude-config#2160)" % ", ".join(dict.fromkeys(inherited)),
+                              text.strip(), False))
+            unread.append((text.strip(), rest))
             continue
         sub, front, after = reading
         why = []
@@ -434,22 +507,24 @@ def _findings(s, depth=0):
         elif sub != "commit" and _other_skips(after):
             why.append("--no-verify")
         if why and sub:
-            found.append(("git %s with %s: %s" % (sub, ", ".join(dict.fromkeys(why)), text.strip()), persistent))
+            found.append(("git %s with %s" % (sub, ", ".join(dict.fromkeys(why))), text.strip(), persistent))
         if depth < 3:
             for inner in _exec_values(sub, after):
                 found.extend(_findings(inner, depth + 1))
+    for shown, rest in unread:
+        for what, _text, persistent in _by_other_words(rest, depth, _findings, lambda sub: True, found):
+            found.append((what, shown, persistent))
     return found
 
 
 def skips(s, depth=0):
-    """Every git hook skip s runs, as short descriptions."""
-    return [f for f, _persistent in _findings(s, depth)]
+    return ["%s: %s" % (what, text) for what, text, _persistent in _findings(s, depth)]
 
 
 def hooks_location_advice(s):
     """The advice for s when it makes a persistent change of where git reads the hooks from, else
     None. Read from the reasons, never from the command's text (claude-config#2140)."""
-    return HOOKS_LOCATION_ADVICE if any(p for _f, p in _findings(s)) else None
+    return HOOKS_LOCATION_ADVICE if any(p for _what, _text, p in _findings(s)) else None
 
 
 def overrides(s):
@@ -609,28 +684,37 @@ def _push_forces(after):
     return list(forced.values()) + why
 
 
-def rewrites(s, depth=0):
-    """Every git command s runs that rewrites a commit already made: `git commit --amend`, and a
-    `git push` forced by --force, -f, --force-with-lease or a +refspec, as short descriptions, behind
-    rtk, env, a cd, an if or a `bash -c` string alike, and inside a rebase's --exec. Words that only
-    mention one (a commit message, an echo, a grep) are not one (claude-config#1856)."""
+REWRITING_SUBCOMMANDS = ("push", "commit")
+
+
+def _rewrite_findings(s, depth=0):
     found = []
-    for text, _pairs, words in _commands(s):
+    unread = []
+    for text, _pairs, words, rest in _commands_as_written(s):
+        first = text.strip().split("\n")[0]
         reading = sw.git_read(words)
         if reading is None:
+            unread.append((first, rest))
             continue
         sub, _front, after = reading
-        first = text.strip().split("\n")[0]
         if sub == "commit" and _commit_amends(after):
-            found.append("git commit with --amend: %s" % first)
+            found.append(("git commit with --amend", first, False))
         elif sub == "push":
             why = _push_forces(after)
             if why:
-                found.append("git push with %s: %s" % (", ".join(dict.fromkeys(why)), first))
+                found.append(("git push with %s" % ", ".join(dict.fromkeys(why)), first, False))
         if depth < 3:
             for inner in _exec_values(sub, after):
-                found.extend(rewrites(inner, depth + 1))
+                found.extend(_rewrite_findings(inner, depth + 1))
+    for first, rest in unread:
+        for what, _text, _persistent in _by_other_words(rest, depth, _rewrite_findings,
+                                                        REWRITING_SUBCOMMANDS.__contains__, found):
+            found.append((what, first, False))
     return found
+
+
+def rewrites(s, depth=0):
+    return ["%s: %s" % (what, text) for what, text, _persistent in _rewrite_findings(s, depth)]
 
 
 def rewrite_refusal(agent, found):
