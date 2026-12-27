@@ -2419,9 +2419,48 @@ def alias_main(args):
     return 0
 
 
+PLAN_TEXT_NOT_JUDGED = "PLAN-TEXT-NOT-JUDGED"
+PLAN_TEXT_CLEAN = "PLAN-TEXT-CLEAN"
+PLAN_TEXT_NAMED_EXIT = 1
+PLAN_TEXT_UNCHECKED_EXIT = 2
+OWNER_AND_NAME = re.compile(r"[^/\s]+/[^/\s]+\Z")
+
+
+def plan_text_main(repo):
+    _WITHHOLD.append(True)
+    try:
+        if not OWNER_AND_NAME.match(repo):
+            raise CannotTell("%r is not a repository written as owner/name" % repo)
+        texts = wn.read_texts(sys.stdin.buffer.read())
+        if isinstance(texts, str):
+            raise CannotTell("the text handed over could not be read: %s" % texts)
+        full = published(repo, None, None)
+        if full is None:
+            print(PLAN_TEXT_NOT_JUDGED)
+            return 0
+        matcher, _owners, odd = names()
+        matcher, odd = wn.posting_to(matcher, odd, full)
+        hits = []
+        for label, text in texts:
+            wn.scan_text(text, label, matcher, hits, odd)
+    except CannotTell as e:
+        sys.stderr.write("%s\n" % " ".join(str(e).split()))
+        return PLAN_TEXT_UNCHECKED_EXIT
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("the work names check failed (%s)\n" % type(e).__name__)
+        return PLAN_TEXT_UNCHECKED_EXIT
+    if hits:
+        print("\n".join(hits))
+        return PLAN_TEXT_NAMED_EXIT
+    print("%s %d" % (PLAN_TEXT_CLEAN, len(texts)))
+    return 0
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--alias" and sys.argv[2] == "--":
         return alias_main(sys.argv[3:])
+    if len(sys.argv) == 3 and sys.argv[1] == "--plan-text":
+        return plan_text_main(sys.argv[2])
     if len(sys.argv) >= 4 and sys.argv[1] == "--gh" and sys.argv[3] == "--":
         try:
             return gh_main(sys.argv[2], sys.argv[4:])

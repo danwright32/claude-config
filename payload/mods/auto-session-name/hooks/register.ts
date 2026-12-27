@@ -1,8 +1,9 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
+import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
-import { accountKey, automaticTitle, isInPlace, labelAfter, labelText, liveOf, planFor, respaced, titleOf, type Live, type Seen } from './entry.ts'
+import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, labelAfter, labelText, planFor, respaced, titleOf, type Seen } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 
 const MOD = 'auto-session-name'
@@ -113,6 +114,15 @@ const haikuWhy = (r: { reason?: string; status?: number }) => {
 
 let attempts = 0
 
+const isTurnRunning = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await turn.running(turnStore($))) !== null
+  } catch (err) {
+    debug($, `could not read whether a turn is running (${errText(err)}), so this waits as if one were`)
+    return true
+  }
+}
+
 const attempt = async ($: EngineInterface): Promise<void> => {
   await noteNameNow($)
   const now = await $.clock.now()
@@ -179,13 +189,7 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   const armed = await update($, cur => (cur && mine(cur) && cur.outcome === 'waiting' && cur.pendingTitle !== name ? { ...cur, pendingTitle: name } : undefined))
   if (!armed || armed.outcome !== 'waiting' || !mine(armed)) return
 
-  let busy = true
-  try {
-    busy = (await turn.running(turnStore($))) !== null
-  } catch (err) {
-    $.ui.log(`${MOD}: could not read whether a turn is running (${errText(err)}), so /rename waits for the turn's end`, { to: 'debug' })
-  }
-  if (busy) {
+  if (await isTurnRunning($)) {
     await release()
     $.ui.log(`${MOD}: a turn is running, so the name waits for the next message or the turn's end`, { to: 'debug' })
     return
@@ -216,25 +220,18 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   $.ui.log(`${MOD}: /rename answered ${outcome} (${detail}); ${outcome === 'set' ? 'named' : 'will set sessionTitle on the next message'}`, { to: 'debug' })
 }
 
-const readLive = async ($: EngineInterface): Promise<Live | null> => {
-  const [home, id] = await Promise.all([$.env.get('HOME'), $.session.id()])
-  if (!home) return null
-  const dir = `${home}/.claude/sessions`
-  const files = (await $.fs.list(dir).catch(() => [])).filter(file => /^\d+\.json$/.test(file.name)).sort((a, b) => b.mtimeMs - a.mtimeMs)
-  for (const file of files) {
-    const live = liveOf(await $.fs.read(`${dir}/${file.name}`).catch(() => ''), id)
-    if (live) return live
-  }
-  return null
-}
+const readLive = ($: EngineInterface): Promise<Live | null> =>
+  liveRecord({ home: () => $.env.get('HOME'), id: () => $.session.id(), list: dir => $.fs.list(dir), read: path => $.fs.read(path) })
 
 const knownOf = (rec: Rec) => rec.knownTitle || rec.pendingTitle || rec.replaces || ''
+const plainName = (rec: Rec, live: Live | null) => labelText(titleOf(live, knownOf(rec)) || automaticTitle(live))
 
 const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | null, now: Seen, isForMessage = false): Promise<boolean> => {
   const known = knownOf(rec)
   const shown = titleOf(live, known) || automaticTitle(live)
   const isNameOnItsWay = rec.outcome === 'waiting' && !!rec.pendingTitle
-  let plan = isNameOnItsWay
+  const isConnectedByName = rec.byName?.account === now.account && rec.byName.outcome !== 'failed'
+  let plan = isNameOnItsWay || isConnectedByName
     ? 'none'
     : planFor({ live, seen: rec.seen, account: now.account, known, isLabeled: isInPlace(rec.label, now.entry), isWaiting: rec.outcome === 'waiting', isByHand: rec.isRenamedByHand })
   const at = await $.clock.now()
@@ -254,10 +251,12 @@ const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | 
     if (cur.claim && at - cur.claim.at < CLAIM_MS) return undefined
     if (cur.outcome !== rec.outcome || cur.pendingTitle !== rec.pendingTitle || cur.knownTitle !== rec.knownTitle || cur.isRenamedByHand !== rec.isRenamedByHand) return undefined
     isTaken = true
-    if (plan === 'none') return { ...cur, seen: now }
+    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null }
     return {
       ...cur,
       seen: now,
+      byName: null,
+      gap: null,
       outcome: 'waiting',
       failures: 1,
       isDue: true,
@@ -331,13 +330,54 @@ const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
 }
 
 const noteLabel = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<Rec | null> => {
-  const name = labelText(titleOf(live, knownOf(rec)) || automaticTitle(live))
+  const name = plainName(rec, live)
   const isSet = await setLabel($, name)
   return update($, cur => {
     if (!cur) return undefined
     const next = labelAfter(cur.label, isSet ? name : '', live?.entry ?? null)
     return cur.label?.name === next.name && cur.label.during === next.during ? undefined : { ...cur, label: next }
   })
+}
+
+const notConnected = ($: EngineInterface, why: string) =>
+  $.ui.log(`${WHO} could not connect this session to the Claude app under its exact name (${why}), so the app may show "Chat on" and the name.`)
+
+const noteResult = async ($: EngineInterface, account: string, outcome: 'connected' | 'failed') => {
+  const at = await $.clock.now()
+  return update($, cur => (cur?.byName?.account === account ? { ...cur, byName: { account, outcome, at } } : undefined))
+}
+const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, failed: Infinity }
+
+const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
+  const account = accountKey(await $.modkit.account())
+  if (!account) return
+  const before = rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }
+  if (isByHand(before)) return
+  const gap = gapAfter(before, account)
+  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account ? cur.byName : null } : undefined)))?.byName
+  const now = await $.clock.now()
+  if (tried && now - tried.at >= waitFor[tried.outcome]) {
+    await noteResult($, account, 'failed')
+    notConnected($, 'no connection opened')
+    return
+  }
+  const name = plainName(rec, live)
+  if (!gap.isSwitched || !name || (await isTurnRunning($))) return
+  let isMine = false
+  await update($, cur => {
+    isMine = cur?.seen?.entry === rec.seen.entry && !cur?.byName
+    return cur && isMine ? { ...cur, byName: { account, outcome: 'asked', at: now } } : undefined
+  })
+  if (!isMine) return
+  let why: string | undefined
+  try {
+    why = (await $.command.run({ command: 'remote-control', args: name })).text
+  } catch (err) {
+    why = errText(err)
+  }
+  await noteResult($, account, why === undefined ? 'connected' : 'failed')
+  if (why) notConnected($, why)
+  else debug($, `/remote-control ${why === undefined ? 'answered with nothing, as it does when it connects' : 'was canceled'}`)
 }
 
 let opening: string | null = null
@@ -355,6 +395,8 @@ const look = async ($: EngineInterface) => {
   if (!hasSeen(rec)) return
   if (!live?.entry || live.entry === rec.seen.entry) {
     opening = null
+    if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
+    else if (live && rec.seen.entry) await connectByName($, rec, live)
     return
   }
   if (opening !== live.entry) {

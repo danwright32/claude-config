@@ -89,10 +89,17 @@ mkdir -p "$TMP/project/src/deep"
 git -C "$TMP/project" init -q
 export GH_CALLS="$TMP/gh-calls" GH_ISSUE_ARGS="$TMP/issue-args"
 
-post() { # post <cwd> <args...>: runs the script with the fake gh, fresh logs each time
+. "$DIR/../milestone/work-names-fixture.sh" || {
+  echo "FAIL: $(basename "$0"): skills/milestone/work-names-fixture.sh is missing, so nothing here could answer the work name check ensure-milestone.sh makes before it creates the catch-all."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+wnf_setup "$TMP/wn"
+
+post() {
   local where="$1"; shift
   : > "$GH_CALLS"; : > "$GH_ISSUE_ARGS"
-  out="$(cd "$where" && PATH="$TMP/bin:$PATH" bash "$POST" "$@" 2>"$TMP/err")"; rc=$?
+  out="$(cd "$where" && PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$POST" "$@" 2>"$TMP/err")"; rc=$?
   err="$(cat "$TMP/err")"
   calls="$(cat "$GH_CALLS")"
   issue="$(cat "$GH_ISSUE_ARGS")"
