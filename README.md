@@ -18162,10 +18162,12 @@ kept as a time in `readings/.deleted-<Mac>.json` in the private readings reposit
 Mac that only that Mac writes. An account last seen at or before that time is on no surface of
 either Mac, and one signed in to since, on either Mac, is back. No reading is removed. The helper's
 exit code says what became of the change: 0, 3 and 8 mean it was saved (8 with the board not
-written, so the app runs the helper once more), 7 that the name looked like an email address, and
-anything else that nothing was changed, which the window says while keeping what was typed or asked.
-A Mac whose mod is older than #5849 goes on showing a deleted account until it syncs. The rules live in
-`AccountLimitsCore/AccountEdits.swift` and in the mod's `hooks/store.ts` and `bin/board-core.ts`.
+written, so the app runs the helper once more), and 7 that the name looked like an email address.
+The app takes anything else as not saved and says so, keeping what was typed or asked. That
+includes a run that ran out of time, which can have saved after all: the next board read that
+holds the change closes the message. A Mac whose mod is older than #5849 goes on showing a deleted
+account until it syncs. The rules live in `AccountLimitsCore/AccountEdits.swift` and in the mod's
+`hooks/store.ts` and `bin/board-core.ts`.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
 `isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
@@ -21335,8 +21337,8 @@ none has more room when one has room and no more of it than this account, with t
 every account with no reading yet and every account not read for 8 days ("was last seen" and the
 date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and so does the
-account limits app's Settings window, which can also delete an account (#5849).
+`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
+so does the account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at
