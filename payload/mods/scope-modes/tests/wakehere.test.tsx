@@ -188,7 +188,7 @@ test('what /wake-here takes up is what the morning tool then takes, by the numbe
   await clock.settle()
   const took = w.prompts.filter(p => p.includes('4.1 merge a PR'))
   expect(took.length).toBe(1)
-  expect(took[0]).toContain("This morning's one picker")
+  expect(took[0]).toContain("This morning's pickers")
   expect(took[0]).not.toContain('tell him the night')
   const row = (n: string) => ({ rows: [{ n, kind: 'do', says: 'Merge pull request 4603', recommend: true }] })
   const morning = async (n: string, id: string) => (await ($ as unknown as $T).tool.call({ tool: 'mcp__scope-modes__morning_picker', tool_use_id: id, ...row(n) } as never)) as { deny?: string; result?: string }
