@@ -38,16 +38,7 @@ hook that slow is killed and the command goes unscreened.
       from, after that shell's record, which keeps its reason (claude-config#4497), and those of
       every other text the line itself hands a shell or a script file it runs: a pipe from echo,
       printf, cat or tee, a group or a subshell, a here string, a process substitution, and a
-      file the line writes and then runs or sources (claude-config#4507, see _Fed). A command
-      behind a subscripted setting (`A[1]=x gh pr merge 7`) or behind a word that closes a
-      compound command (zsh's `if true; { true } gh pr merge 7`) has its record as it always was,
-      named for that word, and then a second record for the command behind it; the commands of a
-      subshell behind such a word (`if true; { true } ( gh pr merge 7 )`) are records after it
-      too (claude-config#5153, _command_behind_what_names_it, _subshell_behind_a_closer). A
-      wrapper's quoted word that opens on a redirection is its string (`bash -c '2>/dev/null gh
-      pr merge 7'`), and where an earlier reading took the word behind it for the string, that
-      word's commands are records as well, ahead of the string's (claude-config#5132,
-      _either_reading). Exit 3 as
+      file the line writes and then runs or sources (claude-config#4507, see _Fed). Exit 3 as
       commands, and for such a text only the crude cut can read or one made as the line runs (a
       filter's output); see read(), read_crudely(), command_rest(), gh_path(), git_path(),
       rtk_field() and wrapped().
@@ -298,6 +289,19 @@ def _subscripted_equals(s):
     return end + 1 if s.startswith("+=", end) else -1
 
 
+BAR_THAT_ENDS_A_REDIRECTION = re.compile(r">&?\|")
+
+
+def _bar_ends_a_redirection(s, at):
+    i = at - 2 if s[at - 1:at] == "&" else at - 1
+    if i < 0 or s[i] != ">":
+        return False
+    escapes = 0
+    while i > escapes and s[i - 1 - escapes] == "\\":
+        escapes += 1
+    return not escapes % 2
+
+
 def _past_closer(s):
     m = CLOSER_FIRST.match(s)
     return s[m.end():] if m else s
@@ -310,12 +314,7 @@ def split(s, limit=None):
     NAME+=value is one too, kept as written: the shell adds the value to what the name holds and
     runs the command after it all the same, so read as the command's name it hid that command
     from every reader (claude-config#4873). A caller that asked for such a word as the command's
-    name (ADDS_NAME) gets the text from the first one on as the text after the assignments.
-
-    A subscripted one, NAME[subscript]=value or +=, is one only for the second reading of a
-    command (_past_subscripted_settings_and_closers), kept as written with its subscript: bash
-    and zsh set the element and run the command behind it, and bash reads the subscript to its
-    closing bracket with the blanks and separators it holds (claude-config#5153)."""
+    name (ADDS_NAME) gets the text from the first one on as the text after the assignments."""
     assigns = []
     s = join_continuations(s).lstrip()
     while limit is None or len(assigns) < limit:
@@ -901,23 +900,36 @@ def split_operator(s, at):
     return found[0] if found else ""
 
 
-def _without_subscripted_settings(text):
-    kept, s = [], text
+LEADING_WORDS_READ = 64
+MOVES_BOTH_SHELLS_BEHIND_A_SETTING = re.compile(r"(?:builtin[ \t]+)?cd(?=\s|\Z)")
+
+
+def _past_leading(s, words):
+    passed = []
+    for _ in range(LEADING_WORDS_READ):
+        s = s.lstrip()
+        first = s.split(None, 1)[:1]
+        if not first or first[0] not in words:
+            break
+        passed.append(first[0])
+        s = s[len(first[0]):]
+    return passed, s
+
+
+def _behind_subscripted_settings(text):
+    kept, s = _past_leading(text, STAYS_IN_SHELL)
+    subscripted = False
     with _past_subscripted_settings_and_closers():
-        for _ in range(64):
-            s = s.lstrip()
-            first = s.split(None, 1)[:1]
-            if first and (first[0] in STAYS_IN_SHELL or (MODIFIERS_PAST and first[0] in ZSH_IN_SHELL)):
-                kept.append(first[0])
-                s = s[len(first[0]):]
-                continue
+        for _ in range(LEADING_WORDS_READ):
             setting, after = split(s, 1)
             if not setting or not s.endswith(after):
                 break
-            if _subscripted_equals(s) < 0:
+            if _subscripted_equals(s.lstrip()) < 0:
                 kept.append(s[:len(s) - len(after)].strip())
+            else:
+                subscripted = True
             s = after
-    return " ".join(kept + [s])
+    return (kept, s.lstrip()) if subscripted else None
 
 
 def cd_target(text):
@@ -928,10 +940,14 @@ def cd_target(text):
     (spaced, claude-config#3252).
     """
     text = spaced(join_continuations(text))
+    if "[" in text and not ADDS_NAME:
+        behind = _behind_subscripted_settings(text)
+        if behind is not None:
+            if not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
+                return None
+            text = " ".join(behind[0] + [behind[1]])
     if ZSH_PAST:
-        text = _zsh_in_shell(_past_closer(text.lstrip()) if not ADDS_NAME else text)
-    if "[" in text:
-        text = _without_subscripted_settings(text)
+        text = _zsh_in_shell(text)
     try:
         words = shell_split(text)
     except ValueError:
@@ -1477,6 +1493,12 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             f["until"] = end
             f.setdefault("typed_from", []).append((f["start"], f["cwd"]))
 
+    def keep_whole_where_a_bar_ends_a_redirection(f, at):
+        if not ZSH_PAST or at < f.get("until", -1) or not _bar_ends_a_redirection(s, at):
+            return
+        f["until"] = at + 1
+        f.setdefault("typed_from", [(f["start"], f["cwd"])])
+
     def cut(f, end, how, at_brace=False):
         taken_out = nested is not None and f.get("deep", 0) > PLACES_READ_INSIDE_ONE_ANOTHER
         if not at_brace and "whole" in f:
@@ -1885,6 +1907,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         if separator:
             how, width = separator
             keep_whole_where_a_subscript_holds(f, i)
+            if c == "|":
+                keep_whole_where_a_bar_ends_a_redirection(f, i)
             cut(f, i, how)
             if two in (";;", ";&") and f.get("cases") and f["cases"][-1] == "body":
                 f["cases"][-1] = "pattern"  # the branch ends, and the next pattern begins
@@ -2133,7 +2157,7 @@ def _wholes_of(s, cwd):
     if read == (s, cwd, False):
         return list(kept)
     found = []
-    if "{" in s or "}" in s or SUBSCRIPTED_WORD.search(s):
+    if "{" in s or "}" in s or SUBSCRIPTED_WORD.search(s) or BAR_THAT_ENDS_A_REDIRECTION.search(s):
         try:
             _commands_read(s, cwd, wholes=found)
         except Unreadable:
@@ -2715,14 +2739,8 @@ _SUBSHELL_BEHIND = object()
 
 
 def _subscript_opens(head):
-    rest = head
+    rest = _past_leading(head, RESERVED)[1]
     with _past_subscripted_settings_and_closers():
-        for _ in range(64):
-            rest = rest.lstrip()
-            first = rest.split(None, 1)[:1]
-            if not first or first[0] not in RESERVED:
-                break
-            rest = rest[len(first[0]):]
         rest = past_head(rest)[1]
     m = SUBSCRIPTED_NAME.match(rest)
     return len(head) - len(rest) + m.end() - 1 if m and head.endswith(rest) else -1
@@ -2755,7 +2773,8 @@ def _zsh_in_shell(text, modifiers=ZSH_IN_SHELL):
 # A redirection written in front of a command's name (claude-config#2235): its operator, with or
 # without a descriptor number in front, at the start of the text as written, so a quoted `'>'` is a
 # word and never one. Its target follows, glued to the operator or as the next word.
-LEADING_REDIRECT = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>?|<|>)")
+LEADING_REDIRECT = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>>&\||>&\||>>\||>&|>>|>\||&>>?\|?|<|>)")
+REDIRECT_OPERATOR_REJOIN_WRITES_BARE = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>?|<|>)")
 
 
 def past_redirects(s):
@@ -3615,7 +3634,7 @@ def _redirect_bare(word):
     """word written as the redirection it is, its operator bare and its target quoted (a word as
     shlex.split leaves `2>/dev/null`, or the operator alone, as shell_tokens gives `2>`), or None when
     it is no redirection (claude-config#2235)."""
-    m = LEADING_REDIRECT.match(word)
+    m = REDIRECT_OPERATOR_REJOIN_WRITES_BARE.match(word)
     if not m:
         return None
     return word[:m.end()] + (shlex.quote(word[m.end():]) if m.end() < len(word) else "")
@@ -3935,6 +3954,7 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SHELL_VALUED = {"--rcfile", "--init-file"}
 # A word that is a redirection, with its target attached (group 1) or in the next word.
 REDIRECT_WORD = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|&>>?|<|>)(.*)\Z", re.S)
+REDIRECT_WORD_TO_ITS_BAR = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>>&\||>&\||>>\||>&|>>|>\||&>>?\|?|<|>)(.*)\Z", re.S)
 MAX_DEPTH = 5
 WHY_VARIABLE = "its command is a variable or a substitution, known only as it runs"
 WHY_QUOTE = "it holds a quote that never closes"
@@ -4030,7 +4050,9 @@ def wrapped(rest):
         # the builtin the next word names, so `builtin eval '...'` and `builtin command bash -c
         # '...'` hand the same string over as those words do without it (claude-config#4507).
         # The record keeps builtin as its first word.
-        after = first_word(rest)[1]
+        read, after = first_word(rest)
+        if read is None:
+            return (name, None, WHY_QUOTE)
         return wrapped(command_rest(after)[0]) if after.strip() else None
     if name in POSITIONALS and count_starts(rest) is not None:
         # No one string is what it runs: the command may begin at any word behind the count's
@@ -4053,26 +4075,26 @@ def wrapped(rest):
         return _env_split_string(words)
     if name in ARGUMENT_RUNNERS:
         return _read_both_ways(ARGUMENT_RUNNERS[name], words, bare)
-    use = _shell_use(words, bare)
+    return _either_reading(_shell_runs(name, _shell_use(words, bare, REDIRECT_WORD_TO_ITS_BAR)),
+                           _shell_runs(name, _shell_use(words)))
+
+
+def _shell_runs(name, use):
     if use is None:
         return None
     has_c, reads_input, operands, _ = use
     if has_c:
-        if not operands:
-            return None
-        before = _shell_use(words)
-        string_before = before[2][0] if before and before[2] else operands[0]
-        return _either_reading((name + " -c", operands[0], ""), (name + " -c", string_before, ""))
+        return (name + " -c", operands[0], "") if operands else None
     if operands and not reads_input:
         # A script file: its commands are in the file, not the command, and no gate reads files.
         return (name, None, WHY_FILE % operands[0])
     return (name, None, WHY_INPUT)
 
 
-def _past_redirections(words, bare):
+def _past_redirections(words, bare, redirection):
     kept, k = [], 0
     while k < len(words):
-        m = REDIRECT_WORD.match(words[k]) if k else None
+        m = redirection.match(words[k]) if k else None
         if m and (bare is None or m.start(1) <= bare[k]):
             k += 1 if m.group(1) else 2
             continue
@@ -4082,11 +4104,9 @@ def _past_redirections(words, bare):
 
 
 def _read_both_ways(reading, words, bare):
-    as_written = _past_redirections(words, bare)
+    as_written = _past_redirections(words, bare, REDIRECT_WORD_TO_ITS_BAR)
     found = reading(as_written)
-    if bare is None:
-        return found
-    as_before = _past_redirections(words, None)
+    as_before = _past_redirections(words, None, REDIRECT_WORD)
     return found if as_before == as_written else _either_reading(found, reading(as_before))
 
 
@@ -4148,19 +4168,17 @@ def _string_records(string, d, depth, scripts, fields, unheld, feed, own):
     return inner, crude
 
 
-def _shell_use(words, bare=None):
+def _shell_use(words, bare=None, redirection=REDIRECT_WORD):
     """(has_c, reads_input, operands, asks_input) for a shell's words, its name first, or None for
     one that only prints its version or its help. has_c says it was given -c; reads_input that a
     redirection gives it an input or it was given -s; operands are its words that are no option and
     no redirection; asks_input that it was given -s, so its commands come from its input whatever
-    its operands are. With bare (split_as_written), the word standing where the -c string is
-    taken is that string whatever it opens on, unless its operator was written outside quotes:
-    `bash -c '2>/dev/null gh pr merge 7'` runs the merge (claude-config#5132)."""
+    its operands are."""
     has_c, reads_input, asks_input, operands, options = False, False, False, [], True
     k = 1
     while k < len(words):
         w = words[k]
-        m = REDIRECT_WORD.match(w)
+        m = redirection.match(w)
         if m and bare is not None and has_c and not operands and m.start(1) > bare[k]:
             m = None
         if m:

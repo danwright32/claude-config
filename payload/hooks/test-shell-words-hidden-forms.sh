@@ -18,7 +18,7 @@ mpr_gates
 
 SW="$HOOK_DIR/lib/shell-words.py"
 STAND="$WORK/stand-in"
-mkdir -p "$STAND/bin" "$STAND/run"
+mkdir -p "$STAND/bin" "$STAND/where" "$STAND/run/sub"
 cat > "$STAND/bin/gh" <<'EOF'
 #!/bin/sh
 printf '%s' "${0##*/}" >> "$STAND_IN_LOG"
@@ -26,7 +26,11 @@ for word in "$@"; do printf ' %s' "$word" >> "$STAND_IN_LOG"; done
 printf '\n' >> "$STAND_IN_LOG"
 EOF
 cp "$STAND/bin/gh" "$STAND/bin/git"
-chmod +x "$STAND/bin/gh" "$STAND/bin/git"
+cat > "$STAND/where/gh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "${PWD##*/}" >> "$STAND_IN_LOG"
+EOF
+chmod +x "$STAND/bin/gh" "$STAND/bin/git" "$STAND/where/gh"
 
 echo "hidden forms: what bash and zsh run of each form, beside the reader's records (#5132, #5153)"
 
@@ -82,10 +86,10 @@ def found_shells():
 SHELLS = found_shells()
 
 
-def ran(shell, line):
+def ran(shell, line, stand_ins="bin"):
     log = os.path.join(stand, "run", "calls.log")
     open(log, "w").close()
-    env = {"PATH": os.path.join(stand, "bin") + ":/usr/bin:/bin", "STAND_IN_LOG": log, "HOME": os.path.join(stand, "run")}
+    env = {"PATH": os.path.join(stand, stand_ins) + ":/usr/bin:/bin", "STAND_IN_LOG": log, "HOME": os.path.join(stand, "run")}
     try:
         subprocess.run([SHELLS[shell][0]] + SHELL_FLAGS[shell] + [line], cwd=os.path.join(stand, "run"), env=env,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -287,7 +291,63 @@ BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND = [
     ("if for i in 1; do true; done @C@", RUN_BY_ZSH),
 ]
 
+BEHIND_A_REDIRECTION_THAT_ENDS_ON_A_BAR = [
+    (">|o @C@", RUN_BY_BOTH),
+    (">| o @C@", RUN_BY_BOTH),
+    ("2>|o @C@", RUN_BY_BOTH),
+    ("3>| o @C@", RUN_BY_BOTH),
+    (">|/dev/null @C@", RUN_BY_BOTH),
+    (">|o 2>|p @C@", RUN_BY_BOTH),
+    (">|o A=1 @C@", RUN_BY_BOTH),
+    ("A=1 >|o @C@", RUN_BY_BOTH),
+    ("A[1]=x >|o @C@", RUN_BY_BOTH),
+    ("true && >|o @C@", RUN_BY_BOTH),
+    ("true; >|o @C@; true", RUN_BY_BOTH),
+    ("true | >|o @C@", RUN_BY_BOTH),
+    (">|o @C@ | cat", RUN_BY_BOTH),
+    ("( >|o @C@ )", RUN_BY_BOTH),
+    ("{ >|o @C@; }", RUN_BY_BOTH),
+    ("echo $(>|o @C@)", RUN_BY_BOTH),
+    ("if true; then >|o @C@; fi", RUN_BY_BOTH),
+    ("if true; { true } >|o @C@", RUN_BY_ZSH),
+    ("bash -c '>|o @C@'", RUN_BY_BOTH),
+    ("bash -c '>| o @C@'", RUN_BY_BOTH),
+    ("bash -c '2>|o @C@'", RUN_BY_BOTH),
+    ("bash -c '>|/dev/null @C@'", RUN_BY_BOTH),
+    ("sh -c '>|o @C@'", RUN_BY_BOTH),
+    ('bash -c ">|o @C@"', RUN_BY_BOTH),
+    ("bash -c '2>/dev/null >|o @C@'", RUN_BY_BOTH),
+    ("eval '>|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '>|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '&>|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '&>| o @C@'", RUN_BY_BOTH),
+    ("zsh -c '>>|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '>>| o @C@'", RUN_BY_BOTH),
+    ("zsh -c '>&|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '&>>|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '>>&|o @C@'", RUN_BY_BOTH),
+    ("zsh -c '2>>|o @C@'", RUN_BY_BOTH),
+]
+
+A_BAR_REDIRECTION_AMONG_THE_WORDS = [
+    ("gh >|o pr merge 7", RUN_BY_BOTH),
+    ("gh >| o pr merge 7", RUN_BY_BOTH),
+    ("gh pr >|o merge 7", RUN_BY_BOTH),
+    ("gh pr >| o merge 7", RUN_BY_BOTH),
+    ("gh pr merge >|o 7", RUN_BY_BOTH),
+    ("gh pr merge >| o 7", RUN_BY_BOTH),
+    ("gh pr merge 7 >|o", RUN_BY_BOTH),
+    ("gh pr merge 7 >| o", RUN_BY_BOTH),
+    ("gh pr 2>|o merge 7", RUN_BY_BOTH),
+    ("gh>|o pr merge 7", RUN_BY_BOTH),
+    ("bash -c 'gh >| o pr merge 7'", RUN_BY_BOTH),
+    ("zsh -c 'gh >>| o pr merge 7'", RUN_BY_BOTH),
+    ("zsh -c 'gh &>| o pr merge 7'", RUN_BY_BOTH),
+]
+
 STILL_READ_WHERE_NO_SHELL_RUNS_IT = [
+    "echo x >| @C@",
+    "echo x \\>| @C@",
     "bash -c '2>/dev/null true' '@C@'",
     "bash -c '2>/dev/null' '@C@'",
     "bash '2>/dev/null' -c '@C@'",
@@ -323,11 +383,12 @@ NEVER_READ_AS_THE_COMMAND = [
 families = [("a form the issues name", NAMED, (MERGE, FORCE, SKIP)),
             ("a string opening on a redirection", A_STRING_OPENING_ON_A_REDIRECTION, (MERGE,)),
             ("a subscripted setting", A_SUBSCRIPTED_SETTING, (MERGE,)),
-            ("behind the word that closes a compound command", BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND, (MERGE,))]
+            ("behind the word that closes a compound command", BEHIND_THE_WORD_THAT_CLOSES_A_COMPOUND, (MERGE,)),
+            ("behind a redirection that ends on a bar", BEHIND_A_REDIRECTION_THAT_ENDS_ON_A_BAR, (MERGE, FORCE, SKIP)),
+            ("a redirection that ends on a bar among the command's words", A_BAR_REDIRECTION_AMONG_THE_WORDS, (MERGE,))]
+READ_ITSELF = (BEHIND_A_REDIRECTION_THAT_ENDS_ON_A_BAR, A_BAR_REDIRECTION_AMONG_THE_WORDS)
 
-for name in MEASURED:
-    row(name in SHELLS or name == "zsh", "%s is on this machine to run each form" % name,
-        "not found, so no form was run by it")
+print("shells\t%s" % " ".join(sorted(SHELLS)))
 for name, (path, as_measured) in sorted(SHELLS.items()):
     calls = ran(name, MERGE[0])
     row(calls == [MERGE[0]], "control: %s runs the stand in for a merge typed plainly" % name, "it logged %r" % (calls,))
@@ -352,6 +413,11 @@ for family, forms, markers in families:
     row(not [l for l in unread_by_the_reader if any(l == f.replace("@C@", m[0]) for f, _ in forms for m in markers)],
         "the reader reads the command in each of %d lines of %s" % (len(forms) * len(markers), family),
         "; ".join(l for l in unread_by_the_reader if any(l == f.replace("@C@", m[0]) for f, _ in forms for m in markers))[:900])
+not_read_itself = [form.replace("@C@", marker[0]) for family, forms, markers in families if forms in READ_ITSELF
+                   for form, claimed in forms for marker in markers
+                   if not reads(sw, form.replace("@C@", marker[0]), marker)]
+row(not not_read_itself, "behind a redirection that ends on a bar the command itself is read, with no mark standing in for it",
+    "%d not read, the first: %s" % (len(not_read_itself), "; ".join(not_read_itself[:6])))
 row(not hidden, "wherever bash or zsh runs the command, the reader reads it or says the line is unreadable",
     "%d hidden, the first: %s" % (len(hidden), "; ".join(hidden[:4])))
 row(not misclaimed, "each form runs in the shells its row says, on the versions the rows were measured on",
@@ -406,6 +472,8 @@ STILL_NAMED_AS_BEFORE = [
     ("if true; { true } ( gh pr merge 7 )", "} ( gh pr merge 7 )"),
     ('if [[ -n "" ]] { : } elif [[ -n x ]] ( gh pr merge 7 )', "} elif [[ -n x ]] ( gh pr merge 7 )"),
     ("if if true; then true; fi gh pr merge 7", "fi gh pr merge 7"),
+    ("find . -exec 'true &>| o cd sub ;' \\;", "'true ' &>'| o cd sub ;'"),
+    ("script -q /dev/null 'git >>| o commit --no-verify -m x'", "'git ' >>'| o commit --no-verify -m x'"),
 ]
 renamed = ["%s gives no record %r" % (line, before) for line, before in STILL_NAMED_AS_BEFORE if before not in rests(line)]
 row(not renamed, "the record a gate refuses by its name is given as before, in %d lines" % len(STILL_NAMED_AS_BEFORE),
@@ -418,8 +486,123 @@ answer("a group closed in front of a redirection alone makes no second record",
        rests("{ gh pr view 7; } 2>/dev/null"), ["gh pr view 7", "} 2>/dev/null"])
 answer("the split every caller is handed reads a subscripted word as it did",
        sw.split("A[1]=x gh pr merge 7"), ([], "A[1]=x gh pr merge 7"))
-answer("a cd behind the word that closes a compound command moves the commands after it",
-       [rec[0] for rec in records(sw, "if true; { true } cd /usr && gh pr merge 7")[0] if rec[7]], ["/usr"])
+
+
+def read_to_its_end(line):
+    try:
+        return "marked unreadable" if unreadable(sw, line) else "read as sure"
+    except RecursionError:
+        return "never read to its end"
+
+
+A_QUOTE_THAT_NEVER_CLOSES_IN_FRONT_OF_BUILTIN = [
+    "x | 'builtin cd sub",
+    "bash -c \"2>/dev/null 'builtin cd sub\"",
+    "bash -c \">| 'builtin cd sub\"",
+    "A[1]=x 'builtin cd sub",
+    "if true; { true } \"builtin cd sub",
+]
+unended = ["%s is %s" % (line, got) for line, got in
+           ((line, read_to_its_end(line)) for line in A_QUOTE_THAT_NEVER_CLOSES_IN_FRONT_OF_BUILTIN)
+           if got != "marked unreadable"]
+row(not unended, "a quote that never closes in front of builtin is marked unreadable, in %d lines"
+    % len(A_QUOTE_THAT_NEVER_CLOSES_IN_FRONT_OF_BUILTIN), "; ".join(unended))
+
+
+def placed(line):
+    found, code = records(sw, line)
+    folders = [rec[0] for rec in found if rec[7].startswith("gh\x1dpr\x1dmerge")]
+    named = code != 0 or any(len(rec) > 10 and rec[10].startswith(("S:", "M:")) for rec in found)
+    return (folders[0] if folders else None), named
+
+
+HERE, SUB, NOWHERE = "run", "sub", None
+READ_IN = {HERE: "", SUB: "sub"}
+A_CD_BOTH_SHELLS_MOVE_FOR = [
+    ("A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]+=x cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x B=2 cd sub; gh pr merge 7", SUB, SUB),
+    ("B=2 A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x B[2]=y cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x builtin cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x cd sub && gh pr merge 7", SUB, SUB),
+    ("if A[1]=x cd sub; then gh pr merge 7; fi", SUB, SUB),
+    ("{ A[1]=x cd sub; gh pr merge 7; }", SUB, SUB),
+    ("true && A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    ("time A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    ("! A[1]=x cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x cd -P sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x cd>/dev/null sub; gh pr merge 7", SUB, SUB),
+]
+A_CD_THE_READING_DOES_NOT_FOLLOW = [
+    ("A[1]=x noglob cd sub; gh pr merge 7", HERE, SUB),
+    ("A[1]=x nocorrect cd sub; gh pr merge 7", HERE, SUB),
+    ("A[1]=x command cd sub; gh pr merge 7", SUB, HERE),
+    ("A[1]=x eval cd sub; gh pr merge 7", SUB, SUB),
+    ("A[1]=x 2>/dev/null cd sub; gh pr merge 7", SUB, SUB),
+    ("noglob A[1]=x cd sub; gh pr merge 7", HERE, HERE),
+    ("nocorrect A[1]=x cd sub; gh pr merge 7", HERE, SUB),
+    ("A[1]=x builtin builtin cd sub; gh pr merge 7", SUB, SUB),
+    ("bash -c '2>/dev/null cd sub; gh pr merge 7'", SUB, SUB),
+    ("builtin A[1]=x cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("command A[1]=x cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("noglob A[1]=x B=2 cd sub; gh pr merge 7", HERE, HERE),
+    ("B=2 noglob A[1]=x cd sub; gh pr merge 7", HERE, HERE),
+    ("A[1]=x time cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("A[1]=x ! cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("A[1]=x if cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("if true; { true } cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if true; { true } builtin cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if true; { true } A[1]=x cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if true; { true } A=1 cd sub; gh pr merge 7", NOWHERE, SUB),
+    ("if true; { true } noglob A=1 cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("if true; { true } noglob A[1]=x cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("if true; { true } command cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("() { true } cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("until true; { true } cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("while true; { break } cd sub; gh pr merge 7", NOWHERE, HERE),
+    ("repeat 1 { true } cd sub; gh pr merge 7", HERE, NOWHERE),
+    ("for i in 1; { true } cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("{ true } cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("f() { true } cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("if true; then true; fi cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("for i in 1; do true; done cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("case x in x) true;; esac cd sub; gh pr merge 7", NOWHERE, NOWHERE),
+    ("if if true; then true; fi cd sub; gh pr merge 7", NOWHERE, SUB),
+    (">|o cd sub; gh pr merge 7", SUB, SUB),
+    ("bash -c '>|o cd sub; gh pr merge 7'", SUB, SUB),
+]
+A_CD_IN_FRONT_OF_A_MERGE = A_CD_BOTH_SHELLS_MOVE_FOR + A_CD_THE_READING_DOES_NOT_FOLLOW
+misplaced, misclaimed, placed_somewhere = [], [], 0
+for line, in_bash, in_zsh in A_CD_IN_FRONT_OF_A_MERGE:
+    folder, named = placed(line)
+    for name, (path, as_measured) in sorted(SHELLS.items()):
+        claimed = {"bash": in_bash, "zsh": in_zsh}[name]
+        where = (ran(name, line, "where") or [NOWHERE])[0]
+        if as_measured and where != claimed:
+            misclaimed.append("%s runs the merge of [%s] in %s, not %s" % (name, line, where, claimed))
+        if where is NOWHERE:
+            continue
+        placed_somewhere += 1
+        if folder != READ_IN[where] and not named:
+            misplaced.append("%s runs the merge of [%s] in %s and the reader places it in %r, with no change of folder named"
+                             % (name, line, where, folder))
+row(not misplaced, "wherever bash or zsh runs a merge behind a cd, in %d lines, the reader places it in the folder it "
+    "ran in or names a change of folder it does not follow" % len(A_CD_IN_FRONT_OF_A_MERGE),
+    "%d misplaced, the first: %s" % (len(misplaced), "; ".join(misplaced[:4])))
+row(not misclaimed, "each of those merges runs in the folder its row says, on the versions the rows were measured on",
+    "%d differ, the first: %s" % (len(misclaimed), "; ".join(misclaimed[:4])))
+row(placed_somewhere >= len(SHELLS) * 10, "control: the shells on this machine ran the merge behind a cd in several lines",
+    "only %d runs across %d shells, so the rows above compared the reader with nothing" % (placed_somewhere, len(SHELLS)))
+answer("a cd behind a subscripted setting moves the commands after it only where both shells move, in %d lines of %d"
+       % (len(A_CD_BOTH_SHELLS_MOVE_FOR), len(A_CD_IN_FRONT_OF_A_MERGE)),
+       [line for line, _, _ in A_CD_IN_FRONT_OF_A_MERGE if placed(line)[0] == "sub"],
+       [line for line, _, _ in A_CD_BOTH_SHELLS_MOVE_FOR])
+answer("a cd behind the word that closes a compound command moves no command after it, and is named as a change of "
+       "folder the reading does not follow",
+       placed("if true; { true } cd /usr && gh pr merge 7"), ("", True))
+answer("control: a merge behind no cd is placed in the session's folder with no change of folder named",
+       (placed("gh pr merge 7"), placed("A[1]=x gh pr merge 7"), placed(">|o gh pr merge 7")), (("", False),) * 3)
 answer("a cd behind a subscripted setting moves the commands after it",
        [rec[0] for rec in records(sw, "A[1]=x cd /usr && gh pr merge 7")[0] if rec[7]], ["/usr"])
 answer("a caller that keeps a word that adds as the command's name keeps a subscripted one too",
@@ -521,6 +704,9 @@ GROWS = [
     ("many lines of a group and then a subshell", lambda n: "if true; { true } ( true )\n" * n, 400),
     ("a group and then a subshell, one inside another", lambda n: "if true; { true } ( " * n + " )" * n, 400),
     ("many commands each behind a subscripted setting", lambda n: "A[1]=x true\n" * n, 400),
+    ("many lines of a cd behind a subscripted setting", lambda n: "A[1]=x cd sub\n" * n, 400),
+    ("many commands each behind a redirection that ends on a bar", lambda n: ">|o true\n" * n, 400),
+    ("one command of many redirections that end on a bar", lambda n: "true " + ">|o " * n, 2000),
 ]
 for what, text_of, n in GROWS:
     small, big = least_pair(read_time(text_of(n)), read_time(text_of(4 * n)))
@@ -531,11 +717,21 @@ PY
 rows_rc=$?
 if [ "$rows_rc" -eq 0 ]; then pass; else fail "the comparison did not run to its end: python exited $rows_rc: $(tail -3 "$WORK/rows-err.txt" | tr '\n' ' ')"; fi
 rows=0
+shells_read=""
 while IFS=$'\t' read -r verdict what why; do
   [ -n "$verdict" ] || continue
+  if [ "$verdict" = shells ]; then shells_read="$what"; continue; fi
   rows=$((rows + 1))
   if [ "$verdict" = ok ]; then pass; else fail "$what ($why)"; fi
 done < "$WORK/rows.tsv"
+case " $shells_read " in
+  *" bash "*) pass ;;
+  *) fail "no bash was found on this machine, so no form was measured against a shell" ;;
+esac
+case " $shells_read " in
+  *" zsh "*) ;;
+  *) echo "SUITE-PART-UNMEASURED what zsh runs of each form, because there is no zsh on this machine: the forms only zsh runs were compared with no shell, and the others with bash alone" ;;
+esac
 if [ "$rows" -ge 40 ]; then pass; else fail "the comparison printed only $rows rows of the 40 or more it makes"; fi
 
 echo "hidden forms: an agent's commit that skips its hooks and its force push, at the two gates (#5132, #5153)"
@@ -548,7 +744,7 @@ print(json.dumps({"session_id": "s-5132", "transcript_path": "/tmp/s-5132.jsonl"
                   "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]},
                   "tool_use_id": "toolu_01", "agent_id": "a1b2c3d4", "agent_type": "general-purpose"}))
 ' "$2")"
-  printf '%s' "$payload" | bash "$HOOK_DIR/$1" >/dev/null 2>&1
+  AGENT_WAS_TOLD="$(printf '%s' "$payload" | bash "$HOOK_DIR/$1" 2>&1)"
 }
 agent_refused() {
   agent_asks "$1" "$2"; local rc=$?
@@ -556,7 +752,7 @@ agent_refused() {
 }
 agent_allowed() {
   agent_asks "$1" "$2"; local rc=$?
-  if [ "$rc" -eq 0 ]; then pass; else fail "control: $1 answered an agent's [$2] with exit $rc, not 0"; fi
+  if [ "$rc" -eq 0 ]; then pass; else fail "control: $1 answered an agent's [$2] with exit $rc, not 0: $(printf '%s' "$AGENT_WAS_TOLD" | head -c 400 | tr '\n' ' ')"; fi
 }
 
 SKIPS='git commit --no-verify -m x'
@@ -577,6 +773,14 @@ HIDING_FORMS=(
   'if true; { true } ( @C@ )'
   'if [[ -n "" ]] { : } elif [[ -n x ]] ( @C@ )'
   'if true; { true } @C@'
+  '>|o @C@'
+  '>| o @C@'
+  "bash -c '>|o @C@'"
+  "bash -c '2>|o @C@'"
+  "zsh -c '&>|o @C@'"
+  "zsh -c '>>|o @C@'"
+  'A[1]=x >|o @C@'
+  'if true; { true } >|o @C@'
 )
 for form in "${HIDING_FORMS[@]}"; do
   agent_refused no-verify-gate.sh "${form//@C@/$SKIPS}"
@@ -614,6 +818,9 @@ MERGING_FORMS=(
   'if true; { true } ( @C@ )'
   'if [[ -n "" ]] { : } elif [[ -n x ]] ( @C@ )'
   'if true; { true } @C@'
+  '>|o @C@'
+  "bash -c '>|o @C@'"
+  "zsh -c '&>| o @C@'"
 )
 for form in "${MERGING_FORMS[@]}"; do
   if mt_is_pr_merge "${form//@C@/$MERGES}" "$FEAT"; then pass; else fail "the merge gates' reader did not read a merge in [${form//@C@/$MERGES}]"; fi
@@ -635,5 +842,44 @@ for g in $merge_gates; do
   done
 done
 if [ "$refusing" -ge 1 ]; then pass; else fail "control: no merge gate refused the merge typed plainly in this world, so no form was compared with it"; fi
+
+echo "hidden forms: the folder the merge gates judge a merge in, behind a cd in these forms (#5132)"
+
+mkdir -p "$FEAT/sub"
+judged_in() {  # $1 = command ; prints sub, session or nowhere
+  local dir
+  dir="$(mt_repo_dir "$1" "$FEAT")" || { printf 'nowhere'; return 0; }
+  case "$dir" in */sub) printf 'sub' ;; *) printf 'session' ;; esac
+}
+judged() {  # $1 = command, $2 = the answer wanted, $3 = one it may also be, or nothing
+  local got
+  got="$(judged_in "$1")"
+  if [ "$got" = "$2" ] || [ "$got" = "${3:-$2}" ]; then pass; else fail "the merge gates judge the merge of [$1] in [$got], not [$2${3:+ or $3}]"; fi
+}
+judged 'cd sub; gh pr merge 7' sub
+judged 'gh pr merge 7' session
+judged 'A[1]=x cd sub; gh pr merge 7' sub
+judged 'B=2 A[1]=x builtin cd sub && gh pr merge 7' sub
+NO_SHELL_MOVES=(
+  'noglob A[1]=x cd sub; gh pr merge 7'
+  '() { true } cd sub; gh pr merge 7'
+  'until true; { true } cd sub; gh pr merge 7'
+  'while true; { break } cd sub; gh pr merge 7'
+  'if true; { true } noglob A=1 cd sub; gh pr merge 7'
+  'builtin A[1]=x cd sub; gh pr merge 7'
+  'A[1]=x time cd sub; gh pr merge 7'
+  'repeat 1 { true } cd sub; gh pr merge 7'
+)
+for c in "${NO_SHELL_MOVES[@]}"; do judged "$c" session nowhere; done
+A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW=(
+  'if true; { true } cd sub; gh pr merge 7'
+  'if true; { true } A[1]=x cd sub; gh pr merge 7'
+  'A[1]=x noglob cd sub; gh pr merge 7'
+  'A[1]=x command cd sub; gh pr merge 7'
+  '>|o cd sub; gh pr merge 7'
+  "bash -c '2>/dev/null cd sub; gh pr merge 7'"
+  "bash -c '>|o cd sub; gh pr merge 7'"
+)
+for c in "${A_SHELL_MOVES_AND_THE_READING_DOES_NOT_FOLLOW[@]}"; do judged "$c" nowhere; done
 
 mpr_harness_result

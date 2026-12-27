@@ -9507,7 +9507,7 @@ the file.
 
 ### A command behind a redirection, a subscripted setting or a word that closes a compound command
 
-The reader missed a command written three ways, so a gate that reads through it was silent on a
+The reader missed a command written four ways, so a gate that reads through it was silent on a
 merge, a force push or a commit that skips its hooks (#5132, #5153). Each was run under bash
 3.2.57 and zsh 5.9 with stand ins for `gh` and `git` that record their words and run nothing.
 
@@ -9528,25 +9528,43 @@ merge, a force push or a commit that skips its hooks (#5132, #5153). Each was ru
 - **A command behind a word that closes a compound command.** zsh runs `if true; { true } gh pr
   merge 7`, `if true; { true } ( gh pr merge 7 )` and `if [[ -n "" ]] { : } elif [[ -n x ]] ( gh
   pr merge 7 )`. The reader took `}` for the command's name.
+- **A command behind a redirection that ends on a bar.** `>|o gh pr merge 7` writes over `o` and
+  runs the merge in both shells, and so do `2>|o` and `>| o`; zsh has `&>|`, `>>|`, `>&|`, `&>>|`
+  and `>>&|` as well. The reader cut the line at the bar as it cuts a pipe, which left a command
+  named for the file (`o gh pr merge 7`). That cut and its records stay, and the command as typed
+  is read as well, the way a command holding a brace is (`_bar_ends_a_redirection`). A `-c`
+  string and a wrapper's words are read behind such a redirection too
+  (`REDIRECT_WORD_TO_ITS_BAR`), beside the reading of before.
 
-For the last two, the command's first record stays exactly what it was, named for the setting or
+For the two in the middle, the command's first record stays exactly what it was, named for the setting or
 the closing word, and the command behind it is a second record right after it
 (`_command_behind_what_names_it`). The commands of a subshell behind a closing word are read as a
 command line of their own and follow it (`_subshell_behind_a_closer`). So a gate that refused such
 a line by that name still does: the merge gates refuse each as a merge handed to a program no gate
 reads (#5432), measured before and after. A gate that judges the command now sees it:
-`no-verify-gate.sh` and `amend-force-push-gate.sh` passed all three forms and now refuse them. A
-`cd` behind a subscripted setting or a closing word moves the commands after it, as both shells
-do. A caller that keeps a word that adds as the command's name (the Slack drafts gate,
-`ADDS_NAME`) is given no second record.
+`no-verify-gate.sh` and `amend-force-push-gate.sh` passed all four forms and now refuse them. A
+caller that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is
+given no second record and no command as typed.
 
-What keeps it true is `test-shell-words-hidden-forms.sh`: 157 written forms of the three, each
+A `cd` behind a subscripted setting moves the commands after it only where bash and zsh both
+move: `cd` or `builtin cd` right behind the settings, with any reserved word in front of them
+(`A[1]=x cd sub`, `time A[1]=x B=2 builtin cd sub`). The shells part ways on every other one.
+zsh alone moves for `A[1]=x noglob cd sub` and for a `cd` behind a closing word (`if true; {
+true } cd sub`), bash alone for `A[1]=x command cd sub`, and neither for `noglob A[1]=x cd sub`.
+The reading follows none of those and names each as a change of folder it does not follow, so
+`lib/merge-target.sh` places none of that command's merges, in the session's folder or anywhere
+else.
+
+What keeps it true is `test-shell-words-hidden-forms.sh`: 205 written forms of the four, each
 with the shells that run it, and every one run under the bash and zsh this machine has, under a
-time limit. A form a shell ran its command from that the reader neither
+time limit. With no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
+runs are then compared with no shell. Fifty lines of a merge behind a `cd` are run the same way
+with a stand in that records its folder: the reader must place the merge where each shell ran it
+or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
 row says, where the shells are the versions measured. It also holds the records a gate refuses by
 name, the lines no shell runs and the lines that only look like these forms, the reader's time on
-a text four times as long (nine shapes), and each form at `no-verify-gate.sh`,
+a text four times as long (fifteen shapes), and each form at `no-verify-gate.sh`,
 `amend-force-push-gate.sh` and every merge gate.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
@@ -9560,9 +9578,11 @@ reads differently. Over 150,000 made up lines that put the forms together with w
 subshells and each other (one seed), nothing given before is missing for either caller.
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
-(`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), and a
-subscripted name a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`;
-the reader gives the setting as written).
+(`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
+`>!` with a blank behind it (`>! o gh pr merge 7`, where bash runs `o`), and a subscripted name
+a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`; the reader gives
+the setting as written). Not placed still: a merge behind `A[1;2]=x cd sub`, which bash moves
+for and the reader reads in the session's folder with no change of folder named, as before.
 
 ### Gates that ask the reader which lines it is unsure of
 
