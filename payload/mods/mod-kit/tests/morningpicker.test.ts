@@ -73,26 +73,46 @@ test('the answer that ticks none says it means none of the rows, and one given b
   expect(noneLabel(3, 'keep each as built')).toBe('None of these: keep each as built')
   expect(noneLabel(1, 'keep it as built')).toBe('None: keep it as built')
   const none = noneLabel(2, 'hold each one')
-  expect(rowsTicked(['3.1 Merge #41 (Recommended)', none])).toEqual({ rows: ['3.1 Merge #41'], mixed: true })
-  expect(rowsTicked([`${none} (Recommended)`])).toEqual({ rows: [], mixed: false })
-  expect(rowsTicked(['3.1 Merge #41', '3.2 Merge #42'])).toEqual({ rows: ['3.1 Merge #41', '3.2 Merge #42'], mixed: false })
+  const NAMES = ['3.1 Merge #41', '3.2 Merge #42', 'None: of the old flags are removed']
+  expect(rowsTicked(NAMES, ['3.1 Merge #41 (Recommended)', none])).toEqual({ rows: ['3.1 Merge #41'], mixed: true })
+  expect(rowsTicked(NAMES, [`${none} (Recommended)`])).toEqual({ rows: [], mixed: false })
+  expect(rowsTicked(NAMES, ['3.1 Merge #41', '3.2 Merge #42'])).toEqual({ rows: ['3.1 Merge #41', '3.2 Merge #42'], mixed: false })
+  expect(rowsTicked(NAMES, ['None: of the old flags are removed (Recommended)'])).toEqual({ rows: ['None: of the old flags are removed'], mixed: false })
+  expect(rowsTicked(NAMES, ['None: of the old flags are removed', none])).toEqual({ rows: ['None: of the old flags are removed'], mixed: true })
 })
 
 test('a None ticked beside rows is settled by one question that names the rows and takes one answer (#5794)', () => {
+  const NAMES = ['3.1 Merge #41', '3.2 Merge #42']
   const of = { ...MERGE, options: MERGE.options.map(o => (o.label.startsWith('None') ? { ...o, description: 'Nothing is merged.' } : o)) }
-  const settle = settleQuestion(of, ['3.1 Merge #41', '3.2 Merge #42'])
+  const settle = settleQuestion(of, NAMES, NAMES)
   expect(settle).toEqual({
     question: 'You ticked None as well as the 2 rows below, so nothing is recorded yet. Which did you mean?\n\n3.1 Merge #41\n3.2 Merge #42',
     header: 'Morning',
     multiSelect: false,
     options: [
-      { label: TICKED_ONLY, description: 'Each row named above, and no other.' },
+      { label: TICKED_ONLY, description: 'Each row named above is ticked, and no other.' },
       { label: NONE_OF_THEM, description: 'Nothing is merged.' },
     ],
   })
-  expect(settleQuestion(of, ['3.1 Merge #41']).question).toContain('as well as the row below')
+  expect(settleQuestion(of, NAMES, ['3.1 Merge #41']).question).toContain('as well as the row below')
+  expect(settleQuestion(of, NAMES, ['3.1 Merge #41'], ['3.1: ticked records "Yes".', '3.2: ticked records "No".']).question).toBe('You ticked None as well as the row below, so nothing is recorded yet. Which did you mean?\n\n3.1 Merge #41\n\n3.1: ticked records "Yes".\n3.2: ticked records "No".')
+  const odd = { ...of, options: [{ label: 'None: of the old flags are removed', description: 'You get: tidier code' }, ...of.options.slice(2)] }
+  expect(settleQuestion(odd, ['None: of the old flags are removed'], ['None: of the old flags are removed']).options[1]?.description).toBe('Nothing is merged.')
   expect(askFault({ questions: [settle] })).toBeUndefined()
   expect(ticksIn(settle, { [settle.question]: `${TICKED_ONLY}, ${NONE_OF_THEM}` }).state).toBe('typed')
+})
+
+test('a label holding a double quote is read as that label however the dialog writes the quote inside the outer ones: escaped, doubled or as it is (#5720)', () => {
+  const BOTH = '3.8 Say "yes, please" once'
+  const QUOTED = '3.9 Fix "carries on" line'
+  const of = q('Tick each to have looked into now.', [BOTH, QUOTED, '3.7 Plain', 'None of these: leave each as reported'])
+  const read = (given: unknown) => ticksIn(of, { [of.question]: given })
+  for (const said of [(l: string) => `"${l.replaceAll('"', '\\"')}"`, (l: string) => `"${l.replaceAll('"', '""')}"`, (l: string) => `"${l}"`]) {
+    expect(read(said(BOTH))).toEqual({ state: 'picked', labels: [BOTH] })
+    expect(read(`3.7 Plain, ${said(QUOTED)}, ${said(BOTH)}`)).toEqual({ state: 'picked', labels: [BOTH, QUOTED, '3.7 Plain'] })
+    expect(read([said(BOTH), '3.7 Plain'])).toEqual({ state: 'picked', labels: [BOTH, '3.7 Plain'] })
+    expect(read(`${said(BOTH)}, and tell me more`).state).toBe('typed')
+  }
 })
 
 test('a question with no answer is unanswered, and words that are not its labels are words Dan typed, never a tick', () => {

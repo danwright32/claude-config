@@ -1,4 +1,3 @@
-
 // A slash, a colon, a backslash or a control character, which would make a folder or a broken name.
 const UNSAFE = /[/\\:\u0000-\u001f\u007f]/g
 const clean = (s: string) => s.replace(UNSAFE, ' ').replace(/\s+/g, ' ').trim()

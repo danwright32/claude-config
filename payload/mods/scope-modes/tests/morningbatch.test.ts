@@ -274,3 +274,13 @@ test('None ticked beside rows is settled by one question whose two answers are r
   expect(read(NONE_OF_THEM)).toEqual({ ticked: [], left: ['4.1', '4.2', '4.3'] })
   expect(askFault({ questions: settle.questions, metadata: settle.metadata })).toBeUndefined()
 })
+
+test('the question that settles a None ticked beside rows says what each question from the night records, ticked and unticked (#5123)', () => {
+  const night = (k: number, yes: string, no: string): TickRow => ({ n: `3.${k}`, kind: 'look', says: `Whether to keep flag ${k}`, recommend: false, yes, no })
+  const kept = first([night(1, 'Keep it', 'Drop it'), night(2, 'Yes', 'No'), { n: '7.1', kind: 'look', says: 'Two scheduled runs failed overnight', recommend: false }])
+  const settle = settling(kept, ['3.1', '7.1'])
+  expect(settle.questions[0].question).toBe('You ticked None as well as the 2 rows below, so nothing is recorded yet. Which did you mean?\n\n3.1 Whether to keep flag 1\n7.1 Two scheduled runs failed overnight\n\n3.1: ticked records "Keep it", unticked "Drop it".\n3.2: ticked records "Yes", unticked "No".')
+  const long = 'Keep the flag on for every session until the new reader has run for a whole week, then take it out with the code behind it'
+  const wide = settling(first([1, 2, 3].map(k => ({ ...night(k, `${long}, ${k}`, `Drop it: ${long}`), says: `Whether to keep the flag that turns the new reader on for session ${k}` }))), ['3.1', '3.2', '3.3'])
+  expect(askFault({ questions: wide.questions, metadata: wide.metadata })).toBeUndefined()
+})

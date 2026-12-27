@@ -13,7 +13,7 @@ export type SettledRow = { n: string; says: string; does: boolean; answer?: stri
 export type HisWords = { said: readonly string[]; interview: boolean }
 export type TickRow = { n: string; kind: RowKind; says: string; recommend: boolean; pr?: number; control?: string; workCount?: boolean; yes?: string; no?: string; fact?: boolean; of?: string }
 export type WaitingRow = { n: string; says: string; on: string }
-export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string> }
+export type Offered = { required: ReadonlyMap<string, readonly string[] | undefined>; built?: ReadonlySet<string>; put?: ReadonlySet<string>; facts?: ReadonlySet<string>; hisQuestions?: ReadonlySet<string> }
 export type AskedMorning = MorningCall & { rows: TickRow[]; before?: boolean; settles?: string[] }
 export type KeptMorning = AskedMorning & { id: string; later: AskedMorning[] }
 
@@ -56,7 +56,7 @@ export const rowsOf = (input: Record<string, unknown>, offered: Offered, his: Hi
     if (merge && !(typeof r.pr === 'number' && Number.isInteger(r.pr) && r.pr > 0 && oneLine(r.control, 80) && typeof r.workCount === 'boolean'))
       faults.push(`row ${n}, a merge, needs "pr" (its number), "control" (the control it changes, in a few words) and "workCount" (whether it also needs the work MacBook count)`)
     const noted = n.startsWith('3.')
-    const alreadyHis = offered.put?.has(n) === true || offered.built?.has(n) === true || (noted && his.interview)
+    const alreadyHis = offered.put?.has(n) === true || offered.built?.has(n) === true || offered.hisQuestions?.has(n) === true || (noted && his.interview)
     if (r.waitsOn !== undefined && r.needs === undefined && !alreadyHis) {
       if (!n.startsWith('8.')) faults.push(`row ${n} gives "waitsOn", which only a parked row (8.n) takes`)
       else if (!oneLine(r.waitsOn, SAYS_MAX)) faults.push(`row ${n} needs "waitsOn" in one plain line of at most ${SAYS_MAX} characters: what it waits on that has not happened yet`)
@@ -208,9 +208,12 @@ export const keptOf = (id: string, pickers: readonly AskedMorning[]): KeptMornin
 
 export const rowsLeft = (kept: KeptMorning): TickRow[] => [kept, ...kept.later].flatMap(p => p.rows)
 
+const RECORDS_MAX = 70
+const settleRecords = (r: TickRow): string[] => (r.yes !== undefined && r.no !== undefined ? [`${r.n}: ticked records "${clip(r.yes, RECORDS_MAX)}", unticked "${clip(r.no, RECORDS_MAX)}".`] : [])
+
 export const settling = (kept: KeptMorning, ticked: readonly string[]): KeptMorning => ({
   ...kept,
-  questions: [settleQuestion(kept.questions[0], kept.rows.filter(r => ticked.includes(r.n)).map(tickLabel))],
+  questions: [settleQuestion(kept.questions[0], kept.rows.map(tickLabel), kept.rows.filter(r => ticked.includes(r.n)).map(tickLabel), kept.rows.flatMap(settleRecords))],
   settles: [...ticked],
 })
 
@@ -220,7 +223,7 @@ export const tickedIn = (kept: KeptMorning, answers: unknown): Ticked => {
   const t = ticksIn(kept.questions[0], answers)
   if (t.state === 'unanswered') return { open: 'unanswered' }
   if (t.state === 'typed') return { open: 'typed', words: t.words }
-  const { rows, mixed } = rowsTicked(t.labels)
+  const { rows, mixed } = rowsTicked(kept.rows.map(tickLabel), t.labels)
   const ticked = kept.settles === undefined ? kept.rows.filter(r => rows.includes(tickLabel(r))).map(r => r.n) : t.labels[0] === TICKED_ONLY ? kept.settles : []
   if (mixed) return { open: 'mixed', ticked }
   return { ticked, left: kept.rows.map(r => r.n).filter(n => !ticked.includes(n)) }

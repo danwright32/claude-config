@@ -93,7 +93,7 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
 export const batchOf = (x: { id: string; at: string; session: string; rows: readonly BatchRow[]; recommended: readonly string[]; why: string; left?: LeftRows; settles?: readonly string[] }): Batch => {
   const { form, question: asks } = batchQuestion(x.rows, x.recommended, x.why, x.left)
   const names = namesOf(x.rows)
-  const question = x.settles === undefined ? asks : settleQuestion(asks, x.settles.map(id => names.get(id) ?? id))
+  const question = x.settles === undefined ? asks : settleQuestion(asks, [...names.values()], x.settles.map(id => names.get(id) ?? id))
   return { v: BATCH_FORMAT, id: x.id, at: x.at, session: x.session, form, rows: [...x.rows], recommended: [...x.recommended], ...(x.left !== undefined ? { left: { ids: [...x.left.ids], bigger: [...x.left.bigger] } } : {}), ...(x.settles !== undefined ? { settles: [...x.settles] } : {}), why: x.why, question }
 }
 
@@ -115,8 +115,8 @@ export const batchChoices = (b: Batch, ticks: Ticks): BatchChoice => {
     if (plain[0] === CHOOSE) return { none: 'choose' }
     return all(plain[0] === keepAll(n) ? [] : b.recommended)
   }
-  const { rows, mixed } = rowsTicked(ticks.labels)
   const names = namesOf(b.rows)
+  const { rows, mixed } = rowsTicked([...names.values()], ticks.labels)
   const ticked = b.rows.filter(r => rows.includes(names.get(r.id) ?? '')).map(r => r.id)
   return mixed ? { none: 'mixed', ticked } : all(ticked)
 }

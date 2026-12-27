@@ -2757,9 +2757,12 @@ filing itself and says which it left (#5715).
   the next, for as long as this session's process keeps them. Typed words record nothing and hand the
   same picker back. None ticked beside a row records nothing and hands back one question of two answers,
   "Only what I ticked" and "None of them", which settles it (#5794; `settleQuestion` in
-  `mod-kit/morningpicker.ts`, which the bigger is better guard's batch asks from too). The dialog puts
-  a label holding a comma or a double quote in double quotes, as JSON writes a string, and the shared
-  reader takes it either way (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
+  `mod-kit/morningpicker.ts`, which the bigger is better guard's batch asks from too). It names what each
+  3.n row of the picker records ticked and unticked. None is told as the one option of the question that is
+  no row's, never by its first words. The dialog puts
+  a label holding a comma in double quotes. That is the only case seen in real answers (8 of 1,985 recorded
+  over 25 days to 2026-12-26); how it writes a double quote inside a label has not been seen, so the shared
+  reader takes that one escaped with a backslash, doubled or left as it is (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
   with his next message, as any picker still waiting at a turn end does. The tool called with nothing
   hands back the picker still to ask. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
@@ -2781,7 +2784,10 @@ filing itself and says which it left (#5715).
   Rows an earlier morning in the same session still had waiting are asked after the later morning's own,
   in pickers that say "Still waiting from before", whether or not the later morning has a row. Each row
   carries the morning it was built for (`of`), so an answer to one morning's 4.1 neither marks nor settles
-  another's. An answer moves the pickers on only where the one answered is still the one kept, so a set built
+  another's. A row of theirs he leaves unticked is named with its words, as a ticked one is. A question from the
+  night that was built into a picker or put to him in its own stays his for as long as it keeps its number:
+  a later morning that offers it again asks it, whatever is said of it, and never settles it.
+  An answer moves the pickers on only where the one answered is still the one kept, so a set built
   while a dialog was open is not lost.
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and

@@ -116,3 +116,14 @@ test('a batch settling a None ticked beside rows asks one question of two answer
   expect(readBatch(JSON.parse(JSON.stringify(b)))).toEqual(b)
   for (const settles of [[], ['t9'], 'x']) expect(readBatch({ ...b, settles })).toBeUndefined()
 })
+
+test('a job whose name begins as the answer that ticks none does is read as that job, and None as the question\'s own answer (#5794)', () => {
+  const named = [{ ...row(1), job: 'none: of the old flags are removed' }, row(2)]
+  const b = batchOf({ id: 'b1', at: '2026-12-06T12:00:00.000Z', session: 's1', rows: named, recommended: [], why: 'Each was a small fix.' })
+  const NAME = 'None: of the old flags are removed'
+  expect(answered(b, NAME)).toEqual({ chose: { t1: 'bigger', t2: 'keep' } })
+  expect(answered(b, [NAME, 'Making report 2 faster'])).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
+  expect(answered(b, 'None of these: keep each as built (Recommended)')).toEqual({ chose: { t1: 'keep', t2: 'keep' } })
+  expect(answered(b, ['None of these: keep each as built (Recommended)', NAME])).toEqual({ none: 'mixed', ticked: ['t1'] })
+  expect(batchOf({ ...b, settles: ['t1'] }).question.options.map(o => o.description)).toEqual(['The row named above is ticked, and no other.', 'No bigger version is built.'])
+})

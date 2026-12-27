@@ -44,6 +44,7 @@ const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as cons
 let morningRows: Offered | undefined
 let morningKey: string | undefined
 const keysGiven = new Set<string>()
+const hisQuestions = new Set<string>()
 const isOfThisMorning = (r: TickRow): boolean => morningRows === undefined || (morningKey !== undefined && r.of === morningKey)
 const isNumberedHere = (r: TickRow): boolean => isNoted(r) && r.of !== undefined && keysGiven.has(r.of)
 const nowPut = (rows: readonly string[]) => {
@@ -61,8 +62,11 @@ const putSaidOf = (built: ReadonlySet<string>, named: readonly string[] = []): s
   const one = put.length === 1
   return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
 }
-export const askedAlone = (questions: unknown) =>
-  nowPut((Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined))
+export const askedAlone = (questions: unknown) => {
+  const asked = (Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined)
+  for (const n of asked) if (morningRows?.required.has(n)) hisQuestions.add(n)
+  nowPut(asked)
+}
 export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
 export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
   const required = new Map<string, readonly string[] | undefined>()
@@ -283,7 +287,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     if (morningRows !== undefined) return { deny: 'No row of this morning is left to ask Dan.' }
   }
   if (morningRows === undefined) return { deny: withLeftOut('There is no morning to ask about in this session: sleep mode handed it no rows.') }
-  const read = rowsOf(input, { ...morningRows, built }, await io.his())
+  const read = rowsOf(input, { ...morningRows, built, hisQuestions }, await io.his())
   if ('problem' in read) return { deny: withLeftOut(read.problem) }
   const putSaid = putSaidOf(built, [...read.rows, ...read.settled, ...read.waiting].map(r => r.n).concat(read.alone))
   const key = morningKey ?? id
@@ -323,6 +327,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   }
   await $.state.set(morningPickerRef, kept as never)
   nowFacts(today)
+  for (const r of today.filter(isNoted)) hisQuestions.add(r.n)
   const settledToo = await settle()
   const count = pickers.length
   const older = pickers.filter(p => p.before)
@@ -387,16 +392,17 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   const ticked = done.filter(r => t.ticked.includes(r.n))
   const left = done.filter(r => !t.ticked.includes(r.n))
   const next = stands ? keptOf(kept.id, kept.later) : now
+  const named = (r: TickRow): string => (kept.before ? `${r.n} (${r.says})` : r.n)
   const shown = [
     ticked.some(r => !isNoted(r)) ? `Ticked: ${ticked.filter(r => !isNoted(r)).map(r => `${r.n} (${r.says})`).join('; ')}.` : '',
-    left.some(r => !isNoted(r)) ? `Left unticked: ${listOf(left.filter(r => !isNoted(r)).map(r => r.n))}.` : '',
+    left.some(r => !isNoted(r)) ? `Left unticked: ${listOf(left.filter(r => !isNoted(r)).map(named))}.` : '',
   ].filter(Boolean)
   if (shown.length) told.push(shown.join(' '))
   if (ticked.length) said.push(`Dan ticked ${ticked.map(r => `${r.n} (${r.says})`).join('; ')}. Do ${ticked.length === 1 ? 'it' : 'each'} ${next === undefined ? 'now' : 'once he has answered the pickers left'}, checking first that it is still needed.`)
   const chosen = left.filter(r => isNoted(r) && r.no !== undefined)
   const dropped = left.filter(r => !chosen.includes(r))
-  if (chosen.length) said.push(`Dan left ${chosen.map(r => `${r.n} unticked, which is his answer "${r.no}"`).join('; ')}: go by ${chosen.length === 1 ? 'it' : 'each'}.`)
-  if (dropped.length) said.push(`Dan left ${listOf(dropped.map(r => r.n))} unticked: ${dropped.length === 1 ? 'do not do it' : 'do none of them'}.`)
+  if (chosen.length) said.push(`Dan left ${chosen.map(r => `${named(r)} unticked, which is his answer "${r.no}"`).join('; ')}: go by ${chosen.length === 1 ? 'it' : 'each'}.`)
+  if (dropped.length) said.push(`Dan left ${listOf(dropped.map(named))} unticked: ${dropped.length === 1 ? 'do not do it' : 'do none of them'}.`)
   if (stands) {
     await $.state.set(morningPickerRef, (next ?? null) as never)
     const closed = new Set(done.filter(r => isOfThisMorning(r) || isNumberedHere(r)).map(r => r.n))

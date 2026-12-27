@@ -210,7 +210,8 @@ test("a later morning's pickers carry an earlier morning's waiting rows as picke
   expect(two.questions[0]?.question).toContain('Still waiting from before: 4.1.')
   expect(two.questions[0]?.options.map(o => o.label)).toEqual(['None: run nothing (Recommended)', '4.1 Merge pull request 4601'])
   answers[String(two.questions[0]?.question)] = 'None: run nothing (Recommended)'
-  expect((await askPicker($, two, 'q2')).context?.join('\n')).toContain('Dan left 4.1 unticked: do not do it.')
+  expect((await askPicker($, two, 'q2')).context?.join('\n')).toContain('Dan left 4.1 (Merge pull request 4601) unticked: do not do it.')
+  expect(w.drawn.at(-1)).toBe('Left unticked: 4.1 (Merge pull request 4601).')
   expect((await tool4561($, {}, 'm3')).deny).toBe('No row of this morning is left to ask Dan.')
 })
 
@@ -447,6 +448,41 @@ const FLAG_BODY = ['The bug.', '', '## Open questions', '', '- [ ] Keep the old 
 const FLAG_NOTE = noted4561({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it'] })
 const FLAG_ROW = { n: '3.1', kind: 'look', says: 'Whether to keep the old flag', recommend: true, yes: 'Keep it', no: 'Drop it' }
 const flagRecords = (w: { files: Record<string, unknown> }) => Object.entries(w.files).filter(([path]) => path.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(String(text)) as { answer: string; how?: string })
+
+const FLAG_G1 = `${FLAG_NOTE.replace('"g0"', '"g1"')}\n`
+for (const { how, closes } of [
+  { how: 'closed', closes: true },
+  { how: 'built into a later picker and never shown', closes: false },
+])
+  test(`a question from the night that was ${how} is still his when the next morning offers it, and never settled without him (#5123)`, withDeps, async ($, on) => {
+    const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${FLAG_NOTE}\n` } })
+    await start($ as never, clock)
+    await nightEnds($, w as never, clock, 'g0', closes ? [] : [4601])
+    const built = inputIn(await tool4561($, { rows: [...(closes ? [] : [DO('4.1', 4601)]), { ...FLAG_ROW, needs: 'design' }] }, 'm1'))
+    if (closes) expect((await askPicker($, built, 'q1')).context?.join('\n')).toContain('still owed to him')
+    w.files[NOTES.replace('g0', 'g1')] = FLAG_G1
+    await nightEnds($, w as never, clock, 'g1', [])
+    expect((await tool4561($, {}, 'm2')).result).toContain('3.1 still waits')
+    const named = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, answer: 'Drop it' }] }, 'm3')
+    expect(named.result).not.toContain('settled on your own recommendation')
+    expect(named.result).not.toContain('was put to Dan already')
+    expect(inputIn(named).questions[0]?.options.map(o => o.label).join()).toContain('3.1 Whether to keep the old flag')
+    expect(flagRecords(w)).toEqual([])
+  })
+
+test('a question asked alone and closed is still his when the next morning offers it (#5123)', withDeps, async ($, on) => {
+  const note = noted4561({ repo: 'o/r', issue: 7, text: 'Keep the old flag?', options: ['Keep it', 'Drop it', 'Ask again in a month'] })
+  const { w, clock } = world(on, { pickerAnswers: {}, issueBodies: { 7: FLAG_BODY }, files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: CLOSED_NIGHT }), [NOTES]: `${note}\n` } })
+  await start($ as never, clock)
+  await nightEnds($, w as never, clock, 'g0', [])
+  await tool4561($, { rows: [], alone: ['3.1'] }, 'm1')
+  await askPicker($, { questions: [{ question: '3.1 Keep the old flag?', header: 'Flag', multiSelect: false, options: ['Keep it', 'Drop it', 'Ask again in a month'].map(label => ({ label, description: 'What it does.' })) }] } as never, 'q1')
+  w.files[NOTES.replace('g0', 'g1')] = `${note.replace('"g0"', '"g1"')}\n`
+  await nightEnds($, w as never, clock, 'g1', [])
+  const named = await tool4561($, { rows: [{ ...FLAG_ROW, recommend: false, answer: 'Drop it' }] }, 'm2')
+  expect(named.deny).toContain('name it in "alone" and ask it in its own picker')
+  expect(flagRecords(w)).toEqual([])
+})
 
 for (const { name, heard, asks } of [
   { name: 'is asked while the interview he asked for is running', heard: T0, asks: true },
