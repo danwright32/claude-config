@@ -107,7 +107,7 @@ elif how == "refused":
 elif how == "typed":
     rows += [{"type": "user", "message": {"role": "user", "content": "<command-name>/slack-alerts</command-name>"}}]
 elif how == "read":
-    use["message"]["content"][0].update(name="Read", input={"file_path": "/Users/x/.claude/skills/slack-alerts/SKILL.md"})
+    use["message"]["content"][0].update(name="Read", input={"file_path": "/fixture-home/.claude/skills/slack-alerts/SKILL.md"})
     result["message"]["content"][0]["content"] = "the standard"
     rows += [use, result]
 elif how == "other":
@@ -534,7 +534,7 @@ OUT="$(SLACK_MESSAGE_GATE_SECONDS=900 SLACK_MESSAGE_GATE_PRINT_SECONDS=900 "$REA
 is "neither limit can be raised from the environment" "edit 8 commit 100 print 60" "$OUT"
 
 echo "refusing is off, behind one switch"
-is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in test-quoted-words.sh, claude-config#5091)" 1"$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"
+is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in test-quoted-words.sh, claude-config#5091)" 1 "$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"
 is "the switch is written once" 1 "$(grep -c '^REFUSES = ' "$LIB" 2> /dev/null)"
 tree switched
 rm "$WORK/switched/hooks/lib"

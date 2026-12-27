@@ -13749,12 +13749,14 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
-- **A print that fails is recorded as that** (`print-failed`, `print-timed-out` after 60 seconds,
-  `print-unreadable`), never as a failing message, and so is a checker that could not run.
-- **The guard's own failure lets the call through and is recorded**: `crashed`, `timed-out` (8
-  seconds for an edit and 100 for a commit, inside the 10 and 120 its registration declares) and
-  `no-python`. Each judged call writes a `began` line before its work, so a run killed outright is
-  counted as one that did not finish.
+- **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
+  `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
+  not a measurement), never as a failing message, and so is a checker that could not run.
+- **The guard's own failure lets the call through and is recorded**: `crashed`, `no-python` and
+  `timed-out`. The code stops itself after 8 seconds for an edit and 100 for a commit, inside the
+  10 and 120 its registration declares: limits it sets, not a measurement of anything. Each judged
+  call writes a `began` line before its work, so a run killed outright is counted as one that did
+  not finish.
 - **The log** is `~/.claude/state/slack-message-gate/log.jsonl`, one JSON object a line, with
   `edits-seen` beside it, which grows by one byte for every edit the hook saw. A line holds the
   time, the Mac, the session, the agent, the repository's folder name, each message's key, the
