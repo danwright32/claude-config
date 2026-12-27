@@ -64,7 +64,7 @@ export const REMOVAL_RULES: readonly Rule[] = [
     key: 'pass:',
     kind: 'pass',
     removal: 'archived when settled',
-    when: 'It ended KEEP_DAYS ago or its session has closed since it ended, or it has not ended, is for one session and was last used KEEP_DAYS ago, whatever that session does; and a claim under a bigger pick has its result settled, no urgent patch still waits on its merge, and each offer with a bigger job on its subject not yet ended leaves with it. A pass that lasts as its branch does never leaves while it passes.',
+    when: 'It ended KEEP_DAYS ago or its session has closed since it ended, or it has not ended, is for one session and was last used KEEP_DAYS ago, whatever that session does; and a claim under a bigger pick has its result settled, no urgent patch still waits on its merge, and each offer with a bigger job on its subject not yet ended leaves with it. A pass that lasts as its branch does never leaves until it is marked ended, in use or not: one unused for PASS_IDLE_DAYS no longer passes and stays.',
   },
   {
     key: 'offer:',
@@ -78,12 +78,12 @@ export const REMOVAL_RULES: readonly Rule[] = [
   { key: 'replaced:', kind: 'replaced', removal: 'archived with its offer', when: 'With the pick it says was offered again; the offer that replaced it stays as long.' },
   { key: 'page:', kind: 'page', removal: 'archived with its offer', when: 'With the offer the page explains.' },
   { key: 'dispatch:', kind: 'dispatch', removal: 'archived when settled', when: 'KEEP_DAYS after it was recorded, or once its session has closed.' },
-  { key: 'handed:', kind: 'handed', removal: 'archived when settled', when: 'KEEP_DAYS after it was kept, once the pass kept beside it no longer passes, and for an urgent patch once its question is answered, due or gone.' },
+  { key: 'handed:', kind: 'handed', removal: 'archived when settled', when: 'KEEP_DAYS after it was kept, once the pass kept beside it has ended, been written over or left the store, and for an urgent patch once its question is answered, due or gone.' },
   {
     key: 'owed:',
     kind: 'owed',
     removal: 'archived when settled',
-    when: 'ANSWERED_KEEP_DAYS after Dan answered it, once every result that names it holds his answer, no released job still passes on its subject, and the offer it is about reads. One he has not answered never leaves. His typed words are left out of the archive line.',
+    when: 'ANSWERED_KEEP_DAYS after Dan answered it, once every result that names it holds his answer, no pass of a released job on its subject is left unended, and the offer it is about reads. One he has not answered never leaves. His typed words are left out of the archive line.',
   },
   { key: 'pairing-ask:', kind: 'pairingAsk', removal: 'archived when settled', when: 'Once the question it points to is answered or gone.' },
   { key: 'built-on-no-branch:', kind: 'built', removal: 'archived when settled', when: 'Once the worktree it names is no longer on disk: one made again at that path is another worktree.' },

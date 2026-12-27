@@ -417,8 +417,9 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   it and no result could be recorded for it: check out the job's branch there, or name a path in
   the worktree the job is built in, and send it again. The path is one that
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
-  written over a live claim under another offer says so in its answer, naming the offer it
-  replaced. Where the guard kept passes for that subject that it could not read, the answer says
+  written over a claim under another offer that still passed says so in its answer, naming the
+  offer it replaced. Where the guard kept passes for that subject that it could not read, the
+  answer says
   the claim replaced them and where each is kept, to a builder as to the main session, and a
   cover's answer says the same for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names

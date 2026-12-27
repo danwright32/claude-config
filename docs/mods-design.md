@@ -10628,7 +10628,8 @@ sized for two weeks (#5847) and the count is taken again.
   [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
   `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
-  version, refuses to put a tool's pass over a live one from Dan, writes on the condition that
+  version, refuses to put a tool's pass over one from Dan that still passes (not ended, and
+  used in the last 14 days: `passesNow`), writes on the condition that
   the version has not moved, tries `TRIES` times, and reads the write back. A claim replaces an
   exemption. Where a subject has a pass of its own and one through an issue it names, `passFor`
   takes a claim before an exemption.
@@ -10890,8 +10891,10 @@ on a merge that grew past the version picked.
   key stays by branch, with no worktree path in it: a merge is matched to a branch from the pull
   request's head, a worktree's folder is reused for another branch, and it is removed before the
   result is recorded.
-- **A claim written over a live claim under another offer says so (#4722).** Writing a claim over
-  a claim is ordinary, mostly one branch claimed again under a newer offer for the same issue, so
+- **A claim written over a claim under another offer that still passed says so (#4722).** One
+  that had ended, or had gone 14 days without use, is written over with nothing said. Writing a
+  claim over a claim is ordinary, mostly one branch claimed again under a newer offer for the
+  same issue, so
   it is never refused and Dan's line stays as it is. The answer to the caller ends with one more
   sentence, naming the offer replaced, and a claim over the same offer or over any other kind of
   pass says nothing more.
@@ -10901,8 +10904,9 @@ on a merge that grew past the version picked.
 - **Whose dispatch counts.** A record passes only agents of the session that wrote it. A
   subagent's session id is its parent's ("A mod's session id is the one Bash calls carry
   (#1575)" above), so the builder's claim compares the two directly. An offer Dan answered in
-  another session is dispatched only where the issue already carries a live cover pass naming
-  that offer, or was covered under it before another offer claimed the issue (#4500), so a
+  another session is dispatched only where the issue already carries a cover pass that still
+  passes and names that offer, or was covered under it before another offer claimed the issue
+  (#4500), so a
   milestone's later phases are dispatched under the one pick in any session.
   Every other offer is held to the rule a claim holds it to: answered in this session, with a
   version picked.
@@ -11488,7 +11492,8 @@ pick of the bigger version"), which a merge could then wait on with nothing able
   removes the record with the offer (`jobs` in the `swept` line). A decisions line that says its
   write replaced something lists each thing under `replaced`, in one shape whichever tool wrote
   the line (`Replaced` in `hooks/records.ts`, which the function that writes every line takes no
-  other shape under): a live pass by its kind, its offer where it was a claim and the issue of a
+  other shape under): a pass that still passed by its kind, its offer where it was a claim and
+  the issue of a
   cover's write, a pass that did not read by why, a pick offered again by its offer, a dispatch
   by its route and a result by its label ("A job offered again" below).
 - **A refused result says what the guard found**, in the refusal and in its `result-refused`
@@ -14606,7 +14611,7 @@ in the issue.
     pass there unless GitHub listed it at the first seeding.
   - **Nothing is done over without end.** Where a pass cannot be kept or ended because the
     store fails, or what it holds under the key no longer reads as a pass, the failure is
-    said, the pass still passes, and the record keeps its older rule, so a session start 10
+    said, the pass is left as it was, and the record keeps its older rule, so a session start 10
     minutes on does all of it again: at up to 3 starts (`BASELINE_TRIES`). The third records
     the rule all the same, names each such pass in the record (`unsettled`) and in the
     `baseline-again` line, and says once that it tries no more. As first built a value that
@@ -14919,8 +14924,9 @@ bigger version of the fix, and that archived records stay readable for one year.
   whether it is answered, what it names. `judged` is one pure function over those views. The
   removals each feature had of its own (`sweptDispatches`, the results' and the questions' own)
   are deleted, so there is one place a record can leave from.
-- **What is never settled.** A question Dan has not answered; a pass that still passes and
-  lasts; an offer waiting on him whose session is open; a pick of the bigger version a job was
+- **What is never settled.** A question Dan has not answered; a pass that lasts and is not
+  marked ended, in use or not; an offer waiting on him whose session is open; a pick of the
+  bigger version a job was
   claimed under whose result is not settled, and the pass claimed under it, ended or not; a
   result waiting on him; a
   dispatch of an open session under `KEEP_DAYS` days; and whatever a record that stays names
@@ -14937,8 +14943,9 @@ bigger version of the fix, and that archived records stay readable for one year.
 - **A closed session.** An offer with what is kept beside it, a claim that has ended and a
   dispatch count as settled once every session that touched them has closed. A pass that has
   not ended is not settled by its session closing: one kept for a single session leaves
-  `KEEP_DAYS` after its last use, and one that lasts as its branch does never leaves while it
-  passes. The open sessions are Claude Code's
+  `KEEP_DAYS` after its last use, and one that lasts as its branch does never leaves until
+  something marks it ended, in use or not: one unused for 14 days no longer passes and stays in
+  the store (#5860 is to clear it). The open sessions are Claude Code's
   own records under `~/.claude/sessions`, through the one reader in `hooks/sessions.ts`. A
   session is taken for closed a day after a clearing out first finds it gone (`CLOSED_KEEP_MS`),
   so one that restarts or resumes within the day finds its records. Where the records cannot be

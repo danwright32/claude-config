@@ -357,7 +357,7 @@ async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: strin
   if ('failures' in r) {
     const why = r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'
     await event($, 'merge-unread', { why: 'gh-failed', pr: at.pr, error: why })
-    await unreadSaid($, at, 'a pass for its branch still passes', new Error(why))
+    await unreadSaid($, at, 'a pass for its branch is left as it was', new Error(why))
     return 'done'
   }
   const x: unknown = JSON.parse(r.stdout)
@@ -382,7 +382,7 @@ async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: strin
   // No branch read by this session and the branches not being readable end the same passes, so the second is said.
   if ('unread' in read) {
     await event($, 'branch-issues-unread', { pr: x.number, branch: x.headRefName, error: readable(read.unread) })
-    await fault($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close still passes', read.unread)
+    await fault($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close is left as it was', read.unread)
   }
   return 'done'
 }
@@ -425,13 +425,13 @@ async function asked($: EngineInterface, at: Asked): Promise<Read> {
     const where = await placed($, at)
     if (where === null) {
       await event($, 'merge-unread', { why: 'folder-gone', pr: at.pr, root: at.root })
-      await unreadSaid($, at, 'a pass for its branch still passes, and it is not asked about again', new Error(`the folder it was merged from, ${at.root}, is gone, and neither its repository nor its pull request's number is known`))
+      await unreadSaid($, at, 'a pass for its branch is left as it was, and it is not asked about again', new Error(`the folder it was merged from, ${at.root}, is gone, and neither its repository nor its pull request's number is known`))
       return 'done'
     }
     return await mergeRead($, { ...at, args: where.args }, where.cwd, where.main)
   } catch (err) {
     await event($, 'merge-unread', { why: 'read-failed', pr: at.pr, error: readable(err) })
-    await unreadSaid($, at, 'a pass for its branch still passes until it is read, and it is asked about again a minute on', err)
+    await unreadSaid($, at, 'a pass for its branch is left as it was until it is read, and it is asked about again a minute on', err)
     return 'failed'
   }
 }
@@ -532,7 +532,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
       continue
     }
     const folder = m.folder
-    const s = await step($, `follow the merge of pull request ${pr}`, 'a pass for its branch still passes', () => mergeSeen($, folder, m.gh))
+    const s = await step($, `follow the merge of pull request ${pr}`, 'a pass for its branch is left as it was', () => mergeSeen($, folder, m.gh))
     if ('said' in s) await event($, 'merge-unread', { why: 'failed', pr, error: readable(s.err) })
   }
   await step($, 'ask again about the merges it waits on', 'they are asked about again at the next command', () => waitingRead($))

@@ -22112,8 +22112,9 @@ holds 4,194,304 characters and Claude Code refuses every write past that, so the
 (`tests/test-bigger-is-better-store-keys.sh` reads the keys out of the hooks and fails for one the
 table does not cover). A record that is settled by its rule is written whole to `archive.jsonl`
 and only then removed, at the version it was read at; the words Dan typed at a question are left
-out of the archive line. What is never settled: a question Dan has not answered, a pass that
-still passes for more than one session, an offer waiting on him in a session still open, a pick
+out of the archive line. What is never settled: a question Dan has not answered, a pass for
+more than one session that nothing has marked ended (one unused for 14 days no longer passes and
+stays, #5860), an offer waiting on him in a session still open, a pick
 of the bigger version a job was claimed under whose result is not settled, a result waiting on
 him, and anything a record that stays still names. A pick of the bigger version that nothing was
 ever claimed under and that has no result is moved to the archive 90 days after Dan picked it
@@ -22197,10 +22198,10 @@ hand back both versions to the main session, with each route and when it fits, a
 put a pass on record no other way. What the claim under a design call refuses is the design tool's
 own refusal (in `design-refused`, a checkout on no branch as `detached`): where it says what was
 left undone or which call to send again, nothing was bound and the call is the design call.
-A claim written over a live claim under another offer says so in its answer, and a claim
-or a cover that replaced passes the mod could not read says that too, with where each is kept, to
-a builder as to the main session (#4768). Every line of the decisions file that says its write
-replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
+A claim written over a claim under another offer that still passed says so in its answer, and a
+claim or a cover that replaced passes the mod could not read says that too, with where each is
+kept, to a builder as to the main session (#4768). Every line of the decisions file that says its
+write replaced something lists it under `replaced`, in one shape whichever tool wrote it. A
 claim under a release or an urgent patch keeps a record beside its pass (`hooks/handed.ts`), so the
 agent's branch is judged at its merge as the main session's own: the deeper fix comes due when that
 branch merges, and a released job is sized against the version asked for. A reviewer's
@@ -22210,7 +22211,8 @@ under the `review/` that shape opens with counts as one, as does every branch th
 (Dan, 2026-12-12, #4185: "Widen rule 2 to every review/ branch"). A dispatch record is moved
 to the archive by the daily clearing out (`hooks/settled.ts`, #5555) `KEEP_DAYS` days after it
 was recorded, or a day after its session is first seen closed. The record beside an agent's
-pass is moved `KEEP_DAYS` days after it was kept, once that pass no longer passes, and for an
+pass is moved `KEEP_DAYS` days after it was kept, once that pass has ended, been written over or
+left the store, and for an
 urgent patch once its question is answered, due or gone. Its passes need Claude Code 2.1.333
 or newer: on an older one
 none is kept, and it says once a session that this Claude Code is too old for it to judge changes
@@ -22477,7 +22479,8 @@ Once GitHub says a pull request merged, its size is written to `events.jsonl` (`
 beside the size the picked version stated, for a released job and one picked as asked too. A
 pull request still open when its merge command returns (a merge queued, or one a helper finishes
 later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, by
-its number, a minute on and then less often, up to every half hour (#5847). It stops waiting in one of four ways:
+its number, a minute on and then less often, up to every half hour (#5847). It stops waiting
+in one of four ways:
 GitHub says it merged and its size is written; GitHub says it closed; its last reading, the
 first taken a day or more after it was last kept, leaves it unsized; or more than 20 wait in
 the session and it is the oldest. Each of the last three writes `merge-unsized` and no size. A
