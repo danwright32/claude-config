@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -20,6 +21,7 @@ ISSUE = "claude-config#5091"
 EDIT_SECONDS = 8
 COMMIT_SECONDS = 100
 PRINT_SECONDS = 60
+FENCE_PROBE_SECONDS = 5
 SECONDS_SETTING = "SLACK_MESSAGE_GATE_SECONDS"
 PRINT_SECONDS_SETTING = "SLACK_MESSAGE_GATE_PRINT_SECONDS"
 LOG_SETTING = "SLACK_MESSAGE_GATE_LOG_DIR"
@@ -39,10 +41,13 @@ NOT_CODE = re.compile(r"(^|/)(tests?|__tests__|fixtures|[^/]*-fixtures)/|(^|/)te
                       r"|[._-](test|spec)\.[^/]*$|_test\.[^/]*$|\.(md|mdx|txt|rst)$", re.I)
 REQUEST_RECORD = b'"type":"api-request'
 TYPED = "<command-name>/%s</command-name>" % SKILL
+STARTS_NOTHING = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull)]
+FILTER_KEYS = r"^filter\..+\.(clean|smudge|process|required)$"
 HOLDING = ("fails-checker", "waiting-still-fails", "waiting-mark-kept", "waiting-mark-added")
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.dirname(HERE)
-USAGE = "usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern"
+USAGE = ("usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern | "
+         "fence-proof <sandbox tool> <profile> <folder>")
 
 
 class OutOfTime(Exception):
@@ -311,15 +316,36 @@ def edit(payload, log):
     return reasons
 
 
-def git(root, *asked):
-    ran = subprocess.run(["git", "--no-optional-locks", "-C", root] + list(asked), stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+FILTERS = {}
+
+
+def git_alone(root, settings, asked):
+    env = {name: value for name, value in os.environ.items()
+           if name not in ("GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_CONFIG_PARAMETERS") and not name.startswith("GIT_CONFIG_KEY_")
+           and not name.startswith("GIT_CONFIG_VALUE_") and name != "GIT_CONFIG_COUNT"}
+    env["GIT_CONFIG_COUNT"] = str(len(settings))
+    for at, (key, value) in enumerate(settings):
+        env["GIT_CONFIG_KEY_%d" % at], env["GIT_CONFIG_VALUE_%d" % at] = key, value
+    ran = subprocess.run(["git", "--no-pager", "--no-optional-locks", "-C", root] + list(asked), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
     return ran.returncode, ran.stdout
+
+
+def git(root, *asked):
+    if root not in FILTERS:
+        code, out = git_alone(root, STARTS_NOTHING, ("config", "-z", "--name-only", "--get-regexp", FILTER_KEYS))
+        if code not in (0, 1):
+            return code, b""
+        names =sorted({os.fsdecode(key)[len("filter."):].rsplit(".", 1)[0] for key in out.split(b"\0") if key})
+        FILTERS[root] = [("filter.%s.%s" % (name, part), "false" if part == "required" else "")
+                         for name in names for part in ("clean", "smudge", "process", "required")]
+    return git_alone(root, STARTS_NOTHING + FILTERS[root], asked)
 
 
 def changed_files(root):
     has_head = git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")[0] == 0
-    listings = [("diff", "--no-renames", "--name-only", "-z", "HEAD", "--") if has_head else ("ls-files", "-z"),
+    listings = [("diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--no-renames", "--name-only", "-z",
+                 "HEAD", "--") if has_head else ("ls-files", "-z"),
                 ("ls-files", "-z", "--others", "--exclude-standard")]
     found = set()
     for listing in listings:
@@ -331,7 +357,7 @@ def changed_files(root):
 
 
 def at_head(root, name):
-    code, out = git(root, "show", "HEAD:" + name)
+    code, out = git(root, "cat-file", "blob", "HEAD:" + name)
     return None if code else out.decode("utf-8", "replace")
 
 
@@ -352,29 +378,48 @@ def changed_senders(root, changed, senders):
     return named, unread
 
 
+def fenced_run(words, seconds, **how):
+    ran = subprocess.Popen(words, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, **how)
+    try:
+        return ran.wait(timeout=seconds)
+    finally:
+        if ran.poll() is None:
+            try:
+                os.killpg(ran.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            ran.wait()
+
+
 def printed_now(root, command):
     seconds = limit(PRINT_SECONDS_SETTING, PRINT_SECONDS)
-    with tempfile.TemporaryFile() as out:
+    fence = os.path.join(HOOKS, "slack-print-fence.sh")
+    if not os.path.isfile(fence):
+        raise PrintFault("print-failed", "no-fence")
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="slack-print-"))
+    try:
         try:
-            ran = subprocess.Popen([os.path.join(HOOKS, "no-network-run.sh")] + command, cwd=root,
-                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
+            proved = fenced_run([fence, "prove", folder], FENCE_PROBE_SECONDS * 8, stdout=subprocess.DEVNULL)
         except OSError:
-            raise PrintFault("print-failed", "not-started")
-        try:
-            code = ran.wait(timeout=seconds)
+            raise PrintFault("print-failed", "no-fence")
         except subprocess.TimeoutExpired:
-            raise PrintFault("print-timed-out")
-        finally:
-            if ran.poll() is None:
-                try:
-                    os.killpg(ran.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                ran.wait()
-        if code:
-            raise PrintFault("print-failed", "exit-%d" % code if code > 0 else "signal-%d" % -code)
-        out.seek(0)
-        text = out.read(PRINT_MAX + 1)
+            raise PrintFault("print-failed", "fence-timed-out")
+        if proved:
+            raise PrintFault("print-failed", "fence-%d" % proved if proved > 0 else "fence-signal")
+        with tempfile.TemporaryFile() as out:
+            try:
+                code = fenced_run([fence, "run", folder] + command, seconds, stdout=out, cwd=root,
+                                  env=dict(os.environ, TMPDIR=folder))
+            except OSError:
+                raise PrintFault("print-failed", "not-started")
+            except subprocess.TimeoutExpired:
+                raise PrintFault("print-timed-out")
+            if code:
+                raise PrintFault("print-failed", "exit-%d" % code if code > 0 else "signal-%d" % -code)
+            out.seek(0)
+            text = out.read(PRINT_MAX + 1)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
     if len(text) > PRINT_MAX:
         raise PrintFault("print-unreadable", "too-long")
     try:
@@ -555,6 +600,81 @@ def refusal(reasons):
                                     % (", ".join(sorted(set(reasons))), ISSUE)}}
 
 
+FENCE_PROBE = """
+import socket
+import sys
+found = 0
+try:
+    open(sys.argv[1], "w").close()
+except PermissionError:
+    found |= 1
+open(sys.argv[2], "w").close()
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(float(sys.argv[4]))
+try:
+    s.connect(("127.0.0.1", int(sys.argv[3])))
+except PermissionError:
+    found |= 2
+except OSError:
+    found |= 4
+sys.exit(found)
+"""
+
+
+def fence_proof(sandbox, profile, folder):
+    def stop(why):
+        print("slack-print-fence: " + why, file=sys.stderr)
+        return 70
+
+    def arrived(wait):
+        listener.settimeout(wait)
+        try:
+            taken, _ = listener.accept()
+        except (BlockingIOError, socket.timeout, OSError):
+            return False
+        taken.close()
+        return True
+
+    def probe(front):
+        for left in (canary, control):
+            if os.path.lexists(left):
+                os.unlink(left)
+        try:
+            return subprocess.run(front + [sys.executable, "-I", "-B", "-c", FENCE_PROBE, canary, control, str(port),
+                                           str(FENCE_PROBE_SECONDS)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=FENCE_PROBE_SECONDS * 3).returncode
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return type(error).__name__
+
+    outside = os.path.realpath(tempfile.mkdtemp(prefix="slack-print-fence-proof-"))
+    canary, control = os.path.join(outside, "written-outside"), os.path.join(folder, "written-inside")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.path.commonpath([outside, folder]) == folder:
+            return stop("the check's own folder is inside %s, so a write outside it could not be tried." % folder)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(4)
+        port = listener.getsockname()[1]
+        free = probe([])
+        if free != 0 or not os.path.exists(canary) or not arrived(FENCE_PROBE_SECONDS):
+            return stop("the fence could not be checked: with no fence, the check's own write and connection did "
+                        "not both arrive (it ended %s), so a refused one would prove nothing." % free)
+        fenced = probe([sandbox, "-D", "FENCE=" + folder, "-f", profile])
+        if os.path.lexists(canary):
+            return stop("the fence did NOT stop a write outside %s." % folder)
+        if arrived(0):
+            return stop("the fence did NOT stop a connection.")
+        if fenced != 3 or not os.path.exists(control):
+            return stop("the fence could not be checked: the check inside it ended %s, where a refused write, a "
+                        "refused connection and a write inside the folder end 3." % fenced)
+        return 0
+    finally:
+        listener.close()
+        shutil.rmtree(outside, ignore_errors=True)
+        if os.path.lexists(control):
+            os.unlink(control)
+
+
 def out_of_time(*_):
     raise OutOfTime()
 
@@ -587,6 +707,8 @@ def judge():
 
 
 def main(argv):
+    if len(argv) == 5 and argv[1] == "fence-proof":
+        return fence_proof(*argv[2:])
     mode = argv[1] if len(argv) == 2 else ""
     if mode == "judge":
         return judge()

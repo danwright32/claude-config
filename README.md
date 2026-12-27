@@ -10346,7 +10346,9 @@ plain `git push` does, and 0.0015 to `ls -la`: five rounds of 20 runs each, turn
 that only reads its input, at a load average of 86 falling to 50. A command that does not name both
 git and commit as words leaves before python starts. One that names both and commits nothing added
 0.126 seconds in the same readings, and a commit in a repository that declares no messages 0.160.
-The hook only records and refuses nothing, and was not timed through `tools/time-push-gates.sh`
+A second reading the same day at a load of 50 to 62, after the guard's git calls were told to
+start no program, gave 0.205 and 0.237: the load moved both, and the gap between them, which is
+what the git calls cost, was 0.032 against 0.035 before. The hook only records and refuses nothing, and was not timed through `tools/time-push-gates.sh`
 
 </td></tr>
 </tbody>
@@ -13740,7 +13742,7 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   judged by its own transcript, and the skill counts as loaded by the Skill tool, by
   `/slack-alerts` typed, or by a read of the skill's file.
 - **At a `git commit`** in a repository that declares its messages, it runs the repository's print
-  command behind `hooks/no-network-run.sh`, compares what that prints with the
+  command behind `hooks/slack-print-fence.sh`, compares what that prints with the
   `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
   message whose payload, kind or urgency changed. It judges through the reading the round tool
   uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them. A message
@@ -13749,6 +13751,22 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
   the format of both files and what clears each reason.
+- **The print command can write only to its temp folder, and has no network.** The declaration is
+  text no gate has read, and the hook runs before any permission check, so the command runs inside
+  a macOS sandbox (`lib/slack-print-fence.sb`) that refuses every write but one empty folder made
+  for that run, given to it as `TMPDIR` and removed after, refuses the network, and refuses the
+  programs that hand work to something outside (`open`, `osascript`, `launchctl`, `crontab`,
+  `shortcuts`). Before each print the fence is shown to hold: a write outside the folder and a
+  connection are tried inside it and must both be refused, after both arrived with no fence. Where
+  it cannot be set up or shown to hold (no sandbox tool, as on Linux, or a hook already inside a
+  sandbox) nothing is run and the commit is recorded as `print-failed`. It is a second profile
+  beside `no-network-run.sh`'s because a sandbox cannot be started inside another. It can still
+  read any file, which only reaches its output, and that is never logged.
+- **Git starts no program for the guard.** The guard runs git in whatever folder a commit names,
+  and that repository's own settings can name programs git starts: on 2026-12-27 a fixture's
+  `core.fsmonitor`, a clean filter and a nested repository's `core.fsmonitor` each ran. The guard's
+  git calls now turn off `core.fsmonitor`, hooks, every filter the settings name, external diff
+  and text conversion, the pager, and the look into nested repositories.
 - **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
   `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
   not a measurement), never as a failing message, and so is a checker that could not run.

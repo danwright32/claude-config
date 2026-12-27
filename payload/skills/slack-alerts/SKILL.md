@@ -245,8 +245,10 @@ Such a repository keeps two files:
 
   `print` is a command, one word to an entry, that writes every message the code posts to its
   standard output, each with the longest values the code can produce. The guard runs it from the
-  top of the repository behind `~/.claude/hooks/no-network-run.sh`, so it has no network and can
-  post nothing, and it has 60 seconds. `files` names each file that words a message, as a path
+  top of the repository behind `~/.claude/hooks/slack-print-fence.sh`, so it has no network, can
+  post nothing, and can write only to its temp folder (`TMPDIR`, an empty folder made for that run
+  and removed after): a write anywhere else is refused. It has 60 seconds. `files` names
+  each file that words a message, as a path
   from the top of the repository. `conversionIssue` is the issue that tracks the messages marked
   `waiting`. `record` is the project's record (above), and is left out where there is none.
 - `.claude/slack-messages.printed.json`, what that command printed, committed with the change:

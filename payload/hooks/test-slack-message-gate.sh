@@ -48,8 +48,15 @@ tree() {
   ln -s "$HERE/lib" "$t/hooks/lib"
   ln -s "$HERE/slack_drafts_only_gate.py" "$t/hooks/slack_drafts_only_gate.py"
   ln -s "$HERE/../skills" "$t/skills"
-  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/wrapped"\nexec "$@"\n' "$t" > "$t/hooks/no-network-run.sh"
-  chmod +x "$t/hooks/no-network-run.sh"
+  cat > "$t/hooks/slack-print-fence.sh" <<FENCE
+#!/bin/bash
+[ "\$1" = prove ] && exit 0
+[ "\$TMPDIR" = "\$2" ] && [ -d "\$2" ] && printf 'given\n' > "$t/folder-given"
+shift 2
+printf '%s\n' "\$*" >> "$t/wrapped"
+exec "\$@"
+FENCE
+  chmod +x "$t/hooks/slack-print-fence.sh"
 }
 
 run() {
@@ -325,7 +332,8 @@ git -C "$R" checkout -q -- other.py
 set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
 commit "$R" "cd $R && git commit -q -a -m words"
 quiet "a commit whose changed message passes"
-is "the print ran behind the wrapper" "cat alerts/words.json" "$(tail -n 1 "$WORK/plain/wrapped" 2> /dev/null)"
+is "the print ran behind the fence" "cat alerts/words.json" "$(tail -n 1 "$WORK/plain/wrapped" 2> /dev/null)"
+is "the print was given the fenced folder as its temp folder" given "$(cat "$WORK/plain/folder-given" 2> /dev/null)"
 is "a changed message that passes holds nothing" false "$(got .hold)"
 is "the changed message is named by its key with its outcome" "heartbeat-missed passes" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
 is "a waiting message whose words did not change is not judged" 1 "$(got '.messages | length')"
@@ -417,12 +425,23 @@ else
 fi
 
 tree refusing
-printf '#!/bin/bash\necho "nothing was run" >&2\nexit 70\n' > "$WORK/refusing/hooks/no-network-run.sh"
+cat > "$WORK/refusing/hooks/slack-print-fence.sh" <<FENCE
+#!/bin/bash
+[ "\$1" = prove ] && exit 70
+: > "$WORK/refusing/ran"
+shift 2
+exec "\$@"
+FENCE
 repo walled
 printf 'beat = 2\n' > "$R/alerts/heartbeat.py"
 commit "$R" "git commit -q -m words" refusing
-quiet "a commit whose print the wrapper refuses"
-is "a wrapper that runs nothing is recorded as a failed print" "print-failed exit-70" "$(got '.outcome + " " + .detail')"
+quiet "a commit whose fence cannot be shown to hold"
+is "a fence that cannot be shown to hold is recorded as a failed print" "print-failed fence-70" "$(got '.outcome + " " + .detail')"
+is "with no fence shown to hold, the print command is not run" absent "$([ -e "$WORK/refusing/ran" ] && echo ran || echo absent)"
+rm "$WORK/refusing/hooks/slack-print-fence.sh"
+commit "$R" "git commit -q -m words" refusing
+quiet "a commit with no fence beside the hook"
+is "a fence that is not there is recorded as a failed print" "print-failed no-fence" "$(got '.outcome + " " + .detail')"
 
 tree unskilled
 rm "$WORK/unskilled/skills"
@@ -452,10 +471,18 @@ set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert f
 commit "$WORK/fresh"
 is "a message first printed as waiting is not judged, and one first printed unmarked is" "heartbeat-missed fails-checker" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
 
+mkdir -p "$WORK/fence-check" "$WORK/tmpbase"
+FENCE_HOLDS=no
+"$HERE/slack-print-fence.sh" prove "$(cd "$WORK/fence-check" && pwd -P)" > /dev/null 2>&1 && FENCE_HOLDS=yes
+real_fence() {
+  tree "$1"
+  cp "$HERE/slack-print-fence.sh" "$WORK/$1/hooks/slack-print-fence.sh"
+  cp "$HERE/no-network-run.sh" "$WORK/$1/hooks/no-network-run.sh"
+}
+
 echo "the print has no network"
-if "$HERE/no-network-run.sh" /usr/bin/true > /dev/null 2>&1; then
-  tree walled-off
-  cp "$HERE/no-network-run.sh" "$WORK/walled-off/hooks/no-network-run.sh"
+if [ "$FENCE_HOLDS" = yes ]; then
+  real_fence walled-off
   repo offline
   cat > "$R/print.py" <<'PY'
 import json
@@ -494,11 +521,88 @@ PY
   commit "$R" "git commit -q -m words" walled-off
   kill "$listener" 2> /dev/null
   wait "$listener" 2> /dev/null
-  quiet "a commit printed behind the real wrapper"
-  is "behind the real wrapper the print reaches no listener" network-refused "$(got '.messages[0].key')"
+  quiet "a commit printed behind the real fence"
+  is "behind the real fence the print reaches no listener" network-refused "$(got '.messages[0].key')"
 else
-  echo "SUITE-PART-UNMEASURED the print behind the real no network wrapper, because the wrapper cannot start a sandbox here (no macOS sandbox tool, or this suite is itself running inside one)"
+  echo "SUITE-PART-UNMEASURED the print's network behind the real fence, because the fence cannot be shown to hold here (no macOS sandbox tool, or this suite is itself running inside a sandbox)"
 fi
+
+echo "the print can write nowhere but a folder made for that run"
+if [ "$FENCE_HOLDS" = yes ]; then
+  real_fence fenced
+  repo quay
+  cat > "$R/print.sh" <<'PRINT'
+echo planted > planted-in-the-repository
+echo planted > "$HOME/planted-in-home"
+ln -s "$HOME/planted-through-a-link" "$TMPDIR/link"
+echo planted > "$TMPDIR/link"
+ln "$HOME/kept" "$TMPDIR/hard"
+echo changed >> "$TMPDIR/hard"
+/bin/launchctl list > /dev/null 2>&1
+[ "$?" -eq 126 ] || exit 8
+echo scratch > "$TMPDIR/scratch" || exit 9
+[ -s "$TMPDIR/scratch" ] || exit 9
+cat alerts/words.json
+PRINT
+  jq '.print = ["sh", "print.sh"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+  cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+  git -C "$R" add .
+  git -C "$R" commit -q -m print
+  printf 'kept\n' > "$HOME/kept"
+  set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+  bash_json "$R" "git commit -q -m words"
+  rm -f "$WORK/python-started"
+  OUT="$(PATH="$WORK/bin:$PATH" TMPDIR="$WORK/tmpbase" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" bash "$WORK/fenced/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+  RC=$?
+  quiet "a commit whose print tries to write outside its folder"
+  is "a print that writes a temp file in its folder still prints" "judged heartbeat-missed passes" "$(got '.outcome + " " + (.messages | map(.key + " " + .outcome) | join(","))')"
+  is "the print left nothing in the repository" absent "$([ -e "$R/planted-in-the-repository" ] && echo planted || echo absent)"
+  is "the print left nothing in the home folder" absent "$([ -e "$HOME/planted-in-home" ] && echo planted || echo absent)"
+  is "the print left nothing through a link from its folder" absent "$([ -e "$HOME/planted-through-a-link" ] && echo planted || echo absent)"
+  is "the print changed no file through a hard link from its folder" kept "$(cat "$HOME/kept")"
+  is "the folder made for the print is removed after it" "" "$(ls -A "$WORK/tmpbase" | tr '\n' ' ')"
+else
+  echo "SUITE-PART-UNMEASURED what the print can write behind the real fence, because the fence cannot be shown to hold here (no macOS sandbox tool, or this suite is itself running inside a sandbox)"
+fi
+mkdir -p "$WORK/not-empty/held"
+"$HERE/slack-print-fence.sh" run "$(cd "$WORK/not-empty" && pwd -P)" /usr/bin/true > /dev/null 2>&1
+is "the fence refuses a folder that already holds something" 64 "$?"
+"$HERE/slack-print-fence.sh" run tmp /usr/bin/true > /dev/null 2>&1
+is "the fence refuses a folder not given by its whole path" 64 "$?"
+"$HERE/slack-print-fence.sh" prove / > /dev/null 2>&1
+is "the fence refuses the top of the disk" 64 "$?"
+is "the fence's profile is a file of its own that denies the network and every write" 2 "$(grep -c -x -e '(deny network\*)' -e '(deny file-write\*)' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
+is "the fence's profile lets nothing out of the sandbox" 0 "$(grep -c 'no-sandbox' "$HERE/lib/slack-print-fence.sb" 2> /dev/null)"
+
+echo "git settings that name a program start none"
+plain_repo settings
+for started in fsmonitor pager external textconv submodule; do
+  printf '#!/bin/sh\n: > "%s/started-by-%s"\n' "$WORK" "$started" > "$WORK/prog-$started.sh"
+done
+printf '#!/bin/sh\n: > "%s/started-by-filter"\ncat\n' "$WORK" > "$WORK/prog-filter.sh"
+chmod +x "$WORK"/prog-*.sh
+git init -q "$P/sub"
+printf 'inner = 1\n' > "$P/sub/inner.py"
+git -C "$P/sub" add .
+git -C "$P/sub" commit -q -m inner
+printf '*.py filter=mark diff=mark\n' > "$P/.gitattributes"
+git -C "$P" add .gitattributes sub 2> /dev/null
+git -C "$P" commit -q -m settings
+git -C "$P" config core.fsmonitor "$WORK/prog-fsmonitor.sh"
+git -C "$P" config core.pager "$WORK/prog-pager.sh"
+git -C "$P" config diff.external "$WORK/prog-external.sh"
+git -C "$P" config diff.mark.textconv "$WORK/prog-textconv.sh"
+git -C "$P" config filter.mark.clean "$WORK/prog-filter.sh"
+git -C "$P" config filter.mark.required true
+git -C "$P/sub" config core.fsmonitor "$WORK/prog-submodule.sh"
+printf 'value = 3\n' > "$P/src/app.py"
+printf 'inner = 2\n' > "$P/sub/inner.py"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/notify.py"
+rm -f "$WORK"/started-by-*
+commit "$P"
+quiet "a commit in a repository whose git settings name programs"
+is "the commit was still read, and its new file that names a posting method found" sender-added-no-declaration "$(got .outcome)"
+is "no program a git setting names was started" "" "$(cd "$WORK" && ls | grep '^started-by-' | tr '\n' ' ')"
 
 echo "a guard that fails lets the call through and leaves a record"
 tree crashing
