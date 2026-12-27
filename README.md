@@ -21638,7 +21638,7 @@ told below. Until Dan types, the hand over on file can still be answered from a 
 (#5039): `answered` marks the newest review handed over since his last typed message and says it
 marked one of an earlier turn, and `state` reports it beside none as `earlier` (handed or
 answered) with `earlier_at`, its time. A message he typed is a transcript line whose
-`origin.kind` is `human` (measured on 2026-12-26 over 3,077 prompts of 1,500 transcripts: 69
+`origin.kind` is `human` (measured on 2026-12-26 over 3,077 prompts of 1,500 transcripts: 70
 such, every other prompt `task-notification`, `peer`, `plugin`, `auto-continuation` or no origin
 at all), the transcript's side of what the mod asks `$.modkit.isDans`; `composer` and `bridge`,
 the engine's names for the same at `prompt.submit`, are taken as his too, though no transcript
