@@ -64,7 +64,7 @@ make_gate child-gate.sh <<'GATE'
 hang_wait 'ps -A -ww -o command= | grep -q "[h]ook-time[.]pl record child-gate[.]sh .* $$\$"' || exit 3
 ps -A -ww -o ppid= -o command= | awk -v p=$$ '$1 == p && /hook-time[.]pl/' > "$KIDS"
 GATE
-for name in plain-gate.sh inner-gate.sh suite-run-gate.sh after-inner.sh after-suite-run.sh; do
+for name in plain-gate.sh inner-gate.sh suite-run-gate.sh after-inner.sh after-suite-run.sh armed-gate.sh armed-control.sh; do
   make_gate "$name" <<< 'exit 0'
 done
 cp -R "$T/conf/hooks" "$T/hooks-kept"
@@ -135,6 +135,16 @@ printf '%s' '{}' | "$T/conf/hooks/after-suite-run.sh"
 if wait_line after-suite-run.sh; then pass; else fail "the run after the suite's left no line, so its absence shows nothing"; fi
 window_wait 1 'grep -q "	suite-run-gate.sh	" "$LOG"'; suite_run_seen=$?
 if [ "$suite_run_seen" = 1 ]; then pass; else fail "a run the hooks' suites made was recorded among the real ones"; fi
+cat > "$T/armed-suite.sh" <<'SUITE'
+. "$1/suite-deadline.sh" && suite_deadline_arm || exit 3
+printf '%s' '{}' | "$2/armed-gate.sh"
+unset HOOK_TIME_OFF
+printf '%s' '{}' | "$2/armed-control.sh"
+SUITE
+bash "$T/armed-suite.sh" "$HERE/lib" "$T/conf/hooks" > "$T/armed.out" 2>&1; armed_rc=$?
+if [ "$armed_rc" = 0 ] && wait_line armed-control.sh; then pass; else fail "a suite run by itself did not run the two hooks (exit $armed_rc): $(cat "$T/armed.out")"; fi
+window_wait 1 'grep -q "	armed-gate.sh	" "$LOG"'; armed_seen=$?
+if [ "$armed_seen" = 1 ]; then pass; else fail "a suite run by itself, outside the runner, had its hooks recorded among the real ones"; fi
 
 echo "hook-time: the time counts from the hook's own start, not the recorder's (#5688)"
 late_from=$SECONDS

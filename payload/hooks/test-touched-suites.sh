@@ -184,6 +184,10 @@ check "#5661 and is given as one whose reach is not known, the pick having left 
 q_pick hooks/test-harness.sh
 check "#5661 but not once the pick chose it for another reason" \
   "[ $q_rc -eq 0 ] && [ -s '$Q/chosen' ] && [ -s '$Q/unread' ] && unsure=\"\$(touched_suites_unsure '$Q')\" && [ -z \"\$unsure\" ]" "$(touched_suites_unsure "$Q" 2>&1)"
+mv "$Q/unread" "$Q/unread.kept"
+unsure_out="$(touched_suites_unsure "$Q" 2>/dev/null)"; unsure_rc=$?
+check "#5661 and a list of unread libraries that is not there is an error, never none" "[ $unsure_rc -ne 0 ]" "rc=$unsure_rc, said '$unsure_out'"
+mv "$Q/unread.kept" "$Q/unread"
 mv "$Q/harness.kept" "$Q/root/hooks/lib/harness.sh"
 mv "$Q/root/hooks/test-harness.sh" "$Q/suite.kept"
 q_pick hooks/gated.sh

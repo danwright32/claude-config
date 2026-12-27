@@ -556,6 +556,14 @@ check_eq "no pass is recorded" "1" "$VRC"
 OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=4 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check "at a ceiling the cost does not pass, the suites run" "Running 4 whole repository suites" "$OUT"
 check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OUT"
+mk reachceiling
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves payload/hooks/lib/outer.sh '. "${BASH_SOURCE[0]%/*}/widget.sh"'
+main_moves tests/test-by-outer.sh "$(printf '%s\n' '#!/usr/bin/env bash' '. "$ROOT/payload/hooks/lib/outer.sh"' 'printf "SUITE-RESULT passed=1 failed=0\n"')"
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check "a suite that reaches the changed library through another is counted for the library the branch changed (#5690)" "1 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another" "$OUT"
 
 echo "a suite the push gate does not list that the branch itself changes is run (claude-config#5515)"
 # The shape of test-merge-helper-sources.sh on PR 5503: the branch changed the suite, no other
