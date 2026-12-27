@@ -995,7 +995,7 @@ def kept(repo, folder=None):
     if left is not None and not (isinstance(left, dict) and all(
             isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in left.values())):
         return None
-    offered =d.get("offered") if isinstance(d.get("offered"), dict) else {}
+    offered = d.get("offered") if isinstance(d.get("offered"), dict) else {}
     d["offered"] = {k: v for k, v in offered.items() if isinstance(v, str) and parse_time(v) is not None}
     return d
 
@@ -1204,7 +1204,7 @@ def cmd_list(argv):
     rows, left = data["rows"], data["left_out"]
     if not rows and not left:
         return 0
-    tally ={b: sum(1 for r in rows if r["bucket"] == b) for b in (MERGE, ASK, CLOSING)}
+    tally = {b: sum(1 for r in rows if r["bucket"] == b) for b in (MERGE, ASK, CLOSING)}
     if from_kept:
         hours = int((o["now"] - parse_time(data["read"])).total_seconds() // 3600)
         age = (f"as read {plural(hours, 'hour') if hours else 'less than an hour'} ago "
