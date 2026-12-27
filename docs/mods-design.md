@@ -14178,30 +14178,43 @@ in the session's folder.
   the command has returned. One still `OPEN` (a merge queued, or one a helper finishes later) is
   kept in the session's state and logged once as `merge-size-waiting` (#5847): it is read again
   off every command's path, a minute on and then at twice the wait each time up to half an hour
-  (`MERGE_SIZE_WAIT`), by a timer of the guard's own and after any later command that returns,
-  until GitHub says `MERGED` (sized, with `waitedMs`) or `CLOSED`, or a day has passed
-  (`merge-unsized`, with the state, how long it waited and how often it was read). A reading
+  (`MERGE_SIZE_WAIT`), by a timer of the guard's own and after any later command that returns.
+  A pull request stops waiting in one of four ways. GitHub says `MERGED` and the size of every
+  job of the merge is written (`merge-size`, with `waitedMs`). GitHub gives another state than
+  `OPEN` or `MERGED`, `CLOSED` for one (`merge-unsized`, with the state and how long it
+  waited). Its last reading, the first taken a day or more after it was last kept, leaves it
+  unsettled (`merge-unsized`, with the state, how long it waited and how often it was read). Or
+  a twenty-first is kept in the session while it is the oldest of those waiting
+  (`merge-unsized` with state `WAITING` and why `too-many-waiting`, how long it waited and how
+  often it was read), so at most 20 wait at once. A reading
   that fails while it waits is taken again at the next turn, and a first reading that fails
   keeps the pull request waiting too where its number was read before the merge
-  (`merge-size-waiting` with state `UNREAD` and why). A last reading that failed is written
-  `merge-unsized` with state `UNREAD` and why, never `OPEN`, since no state was read. Every
-  reading after the first asks GitHub by the pull request's number, never by the merge
-  command's own word for it, so a new pull request opened on the same branch after the merge is
-  never sized in its place. A pull request stops waiting only once its size is written. Where
+  (`merge-size-waiting` with state `UNREAD` and why); where no number was read, the failure is
+  said and nothing waits. A last reading that failed is written
+  `merge-unsized` with state `UNREAD` and why, never `OPEN`, since no state was read. The
+  reading taken when a merge command returns asks GitHub by the command's own word for the pull
+  request, or where the command names none by the number read before the merge, or with no
+  such reading for the branch of the folder the merge ran in, and an answer
+  for another pull request than the one read before the merge is said and not sized. Every
+  reading of a pull request that waits asks by its number, so a new pull request opened on the
+  same branch after the merge is never sized in its place; an answer for another number there
+  counts as a reading that failed. Where
   GitHub says `MERGED` and a size could not be written (the offer could not be read), the other
-  jobs of that merge are still sized, the entry is kept and read again at its next turn, and the
-  failure is said once as the guard's own, and again only where its reason changes. The other
+  jobs of that merge are still sized, the entry is kept and read again at its next turn, up to
+  its last reading, and the failure is said as the guard's own where it is first met, and at a
+  later reading of the waiting entry only where its reason has changed. The other
   pull requests waiting are still read by the timer. A merge
-  whose size could not be written when its command returned is kept the same way
-  (`merge-size-waiting` with state `MERGED` and `failed`, the reason). One still unwritten at its
+  whose size could not be written when its command returned is said and kept the same way
+  (`merge-size-waiting` with state `MERGED` and `failed`, the reason), unless its jobs could
+  not be read and no reading was taken before the merge: that one is written `merge-unsized`
+  at once, with state `MERGED` and `failed`. One still unwritten at its
   last reading is written `merge-unsized` with state `MERGED` and `failed`. The timer is set
-  from every entry still waiting: one already due, because it fell due while another pull
-  request was being read, is read a minute later, never left to the next command. At
-  most 20 wait at once in a session, and the oldest past that is written down as unsized with
-  state `WAITING`. The
+  from every entry still waiting, for the soonest reading among them: one already due, because
+  it fell due while another pull request was being read, counts as due a minute on, so it is
+  read within a minute and never left to the next command. The
   merge command's return waits on none of it: on the test clock it is held 0 ms for sizing, as
   before. Not built: a waiting size outlives no session (it is kept in the session's state), so
-  one whose session ends first leaves only its `merge-size-waiting` line. A state other than
+  one whose session ends first leaves only its `merge-size-waiting` line (#5860). A state other than
   `OPEN` or `MERGED` is logged as `merge-unsized` and not sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
   `unfollowed-folder`, never read in the session's folder.
 - **A command in a folder mod-kit cannot follow is read in no checkout.** Where such a command

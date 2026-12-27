@@ -22476,10 +22476,13 @@ nothing names and that may be this session's, is said as the mod's own failure a
 Once GitHub says a pull request merged, its size is written to `events.jsonl` (`merge-size`)
 beside the size the picked version stated, for a released job and one picked as asked too. A
 pull request still open when its merge command returns (a merge queued, or one a helper finishes
-later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, a
-minute on and then ever less often, for a day, until it is merged or closed (#5847). It is read
-by its number, and it stops waiting only once its size is written: a size that could not be
-written is tried again at the next reading. It is read only while the session that ran the merge
+later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, by
+its number, a minute on and then less often, up to every half hour (#5847). It stops waiting in one of four ways:
+GitHub says it merged and its size is written; GitHub says it closed; its last reading, the
+first taken a day or more after it was last kept, leaves it unsized; or more than 20 wait in
+the session and it is the oldest. Each of the last three writes `merge-unsized` and no size. A
+merged one whose size could not be written keeps waiting, and is tried again at each reading,
+until it is written or its last reading passes. It is read only while the session that ran the merge
 command is running: the wait ends with that session, no size is written then, and only its
 `merge-size-waiting` line remains (#5860). One
 past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `decisions.jsonl`,
