@@ -307,8 +307,35 @@ export const withSighting = (f: MacFile | undefined, mac: string, who: Pick<Acco
 /** The file's text, always version 2, with any entries this build could not read put back unchanged. */
 export const serialize = (f: MacFile): string => `${JSON.stringify({ v: 2, mac: f.mac, accounts: { ...(f.kept ?? {}), ...f.accounts } })}\n`
 
-/** Every account across the Macs' files: the newest reading of each, and who it is as last seen. */
-export const merge = (files: readonly MacFile[]): Map<string, Account> => {
+export type DeleteNote = { v: 1; mac: string; deleted: Record<string, number> }
+
+const DELETE_NOTE_PREFIX = '.deleted-'
+export const deleteNotePath = (mac: string) => `readings/${DELETE_NOTE_PREFIX}${mac}.json`
+
+export const parseDeleteNote = (text: string): DeleteNote | string => {
+  const j = json(text)
+  if (typeof j === 'string' && j.startsWith('not readable JSON')) return j
+  const o = j as { v?: unknown; mac?: unknown; deleted?: unknown }
+  if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.v !== 'number' || typeof o.mac !== 'string' || !o.deleted || typeof o.deleted !== 'object' || Array.isArray(o.deleted)) return 'not a note of deleted accounts'
+  if (o.v !== 1) return `written by version ${String(o.v)} of the mod, which this one cannot read`
+  const deleted = o.deleted as Record<string, unknown>
+  const bad = Object.keys(deleted).find(id => typeof deleted[id] !== 'number' || !Number.isFinite(deleted[id]))
+  return bad === undefined ? { v: 1, mac: o.mac, deleted: deleted as Record<string, number> } : `its entry for ${bad} is not a time`
+}
+
+export const serializeDeleteNote = (n: DeleteNote): string => `${JSON.stringify({ v: 1, mac: n.mac, deleted: Object.fromEntries(Object.entries(n.deleted).sort(([a], [b]) => (a < b ? -1 : 1))) })}\n`
+
+export const lastSeenAt = (files: readonly MacFile[], id: string): number | undefined => {
+  const seen = files.flatMap(f => (own(f.accounts, id) ? [(f.accounts[id] as MacEntry).seenAt] : []))
+  return seen.length ? Math.max(...seen) : undefined
+}
+
+export const withDeletion = (n: DeleteNote | undefined, mac: string, id: string, seenAt: number, now: number): DeleteNote | undefined => {
+  const was = n && own(n.deleted, id) ? (n.deleted[id] as number) : -Infinity
+  return was >= seenAt ? undefined : { v: 1, mac, deleted: { ...(n?.deleted ?? {}), [id]: Math.max(now, seenAt) } }
+}
+
+export const merge = (files: readonly MacFile[], notes: readonly DeleteNote[], inUse: string | null): Map<string, Account> => {
   const out = new Map<string, Account>()
   const seen = new Map<string, number>()
   for (const f of files) {
@@ -320,6 +347,9 @@ export const merge = (files: readonly MacFile[]): Map<string, Account> => {
       if (fresher) seen.set(id, e.seenAt)
       out.set(id, { id, ...who, ...(reading ? { reading } : {}) })
     }
+  }
+  for (const n of notes) {
+    for (const [id, at] of Object.entries(n.deleted)) if (id !== inUse && at >= (seen.get(id) ?? Infinity)) out.delete(id)
   }
   return out
 }
@@ -342,12 +372,14 @@ export const withAccount = (accounts: ReadonlyMap<string, Account>, a: Account):
 export const nicknameRefusal = (name: string): string | undefined =>
   /[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+/.test(name) ? 'it looks like an email address, and the nicknames file is published in a public repository. Use a name instead.' : undefined
 
-/** Each Mac's file in the repository's readings folder, by the Mac's name; nothing else there is a Mac. */
-export const macFiles = (entries: readonly { name: string; type: string }[]): { mac: string; file: string }[] =>
+const filesNamed = (entries: readonly { name: string; type: string }[], name: RegExp): { mac: string; file: string }[] =>
   entries.flatMap(e => {
-    const m = e.type === 'file' ? /^([^.][^/]*)\.json$/.exec(e.name) : null
+    const m = e.type === 'file' ? name.exec(e.name) : null
     return m ? [{ mac: m[1] as string, file: e.name }] : []
   })
+
+export const macFiles = (entries: readonly { name: string; type: string }[]) => filesNamed(entries, /^([^.][^/]*)\.json$/)
+export const deleteNoteFiles = (entries: readonly { name: string; type: string }[]) => filesNamed(entries, /^\.deleted-([^/]+)\.json$/)
 
 /** A quiet stretch longer than this rewrites the file anyway, so the other Mac can tell this one is alive (#750). */
 export const WRITE_STALE_MS = 10 * 60_000
@@ -382,16 +414,14 @@ const sent = (f: MacFile): string =>
     Object.keys(f.kept ?? {}).sort(),
   ])
 
-/**
- * Whether this Mac's file is worth rewriting with `next` (#750, decided 2026-10-05): when there is
- * no file yet, when what the other Macs act on moved (a figure as the card shows it, a reset time,
- * an account new or changed), or when the newest reading in it is more than 10 minutes old and
- * `next` holds a newer one. Every rewrite is a write to GitHub, so the same figures measured again
- * and again cost nothing. A file read from version 1 is always rewritten: until it is version 2 a
- * build that still files figures by the old rules can write into it.
- */
+const lastAccountSeen = (f: MacFile): string | undefined => {
+  const seen = Object.entries(f.accounts)
+  return seen.length ? seen.reduce((a, b) => (b[1].seenAt > a[1].seenAt ? b : a))[0] : undefined
+}
+
 export const isWorthWriting = (cur: MacFile | undefined, next: MacFile, now: number): boolean => {
   if (!cur || cur.dropped) return true
+  if (lastAccountSeen(cur) !== lastAccountSeen(next)) return true
   if (sent(cur) !== sent(next)) return true
   const was = newestOf(cur)
   return newestOf(next) > was && now - was > WRITE_STALE_MS

@@ -14,10 +14,12 @@
 import { board, OTHER_MAC_RUN_MAX_MS, timeline } from '../hooks/board.ts'
 import type { Board, BoardInput } from '../hooks/board.ts'
 import type { Failure } from '../hooks/github.ts'
-import { listReadingsIfChanged, readFile } from '../hooks/readings-io.ts'
+import { loadNicknames, writeNickname } from '../hooks/nicknames-io.ts'
+import type { NicknamesIo } from '../hooks/nicknames-io.ts'
+import { deleteNoteUnread, listReadingsIfChanged, macName, readFile, writeDeletion } from '../hooks/readings-io.ts'
 import type { ReadingsIo } from '../hooks/readings-io.ts'
 import type { Offset } from '../hooks/room.ts'
-import { accountKey, macFiles, merge, nicknamesPath, parseMacFile, parseNicknames, withAccount } from '../hooks/store.ts'
+import { accountKey, deleteNoteFiles, deleteNotePath, lastSeenAt, macFiles, merge, nicknameRefusal, parseDeleteNote, parseMacFile, parseNicknames, serializeDeleteNote, withAccount } from '../hooks/store.ts'
 import type { MacFile, Nicknames } from '../hooks/store.ts'
 
 /**
@@ -36,8 +38,8 @@ export type BoardFiles = {
   write: (path: string, text: string) => Promise<void>
   rename: (from: string, to: string) => Promise<void>
   remove: (path: string) => Promise<void>
-  /** The names in a folder. */
   list: (dir: string) => Promise<string[]>
+  modifiedAt: (path: string) => Promise<number | undefined>
 }
 
 /** Everything a run works through. Each is required. */
@@ -56,15 +58,17 @@ export type Helper = {
 }
 const COLLABORATORS: readonly (keyof Helper)[] = ['io', 'files', 'account', 'home', 'offset', 'pid', 'alive']
 
-/** What the app asked for: where the board goes, in which version, from which readings repository. */
-export type Ask = { out: string; version: number; repo: string }
+export type Edit = { kind: 'rename'; key: string; name: string } | { kind: 'delete'; key: string }
+export type EditOutcome = { saved: true } | { saved: false; refused: 'email' | 'not-saved'; why: string }
+
+export type Ask = { out: string; version: number; repo: string; edit?: Edit }
 
 /** Something this run could not do, named by kind, and by Mac when it was one Mac's readings. */
 export type Problem = { kind: string; why: string; mac: string | null }
 
 type HeldFile = { sha: string | null; text: string }
-/** What the next run starts from: the listing's ETag, each Mac's file as last read whole, the nicknames last read. */
-type Held = { etag: string | null; files: Record<string, HeldFile>; nicknames: Nicknames | null }
+type Held = { etag: string | null; files: Record<string, HeldFile>; notes: Record<string, HeldFile>; nicknames: Nicknames | null }
+const NOTHING_HELD: Held = { etag: null, files: {}, notes: {}, nicknames: null }
 
 /**
  * Version 1 of board.json. `builtAt` is when this file was written; `lastGoodReadAt` when a run last
@@ -73,7 +77,7 @@ type Held = { etag: string | null; files: Record<string, HeldFile>; nicknames: N
  */
 export type BoardFileV1 = { v: 1; builtAt: number; lastGoodReadAt: number | null; inUse: string | null; problems: Problem[]; entries: Board[]; held: Held }
 
-type Outcome = { wrote: boolean; problems: Problem[]; refused?: string }
+type Outcome = { wrote: boolean; problems: Problem[]; refused?: string; edit?: EditOutcome }
 
 const message = (err: unknown) => String((err as Error)?.message ?? err)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -87,6 +91,14 @@ const SIGN_IN_SHAPES: readonly [RegExp, string][] = [
 /** Which shape of sign in a text carries, or undefined when it carries none. */
 export const signInIn = (text: string): string | undefined => SIGN_IN_SHAPES.find(([re]) => re.test(text))?.[1]
 
+const heldFiles = (v: unknown): Record<string, HeldFile> => {
+  const files: Record<string, HeldFile> = {}
+  for (const [name, f] of Object.entries(isObject(v) ? v : {})) {
+    if (isObject(f) && typeof f.text === 'string' && (f.sha === null || typeof f.sha === 'string')) files[name] = { sha: f.sha, text: f.text }
+  }
+  return files
+}
+
 /** The last board's times and held state, or why it could not be read; undefined when there is none. */
 const lastBoard = (text: string | undefined): { lastGoodReadAt: number | null; inUse: string | null; held: Held; entries: Board[] } | string | undefined => {
   if (text === undefined) return undefined
@@ -97,16 +109,18 @@ const lastBoard = (text: string | undefined): { lastGoodReadAt: number | null; i
     return `it is not readable JSON (${message(err)})`
   }
   if (!isObject(o) || !isObject(o.held) || !isObject(o.held.files) || !Array.isArray(o.entries)) return 'it is not a board this helper wrote'
-  const files: Record<string, HeldFile> = {}
-  for (const [name, f] of Object.entries(o.held.files)) {
-    if (isObject(f) && typeof f.text === 'string' && (f.sha === null || typeof f.sha === 'string')) files[name] = { sha: f.sha, text: f.text }
-  }
+  const knowsDeletions = isObject(o.held.notes)
   const nick = o.held.nicknames
   const nicknames = isObject(nick) ? parseNicknames(JSON.stringify({ v: 2, ...nick })) : null
   return {
     lastGoodReadAt: typeof o.lastGoodReadAt === 'number' ? o.lastGoodReadAt : null,
     inUse: typeof o.inUse === 'string' ? o.inUse : null,
-    held: { etag: typeof o.held.etag === 'string' ? o.held.etag : null, files, nicknames: typeof nicknames === 'object' ? nicknames : null },
+    held: {
+      etag: knowsDeletions && typeof o.held.etag === 'string' ? o.held.etag : null,
+      files: heldFiles(o.held.files),
+      notes: heldFiles(o.held.notes),
+      nicknames: typeof nicknames === 'object' ? nicknames : null,
+    },
     entries: o.entries as Board[],
   }
 }
@@ -134,72 +148,116 @@ const accountInUse = async (h: Helper, known: string | null, problems: Problems)
   const a = await h.account()
   if (a === null) {
     problems.push({ kind: 'login-unreadable', why: 'the login file could not be read, so the account in use is the one last known', mac: null })
-    return { key: known, who: undefined }
+    return { key: known, who: undefined, isKnown: false }
   }
-  // The same test the account room applies: an id that is a string, even an empty organization's.
-  if (typeof a.accountUuid !== 'string' || typeof a.organizationUuid !== 'string') return { key: null, who: undefined }
+  if (typeof a.accountUuid !== 'string' || typeof a.organizationUuid !== 'string') return { key: null, who: undefined, isKnown: true }
   const key = await accountKey(a.accountUuid, a.organizationUuid)
-  return { key, who: { id: key, email: a.emailAddress ?? '', org: a.organizationName ?? '' } }
+  return { key, who: { id: key, email: a.emailAddress ?? '', org: a.organizationName ?? '' }, isKnown: true }
 }
+
+const PROGRAM_TIMEOUT_MS = 10_000
+
+const namesIo = (h: Helper, problems: Problems): NicknamesIo => ({
+  run: argv => h.io.run(argv, { timeoutMs: PROGRAM_TIMEOUT_MS }),
+  sleep: h.io.sleep,
+  now: h.io.now,
+  read: h.files.read,
+  write: h.files.write,
+  names: h.files.list,
+  modifiedAt: h.files.modifiedAt,
+  note: (key, why) => {
+    if (!key.startsWith('copy-merged')) problems.push({ kind: key.split(':')[0] as string, why, mac: null })
+  },
+})
 
 const nicknamesOf = async (h: Helper, held: Nicknames | null, problems: Problems): Promise<Nicknames> => {
-  const fall = (why: string) => {
-    problems.push({ kind: 'nicknames-unreadable', why: `the nicknames file ${why}, so the names last read are used`, mac: null })
-    return held ?? { names: {} }
-  }
-  let text: string | undefined
-  try {
-    text = await h.files.read(nicknamesPath(h.home))
-  } catch (err) {
-    return fall(`could not be read (${message(err)})`)
-  }
-  if (text === undefined) return { names: {} }
-  const parsed = parseNicknames(text)
-  return typeof parsed === 'string' ? fall(`could not be read (${parsed})`) : parsed
+  const read = await loadNicknames(namesIo(h, problems), h.home)
+  if (typeof read !== 'string') return read
+  problems.push({ kind: 'nicknames-unreadable', why: `the nicknames file could not be read (${read}), so the names last read are used`, mac: null })
+  return held ?? { names: {} }
 }
 
-/**
- * Each Mac's readings file: listed only if the folder changed, and a file read only when its sha
- * did. A file that cannot be read or parsed keeps its last good copy. `good` is whether every
- * reading was read; only then is the listing's ETag kept, so a later 304 never hides a failure.
- */
-const readings = async (h: Helper, repo: string, held: Held, deadline: number, problems: Problems) => {
+type ReadRun = Pick<Held, 'etag' | 'files' | 'notes'> & { good: boolean; listed: boolean }
+
+const readings = async (h: Helper, repo: string, held: Held, deadline: number, problems: Problems): Promise<ReadRun> => {
   const listed = await listReadingsIfChanged(h.io, repo, held.etag ?? undefined, deadline)
   if (!listed.ok) {
     problems.push(problemOf(listed))
-    return { files: held.files, etag: held.etag, good: false }
+    return { ...held, good: false, listed: false }
   }
-  if (!listed.value.changed) return { files: held.files, etag: held.etag, good: true }
+  if (!listed.value.changed) return { ...held, good: true, listed: true }
   const entries = listed.value.entries
-  const files: Record<string, HeldFile> = {}
   let good = true
-  await Promise.all(
-    macFiles(entries).map(async m => {
-      const sha = entries.find(e => e.name === m.file)?.sha ?? null
-      const was = held.files[m.file]
-      if (was && sha !== null && was.sha === sha) {
-        files[m.file] = was
-        return
-      }
-      const keep = () => {
-        good = false
-        if (was) files[m.file] = was
-      }
-      const got = await readFile(h.io, repo, `readings/${m.file}`, deadline)
-      if (!got.ok) {
-        problems.push(problemOf(got, m.mac))
-        return keep()
-      }
-      if (got.value === undefined) return
-      const parsed = parseMacFile(got.value.text)
-      if (typeof parsed === 'string') {
-        problems.push({ kind: 'unparseable', why: parsed, mac: m.mac })
-        return keep()
-      }
-      files[m.file] = { sha: got.value.sha, text: got.value.text }
-    }),
-  )
-  return { files, etag: good ? (listed.value.etag ?? null) : null, good }
+  const readAll = async (named: { mac: string; file: string }[], before: Record<string, HeldFile>, parse: (text: string) => object | string, saying: (why: string) => string) => {
+    const files: Record<string, HeldFile> = {}
+    await Promise.all(
+      named.map(async m => {
+        const sha = entries.find(e => e.name === m.file)?.sha ?? null
+        const was = before[m.file]
+        if (was && sha !== null && was.sha === sha) {
+          files[m.file] = was
+          return
+        }
+        const keep = (p: Problem) => {
+          problems.push({ ...p, why: saying(p.why) })
+          good = false
+          if (was) files[m.file] = was
+        }
+        const got = await readFile(h.io, repo, `readings/${m.file}`, deadline)
+        if (!got.ok) return keep(problemOf(got, m.mac))
+        if (got.value === undefined) return
+        const parsed = parse(got.value.text)
+        if (typeof parsed === 'string') return keep({ kind: 'unparseable', why: parsed, mac: m.mac })
+        files[m.file] = { sha: got.value.sha, text: got.value.text }
+      }),
+    )
+    return files
+  }
+  const [files, notes] = await Promise.all([
+    readAll(macFiles(entries), held.files, parseMacFile, why => why),
+    readAll(deleteNoteFiles(entries), held.notes, parseDeleteNote, deleteNoteUnread),
+  ])
+  return { files, notes, etag: good ? (listed.value.etag ?? null) : null, good, listed: true }
+}
+
+const parsedOf = <T extends object>(files: Record<string, HeldFile>, parse: (text: string) => T | string, problems: Problems): T[] =>
+  Object.entries(files).flatMap(([name, f]) => {
+    const parsed = parse(f.text)
+    if (typeof parsed !== 'string') return [parsed]
+    problems.push({ kind: 'unparseable', why: parsed, mac: name.replace(/^\.deleted-/, '').replace(/\.json$/, '') })
+    return []
+  })
+
+const notSaved = (why: string): EditOutcome => ({ saved: false, refused: 'not-saved', why })
+
+const rename = async (h: Helper, edit: Edit & { kind: 'rename' }, problems: Problems): Promise<EditOutcome> => {
+  const name = edit.name.trim()
+  if (!name) return notSaved('no name was given')
+  const email = nicknameRefusal(name)
+  if (email) return { saved: false, refused: 'email', why: email }
+  try {
+    await writeNickname(namesIo(h, problems), h.home, edit.key, name)
+    return { saved: true }
+  } catch (err) {
+    return notSaved(message(err))
+  }
+}
+
+type InUse = Awaited<ReturnType<typeof accountInUse>>
+
+const remove = async (h: Helper, repo: string, key: string, inUse: InUse, read: ReadRun, files: readonly MacFile[]): Promise<EditOutcome> => {
+  if (!inUse.isKnown) return notSaved('the login file could not be read, so which account is in use here is not known')
+  if (key === inUse.key) return notSaved('it is the account in use on this Mac')
+  if (!read.listed) return notSaved('the readings repository could not be read')
+  const seenAt = lastSeenAt(files, key)
+  if (seenAt === undefined) return notSaved('no Mac has recorded that account')
+  const mac = await macName(argv => h.io.run(argv, { timeoutMs: PROGRAM_TIMEOUT_MS }))
+  if (mac === null) return notSaved("this Mac's name could not be read")
+  const wrote = await writeDeletion(h.io, repo, { mac, id: key, seenAt })
+  if (!wrote.ok) return notSaved(wrote.why)
+  const note = wrote.value.held
+  if (note?.file) read.notes = { ...read.notes, [deleteNotePath(mac).slice('readings/'.length)]: { sha: note.sha ?? null, text: serializeDeleteNote(note.file) } }
+  return { saved: true }
 }
 
 const WRITERS: Readonly<Record<number, (b: BoardFileV1) => object>> = { 1: b => b }
@@ -250,19 +308,20 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
   const parsedLast = lastBoard(lastText)
   if (typeof parsedLast === 'string') problems.push({ kind: 'last-board-unreadable', why: `the last board could not be used: ${parsedLast}, so the readings are read afresh`, mac: null })
   const last = typeof parsedLast === 'object' ? parsedLast : undefined
-  const held: Held = last?.held ?? { etag: null, files: {}, nicknames: null }
+  const held: Held = last?.held ?? NOTHING_HELD
+
+  let edit: EditOutcome | undefined
+  if (ask.edit?.kind === 'rename') edit = await rename(h, ask.edit, problems)
+  if (edit?.saved === false) return { wrote: false, problems: recorded, edit }
 
   const inUse = await accountInUse(h, last?.inUse ?? null, problems)
   const nicknames = await nicknamesOf(h, held.nicknames, problems)
   const read = await readings(h, ask.repo, held, deadline, problems)
 
-  const files: MacFile[] = []
-  for (const [name, f] of Object.entries(read.files)) {
-    const parsed = parseMacFile(f.text)
-    if (typeof parsed === 'string') problems.push({ kind: 'unparseable', why: parsed, mac: name.replace(/\.json$/, '') })
-    else files.push(parsed)
-  }
-  let accounts = merge(files)
+  const files = parsedOf(read.files, parseMacFile, problems)
+  if (ask.edit?.kind === 'delete') edit = await remove(h, ask.repo, ask.edit.key, inUse, read, files)
+  if (edit?.saved === false) return { wrote: false, problems: recorded, edit }
+  let accounts = merge(files, parsedOf(read.notes, parseDeleteNote, problems), inUse.key)
   if (inUse.who && !accounts.has(inUse.who.id)) accounts = withAccount(accounts, inUse.who)
   const input: BoardInput = { accounts, nicknames, inUse: inUse.key, offset: h.offset }
 
@@ -273,7 +332,7 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
     inUse: inUse.key,
     problems: recorded,
     entries: timeline(input, now),
-    held: { etag: read.etag, files: read.files, nicknames },
+    held: { etag: read.etag, files: read.files, notes: read.notes, nicknames },
   }
   let text = `${JSON.stringify(WRITERS[ask.version]?.(next))}\n`
   const carried = signInIn(text)
@@ -288,7 +347,7 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
       inUse: kept?.inUse ?? null,
       problems: recorded,
       entries: kept?.entries ?? [{ ...board({ ...input, accounts: new Map() }, now), notUpdating: true }],
-      held: kept?.held ?? { etag: null, files: {}, nicknames: null },
+      held: kept?.held ?? NOTHING_HELD,
     }
     text = `${JSON.stringify(WRITERS[ask.version]?.(safe))}\n`
   }
@@ -296,7 +355,7 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
     await writeWhole(h, ask.out, text)
   } catch (err) {
     problems.push({ kind: 'write-failed', why: `the board could not be written to ${ask.out} (${message(err)}), so the last one stands`, mac: null })
-    return { wrote: false, problems: recorded }
+    return { wrote: false, problems: recorded, ...(edit ? { edit } : {}) }
   }
-  return { wrote: true, problems: recorded }
+  return { wrote: true, problems: recorded, ...(edit ? { edit } : {}) }
 }
