@@ -11984,7 +11984,7 @@ application role), so the gate first takes the default application role, then as
 (`taskpolicy -c`, a ceiling nothing inside a process can lift) the trace says it was not raised, and
 a refusal for running out of time names the level it ran at. When the level cannot be read back, the
 trace and the refusal say exactly that, never that the raise failed. `test-slack-drafts-gate-qos.sh`
-holds it.
+holds it. `check-screenshot-window.sh` raises its judge the same way (#5658), held by its own suite.
 
 The suite's cost checks (`test-slack-drafts-only-gate.sh`) hold the gate's processor time in units of
 a fixed workload that shares nothing with the gate (0.095 s each on the personal MacBook), the least

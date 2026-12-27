@@ -68,6 +68,21 @@ def say(text, code):
     sys.exit(code)
 
 
+def raise_level():
+    """Run this process above the level every suite and session runs at (lib/gate-qos.py), so a busy Mac
+    answers it first. Whatever stops that, the command is judged all the same, at the level it has."""
+    try:
+        spec = importlib.util.spec_from_file_location("gate_qos", os.path.join(HOOKS, "lib", "gate-qos.py"))
+        gate_qos = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate_qos)
+        gate_qos.raise_qos()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    raise_level()
+
 try:
     _spec = importlib.util.spec_from_file_location("shell_words", os.path.join(HOOKS, "lib", "shell-words.py"))
     sw = importlib.util.module_from_spec(_spec)

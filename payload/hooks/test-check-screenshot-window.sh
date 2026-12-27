@@ -372,6 +372,66 @@ while IFS=$'\t' read -r mark name wanted got; do
   [[ "$mark" == ROW ]] && check_eq "$name" "$wanted" "$got"
 done <<< "$kept_rows"
 
+copy_of_the_guard() { # copy_of_the_guard <folder>
+  mkdir -p "$1" && cp "$KEPT_HOOK" "$DIR/screenshot_window_gate.py" "$1/" && cp -RL "$DIR/lib" "$1/lib"
+}
+LEVEL="$WORKDIR/level"
+copy_of_the_guard "$LEVEL"
+cat >> "$LEVEL/lib/shell-words.py" <<'PY'
+
+
+def _level_told(read):
+    def every_command(*asked, **named):
+        import ctypes
+        c = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        c.pthread_threadid_np.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64)]
+        c.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+        thread, info = ctypes.c_uint64(), (ctypes.c_int32 * 40)()
+        c.pthread_threadid_np(None, ctypes.byref(thread))
+        got = c.proc_pidinfo(os.getpid(), 15, thread.value, info, ctypes.sizeof(info))
+        with open(os.environ["LEVEL_TOLD"], "a") as told:
+            told.write("%d %d\n" % (info[10], info[11]) if got > 0 else "unread unread\n")
+        return read(*asked, **named)
+    return every_command
+
+
+if sys.platform == "darwin":
+    every_command = _level_told(every_command)
+PY
+if [ "$(uname -s)" = Darwin ]; then
+  export LEVEL_TOLD="$WORKDIR/level-told"
+  : > "$LEVEL_TOLD"
+  judge "bash $WORKDIR/window.sh" "$LEVEL/check-screenshot-window.sh"
+  check_eq "#5658 control: the copy that tells its level answers as the guard does" "0|" "$rc|$out"
+  check_eq "#5658 control: both readings told the level they ran at" "2" "$(grep -c . "$LEVEL_TOLD")"
+  unraised=0; clamped=0
+  while read -r base ceiling; do
+    case "$ceiling" in ''|*[!0-9]*) unraised=$((unraised + 1)); continue ;; esac
+    [ "$ceiling" -le 31 ] && clamped=$((clamped + 1))
+    [ "$base" -gt 31 ] || unraised=$((unraised + 1))
+  done < "$LEVEL_TOLD"
+  if [ "$clamped" -gt 0 ]; then
+    echo "UNMEASURED: this suite was started under a ceiling of 31 or below, which nothing inside a process can lift, so whether the guard raises its level cannot be seen here."
+  else
+    check_eq "#5658 the guard reads at a level above the one every other program runs at" "0" "$unraised"
+  fi
+else
+  echo "UNMEASURED: the level a program runs at is raised on macOS alone, and this is $(uname -s)."
+fi
+for how in gone broken failing; do
+  copy_of_the_guard "$WORKDIR/qos-$how"
+  case "$how" in
+    gone) rm "$WORKDIR/qos-$how/lib/gate-qos.py" ;;
+    broken) printf 'def raise_qos(:\n' > "$WORKDIR/qos-$how/lib/gate-qos.py" ;;
+    failing) printf 'def raise_qos():\n    raise OSError("no")\n' > "$WORKDIR/qos-$how/lib/gate-qos.py" ;;
+  esac
+  judge "bash $WORKDIR/shot.sh" "$WORKDIR/qos-$how/check-screenshot-window.sh"
+  check_eq "#5658 with lib/gate-qos.py $how, a capture in a script is still refused" "2" "$rc"
+  check "#5658 with lib/gate-qos.py $how, the refusal still says what the capture takes" "with no -l naming one window" "$out"
+  judge "bash $WORKDIR/window.sh" "$WORKDIR/qos-$how/check-screenshot-window.sh"
+  check_eq "#5658 with lib/gate-qos.py $how, a script capturing one window still passes in silence" "0|" "$rc|$out"
+done
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

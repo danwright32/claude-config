@@ -1,6 +1,7 @@
-"""The Slack drafts gate's scheduling priority (claude-config#2918), loaded by slack_drafts_only_gate.py.
+"""The Slack drafts gate's scheduling priority (claude-config#2918), loaded by slack_drafts_only_gate.py,
+and the screenshot guard's (claude-config#5658), loaded by screenshot_window_gate.py.
 
-WHY. The gate judges a call within an 11 second budget. On 2026-11-16, on the personal MacBook (8
+WHY. The drafts gate judges a call within an 11 second budget. On 2026-11-16, on the personal MacBook (8
 performance cores, 4 efficiency cores), a cold judgement of `bash tests/test-claude-sync.sh` took 4.2
 to 4.5 s on the performance cores, even beside other sessions' full suites, and 11.2 to 11.8 s on the
 efficiency cores, where 2 of 4 runs passed the budget and the call was refused. Claude Code starts
