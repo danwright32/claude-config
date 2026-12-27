@@ -137,16 +137,6 @@ check "no text tells a dispatched agent to merge its own pull request" "$([ -z "
 hits="$(rule_b "${b_files[@]}")"
 check "no agent instruction file names a merge step" "$([ -z "$hits" ] && echo ok || echo "$hits")"
 
-# ---- C. the files a brief names for an agent's detail are ones Claude Code lets it write (#2671) ----
-# On 2026-11-10 three read only agents on the work MacBook were refused writing `findings.md` in
-# their working folder with "Subagents should return findings as text, not write report files", and
-# each put its whole evidence into its report instead, the long report the 300 word rule exists to
-# prevent. The refusal is Claude Code's own Write tool (2.1.322): any call from a subagent whose file
-# name matches the pattern below is refused, whatever it holds (measured from a subagent the same
-# day: findings.md and Summary-2.md refused; my-findings.md, findings.txt and evidence.md written).
-# REFUSED_MD is the pattern's source, its one home in this repository. A bundle up to 2.1.337 holds
-# it as the literal /SOURCE/i; 2.1.339 holds every regex as its bare source with the flags stored
-# apart, so the source is what both carry, and the i flag is not readable there (#4655).
 REFUSED_MD='^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$'
 # Rule C, over any file: prints file:line:name for each .md file name, standing after a backtick, a
 # slash, a quote or white space, that the pattern refuses.
