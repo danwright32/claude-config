@@ -92,10 +92,12 @@ declare module 'claude-code' {
       /**
        * #3843: a review found handed over and not answered at a turn's end of the main conversation
        * since Dan last typed a message. `now`: found at the latest end of the turn still current.
-       * `earlier`: found at the end of a turn that has since passed. Null when neither, and once
-       * he types.
+       * `earlier`: found at the end of a turn that has since passed. `at`: when the oldest review
+       * still standing was handed over, in ms, by which the record's word that an earlier review
+       * is answered is matched to it (#5039). Null when neither, once he types, and once that
+       * review is on record as answered.
        */
-      reviewOpen: { earlier: boolean; now: boolean } | null
+      reviewOpen: { earlier: boolean; now: boolean; at?: number } | null
       /**
        * #3843: why the review's record could not be read at a turn's end of the main conversation
        * since Dan last typed a message; null when every reading since came back, once a prompt

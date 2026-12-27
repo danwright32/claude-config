@@ -12,8 +12,11 @@
 #     an end of turn review (an instruction in the hooks' own review/ folder), never for another
 #     Stop hook that builds its reason the same way;
 #   the last step marks that hand over answered, and a later hand over is not answered by it;
-#   the next prompt, of any origin, ends the record: a review handed over in an earlier turn and
-#     never answered reads as none, and so does an answer left from one;
+#   the next prompt, of any origin, ends the turn: the state word is this turn's own review, and a
+#     review handed over in an earlier turn reads as none there;
+#   until Dan types, the hand over on file can be answered from a later turn and is reported as the
+#     earlier review beside none; one from before his last message is never reached back to
+#     (claude-config#5039);
 #   a Stop hook's feedback and a tool's result are the same turn;
 #   a record that cannot be read is said (exit 3 and why), never read as none or as answered, and a
 #     hand over that cannot be written is said in the reason Dan sees;
@@ -90,13 +93,21 @@ def record(*args, env=None):
 # on a real session's transcript on 2026-11-27 (L48): 2481 of its 2484 user lines carried a promptId,
 # it changed at each of the 177 prompts of any origin, and a Stop hook's feedback line (isMeta, a
 # string) and every tool result carried the promptId of the turn they belong to.
-def user(pid, text=None, meta=False):
+def user(pid, text=None, meta=False, origin=None, source=None):
     o = {'type': 'user', 'isSidechain': False, 'sessionId': 's', 'message': {'role': 'user', 'content': text if text is not None else [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}}
     if pid is not None:
         o['promptId'] = pid
     if meta:
         o['isMeta'] = True
+    if origin is not None:
+        o['origin'] = {'kind': origin}
+    if source is not None:
+        o['promptSource'] = source
     return json.dumps(o)
+
+
+DAN = lambda pid, text='do the next thing', source='typed': user(pid, text, origin='human', source=source)
+NOTICE = lambda pid: user(pid, '<task-notification><task-id>b1</task-id><summary>the watch ended</summary></task-notification>', origin='task-notification', source='system')
 
 
 def assistant(tool=None):
@@ -212,15 +223,128 @@ said('and its own last step answers it', state(t), 'answered')
 
 # The clear end: the next prompt, of any origin.
 add(t, [user('p2', 'now something else'), assistant('Bash'), user('p2')])
-said('the next prompt ends the record: an answer from the turn before is not this turn\'s', state(t), 'none')
-t2 = transcript('stale', WORKED('p1'))
-record('handed', '--transcript', t2)
-add(t2, [user('p2', 'The goal-box plugin sent a message: call the box again'), assistant()])
-said('a review handed over in an earlier turn and never answered does not hold the next turn', state(t2), 'none')
+said('the next prompt ends the turn: an answer from the turn before is not this turn\'s', state(t), 'none')
+
+def full(path):
+    code, out, err = record('state', '--transcript', path)
+    if code != 0:
+        return 'exit %d: %s' % (code, err)
+    try:
+        return json.loads(out)
+    except Exception as exc:
+        return 'not the JSON it promises: %r (%s)' % (out, exc)
+
+
+def earlier(path):
+    got = full(path)
+    return (got.get('state'), got.get('earlier')) if isinstance(got, dict) else got
+
+
+t2 = transcript('woken', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', t2, '--label', 'SESSION REFLECTION')
+handed_id = load(HANDED(t2)).get('id')
+add(t2, [NOTICE('p2'), assistant()])
+said('a review handed over in the turn before a task notification woke this one: none for this turn, and handed as the earlier one', earlier(t2), ('none', 'handed'))
 code, out, err = record('answered', '--transcript', t2)
-check('the last step run in a turn with no hand over marks nothing, and says so', None if code == 0 and 'nothing' in out.lower() and not os.path.exists(ANSWERED(t2)) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(t2))))
-record('handed', '--transcript', t2)
-said('a hand over in the new turn holds it', state(t2), 'handed')
+check('the last step run in the woken turn marks the review handed over in the earlier turn (#5039)', None if code == 0 and load(ANSWERED(t2)).get('handed') == handed_id and handed_id else 'exit %d, out %r, err %r, answer %r' % (code, out, err, load(ANSWERED(t2))))
+check('and says it marked a review of an earlier turn, never "this turn" and never "nothing"', None if 'earlier turn' in out and 'nothing' not in out.lower() and 'handed over this turn' not in out else 'it said %r' % out)
+said('once marked, the earlier review reads as answered, and this turn still has none of its own', earlier(t2), ('none', 'answered'))
+got = full(t2)
+check("the earlier review's time is given as its own, never as this turn's, and so is not its label", None if isinstance(got, dict) and 'handed_at' not in got and 'label' not in got and got.get('earlier_at') == load(HANDED(t2)).get('at') else 'it printed %r' % (got,))
+add(t2, [user('p3', 'A message from another session', meta=True, origin='peer', source='system'), assistant()])
+said('it stays answered in the turns after, until Dan types', earlier(t2), ('none', 'answered'))
+add(t2, [DAN('p4', 'thanks')])
+said('a message Dan typed ends it: nothing of the earlier review is said', earlier(t2), ('none', None))
+
+for what, line in (
+    ('a task notification', NOTICE('p2')),
+    ('a peer session', user('p2', 'A message from another session', meta=True, origin='peer', source='system')),
+    ("a mod's prompt", user('p2', 'GOAL ACCOMPLISHED BOX WAITING.', origin='plugin', source='system')),
+    ('a continuation', user('p2', 'Continue from where you left off.', origin='auto-continuation', source='system')),
+    ('a slash command, which names no origin', user('p2', '<command-name>/goal</command-name>')),
+    ('a scheduled wake up, which names no origin', user('p2', 'Wake alarm set by this session', meta=True, source='system')),
+):
+    tk = transcript('kind', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+    record('handed', '--transcript', tk)
+    add(tk, [line, assistant()])
+    said('a turn started by %s is not one Dan typed: the earlier review can still be answered' % what, earlier(tk), ('none', 'handed'))
+    os.remove(HANDED(tk))
+for what, line in (
+    ('typed', DAN('p2')),
+    ('typed while the turn before was running', DAN('p2', source='queued')),
+    ("typed, under the engine's name for the terminal", user('p2', 'thanks', origin='composer')),
+    ("typed, under the engine's name for his phone", user('p2', 'thanks', origin='bridge')),
+):
+    tk = transcript('typed', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+    record('handed', '--transcript', tk)
+    add(tk, [line, assistant()])
+    said('a review handed over before a message Dan %s is not reached back to' % what, earlier(tk), ('none', None))
+    code, out, err = record('answered', '--transcript', tk)
+    check('and the last step there marks nothing, and says so (%s)' % what, None if code == 0 and 'nothing to mark' in out.lower() and not os.path.exists(ANSWERED(tk)) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(tk))))
+    add(tk, [NOTICE('p3'), assistant()])
+    said('nor from a turn woken after his message (%s)' % what, earlier(tk), ('none', None))
+    code, out, err = record('answered', '--transcript', tk)
+    check('where the last step still marks nothing (%s)' % what, None if code == 0 and 'nothing to mark' in out.lower() and not os.path.exists(ANSWERED(tk)) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(tk))))
+    os.remove(HANDED(tk))
+
+tm = transcript('many', [NOTICE('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', tm)
+add(tm, [NOTICE('p2'), assistant('Bash'), user('p2'), assistant(), user('p3', 'A message from another session', meta=True, origin='peer', source='system'), assistant('Bash'), user('p3'), assistant()])
+said('three turns on with nothing typed, the review is still the newest handed over since he typed', earlier(tm), ('none', 'handed'))
+code, out, err = record('answered', '--transcript', tm)
+said('and the last step marks it from there', (code, earlier(tm)), (0, ('none', 'answered')))
+side = json.loads(DAN('p9'))
+side['isSidechain'] = True
+ts = transcript('sideline', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', ts)
+add(ts, [NOTICE('p2'), json.dumps(side), assistant()])
+said("a subagent's line marked as typed is not Dan typing in this conversation", earlier(ts), ('none', 'handed'))
+
+tn = transcript('0a1b2c3d-woken', [DAN('p1'), assistant('Edit'), user('p1'), assistant()], folder=os.path.join(work, 'projects-woken', '-Users-somebody-repo'))
+record('handed', '--transcript', tn)
+add(tn, [NOTICE('p2'), assistant()])
+code, out, err = record('answered', env={'CLAUDE_CODE_SESSION_ID': '0a1b2c3d-woken', 'CLAUDE_TRANSCRIPT_ROOT': os.path.join(work, 'projects-woken')})
+check("the last step with no transcript named marks the earlier review of the session's own transcript", None if code == 0 and 'earlier turn' in out and earlier(tn) == ('none', 'answered') else 'exit %d, out %r, err %r, state %r' % (code, out, err, earlier(tn)))
+
+tr = transcript('replaced', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', tr, '--label', 'FIRST')
+first_id = load(HANDED(tr)).get('id')
+add(tr, [NOTICE('p2'), assistant('Edit'), user('p2'), assistant()])
+record('handed', '--transcript', tr, '--label', 'SECOND')
+said("a hand over in the woken turn replaces the earlier one: handed for this turn, and nothing said of the earlier", earlier(tr), ('handed', None))
+record('answered', '--transcript', tr)
+check('the last step then marks the newer review, never the one it replaced', None if load(ANSWERED(tr)).get('handed') == load(HANDED(tr)).get('id') != first_id else 'answer %r, first %r' % (load(ANSWERED(tr)), first_id))
+said('and the record still says nothing of the replaced review, which nothing marked answered', earlier(tr), ('answered', None))
+add(tr, [NOTICE('p3'), assistant()])
+got = full(tr)
+check('a turn later the earlier review on record is the newer one, answered, by its own id', None if isinstance(got, dict) and (got.get('state'), got.get('earlier')) == ('none', 'answered') else 'it printed %r' % (got,))
+
+ta = transcript('oldanswer', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', ta)
+record('answered', '--transcript', ta)
+record('handed', '--transcript', ta)
+add(ta, [NOTICE('p2'), assistant()])
+said('a review handed over after the last answer reads as handed from a later turn, whatever answer is on file', earlier(ta), ('none', 'handed'))
+
+tg = transcript('gone', [DAN('p1'), assistant('Edit'), user('p1'), assistant(), NOTICE('p2'), assistant()])
+with open(HANDED(tg), 'w') as f:
+    json.dump({'v': 1, 'turn': 'p0', 'id': 'h0', 'at': 1800000000.0, 'label': ''}, f)
+said('a hand over naming a turn the transcript does not hold is not reached back to', earlier(tg), ('none', None))
+code, out, err = record('answered', '--transcript', tg)
+check('and the last step marks nothing for it', None if code == 0 and 'nothing to mark' in out.lower() and not os.path.exists(ANSWERED(tg)) else 'exit %d, out %r' % (code, out))
+tu = transcript('laterbroken', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+record('handed', '--transcript', tu)
+add(tu, [NOTICE('p2'), assistant()])
+with open(ANSWERED(tu), 'w') as f:
+    f.write('not json at all')
+got = full(tu)
+check('an answer file that cannot be read is "cannot be read" from a later turn too, never handed and never answered', None if isinstance(got, str) and got.startswith('exit 3: ') and 'review-answered.json' in got else '%r' % (got,))
+with open(HANDED(tu), 'w') as f:
+    f.write('{"turn": "p1", "id": ')
+got = full(tu)
+check('a hand over file cut off mid write is "cannot be read" from a later turn too, never none', None if isinstance(got, str) and got.startswith('exit 3: ') and 'review-handed.json' in got else '%r' % (got,))
+code, out, err = record('answered', '--transcript', tu)
+check('and the last step for it is an error, never "nothing to mark"', None if code == 2 and err and 'Nothing to mark' not in out else 'exit %d, out %r, err %r' % (code, out, err))
 
 # The last step as the instructions give it: no transcript named, found by the session's id.
 root = os.path.join(work, 'projects')

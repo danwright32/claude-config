@@ -23,7 +23,9 @@ WHO CALLS WHAT.
             CLAUDE_CODE_SESSION_ID, which a Bash call carries, under CLAUDE_TRANSCRIPT_ROOT
             (default ~/.claude/projects).
   state     the goal box mod, before it shows a box. One JSON line on stdout:
-            {"state": "none" | "handed" | "answered", "turn": ..., "handed_at": ..., "label": ...}.
+            {"state": "none" | "handed" | "answered", "turn": ..., "handed_at": ..., "label": ...},
+            and with "none", "earlier": "handed" | "answered" and "earlier_at", its time, where
+            the hand over on file is of an earlier turn and Dan has not typed since.
 
 WHERE. Two files beside the session's transcript, as the kill switch (`.skip-stop-hooks`) is:
   <transcript>.review-handed.json     {"v": 1, "turn": <key or null>, "id": <fresh>, "at": <epoch s>, "label": ...}
@@ -35,9 +37,11 @@ a hand over writes a fresh id, an answer names the id it answers, and a later ha
 id that no earlier answer names. Every write is a whole file written under another name and moved
 into place, so two writers at once leave one whole record and a reader never sees half of one.
 
-THE TURN. A record belongs to one turn, and the next prompt of any origin ends it: a review handed
-over in an earlier turn and never answered (Dan closed the picker, the session was compacted) reads
-as none, and so does an answer left from one. The turn's key is the `promptId` of the transcript's
+THE TURN. A record belongs to one turn, and the next prompt of any origin ends that turn: a review
+handed over in an earlier turn reads as none for the new one, and so does an answer left from one.
+Until Dan types, that hand over can still be answered from a later turn, and `state` reports it as
+`earlier` (claude-config#5039; README "Mods" says how his message is told in the transcript). The
+turn's key is the `promptId` of the transcript's
 last user line. Measured on a real session's transcript on 2026-11-27: 2481 of 2484 user lines
 carried one, it changed at each of 177 prompts (Dan's own, a mod's, a subagent's hand back), and a
 Stop hook's feedback line and every tool result carried the id of the turn they belong to.
@@ -87,6 +91,9 @@ RECORD_NAME = re.compile(r"\.jsonl(?P<suffix>%s|%s)\Z" % (re.escape(HANDED_SUFFI
 TEMP_NAME = re.compile(r"\.jsonl(?:%s|%s)\.tmp\.[0-9]+\.[0-9a-f]{8}\Z" % (re.escape(HANDED_SUFFIX), re.escape(ANSWERED_SUFFIX)))
 # No record this file writes comes near this size; a larger file under a record's name is not one.
 RECORD_MAX_BYTES = 65536
+DANS_KINDS = ("human", "composer", "bridge")
+DANS_MARKS = tuple(json.dumps(kind).encode("ascii") for kind in DANS_KINDS)
+PLAIN_TURN = re.compile(r"^[A-Za-z0-9_-]+\Z")
 
 
 class Unreadable(Exception):
@@ -103,17 +110,24 @@ def _lines_from_end():
     return module.lines_from_end
 
 
+def _main_user_line(raw):
+    try:
+        obj = json.loads(raw.decode("utf-8", "replace"))
+    except Exception:
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "user" or obj.get("isSidechain") is True:
+        return None
+    return obj
+
+
 def turn_of(transcript):
     """The promptId of the transcript's last user line, or None when no user line carries one."""
     try:
         reader = _lines_from_end()
         with open(transcript, "rb") as f:
             for raw in reader(f, [0]):
-                try:
-                    obj = json.loads(raw.decode("utf-8", "replace"))
-                except Exception:
-                    continue
-                if not isinstance(obj, dict) or obj.get("type") != "user" or obj.get("isSidechain") is True:
+                obj = _main_user_line(raw)
+                if obj is None:
                     continue
                 pid = obj.get("promptId")
                 if isinstance(pid, str) and pid:
@@ -121,6 +135,31 @@ def turn_of(transcript):
     except Exception as exc:
         raise Unreadable("the transcript at %s could not be read (%s)" % (transcript, exc))
     return None
+
+
+def typed_by_dan(obj):
+    origin = obj.get("origin")
+    return isinstance(origin, dict) and origin.get("kind") in DANS_KINDS
+
+
+def untyped_since(transcript, recorded):
+    marks = DANS_MARKS + (recorded.encode("ascii"),) if PLAIN_TURN.match(recorded) else None
+    try:
+        reader = _lines_from_end()
+        with open(transcript, "rb") as f:
+            for raw in reader(f, [0]):
+                if marks is not None and not any(mark in raw for mark in marks):
+                    continue
+                obj = _main_user_line(raw)
+                if obj is None:
+                    continue
+                if obj.get("promptId") == recorded:
+                    return True
+                if typed_by_dan(obj):
+                    return False
+    except Exception as exc:
+        raise Unreadable("the transcript at %s could not be read (%s)" % (transcript, exc))
+    return False
 
 
 def read_record(path):
@@ -229,12 +268,11 @@ def sweep(folder):
             print("review-record: a leftover record file could not be removed (%s)" % exc, file=sys.stderr)
 
 
-def handed_now(transcript):
-    """(the turn's key, the hand over on file for this turn or None). Raises Unreadable."""
+def handed_since_typed(transcript):
     turn = turn_of(transcript)
     handed = read_record(transcript + HANDED_SUFFIX)
     if handed is None:
-        return turn, None
+        return turn, None, False
     hid, at = handed.get("id"), handed.get("at")
     if not isinstance(hid, str) or not hid or isinstance(at, bool) or not isinstance(at, (int, float)):
         raise Unreadable("%s does not hold a hand over (no id or no time)" % (transcript + HANDED_SUFFIX))
@@ -252,9 +290,11 @@ def handed_now(transcript):
             "%s holds a hand over that names no turn, so whether it was handed over in this turn cannot "
             "be told; the next hand over replaces it" % (transcript + HANDED_SUFFIX)
         )
-    if recorded != turn:
-        return turn, None
-    return turn, handed
+    if recorded == turn:
+        return turn, handed, False
+    if untyped_since(transcript, recorded):
+        return turn, handed, True
+    return turn, None, False
 
 
 def record_handed(transcript, label=""):
@@ -308,23 +348,30 @@ def cmd_answered(args):
             print("review-record: the answer could not be recorded: %s." % why, file=sys.stderr)
             return 2
     marked = 0
+    marked_earlier = 0
     failed = 0
     for transcript in found:
         try:
-            turn, handed = handed_now(transcript)
+            turn, handed, is_earlier = handed_since_typed(transcript)
             if handed is None:
                 continue
             write_record(transcript + ANSWERED_SUFFIX, {"v": 1, "turn": turn, "handed": handed["id"], "at": time.time()})
             marked += 1
+            marked_earlier += 1 if is_earlier else 0
         except Exception as exc:
             failed += 1
             print("review-record: the answer could not be recorded beside %s (%s)" % (transcript, exc), file=sys.stderr)
     if failed:
         return 2
-    if marked:
+    if marked_earlier:
+        print(
+            "Recorded: the end of turn review handed over in an earlier turn, the newest since Dan last typed, is answered. "
+            "The Goal accomplished box no longer waits for it. A review handed over for this turn still needs its own answer."
+        )
+    elif marked:
         print("Recorded: the end of turn review handed over this turn is answered. The Goal accomplished box no longer waits for it.")
     else:
-        print("Nothing to mark: no end of turn review is on record as handed over in this turn.")
+        print("Nothing to mark: no end of turn review is on record as handed over since Dan last typed.")
     return 0
 
 
@@ -333,7 +380,7 @@ def cmd_state(args):
         print("review-record: state needs --transcript", file=sys.stderr)
         return 3
     try:
-        turn, handed = handed_now(args.transcript)
+        turn, handed, is_earlier = handed_since_typed(args.transcript)
         if handed is None:
             print(json.dumps({"state": "none", "turn": turn}))
             return 0
@@ -341,7 +388,11 @@ def cmd_state(args):
         if answered is not None and not isinstance(answered.get("handed"), str):
             raise Unreadable("%s does not hold an answer (it names no hand over)" % (args.transcript + ANSWERED_SUFFIX))
         is_answered = answered is not None and answered.get("handed") == handed["id"]
-        print(json.dumps({"state": "answered" if is_answered else "handed", "turn": turn, "handed_at": handed["at"], "label": handed.get("label") if isinstance(handed.get("label"), str) else ""}))
+        said = "answered" if is_answered else "handed"
+        if is_earlier:
+            print(json.dumps({"state": "none", "turn": turn, "earlier": said, "earlier_at": handed["at"]}))
+            return 0
+        print(json.dumps({"state": said, "turn": turn, "handed_at": handed["at"], "label": handed.get("label") if isinstance(handed.get("label"), str) else ""}))
         return 0
     except Unreadable as exc:
         print("review-record: %s" % exc, file=sys.stderr)
