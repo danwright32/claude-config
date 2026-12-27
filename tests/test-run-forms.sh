@@ -11,25 +11,10 @@ suite_deadline_arm || exit $?
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOL="$ROOT/tools/run-forms.py"
 refuse(){
-  echo "FAIL: $(basename "$0"): $1 Nothing was made here and nothing is removed."
+  echo "FAIL: $(basename "$0"): $1"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-TEMP_ROOT="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || TEMP_ROOT=""
-[ -n "$TEMP_ROOT" ] || refuse "the temp folder '${TMPDIR:-/tmp}' could not be opened, so this suite has nowhere to make its throwaway folder."
-made="$(mktemp -d "$TEMP_ROOT/test-run-forms.XXXXXXXX" 2>&1)"
-made_rc=$?
-[ "$made_rc" -eq 0 ] || refuse "mktemp could not make this suite's throwaway folder under $TEMP_ROOT (exit $made_rc: $made)."
-[ -n "$made" ] || refuse "mktemp named no throwaway folder for this suite under $TEMP_ROOT."
-[ -d "$made" ] || refuse "mktemp named '$made' as this suite's throwaway folder, and that is no folder."
-WORK="$(cd "${made:?}" && pwd -P)" || WORK=""
-case "$WORK" in
-  "$TEMP_ROOT"/test-run-forms.?*) ;;
-  *) refuse "this suite's throwaway folder '$made' is '$WORK' on disk, which is not one it made under $TEMP_ROOT." ;;
-esac
-FAKES="$WORK/fakes"
-mkdir -p "$FAKES" "$WORK/tmp" || refuse "the folders for the stand ins could not be made in $WORK, which is left as it is."
-
 stop_left(){
   local file pid
   for file in "$FAKES"/pid.*; do
@@ -40,7 +25,21 @@ stop_left(){
   done
   return 0
 }
+TEMP_ROOT="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || TEMP_ROOT=""
+[ -n "$TEMP_ROOT" ] || refuse "the temp folder '${TMPDIR:-/tmp}' could not be opened, so this suite has nowhere to make its throwaway folder. Nothing was made and nothing is removed."
+made="$(mktemp -d "$TEMP_ROOT/test-run-forms.XXXXXXXX" 2>&1)"
+made_rc=$?
+[ "$made_rc" -eq 0 ] || refuse "mktemp could not make this suite's throwaway folder under $TEMP_ROOT (exit $made_rc: $made). Nothing was made and nothing is removed."
+[ -n "$made" ] || refuse "mktemp named no throwaway folder for this suite under $TEMP_ROOT. Nothing is removed."
+[ -d "$made" ] || refuse "mktemp named '$made' as this suite's throwaway folder, and that is no folder. Nothing is removed."
+WORK="$(cd "${made:?}" && pwd -P)" || WORK=""
+case "$WORK" in
+  "$TEMP_ROOT"/test-run-forms.?*) ;;
+  *) refuse "this suite's throwaway folder '$made' is '$WORK' on disk, which is not one it made under $TEMP_ROOT. It is left as it is: nothing is removed." ;;
+esac
+FAKES="$WORK/fakes"
 trap 'stop_left; rm -rf "$WORK"' EXIT
+mkdir -p "$FAKES" "$WORK/tmp" || refuse "the folders for the stand ins could not be made in $WORK, the throwaway folder mktemp had made for this suite. That folder is removed now, with whatever of them was made."
 
 pass=0; fail=0
 check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
@@ -75,6 +74,7 @@ case $text in
   run) sh tools/writes.sh ;;
   run-elsewhere) cd other && sh ../tools/writes.sh ;;
   hang) mark $$; exec sleep 20 ;;
+  hang-for-long) mark $$; exec sleep 120 ;;
   run-then-hang) sh tools/writes.sh; mark $$; exec sleep 20 ;;
   leave) sh -c 'while kill -0 "$PPID" 2>/dev/null; do sleep 0.01; done; echo "$$" > "$1/new.$2"; mv "$1/new.$2" "$1/pid.$2"; exec sleep 20' sh "$here" "$name" & ;;
 esac
@@ -216,10 +216,16 @@ if mode == "show":
     print(json.dumps(rows["zzrun tools/writes.sh"]))
 PY
 
-drive(){
-  out="$(RUN_FORMS_TOOL="$TOOL" FAKE_SHELL="$FAKES/shell" FAKE_SANDBOX="${SANDBOX_AS:-$FAKES/sandbox-held}" FAKE_PLATFORM="${PLATFORM_AS:-darwin}" TMPDIR="$WORK/tmp" python3 -B "$WORK/drive.py" "$@" 2>"$WORK/err")"
+driven(){
+  out="$(RUN_FORMS_TOOL="$TOOL" FAKE_SHELL="$FAKES/shell" FAKE_SANDBOX="${SANDBOX_AS:-$FAKES/sandbox-held}" FAKE_PLATFORM="${PLATFORM_AS:-darwin}" TMPDIR="$WORK/tmp" "$@" 2>"$WORK/err")"
   rc=$?
   err="$(cat "$WORK/err")"
+}
+drive(){ driven python3 -B "$WORK/drive.py" "$@"; }
+drive_within(){
+  local seconds="$1"
+  shift
+  driven bash "$ROOT/payload/hooks/lib/run-with-limit.sh" "$seconds" python3 -B "$WORK/drive.py" "$@"
 }
 lists(){
   printf 'source\neval\n---\ntime\n---\nerrexit\n---\nextglob\n' > "$FAKES/lists.bash"
@@ -416,6 +422,11 @@ stopped_is "and its first run in bash is stopped" "$FAKES/pid.c0-bash"
 stopped_is "and its first run in zsh is stopped" "$FAKES/pid.c0-zsh"
 stopped_is "and its second run in bash is stopped" "$FAKES/pid.c0-again-bash"
 stopped_is "and its second run in zsh is stopped" "$FAKES/pid.c0-again-zsh"
+
+fresh
+drive_within 60 main --measure hang-for-long --limit 1 --slow-limit 1
+exits "the tool's own clock stops a form that never ends, inside the 60 seconds this row gives the tool" 0 "$rc" "$out$err"
+is "and it is printed as stopped in both shells" '{"form": "hang-for-long", "bash": {"ran": false, "in": null, "hung": true}, "zsh": {"ran": false, "in": null, "hung": true}}' "$out"
 is "and the tool leaves no throwaway folder behind" "0" "$(left_in_tmp)"
 
 echo
