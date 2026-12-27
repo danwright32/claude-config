@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L950. Set the exit code and return, never call process.exit after printing: a full pipe drops the end of a failing run's output, which holds the reason.
 - L937. A script that runs only as the entry point compares the REAL paths of argv[1] and itself, or a linked folder makes it exit 0 doing nothing.
 - L934. A tag in a Slack channel reaches only members and posts fine either way, so check the person is in it or DM them.
 - L933. An alert counting failures counts distinct subjects, never attempts: one subject retried in a burst passes a small count and pages as an outage.

@@ -3368,6 +3368,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L950. Set the exit code and return, never call process.exit after printing: a full pipe drops the end of a failing run's output, which holds the reason.** (slate#6742, 2026-12-26)
+  NO CHECK: whether output is still waiting at an exit depends on how much was printed, which no scan can read
 - **L937. A script that runs only when it is the entry point must compare the REAL paths of the invoked file and of itself, because under a linked folder a plain resolved path differs and the script exits 0 having done nothing.** (bidspoke#5610, 2026-12-18)
   NO CHECK: each project writes its own entry test, so no one shared scan can read them all
   SHORT: A script that runs only as the entry point compares the REAL paths of argv[1] and itself, or a linked folder makes it exit 0 doing nothing.
