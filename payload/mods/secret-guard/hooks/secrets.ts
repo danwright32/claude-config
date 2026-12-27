@@ -20,7 +20,7 @@ const MIN_VALUE = 8
 
 // Wording settled with Dan, 2026-10-03 (docs/mods-design.md).
 export const SAFE_WAY = 'Check it without printing: test -n, its length, or gh auth status.'
-export const NAMES_ONLY = 'List the names only: declare -p | cut -d= -f1, or compgen -e in bash.'
+export const NAMES_ONLY = 'List the names only: typeset + in zsh, or compgen -e in bash.'
 const EVERY_VARIABLE = 'every environment variable'
 export const safeWayFor = (what: string): string => (what === EVERY_VARIABLE ? NAMES_ONLY : SAFE_WAY)
 export const commandRefusal = (what: string): string => `Blocked: this would print ${what}. ${safeWayFor(what)}`
@@ -665,6 +665,7 @@ export const blockedCommand = (cmds: readonly (string[] | Read)[], raw: string):
   for (const c of read) {
     const words = pastPrefixes(c.words)
     const [first, ...args] = words
+    if (c.behind?.[c.behind.length - 1] === 'env' && withoutRedirects(words).length === 0) return EVERY_VARIABLE
     if (first === undefined) continue
     const head = first.split('/').pop() ?? first
     const skipped = c.words.length - words.length

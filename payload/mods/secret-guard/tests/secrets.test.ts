@@ -385,6 +385,8 @@ describe('every way of printing the whole environment named on claude-config#476
     ['a bare set', [['set']], EVERY],
     ['a bare env', [['env']], EVERY],
     ['a bare printenv', [['printenv']], EVERY],
+    ['env sent to a file, as the reader hands it over', [{ words: ['>', '/tmp/all.txt'], behind: ['env'] }], EVERY],
+    ['printenv sent to a file', [['printenv', '>', '/tmp/all.txt']], EVERY],
     ['a bare declare', [['declare']], EVERY],
     ['a bare typeset', [['typeset']], EVERY],
     ['a bare export', [['export']], EVERY],
@@ -470,6 +472,7 @@ describe('what main allowed around an env file or the environment and still does
     ['set with options', [['set', '-euo', 'pipefail']]],
     ['set of the positional words', [['set', '--', 'a', 'b']]],
     ['an export of one variable', [['export', 'DEMO_NAME=bar']]],
+    ['a command env runs with its output sent to a file', [{ words: ['make', 'build', '>', 'build.log'], behind: ['env'], env: ['CI=1'] }]],
     ['a jq filter reading a field named env', [['jq', '.env.DEMO', 'package.json']]],
     ['jq printing one ordinary variable', [['jq', '-n', 'env.HOME']]],
     ['jq printing the names of its env', [['jq', '-n', 'env | keys']]],
@@ -499,16 +502,16 @@ describe('what main allowed around an env file or the environment and still does
 describe('what to run instead', () => {
   test('a refusal of the whole environment names the names only forms', () => {
     expect(commandRefusal(EVERY)).toBe(
-      'Blocked: this would print every environment variable. List the names only: declare -p | cut -d= -f1, or compgen -e in bash.',
+      'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
     )
-    expect(safeWayFor(EVERY)).toBe('List the names only: declare -p | cut -d= -f1, or compgen -e in bash.')
+    expect(safeWayFor(EVERY)).toBe('List the names only: typeset + in zsh, or compgen -e in bash.')
   })
   test('a refusal of an env file keeps the wording agreed with Dan', () => {
     expect(commandRefusal(ENV_FILE)).toBe('Blocked: this would print the secrets in .env. Check it without printing: test -n, its length, or gh auth status.')
     expect(safeWayFor('DEMO_API_KEY')).toBe('Check it without printing: test -n, its length, or gh auth status.')
   })
-  test('the names only form the refusal names passes the guard', () => {
-    expect(blockedCommand([['declare', '-p'], { words: ['cut', '-d=', '-f1'], pipedFrom: ['declare', '-p'] }], 'declare -p | cut -d= -f1')).toBeUndefined()
+  test('each form the refusal names passes the guard', () => {
+    expect(blockedCommand([['typeset', '+']], 'typeset +')).toBeUndefined()
     expect(blockedCommand([['compgen', '-e']], 'compgen -e')).toBeUndefined()
   })
   test('no refusal holds a value, only the name or the file', () => {
@@ -520,7 +523,7 @@ describe('what to run instead', () => {
     expect(made).toEqual([
       'Blocked: this would print DEMO_API_KEY. Check it without printing: test -n, its length, or gh auth status.',
       'Blocked: this would print the secrets in .env. Check it without printing: test -n, its length, or gh auth status.',
-      'Blocked: this would print every environment variable. List the names only: declare -p | cut -d= -f1, or compgen -e in bash.',
+      'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
     ])
   })
 })

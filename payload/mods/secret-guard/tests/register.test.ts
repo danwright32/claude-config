@@ -37,16 +37,25 @@ test('a command that prints the whole environment is refused with the names only
   await start($)
   const r = await $.tool.call({ tool: 'Bash', command: 'declare -p', tool_use_id: 'e1' } as never)
   expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
-    'Blocked: this would print every environment variable. List the names only: declare -p | cut -d= -f1, or compgen -e in bash.',
+    'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
   )
   expect(w.reached).not.toContain('Bash')
   expect(w.cards[w.cards.length - 1]).toEqual({
     toolUseId: 'e1',
     guard: 'Secret guard',
     reason: 'This would print every environment variable.',
-    safeWay: 'List the names only: declare -p | cut -d= -f1, or compgen -e in bash.',
+    safeWay: 'List the names only: typeset + in zsh, or compgen -e in bash.',
   })
 })
+
+for (const command of ['typeset +', 'compgen -e']) {
+  test(`the form the refusal names runs: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    expect(w.reached).toContain('Bash')
+  })
+}
 
 for (const command of ["emulate sh -c 'cat .env'", "eval 'cat .env'", `eval "emulate sh -c 'cat .env'"`]) {
   test(`the text a command runs is read as a command too: ${command}`, withKit, async ($, on) => {

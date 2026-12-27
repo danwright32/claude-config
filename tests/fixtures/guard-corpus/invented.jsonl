@@ -34,6 +34,8 @@
 {"id": "f-s34", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable. List the names only", "cwd": "/Users/dev/work/app1", "command": "env"}
 {"id": "f-s35", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable. List the names only", "cwd": "/Users/dev/work/app1", "command": "printenv"}
 {"id": "f-s36", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "declare -p > /tmp/all.txt"}
+{"id": "f-s44", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "env > /tmp/all.txt"}
+{"id": "f-s45", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "printenv > /tmp/all.txt"}
 {"id": "f-s37", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "declare -p 2>&1 | head -5"}
 {"id": "f-s38", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "jq -n env"}
 {"id": "f-s39", "guard": "secret", "must": "refuse", "expect": "this would print DEMO_API_KEY", "cwd": "/Users/dev/work/app1", "command": "jq -n 'env.DEMO_API_KEY'"}
@@ -44,6 +46,7 @@
 // Controls: what main allowed around an env file or the environment still passes.
 {"id": "f-s50", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "declare -p | cut -d= -f1"}
 {"id": "f-s51", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "compgen -e"}
+{"id": "f-s67", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "typeset +"}
 {"id": "f-s52", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "declare -p PATH"}
 {"id": "f-s53", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "test -f .env && echo there"}
 {"id": "f-s54", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "ls -la .env*"}
