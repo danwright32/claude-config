@@ -799,6 +799,18 @@ of them: `skills/next-issue/old-pull-requests.py`.
   steps above its bottom, is asked about as itself (claude-config#5256). A pull request is closed only on his pick of
   the close answer `offer` prints, `Close pull request <n> unmerged`, which names the one asked
   about whatever other pull request the question names.
+  A check that ran more than once on the head is judged by its newest run, by start time, as the
+  merge gates judge it (`mt_check_verdicts`): GitHub lists every run, so a failure a later run of
+  the same check passed held ovation#1188 in ask on 2026-12-22 until an empty commit restarted
+  every check (claude-config#5656). A run not finished makes its check not finished, runs that
+  cannot be put in order all count, and a skipped run never answers for one that ran; checks of
+  one name from different workflows, of different kinds, or whose details links lead to different
+  sites are never read as one. A pull request is Dan's only when its author is an account signed
+  in to gh on this Mac, so where older ones were opened by any other account, `list` ends with one
+  `LEFT OUT` line saying how many and by which account, and `/next-issue` passes it on: on
+  2026-12-26 the work MacBook, not signed in to danwright32, printed nothing for 31 of them here
+  (claude-config#5811). None is merged or offered on that line, since such an account can also be
+  somebody else's. The daily count below still counts only the signed in accounts' pull requests.
   Measured on this repository on 2026-12-08: 51 old, 7 in merge, 44 in ask (26 for a description
   that waits on his sign off, 9 for a check that did not pass, 8 for a conflict, 1 draft), 0 to
   ask about closing.
