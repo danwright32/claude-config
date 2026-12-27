@@ -32,12 +32,7 @@ jobs:
   # write access to anything: only the report job below may post.
   tests:
     runs-on: ubuntu-26.04
-    # Each suite bounds its own wall clock at SUITE_WALL_DEFAULT (payload/hooks/lib/suite-deadline.sh);
-    # this sits above all of them together, with both installs, so a suite is always the one to say
-    # where it hung: it covers each suite run the tests step makes, at that default, then a few
-    # minutes more for the two Claude Code installs and the compiler. It is also above an hour, as tests/test-claude-sync.sh (#210)
-    # holds each job of a workflow that sets no deadline for the suite runner.
-    timeout-minutes: 125
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -65,24 +60,6 @@ jobs:
           echo "PINNED_CLAUDE=$pinned_bin" >> "$GITHUB_ENV"
 
       - name: The mods' tests on it
-        # Every suite runs whatever the others say, and the step fails when any did. Each one's
-        # whole output is kept for the report job, which reads what failed from it. Of the mods
-        # suites, the real tree's parts alone run the installed claude: tests/test-mods.sh and
-        # test-mods-real-tree-2.sh and -3.sh, each a part of the mods (#3622), into the one
-        # test-mods.log the report reads. The others, test-mods-fixtures.sh and
-        # test-mods-shared-parts.sh, run on a stub, so this build changes nothing they say.
-        #
-        # The bigger is better guard's proofs run here too (#4185): real headless sessions that
-        # show its refusals reach a session. A pull request runs them only when it touches the
-        # guard, on the pinned version, so this is the one run that meets a release nobody pinned.
-        # They are asked for by name, since on main the suite would skip itself, and whatever they
-        # cannot measure fails here, since a run that proved nothing would otherwise pass. They
-        # start no model but a stand in on this runner, so they spend no tokens.
-        #
-        # The proofs then run again on the pinned version, into proofs-pinned.log (#5079), and the
-        # step fails when either run did. A failing proof prints the guard's own records under its
-        # FAIL line, and is kept whole under proof-sessions/claude-code-<version>, less every file
-        # holding a secret, for the step below to upload.
         env:
           BIB_PROOFS_KEEP_FAILED: ${{ runner.temp }}/proof-sessions
         run: |
@@ -90,6 +67,10 @@ jobs:
           bash tests/test-mods.sh > "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; mods_rc=$?
           bash tests/test-mods-real-tree-2.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part2_rc=$?
           bash tests/test-mods-real-tree-3.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part3_rc=$?
+          bash tests/test-mods-real-tree-4.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part4_rc=$?
+          bash tests/test-mods-real-tree-5.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part5_rc=$?
+          bash tests/test-mods-real-tree-6.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part6_rc=$?
+          bash tests/test-mods-real-tree-7.sh >> "$RUNNER_TEMP/mods-logs/test-mods.log" 2>&1; part7_rc=$?
           bash tests/test-mods-load-engine.sh > "$RUNNER_TEMP/mods-logs/load-engine.log" 2>&1; load_rc=$?
           BIB_PROOFS_ALWAYS=1 BIB_PROOFS_MUST_MEASURE=1 bash tests/test-bigger-is-better-proofs.sh > "$RUNNER_TEMP/mods-logs/proofs.log" 2>&1; proofs_rc=$?
           if [ -n "${PINNED_CLAUDE:-}" ]; then
@@ -98,8 +79,8 @@ jobs:
             echo "FAIL: the guard's proofs ran on the pinned Claude Code (its install did not finish, so they did not run on it)" > "$RUNNER_TEMP/mods-logs/proofs-pinned.log"; pinned_rc=1
           fi
           grep -E '^(FAIL: |SUITE-NOTE |SUITE-PART-UNMEASURED |SUITE-RESULT )' "$RUNNER_TEMP/mods-logs/test-mods.log" "$RUNNER_TEMP/mods-logs/load-engine.log" "$RUNNER_TEMP/mods-logs/proofs.log" "$RUNNER_TEMP/mods-logs/proofs-pinned.log"
-          echo "the real tree's parts exited $mods_rc, $part2_rc and $part3_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
-          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
+          echo "the real tree's parts exited $mods_rc, $part2_rc, $part3_rc, $part4_rc, $part5_rc, $part6_rc and $part7_rc, test-mods-load-engine.sh exited $load_rc, test-bigger-is-better-proofs.sh exited $proofs_rc on the newest Claude Code ($(cat "$RUNNER_TEMP/mods-logs/version")) and $pinned_rc on the pinned one ($(cat "$RUNNER_TEMP/mods-logs/pinned-version"))"
+          [ "$mods_rc" -eq 0 ] && [ "$part2_rc" -eq 0 ] && [ "$part3_rc" -eq 0 ] && [ "$part4_rc" -eq 0 ] && [ "$part5_rc" -eq 0 ] && [ "$part6_rc" -eq 0 ] && [ "$part7_rc" -eq 0 ] && [ "$load_rc" -eq 0 ] && [ "$proofs_rc" -eq 0 ] && [ "$pinned_rc" -eq 0 ]
 
       - name: Keep the logs for the report
         if: always()

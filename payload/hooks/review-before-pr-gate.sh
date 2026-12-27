@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 
 set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
@@ -6,15 +7,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat)"
 
-# It runs before EVERY Bash command, so the commonest case leaves before anything is loaded: a
-# payload that does not hold gh as a word of its own and the group word pr after it. Never the
-# action: `gh pr new` is gh pr create. The letters alone decide nothing, because every payload
-# names the session's record, under a home folder whose name can hold gh and then a folder named
-# projects. What stands before gh in the payload is a character no word holds, or the end of a
-# JSON escape (a line break before gh is written \n there). A word written across a backslash and
-# line break is in the payload in two pieces, so a payload that holds that pair, by any way JSON
-# spells it, is not answered here (claude-config#3739).
-#
 # gh is taken in any letter case: on the file system a Mac ships with, which does not tell names
 # apart by case, GH and Gh run gh. And it is asked as ONE regular expression, read byte by byte,
 # never as a case pattern with two stars: bash tries the second star again from every gh, so a
@@ -163,8 +155,6 @@ if ps_reader_missing jq python3; then
   not_told "$(ps_reader_absent_why "neither jq nor python3 is on PATH" "review-before-pr-gate.sh reads the command with one of them, so it cannot tell an opening of a pull request from anything else." "jq or python3")"
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).

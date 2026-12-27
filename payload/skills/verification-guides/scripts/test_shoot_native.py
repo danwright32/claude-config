@@ -106,14 +106,14 @@ class Base(unittest.TestCase):
                "areas": [{"name": "invoices", "guide": "g/invoices.md", "owns": ["**"],
                           "screens": [{"name": "list", "test": "AppHostedTests/VerificationScreens",
                                        "frame": "invoice-list", "seed": "demo", "min_rows": 13}]}]}
-        if command is not None:
-            doc["commands"]["native_shot"] = command
-        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
-            json.dump(doc, f)
+        doc["commands"]["native_shot"] = command
+        return doc
+
+    def command(self, *mode):
+        return "%s %s %s %s" % (sys.executable, self.stub, children.mark(), " ".join(mode))
 
     def run_mode(self, *mode, args=ARGS, env=None):
-        self.areas("%s %s %s %s" % (sys.executable, self.stub, children.mark(), " ".join(mode)))
-        return n.main(args, dict(self.env, **(env or {})))
+        return n.main(args, dict(self.env, VERIFICATION_NATIVE_SHOT=self.command(*mode), **(env or {})))
 
     def out(self):
         return os.path.join(self.rdir, ARGS[5])
@@ -157,8 +157,11 @@ class Contract(Base):
         self.assertIn("run_session.py drive", str(e.exception))
 
     def test_a_run_whose_areas_json_names_no_shot_command_is_a_usage_fault(self):
-        self.areas(None)
-        self.assertEqual(n.main(ARGS, self.env), 2)
+        for env in (self.env, dict(self.env, VERIFICATION_NATIVE_SHOT="")):
+            said, _ = unread(lambda: n.main(ARGS, env), 2)
+            self.assertIn("commands.native_shot", said)
+            self.assertIn("start a new head run", said)
+            self.assertIn("run_session.py drive", said)
 
     def test_the_png_reader_gives_the_size_and_refuses_what_is_not_one(self):
         path = os.path.join(self.tmp.name, "a.png")
@@ -170,15 +173,38 @@ class Contract(Base):
         self.assertIsNone(n.png_size(path))
         self.assertIsNone(n.png_size(os.path.join(self.tmp.name, "absent.png")))
 
-    def test_an_areas_json_past_the_most_one_may_be_is_refused_by_its_size_unread(self):
-        size = 64 << 20
-        with open(os.path.join(self.rdir, "areas.json"), "wb") as f:
-            f.write(b"{")
-            f.truncate(size)
-        said, peak = unread(lambda: n.main(ARGS, self.env), 2)
-        self.assertIn("areas.json", said)
-        self.assertIn(str(size), said)
-        self.assertLess(peak, size // 8, "the areas.json was read into memory: peak %d bytes" % peak)
+    def test_an_areas_json_in_the_receipt_folder_is_never_what_names_the_command(self):
+        path = os.path.join(self.rdir, "areas.json")
+
+        def another_command():
+            with open(path, "w") as f:
+                json.dump(self.areas(self.command("fail")), f)
+
+        def a_folder():
+            os.remove(path)
+            os.mkdir(path)
+        for what, leave in (("another command", another_command), ("a folder", a_folder)):
+            with self.subTest(left=what):
+                leave()
+                self.assertEqual(self.run_mode("ok"), 0)
+                self.assertIsNotNone(n.png_size(self.out()))
+
+    def test_the_helper_opens_no_areas_json(self):
+        import builtins
+        from unittest import mock
+        opened, plain, low = [], open, os.open
+
+        def spied(real):
+            def spy(path, *a, **k):
+                opened.append(path)
+                return real(path, *a, **k)
+            return spy
+        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
+            json.dump(self.areas(self.command("fail")), f)
+        with mock.patch.object(builtins, "open", spied(plain)), mock.patch.object(os, "open", spied(low)):
+            self.assertEqual(self.run_mode("ok"), 0)
+        self.assertTrue(opened, "the spies saw nothing the helper opened, so they prove nothing")
+        self.assertEqual([p for p in opened if "areas.json" in str(p)], [])
 
 
 def unread(call, code):
@@ -311,9 +337,7 @@ class BothEnds(Base):
         rdir = v.receipt_dir(rid, home)
         os.makedirs(os.path.join(rdir, "worktree"))
         self.rdir, self.wt = rdir, os.path.join(rdir, "worktree")
-        self.areas("%s %s %s ok" % (sys.executable, self.stub, children.mark()))
-        with open(os.path.join(rdir, "areas.json")) as f:
-            areas = v.parse_areas(f.read())
+        areas = v.parse_areas(json.dumps(self.areas(self.command("ok"))))
         import egress
         # The run's own record and the copy its runner leaves beside it: shoot goes by the first.
         os.makedirs(egress.kept_folder(rdir))
@@ -321,7 +345,8 @@ class BothEnds(Base):
             with open(os.path.join(folder, "receipt.json"), "w") as f:
                 json.dump({"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
                            "head_sha": "1" * 40, "areas": ["invoices"]}, f)
-        env = dict(self.env, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=self.wt)
+        env = dict(self.env, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=self.wt,
+                   VERIFICATION_NATIVE_SHOT=areas["commands"]["native_shot"])
 
         class Exit:
             def __init__(self, code):

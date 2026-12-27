@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # design-score-gate.sh: refuse to close a "Match the settled design" issue, or its milestone, below
 # 100% on both halves of the design match score (claude-config#1364).
 #
@@ -89,9 +90,6 @@ if ps_reader_missing python3; then
   refuse "$(ps_reader_absent_why 'python3 is not on PATH' 'design-score-gate.py, which reads this command and the score posted on GitHub, runs on it, so with python3 absent nothing here can tell whether this closes a Match the settled design issue below 100%.' 'python3')"
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
-# through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) \
   || mt_unparsed_refuse "$payload" design-score-gate.sh - "a close of a Match the settled design issue, or a merge that closes one" \

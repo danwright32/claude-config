@@ -2911,13 +2911,27 @@ def proposal_shown(name, edits):
         "- [%s] %s" % (e["id"], "(taken out)" if e["new"] is None else e["new"]) for e in edits))
 
 
-def guides_from_base(repo, base, sha, doc, wanted):
+def areas_at_base(repo, base):
     held = text_at(repo, base, v.AREAS_PATH)
     try:
-        on_base = {} if held is None else {a["name"]: a["guide"] for a in v.parse_areas(held)["areas"]}
+        return None if held is None else v.parse_areas(held)
     except v.VerificationError as e:
         v.fail("base-areas-invalid", "%s at the base commit %s is malformed, so which guide judges this run cannot be"
                " told: %s" % (v.AREAS_PATH, base[:7], "; ".join(m for _, m in e.problems[:3])))
+
+
+def pictures_due(repo, base, wanted):
+    due = {name: [] for name in wanted}
+    on_base = areas_at_base(repo, base)
+    for shot in shots.required_shots(on_base, wanted) if on_base else []:
+        if shot["side"] == "head":
+            due[shot["area"]].append(shot["name"])
+    return due
+
+
+def guides_from_base(repo, base, sha, doc, wanted):
+    held = areas_at_base(repo, base)
+    on_base = {} if held is None else {a["name"]: a["guide"] for a in held["areas"]}
     out = {}
     for area in doc["areas"]:
         name = area["name"]
@@ -3029,7 +3043,7 @@ def start(repo, sha, areas_csv, scripts_of=None, base=None, give_up=lambda: Fals
         egress.leave_guides(rdir, {**{name + ".md": g["judge"] for name, g in guides.items()},
                                    **{name + ".proposed.md": proposal_shown(name, edits) for name, edits in proposed.items()}})
         update_receipt(rdir, guides_from={name: g["from"] for name, g in guides.items()},
-                       guides_proposed=proposed)
+                       guides_proposed=proposed, pictures_due=pictures_due(repo, base, wanted))
         r_fd, w_fd = os.pipe()
         opened.extend((r_fd, w_fd))
         log = os.fdopen(egress.open_shown(rdir, "supervisor.log"), "ab")
@@ -3120,6 +3134,9 @@ def drive(rid, area, args):
     env.pop("VERIFICATION_URL", None)  # set only when this run serves, never inherited (claude-config#2951)
     if rec.get("url"):
         env["VERIFICATION_URL"] = rec["url"]
+    env.pop(v.NATIVE_SHOT_ENV, None)
+    if doc["commands"].get("native_shot"):
+        env[v.NATIVE_SHOT_ENV] = doc["commands"]["native_shot"]
     # Under the reporting sandbox, so the run's egress verdict covers the drive helper too: the drive
     # profile, which reports as serve's does and also refuses the helper browser's UDP connect to port
     # 443 off this machine (claude-config#3319). What that is comes from the monitor's own word in

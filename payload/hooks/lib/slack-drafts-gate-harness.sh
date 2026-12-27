@@ -3,15 +3,6 @@
 # slack-drafts-gate-harness.sh: the one world the suites of slack-drafts-only-gate.sh, and of its
 # rule slack_drafts_only_gate.py, run the gate in (claude-config#3575).
 #
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs (L315). Its sections are now six suites,
-# each a run of them in their order: test-slack-drafts-only-gate-scripts.sh, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself, -runners and -tools-cache. Every one of
-# them runs the gate in the same world, so that world is here, once, and no suite holds a copy of
-# it (L613): two copies of the throwaway folder or of a fixture could drift until a case passed in
-# one suite against a file the others no longer made.
-#
 # Sourced, never run, after the suite has armed its own deadline (lib/suite-deadline.sh) and set
 # DIR to the hooks folder. It is the opening of test-slack-drafts-only-gate.sh moved here unchanged,
 # all of it but the shell functions: HOOK, the gate under test, refusing to go on when it is not
