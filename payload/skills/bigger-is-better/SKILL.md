@@ -410,7 +410,8 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 - **Dan picked a version.** Call `mcp__bigger-is-better__claim` with `offer`, the id of the offer
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
-  that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
+  that names an issue the claim lasts until the guard sees that branch's pull request merge, or
+  until it has gone 14 days without use. On any
   other branch it lasts for this session. A checkout in the middle of a rebase counts as on the
   branch being rebased. A claim from a checkout on no branch is refused, since no merge could end
   it and no result could be recorded for it: check out the job's branch there, or name a path in
@@ -422,9 +423,7 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   cover's answer says the same for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
   and no later offer replaced ("A job offered again"), the guard holds its merge of any pull
-  request under no pass ("The result", step 4). A claim on a branch that names an issue has two
-  endings: the merge of its pull request, and 14 days without use, after which a change there
-  is a new job.
+  request under no pass ("The result", step 4).
 - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
@@ -718,10 +717,10 @@ record beside that promise before it merges, and the guard holds the merge until
    script, an alias, GitHub's API, the website), and says it in the session once it finds one.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
-picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
-until its bar is set (#4186). #4186 set no bar for size: it only logs until merges have been sized
-for two weeks and the count is taken again (#5847). It writes the size once GitHub says the pull
-request merged, however long after the merge command that is, up to a day.
+picked stated, for a job picked as asked or built while he was away too. It holds nothing for
+size: that bar only logs until merges have been sized for two weeks and the count is taken again
+(#5847). It writes the size once GitHub says the pull request merged, however long after the merge
+command that is, up to a day.
 
 A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
 make the offer again, or declare the exemption that fits.
