@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L953. A tool others run on their own computers must be tried on every operating system they use before it is announced.
 - L941. A limit on a total must count where every spender sees it: a counter started inside each call hands every step or concurrent request a whole allowance.
 - L926. A deploy rerun deploys that run's OLD commit, so rerunning one a later deploy superseded rolls production back: dispatch a fresh run instead.
 - L924. An event handler whose action only makes sense before a moment must check that moment on a late event; a replayed backlog acts after it.
