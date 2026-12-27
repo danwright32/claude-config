@@ -39,6 +39,7 @@ export type BiggerIsBetterResults = {
     next: number
     until: number
     reads: number
+    failed?: string
   }[]
 }
 /**

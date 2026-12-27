@@ -5042,6 +5042,120 @@ test('#5847: a waiting size whose own step fails is said as a failure, and the o
   expect(w.logs.filter(l => l.includes('once it has merged'))).toHaveLength(1)
 })
 
+const MERGED_35 = { ...pr({ number: 35, ...LARGE }), state: 'MERGED' }
+
+test('#5847: a waiting size GitHub says merged, whose size could not be written, is kept and said once as a failure, and is sized at a later reading', KIT, async ($, on) => {
+  const w = await leftWaiting($, on, MERGE_SIZE_WAIT.firstMs)
+  w.tctl.prs['35'] = MERGED_35
+  expect(await w.call($, 'Bash', { command: 'ls' })).toEqual(RAN)
+  w.ctl.getFails = true
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}log the size of pull request 35 once it has merged (the store could not be read)`))).toHaveLength(1)
+  await later(w, 2 * MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  expect(w.logs.filter(l => l.includes('once it has merged'))).toHaveLength(1)
+  w.ctl.getFails = false
+  await later(w, 4 * MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size').map(e => [e.pr, e.offer])).toEqual([[34, 'o1'], [35, 'o1']])
+  expect(of(w.events(), 'merge-size')[1]).toMatchObject({ counted: { files: 9, lines: 1261 }, waitedMs: 7 * MERGE_SIZE_WAIT.firstMs })
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+  const reads = lookups(w).length
+  await later(w, MERGE_SIZE_WAIT.forMs + HOUR)
+  expect(lookups(w)).toHaveLength(reads)
+  expect(of(w.events(), 'merge-size')).toHaveLength(2)
+})
+
+test('#5847: a merged pull request whose size could still not be written at its last reading is written down as unsized, as merged and with why, and read no more', KIT, async ($, on) => {
+  const w = await leftWaiting($, on, 2 * DAY, now => [waitingOn(36, 'gone', now, MERGE_SIZE_WAIT.firstMs)])
+  w.tctl.prs['36'] = { ...pr({ number: 36 }), state: 'MERGED' }
+  expect(await w.call($, 'Bash', { command: 'ls' })).toEqual(RAN)
+  await later(w, MERGE_SIZE_WAIT.forMs - HOUR)
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+  await later(w, 2 * HOUR)
+  expect(of(w.events(), 'merge-unsized')).toHaveLength(1)
+  expect(of(w.events(), 'merge-unsized')[0]).toMatchObject({ pr: 36, state: 'MERGED', failed: 'offer gone is no longer stored' })
+  expect(Number(of(w.events(), 'merge-unsized')[0]?.waitedMs)).toBeGreaterThanOrEqual(MERGE_SIZE_WAIT.forMs)
+  expect(w.logs.filter(l => l.includes('pull request 36 once it has merged'))).toHaveLength(1)
+  const reads = lookups(w).length
+  await later(w, 12 * HOUR)
+  expect(lookups(w)).toHaveLength(reads)
+  expect(of(w.events(), 'merge-unsized')).toHaveLength(1)
+})
+
+test('#5847: one job of a merged pull request whose size could not be written does not keep its other jobs from being sized, and none is sized twice', KIT, async ($, on) => {
+  const w = await leftWaiting($, on, 2 * DAY, now => [{ ...waitingOn(36, 'gone', now, MERGE_SIZE_WAIT.firstMs), jobs: ['gone', 'o1'].map(offer => ({ offer, picked: 'bigger', subject: SUBJECT })) }])
+  w.tctl.prs['36'] = { ...pr({ number: 36 }), state: 'MERGED' }
+  expect(await w.call($, 'Bash', { command: 'ls' })).toEqual(RAN)
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size').map(e => [e.pr, e.offer])).toEqual([[34, 'o1'], [36, 'o1']])
+  await later(w, HOUR)
+  expect(of(w.events(), 'merge-size').map(e => [e.pr, e.offer])).toEqual([[34, 'o1'], [36, 'o1']])
+  expect(w.logs.filter(l => l.includes('pull request 36 once it has merged'))).toHaveLength(1)
+})
+
+test('#5847: a merge whose size could not be written when its command returned is kept waiting, as merged and with why, said once, and sized at its next reading', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr(LARGE)
+  w.tctl.mergesLand = true
+  w.tctl.hangs = argv => {
+    if (argv[0] === 'gh' && argv[2] === 'view' && w.reached.includes('Bash')) w.ctl.getFails = true
+    return false
+  }
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(of(w.events(), 'merge-size-waiting')).toMatchObject([{ pr: 34, state: 'MERGED', failed: 'the store could not be read', offers: ['o1'] }])
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}log the size of pull request 34 after its merge (the store could not be read)`))).toHaveLength(1)
+  w.tctl.hangs = undefined
+  w.ctl.getFails = false
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 9, lines: 1261 }, waitedMs: MERGE_SIZE_WAIT.firstMs }])
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+  expect(w.logs.filter(l => l.includes('the size of pull request 34'))).toHaveLength(1)
+})
+
+test('#5847: a waiting size that falls due while another pull request is being read is read by the timer a minute later, with no further command', KIT, async ($, on) => {
+  const w = await leftWaiting($, on, MERGE_SIZE_WAIT.firstMs, now => [waitingOn(36, 'o1', now, MERGE_SIZE_WAIT.firstMs + 5_000)])
+  w.tctl.prs['35'] = MERGED_35
+  w.tctl.prs['36'] = { ...pr({ number: 36 }), state: 'MERGED' }
+  w.tctl.takes = argv => (argv[0] === 'gh' && argv[2] === 'view' && argv[3] === '35' ? 10_000 : 0)
+  expect(await w.call($, 'Bash', { command: 'ls' })).toEqual(RAN)
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  await later(w, 10_000)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35])
+  await later(w, MERGE_SIZE_WAIT.firstMs - 1)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35])
+  await later(w, 1)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34, 35, 36])
+  expect(w.logs.filter(l => l.includes('the size of pull request') || l.includes('whose size waits'))).toEqual([])
+})
+
+test('#5847: a waiting size is read by its number, so a new pull request opened on its branch after the merge is never sized in its place', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs[BRANCH] = pr(LARGE)
+  expect(await merge($, w, `gh pr merge ${BRANCH} --squash`)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size-waiting')).toMatchObject([{ pr: 34, state: 'OPEN', offers: ['o1'] }])
+  w.tctl.prs['34'] = { ...pr(LARGE), state: 'MERGED' }
+  w.tctl.prs[BRANCH] = pr({ number: 35, additions: 5000, deletions: 0, changedFiles: 40 })
+  w.tctl.prs['35'] = w.tctl.prs[BRANCH]
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(lookups(w).at(-1)?.[3]).toBe('34')
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 9, lines: 1261 }, waitedMs: MERGE_SIZE_WAIT.firstMs }])
+  const reads = lookups(w).length
+  await later(w, MERGE_SIZE_WAIT.forMs + HOUR)
+  expect(lookups(w)).toHaveLength(reads)
+  expect(of(w.events(), 'merge-size').map(e => e.pr)).toEqual([34])
+  expect(of(w.events(), 'merge-size-waiting').map(e => e.pr)).toEqual([34])
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+  expect(w.logs.filter(l => l.includes('the size of pull request'))).toEqual([])
+})
+
 test('#5847: a size left waiting with no timer of this copy behind it is read after the next command that returns', KIT, async ($, on) => {
   const w = await leftWaiting($, on, MERGE_SIZE_WAIT.firstMs)
   const reads = lookups(w).length

@@ -399,8 +399,8 @@ A job already under way when the guard arrived on a Mac (a branch with an open p
 with a commit in the 14 days before that came after any pull request of its that merged) has a
 pass of its own and is not held; an older branch, or one with no commit since its pull request
 merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
-seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
-so an old or merged branch there is not held. A
+seeded before that rule is seeded again under it (#5051), so an old or merged branch there has no
+pass either. Any pass, a seeded one too, ends after 14 days without use. A
 reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass
@@ -428,7 +428,8 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
   that names one of those issues is then built under that offer, in any session, until its pull
-  request merges.
+  request merges, or until that issue's pass has gone 14 days without use, a phase not yet
+  started included.
 - **The job is exempt.** Load `mcp__bigger-is-better__exempt` with ToolSearch first, then call it
   with `reason` first, then `why` in a
   few words of your own, then `kindOfWork` and `whatItIsFor` from the lists an offer uses, and

@@ -2879,7 +2879,8 @@ const isSizeWaiting = (w: unknown): w is SizeWaiting =>
   isMoment(w.began) &&
   isMoment(w.next) &&
   isMoment(w.until) &&
-  isCount(w.reads)
+  isCount(w.reads) &&
+  (w.failed === undefined || typeof w.failed === 'string')
 const keptIn = (kept: unknown): Required<BiggerIsBetterResults> => ({
   sized: isFields(kept) && Array.isArray(kept.sized) ? kept.sized.filter((s): s is string => typeof s === 'string') : [],
   waiting: isFields(kept) && Array.isArray(kept.waiting) ? kept.waiting.filter(isSizeWaiting) : [],
@@ -2918,37 +2919,56 @@ async function waitingChanged($: EngineInterface, change: (all: SizeWaiting[]) =
   await $.state.set(resultsRef, { ...kept, waiting })
 }
 
-async function sizeRead($: EngineInterface, a: Sizing, jobsFor: (pull: Pull) => Promise<readonly SizedJob[]>, waitedMs?: number): Promise<{ open: Pull } | { unread: string } | 'settled'> {
+type SizeUnwritten = { failed: string; pull: Pull; jobs?: readonly SizedJob[] }
+
+async function sizeRead($: EngineInterface, a: Sizing, jobsFor: (pull: Pull) => Promise<readonly SizedJob[]>, waitedMs?: number): Promise<{ open: Pull } | { unread: string } | SizeUnwritten | 'settled'> {
   const reading = pullRead($, a.root, a.main, a.gh, AFTER_MS, a.pull === undefined ? undefined : { number: a.pull })
   const read = await (waitedMs === undefined ? reading : reading.catch((err: unknown) => ({ unread: clip(readable(err)) })))
   if ('unread' in read) return read
   const pull = read.pull
   if (a.pull !== undefined && pull.number !== a.pull) {
-    const named = a.pull
-    await waitingChanged($, all => all.filter(w => !sameWaiting(w, { main: a.main, pull: named })))
-    await fault($, `read the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(`GitHub answered for pull request ${pull.number}, and the one read before the merge was ${a.pull}`))
+    const other = `GitHub answered for pull request ${pull.number}, and the one read before the merge was ${a.pull}`
+    if (waitedMs !== undefined) return { unread: other }
+    await fault($, `read the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(other))
     return 'settled'
   }
   if (pull.state === 'OPEN') return { open: pull }
-  await waitingChanged($, all => all.filter(w => !sameWaiting(w, { main: a.main, pull: pull.number })))
+  const waitsNoMore = () => waitingChanged($, all => all.filter(w => !sameWaiting(w, { main: a.main, pull: pull.number })))
   if (pull.state !== 'MERGED') {
+    await waitsNoMore()
     await event($, 'merge-unsized', { pr: pull.number, state: pull.state, ...(waitedMs !== undefined ? { waitedMs } : {}) })
     return 'settled'
   }
+  let jobs: readonly SizedJob[]
+  try {
+    jobs = await jobsFor(pull)
+  } catch (err) {
+    return { failed: clip(readable(err)), pull }
+  }
   const offers = new Set<string>()
-  for (const job of await jobsFor(pull)) {
+  const failures: string[] = []
+  for (const job of jobs) {
     if (offers.has(job.offer)) continue
     offers.add(job.offer)
-    await sizedJob($, job, pull, waitedMs)
+    try {
+      await sizedJob($, job, pull, waitedMs)
+    } catch (err) {
+      failures.push(clip(readable(err)))
+    }
   }
+  if (failures[0] !== undefined) return { failed: failures[0], pull, jobs }
+  await waitsNoMore()
   return 'settled'
 }
 
-async function waitingKept($: EngineInterface, a: After, read: { open: Pull } | { number: number; unread: string }, jobs: readonly SizedJob[]): Promise<void> {
+type SizeKept = { open: Pull } | { number: number; unread: string } | { number: number; failed: string }
+
+async function waitingKept($: EngineInterface, a: After, read: SizeKept, jobs: readonly SizedJob[]): Promise<void> {
   const now = await $.clock.now()
   const kept = keptIn((await $.state.get(resultsRef)).value)
   const pull = 'open' in read ? read.open.number : read.number
   const was = kept.waiting.find(w => sameWaiting(w, { main: a.main, pull }))
+  const failed = 'failed' in read ? read.failed : was?.failed
   const entry: SizeWaiting = {
     root: a.root,
     main: a.main,
@@ -2960,13 +2980,14 @@ async function waitingKept($: EngineInterface, a: After, read: { open: Pull } | 
     next: now + MERGE_SIZE_WAIT.firstMs,
     until: now + MERGE_SIZE_WAIT.forMs,
     reads: was?.reads ?? 0,
+    ...(failed !== undefined ? { failed } : {}),
   }
   const waiting = [...kept.waiting.filter(w => w !== was), entry]
   const crowded = waiting.slice(0, Math.max(0, waiting.length - MERGE_SIZE_WAIT.pulls))
   await $.state.set(resultsRef, { ...kept, waiting: waiting.slice(crowded.length) })
   for (const w of crowded) await event($, 'merge-unsized', { pr: w.pull, state: 'WAITING', waitedMs: now - w.began, reads: w.reads, why: 'too-many-waiting' })
   if (was !== undefined) return
-  const seen = 'open' in read ? { state: read.open.state } : { state: 'UNREAD', unread: read.unread }
+  const seen = 'open' in read ? { state: read.open.state } : 'failed' in read ? { state: 'MERGED', failed: read.failed } : { state: 'UNREAD', unread: read.unread }
   await event($, 'merge-size-waiting', { pr: pull, ...seen, offers: [...new Set(jobs.map(j => j.offer))], until: iso(entry.until) })
 }
 
@@ -2978,9 +2999,9 @@ async function sizeTimerSet($: EngineInterface): Promise<void> {
     sizeTimers.get(session)?.cancel()
     sizeTimers.delete(session)
     const now = await $.clock.now()
-    const ahead = keptIn((await $.state.get(resultsRef)).value).waiting.filter(w => w.next > now)
-    if (!ahead.length) return
-    const wait = Math.min(...ahead.map(w => w.next)) - now
+    const waiting = keptIn((await $.state.get(resultsRef)).value).waiting
+    if (!waiting.length) return
+    const wait = Math.min(...waiting.map(w => (w.next > now ? w.next - now : MERGE_SIZE_WAIT.firstMs)))
     sizeTimers.set(
       session,
       $.clock.after(wait, () => {
@@ -2997,6 +3018,17 @@ async function sized($: EngineInterface, after: readonly After[]): Promise<void>
       const jobsFor = async (pull: Pull): Promise<readonly SizedJob[]> => (a.pull === undefined ? jobsOf($, a.jobs, a.main, pull) : a.jobs)
       const read = await sizeRead($, { root: a.root, main: a.main, gh: a.gh, pr: a.pr, ...(a.pull !== undefined ? { pull: a.pull.number } : {}) }, jobsFor)
       if (read === 'settled') return
+      if ('failed' in read) {
+        const jobs = read.jobs ?? (a.pull === undefined ? undefined : a.jobs)
+        await fault($, `log the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(read.failed))
+        if (jobs === undefined) {
+          await event($, 'merge-unsized', { pr: read.pull.number, state: read.pull.state, failed: read.failed })
+          return
+        }
+        await waitingKept($, a, { number: read.pull.number, failed: read.failed }, jobs)
+        waits = true
+        return
+      }
       if ('unread' in read) {
         if (a.pull === undefined) {
           await fault($, `read the size of pull request ${a.pr} after its merge`, SIZE_UNLOGGED, new Error(read.unread))
@@ -3025,10 +3057,17 @@ async function waitingSized($: EngineInterface): Promise<void> {
       const reads = w.reads + 1
       const last = now >= w.until
       const again = now + Math.min(MERGE_SIZE_WAIT.firstMs * 2 ** reads, MERGE_SIZE_WAIT.mostMs)
-      await waitingChanged($, all => (last ? all.filter(x => !sameWaiting(x, w)) : all.map(x => (sameWaiting(x, w) ? { ...x, reads, next: again } : x))))
-      const read = await sizeRead($, w, async () => w.jobs, now - w.began)
-      if (read === 'settled' || !last) return
-      const seen = 'unread' in read ? { state: 'UNREAD', unread: read.unread } : { state: read.open.state }
+      await waitingChanged($, all => all.map(x => (sameWaiting(x, w) ? { ...x, reads, next: again } : x)))
+      const read = await sizeRead($, { ...w, gh: { ...w.gh, positionals: [String(w.pull)] } }, async () => w.jobs, now - w.began)
+      if (read === 'settled') return
+      const failed = 'failed' in read ? read.failed : undefined
+      if (failed !== undefined && failed !== w.failed) {
+        await waitingChanged($, all => all.map(x => (sameWaiting(x, w) ? { ...x, failed } : x)))
+        await fault($, `log the size of pull request ${w.pull} once it has merged`, SIZE_UNLOGGED, new Error(failed))
+      }
+      if (!last) return
+      await waitingChanged($, all => all.filter(x => !sameWaiting(x, w)))
+      const seen = 'failed' in read ? { state: read.pull.state, failed: read.failed } : 'unread' in read ? { state: 'UNREAD', unread: read.unread } : { state: read.open.state }
       await event($, 'merge-unsized', { pr: w.pull, ...seen, waitedMs: now - w.began, reads })
     })
   }
