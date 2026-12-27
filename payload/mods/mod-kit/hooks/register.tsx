@@ -16,6 +16,7 @@ import { callShell, commandWrites, pipelineIn } from './writes.ts'
 import { pythonText } from './code.ts'
 import { isDans } from './origin.ts'
 import { followAccount, loginStarted, readAccount, registerLogin } from './login.ts'
+import { registerRemote } from './remote.ts'
 import { typedAnswerText, typedMissing, typedToast } from './typed.ts'
 import { errorText, missingOf } from './skew.ts'
 
@@ -290,6 +291,7 @@ export const register: Register = (on, options) => {
   // A /login in this session, and a login made elsewhere that moves it (#1235), raised as
   // modkit.login for every mod that follows the account (#1205).
   registerLogin(on)
+  registerRemote(on)
   // Every mod's message to another session, tried once more when refused (hooks/send.ts). Only a
   // mod's: Claude's own SendMessage, and anything else, is left as it is.
   on('session.send', async ($, e, next) => {
