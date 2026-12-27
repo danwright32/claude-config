@@ -22383,7 +22383,10 @@ merge of the pull request it names, so it is held only where that merge would be
 then says the mod cannot tell whether it is a merge and that the word written out gets a command
 that merges nothing through. A command whose sub command and action are one variable
 (`gh $ARGS`), and a script or an alias whose line never says merge, are still not held: the
-second phase looks for those after the fact (#4767). A merge
+second phase looks for those after the fact (#4767). Since #5436 a command is read before any
+stored record: one whose text only says merge (`git merge --ff-only`, a note, a file's name) and
+that holds no merge of a pull request is answered with nothing read from the store and no program
+started, and one mod-kit fails to read is judged with the stored records, as before. A merge
 that names its pull request, where gh fails to read it (an HTTP error, a time out), is held too,
 his third exception (Dan, by picker on 2026-12-09: "Hold and say resend (Recommended)"): the
 hold quotes what gh said, and the step is to send the
