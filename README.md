@@ -22227,13 +22227,13 @@ store that did not keep the write. Any other wording under that source is refuse
 Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
-which asks them as tick boxes, up to three to a picker, one picker after another), and each is recorded as a
-single pick is. That picker is a dialog on each of its questions: the record of an open dialog is
-written on every one before he is asked and taken off each as a single dialog's is, and the batch
-tool leaves out a question he is being asked in another session and says where. The hold is a
-`classic.Stop` hook, which runs only while the managed settings file
-keeps Claude Code's security default out of first place; without it the list at each start still
-stands (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
+which asks them as tick boxes, up to three to a picker, one picker after another), and each is
+recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
+open dialog is written on every one before he is asked and taken off each as a single dialog's is,
+and the batch tool leaves out a question he is being asked in another session and says where. The
+hold is a `classic.Stop` hook, which runs only while the managed settings file keeps Claude Code's
+security default out of first place; without it the list at each start still stands
+(`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
 to, for the main session only: `label` (measured, estimated or after-ship), `measured`, `number`,
 `basis`, and with after-ship the `date` it can be measured. The mod reads what was promised from the
@@ -23288,15 +23288,16 @@ Done one sentence says how many finished issues took longer than the 2 hours, me
 to done note.
 
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
-(#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for the
-merges, the held actions and the report's rows, up to three to a picker: his answer to one hands the
-session the next. One he closes or leaves waiting stays owed and comes back the next time he writes, and one
-he types into is asked again once what he said is answered. None ticked beside a row brings one question
-that settles which he meant. Rows an earlier morning in the same session left waiting are asked after the
-later morning's own. A parked row whose tick would only pick it up now, while what it waits on has not
-happened, is not asked: the mod names it in one line on his screen. `tests/test-morning-pickers.sh` runs a morning
-of 16 rows through picker manners' own rule and scope modes' own tool together, and fails where any
-picker of it is refused, holds two questions or loses a row. A row a fact has settled since it
+(#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
+the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
+the session the next. One he closes or leaves waiting stays owed and comes back the next time he
+writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+brings one question that settles which he meant. Rows an earlier morning in the same session left
+waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
+`tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
+modes' own tool together, and fails where any picker of it is refused, holds two questions or loses
+a row. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
