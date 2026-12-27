@@ -882,6 +882,10 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `git branch -m feature renamed && ${DELETE}`,
       `git branch another && ${DELETE}`,
       `git branch --list -f feature main && ${DELETE}`,
+      `git branch --show-current && ${DELETE}`,
+      `git branch --merged main; ${DELETE}`,
+      `git branch --contains HEAD; ${DELETE}`,
+      `git branch --format='%(refname)' && ${DELETE}`,
       `${DELETE} && git branch -rd origin/feature`,
       `${DELETE} && git branch -d -r origin/feature`,
       `${DELETE} && git branch -D --remotes origin/feature`,
@@ -889,7 +893,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `${DELETE} && git update-ref -d HEAD`,
       `git update-ref refs/heads/feature main && ${DELETE}`,
       `git update-ref -d refs/heads/shipped refs/remotes/origin/feature; ${DELETE}`,
-      `printf 'delete refs/heads/feature\\n' | git update-ref --stdin; ${DELETE}`,
+      `${DELETE}; printf 'delete refs/heads/feature\\n' | git update-ref --stdin`,
       `git switch review/5-1-throwaway && git commit -qam probe && git switch - && ${DELETE}`,
       `git worktree add ${HOME}/rw review/5-1-throwaway && git -C ${HOME}/rw commit -qam probe && git worktree remove ${HOME}/rw && ${DELETE}`,
       `git worktree move ${HOME}/rw ${HOME}/rw2 && ${DELETE}`,
@@ -914,7 +918,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `git for-each-ref refs/heads/review && git branch -d review/5-1-throwaway review/5-2-throwaway`,
       `${DELETE} && git update-ref -d refs/heads/review/5-2-throwaway`,
       `git branch -D shipped; ${DELETE}`,
-      `${DELETE}; git branch; git branch -a; git branch --show-current; git branch -r -v`,
+      `${DELETE}; git branch; git branch -a; git branch -r -v`,
       `cd ${REPO} && ${DELETE}`,
       `echo cleaning; ls; ${DELETE} 2>&1`,
       `sh -c 'git status' && ${DELETE}`,
@@ -929,5 +933,50 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       [`git status; git branch -D review/7-a-throwaway; git branch -D review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
       [`git worktree remove ${HOME}/wt-review && git branch -D review/9-throwaway`, 'delete the branch review/9-throwaway, which a worktree still has checked out'],
     ])
+  })
+
+  const UNNAMED = 'delete branches the command does not name, and whether their work is merged could not be told'
+  test('a git command xargs or find hands its words turns the route off for the whole call, whatever the command is', async () => {
+    spared.length = 0
+    await refused([
+      [`echo HEAD | xargs git log --oneline; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`echo x | xargs git status && ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`${DELETE}; git for-each-ref --format='%(refname)' | xargs -n1 git rev-parse`, UNMERGED('review/5-1-throwaway')],
+      [`echo x | xargs git worktree prune; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`find . -maxdepth 0 -exec git status {} + ; ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+      [`sh -c 'echo x | xargs git status' && ${DELETE}`, UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('a local branch delete that gets names from outside its own words (xargs, find, standard input, HEAD) is refused as one that does not name its branches, merged names and review names alike', async () => {
+    spared.length = 0
+    await refused([
+      ['echo feature | xargs git branch -D review/8-throwaway', UNNAMED],
+      ['echo feature | xargs git branch -D review/5-1-throwaway', UNNAMED],
+      ['echo feature | xargs git branch -D shipped', UNNAMED],
+      ['echo feature | xargs -n1 git branch -d shipped also-shipped', UNNAMED],
+      ['git branch --merged | xargs git branch -d', UNNAMED],
+      ['echo refs/heads/feature | xargs git update-ref -d', UNNAMED],
+      ['echo x | xargs git update-ref -d refs/heads/shipped', UNNAMED],
+      ['echo refs/heads/feature | xargs git update-ref -d refs/tags/v1', UNNAMED],
+      [`sh -c 'echo feature | xargs git branch -D shipped'`, UNNAMED],
+      ['find . -maxdepth 0 -exec git branch -D shipped {} +', UNNAMED],
+      ['git branch -D shipped; echo feature | xargs git branch -D also-shipped', UNNAMED],
+      [`printf 'delete refs/heads/feature\\n' | git update-ref --stdin`, UNNAMED],
+      ['git update-ref --stdin -z < deletes.txt', UNNAMED],
+      ['git update-ref -d --stdin', UNNAMED],
+      ['git update-ref -d HEAD', UNNAMED],
+      ['git update-ref -m cleanup -d HEAD', UNNAMED],
+      [`git update-ref -d HEAD; ${DELETE}`, UNNAMED],
+    ])
+    expect(spared).toEqual([])
+    await refused([
+      ['git branch -D @{-1}', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D review/8-throwaway @{-1}', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D @{-1}; git branch -D review/8-throwaway', 'delete the branch @{-1}, and whether its work is merged could not be told'],
+      ['git branch -D $(git branch --merged)', 'delete the branch $(git branch --merged), and whether its work is merged could not be told'],
+    ])
+    await passes(['echo x | xargs git branch --list', 'echo origin/x | xargs git branch -dr', 'echo x | xargs echo git branch -D shipped', 'git branch -D shipped also-shipped', 'git update-ref -d refs/tags/v1'])
   })
 })

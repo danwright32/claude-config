@@ -5,7 +5,6 @@ import { connectorBan, expandCommands, ghBan, sendBan, serviceBan, withoutRedire
 import { awakeDirOf, sleepDir } from './sleep.ts'
 import type { Spare } from './branchmerged.ts'
 
-/** The questions only the disk can answer. Null when it cannot be said, which refuses. */
 export type Look = {
   /** The one GitHub repository a folder's remotes name, as owner/name in lower case. */
   repoOf: (dir: string) => Promise<string | null>
@@ -283,8 +282,13 @@ const localDeletes = (sub: string, args: readonly string[]): string[] | undefine
   const heads = args.filter(a => a.startsWith('refs/heads/')).map(branchName)
   return heads.length ? heads : undefined
 }
+const handedWords = (c: Cmd): boolean => c.xargs === true || c.found !== undefined
+const namesElsewhere = (sub: string, args: readonly string[], fed: boolean): boolean => {
+  if (sub !== 'update-ref') return fed && localDeletes(sub, args) !== undefined
+  return args.some(a => spells(a, ['--stdin'])) || (args.includes('-d') && (fed || args.includes('HEAD')))
+}
 const WORKTREE_BESIDE_SPARE: ReadonlySet<string> = new Set(['list', 'remove', 'prune'])
-const BRANCH_LISTS: ReadonlySet<string> = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '-l', '--list', '--show-current', '--no-color'])
+const BRANCH_LISTS: ReadonlySet<string> = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '-l', '--list', '--no-color'])
 const besideSpare = (sub: string, args: readonly string[]): boolean => {
   if (GIT_LOCAL_READS.has(sub) || sub === 'status') return true
   if (sub === 'worktree') return WORKTREE_BESIDE_SPARE.has(args.find(a => !a.startsWith('-')) ?? '')
@@ -325,7 +329,7 @@ const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am']
 // `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
 
-const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[] | null): Promise<string | undefined> => {
+const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[] | null, fed: boolean): Promise<string | undefined> => {
   const sub = g.sub ?? ''
   const args = withoutRedirects(g.args)
   if (GIT_PUTS_BACK.has(sub) && args.some(isLessons)) return 'write to LESSONS.md'
@@ -356,7 +360,7 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
     return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true, ...(to !== undefined ? { to } : {}) }, look)
   }
   const here: BranchPlace = { dir: place.apart ? null : place.runs, remote: false }
-  const deleted = localDeletes(sub, args)
+  const deleted = namesElsewhere(sub, args, fed) ? [] : localDeletes(sub, args)
   if (deleted) return (await ownBranches()) ? undefined : deleteRefusal(deleted, here, look, gone)
   if (sub === 'switch' || (sub === 'checkout' && checkoutMoves(args))) {
     if (throwaway) return undefined
@@ -562,8 +566,8 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
-  const gits = commands.flatMap(c => (c.git ? [{ sub: c.git.sub ?? '', args: withoutRedirects(c.git.args) }] : []))
-  const gone = gits.every(g => besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
+  const gits = commands.flatMap(c => (c.git ? [{ sub: c.git.sub ?? '', args: withoutRedirects(c.git.args), fed: handedWords(c) }] : []))
+  const gone = gits.every(g => !g.fed && besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))
@@ -587,7 +591,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
     }
     if (c.program && 'text' in c.program && c.verdict && /lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
     if (c.git) {
-      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed }, gone)
+      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed }, gone, handedWords(c))
       if (why) return why
       continue
     }
