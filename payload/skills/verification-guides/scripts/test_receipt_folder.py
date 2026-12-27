@@ -1927,8 +1927,6 @@ LIMITS = {
                   " bytes, measured 2026-12-21); the headroom is chosen",
     "QUOTED_LOG_MOST": "the end of a log quoted in a message: only its last part is read, never refused",
     "QUOTED_MOST": "egress's name for QUOTED_LOG_MOST",
-    "AREAS_MOST": "an areas.json the native shot helper reads: 1 MiB, about eighty times the largest of 209 kept"
-                  " (12,430 bytes, measured 2026-12-21); the headroom is chosen",
     "ROWS_MOST": "a row count an offscreen test writes: a whole number of up to nine digits and its line end; no"
                  " native shot is kept on this Mac to measure, so 1 KiB is chosen",
     "PNG_HEAD": "a PNG's first 24 bytes, its signature and header up to the height: the format's, not chosen",
@@ -2400,16 +2398,11 @@ class QuotedRefusalTests(unittest.TestCase):
         for what, raw in self.receipts().items():
             with self.subTest(areas_json=what):
                 self.leave(os.path.join(self.rdir, "areas.json"), raw)
+                env = {"VERIFICATION_RECEIPT_DIR": self.rdir, "VERIFICATION_WORKTREE": self.rdir}
+                self.assertEqual(native.shot_command(dict(env, VERIFICATION_NATIVE_SHOT="swift test")), "swift test")
                 with self.assertRaises(native.Usage) as caught:
-                    native.shot_command(self.rdir)
-                self.measure("an areas.json that is not valid", str(caught.exception), most=LOG_END_MOST + 400)
-        long = "A" * 100000
-        self.leave(os.path.join(self.rdir, "areas.json"), json.dumps({
-            "schema": "verification-areas/1", "mode": long, "commands": {"serve": 1, long: long},
-            "areas": [{"name": long, "guide": long, "owns": [long]}]}).encode())
-        with self.assertRaises(native.Usage) as caught:
-            native.shot_command(self.rdir)
-        self.measure("an areas.json of long names", str(caught.exception), most=LOG_END_MOST + 400)
+                    native.shot_command(env)
+                self.measure("no command handed over", str(caught.exception), most=400)
 
     def test_a_start_that_could_not_make_the_runs_own_folder_says_so_and_names_no_older_runner(self):
         self.leave(os.path.join(self.old, "receipt.json"), json.dumps({"worktree": "/a/folder", "stopped_at": None}).encode())
