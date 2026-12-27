@@ -222,8 +222,8 @@ add one to make a failing message pass.
 ## What is recorded at an edit and at a commit
 
 A guard, `~/.claude/hooks/slack-message-gate.sh`, runs before every edit and every `git commit`
-(claude-config#5091). **Today it only records.** It refuses nothing and says nothing, in every
-repository. It writes what it would have held, and why, to a log on this Mac, and whether it ever
+(claude-config#5091). **Today it only records.** It refuses nothing and says nothing about any
+message, in every repository (its one notice is that it could not write its own record). It writes what it would have held, and why, to a log on this Mac, and whether it ever
 holds anything is Dan's decision once the counts from both MacBooks are in. Nothing in this section
 is a hold yet, and nothing here asks you to wait for it.
 

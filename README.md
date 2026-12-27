@@ -13731,7 +13731,7 @@ checker. A first guard guessed from source code which text reaches Slack, and it
 is far too strict. I'd much rather an alert get posted to slack that I didn't approve than deal
 with stopping every 2 seconds to approve wording that nobody will ever see"). The second guard is
 built in four phases, and this is the first: `hooks/slack-message-gate.sh` **records only**. It
-refuses nothing and prints nothing, on every Mac and in every repository. What it would have held,
+refuses nothing and says nothing about any message, on every Mac and in every repository. What it would have held,
 and why, goes to a log, and the counts from both MacBooks are what Dan decides the later phases on.
 
 - **At an edit** (Edit, Write, MultiEdit, NotebookEdit) it asks one thing: has this session, or
@@ -13774,7 +13774,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   `timed-out`. The code stops itself after 8 seconds for an edit and 100 for a commit, inside the
   10 and 120 its registration declares: limits it sets, not a measurement of anything. Each judged
   call writes a `began` line before its work, so a run killed outright is counted as one that did
-  not finish.
+  not finish. The one thing the guard ever says is that it could not write its own record (the
+  log folder could not be made, or the log or the count of edits could not be written): one
+  notice on that call, which still goes ahead, since otherwise the counts are short and nothing
+  says so.
 - **The log** is `~/.claude/state/slack-message-gate/log.jsonl`, one JSON object a line, with
   `edits-seen` beside it, which grows by one byte for every edit the hook saw. A line holds the
   time, the Mac, the session, the agent, the repository's folder name, each message's key, the

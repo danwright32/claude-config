@@ -20,8 +20,10 @@ names() {
 }
 
 unrecorded() {
-  printf 'slack-message-gate.sh: %s, so this call left no record (claude-config#5091).\n' "$1" >&2
-  exit 0
+  . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {
+    printf '%s\n' "$1" >&2
+    printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+  hook_allow_notice "slack-message-gate.sh: $1, so this call left no record (claude-config#5091)."
 }
 
 log_ready() {
@@ -62,7 +64,7 @@ if names "$A_COMMAND"; then
   names "$GIT_AS_A_WORD" && names "$COMMIT_AS_A_WORD" || exit 0
 elif names "$AN_EDIT"; then
   if log_ready; then
-    { printf x >> "$LOG_DIR/edits-seen"; } 2> /dev/null || printf 'slack-message-gate.sh: this edit was not counted, because %s could not be written (claude-config#5091).\n' "$LOG_DIR/edits-seen" >&2
+    { printf x >> "$LOG_DIR/edits-seen"; } 2> /dev/null || unrecorded "this edit could not be counted in $LOG_DIR/edits-seen"
   fi
   edit_needs_reading || exit 0
 else

@@ -613,12 +613,25 @@ edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
 run crashing "$WORK/in.json"
 quiet "a guard whose reading crashes"
 is "a guard whose reading crashes is recorded as crashed" "guard crashed" "$(got '.event + " " + .outcome')"
+: > "$WORK/a-file"
+rm -f "$WORK/python-started"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$WORK/a-file/log" bash "$WORK/crashing/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+is "a guard that crashes and cannot write its record lets the call through" 0 "$RC"
+is "and says so in the one way a session is shown, since no record says it" "true false" "$(printf '%s' "$OUT" | jq -r '(.systemMessage | test("crashed.*left no record")) as $said | "\($said) \(has("hookSpecificOutput"))"' 2> /dev/null)"
 mkdir -p "$WORK/nopython"
 for tool in bash grep mkdir date cat; do ln -s "$(command -v "$tool")" "$WORK/nopython/$tool"; done
 OUT="$(PATH="$WORK/nopython" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" "$(command -v bash)" "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
 RC=$?
 quiet "a guard with no python3"
 is "a guard with no python3 is recorded as that" "guard no-python" "$(got '.event + " " + .outcome')"
+mkdir -p "$WORK/uncounted/edits-seen"
+edit_json "$P/src/app.py" "value = 3" "$WORK/none.jsonl"
+rm -f "$WORK/python-started"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$WORK/uncounted" bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+is "an edit that cannot be counted goes ahead" 0 "$RC"
+is "and the session is shown that it was not counted" "true false" "$(printf '%s' "$OUT" | jq -r '(.systemMessage | test("could not be counted.*left no record")) as $said | "\($said) \(has("hookSpecificOutput"))"' 2> /dev/null)"
 tree emptied
 rm "$WORK/emptied/hooks/slack_drafts_only_gate.py"
 printf 'pass\n' > "$WORK/emptied/hooks/slack_drafts_only_gate.py"
