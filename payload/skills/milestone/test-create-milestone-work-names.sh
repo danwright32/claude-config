@@ -181,6 +181,59 @@ check_eq "#5230 with no write call" "" "$(write_calls)"
 check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
 wnf_list_readable
 
+new_label_plan="$(plan_with new-label '.issues[1].labels = ["enhancement", "quasar"]')"
+out="$(wnf_losing_texts loud 3 run "$new_label_plan")"; rc=$?
+check_eq "#5230 a plan whose texts stopped reaching the check's file after the description is not read as checked" "14" "$rc"
+check_eq "#5230 so no label is created under a name nothing judged, and nothing else is written" "" "$(write_calls)"
+check_eq "#5230 the stand in for the disk failed the third write, and the helper stopped handing texts over there" "3" "$(wnf_texts_sent)"
+check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+check "#5230 and which part never reached it" "issue 1's title" "$out"
+check_not "#5230 and never that a name was found" "WORK-NAME-IN-PUBLIC-TEXT" "$out"
+check "#5230 and that nothing was created" "ABORTED: no issues were filed, and nothing was created" "$out"
+out="$(wnf_losing_texts silent 3 run "$new_label_plan")"; rc=$?
+check_eq "#5230 a file cut short after the description, with no write seen to fail, is not read as checked" "14" "$rc"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+check "#5230 saying how many of the texts handed over were judged" "2 of the " "$out"
+out="$(wnf_losing_texts loud 99 run "$TMP/clean.json")"; rc=$?
+check_eq "#5230 with every write landing a clean plan is filed, so the 14 above is the lost text" "0 3" "$rc $(issues_filed)"
+
+REAL_JQ="$(command -v jq)"
+export REAL_JQ
+mkdir -p "$TMP/jqbin"
+cat >"$TMP/jqbin/jq" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do
+  if [ "$a" = "${JQ_FAILS_ON:-}" ] && [ ! -e "$JQ_FAILED" ]; then
+    : >"$JQ_FAILED"
+    echo "jq: error: the stand in for jq was told to fail on this read" >&2
+    exit 5
+  fi
+done
+exec "$REAL_JQ" "$@"
+STUB
+chmod +x "$TMP/jqbin/jq"
+export JQ_FAILED="$TMP/jq-failed"
+body_plan="$(plan_with unread-body '.issues[2].body = "Ask globex-hq first."')"
+rm -f "$JQ_FAILED"
+out="$(JQ_FAILS_ON='.issues[2].body // ""' PATH="$TMP/jqbin:$PATH" run "$body_plan")"; rc=$?
+check_eq "#5230 an issue body jq could not read for the check is not checked as an empty one" "14" "$rc"
+check_eq "#5230 so the body is never filed by a later read that works" "" "$(write_calls)"
+check_eq "#5230 the stand in for jq did fail one read" "yes" "$([[ -e "$JQ_FAILED" ]] && echo yes || echo no)"
+check "#5230 saying which part could not be read" "issue 3's body" "$out"
+check "#5230 and that the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+rm -f "$JQ_FAILED"
+out="$(JQ_FAILS_ON='a filter nothing asks for' PATH="$TMP/jqbin:$PATH" run "$TMP/clean.json")"; rc=$?
+check_eq "#5230 through the same stand in with every read working, a clean plan is filed" "0 3" "$rc $(issues_filed)"
+
+cut_title="Onboarding revamp of the first run for every newcomer quasarium"
+check_eq "#5230 fixture: the label description's cut of this title ends on an invented work repository's name" "63 quasar" "${#cut_title} ${cut_title:54:6}"
+out="$(ALLOW_ANY_MILESTONE_TITLE=1 run "$(plan_with cut-title ".title = \"$cut_title\"")")"; rc=$?
+check_eq "#5230 a new label's description, the title cut at 60 characters, is checked as it will be written" "13" "$rc"
+check_eq "#5230 and no label is created with it" "" "$(write_calls)"
+check "#5230 the refusal says the cut is what names one" "the title's first 60 characters" "$out"
+out="$(ALLOW_ANY_MILESTONE_TITLE=1 run "$(plan_with cut-title-no-label ".title = \"$cut_title\" | .issues[].labels = [\"enhancement\"]")")"; rc=$?
+check_eq "#5230 the same title with no label to create is filed, so the refusal above is the cut and not the title" "0 3" "$rc $(issues_filed)"
+
 GATE="$DIR/../../hooks/work_names_publish_gate.py"
 gate() {
   PATH="$WNF_BIN:$TMP/bin:$PATH" python3 -B "$GATE" --plan-text "$1" 2>&1

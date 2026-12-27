@@ -731,6 +731,37 @@ out="$(MILESTONE_TEXT_CHECKED="$checked" ensure acme/gadgets "Search relevance" 
 check "#5230 nor does it cover the same text in another repository" "repo view acme/gadgets" "$(wnf_reads)"
 wnf_all_private
 
+wnf_public acme/widgets; wnf_list_readable
+out="$(wnf_losing_texts loud 2 ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description "Borrowed from globex-hq last year.")"; rc=$?
+check_eq "#5230 a description whose write to the check's file failed is not read as checked" "14" "$rc"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+check_eq "#5230 the stand in for the disk did fail that write, so the 14 is about it" "2" "$(wnf_texts_sent)"
+check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+check "#5230 and which part never reached it" "the description" "$out"
+check_not "#5230 and never that a name was found" "WORK-NAME-IN-PUBLIC-TEXT" "$out"
+out="$(wnf_losing_texts silent 2 ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description "Borrowed from globex-hq last year.")"; rc=$?
+check_eq "#5230 a file cut short of the description, with no write seen to fail, is not read as checked" "14" "$rc"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+check "#5230 saying how many of the texts handed over were judged" "1 of the 2" "$out"
+out="$(wnf_losing_texts loud 9 ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description "Ranks results.")"; rc=$?
+check_eq "#5230 with every write landing the same clean text is created, so the 14 above is the lost text" "0" "$rc"
+
+ptc_open
+ptc_text "the title" "Search relevance"
+ptc_text "the description" "Ranks results."
+out="$(PATH="$WNF_BIN:$TMP/bin:$PATH" ptc_check acme/widgets 2>&1)"; rc=$?
+check_eq "#5230 two texts handed over and two judged is a check that ran" "0" "$rc"
+printf 'the title\0Search relevance\0' >"${ptc_file:-$TMP/no-such-file}"
+out="$(PATH="$WNF_BIN:$TMP/bin:$PATH" ptc_check acme/widgets 2>&1)"; rc=$?
+check_eq "#5230 the same two with the file cut back to one is not" "14" "$rc"
+ptc_close
+
+wnf_public Initech-Labs/ledger-tools
+out="$(ensure Initech-Labs/ledger-tools "Quasar sync" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a public repository a work owner owns is not judged, which is the publish gate's own rule and not this helper's" "0" "$rc"
+check "#5230 and the list was read to know the owner" "work repository list" "$(wnf_reads)"
+wnf_all_private
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

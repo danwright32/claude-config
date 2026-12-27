@@ -5,9 +5,41 @@ PTC_GATE="$(cd "$PTC_HERE" && pwd)/../../hooks/work_names_publish_gate.py"
 PTC_NAMED_EXIT=13
 PTC_UNCHECKED_EXIT=14
 PTC_PART_LINE='^[^:]+:[0-9]+: .+$'
+PTC_CLEAN_COUNT='^PLAN-TEXT-CLEAN ([0-9]+)$'
+ptc_file=""
+ptc_meant=0
+ptc_lost=""
+
+ptc_open() {
+  ptc_meant=0
+  ptc_lost=""
+  if ! ptc_file="$(mktemp)"; then
+    ptc_file=""
+    ptc_lost="mktemp made no file to hand the text to the check"
+    return 1
+  fi
+}
+
+ptc_close() {
+  [[ -n "$ptc_file" ]] && rm -f "$ptc_file"
+  ptc_file=""
+}
+
+ptc_unread() {
+  [[ -n "$ptc_lost" ]] || ptc_lost="$1 could not be read, so it was never handed to the check"
+}
 
 ptc_text() {
-  printf '%s\0%s\0' "$1" "$2"
+  ptc_meant=$((ptc_meant + 1))
+  [[ -z "$ptc_lost" ]] || return 1
+  if [[ -z "$ptc_file" ]]; then
+    ptc_lost="there is no file to hand $1 to the check in"
+    return 1
+  fi
+  if ! printf '%s\0%s\0' "$1" "$2" >>"$ptc_file"; then
+    ptc_lost="$1 could not be written to the file the check reads"
+    return 1
+  fi
 }
 
 ptc_digest() {
@@ -15,21 +47,32 @@ ptc_digest() {
 }
 
 ptc_judge() {
-  local repo="$1" texts="$2" err out rc line
+  local repo="$1" err out rc line
   ptc_parts=""
   ptc_why=""
+  if [[ -n "$ptc_lost" ]]; then
+    ptc_why="$ptc_lost"
+    return "$PTC_UNCHECKED_EXIT"
+  fi
+  if [[ -z "$ptc_file" || "$ptc_meant" -lt 1 ]]; then
+    ptc_why="no text was handed to the check"
+    return "$PTC_UNCHECKED_EXIT"
+  fi
   if ! err="$(mktemp)"; then
     ptc_why="mktemp made no file to hold what the check said"
     return "$PTC_UNCHECKED_EXIT"
   fi
-  out="$(python3 -B "$PTC_GATE" --plan-text "$repo" <"$texts" 2>"$err")"
+  out="$(python3 -B "$PTC_GATE" --plan-text "$repo" <"$ptc_file" 2>"$err")"
   rc=$?
   ptc_why="$(tr '\n' ' ' <"$err" | cut -c1-600)"
   rm -f "$err"
   if [[ "$rc" -eq 0 ]]; then
-    case "$out" in
-      PLAN-TEXT-NOT-JUDGED|"PLAN-TEXT-CLEAN "*) return 0 ;;
-    esac
+    [[ "$out" == PLAN-TEXT-NOT-JUDGED ]] && return 0
+    if [[ "$out" =~ $PTC_CLEAN_COUNT ]]; then
+      [[ "${BASH_REMATCH[1]}" -eq "$ptc_meant" ]] && return 0
+      ptc_why="the check judged ${BASH_REMATCH[1]} of the $ptc_meant texts handed to it, so the file it reads was cut short"
+      return "$PTC_UNCHECKED_EXIT"
+    fi
     ptc_why="$PTC_GATE exited 0 without saying the text was checked${ptc_why:+: $ptc_why}"
     return "$PTC_UNCHECKED_EXIT"
   fi
@@ -65,7 +108,7 @@ ptc_say() {
 
 ptc_check() {
   local verdict
-  ptc_judge "$1" "$2"
+  ptc_judge "$1"
   verdict=$?
   [[ "$verdict" -eq 0 ]] && return 0
   ptc_say "$1" "$verdict"

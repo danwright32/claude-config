@@ -459,31 +459,34 @@ label_place() {
   printf 'a label the plan would create'
 }
 
-if ! plan_text="$(mktemp)"; then
-  echo "WORK-NAME-CHECK-DID-NOT-RUN mktemp made no file to hand the plan's text to the check, so whether it names a work organization or repository could not be checked. No name was found, because none was looked for." >&2
-  echo "ABORTED: no issues were filed, and nothing was created." >&2
-  exit "$PTC_UNCHECKED_EXIT"
-fi
-{
-  ptc_text "the title" "$title"
-  ptc_text "the description" "$description"
-  i=0
-  while [[ "$i" -lt "$n_issues" ]]; do
-    it="$(jq -r ".issues[$i].title // empty" "$plan")"
-    if [[ -n "$it" ]]; then
-      ptc_text "issue $((i + 1))'s title" "$it"
-      ptc_text "issue $((i + 1))'s body" "$(jq -r ".issues[$i].body // \"\"" "$plan")"
+new_label_description="Category first used by the plan for ${title:0:60}"
+ptc_open
+ptc_text "the title" "$title"
+ptc_text "the description" "$description"
+i=0
+while [[ "$i" -lt "$n_issues" ]]; do
+  if ! it="$(jq -r ".issues[$i].title // empty" "$plan")"; then
+    ptc_unread "issue $((i + 1))'s title"
+  fi
+  if [[ -n "$it" ]]; then
+    if ! ib="$(jq -r ".issues[$i].body // \"\"" "$plan")"; then
+      ptc_unread "issue $((i + 1))'s body"
     fi
-    i=$((i + 1))
-  done
-  while IFS= read -r l; do
-    [[ -z "$l" ]] && continue
-    ptc_text "$(label_place "$l")" "$l"
-  done <<<"$missing_labels"
-} >"$plan_text"
-ptc_check "$repo" "$plan_text"
+    ptc_text "issue $((i + 1))'s title" "$it"
+    ptc_text "issue $((i + 1))'s body" "$ib"
+  fi
+  i=$((i + 1))
+done
+while IFS= read -r l; do
+  [[ -z "$l" ]] && continue
+  ptc_text "$(label_place "$l")" "$l"
+done <<<"$missing_labels"
+if [[ -n "$missing_labels" ]]; then
+  ptc_text "a new label's description (the title's first 60 characters)" "$new_label_description"
+fi
+ptc_check "$repo"
 plan_text_rc=$?
-rm -f "$plan_text"
+ptc_close
 if [[ "$plan_text_rc" -ne 0 ]]; then
   echo "ABORTED: no issues were filed, and nothing was created." >&2
   exit "$plan_text_rc"
@@ -536,7 +539,7 @@ if [[ -n "$missing_labels" ]]; then
       echo "WOULD-CREATE-LABEL $l"
       continue
     fi
-    lb_create "$repo" "$l" "ededed" "Category first used by the plan for ${title:0:60}" "$label_err"
+    lb_create "$repo" "$l" "ededed" "$new_label_description" "$label_err"
     case $? in
       0) echo "CATEGORY-LABEL-CREATED $l" ;;
       3) echo "CATEGORY-LABEL-EXISTS $l" ;;

@@ -461,15 +461,12 @@ if ! source "$HERE/public-text-check.sh"; then
 fi
 text_checked="$(ptc_digest "$repo" "$title" "$description")"
 if [[ -z "$text_checked" || "${MILESTONE_TEXT_CHECKED:-}" != "$text_checked" ]]; then
-  if ! new_text="$(mktemp)"; then
-    echo "WORK-NAME-CHECK-DID-NOT-RUN mktemp made no file to hand the new milestone's title and description to the check, so whether they name a work organization or repository could not be checked. No name was found, because none was looked for." >&2
-    echo "Nothing was created." >&2
-    exit "$PTC_UNCHECKED_EXIT"
-  fi
-  { ptc_text "the title" "$title"; ptc_text "the description" "$description"; } >"$new_text"
-  ptc_check "$repo" "$new_text"
+  ptc_open
+  ptc_text "the title" "$title"
+  ptc_text "the description" "$description"
+  ptc_check "$repo"
   text_rc=$?
-  rm -f "$new_text"
+  ptc_close
   if [[ "$text_rc" -ne 0 ]]; then
     echo "Nothing was created." >&2
     exit "$text_rc"

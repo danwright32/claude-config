@@ -111,3 +111,28 @@ wnf_reads() {
 wnf_forget_reads() {
   : >"$WNF_READS"
 }
+
+wnf_losing_texts() {
+  (
+    export WNF_TEXT_LOSS="$1" WNF_TEXT_LOST_FROM="$2" WNF_TEXTS_SENT="$WNF_DIR/texts-sent.log"
+    shift 2
+    : >"$WNF_TEXTS_SENT"
+    printf() {
+      if [[ "${1:-}" == '%s\0%s\0' ]]; then
+        echo text >>"$WNF_TEXTS_SENT"
+        if [[ "$(grep -c text "$WNF_TEXTS_SENT")" -ge "$WNF_TEXT_LOST_FROM" ]]; then
+          [[ "$WNF_TEXT_LOSS" == silent ]] && return 0
+          echo "printf: write error: the stand in for the disk was told it is full" >&2
+          return 1
+        fi
+      fi
+      builtin printf "$@"
+    }
+    export -f printf
+    "$@"
+  )
+}
+
+wnf_texts_sent() {
+  grep -c text "$WNF_DIR/texts-sent.log" 2>/dev/null
+}
