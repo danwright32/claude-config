@@ -2109,11 +2109,14 @@ export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(w
 export const namedPieces = (word: string): string[] => {
   const pieces: string[] = []
   for (const typed of word.split(/[\s'"]+/)) {
-    const value = /^(?:[A-Za-z_]\w*|--?[\w-]+)=/.test(typed) ? typed.slice(typed.indexOf('=') + 1) : typed
-    value.split(/\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z_]\w*|\$./).forEach((part, n) => {
-      const piece = (n === 0 ? part : part.replace(/^\/+/, '')).replace(/\/+$/, '')
-      if (piece === '' || piece === '.' || piece === '..' || piece.length > 256 || piece.startsWith('-') || /[*?[\]<>|&;(){}!\\=,]/.test(piece)) return
-      pieces.push(piece)
+    typed.split(/\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$[A-Za-z_]\w*|\$./).forEach((part, n) => {
+      part.split(/[<>|&;(){}]+/).forEach((bare, m) => {
+        const joined = n > 0 && m === 0
+        const value = !joined && /^(?:[A-Za-z_]\w*|--?[\w-]+)=/.test(bare) ? bare.slice(bare.indexOf('=') + 1) : bare
+        const piece = (joined ? value.replace(/^\/+/, '') : value).replace(/\/+$/, '')
+        if (piece === '' || piece === '.' || piece === '..' || piece.length > 256 || piece.startsWith('-') || /[*?[\]!\\=,]/.test(piece)) return
+        pieces.push(piece)
+      })
     })
   }
   return pieces

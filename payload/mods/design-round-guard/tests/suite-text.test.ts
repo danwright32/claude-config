@@ -1233,6 +1233,30 @@ test('#5800, lessons review: where the guard cannot tie down what a loop runs, a
   expect(w.ran.length).toBe(runs.length)
 })
 
+test('#5800, lessons review: where the guard cannot tie down what a line runs, a script whose name has a shell sign typed against it is looked for by its name without the sign, and held only where it writes a screen file', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const against = (script: string) => [
+    `eval 'bash ${script}; echo ok'`,
+    `eval 'bash ${script}&& echo ok'`,
+    `eval 'bash ${script}|cat'`,
+    `eval 'echo hi;${script}'`,
+    `eval '(bash ${script})'`,
+    `eval '{ bash; } <${script}; echo ok'`,
+    `eval '(bash)<${script}'`,
+    `eval 'cd .;BASH_ENV=${script} bash -c :'`,
+    `builtin eval 'bash ${script}; echo ok'`,
+    `emulate zsh -c 'bash ${script}; echo ok'`,
+    `for f in 1; do eval 'bash ${script}; echo ok'; done`,
+  ]
+  const ranUnasked: string[] = []
+  for (const command of against('tools/writes.sh')) if (!(await heldOf($, command)).held) ranUnasked.push(command)
+  expect(ranUnasked.join('\n')).toBe('')
+  expect(w.ran).toEqual([])
+  const runs = against('tools/counts.sh')
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+})
+
 test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
   w.ctl.unreadable = '/w/slate/tools/writes.sh'
