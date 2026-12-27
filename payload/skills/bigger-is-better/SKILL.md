@@ -764,8 +764,10 @@ Run it with
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 and add `--since` with a day as YYYY-MM-DD to count from that day on. It writes no file. It lists
 every exempt pairing with how many jobs went through under it and the call that has Dan asked
-again, and it lists a pairing for exemption only once it has enough of his picks. A pairing with
-fewer prints as not yet measured: do not ask him to exempt that one because of the review.
+again, and it lists a pairing for exemption only once it has 8 of his picks or more, some of them
+between two versions, with at least half of those going to the version asked for. A pairing with
+fewer picks prints as not yet measured, and one with 8 or more that falls short of that half is
+not listed: do not ask him to exempt either because of the review.
 <!-- shared:begin -->
 ## A better idea found mid-build
 

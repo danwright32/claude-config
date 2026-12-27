@@ -909,7 +909,7 @@ export async function counted($: EngineInterface, found: { pass: Pass; key: stri
  */
 export async function endPasses($: EngineInterface, main: string, branch: string, issues: readonly number[], pr: number): Promise<string[]> {
   const ended: string[] = []
-  await step($, `end the passes of pull request ${pr} it saw merge`, 'those passes still pass', async () => {
+  await step($, `end the passes of pull request ${pr} it saw merge`, 'those passes are left as they were', async () => {
     const session = await $.session.id()
     const subjects = [`${main}@${branch}`, ...issues.map(n => issueSubject(main, n))]
     const at = iso(await $.clock.now())
@@ -1341,7 +1341,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
       used: iso(now),
       kindOfWork: input.kindOfWork as Pass['kindOfWork'],
       whatItIsFor: input.whatItIsFor as Pass['whatItIsFor'],
-      // What was already written under an exemption for the same reason stays counted, so declaring one again starts no new count.
+      // What was already written under an exemption for the same reason that still passes (`passesNow`) stays counted, so declaring one again starts no new count. After `PASS_IDLE_DAYS` without use the count starts again.
       exempt: was?.exempt?.reason === reason ? { ...was.exempt, reason, why } : { reason, why, files: [], lines: 0 },
     })),
   )

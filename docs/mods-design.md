@@ -10715,7 +10715,9 @@ sized for two weeks (#5847) and the count is taken again.
   changed lines (`SMALL_EDIT_TEST_BAR`, a test bar) one `exemption-crossed` line is written and
   the change still passes. The count goes on past the bar, so the pass holds the exemption's full
   size for the next count (#4186): the files of one call are counted in one write, and the paths
-  kept stop at `SMALL_EDIT_FILES_KEPT` (200). Declaring the same reason again keeps the count. Under `notes or docs
+  kept stop at `SMALL_EDIT_FILES_KEPT` (200). Declaring the same reason again keeps the count
+  while the earlier exemption still passes; once that one has ended or gone 14 days without
+  use, the count starts again at no files and no lines. Under `notes or docs
   only` a file whose name does not end md, mdx, markdown, txt, rst or adoc is refused since
   #4185, with a `held` line saying `why: not-docs` (a `would-have-held` line where the session
   is asleep or switched off).
@@ -10777,8 +10779,9 @@ sized for two weeks (#5847) and the count is taken again.
   The sizes are recorded under
   [what was measured](#what-was-measured-of-passes-and-the-watcher): a stored
   offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
-  bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
-  bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
+  bytes with a short path and about 450 with a real one; a small edit exemption is 680 at the
+  crossing of its bar, and since #4186 it grows past that with each path kept, up to
+  `SMALL_EDIT_FILES_KEPT` (200) paths. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
   MB, and at 20 a day at half that, against the 4 MiB Claude Code allows. What still grows is a
   lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860

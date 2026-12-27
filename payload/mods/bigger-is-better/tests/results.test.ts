@@ -4972,6 +4972,22 @@ test('#5847: a first reading of the size that fails keeps the pull request waiti
   expect(of(w.events(), 'merge-unsized')).toEqual([])
 })
 
+test('#5847: a first reading of the size whose answer does not read as a pull request keeps it waiting as unread too, with nothing said, and it is sized once GitHub answers', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr(LARGE)
+  w.tctl.prsOnMerge = { '34': { state: 'MERGED' } }
+  expect(await merge($, w)).toEqual(RAN)
+  expect(of(w.events(), 'merge-size-waiting')).toMatchObject([{ pr: 34, state: 'UNREAD', unread: "gh's answer for the pull request does not read as one", offers: ['o1'] }])
+  expect(of(w.events(), 'merge-size')).toEqual([])
+  expect(w.logs.filter(l => l.includes('the size of pull request'))).toEqual([])
+  w.tctl.prs['34'] = { ...pr(LARGE), state: 'MERGED' }
+  await later(w, MERGE_SIZE_WAIT.firstMs)
+  expect(of(w.events(), 'merge-size')).toMatchObject([{ offer: 'o1', pr: 34, counted: { files: 9, lines: 1261 }, waitedMs: MERGE_SIZE_WAIT.firstMs }])
+  expect(of(w.events(), 'merge-unsized')).toEqual([])
+})
+
 test('#5847: a pull request whose last reading failed is written down as unread, with why, and never as open', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)

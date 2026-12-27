@@ -2922,8 +2922,7 @@ async function waitingChanged($: EngineInterface, change: (all: SizeWaiting[]) =
 type SizeUnwritten = { failed: string; pull: Pull; jobs?: readonly SizedJob[] }
 
 async function sizeRead($: EngineInterface, a: Sizing, jobsFor: (pull: Pull) => Promise<readonly SizedJob[]>, waitedMs?: number): Promise<{ open: Pull } | { unread: string } | SizeUnwritten | 'settled'> {
-  const reading = pullRead($, a.root, a.main, a.gh, AFTER_MS, a.pull === undefined ? undefined : { number: a.pull })
-  const read = await (waitedMs === undefined ? reading : reading.catch((err: unknown) => ({ unread: clip(readable(err)) })))
+  const read = await pullRead($, a.root, a.main, a.gh, AFTER_MS, a.pull === undefined ? undefined : { number: a.pull }).catch((err: unknown) => ({ unread: clip(readable(err)) }))
   if ('unread' in read) return read
   const pull = read.pull
   if (a.pull !== undefined && pull.number !== a.pull) {
