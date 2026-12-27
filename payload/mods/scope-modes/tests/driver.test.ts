@@ -206,11 +206,27 @@ describe('the circuit breaker (H3)', () => {
     expect(r.record?.progressAt).toBe(now)
   })
   test('work it had already done by the last progress is counted once, so the breaker still trips (#5787)', () => {
-    for (const workAt of [T0, T0 - MIN, null, undefined]) expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt })).kind).toBe('stop')
+    for (const workAt of [T0, T0 - MIN, null, undefined]) expect(decideStop(input({ driver: nearlyIdle({ workSeen: T0 }), now: T0 + MIN, workAt })).kind).toBe('stop')
     const first = decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + MIN + 5_000 }))
     expect(first.kind).toBe('block')
     const again = decideStop(input({ driver: ok({ ...(first.record as DriverRecord), idleBlocks: LIMITS.breakerBlocks }), now: T0 + 2 * MIN, workAt: T0 + MIN + 5_000 }))
     expect(again.kind).toBe('stop')
+  })
+  test('a commit made later in the same second as the last progress counts, and counts once (#5836)', () => {
+    const second = Math.floor(T0 / 1000) * 1000
+    for (const part of [10, 500, 990]) {
+      const progressAt = second + part
+      const first = decideStop(input({ driver: nearlyIdle({ progressAt }), now: progressAt + 5, workAt: second }))
+      expect(first.kind).toBe('block')
+      const again = decideStop(input({ driver: ok({ ...(first.record as DriverRecord), idleBlocks: LIMITS.breakerBlocks }), now: progressAt + 8, workAt: second }))
+      expect(again.kind).toBe('stop')
+    }
+    expect(decideStop(input({ driver: nearlyIdle({ progressAt: second + 10 }), now: T0 + MIN, workAt: second - 1000 })).kind).toBe('stop')
+  })
+  test("a counter's last counted work is a time, null or absent, and anything else is unreadable (#5836)", () => {
+    const stored = (workSeen: unknown) => readDriver(JSON.stringify({ ...freshDriver('g', 's', T0), workSeen }), 'g', 's').state
+    for (const sound of [T0, null, undefined]) expect(stored(sound)).toBe('ok')
+    for (const damaged of ['soon', {}, true]) expect(stored(damaged)).toBe('unreadable')
   })
   test('work dated past now, as a clock that is wrong would give, never keeps a session working (#5787)', () => {
     expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + 60 * MIN })).kind).toBe('stop')
