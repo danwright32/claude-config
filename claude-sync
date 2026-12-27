@@ -221,6 +221,36 @@ else
   WHOLE_NUMBER_MISSING="lib/whole-number.sh, which reads whole number settings, is missing from both $SYNC_SELF_PAYLOAD/hooks and $CLAUDE_HOME/hooks. Restore it with git checkout -- payload/hooks/lib/whole-number.sh"
   whole_above_zero(){ return 1; }
 fi
+FLOOR_RESTORE="git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh"
+FLOOR_UNLOADED=78
+floor_lib(){
+  local what="$1"; shift
+  (
+    [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" \
+      && declare -F gha_gh >/dev/null || exit "$FLOOR_UNLOADED"
+    case "$what" in
+      gh) gha_gh "$@"; exit ;;
+      said) gha__command said; exit ;;
+    esac
+    [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" \
+      && declare -F merged_prs >/dev/null && declare -F pr_landing >/dev/null || exit "$FLOOR_UNLOADED"
+    case "$what" in
+      merged) merged_prs gha_gh "$@" ;;
+      landing) pr_landing "$@" ;;
+    esac
+  )
+}
+floor_lost(){
+  if [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; then
+    printf 'lib/gh-allowance.sh is missing from %s/hooks' "$SYNC_SELF_PAYLOAD"
+  elif [ "${1:-}" != merged ]; then
+    printf 'lib/gh-allowance.sh is in %s/hooks but did not load' "$SYNC_SELF_PAYLOAD"
+  elif [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ]; then
+    printf 'lib/merged-prs.sh is missing from %s/hooks' "$SYNC_SELF_PAYLOAD"
+  else
+    printf 'lib/gh-allowance.sh and lib/merged-prs.sh are in %s/hooks but did not both load' "$SYNC_SELF_PAYLOAD"
+  fi
+}
 LAST_APPLIED_FILE="$SYNC_REPO/.last-applied"   # commit whose payload is on this Mac
 TOKEN="__CLAUDE_HOME__"
 MERGED_RULE_FILES=""   # rule files merged this run (see merge_rule_files)
@@ -13808,19 +13838,20 @@ ci_run_hint(){   # -> a command that can only be about this clone's repository
 }
 
 floor_gh(){
-  GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" call "$@"
+  local bound_seconds="$1" rc=0; shift
+  if [ ! -f "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" ]; then
+    FLOOR_GH_BOUND="$bound_seconds" floor_gh_run "$@"
+    return
+  fi
+  FLOOR_GH_BOUND="$bound_seconds" GH_ALLOWANCE_GH=floor_gh_run GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 floor_lib gh "$@" || rc=$?
+  [ "$rc" -ne "$FLOOR_UNLOADED" ] || echo "claude-sync: $(floor_lost), so this read of GitHub was not made. Restore them with $FLOOR_RESTORE" >&2
+  return "$rc"
+}
+floor_gh_run(){
+  if [ "${FLOOR_GH_BOUND:-0}" = 0 ]; then "$(sync_gh)" "$@"; return; fi
+  BOUND_GROUP=1 run_bounded "$FLOOR_GH_BOUND" "$(sync_gh)" "$@"
 }
 
-floor_keeping_gh(){
-  local lib="$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh"
-  FLOOR_GH=("$(sync_gh)")
-  [ ! -f "$lib" ] \
-    || FLOOR_GH=(env GH_ALLOWANCE_GH="$(sync_gh)" GHA_RUN="$GHA_RUN" GH_ALLOWANCE_RETRIES=0 GH_ALLOWANCE_WAIT=0 bash "$lib" call)
-}
-
-# One of: green red pending cancelled none unreadable. The distinctions matter because each needs a
-# different sentence and a different remedy (L11): pending resolves itself, cancelled never will,
-# and unreadable is about this Mac rather than about the commit.
 remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   local gh slug out jq='.check_runs[] | (.conclusion // .status)'
   [ -z "${2:-}" ] || jq='.check_runs[] | [.name, (.conclusion // .status)] | @tsv'
@@ -13842,10 +13873,7 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
   # retried with backoff would
   # sleep inside the sync for every commit, and a later tick reads the commit again anyway.
   local ask=(run_bounded "$SYNC_PR_TIMEOUT" "$gh")
-  if [ -z "${2:-}" ]; then
-    floor_keeping_gh
-    ask=("${FLOOR_GH[@]}")
-  fi
+  [ -n "${2:-}" ] || ask=(floor_gh 0)
   local err said="" rc=0
   err="$(mktemp "${TMPDIR:-/tmp}/claude-sync-ci-err.XXXXXXXX" 2>/dev/null)" || err=""
   out="$("${ask[@]}" api "repos/$slug/commits/$1/check-runs" --jq "$jq" 2>"${err:-/dev/null}")" || rc=$?
@@ -13854,9 +13882,9 @@ remote_ci_state(){   # $1 = commit sha  [$2 = the one check to read, by name]
     rm -f "$err"
   fi
   if [ "$rc" -ne 0 ]; then
-    # The KIND comes from gh's own words, never inferred later: GitHub's secondary limit says so in
-    # its body, and a 429 is that short lived kind too; only a primary limit has a reset to quote.
-    if [ "$rc" -eq 75 ] && [ -z "${2:-}" ]; then
+    if [ -z "${2:-}" ] && [ "$rc" -eq "$FLOOR_UNLOADED" ]; then
+      printf 'floor-unloaded'
+    elif [ "$rc" -eq 75 ] && [ -z "${2:-}" ]; then
       printf 'allowance-floor'
     elif [ "$rc" -eq 124 ] && [ -n "${2:-}" ]; then
       printf 'timed-out'
@@ -13900,7 +13928,7 @@ neutral"*) printf 'cancelled'; return 0 ;; esac
 }
 
 refresh_trend_alarm(){
-  local branch held commits c slug out state why now asked="" since="" seen="" known=""
+  local branch held commits c slug out state why now asked="" since="" seen="" known="" rc
   have_git || return 0
   branch="$(sync_branch)" || return 0
   held="$(git -C "$SYNC_REPO" merge-base HEAD "refs/remotes/origin/$branch" 2>/dev/null)" || return 0
@@ -13918,13 +13946,17 @@ refresh_trend_alarm(){
   case "$asked" in ''|*[!0-9]*) asked=0 ;; esac
   if [ "$asked" -le "$now" ] && [ "$((now - asked))" -lt "${SYNC_OWN_PUSH_ASK_EVERY:-60}" ]; then return 0; fi
   printf '%s\n' "$now" 2>/dev/null > "$TREND_ALARM_FILE-asked" || true
-  floor_keeping_gh
   while IFS= read -r c; do
     [ "$c" != "$seen" ] || return 0
-    out="$(BOUND_GROUP=1 run_bounded "$SYNC_PR_TIMEOUT" "${FLOOR_GH[@]}" api "repos/$slug/commits/$c/status" \
-      --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" || out=""
+    rc=0
+    out="$(floor_gh "$SYNC_PR_TIMEOUT" api "repos/$slug/commits/$c/status" \
+      --jq '"read", (.statuses[] | select(.context == "cost trend") | .state + " " + (.description // "it gave no reason"))' 2>/dev/null < /dev/null)" || { rc=$?; out=""; }
     if [ "${out%%$'\n'*}" != read ]; then
-      echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
+      if [ "$rc" -eq "$FLOOR_UNLOADED" ]; then
+        echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read: $(floor_lost), so no sync reads it until they are restored with $FLOOR_RESTORE." >&2
+      else
+        echo "claude-sync: whether a cost trend alarm is red on the shared commit this Mac holds (${c:0:8}) could not be read. A later sync asks again." >&2
+      fi
       return 0
     fi
     out="$(sed 1d <<< "$out" | tr '\t\n' '  ' | tr -d '[:cntrl:]' | cut -c1-200 | sed 's/ *$//')"
@@ -13965,16 +13997,20 @@ trend_alarm_record(){
 # time, said in Eastern time. A secondary limit, which remote_ci_state recognised from gh's own
 # error text, has no time to quote, so it is named as that rather than handed a time nobody should
 # wait for (L11).
-ci_rate_limit_note(){   # $1 = rate-limited | rate-limited-secondary | allowance-floor -> one clause
-  local gh reading remaining reset now when said
+ci_rate_limit_note(){
+  local state="${1:-}" gh reading remaining reset now when said
+  if [ "$state" = "floor-unloaded" ]; then
+    printf "%s, so claude-sync asks GitHub nothing the allowance floor kept for merges guards; restore them with %s" "$(floor_lost)" "$FLOOR_RESTORE"
+    return 0
+  fi
   # Held by this run's own floor, not refused by GitHub: the helper recorded why, and until when.
-  if [ "${1:-}" = "allowance-floor" ]; then
-    said="$(GHA_RUN="$GHA_RUN" bash "$SYNC_SELF_PAYLOAD/hooks/lib/gh-allowance.sh" said 2>/dev/null || true)"
+  if [ "$state" = "allowance-floor" ]; then
+    said="$(floor_lib said 2>/dev/null || true)"
     [ -n "$said" ] || said="the allowance of this Mac's gh account fell under it"
     printf "this run stopped reading GitHub at the allowance floor, because %s" "$said"
     return 0
   fi
-  if [ "${1:-}" = "rate-limited-secondary" ]; then
+  if [ "$state" = "rate-limited-secondary" ]; then
     printf "GitHub refused the read under a secondary rate limit, which it lifts after a short wait"
     return 0
   fi
@@ -14208,11 +14244,19 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       # arriving until the lookup works again; restarting the clock would deliver config in three
       # hour bursts, which is a worse thing than either state.
       local ci_now ci_expired=0 ci_window="${SYNC_CI_UNREADABLE_AFTER:-10800}" ci_why=""
+      local ci_until="Until the gh account stops being drained, every commit arrives this way."
+      local ci_fix=""
+      local ci_lost="gh has been unreadable"
       ci_now="$(date +%s)"
       # A rate limit is unreadable like the rest, on the same clock and under the same outcome, but
       # it is said as itself, with when it ends (claude-config#593). "Check that gh is logged in"
       # sends somebody to fix a login that is fine while another session holds the limit.
-      case "$state" in rate-limited*|allowance-floor) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      case "$state" in rate-limited*|allowance-floor|floor-unloaded) ci_why="$(ci_rate_limit_note "$state")" ;; esac
+      if [ "$state" = floor-unloaded ]; then
+        ci_until="Until they are restored, every commit arrives this way."
+        ci_fix="Once they are restored, run '$(receive_command)' to apply it now."
+        ci_lost="the GitHub allowance helper has not loaded"
+      fi
       case "$ci_since" in
         ''|*[!0-9]*)
           # The transition into the condition. Told once, here: the watcher fires on every edit and
@@ -14229,7 +14273,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       [ "$(( ci_now - ci_since ))" -ge "$ci_window" ] 2>/dev/null && ci_expired=1
       if [ "$ci_expired" = 1 ] && [ -z "$ci_told" ]; then
         ci_told="$ci_now"
-        notify "applying shared config without a CI verdict: gh has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))")"
+        notify "applying shared config without a CI verdict: $ci_lost for $(duration_in_words "$(( ci_now - ci_since ))")"
       fi
       # Written back on EVERY path out of this arm, because the read above cleared the file. Miss
       # one and the clock silently restarts on each run, so it can never reach its own window and
@@ -14239,7 +14283,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       printf '%s %s\n%s\n' "$ci_since" "$ci_told" "$ci_why" > "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null || true
       if [ "$ci_expired" = 1 ]; then
         if [ -n "$ci_why" ]; then
-          echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. Until the gh account stops being drained, every commit arrives this way." >&2
+          echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. The cause right now: $ci_why. $ci_until" >&2
         else
           echo "claude-sync: whether the shared repo's newest commit (${sha:0:8}) passed its tests has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))") ($state), which is longer than the $(duration_in_words "$ci_window") this waits, so it was applied here WITHOUT a verdict. Nothing judged it but the hook suite this Mac runs after an apply. Check that gh is installed and logged in, because until it is, every commit arrives this way." >&2
         fi
@@ -14247,7 +14291,7 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
         return 1
       fi
       if [ -n "$ci_why" ]; then
-        echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests: $ci_why. So it was not applied here yet. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. Nothing needs fixing on this Mac; run '$(receive_command)' yourself to apply it now." >&2
+        echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests: $ci_why. So it was not applied here yet. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. ${ci_fix:-Nothing needs fixing on this Mac; run '$(receive_command)' yourself to apply it now.}" >&2
       else
         echo "claude-sync: could not read whether the shared repo's newest commit (${sha:0:8}) passed its tests ($state), so it was not applied here. It has been unreadable for $(duration_in_words "$(( ci_now - ci_since ))"); after $(duration_in_words "$ci_window") it is applied anyway rather than held for ever. Run '$(receive_command)' yourself, or check that gh is installed and logged in." >&2
       fi
@@ -16907,8 +16951,6 @@ report_ci_unreadable(){
   since="$(awk 'NR==1{print $1}' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   case "$since" in ''|*[!0-9]*) return 0 ;; esac
   now="$(date +%s)"; elapsed=$(( now - since ))
-  # A cause the last run read (a rate limit, the allowance floor) is said as itself: the login is
-  # fine then, and the advice to check it sends somebody to fix nothing.
   why="$(awk 'NR==2' "$CI_UNREADABLE_SINCE_FILE" 2>/dev/null)"
   if [ -n "$why" ]; then advice="The cause, as the last run to try read it: ${why/#this run/it}."
   else advice="Check that gh is installed and logged in."; fi
@@ -17237,6 +17279,10 @@ report_behind_tested(){
     allowance-floor)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
       echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until the allowance resets; nothing needs fixing on this Mac.$look"
+      return 0 ;;
+    floor-unloaded)
+      n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
+      echo "this clone is $(commits_in_words "${n:-?}") behind main, and whether any of them passed its tests was not read: $(ci_rate_limit_note "$state"). So whether it is behind main's newest tested commit is unknown until they are restored.$look"
       return 0 ;;
     *)
       n="$(git -C "$SYNC_REPO" rev-list --count "HEAD..$up" 2>/dev/null || true)"
@@ -17965,19 +18011,28 @@ report_other_clones_position(){
 # finished worktrees by, so the two can never disagree about which are finished (L261).
 OC_MERGED=""; OC_MERGED_READ=0
 other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  $5 upstream
-  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main
+  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main landing rc=0
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
-    if [ -f "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh" ] && . "$SYNC_SELF_PAYLOAD/hooks/lib/merged-prs.sh"; then
-      if slug="$(repo_slug)" && [ -n "$slug" ]; then
-        OC_MERGED="$(merged_prs floor_gh 400 --repo "$slug")" && OC_MERGED_READ=1
-      else
-        OC_MERGED="$(cd "$SYNC_REPO" && merged_prs floor_gh 400)" && OC_MERGED_READ=1
-      fi
+    if slug="$(repo_slug)" && [ -n "$slug" ]; then
+      OC_MERGED="$(GH_ALLOWANCE_GH="$(sync_gh)" floor_lib merged 400 --repo "$slug")" || rc=$?
+    else
+      OC_MERGED="$(cd "$SYNC_REPO" && GH_ALLOWANCE_GH="$(sync_gh)" floor_lib merged 400)" || rc=$?
     fi
+    case "$rc" in
+      0) OC_MERGED_READ=1 ;;
+      "$FLOOR_UNLOADED") OC_MERGED_READ=3 ;;
+    esac
   fi
   verdict="unread"
-  [ "$OC_MERGED_READ" -eq 1 ] && IFS=$'\t' read -r verdict num <<<"$(pr_landing "$d" "$br" "$head" "$OC_MERGED")"
+  if [ "$OC_MERGED_READ" -eq 1 ]; then
+    rc=0; landing="$(floor_lib landing "$d" "$br" "$head" "$OC_MERGED")" || rc=$?
+    if [ "$rc" -eq "$FLOOR_UNLOADED" ]; then
+      OC_MERGED_READ=3
+    else
+      IFS=$'\t' read -r verdict num <<<"$landing"
+    fi
+  fi
   if [ "$verdict" = "landed" ]; then
     if [ -f "$d/.git" ]; then
       main="$(cd "$d" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P)"
@@ -17989,6 +18044,7 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
   fi
   local why=""
   [ "$verdict" = "unread" ] && why=" It may be finished: whether its PR has merged could not be read."
+  [ "$OC_MERGED_READ" -ne 3 ] || why=" It may be finished: whether its PR has merged was not read, because $(floor_lost merged). Restore them with $FLOOR_RESTORE."
   echo "claude-sync: the checkout at $d is $n commit(s) behind $up, on $br rather than ${up#*/}, so a pull there would update $br and never bring ${up#*/} in.$why To bring in the current ${up#*/}: git -C $d rebase $up" >&2
 }
 
