@@ -15,6 +15,8 @@ export type ScopeModesHeld = { id: string; label: string; prompt: string }
 export type ScopeModesTarget = { root: string; branch: string; isDefault: boolean; issues: number[]; pr: number | null; closes?: number[]; main?: string; repo?: string }
 /** A PR this session opened (a `gh pr create` by the session or any of its agents), in the repository its link names. */
 export type ScopeModesOpened = { repo: string; number: number; closes?: number[] }
+export type ScopeModesNightTree = { night: string; root: string }
+export type ScopeModesNightMerge = { night: string; repo: string; number: number }
 /**
  * A PR Dan himself chose to leave open (#917), from his answer to leave_pr_open: the repository and
  * number, the head commit it was on when he answered (a new push asks again), and why, as asked.
@@ -104,6 +106,8 @@ declare module 'claude-code' {
       target: ScopeModesTarget | null | { unreadable: string }
       /** The PRs this session opened, which winding down finishes when the session's own branch has none (#702). */
       opened: ScopeModesOpened[]
+      nightTrees: ScopeModesNightTree[]
+      nightMerges: ScopeModesNightMerge[]
       /**
        * The PRs Dan chose to leave as they are: open (#917), settled at that head, or closed without
        * merging, settled while closed, either by his answer to leave_pr_open (#1033) or by his own
@@ -160,11 +164,6 @@ declare module 'claude-code' {
       wakeHeld: { label: string; call: string; why?: string }[]
       // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
       morningPicker: unknown
-      /**
-       * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
-       * once the record is gone: whether it worked that night, and whether it takes up the night's
-       * proposals (the session that ended sleep does). Null once its morning went in.
-       */
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null
       /**
        * The last morning this session put to Dan (#1383): its night's generation and the held calls
@@ -181,7 +180,6 @@ declare module 'claude-code' {
       markedHere: string | null
       /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
       markReported: string | null
-      /** Whether this session's morning turn left a question unanswered, or ended before finishing what it was given, carried on Dan's next message (#1285). */
       morningUnanswered: boolean
       /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
       reportUnread: string | null

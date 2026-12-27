@@ -4987,11 +4987,20 @@ ssh or the git protocol before it reaches the network, so such a suite can push 
 this machine and to no other (measured with git 2.51.1 on 2026-12-17: a push to a folder and to a
 `file://` address goes through, a push to an `https://`, `ssh://`, `user@host:path` or `git://`
 address ends with "transport ... not allowed" and the ssh program is never started). For such a
-file two things the reading cannot read are left unjudged where they were refused:
+file three things the reading cannot read are left unjudged where they were refused:
 a push whose folder begins with a variable of the file's
 own (`git -C "$W"`, or a push after `cd "$root/work"`), when every push of the file stands in
-one, and a subcommand of git that is all the arguments of the function it stands in
-(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace.
+one, a subcommand of git that is all the arguments of the function it stands in
+(`git -C "$1" "${@:2}"`), which was refused as a subcommand written with a brace, and a push
+handed to a function the file itself defines (`G() { git -C "$R" "$@"; }` called as
+`G push -q origin main`, or `run git -C "$R" push` where `run` runs its words), which any other
+script is refused for since claude-config#5432 (Dan's decision of 2026-12-25: a script with the
+line passes as a suite). The pass covers that function only: a push handed to a program that is
+no function of the file (`arch -arm64 git push`), a call that runs under `env -i`, a handed push
+in a file that names a `protocol.` setting anywhere (on the call, in a function's body or in a
+command of its own, in capitals or with quotes inside the word, a comment included), and a merge
+handed to anything are refused in a suite as in any script, so
+a suite compares a merge's words as one quoted word (`eq "gh pr merge 7" "$out"`).
 Everything else of a suite is read as any script's is: a push whose folder can be read is judged
 by the checkout, one such push among pushes behind variables refuses the file whole, and so do a
 folder that a command substitution, `$HOME`, `$PWD`, `$OLDPWD`, `$BASH_SOURCE` or `$0` names, a
@@ -5267,7 +5276,7 @@ shell's name is a word of many commands that run no shell (`which bash`, `brew i
 `docker exec -it box sh`), so a shell counts as a script run only where it is handed something
 to run: a word behind it that is no option (its script file, the text of `-c`), or its input
 written on the command. The same holds for the string `su -c` runs, for `run merge`
-behind a package runner's own options, and, in a command as typed, for the word push handed to a
+behind a package runner's own options, and for the word push handed to a
 function that gives its words to git (`g() { git -C "$1" "$@"; }; g . push origin HEAD:main`). One
 short list is kept, of programs known to run none of their words (`MT_RUNS_NO_WORD`: `echo`,
 `printf`, `print`, `true`, `:`, `test`, `[`, `ls`, `cat`, `head`, `tail`, `grep`, `wc`), whose
@@ -5277,8 +5286,21 @@ list of what runs nothing, so a program missing from it is refused, never let th
 that name anywhere else (`./echo`) is read as any other program, and a function or an alias of
 the same name in the command takes the name off it. A merge behind a runner whose count the
 reader cannot end (`repeat $[ 1 + "2 -2" ] gh pr merge 7`) is judged as the merge typed bare. In a script
-file the words handed to a function the script itself defines are left unread, as they were:
-this repository's suites hand such words to their own helpers and are run by path. A function's
+file run by its path the words handed to a function the script itself defines are read as they
+are in a typed command, and refused by name the same way (the first of four phases of
+claude-config#5432). A script's lines that name a merge reach the reader without the lines
+around them, so the script files are searched for a function of their own that carries a name
+of the list (`echo() { "$@"; }`), which takes the name off it. The one script let through is a
+suite with its pass, for a push handed to a function of its own (see "A suite is now read
+apart" above). Not read in a script, as before: a script file run behind a function or a
+program inside another script (`g bash ship.sh`), and a merge handed to a function with its
+verb held in a variable (`g gh pr "$verb" 7`, which a typed command is refused for). A function
+that only a file the script sources defines is read as any program no reading names: a merge's
+words, or git's own words with a push, handed to it are refused (`. ./lib.sh` then
+`g gh pr merge 7` or `g git push origin HEAD:main`), in a script and typed. Two things about
+such a function are read in neither (measured on 2026-12-26): the word push alone handed to one
+that gives its words to git (`g . push origin HEAD:main`), and a merge handed to one that
+carries a name of the list (`echo gh pr merge 7` where the sourced file defines `echo`). A function's
 name is read as the shell reads it (`m+`, `m@x`, `9m`), whatever its body. A redirection is no
 program and the file it names is no handed word: `2>/dev/null gh pr merge 7` is the merge
 itself, and `tool > git push` writes to a file named git. Where another reading refuses the
@@ -5334,8 +5356,8 @@ refuses an eval of what a git command prints (`eval "$(git for-each-ref --shell 
 filling refuses a folder in a variable that holds a substitution and is used bare (`d=$(pwd);
 git -C $d status`; `"$d"` passes).
 Left as they were: a suite with its pass, and in a script file a subcommand that is the script's
-or a function's own arguments, with the words handed to a function of the script's own. A script
-file's names are not filled in, as for a push.
+or a function's own arguments (the word push handed to such a function is refused there since
+claude-config#5432). A script file's names are not filled in, as for a push.
 Not read, and passing as before: an unplaced subcommand among the words handed to a function
 that runs its words as a command (`run() { "$@"; }; run git p origin HEAD:main`) or to a program
 no gate reads (`op run -- git p origin HEAD:main`, `arch -arm64 git p origin HEAD:main`), where
@@ -6538,7 +6560,8 @@ wait ever longer than 300 seconds however many retries are set, and then names t
 tries; neither is waited on as if the allowance would reset. A call GitHub refuses for the rate limit (403 or 429 with nothing left) stops the run with
 75, never gh's own exit. A reader that sets `GH_ALLOWANCE_WAIT=1` waits for GitHub's reset in place
 of stopping, never asking under the floor; `tools/merge-gap-report.sh` and `merge-ahead.sh price`
-do so by default. A reader can open a checkpoint (`gha_checkpoint_open`, under
+do so by default. A reader that sources `hooks/lib/gh-allowance-checkpoint.sh`, which brings the
+helper with it, can open a checkpoint (`gha_checkpoint_open`, under
 `~/.claude/state/gh-checkpoints`, folders 700 and files 600): each good read's answer is kept,
 written whole and then renamed, and the same reader run again with the same arguments within a day,
 after a stop or a kill, reads those back and asks GitHub only for the rest. A second run with the
@@ -7053,7 +7076,8 @@ inside the bound or anything but its one answer line is said and counted, and th
 would without the line. Each subcommand's faults are counted by themselves, so one that faults in
 every run is not hidden by the switch read answering before it. Three faults running of one
 subcommand in one repository write a breaker
-(`hooks/lib/merge-ahead-call.sh`, the file `breaker` in that repository's folder under
+(`hooks/lib/merge-ahead-call.sh`, read by the rule in `hooks/lib/merge-line-breaker.sh`, the file
+`breaker` in that repository's folder under
 `MWR_LINE_DIR`), good for 24 hours (a setting, not measured): every run in that repository says it at its start, with when it
 ends in Eastern time and the reason its file records, and does not run the script; it is noted once in the issue spool; and removing
 the file ends it sooner. A breaker that cannot be read is written again to end 24 hours later, never
@@ -15472,8 +15496,15 @@ They have no `SECTION_ONLY`, and the pre push Linux run, which picks sections ou
 
 They were moved because the Slack drafts gate reads the whole of a suite before it lets the suite
 run, and every part is the same file to it: 48,952 steps of its step clock on 2026-12-24, and 42,930
-once they had left. A new suite starts as the seven do, and the main suite's checks of its own
-source find it by the line that reads `claude-sync-suite-alone.sh`.
+once they had left. `tests/test-drafts-gate-suite-steps.sh` counts those steps in every full run and
+fails past 45,000, naming the files the steps went to, largest first. The ceiling
+leaves 2,070 steps, about a twentieth, for ordinary changes, and stands 3,952 short of the count
+that put main past its cost line on 2026-12-24 (the row `suite-live` of tools/gate-cost-rows.py), so
+the pull request that makes such growth fails before main does. When it fails, move sections of
+the main suite to one of the seven or to a new suite on `claude-sync-suite-alone.sh`, trim
+`claude-sync`, or, where the growth is wanted, set the ceiling again from a new count. A new suite
+starts as the seven do, and the main suite's checks of its own source find it by the line that
+reads `claude-sync-suite-alone.sh`.
 
 The main suite fans its sections out across up to `SUITE_JOBS` processes, four when started by
 hand, and fewer when the part's sections cannot fill that many. Measured on 2026-08-21, 87 sections taking 82
@@ -18862,28 +18893,36 @@ turn, and the name made is kept for an attempt that takes over from one a reload
 hook. It names a session again when the session gets a new Remote Control entry, the one its phone
 and claude.ai list shows (#5752). It reads the session's own record under `~/.claude/sessions`
 every 15 seconds and acts on an entry id (`bridgeSessionId`) once two looks in a row have seen it,
-so the entry is open before `/rename` runs. What it does depends on the account the session is on
-(`$.modkit.account`). Under another account, a name this mod or Claude Code made is replaced by a
-fresh one from the work, with one Haiku call and no retry; a name Dan typed is set again word for
-word, and so is the current name when a fresh one cannot be made. That name shows on this Mac only:
-Claude Code sends no title for a conversation that belongs to the account signed out of, so the list
-of the account signed in to shows "Chat on" and the computer's name (measured on 2.1.358). On the
-same account the name
-carries over by itself (measured on 2.1.358), so nothing is done unless the record shows a
-placeholder where the session had a name (`nameSource` is `derived`), and then the known name is
-set again. A running turn holds all of this back as it does the first name. The same look is what
-records the session's name and account, so a rename from the phone is picked up within 15 seconds,
-and stops a first name still to come. The session after a `/clear`, or one resumed inside a running
-session, is followed from its first event; it is still not named by itself, only at its next new
-entry under another account. The entry and account last handled are kept in the session's state,
-and the account and the name this mod made in its store for the newest 2,000 sessions, so a session
-resumed under another account counts as switched; until Dan writes in it there are no words of his
-to name it from, so it shows its current name. Where the record cannot be read, or has never named
-an entry, it names the session 45 seconds after `modkit.login` instead and says so once. A name it
-gave before #5752 reads as Dan's own. On 2.1.358 the built in `/rename` gives a mod no answer text,
-so the record is also what confirms a new name took. The same words set again cannot be confirmed
-that way (the record's `nameSince` does not move, measured), so Dan's next message carries them
-once more. Checks that keep failing are said once.
+so the entry is open before `/rename` runs. After an account switch Claude Code sends the new entry
+no title, since the conversation belongs to the account signed out of, and the app shows "Chat on"
+and a prefix, the computer's name unless `CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX` says
+otherwise. So at every look the mod sets that variable, in its own session's process, to the
+session's name, and the next entry opens as "Chat on kitchen-shelf-paint-order" (Claude Code lower
+cases it and puts hyphens between the words; measured on 2.1.358 on 2026-12-26). The first message
+in a new entry would replace that title with one made from the message, unless the session's name
+has changed since the entry opened, so the mod sets the name again on every new entry with one
+space doubled, or single again the next time (a one word name gains or loses a full stop). The same
+words set again do not hold the title (measured). It does this on the same account too: a
+conversation that came from another account gets a new entry at every reconnect, and nothing on
+this Mac says which account a conversation belongs to. A message that arrives before the mod has
+seen the new entry carries the name itself. An entry that opened before the label was set (a
+session resumed under another account) is left alone, since the title made from its first message
+says more than the computer's name. The name is made fresh, with one Haiku call and no retry, only
+for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
+in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
+Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
+started with, and `hooks/session-label-unset.sh` (SessionStart, tests in
+`hooks/test-session-label-unset.sh`) keeps it out of every Bash command, so a Claude session
+started from another one's command never opens under that one's name. A running turn holds all of
+this back as it does the first name. The same look is what records the session's name and account,
+so a rename from the phone is picked up within 15 seconds, and stops a first name still to come.
+The session after a `/clear`, or one resumed inside a running session, is followed from its first
+event; it is still not named by itself, only at its next new entry under another account. The entry
+and account last handled are kept in the session's state, and the account in its store for the
+newest 2,000 sessions, so a session resumed under another account counts as switched. Where the
+record cannot be read, or has never named an entry, it names the session 45 seconds after
+`modkit.login` instead and says so once. On 2.1.358 the built in `/rename` gives a mod no answer
+text, so the record is also what confirms a new name took. Checks that keep failing are said once.
 
 </td><td>
 
@@ -20466,15 +20505,20 @@ GitHub. An enrolled session with a goal is kept working overnight (#844): each S
 the overnight rules, which carry its goal and tell it to claim only the goal's issues (or its
 milestone's open issues) with `next`, or, for a goal naming no issue, to work the task in a worktree
 of its own and note each step as `progress`, counted by its own counter on disk, until a circuit
-breaker (3 blocks or 20 active minutes with no new commit, claim or note; a commit is one on the
-claim's `sleep/N` branch or in its reserved worktree, whoever made it, #1119), the night's cap, the
-weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
+breaker (3 blocks or 20 active minutes with no new commit, merge, claim or note), the night's cap,
+the weekly limit at 95% or an hour with no weekly reading lets it stop with a note; a Stop while the
 session's own subagent is still working (running, and not judged quiet by the job watcher), a job
 it kept has not stalled, or a Monitor the session itself started is listed as running in the stop's
 own `background_tasks` (#2897; a subagent's Monitor in that list is not counted, #4580) is no
 idle turn: the session rests, unblocked, until that work's report starts it or ten minutes pass,
 each rest counted against the night's cap, and the breaker counts
-afresh from it (#2511, `hooks/busy.ts`); a claim is parked
+afresh from it (#2511, `hooks/busy.ts`). With a claim or without one (#5787), a commit counts where
+the session or one of its agents made it tonight: in the worktree the session works in, or in any
+other worktree one of their commands committed in, and on a held claim also on its `sleep/N` branch
+or in its reserved worktree, whoever made it (#1119). A merge counts for a pull request the session
+opened or ran the merge of, once GitHub gives the time it merged. The primary checkout is shared by
+every session, so a commit there counts for none, and what could not be read is named in the
+breaker's own words; a claim is parked
 after 2 attempts or 2 active hours, each claim the session holds timed from its own start, and a
 `sleep_note` done note naming an issue ends the writer's own claim on it, so finished work is
 neither timed nor parked (#3330); a rate limit or server error is waited out at waits of five,
@@ -23242,7 +23286,9 @@ asked, and lists it under Needs a look when one session asked more than two.
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,
 two refused pushes, a permission prompt approved and one refused, a `/goal` that keeps blocking a
 session that is not a worker but never a worker the driver has let stop, a session with no goal let
-stop at once, a session kept working through the one issue its goal names by the overnight driver, the notes in the report, and `/wake` with its morning turn. The
+stop at once, a session with no claim kept going by a commit it or its subagent makes in a worktree
+(#5787), a session kept working through the one issue its goal names by the overnight driver, the
+notes in the report, and `/wake` with its morning turn. The
 model's answers come from a scripted stand-in, so it costs nothing and runs in every local test run
 (`SLEEP_REAL_ENGINE=0` skips it); CI has no Claude Code, so there it says UNMEASURED. What it cannot
 show, only a real night measures: an interactive session enrolled by `/sleep`, an idle worker

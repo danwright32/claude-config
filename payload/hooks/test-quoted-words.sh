@@ -17,6 +17,7 @@
 # The table is held to payload/settings.hooks.json: a hook registered before a Bash call that
 # is neither in the table nor named below with why it has no row fails the suite, so the next
 # gate added is measured or its absence is written down.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

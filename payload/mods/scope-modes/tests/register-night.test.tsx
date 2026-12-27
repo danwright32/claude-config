@@ -1357,7 +1357,7 @@ for (const [label, goals] of [['none kept for it', {}], ["only another worker's"
 // hold whatever a hook beneath would say.
 test("a stop the driver decides ends the Stop chain, so a /goal hook beneath cannot keep the worker going (#1242)", withDeps, async ($, on) => {
   // The breaker let this worker go earlier tonight: its counter says so.
-  const stopped = JSON.stringify({ v: 1, generation: 'g0', session: 's1', since: T0, blocks: 3, idleBlocks: 3, progressAt: T0, fingerprint: null, waitStep: 0, resumeAt: null, waits: [], weeklyAt: T0, finishing: false, claimFails: 0, parked: null, stopped: 'circuit breaker: 3 blocks in a row with no new commit, claim or note' })
+  const stopped = JSON.stringify({ v: 1, generation: 'g0', session: 's1', since: T0, blocks: 3, idleBlocks: 3, progressAt: T0, fingerprint: null, waitStep: 0, resumeAt: null, waits: [], weeklyAt: T0, finishing: false, claimFails: 0, parked: null, stopped: 'circuit breaker: 3 blocks in a row with no new commit, merge, claim or note' })
   const { w, clock } = world(on, { files: { [CURRENT]: asleepWorker(), [DRIVER]: stopped }, goalHookBlocks: true })
   await start($ as never, clock)
   for (let n = 0; n < 3; n++) expect((await stop($ as never)).block).toBeUndefined()
@@ -1411,7 +1411,7 @@ test('the circuit breaker lets a session that does nothing new stop, ending its 
   w.o.work = { 7: 'branch\tabc123\nworktree\tfed987\n', 9: 'branch\tdef456\nworktree\tdef456\n' }
   for (let n = 0; n < 3; n++) expect((await stop($ as never)).block).toBeDefined()
   expect((await stop($ as never)).block).toBeUndefined()
-  expect(w.released).toEqual([['/repo', '7', 's1', 'failed', 'circuit breaker: 3 blocks in a row with no new commit, claim or note']])
+  expect(w.released).toEqual([['/repo', '7', 's1', 'failed', 'circuit breaker: 3 blocks in a row with no new commit, merge, claim or note']])
   expect(kinds(w)[kinds(w).length - 1]).toBe('stopped')
   // Stopped for the night: never blocked again.
   expect((await stop($ as never)).block).toBeUndefined()

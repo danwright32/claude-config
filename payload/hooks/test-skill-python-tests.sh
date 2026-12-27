@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# send-gate: scans skills/ hooks/lib/skill-python-tests.py hooks/lib/skill-python-tests-pieces.py hooks/lib/skill-python-tests-pieces.tsv hooks/lib/skill-python-tests-harness.sh hooks/test-skill-python-tests-1.sh hooks/test-skill-python-tests-2.sh hooks/test-skill-python-tests-3.sh hooks/test-skill-python-tests-4.sh
+# send-gate: scans skills/ hooks/lib/skill-python-tests.py hooks/lib/skill-python-tests-pieces.py hooks/lib/skill-python-tests-pieces.tsv hooks/lib/skill-python-tests-harness.sh hooks/test-skill-python-tests-1.sh hooks/test-skill-python-tests-2.sh hooks/test-skill-python-tests-3.sh hooks/test-skill-python-tests-4.sh hooks/test-skill-python-tests-5.sh
 # Proves the runner of every skill's Python tests can fail, and holds the list that deals the real
 # skills' test files into pieces to the disk (claude-config#676, #5435).
 #

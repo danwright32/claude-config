@@ -63,6 +63,7 @@ print(json.dumps({"data": {"repository": {k: dict({"oid": c}, **{"f%d" % j: {"pa
   # The pull request's own copy, read at its head only when its list of files names it (#5263).
   *"contents/.claude/verification/areas.json?ref=1111111111111111111111111111111111111111"*) answer areas-head.json ;;
   *"contents/.claude/verification/areas.json"*) answer areas.json ;;
+  *"contents/.claude/verification/guides/invoices.md?ref=1111111111111111111111111111111111111111"*) answer guide-invoices.head.md ;;
   *"contents/.claude/verification/guides/invoices.md"*) answer guide-invoices.md ;;
   *"contents/.claude/verification/guides/clients.md"*) answer guide-clients.md ;;
   # The repository's closed pull requests, read by the count of the merges no hook saw (#5284).
@@ -142,6 +143,11 @@ rec = {"schema": "verification-run/1", "area": "invoices", "head_sha": sha, "rec
        "checks": [dict({"id": c, "text": t, "result": "fail" if c in spec.get("fail", []) else "pass", "note": "seen"},
                        **({"blame": "code"} if c in spec.get("fail", []) else {})) for c, t in CHECKS],
        "done_when": [], "screenshots": [], "guide_edits": []}
+if spec.get("rewrites"):
+    texts = dict(CHECKS)
+    rec["guide_from"] = BASE
+    rec["proposed"] = [{"id": c, "old": texts[c], "new": new, "result": "pass", "note": "seen"} for c, new in spec["rewrites"].items()]
+    w(os.path.join(fake, "guide-invoices.head.md"), GUIDE.replace(texts["C1"], spec.get("head_wording", spec["rewrites"].get("C1", texts["C1"]))))
 body = "## Verification run\n```verification-run\n%s\n```\n" % json.dumps(rec, indent=2)
 w(os.path.join(fake, "comments.json"), json.dumps([{"body": "LGTM"}] + ([] if spec.get("no_record") else [{"body": body}])))
 w(os.path.join(fake, "compare.json"), json.dumps({"status": "ahead", "files": [{"filename": f} for f in spec.get("since", [])]}))

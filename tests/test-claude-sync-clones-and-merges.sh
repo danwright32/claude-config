@@ -465,6 +465,7 @@ printf '%s\n' "$OC_FB" > "$OC_REG"
 OC_GH="$WORK/otherclone-gh"
 cat > "$OC_GH" <<'GHSTUB'
 #!/usr/bin/env bash
+[ -z "${OC_GH_CALLS:-}" ] || printf '%s\n' "$*" >> "$OC_GH_CALLS"
 [ -n "${OC_GH_FAIL:-}" ] && { echo "gh: simulated failure" >&2; exit 1; }
 cat "$OC_GH_MERGED"
 GHSTUB
@@ -502,6 +503,21 @@ check "#1198 a PR state that cannot be read is said, never guessed" \
   "grep -qF 'whether its PR has merged could not be read' <<< \"\$out_fb3\""
 check "#1198 and it is still never told to pull" \
   "out_lacks \"\$out_fb3\" \"otherclone-feature pull\""
+
+OC_CALLS="$WORK/otherclone-gh-calls"; : > "$OC_CALLS"
+oc_fb_pull(){ OC_GH_CALLS="$OC_CALLS" OC_GH_MERGED="$OC_GH_MERGED" SYNC_GH="$OC_GH" oc_pull; }
+printf 'fix/77-done\t%s\t77\n' "$(git -C "$OC_FB" rev-parse HEAD)" > "$OC_GH_MERGED"
+out_fb4="$(oc_fb_pull)"
+check "#5757 over the allowance floor the merged list is asked for once" \
+  "[ \"\$(grep -c '^pr list --state merged' '$OC_CALLS')\" = 1 ] && grep -qF 'whose PR #77 has merged' <<< \"\$out_fb4\""
+OC_ALLOWANCE="$WORK/otherclone-allowance"; mkdir -p "$OC_ALLOWANCE"
+printf '9999999999\tthe graphql allowance has 100 of 5000 left this hour\n' > "$OC_ALLOWANCE/gh-allowance-stop.oc-stopped"
+: > "$OC_CALLS"
+out_fb5="$(GHA_RUN=oc-stopped GH_ALLOWANCE_STATE_DIR="$OC_ALLOWANCE" oc_fb_pull)"
+check "#5757 under the allowance floor the merged list is not asked for" \
+  "[ \"\$(grep -c '^pr list' '$OC_CALLS')\" = 0 ]"
+check "#5757 and the notice says whether the PR merged could not be read" \
+  "grep -qF 'whether its PR has merged could not be read' <<< \"\$out_fb5\""
 git -C "$OC_B" worktree remove --force "$OC_FB" >/dev/null 2>&1
 printf '%s\n' "$OC_B" > "$OC_REG"
 

@@ -543,6 +543,8 @@ EXCEPTIONS = {
     ("test_run_session_lifecycle.py", "REAL_POPEN"):
         "a pass through for run_session's own Popen while a test patches it: it starts the code under"
         " test's child, and hands it to children.adopt so the end check holds it",
+    ("test_run_session_cutoff.py", "drive"):
+        "the same pass through, for the helper a drive call starts",
 }
 
 

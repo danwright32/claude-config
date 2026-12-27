@@ -613,9 +613,9 @@ class RunFixture(unittest.TestCase):
                               env=self.env(scale, deadline),
                               pass_fds=self.tie[:1] if self.tie else ())
 
-    def start(self, sha, scale="1", areas="invoices", deadline="1"):
-        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--areas", areas, scale=scale,
-                         deadline=deadline)
+    def start(self, sha, scale="1", areas="invoices", deadline="1", base=None):
+        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--base", base or sha, "--areas", areas,
+                         scale=scale, deadline=deadline)
         if r.returncode == 0:
             self.started.append(json.loads(r.stdout)["receipt_id"])
         return r
@@ -667,7 +667,7 @@ MEASURED = unittest.skipIf(NO_SANDBOX, "UNMEASURED, not passed: %s" % NO_SANDBOX
 # 192.0.2.1 (TEST-NET-1, reserved for documentation, the same stand in for an outside host the serve
 # fixture above uses) and waits for the monitor to name it. The browser sends every other address
 # to a dead proxy on this machine, has a time limit, and is stopped by its process group. It is
-# started by FAKE_BROWSER_COMMAND, which is BROWSER_COMMAND of test_run_session_egress.py:
+# started by FAKE_BROWSER_COMMAND, which is BROWSER_COMMAND of egress_fixture.py:
 # headless-dom.sh, become the browser.
 DRIVE_BROWSER = r'''
 import http.server, json, os, shutil, signal, subprocess, sys, tempfile, threading, time

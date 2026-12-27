@@ -166,7 +166,7 @@ lacks "and never as a note that could not be built" "could not be built" "$out"
 
 # ---- a stop ends every claim the session holds (#3342): each reads as failed with the stop's own
 # reason, never as ended unexpectedly (a claim never ended, #25 above, is still flagged) ----
-BREAKER='circuit breaker: 3 blocks in a row with no new commit, claim or note'
+BREAKER='circuit breaker: 3 blocks in a row with no new commit, merge, claim or note'
 sleep_claim "$ROOT" 40 s1 >/dev/null 2>&1
 sleep_claim "$ROOT" 41 s1 >/dev/null 2>&1
 sleep_claim "$ROOT" 42 s1 >/dev/null 2>&1

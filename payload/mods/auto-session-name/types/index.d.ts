@@ -14,6 +14,7 @@ export type AutoSessionNameRecord = {
   seen?: { entry: string | null; account: string }
   replaces?: string | null
   isVerbatim?: boolean
+  label?: { name: string; during: string | null } | null
 }
 
 declare module 'claude-code' {

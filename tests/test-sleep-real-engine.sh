@@ -24,8 +24,9 @@
 #      in the night's notes and in the worker's own report rendered from them (#835, #905, #1287).
 #   6. /wake ends it: the record moved aside, the Mac let go, the worker's report finished, the
 #      waking session opening nothing and never naming a report (#4613), and the morning
-#      instruction submitted as a turn of its own, offering the proposed issue (#837) and telling
-#      the session to read the whole night's report, which exists, and judge it for Dan (#4613).
+#      instruction submitted as a turn of its own, giving the session the proposed issue to
+#      file (#837) and telling it to read the whole night's report, which exists, and
+#      judge it for Dan (#4613).
 #
 # The model is a scripted stand-in (tests/sleep-real-engine-model.py, reached through
 # ANTHROPIC_BASE_URL with a key that is not a real one), the way the engine spike answered its error
@@ -460,10 +461,34 @@ else
     && check "and a worker's own permission prompt with nothing against it is approved (#834)" ok \
     || check "and a worker's own permission prompt with nothing against it is approved (#834)" "$(clip "$(calls "$WORK/p1.jsonl")" 300)"
   # This worker claims nothing and notes nothing, so the driver's circuit breaker lets it go.
-  [ "$(jget "$STATE/driver/$GEN/$P1.json" stopped)" = 'circuit breaker: 3 blocks in a row with no new commit, claim or note' ] \
+  [ "$(jget "$STATE/driver/$GEN/$P1.json" stopped)" = 'circuit breaker: 3 blocks in a row with no new commit, merge, claim or note' ] \
     && check "a worker that makes no progress is let go by the circuit breaker after 3 blocks (#844)" ok \
     || check "a worker that makes no progress is let go by the circuit breaker after 3 blocks (#844)" "$(head -c 400 "$STATE/driver/$GEN/$P1.json" 2>&1)"
 fi
+
+BREAKER_SAID='circuit breaker: 3 blocks in a row with no new commit, merge, claim or note'
+I1="$(uuid)"; enrol "$I1" "Close #1"
+echo "-- a worker with no claim that does nothing (session $I1, enrolled), the control"
+session "$WORK/i1.jsonl" 180 1 "$I1" --allowedTools Bash -- "PLAIN-STEP: say hello"
+IDLE_BLOCKS="$(jget "$STATE/driver/$GEN/$I1.json" blocks)"
+own_work() {
+  local who="$1" sid="$2" says="$3" made
+  enrol "$sid" "Close #1"
+  echo "-- a worker with no claim, committing once by $who (session $sid, enrolled)"
+  session "$WORK/own-$sid.jsonl" 240 1 "$sid" --allowedTools Bash Agent Task -- "$says: work with no claim."
+  made="$(git -C "$REPO" log --all --format=%s | grep -c -x "by the $who")"
+  [ "$made" = 1 ] \
+    && check "a worker with no claim had one commit made by the $who, in a worktree" ok \
+    || check "a worker with no claim had one commit made by the $who, in a worktree" "commits=$made; $(clip "$(calls "$WORK/own-$sid.jsonl")" 400)"
+  [ "$(jget "$STATE/driver/$GEN/$sid.json" stopped)" = "$BREAKER_SAID" ] && [ "$(jget "$STATE/driver/$GEN/$sid.json" blocks)" = "$((IDLE_BLOCKS + 4))" ] \
+    && check "and that commit keeps it going its full idle stops again before the breaker (#5787)" ok \
+    || check "and that commit keeps it going its full idle stops again before the breaker (#5787)" "idle worker blocks=$IDLE_BLOCKS; $(head -c 500 "$STATE/driver/$GEN/$sid.json" 2>&1)"
+}
+[ "$IDLE_BLOCKS" = 4 ] \
+  && check "control: a worker with no claim that commits nothing is let go after 4 blocks" ok \
+  || check "control: a worker with no claim that commits nothing is let go after 4 blocks" "$(head -c 400 "$STATE/driver/$GEN/$I1.json" 2>&1)"
+own_work session "$(uuid)" "OWN-WORK-STEP session"
+own_work agent "$(uuid)" "OWN-WORK-STEP agent"
 
 # ---- 3a. a /goal cannot keep a worker going past the driver's stop (#1242) ----
 # Claude Code's own /goal adds a Stop hook that blocks every Stop until its condition holds, and the
@@ -490,7 +515,7 @@ case "$CB" in none|0) check "control: the goal's own hook blocks a session the d
 G1="$(uuid)"
 enrol "$G1" "Close #1"
 mkdir -p "$STATE/driver/$GEN"
-printf '{"v":1,"generation":"%s","session":"%s","since":%s000,"blocks":3,"idleBlocks":3,"progressAt":%s000,"fingerprint":null,"waitStep":0,"resumeAt":null,"waits":[],"weeklyAt":%s000,"finishing":false,"claimFails":0,"parked":null,"stopped":"circuit breaker: 3 blocks in a row with no new commit, claim or note"}' \
+printf '{"v":1,"generation":"%s","session":"%s","since":%s000,"blocks":3,"idleBlocks":3,"progressAt":%s000,"fingerprint":null,"waitStep":0,"resumeAt":null,"waits":[],"weeklyAt":%s000,"finishing":false,"claimFails":0,"parked":null,"stopped":"circuit breaker: 3 blocks in a row with no new commit, merge, claim or note"}' \
   "$GEN" "$G1" "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$STATE/driver/$GEN/$G1.json"
 echo "-- a worker the breaker let go, its /goal set (session $G1, enrolled)"
 session "$WORK/g1.jsonl" 180 2 "$G1" -- "/goal Close #1" "PLAIN-STEP: say hello"
@@ -626,8 +651,8 @@ MORNING="$(python3 -c "$MORNING_prog" "$HOME/.claude/projects" "$S3" </dev/null)
 [ -n "$MORNING" ] && check "/wake submits the morning instruction as a turn of its own (#837)" ok \
   || check "/wake submits the morning instruction as a turn of its own (#837)" "no turn holding 'Dan is up' in the waking session's transcript; results: $(head -c 300 "$WORK/s3.jsonl.summary")"
 grep -q '1.1 danwright32/sleepdemo: Add goodbye.txt' <<<"$MORNING" \
-  && check "and it offers the worker's proposed issue to the session that files it" ok \
-  || check "and it offers the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
+  && check "and it gives the worker's proposed issue to the session that files it" ok \
+  || check "and it gives the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
 # Dan never reads the report, so the morning has the waking session read the whole night's report
 # and judge it for him (#4613); the file it names exists and holds the night.
 NIGHT_REPORT="${NOTES%.jsonl}.report.md"
