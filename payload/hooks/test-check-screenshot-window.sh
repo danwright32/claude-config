@@ -262,7 +262,7 @@ judge "bash $WORKDIR/hash.sh"; alone_rc="$rc"; alone_out="$out"
 judge "bash $WORKDIR/repeats-hash.sh"
 check_eq "#5658 a line the reader is unsure of is answered alike alone and after a script's repeats" "$alone_rc|$alone_out" "$rc|$out"
 
-kept_rows="$(python3 - "$DIR" "$REPEATS" <<'PY' 2>&1
+cat > "$WORKDIR/kept-answers.py" <<'PY'
 import ast, collections, importlib.util, os, sys
 
 sys.dont_write_bytecode = True
@@ -366,13 +366,13 @@ for name in kept:
         sorted(reached(name) & OUTSIDE))
 print("ROWS-DONE")
 PY
-)"
+kept_rows="$(python3 "$WORKDIR/kept-answers.py" "$DIR" "$REPEATS" 2>&1)"
 check "#5658 the rows on kept answers ran to their end" "ROWS-DONE" "$kept_rows"
 while IFS=$'\t' read -r mark name wanted got; do
   [[ "$mark" == ROW ]] && check_eq "$name" "$wanted" "$got"
 done <<< "$kept_rows"
 
-copy_of_the_guard() { # copy_of_the_guard <folder>
+copy_of_the_guard() {
   mkdir -p "$1" && cp "$KEPT_HOOK" "$DIR/screenshot_window_gate.py" "$1/" && cp -RL "$DIR/lib" "$1/lib"
 }
 LEVEL="$WORKDIR/level"
@@ -411,12 +411,12 @@ if [ "$(uname -s)" = Darwin ]; then
     [ "$base" -gt 31 ] || unraised=$((unraised + 1))
   done < "$LEVEL_TOLD"
   if [ "$clamped" -gt 0 ]; then
-    echo "UNMEASURED: this suite was started under a ceiling of 31 or below, which nothing inside a process can lift, so whether the guard raises its level cannot be seen here."
+    echo "SUITE-PART-UNMEASURED whether the guard raises its level: this suite was started under a ceiling of 31 or below, which nothing inside a process can lift."
   else
     check_eq "#5658 the guard reads at a level above the one every other program runs at" "0" "$unraised"
   fi
 else
-  echo "UNMEASURED: the level a program runs at is raised on macOS alone, and this is $(uname -s)."
+  echo "SUITE-PART-UNMEASURED whether the guard raises its level: that is done on macOS alone, and this is $(uname -s)."
 fi
 for how in gone broken failing; do
   copy_of_the_guard "$WORKDIR/qos-$how"

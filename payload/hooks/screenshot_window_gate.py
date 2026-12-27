@@ -15,12 +15,6 @@ not check, so the command is refused saying so. Refusing by either reading means
 refuses less than not asking did. When the second reading cannot be made at all (the door or the
 library behind it missing, a reader that cannot be asked), that is exit 4.
 
-Reading a script asks the reader the same questions of the same text many times over: which word
-comes first, where a cd goes, what stands behind a command's settings and runners (KEPT). This
-process works each answer out once for each text and gives it again from memory, over both
-readings (claude-config#5658). Each answer depends on the text alone, never on a file or on which
-reading is being made, and nothing is kept once this process ends.
-
 Every command the line runs is read by lib/shell-words.py, the reading every gate shares: after a cd,
 in a chain, a pipe, a subshell or a substitution, behind assignments, redirections and the runners it
 passes over (env, sudo, command, exec, nohup, timeout, time, rtk proxy, xargs), inside bash -c, zsh
@@ -69,8 +63,6 @@ def say(text, code):
 
 
 def raise_level():
-    """Run this process above the level every suite and session runs at (lib/gate-qos.py), so a busy Mac
-    answers it first. Whatever stops that, the command is judged all the same, at the level it has."""
     try:
         spec = importlib.util.spec_from_file_location("gate_qos", os.path.join(HOOKS, "lib", "gate-qos.py"))
         gate_qos = importlib.util.module_from_spec(spec)
@@ -98,7 +90,6 @@ KEPT_TEXT_AT_MOST = 1024
 
 
 def answered_once(ask):
-    """ask(), its answer for each text up to KEPT_TEXT_AT_MOST characters worked out once."""
     kept = functools.lru_cache(maxsize=KEPT_AT_MOST)(ask)
 
     def answer(text, *more):
@@ -108,7 +99,6 @@ def answered_once(ask):
 
 
 def command_rest_answered_once(command_rest):
-    """command_rest(text, passed, ...), which also adds each runner it passes over to the list passed."""
     def with_runners(text, *more):
         runners = []
         return command_rest(text, runners, *more), tuple(runners)

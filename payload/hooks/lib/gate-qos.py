@@ -25,8 +25,8 @@ after both calls. So the level is never taken from what was asked: it is read ba
 (proc_pidinfo, PROC_PIDTHREADID64INFO) and reported as it is.
 
 Nothing here may stop the gate judging: every failure is reported in the line raise_qos returns, which
-the gate traces and puts in a refusal for running out of time, and the judgement goes on at whatever
-level it has. That holds for loading this file too, which the gate does as it starts: a python3 built
+the drafts gate traces and puts in a refusal for running out of time (the screenshot guard drops it and
+records nothing), and the judgement goes on at whatever level it has. That holds for loading this file too, which the gate does as it starts: a python3 built
 without _ctypes has no ctypes to import, and with the import outside any try the gate failed there
 before judging anything (claude-config#3151). So the import's failure is kept (NO_CTYPES) and said
 by raise_qos like any other.
