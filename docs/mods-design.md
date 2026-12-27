@@ -2232,14 +2232,22 @@ the ban list knowing that an action it does not name is approved.
      `git worktree remove` or `prune`, and deletes of other local branches, and a branch one of
      those deletes does not count as holding the commit. Any other git command in the call, an
      unknown one included, turns this off and the branch is judged as every branch is, and so
-     does any git command `xargs` or `find` hands its words. So two review branches on one commit
-     go together only when a third branch that stays holds it, or their work is merged. Who made
-     it is not read, since nothing records it and those two proofs already mean no commit is
-     lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete that takes
-     names from outside its words is refused as one that names no branch: a `git branch -d` or
-     `git update-ref -d` that `xargs` or `find` hands words, `git update-ref --stdin`, and
-     `git update-ref -d HEAD`. Until then the forms `xargs` feeds and the two plain `update-ref`
-     forms ran unjudged, or judged only by the names in their words.
+     does any git command `xargs` or `find` hands its words. That mark is lost behind a wrapper
+     the reader reads again (`xargs chronic git ...`) and `parallel` gets none, so it is off too
+     whenever the call's text, read as typed with quotes and backslashes taken out, names
+     `xargs`, `parallel`, or `find` with `-exec`, `-execdir`, `-ok` or `-okdir` (`namesAFeeder`):
+     coarse on purpose, since a false match costs only this route. So two review branches on one
+     commit go together only when a third branch that stays holds it, or their work is merged.
+     Who made it is not read, since nothing records it and those two proofs already mean no
+     commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
+     that takes names from outside its words is refused as one that names no branch: a
+     `git branch -d` or `git update-ref -d` that `xargs` or `find` hands words, a `git push`
+     that deletes and is fed the same way (a tag it names included), `git update-ref --stdin`,
+     `git update-ref -d HEAD`, and a `git update-ref -d` whose reference is a variable, a command
+     substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
+     those forms ran unjudged, or judged only by the names in their words, but for two refused
+     already: an `xargs` delete that writes no name, and the `find` form. Still judged by the
+     names in its words alone: a delete behind such a wrapper, or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to

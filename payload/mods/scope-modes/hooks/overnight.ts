@@ -260,14 +260,15 @@ const branchesAmong = (refs: readonly string[]): Deletes | undefined => {
   const branches = refs.map(branchName).filter(ref => !ref.startsWith('refs/tags/'))
   return refs.length && !branches.length ? undefined : { branches }
 }
-const pushRefusal = (args: readonly string[]): string | Deletes | undefined => {
+const pushRefusal = (args: readonly string[], fed: boolean): string | Deletes | undefined => {
   const short = shortFlags(args)
   if (args.some(a => spells(a, FORCES)) || short.includes('f')) return 'force push'
   const refs = positionalsOf(args).slice(1)
   if (refs.some(a => a.split(':').some(side => side.startsWith('+')))) return 'force push'
-  if (args.some(a => spells(a, DELETES)) || short.includes('d')) return branchesAmong(refs)
+  const named = (written: readonly string[]): Deletes | undefined => (fed ? { branches: [] } : branchesAmong(written))
+  if (args.some(a => spells(a, DELETES)) || short.includes('d')) return named(refs)
   const gone = args.filter(a => a.startsWith(':'))
-  return gone.length ? branchesAmong(gone) : undefined
+  return gone.length ? named(gone) : undefined
 }
 const positionalsOf = (args: readonly string[]): string[] => args.filter((a, i) => !a.startsWith('-') && !PUSH_VALUED.has(args[i - 1] ?? ''))
 const UNSPELLED_BRANCH = /[$`*?[\](){}]/
@@ -283,9 +284,18 @@ const localDeletes = (sub: string, args: readonly string[]): string[] | undefine
   return heads.length ? heads : undefined
 }
 const handedWords = (c: Cmd): boolean => c.xargs === true || c.found !== undefined
+const namesAFeeder = (raw: string): boolean => {
+  const text = raw.replace(/\\\n/g, '').replace(/["'\\]/g, '')
+  return /xargs|parallel/.test(text) || (/find/.test(text) && /-(?:exec|ok)/.test(text))
+}
+const SPELLED_REF_KIND = /^refs\/[\w.-]+\//
+const unspelledRef = (args: readonly string[]): boolean => {
+  const ref = args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-m')
+  return ref !== undefined && UNSPELLED_BRANCH.test(ref) && !SPELLED_REF_KIND.test(ref)
+}
 const namesElsewhere = (sub: string, args: readonly string[], fed: boolean): boolean => {
   if (sub !== 'update-ref') return fed && localDeletes(sub, args) !== undefined
-  return args.some(a => spells(a, ['--stdin'])) || (args.includes('-d') && (fed || args.includes('HEAD')))
+  return args.some(a => spells(a, ['--stdin'])) || (args.includes('-d') && (fed || args.includes('HEAD') || unspelledRef(args)))
 }
 const WORKTREE_BESIDE_SPARE: ReadonlySet<string> = new Set(['list', 'remove', 'prune'])
 const BRANCH_LISTS: ReadonlySet<string> = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '-l', '--list', '--no-color'])
@@ -354,7 +364,7 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
     return (await look.isPrimary(where)) === true
   }
   if (sub === 'push') {
-    const why = pushRefusal(args)
+    const why = pushRefusal(args, fed)
     if (!why || (!t.elsewhere && pushesToTemp(args, where, home, t.temp))) return undefined
     const to = positionalsOf(args)[0]
     return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true, ...(to !== undefined ? { to } : {}) }, look)
@@ -567,7 +577,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
   const gits = commands.flatMap(c => (c.git ? [{ sub: c.git.sub ?? '', args: withoutRedirects(c.git.args), fed: handedWords(c) }] : []))
-  const gone = gits.every(g => !g.fed && besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
+  const gone = !namesAFeeder(call.raw) && gits.every(g => !g.fed && besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))

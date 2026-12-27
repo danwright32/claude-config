@@ -979,4 +979,99 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
     ])
     await passes(['echo x | xargs git branch --list', 'echo origin/x | xargs git branch -dr', 'echo x | xargs echo git branch -D shipped', 'git branch -D shipped also-shipped', 'git update-ref -d refs/tags/v1'])
   })
+
+  const REVIEW_8 = 'git branch -D review/8-throwaway'
+  test('a call whose text names xargs, parallel or a find that runs a command turns the route off, behind any wrapper, quote or shell string', async () => {
+    spared.length = 0
+    const hands = [
+      `echo feature | xargs chronic ${REVIEW_8}`,
+      `echo feature | xargs unbuffer ${REVIEW_8}`,
+      `echo feature | xargs op run -- ${REVIEW_8}`,
+      `echo feature | xargs mise exec -- ${REVIEW_8}`,
+      `echo feature | xargs noglob ${REVIEW_8}`,
+      `echo feature | parallel ${REVIEW_8}`,
+      `echo feature | parallel chronic ${REVIEW_8}`,
+      `echo feature | /usr/bin/xargs chronic ${REVIEW_8}`,
+      `echo feature | gxargs chronic ${REVIEW_8}`,
+      `echo feature | "xargs" chronic ${REVIEW_8}`,
+      `echo feature | xa""rgs chronic ${REVIEW_8}`,
+      `echo feature | x\\args chronic ${REVIEW_8}`,
+      `echo feature | xar\\\ngs chronic ${REVIEW_8}`,
+      'echo feature | xargs -n1 chronic git update-ref -d refs/heads/review/8-throwaway',
+      `find . -maxdepth 0 -exec chronic ${REVIEW_8} {} +`,
+      `find . -maxdepth 0 -execdir chronic ${REVIEW_8} {} +`,
+      `find . -maxdepth 0 -ok chronic ${REVIEW_8} {} \\;`,
+      `find . -maxdepth 0 -okdir chronic ${REVIEW_8} {} \\;`,
+      `find . -maxdepth 0 '-exec' chronic ${REVIEW_8} {} +`,
+      `sh -c 'echo feature | xargs chronic ${REVIEW_8}'`,
+      `bash -c "echo feature | parallel ${REVIEW_8}"`,
+      `echo feature | xargs chronic git status; ${REVIEW_8}`,
+      `${REVIEW_8}; echo feature | parallel chronic git branch -D`,
+      `${REVIEW_8}; echo "no xargs here"`,
+    ]
+    await refused(hands.map((c): [string, string] => [c, UNMERGED('review/8-throwaway')]))
+    expect(spared).toEqual([])
+    await passes([REVIEW_8, `find . -name x; ${REVIEW_8}`, `ls -exec; ${REVIEW_8}`, 'echo x | parallel echo done; git branch -D review/12-throwaway'])
+  })
+
+  test('a push that deletes and is handed words by xargs or find is refused as one that does not name its branches, and a push that deletes nothing is judged as before', async () => {
+    spared.length = 0
+    await refused([
+      ['echo feature | xargs git push origin --delete shipped', UNNAMED],
+      ['echo feature | xargs -n1 git push origin --delete shipped also-shipped', UNNAMED],
+      ['echo feature | xargs git push origin :shipped', UNNAMED],
+      ['echo feature | xargs git push -d origin shipped', UNNAMED],
+      ['echo feature | xargs git push origin --delete refs/tags/v1', UNNAMED],
+      ['echo feature | xargs git push origin :refs/tags/v1', UNNAMED],
+      ['echo feature | xargs git push origin --delete review/5-1-throwaway', UNNAMED],
+      ['find . -maxdepth 0 -exec git push origin --delete shipped {} +', UNNAMED],
+      [`sh -c 'echo feature | xargs git push origin --delete shipped'`, UNNAMED],
+      ['git push origin --delete shipped; echo feature | xargs git push origin --delete also-shipped', UNNAMED],
+      ['echo x | xargs git push origin --force', 'force push'],
+      ['echo x | xargs git push origin --delete +shipped', 'force push'],
+      ['git push origin --delete feature', UNMERGED('feature')],
+    ])
+    expect(spared).toEqual([])
+    await passes([
+      'echo feature | xargs git push origin',
+      'echo main | xargs git push origin HEAD',
+      'echo x | xargs git push -u origin feature',
+      'git push origin --delete shipped',
+      'git push origin :shipped also-shipped',
+      'git push origin --delete refs/tags/v1',
+    ])
+  })
+
+  test('a git update-ref -d whose reference the command does not spell is refused as one that names no branch, and one that spells a branch, a tag or a remote reference is judged as before', async () => {
+    spared.length = 0
+    await refused([
+      ['git update-ref -d "$REF"', UNNAMED],
+      ['git update-ref -d $REF', UNNAMED],
+      ['for r in $(git for-each-ref --format="%(refname)" refs/heads/review); do git update-ref -d "$r"; done', UNNAMED],
+      ['git update-ref -d $(git symbolic-ref HEAD)', UNNAMED],
+      ['git update-ref -d `git symbolic-ref HEAD`', UNNAMED],
+      ['git update-ref -d "refs/$KIND/x"', UNNAMED],
+      ['git update-ref -d refs/{heads,tags}/x', UNNAMED],
+      ['git update-ref -d refs/*/feature', UNNAMED],
+      ['git update-ref --no-deref -d "$REF"', UNNAMED],
+      ['git update-ref -m cleanup -d "$REF"', UNNAMED],
+      ['git update-ref -d "$REF" refs/heads/shipped', UNNAMED],
+      [`git -C ${REPO} update-ref -d "$REF"`, UNNAMED],
+      [`sh -c 'git update-ref -d "$1"' _ refs/heads/feature`, UNNAMED],
+      [`git update-ref -d "$REF"; ${REVIEW_8}`, UNNAMED],
+      ['git update-ref -d "refs/heads/$B"', 'delete the branch $B, and whether its work is merged could not be told'],
+      ['git update-ref -d refs/heads/feature "$OLD"', UNMERGED('feature')],
+    ])
+    expect(spared).toEqual([])
+    await passes([
+      'git update-ref -d "refs/tags/$T"',
+      'git update-ref -d "refs/remotes/origin/$B"',
+      'git update-ref -m "drop (old)" -d refs/heads/shipped',
+      'git update-ref -d refs/heads/shipped "$OLD"',
+      'git update-ref "$REF" main',
+      'git update-ref -d refs/heads/shipped',
+      'T=$(mktemp -d); cd "$T" && git init -q && git update-ref -d "$REF"',
+      'T=$(mktemp -d); cd "$T" && git init -q && git branch -D "$B"',
+    ])
+  })
 })

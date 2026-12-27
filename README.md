@@ -20588,12 +20588,25 @@ long forms) and a pattern only after `--list`; `--show-current`, `--merged`, `--
 branches it deletes are the ones left out above. Any other git command in the call, an unknown
 one included, turns the reader off for the whole call, and so does any git command `xargs` or
 `find -exec` hands its words (`xargs` or `found` on the command's reading), which can name a
-branch its words do not. The branch is then judged as any other is. A command that is not git is
-not read for this. A delete that takes names from outside its words is refused as one that names
-no branch (`namesElsewhere` in `hooks/overnight.ts`): a `git branch -d` or `git update-ref -d`
-that `xargs` or `find` hands words, `git update-ref --stdin`, and `git update-ref -d HEAD`, which
-deletes the branch checked out. Until #4465 the forms `xargs` feeds and the two plain `update-ref`
-forms ran overnight unjudged, or judged only by the names in their words. A merge has to
+branch its words do not. That mark is lost behind a wrapper the reader reads again (`xargs chronic
+git ...`), and `parallel` never gets one, so the reader is also off whenever the call's text names
+`xargs`, `parallel`, or `find` with `-exec`, `-execdir`, `-ok` or `-okdir` (`namesAFeeder` in
+`hooks/overnight.ts`). It reads the text as typed, with quotes and backslashes taken out, so no
+wrapper, quote or shell string hides one, and any text holding those letters counts, an `echo` or
+a branch name included: a false match costs only this route. The branch is then judged as any
+other is. Beyond that, a command that is not git is not read for this. A delete that takes names
+from outside its words is refused as one that names no branch (`namesElsewhere` in
+`hooks/overnight.ts`): a `git branch -d` or `git update-ref -d` that `xargs` or `find` hands
+words, `git update-ref --stdin`, `git update-ref -d HEAD`, which deletes the branch checked out,
+and a `git update-ref -d` whose reference is a variable, a command substitution or a pattern
+(`unspelledRef`). One that spells its kind first is judged by it as before: `refs/tags/$T` is a
+tag, and `refs/heads/$B` is refused as a branch whose name is not spelled. A `git push` that
+deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs` or `find` is
+refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing
+is judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and
+the reference not spelled ran overnight unjudged, or judged only by the names in their words.
+Still judged by the names in its words alone, as before #4465: a delete behind such a wrapper
+(`xargs chronic git branch -D <a merged branch>`), or one `parallel` feeds. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
@@ -23149,14 +23162,20 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    Mac, and a branch one of those deletes does not count as holding the commit. With any other
    git command in the call (a fetch, a reset, a rebase, a commit, `git branch --show-current`,
    one the guard does not know, or any git command that `xargs` or `find` hands its words), a
-   review branch is judged as any other branch is. A command in the call that is not git is not
-   read for this. So two review branches holding the same commit cannot both go in one call,
-   unless a third branch that stays holds it too or their work is merged. One holding a commit
-   of its own waits for you, and so does one whose worktree is removed in the same call as the
-   delete. Who made the branch is not read. The copy of such a branch on GitHub is judged as any
-   other branch is. A delete that takes branch names from outside its own words is refused
-   whatever it names (#4465): one that `xargs` or `find` hands more words, `git update-ref
-   --stdin`, and `git update-ref -d HEAD`.
+   review branch is judged as any other branch is. The same goes for a call whose text names
+   `xargs`, `parallel` or a `find` that runs a command (`-exec`, `-ok`) anywhere at all, even
+   inside an `echo`. Beyond that, a command in the call that is not git is not read for this.
+   So two review branches holding the same commit cannot both go in one call, unless a third
+   branch that stays holds it too or their work is merged. One holding a commit of its own, or
+   whose worktree is removed in the same call, waits for you unless its work is merged. Who made
+   the branch is not read. The copy of such a branch on GitHub is judged as any other branch is.
+   A delete that takes branch names from outside its own words is refused whatever it names
+   (#4465), in these forms: a `git branch -d` or `git update-ref -d` that `xargs` or `find`
+   hands more words, a `git push` that deletes a branch on GitHub and is fed the same way,
+   `git update-ref --stdin`, `git update-ref -d HEAD`, and `git update-ref -d` with a variable
+   where the branch should be. One form is still judged by the names it writes: a delete with
+   another program between `xargs` and git (`xargs chronic git branch -D ...`), or one
+   `parallel` feeds.
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
