@@ -9176,7 +9176,9 @@ Three gates close the three parts of that, all reading commands through one libr
 - `no-verify-gate.sh` (PreToolUse, Bash) refuses an AGENT's git command that skips the repository's
   own git hooks: `--no-verify` on any git subcommand, commit's `-n`, `-c core.hooksPath=...`, and
   `HUSKY=0` and the other hook managers' switches, behind rtk, env, an if or a `bash -c` string, and
-  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#2135 it
+  inside a rebase's `--exec`. Words that only mention one are not one. Since claude-config#5269 a
+  command whose program's name the shell makes as the line runs (`$X commit --no-verify`) is judged
+  by its other words, as `amend-force-push-gate.sh` below says. Since claude-config#2135 it
   also refuses an agent's `git config` that changes `core.hooksPath` in any scope and either
   spelling (set, `--add`, `--replace-all`, `--unset`, the `core` section removed or renamed, or
   `--edit`), and matches the key in any case; reading it is not refused. An agent never writes the
@@ -9301,6 +9303,21 @@ A fourth gate reads the same library for a different thing an agent does to its 
   normally." The reading is the library's `rewrite-refusal`, so a message, an echo or a grep naming
   the flags, `--fixup`, `--no-force`, and the main session are untouched. A payload it cannot read
   is refused when it names an amend or a force, as `no-verify-gate.sh` does with a skip.
+  Since claude-config#5269 this gate and `no-verify-gate.sh` also judge a command whose program's
+  name the shell makes as the line runs: a variable, a substitution, an array or a pattern, alone
+  or as the last part of a path (`$X`, `"${G[@]}"`, `$(which git)`, `$DIR/$X`, `/usr/bin/gi?`).
+  Nobody can read which program such a word names before the line runs, so the library reads the
+  command twice more: with git standing where the word is, and with the word as a program that
+  runs the words behind it (`$SUDO git push --force`). `X=git; $X push --force origin main`,
+  `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused, saying which word
+  could not be read and to write git out. The first reading counts only where the other words
+  place one of git's own subcommands behind options git has, so `"${G[@]}" show`, `$X push origin
+  main`, `"$PY" tool.py --no-verify` and `"$RM" -f push` go through. A word in braces that cannot
+  be worked out is refused behind such a name too (`$X push --forc{e..e} origin main`), where the
+  reader marks the same word behind git written out. Not judged: a variable that holds more than
+  the program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
+  variable), a variable among git's own words (`git push $F origin main`), and a function or an
+  alias that stands for git.
 
 And a fifth reads it for what an agent's command prints:
 
