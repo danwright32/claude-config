@@ -1879,7 +1879,8 @@ class SkillDocTests(unittest.TestCase):
                             % phrase)
         run = " ".join(self.text[start:self.text.index("\n## ", start + 1)].split())
         for phrase in ("pictures_due", "screenshots-owed", "VERIFICATION_NATIVE_SHOT",
-                       "names every head picture in `screenshots`", "takes a new head run and a new record"):
+                       "names every head picture in `screenshots`", "takes a new head run and a new record",
+                       "a head picture it never took cannot be taken once it has stopped"):
             self.assertTrue(phrase in run, "RUN does not say %r" % phrase)
 
     def test_the_optional_serve_settings_and_their_refusals_are_documented(self):

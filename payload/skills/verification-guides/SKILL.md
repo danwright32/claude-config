@@ -39,7 +39,7 @@ starts and stops serve is [scripts/run_session.py](scripts/run_session.py). Both
 | `areas` | A list of `{"name", "guide", "owns", "screens"}`: a lower case hyphenated name, the guide's repository path, the glob patterns of the files the area owns, and optionally the screens its pull requests are pictured at (below). |
 | `exempt` | A list of `{"glob", "why"}`: files no area verifies, each with its reason. |
 | `seeds` | Optional `{<name>: {"synthetic": true or false, "why": <one line>}}`: the data each screen is shot with. `synthetic` true declares it made up, the only data a PUBLIC repository may show pictures of. |
-| `screenshots` | Optional `{"mode": "warn" or "block"}`, default `warn`: how the merge check treats a UI pull request whose body lacks its pictures, apart from `mode` above. |
+| `screenshots` | Optional `{"mode": "warn" or "block"}`, default `warn`: how the merge check treats a UI pull request whose body lacks its pictures, or whose run record says they are owed, apart from `mode` above. |
 
 A screen is `{"name", "path", "seed", "rows", "min_rows"}`: a name, the route on the served app
 (starting with `/`), a seed from `seeds`, and optionally a CSS selector and the count of matches the
@@ -1075,11 +1075,12 @@ write. A `pictures_owed` where nothing is owed is refused too (`render-pictures-
 so is a run record that does not say what is owed in a way that reads (`render-pictures-unknown`).
 A record rendered with `pictures_owed` says "pictures owed" in its area's heading, with the reason
 under it, and the merge check reports it under the pictures check as `screenshots-owed` for as
-long as it is the record judged, whatever the description holds by then. So once the pictures are
-taken and the section is written, the main session takes `pictures_owed` out of the runner's
-draft, names every head picture in `screenshots`, renders it again and posts the new record. A
-head run whose stop did not end clean can never have its section written (`head-stop-unclean`):
-that takes a new head run and a new record.
+long as it is the record judged, whatever the description holds by then. Where the head run took
+every head picture and its stop ended clean, the main session writes the section, takes
+`pictures_owed` out of the runner's draft, names every head picture in `screenshots`, renders it
+again and posts the new record. Anything else takes a new head run and a new record: a head
+picture it never took cannot be taken once it has stopped, since `drive` refuses a stopped run,
+and a run whose stop did not end clean can never have its section written (`head-stop-unclean`).
 
 If the runner ends without stopping, `run_session.py stop <receipt id>` from the main session
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the
@@ -1112,8 +1113,8 @@ merge check's own judgment with nothing tallied, receipts on this Mac included. 
   `held_areas` is the exception: its merge is refused in either mode until Dan approves the new
   wording of a check. The refusal gives no picker while something else holds the merge: in `mode:
   block` anything else `say` names, in `mode: warn` a run still owed, a rewritten check that waits on
-  a new run (`check-edit-untried`) or a merge that does not pin its head, and in both pictures that
-  are missing where `screenshots.mode` is block. Settle that first, then send the merge with
+  a new run (`check-edit-untried`) or a merge that does not pin its head, and in both, where
+  `screenshots.mode` is block, pictures that are missing or that a run record says are owed. Settle that first, then send the merge with
   `--match-head-commit` and ask him with the picker its refusal gives.
 
 A changed file no area owns does not stop the run of the areas that are owned: `run` comes with

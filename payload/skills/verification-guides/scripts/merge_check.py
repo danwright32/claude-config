@@ -1490,12 +1490,6 @@ class _Verdict:
                    v.TALLY_HOLD_POINTS, v.TALLY_HOLD_DAYS, unseen)
 
     def answer(self, mode, passed, decision, text, touched):
-        """The verdict, with the screenshots judgment laid over it under its own mode (#2516).
-
-        `passed` and `problems` stay the run records' alone; the pictures have `screenshots`. `say`
-        is whether the hook hands the text to the session on an allow: always in warn mode, and
-        whenever a picture is missing, so a warning is never lost behind a passing block mode check.
-        """
         sh = self.shots or {"problems": [], "note": "", "mode": "warn"}
         allow_no = os.path.exists(self.path("allow-no-screenshots"))
         say = mode == "warn"
@@ -1598,10 +1592,11 @@ class _Verdict:
         if not owed["published"]:
             what.append("no %s section was written from its run" % shots.HEADING)
         self.shots["problems"].append({"kind": "screenshots-owed", "area": name, "message": (
-            "%s says the pictures of %s are owed (%s): %s. Once they are taken and the section is written (run_session.py"
-            " compare), render the record again (verification.py record render) from a draft that lists every head picture"
-            " in `screenshots` and has no `pictures_owed`, and post it; a head run whose stop did not end clean can never"
-            " have its section written, so that takes a new head run and the record of that one"
+            "%s says the pictures of %s are owed (%s): %s. Where the head run took every one of them and its stop ended"
+            " clean, write the section (run_session.py compare), render the record again (verification.py record render)"
+            " from a draft that lists every head picture in `screenshots` and has no `pictures_owed`, and post it."
+            " Otherwise it takes a new head run and the record of that one: a head picture it never took cannot be taken"
+            " once it has stopped, and a run whose stop did not end clean can never have its section written"
             % (at, name, " and ".join(what), owed["why"].strip().rstrip(".")))})
 
     def changed_since(self, q, areas, touched, pr_files, final):
@@ -2122,7 +2117,11 @@ def need(slug, number, gh=_gh, home=None, merged_at=None):
     if out["held_areas"]:
         first = ["settle everything else named here"] if out["run_areas"] or (owed and out["mode"] == "block") else []
         if judged.pictures_refuse():
-            first.append("put right the pictures its body must show (%s)" % _named(out["screenshots"]))
+            body = [kind for kind in out["screenshots"] if kind != "screenshots-owed"]
+            if body:
+                first.append("put right the pictures its body must show (%s)" % _named(body))
+            if "screenshots-owed" in out["screenshots"]:
+                first.append("post a run record that owes no pictures (screenshots-owed)")
         then += (" A check this pull request rewrites in %s did not pass in the base branch's words, and the app meets the"
                  " new wording, so the merge check"
                  " holds the merge in either mode until Dan approves that wording, and whether he already has is not read here:"
