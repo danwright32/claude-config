@@ -10,9 +10,25 @@ suite_deadline_arm || exit $?
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOL="$ROOT/tools/run-forms.py"
-WORK="$(cd "$(mktemp -d)" && pwd -P)"
+refuse(){
+  echo "FAIL: $(basename "$0"): $1 Nothing was made here and nothing is removed."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+TEMP_ROOT="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || TEMP_ROOT=""
+[ -n "$TEMP_ROOT" ] || refuse "the temp folder '${TMPDIR:-/tmp}' could not be opened, so this suite has nowhere to make its throwaway folder."
+made="$(mktemp -d "$TEMP_ROOT/test-run-forms.XXXXXXXX" 2>&1)"
+made_rc=$?
+[ "$made_rc" -eq 0 ] || refuse "mktemp could not make this suite's throwaway folder under $TEMP_ROOT (exit $made_rc: $made)."
+[ -n "$made" ] || refuse "mktemp named no throwaway folder for this suite under $TEMP_ROOT."
+[ -d "$made" ] || refuse "mktemp named '$made' as this suite's throwaway folder, and that is no folder."
+WORK="$(cd "${made:?}" && pwd -P)" || WORK=""
+case "$WORK" in
+  "$TEMP_ROOT"/test-run-forms.?*) ;;
+  *) refuse "this suite's throwaway folder '$made' is '$WORK' on disk, which is not one it made under $TEMP_ROOT." ;;
+esac
 FAKES="$WORK/fakes"
-mkdir -p "$FAKES" "$WORK/tmp"
+mkdir -p "$FAKES" "$WORK/tmp" || refuse "the folders for the stand ins could not be made in $WORK, which is left as it is."
 
 stop_left(){
   local file pid
@@ -37,9 +53,10 @@ cat > "$FAKES/shell" <<'SH'
 here=${0%/*}
 shell=$1
 text=$2
+name=${PWD##*/}
 mark(){
-  echo "$1" > "$here/pid.$shell.new"
-  mv "$here/pid.$shell.new" "$here/pid.$shell"
+  echo "$1" > "$here/new.$name"
+  mv "$here/new.$name" "$here/pid.$name"
 }
 case $text in
   compgen\ -b*|print\ -l\ --*)
@@ -59,7 +76,7 @@ case $text in
   run-elsewhere) cd other && sh ../tools/writes.sh ;;
   hang) mark $$; exec sleep 20 ;;
   run-then-hang) sh tools/writes.sh; mark $$; exec sleep 20 ;;
-  leave) sleep 20 & mark $! ;;
+  leave) sh -c 'while kill -0 "$PPID" 2>/dev/null; do sleep 0.01; done; echo "$$" > "$1/new.$2"; mv "$1/new.$2" "$1/pid.$2"; exec sleep 20' sh "$here" "$name" & ;;
 esac
 exit 0
 SH
@@ -116,7 +133,31 @@ def fence_made():
     return os.path.realpath(tempfile.mkdtemp(prefix="fence."))
 
 
+def said_started(number, shell):
+    return os.path.join(os.path.dirname(os.environ["FAKE_SHELL"]), f"pid.c{number}-{shell}")
+
+
+def past_once(reached):
+    polls = []
+
+    def clock():
+        polls.append(1)
+        return 100.0 if len(polls) > 1 and (os.path.exists(reached) or len(polls) > 6000) else 0.0
+
+    return clock
+
+
 if mode == "main":
+    sys.argv = ["run-forms.py"] + rest
+    sys.exit(tool.main())
+
+if mode == "clocked":
+    real = tool.measure
+
+    def clocked(fence, number, shell, text, limit):
+        return real(fence, number, shell, text, limit, clock=past_once(said_started(number, shell)))
+
+    tool.measure = clocked
     sys.argv = ["run-forms.py"] + rest
     sys.exit(tool.main())
 
@@ -124,21 +165,15 @@ if mode == "fence":
     print("held" if tool.fence_holds(fence_made()) else "not held")
 
 if mode == "stopped":
-    shell, text, reached = rest
+    shell, text = rest
     fence = fence_made()
-    polls = []
-
-    def clock():
-        polls.append(1)
-        return 100.0 if os.path.exists(reached) or len(polls) > 6000 else 0.0
-
-    got = tool.measure(fence, 1, shell, text, 5.0, clock=clock)
+    got = tool.measure(fence, 1, shell, text, 5.0, clock=past_once(said_started(1, shell)))
     print(json.dumps(got), "left:", os.listdir(fence))
 
 if mode == "ran":
-    shell, text, limit = rest
+    shell, text = rest
     fence = fence_made()
-    print(json.dumps(tool.measure(fence, 1, shell, text, float(limit))), "left:", os.listdir(fence))
+    print(json.dumps(tool.measure(fence, 1, shell, text, 5.0, clock=lambda: 0.0)), "left:", os.listdir(fence))
 
 if mode == "again":
     first = {
@@ -210,7 +245,22 @@ gone(){
     sleep 0.05
   done
 }
-stopped_is(){ if gone "$2"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  the program named in $2 was never started or is still running"; fi; }
+stopped_is(){
+  if [ ! -s "$2" ]; then
+    fail=$((fail + 1)); echo "FAIL: $1"; echo "  the run never said it had started: $2 was never written"
+  elif gone "$2"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: $1"; echo "  the program $(cat "$2") that $2 names is still running"
+  fi
+}
+started(){
+  local file names=""
+  for file in "$FAKES"/pid.*; do
+    [ -f "$file" ] && names="$names ${file##*/}"
+  done
+  echo "${names# }"
+}
 left_in_tmp(){ find "$WORK/tmp" -mindepth 1 -maxdepth 1 -name 'run-forms*' | wc -l | tr -d ' '; }
 
 lists
@@ -320,24 +370,24 @@ is "and no form was run" "0" "$(calls .)"
 is "and no list is written" "absent" "$([ -e "$WORK/unfenced.ts" ] || [ -e "$WORK/unfenced.jsonl" ] && echo present || echo absent)"
 
 fresh
-drive stopped bash hang "$FAKES/pid.bash"
+drive stopped bash hang
 is "a run past its limit is recorded as stopped, and its folder removed" '{"ran": false, "in": null, "hung": true} left: []' "$out"
-stopped_is "and the run itself is stopped" "$FAKES/pid.bash"
+stopped_is "and the run itself is stopped" "$FAKES/pid.c1-bash"
 fresh
-drive stopped zsh run-then-hang "$FAKES/pid.zsh"
+drive stopped zsh run-then-hang
 is "a run stopped after it ran the script is recorded as both" '{"ran": true, "in": ".", "hung": true} left: []' "$out"
-stopped_is "and the run itself is stopped" "$FAKES/pid.zsh"
+stopped_is "and the run itself is stopped" "$FAKES/pid.c1-zsh"
 fresh
-drive ran bash leave 0.5
+drive stopped bash leave
 is "a run that ends and leaves a program running is recorded as stopped" '{"ran": false, "in": null, "hung": true} left: []' "$out"
-stopped_is "and the program it left is stopped with it" "$FAKES/pid.bash"
+stopped_is "and the program it left is stopped with it" "$FAKES/pid.c1-bash"
 
 fresh
-drive ran bash run 60
+drive ran bash run
 is "a run that ends inside its limit is not recorded as stopped" '{"ran": true, "in": ".", "hung": false} left: []' "$out"
-drive ran zsh run-elsewhere 60
+drive ran zsh run-elsewhere
 is "and records the folder the script ran in" '{"ran": true, "in": "other", "hung": false} left: []' "$out"
-drive ran bash other 60
+drive ran bash other
 is "and a form that never runs the script is recorded as not run" '{"ran": false, "in": null, "hung": false} left: []' "$out"
 
 drive again hang run-then-hang run
@@ -351,20 +401,21 @@ check "a run stopped after it ran the script keeps its one measurement" 'result 
 check "the first pass runs at the limit" "call 2 bash run 1.5" "$out"
 
 fresh
-drive main --measure run --measure other
+drive clocked --measure run --measure other
 exits "asked forms are measured behind a fence that holds" 0 "$rc" "$err"
 check "a form that runs the script" '{"form": "run", "bash": {"ran": true, "in": ".", "hung": false}, "zsh": {"ran": true, "in": ".", "hung": false}}' "$out"
 check "and one that does not" '{"form": "other", "bash": {"ran": false, "in": null, "hung": false}, "zsh": {"ran": false, "in": null, "hung": false}}' "$out"
 is "each form once in each shell" "4" "$(calls .)"
 
 fresh
-drive main --measure hang --limit 0.3 --slow-limit 0.3
+drive clocked --measure hang
 exits "a form that never ends does not hold the tool" 0 "$rc" "$err"
 is "and is printed as stopped in both shells" '{"form": "hang", "bash": {"ran": false, "in": null, "hung": true}, "zsh": {"ran": false, "in": null, "hung": true}}' "$out"
-for left in "$FAKES"/pid.*; do
-  [ -f "$left" ] || continue
-  stopped_is "and its run in ${left##*.} is stopped" "$left"
-done
+is "each run said it had started, in each shell, the first time and once more" "pid.c0-again-bash pid.c0-again-zsh pid.c0-bash pid.c0-zsh" "$(started)"
+stopped_is "and its first run in bash is stopped" "$FAKES/pid.c0-bash"
+stopped_is "and its first run in zsh is stopped" "$FAKES/pid.c0-zsh"
+stopped_is "and its second run in bash is stopped" "$FAKES/pid.c0-again-bash"
+stopped_is "and its second run in zsh is stopped" "$FAKES/pid.c0-again-zsh"
 is "and the tool leaves no throwaway folder behind" "0" "$(left_in_tmp)"
 
 echo
