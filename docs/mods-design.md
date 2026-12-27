@@ -2220,7 +2220,38 @@ the ban list knowing that an action it does not name is approved.
      found" for counts as gone only when the repository itself reads, since a repository gh cannot
      see answers the same. A delete pushed to an address, or to a remote other than origin, is
      judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
-     deletes only what it merged; `gh pr close --delete-branch` is refused.
+     deletes only what it merged; `gh pr close --delete-branch` is refused. One kind of unmerged
+     branch goes (#4465, Dan on 2026-12-12: "You should be allowed to delete branches in sleep
+     mode"): a local branch whose name begins `review/` and ends `-throwaway`, the name a reviewer's
+     brief gives, once no worktree has it checked out and its last commit is on another local or
+     remote branch (`spareBranchBy` in that file). That is read before the call runs, so every
+     command of the call is read too, and the route is on only when each one is on a list of
+     what is allowed (`mayShareSpare` in `hooks/overnight.ts`), never a list of what is
+     dangerous, so a program nobody thought of is off it. A git command is judged by
+     `besideSpare`: a short list of reads (`GIT_LOCAL_READS`, `status`, `worktree list`, and a
+     `branch` with no words or with only the listing flags in `BRANCH_LISTS`, which leaves out
+     `--show-current`, `--merged`, `--contains` and `--format`), `git worktree remove` or
+     `prune`, and deletes of other local branches, and a branch one of those deletes does not
+     count as holding the commit. Any other command is one of `PROGRAMS_BESIDE_SPARE` by its own
+     name: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and `grep`, `head`,
+     `tail`, `wc` and `sort` (never `sort -o`). Each must be typed as it runs: nothing `behind`
+     it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
+     `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
+     main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the
+     branch is judged as every branch is, which is all a false match costs. So two review branches on one commit go
+     together only when a third branch that stays holds it, or their work is merged.
+     Who made it is not read, since nothing records it and those two proofs already mean no
+     commit is lost. Its copy on GitHub is judged as any branch is. Beside this (#4465), a delete
+     that takes names from outside its words is refused as one that names no branch: a
+     `git branch -d` or `git update-ref -d` that `xargs` or `find` hands words, a `git push`
+     that deletes and is fed the same way (a tag it names included), `git update-ref --stdin`,
+     `git update-ref -d HEAD`, and a `git update-ref -d` whose reference is a variable, a command
+     substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
+     those forms ran unjudged, or judged only by the names in their words, but for two refused
+     already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
+     `find` form of either. Still judged by the
+     names in its words alone: a delete with a wrapper between `xargs` and git
+     (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to
