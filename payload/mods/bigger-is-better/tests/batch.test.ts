@@ -127,3 +127,15 @@ test('a job whose name begins as the answer that ticks none does is read as that
   expect(answered(b, ['None of these: keep each as built (Recommended)', NAME])).toEqual({ none: 'mixed', ticked: ['t1'] })
   expect(batchOf({ ...b, settles: ['t1'] }).question.options.map(o => o.description)).toEqual(['The row named above is ticked, and no other.', 'No bigger version is built.'])
 })
+
+test('a job whose name holds a comma is read as the one row it is, ticked alone, beside another row and beside None (#5720)', () => {
+  const named = [{ ...row(1), job: 'sorting names, dates and totals' }, row(2)]
+  const b = batchOf({ id: 'b1', at: '2026-12-06T12:00:00.000Z', session: 's1', rows: named, recommended: ['t1'], why: 'Each was a small fix.' })
+  const QUOTED = '"Sorting names, dates and totals (Recommended)"'
+  const NONE = 'None of these: keep each as built'
+  expect(b.question.options.map(o => o.label)).toEqual(['Sorting names, dates and totals (Recommended)', 'Making report 2 faster', NONE])
+  expect(answered(b, QUOTED)).toEqual({ chose: { t1: 'bigger', t2: 'keep' } })
+  expect(answered(b, `${QUOTED}, Making report 2 faster`)).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
+  expect(answered(b, `Making report 2 faster, ${QUOTED}`)).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
+  expect(answered(b, `${QUOTED}, "${NONE}"`)).toEqual({ none: 'mixed', ticked: ['t1'] })
+})
