@@ -110,6 +110,7 @@ LOCAL_URL = re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(
 
 COMMANDS_REQUIRED = ("stop", "drive")
 COMMANDS_OPTIONAL = ("stamp", "native_shot", "setup")
+NATIVE_SHOT_ENV = "VERIFICATION_NATIVE_SHOT"
 # What a run needs to serve the app (claude-config#2951). Required unless the project is all native
 # (a native screen and no web one), which has nothing to serve and gives all three or none.
 SERVE_COMMANDS = ("serve", "ready")
@@ -1026,6 +1027,30 @@ def _proposed_problems(items):
     return p
 
 
+def _picture_names(names):
+    return (isinstance(names, list) and all(isinstance(n, str) and SHOT_RE.match(n) for n in names)
+            and len(set(names)) == len(names))
+
+
+def _pictures_problem(said):
+    if not isinstance(said, dict) or type(said.get("due")) is not int or said["due"] < 0 or "owed" not in said:
+        return "pictures must be an object with due, a whole number of 0 or more, and owed"
+    owed = said["owed"]
+    if owed is None:
+        return None
+    if not isinstance(owed, dict):
+        return "pictures.owed must be null or an object with why, not_listed and published"
+    if not _picture_names(owed.get("not_listed")) or len(owed["not_listed"]) > said["due"]:
+        return "pictures.owed.not_listed must name, once each, no more plain picture files than pictures.due"
+    if not isinstance(owed.get("published"), bool):
+        return "pictures.owed.published must be true or false"
+    if not one_line(owed.get("why")) or len(owed["why"]) > NOTE_MAX:
+        return "pictures.owed.why must be one line of at most %d characters" % NOTE_MAX
+    if owed["published"] and not owed["not_listed"]:
+        return "pictures.owed names no picture left out of the record and says they are published, so none is owed"
+    return None
+
+
 def validate_record(rec):
     """Raise VerificationError naming every problem with one record; return it with `passed` added."""
     if not isinstance(rec, dict):
@@ -1059,6 +1084,8 @@ def validate_record(rec):
             p.append(("record-bad-screenshot", "screenshot %r must be a plain .png or .jpg file name beside the receipt" % (s,)))
     if len(set(x for x in shots if isinstance(x, str))) != len(shots):
         p.append(("record-bad-screenshot", "a screenshot is named twice"))
+    if "pictures" in rec and _pictures_problem(rec["pictures"]):
+        p.append(("record-bad-pictures", _pictures_problem(rec["pictures"])))
     edits = rec.get("guide_edits", [])
     if not isinstance(edits, list):
         p.append(("record-bad-field", "guide_edits must be a list"))
@@ -1178,10 +1205,26 @@ def _said(result):
     return "not reached" if result == UNREACHED else result or ""
 
 
+def _pictures_owed_said(pictures):
+    owed = pictures["owed"]
+    said = ["Pictures owed: %s." % owed["why"].strip().rstrip(".")]
+    if owed["not_listed"]:
+        said.append("%d of the %d head pictures this area owes are not among this record's screenshots: %s."
+                    % (len(owed["not_listed"]), pictures["due"], ", ".join(owed["not_listed"])))
+    if not owed["published"]:
+        said.append("No `## Screenshots` section was written from this run, so the pull request's description is"
+                    " not known to show them.")
+    return " ".join(said)
+
+
 def _render_area(rec):
     n_pass = sum(1 for c in rec["checks"] if c["result"] == "pass")
-    lines = ["### %s: %d of %d checks pass" % (rec["area"], n_pass, len(rec["checks"])), "",
-             "| Check | Result | Note |", "|---|---|---|"]
+    owed = (rec.get("pictures") or {}).get("owed")
+    lines = ["### %s: %d of %d checks pass%s" % (rec["area"], n_pass, len(rec["checks"]),
+                                                 ", pictures owed" if owed else ""), ""]
+    if owed:
+        lines += [_pictures_owed_said(rec["pictures"]), ""]
+    lines += ["| Check | Result | Note |", "|---|---|---|"]
     for c in rec["checks"]:
         res = _said(c["result"]) + (" (%s is wrong)" % c["blame"] if c.get("blame") else "")
         lines.append("| %s %s | %s | %s |" % (c["id"], _cell(c["text"]), res, _cell(c["note"])))
@@ -1878,6 +1921,61 @@ def _shot_is_left(receipt_id, name, home=None):
     return os.path.isfile(os.path.join(receipt_dir(receipt_id, home), name))
 
 
+PICTURES_NAMED = 8
+
+
+def _pictures_named(names):
+    more = len(names) - PICTURES_NAMED
+    return ", ".join(names[:PICTURES_NAMED]) + (" and %d more" % more if more > 0 else "")
+
+
+def _pictures(receipt, rid, name, area):
+    why, section = area.get("pictures_owed"), receipt.get("screenshots_section")
+    if "pictures_due" not in receipt:
+        return None, [] if why is None else [(
+            "render-pictures-not-owed", "area %s: the draft says its pictures are owed (`pictures_owed`), and the"
+            " record of run %s names no pictures its areas owe, since a harness from before they were counted"
+            " started it, so that cannot be checked. Take `pictures_owed` out of the draft" % (name, rid))]
+    due = receipt["pictures_due"].get(name) if isinstance(receipt["pictures_due"], dict) else None
+    if not _picture_names(due):
+        return None, [("render-pictures-unknown", "area %s: what the record of run %s says of the pictures its areas"
+                       " owe does not read (%s), so a record of it cannot say whether any is owed. Start a new run"
+                       % (name, rid, quoted(receipt["pictures_due"], written=True)))]
+    section = section if isinstance(section, dict) else {}
+    published = section.get("written") is True
+    not_listed = [n for n in due if n not in area.get("screenshots", [])]
+    if not due or (published and not not_listed):
+        none_owed = ("the base's areas.json gives it no screens, so it owes none" if not due else
+                     "every one of its %d head pictures is in the draft's `screenshots` and the record of run %s shows"
+                     " the `## Screenshots` section written" % (len(due), rid))
+        return {"due": len(due), "owed": None}, [] if why is None else [(
+            "render-pictures-not-owed", "area %s: the draft says its pictures are owed (`pictures_owed`), and %s."
+            " Take `pictures_owed` out of the draft" % (name, none_owed))]
+    if why is not None:
+        if not one_line(why) or len(why) > NOTE_MAX:
+            return None, [("render-bad-draft", "area %s: pictures_owed must be one line of at most %d characters"
+                           " saying why the area's pictures are owed" % (name, NOTE_MAX))]
+        return {"due": len(due), "owed": {"why": why, "not_listed": not_listed, "published": published}}, []
+    problems = []
+    or_owed = ("Where that cannot be done, say why in the area's `pictures_owed`, one line: the record then says its"
+               " pictures are owed, and the merge check reports it")
+    if not_listed:
+        problems.append(("render-pictures-left-out", "area %s: this run owes %d head pictures for it, the ones"
+                         " screenshots.py shots lists, and the draft's `screenshots` leaves out %d: %s. List in"
+                         " `screenshots` each one that was shot. %s"
+                         % (name, len(due), len(not_listed), _pictures_named(not_listed), or_owed)))
+    if not published:
+        shows = ("the write of its `## Screenshots` section refused (%s: %s)"
+                 % (quoted(section["kind"], 80), quoted(section.get("detail"))) if isinstance(section.get("kind"), str)
+                 else "no `## Screenshots` section written from it: run_session.py compare was not run for it, or"
+                      " never reached the write")
+        problems.append(("render-pictures-unpublished", "area %s: this run owes %d head pictures for it, and the"
+                         " record of run %s shows %s, so the pull request's description is not known to show them."
+                         " Write the section with run_session.py compare, then render again. %s"
+                         % (name, len(due), rid, shows, or_owed)))
+    return None, problems
+
+
 def render_comment(draft, home=None, transcripts=None, pr_body=""):
     if not isinstance(draft, dict) or not isinstance(draft.get("areas"), list) or not draft["areas"]:
         fail("render-bad-draft", "the draft must be an object with receipt_id, nonce and a non empty areas list")
@@ -1940,6 +2038,8 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
         for s in shots if isinstance(shots, list) else []:
             if isinstance(s, str) and SHOT_RE.match(s) and not _shot_is_left(rid, s, home):
                 p.append(("render-screenshot-missing", "screenshot %s is not beside receipt %s" % (s, rid)))
+        pictures, wrong = _pictures(receipt, rid, name, a)
+        p.extend(wrong)
         edits = []
         for e in a.get("guide_edits", []):
             e = dict(e) if isinstance(e, dict) else {}
@@ -1966,6 +2066,7 @@ def render_comment(draft, home=None, transcripts=None, pr_body=""):
             "done_when": [{"id": d["id"], "text": done_text[d["id"]], "result": d.get("result"), "note": d.get("note")}
                           for d in sorted(dw, key=lambda d: int(d["id"][1:]))],
             "screenshots": shots,
+            **({} if pictures is None else {"pictures": pictures}),
             "guide_edits": edits,
             "guide_from": (receipt.get("guides_from") or {}).get(name),
             "proposed": [dict(c, **{k: by_id.get(c["id"], {}).get(k) for k in ("result", "note")}) for c in edited],

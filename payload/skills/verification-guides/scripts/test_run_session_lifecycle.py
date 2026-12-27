@@ -275,6 +275,113 @@ class NativeRunTests(RunFixture):
         self.assertFalse(os.path.exists(rec["worktree"]))
         self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")), "project stop never ran")
 
+    SHOT = ["screenshot-native", "AppHostedTests/VerificationScreens", "invoice-list", "1440", "dark",
+            "invoices__list__head__1440__dark.png", "0"]
+    DUE = ["invoices__list__head__%d__%s.png" % (w, t) for w in (1440, 1280) for t in ("light", "dark")]
+    SHOT_STUB = r'''
+import os, struct, sys, zlib
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+width = int(os.environ["VERIFICATION_SHOT_WIDTH"])
+raw = b"".join(b"\x00" + b"\x7f" * (width * 3) for _ in range(2))
+with open(os.environ["VERIFICATION_SHOT_FILE"], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 2, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+with open(os.path.join(os.environ["FAKE_DIR"], "shot-by"), "w") as f:
+    f.write(sys.argv[1])
+'''
+
+    def native_shot_run(self):
+        stub = os.path.join(self.repo, "scripts", "shot_stub.py")
+        os.makedirs(os.path.dirname(stub), exist_ok=True)
+        with open(stub, "w") as f:
+            f.write(self.SHOT_STUB)
+        sha = self.commit(**dict(self.native, native_shot="python3 scripts/shot_stub.py own",
+                                 drive="%s %s" % (sys.executable, os.path.join(HERE, "shoot_native.py"))))
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        return rid, os.path.join(self.home, "receipts", rid)
+
+    def shot_by(self):
+        try:
+            with open(os.path.join(self.fake, "shot-by")) as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def test_a_native_shot_runs_only_the_command_of_the_runs_own_areas_json(self):
+        rid, rdir = self.native_shot_run()
+        beside = os.path.join(rdir, "areas.json")
+        self.assertFalse(os.path.exists(beside), "the fixture is not a run as claude-config#5389 left it")
+
+        def left_by_the_served_app():
+            with open(os.path.join(self.repo, v.AREAS_PATH)) as f:
+                planted = json.load(f)
+            planted["commands"]["native_shot"] = "python3 scripts/shot_stub.py planted"
+            with open(beside, "w") as f:
+                json.dump(planted, f)
+
+        def named_by_the_caller():
+            os.remove(beside)
+            self.extra_env = {"VERIFICATION_NATIVE_SHOT": "python3 scripts/shot_stub.py inherited"}
+        for what, arrange in (("no areas.json in the receipt folder", lambda: None),
+                              ("an areas.json the served app left there", left_by_the_served_app),
+                              ("a command the caller of drive names", named_by_the_caller)):
+            with self.subTest(case=what):
+                arrange()
+                for left in (os.path.join(self.fake, "shot-by"), os.path.join(rdir, self.SHOT[5])):
+                    if os.path.exists(left):
+                        os.remove(left)
+                d = self.run_cli("drive", rid, "--area", "invoices", "--", *self.SHOT)
+                self.assertEqual(self.shot_by(), "own", d.stderr)
+                self.assertEqual(d.returncode, 0, d.stderr)
+                self.assertTrue(os.path.isfile(os.path.join(rdir, self.SHOT[5])), d.stderr)
+
+    def render(self, rid, **area):
+        import test_verification as tv
+        transcripts = os.path.join(self.fake, "projects")
+        nonce = "vg-" + "5" * 16
+        tv.transcript(os.path.join(transcripts, "p/s/subagents/agent-a5632.jsonl"), "brief " + nonce, "a5632")
+        body = os.path.join(self.fake, "body.md")
+        with open(body, "w") as f:
+            f.write("No done when list.\n")
+        draft = {"receipt_id": rid, "nonce": nonce, "areas": [dict({
+            "area": "invoices", "checks": [{"id": c, "result": "pass", "note": "seen"} for c in ("C1", "C2", "C3")],
+            "done_when": [], "screenshots": [], "guide_edits": []}, **area)]}
+        return subprocess.run([sys.executable, os.path.join(HERE, "verification.py"), "record", "render", "--pr-body", body],
+                              input=json.dumps(draft), capture_output=True, text=True, errors="replace",
+                              env=dict(self.env(), VERIFICATION_TRANSCRIPTS=transcripts))
+
+    def test_a_run_whose_head_pictures_were_shot_and_never_published_cannot_post_a_record_that_reads_complete(self):
+        rid, rdir = self.native_shot_run()
+        self.assertEqual(v.load_record(rid, self.home)["pictures_due"], {"invoices": self.DUE})
+        areas = os.path.join(self.repo, v.AREAS_PATH)
+        listed = subprocess.run([sys.executable, os.path.join(HERE, "screenshots.py"), "shots", areas, "--areas", "invoices"],
+                                capture_output=True, text=True, errors="replace", env=self.env())
+        self.assertEqual([s["name"] for s in json.loads(listed.stdout) if s["side"] == "head"], self.DUE, listed.stderr)
+        shot = subprocess.run([sys.executable, os.path.join(HERE, "screenshots.py"), "shoot", rid, "--side", "head",
+                               "--areas-file", areas], capture_output=True, text=True, errors="replace", env=self.env())
+        self.assertEqual(shot.returncode, 0, shot.stderr)
+        self.assertEqual(self.run_cli("stop", rid).returncode, 0)
+
+        left_out = self.render(rid)
+        self.assertEqual(left_out.returncode, 4, left_out.stderr)
+        self.assertEqual(left_out.stdout, "")
+        for kind in ("render-pictures-left-out", "render-pictures-unpublished"):
+            self.assertIn("verification: %s: " % kind, left_out.stderr)
+        unpublished = self.render(rid, screenshots=self.DUE)
+        self.assertEqual(unpublished.returncode, 4, unpublished.stderr)
+        self.assertNotIn("render-pictures-left-out", unpublished.stderr)
+        self.assertIn("verification: render-pictures-unpublished: ", unpublished.stderr)
+
+        why = "stop exited 1, so no base run was taken"
+        owed = self.render(rid, screenshots=self.DUE, pictures_owed=why)
+        self.assertEqual(owed.returncode, 0, owed.stderr)
+        self.assertIn("### invoices: 3 of 3 checks pass, pictures owed", owed.stdout)
+        rec = v.parse_comment(owed.stdout)["records"][0]
+        self.assertEqual(rec["pictures"], {"due": 4, "owed": {"why": why, "not_listed": [], "published": False}})
+
     def test_a_second_start_is_still_refused_while_a_native_run_is_live(self):
         sha = self.commit(**self.native)
         self.assertEqual(self.start(sha).returncode, 0)

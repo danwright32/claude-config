@@ -143,6 +143,75 @@ class WhichGuideJudges(unittest.TestCase):
         self.assertIn(broken[:7], cm.exception.problems[0][1])
 
 
+class ThePicturesARunOwes(unittest.TestCase):
+    setUp, doc, commit, put = (WhichGuideJudges.setUp, WhichGuideJudges.doc, WhichGuideJudges.commit,
+                               WhichGuideJudges.put)
+
+    def pictured(self, *screens, names=("invoices", "clients")):
+        doc = self.doc(*names)
+        doc["seeds"] = {"demo": {"synthetic": True, "why": "made up for the fixture"}}
+        doc["areas"][0]["screens"] = [{"name": s, "path": "/" + s, "seed": "demo"} for s in screens]
+        if not screens:
+            del doc["areas"][0]["screens"], doc["seeds"]
+        for name in names:
+            self.put(".claude/verification/guides/%s.md" % name, GUIDE)
+        self.put(".claude/verification/areas.json", json.dumps(doc))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "areas with screens")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def listed_by_shots(self, sha, areas):
+        import contextlib
+        import io
+        import screenshots
+        path = os.path.join(self.tmp.name, "areas-at-%s.json" % sha[:7])
+        with open(path, "w") as f:
+            f.write(git(self.repo, "show", "%s:.claude/verification/areas.json" % sha))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(screenshots.main(["shots", path, "--areas", ",".join(areas)]), 0)
+        os.remove(path)
+        by_area = {name: [] for name in areas}
+        for shot in json.loads(out.getvalue()):
+            if shot["side"] == "head":
+                by_area[shot["area"]].append(shot["name"])
+        return by_area
+
+    def test_they_are_the_head_pictures_shots_lists_for_the_base_areas_json(self):
+        base = self.pictured("list", "detail")
+        both = ["invoices", "clients"]
+        due = run_session.pictures_due(self.repo, base, both)
+        self.assertEqual(due, self.listed_by_shots(base, both))
+        self.assertEqual(len(due["invoices"]), 8)
+        self.assertEqual(due["clients"], [])
+        self.assertTrue(all("__head__" in name for name in due["invoices"]), due)
+        self.assertEqual(run_session.pictures_due(self.repo, base, ["clients"]), {"clients": []})
+
+    def test_a_screen_the_branch_adds_or_takes_out_changes_nothing_owed(self):
+        base = self.pictured("list")
+        for what, screens in (("adds a screen", ("list", "detail")), ("takes its screens out", ())):
+            with self.subTest(branch=what):
+                self.pictured(*screens)
+                self.assertEqual(run_session.pictures_due(self.repo, base, ["invoices"]),
+                                 self.listed_by_shots(base, ["invoices"]))
+
+    def test_an_area_the_base_does_not_have_and_a_base_with_no_areas_json_owe_none(self):
+        self.assertEqual(run_session.pictures_due(self.repo, self.base, ["invoices", "billing"]),
+                         {"invoices": [], "billing": []})
+        git(self.repo, "rm", "-q", ".claude/verification/areas.json")
+        git(self.repo, "commit", "-q", "-m", "no areas.json")
+        bare = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(run_session.pictures_due(self.repo, bare, ["invoices"]), {"invoices": []})
+
+    def test_a_malformed_areas_json_on_the_base_is_refused_by_name(self):
+        self.put(".claude/verification/areas.json", "{not json")
+        git(self.repo, "commit", "-q", "-a", "-m", "break it")
+        broken = git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaises(v.VerificationError) as cm:
+            run_session.pictures_due(self.repo, broken, ["invoices"])
+        self.assertEqual(kinds(cm.exception), ["base-areas-invalid"])
+
+
 class TheRecordOfARunThatWasAlsoAskedTheNewWording(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
