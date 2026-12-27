@@ -283,11 +283,23 @@ const localDeletes = (sub: string, args: readonly string[]): string[] | undefine
   const heads = args.filter(a => a.startsWith('refs/heads/')).map(branchName)
   return heads.length ? heads : undefined
 }
-const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] = []): Promise<string | undefined> => {
+const WORKTREE_BESIDE_SPARE: ReadonlySet<string> = new Set(['list', 'remove', 'prune'])
+const BRANCH_LISTS: ReadonlySet<string> = new Set(['-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose', '-l', '--list', '--show-current', '--no-color'])
+const besideSpare = (sub: string, args: readonly string[]): boolean => {
+  if (GIT_LOCAL_READS.has(sub) || sub === 'status') return true
+  if (sub === 'worktree') return WORKTREE_BESIDE_SPARE.has(args.find(a => !a.startsWith('-')) ?? '')
+  if (sub === 'update-ref') return localDeletes(sub, args) !== undefined && args.every(a => a === '-d' || a.startsWith('refs/heads/'))
+  if (sub !== 'branch') return false
+  if (localDeletes(sub, args) !== undefined) return true
+  const flags = args.filter(a => a.startsWith('-'))
+  return flags.every(f => BRANCH_LISTS.has(f)) && (flags.length === args.length || flags.includes('-l') || flags.includes('--list'))
+}
+const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] | null = null): Promise<string | undefined> => {
   if (!branches.length) return 'delete branches the command does not name, and whether their work is merged could not be told'
   for (const branch of branches) {
     const spelled = !UNSPELLED_BRANCH.test(branch)
-    const spare = spelled && !at.remote && at.dir !== null && REVIEW_THROWAWAY.test(branch) ? await look.spareBranch(at.dir, branch, [...new Set([...gone, ...branches])]) : null
+    const dir = gone !== null && spelled && !at.remote && REVIEW_THROWAWAY.test(branch) ? at.dir : null
+    const spare = dir === null ? null : await look.spareBranch(dir, branch, [...new Set([...(gone ?? []), ...branches])])
     if (spare === 'spare') continue
     const merged = spelled ? await look.branchMerged(at, branch) : null
     if (merged) continue
@@ -313,7 +325,7 @@ const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am']
 // `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
 
-const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[]): Promise<string | undefined> => {
+const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[] | null): Promise<string | undefined> => {
   const sub = g.sub ?? ''
   const args = withoutRedirects(g.args)
   if (GIT_PUTS_BACK.has(sub) && args.some(isLessons)) return 'write to LESSONS.md'
@@ -550,7 +562,8 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
-  const gone = commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : []))
+  const gits = commands.flatMap(c => (c.git ? [{ sub: c.git.sub ?? '', args: withoutRedirects(c.git.args) }] : []))
+  const gone = gits.every(g => besideSpare(g.sub, g.args)) ? gits.flatMap(g => localDeletes(g.sub, g.args) ?? []) : null
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))

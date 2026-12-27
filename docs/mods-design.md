@@ -2224,9 +2224,13 @@ the ban list knowing that an action it does not name is approved.
      branch goes (#4465, Dan on 2026-12-12: "You should be allowed to delete branches in sleep
      mode"): a local branch whose name begins `review/` and ends `-throwaway`, the name a reviewer's
      brief gives, once no worktree has it checked out and its last commit is on another local or
-     remote branch that the same call does not delete (`spareBranchBy` in that file). Who made it is
-     not read, since nothing records it and those two proofs already mean no commit is lost. Its
-     copy on GitHub is judged as any branch is.
+     remote branch (`spareBranchBy` in that file). That is read before the call runs, so the call
+     may hold no git command that could move or drop the other branch, local or remote: only
+     reads, `git worktree remove` or `prune`, and deletes of other local branches, none of which
+     counts as holding the commit (`besideSpare` in `hooks/overnight.ts`). Any other git command
+     in the call, an unknown one included, turns this off and the branch is judged as every branch
+     is. Who made it is not read, since nothing records it and those two proofs already mean no
+     commit is lost. Its copy on GitHub is judged as any branch is.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to

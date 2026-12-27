@@ -26,6 +26,8 @@ test("a reviewer's throwaway branch is deleted overnight where git says its last
   expect(await call($ as never, bash(DELETE, 'b0'))).toBe('ran')
   expect(await call($ as never, bash('git branch -D feature review/5-1-throwaway', 'b1'))).toMatch(/so this did not delete the branch feature, /)
   expect(await call($ as never, bash('git branch -D wip', 'b2'))).toMatch(/so this did not delete the branch wip, /)
+  expect(await call($ as never, bash(`git fetch --prune && ${DELETE}`, 'b3'))).toMatch(/so this did not delete the branch review\/5-1-throwaway, /)
+  expect(await call($ as never, bash(`git status --short && ${DELETE}`, 'b4'))).toBe('ran')
 })
 
 test("a reviewer's throwaway branch is kept overnight where git says its last commit is on no other branch (#4465)", withDeps, async ($, on) => {

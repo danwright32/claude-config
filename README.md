@@ -20578,7 +20578,13 @@ same file (#4465), which only reads: `git worktree list` for a worktree that has
 then `git for-each-ref --contains` its last commit over local and remote branches, leaving out
 every local branch the same call deletes (`localDeletes` in `hooks/overnight.ts` reads those from
 each `git branch -d` and `git update-ref -d` of the call). A read that fails or is cut short
-answers nothing, and the branch is then judged as any other is. A merge has to
+answers nothing, and the branch is then judged as any other is. The reader is asked before the
+call runs, so `besideSpare` in `hooks/overnight.ts` lists the only git commands that may share a
+call with such a delete, each one unable to move or drop a local or a remote branch: the
+subcommands in `GIT_LOCAL_READS`, `status`, a `branch` that only lists, `worktree list`, `remove`
+and `prune`, and a delete of local branches. Any other git command in the call, an unknown one
+included, turns the reader off for the whole call, and the branch is judged as any other is. A
+command that is not git is not read for this. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
@@ -23126,11 +23132,16 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    throwaway branch on this Mac goes too, merged or not, once no commit is lost with it (#4465,
    where you said on 2026-12-12: "You should be allowed to delete branches in sleep mode"). Its
    name begins `review/` and ends `-throwaway`, no worktree has it checked out, and its last commit
-   is on another branch, on this Mac or on a remote as this Mac last fetched it, that the same call
-   does not also delete. So two review branches holding the same commit cannot both go in one
-   call, one holding a commit of its own waits for you, and so does one whose worktree is removed
-   in the same call as the delete. Who made the branch is not read. The copy of such a branch on
-   GitHub is judged as any other branch is.
+   is on another branch, on this Mac or on a remote as this Mac last fetched it. Nothing else in
+   the same call may be able to move or drop that other branch, local or remote: beside the delete
+   the call may hold only git commands that read (`git status`, `git log`, a listing of branches
+   or worktrees), `git worktree remove` or `prune`, and deletes of other branches on this Mac,
+   and a branch one of those deletes does not count as holding the commit. With any other git
+   command in the call (a fetch, a reset, a rebase, a commit, one the guard does not know), a
+   review branch is judged as any other branch is. So two review branches holding the same commit
+   cannot both go in one call, one holding a commit of its own waits for you, and so does one
+   whose worktree is removed in the same call as the delete. Who made the branch is not read. The
+   copy of such a branch on GitHub is judged as any other branch is.
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a

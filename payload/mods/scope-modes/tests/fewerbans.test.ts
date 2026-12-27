@@ -12,7 +12,7 @@ const REPO = `${HOME}/repo`
 const WORKTREE = `${HOME}/wt`
 const OTHER = `${HOME}/theirs`
 
-const MERGED = new Set(['shipped', 'also-shipped', 'review/12-throwaway'])
+const MERGED = new Set(['shipped', 'also-shipped', 'review/12-throwaway', 'review/14-throwaway', 'review/15-throwaway'])
 const UNKNOWN = new Set(['unreadable', 'review/11-throwaway'])
 const HELD_BY: Record<string, readonly string[] | 'checked out' | null> = {
   'review/7-a-throwaway': ['review/7-b-throwaway'],
@@ -23,6 +23,8 @@ const HELD_BY: Record<string, readonly string[] | 'checked out' | null> = {
   'review/11-throwaway': null,
   'review/12-throwaway': null,
   'review/13-throwaway': null,
+  'review/14-throwaway': 'checked out',
+  'review/15-throwaway': [],
 }
 
 const places: BranchPlace[] = []
@@ -814,6 +816,9 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
     await passes(['git branch -D review/12-throwaway'])
   })
 
+  test('one whose work is merged goes as any merged branch does, checked out or the only copy of its commit', () =>
+    passes(['git branch -D review/14-throwaway', 'git branch -D review/15-throwaway', 'git update-ref -d refs/heads/review/14-throwaway', 'git branch -D review/15-throwaway review/14-throwaway']))
+
   test('a name the command does not spell, or a repository named apart from the folder, is never asked about', async () => {
     spared.length = 0
     await refused([
@@ -851,6 +856,78 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
     expect(spared).toEqual([
       { dir: REPO, branch: 'review/5-1-throwaway', gone },
       { dir: REPO, branch: 'review/5-2-throwaway', gone },
+    ])
+  })
+
+  const DELETE = 'git branch -D review/5-1-throwaway'
+  test('any other git command in the same call turns the route off: the branch is never asked about and is judged as before', async () => {
+    spared.length = 0
+    const beside = [
+      `git fetch --prune && ${DELETE}`,
+      `git fetch -p origin; ${DELETE}`,
+      `git fetch origin && ${DELETE}`,
+      `git pull --prune && ${DELETE}`,
+      `git remote prune origin && ${DELETE}`,
+      `git remote remove origin && ${DELETE}`,
+      `git reset --hard HEAD~1 && ${DELETE}`,
+      `git -C ${REPO} reset --hard HEAD~1; ${DELETE}`,
+      `git rebase main && ${DELETE}`,
+      `git commit --amend --no-edit && ${DELETE}`,
+      `git merge --abort; ${DELETE}`,
+      `git stash drop; ${DELETE}`,
+      `git gc --prune=now && ${DELETE}`,
+      `git frobnicate && ${DELETE}`,
+      `git branch -f feature main && ${DELETE}`,
+      `git branch -M other feature && ${DELETE}`,
+      `git branch -m feature renamed && ${DELETE}`,
+      `git branch another && ${DELETE}`,
+      `git branch --list -f feature main && ${DELETE}`,
+      `${DELETE} && git branch -rd origin/feature`,
+      `${DELETE} && git branch -d -r origin/feature`,
+      `${DELETE} && git branch -D --remotes origin/feature`,
+      `${DELETE} && git update-ref -d refs/remotes/origin/feature`,
+      `${DELETE} && git update-ref -d HEAD`,
+      `git update-ref refs/heads/feature main && ${DELETE}`,
+      `git update-ref -d refs/heads/shipped refs/remotes/origin/feature; ${DELETE}`,
+      `printf 'delete refs/heads/feature\\n' | git update-ref --stdin; ${DELETE}`,
+      `git switch review/5-1-throwaway && git commit -qam probe && git switch - && ${DELETE}`,
+      `git worktree add ${HOME}/rw review/5-1-throwaway && git -C ${HOME}/rw commit -qam probe && git worktree remove ${HOME}/rw && ${DELETE}`,
+      `git worktree move ${HOME}/rw ${HOME}/rw2 && ${DELETE}`,
+      `git branch -f review/5-1-throwaway HEAD && ${DELETE}`,
+      `git push . HEAD:refs/heads/review/5-1-throwaway && ${DELETE}`,
+      `sh -c 'git fetch --prune' && ${DELETE}`,
+      `${DELETE}; bash -c "git reset --hard HEAD~1"`,
+      `git update-ref -d refs/heads/review/5-1-throwaway && git fetch --prune`,
+    ]
+    await refused(beside.map((c): [string, string] => [c, UNMERGED('review/5-1-throwaway')]))
+    expect(spared).toEqual([])
+  })
+
+  test('a plain cleanup call reads as it did: a read, a listing, a worktree removed or pruned, and other local deletes leave the route on', async () => {
+    const cleanups = [
+      `git worktree remove ${HOME}/wt-review && ${DELETE}`,
+      `git worktree remove --force ${HOME}/wt-review; ${DELETE}`,
+      `git worktree prune && ${DELETE}`,
+      `git worktree list --porcelain; ${DELETE}; git branch --list 'review/*'`,
+      `git status --short && ${DELETE} && git branch -vv`,
+      `git log --oneline -3 review/5-1-throwaway; git rev-parse review/5-1-throwaway; ${DELETE}`,
+      `git for-each-ref refs/heads/review && git branch -d review/5-1-throwaway review/5-2-throwaway`,
+      `${DELETE} && git update-ref -d refs/heads/review/5-2-throwaway`,
+      `git branch -D shipped; ${DELETE}`,
+      `${DELETE}; git branch; git branch -a; git branch --show-current; git branch -r -v`,
+      `cd ${REPO} && ${DELETE}`,
+      `echo cleaning; ls; ${DELETE} 2>&1`,
+      `sh -c 'git status' && ${DELETE}`,
+    ]
+    for (const c of cleanups) {
+      spared.length = 0
+      expect({ c, r: await bash(c) }).toEqual({ c, r: undefined })
+      expect({ c, asked: spared.map(s => s.branch).includes('review/5-1-throwaway') }).toEqual({ c, asked: true })
+    }
+    await refused([
+      [`git worktree prune && git branch -D review/10-throwaway`, ONLY_COPY('review/10-throwaway')],
+      [`git status; git branch -D review/7-a-throwaway; git branch -D review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+      [`git worktree remove ${HOME}/wt-review && git branch -D review/9-throwaway`, 'delete the branch review/9-throwaway, which a worktree still has checked out'],
     ])
   })
 })
