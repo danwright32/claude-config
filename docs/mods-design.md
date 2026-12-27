@@ -2220,7 +2220,13 @@ the ban list knowing that an action it does not name is approved.
      found" for counts as gone only when the repository itself reads, since a repository gh cannot
      see answers the same. A delete pushed to an address, or to a remote other than origin, is
      judged in the repository that remote is. A tag is not a branch. `gh pr merge --delete-branch`
-     deletes only what it merged; `gh pr close --delete-branch` is refused.
+     deletes only what it merged; `gh pr close --delete-branch` is refused. One kind of unmerged
+     branch goes (#4465, Dan on 2026-12-12: "You should be allowed to delete branches in sleep
+     mode"): a local branch whose name begins `review/` and ends `-throwaway`, the name a reviewer's
+     brief gives, once no worktree has it checked out and its last commit is on another local or
+     remote branch that the same call does not delete (`spareBranchBy` in that file). Who made it is
+     not read, since nothing records it and those two proofs already mean no commit is lost. Its
+     copy on GitHub is judged as any branch is.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`
      changes none), a service's own secret commands by any package runner, `kubectl create secret`,
      a `SecureString` parameter, a connector tool that sets or rotates one, and code that writes to

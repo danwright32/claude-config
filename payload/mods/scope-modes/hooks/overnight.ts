@@ -3,6 +3,7 @@ import { EDITORS, hasFlag, type Cmd } from './nobuild.ts'
 import { gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { connectorBan, expandCommands, ghBan, sendBan, serviceBan, withoutRedirects } from './nightbans.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
+import type { Spare } from './branchmerged.ts'
 
 /** The questions only the disk can answer. Null when it cannot be said, which refuses. */
 export type Look = {
@@ -11,6 +12,7 @@ export type Look = {
   /** Whether a folder is in a primary checkout (true) or a linked worktree (false). */
   isPrimary: (dir: string) => Promise<boolean | null>
   branchMerged: (at: BranchPlace, branch: string) => Promise<boolean | null>
+  spareBranch: (dir: string, branch: string, gone: readonly string[]) => Promise<Spare | null>
 }
 
 export type BranchPlace = { dir: string | null; repo?: string | null; remote: boolean; to?: string }
@@ -270,12 +272,29 @@ const pushRefusal = (args: readonly string[]): string | Deletes | undefined => {
 }
 const positionalsOf = (args: readonly string[]): string[] => args.filter((a, i) => !a.startsWith('-') && !PUSH_VALUED.has(args[i - 1] ?? ''))
 const UNSPELLED_BRANCH = /[$`*?[\](){}]/
-const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look): Promise<string | undefined> => {
+const REVIEW_THROWAWAY = /^review\/.*-throwaway$/
+const localDeletes = (sub: string, args: readonly string[]): string[] | undefined => {
+  if (sub === 'branch') {
+    const short = shortFlags(args)
+    const deletes = args.some(a => spells(a, ['--delete'])) || /d/i.test(short)
+    return !deletes || short.includes('r') || args.includes('--remotes') ? undefined : args.filter(a => !a.startsWith('-')).map(branchName)
+  }
+  if (sub !== 'update-ref' || !args.includes('-d')) return undefined
+  const heads = args.filter(a => a.startsWith('refs/heads/')).map(branchName)
+  return heads.length ? heads : undefined
+}
+const deleteRefusal = async (branches: readonly string[], at: BranchPlace, look: Look, gone: readonly string[] = []): Promise<string | undefined> => {
   if (!branches.length) return 'delete branches the command does not name, and whether their work is merged could not be told'
   for (const branch of branches) {
-    const merged = UNSPELLED_BRANCH.test(branch) ? null : await look.branchMerged(at, branch)
+    const spelled = !UNSPELLED_BRANCH.test(branch)
+    const spare = spelled && !at.remote && at.dir !== null && REVIEW_THROWAWAY.test(branch) ? await look.spareBranch(at.dir, branch, [...new Set([...gone, ...branches])]) : null
+    if (spare === 'spare') continue
+    const merged = spelled ? await look.branchMerged(at, branch) : null
+    if (merged) continue
+    if (spare === 'checked out') return `delete the branch ${branch}, which a worktree still has checked out`
+    if (spare === 'only copy') return `delete the branch ${branch}, whose last commit is on no other branch that stays`
     if (merged === null) return `delete the branch ${branch}, and whether its work is merged could not be told`
-    if (!merged) return `delete the branch ${branch}, whose work is not merged`
+    return `delete the branch ${branch}, whose work is not merged`
   }
   return undefined
 }
@@ -294,7 +313,7 @@ const GIT_PUTS_BACK = new Set(['checkout', 'restore', 'rm', 'mv', 'apply', 'am']
 // `envNamed`, whether the call names GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR anywhere (#3398).
 type TempReading = { temp: (w: string) => string; elsewhere: boolean; worktrees: boolean; envNamed: boolean }
 
-const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading): Promise<string | undefined> => {
+const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Look, t: TempReading, gone: readonly string[]): Promise<string | undefined> => {
   const sub = g.sub ?? ''
   const args = withoutRedirects(g.args)
   if (GIT_PUTS_BACK.has(sub) && args.some(isLessons)) return 'write to LESSONS.md'
@@ -325,16 +344,8 @@ const gitRefusal = async (g: GitRead, dir: string | null, home: string, look: Lo
     return typeof why === 'string' ? why : deleteRefusal(why.branches, { dir: place.apart ? null : place.runs, remote: true, ...(to !== undefined ? { to } : {}) }, look)
   }
   const here: BranchPlace = { dir: place.apart ? null : place.runs, remote: false }
-  if (sub === 'branch') {
-    const short = shortFlags(args)
-    const deletes = args.some(a => spells(a, ['--delete'])) || /d/i.test(short)
-    if (!deletes || short.includes('r') || args.includes('--remotes') || (await ownBranches())) return undefined
-    return deleteRefusal(args.filter(a => !a.startsWith('-')).map(branchName), here, look)
-  }
-  if (sub === 'update-ref' && args.includes('-d')) {
-    const heads = args.filter(a => a.startsWith('refs/heads/'))
-    return !heads.length || (await ownBranches()) ? undefined : deleteRefusal(heads.map(branchName), here, look)
-  }
+  const deleted = localDeletes(sub, args)
+  if (deleted) return (await ownBranches()) ? undefined : deleteRefusal(deleted, here, look, gone)
   if (sub === 'switch' || (sub === 'checkout' && checkoutMoves(args))) {
     if (throwaway) return undefined
     const untold = `run git ${sub} where it could not be told whether this is a primary checkout`
@@ -539,6 +550,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
   const temp = tempWords(call.raw)
   const worktrees = commands.some(c => c.git?.sub === 'worktree')
   const envNamed = gitEnvNamed(call.raw, [...commands])
+  const gone = commands.flatMap(c => (c.git ? (localDeletes(c.git.sub ?? '', withoutRedirects(c.git.args)) ?? []) : []))
   for (const c of commands) {
     let words = c.words
     while (['npx', 'bunx'].includes(name(words[0]))) words = words.slice(1).filter((x, i) => i > 0 || !x.startsWith('-'))
@@ -562,7 +574,7 @@ const commandsRefusal = async (commands: readonly Cmd[], from: string | null, ca
     }
     if (c.program && 'text' in c.program && c.verdict && /lessons\.md/i.test(c.program.text)) return 'write to LESSONS.md'
     if (c.git) {
-      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed })
+      const why = await gitRefusal(c.git, dir, call.home, look, { temp, elsewhere: gitElsewhere(c.words, c.git, envNamed, call.raw), worktrees, envNamed }, gone)
       if (why) return why
       continue
     }

@@ -12,16 +12,33 @@ const REPO = `${HOME}/repo`
 const WORKTREE = `${HOME}/wt`
 const OTHER = `${HOME}/theirs`
 
-const MERGED = new Set(['shipped', 'also-shipped'])
-const UNKNOWN = new Set(['unreadable'])
+const MERGED = new Set(['shipped', 'also-shipped', 'review/12-throwaway'])
+const UNKNOWN = new Set(['unreadable', 'review/11-throwaway'])
+const HELD_BY: Record<string, readonly string[] | 'checked out' | null> = {
+  'review/7-a-throwaway': ['review/7-b-throwaway'],
+  'review/7-b-throwaway': ['review/7-a-throwaway'],
+  'review/8-throwaway': ['shipped'],
+  'review/9-throwaway': 'checked out',
+  'review/10-throwaway': [],
+  'review/11-throwaway': null,
+  'review/12-throwaway': null,
+  'review/13-throwaway': null,
+}
 
 const places: BranchPlace[] = []
+const spared: { dir: string; branch: string; gone: string[] }[] = []
 const look: Look = {
   repoOf: async dir => (dir === OTHER ? 'other/x' : dir === REPO || dir === WORKTREE ? 'o/r' : null),
   isPrimary: async dir => (dir === WORKTREE ? false : dir === REPO || dir === OTHER ? true : null),
   branchMerged: async (at, branch) => {
     places.push(at)
     return at.repo === null || UNKNOWN.has(branch) ? null : MERGED.has(branch)
+  },
+  spareBranch: async (dir, branch, gone) => {
+    spared.push({ dir, branch, gone: [...gone] })
+    const held = HELD_BY[branch]
+    if (held === null || held === 'checked out') return held
+    return (held ?? ['main']).some(b => !gone.includes(b)) ? 'spare' : 'only copy'
   },
 }
 
@@ -741,4 +758,99 @@ describe('false refusals the review found, now let through (#4583)', () => {
       ['curl -X DELETE https://abc.supabase.co/auth/v1/admin/users/1', 'delete with curl'],
       ['gh auth login', 'change a secret with gh auth login'],
     ]))
+})
+
+const ONLY_COPY = (branch: string) => `delete the branch ${branch}, whose last commit is on no other branch that stays`
+const UNMERGED = (branch: string) => `delete the branch ${branch}, whose work is not merged`
+
+describe("a reviewer's throwaway branch goes overnight once no commit is lost with it (#4465)", () => {
+  test('one whose last commit is on a branch that stays is deleted, by every local spelling', () =>
+    passes([
+      'git branch -D review/5-1-throwaway',
+      'git branch -d review/5-throwaway review/5-shots-throwaway',
+      'git branch --delete --force review/5-2-throwaway',
+      'git update-ref -d refs/heads/review/5-1-throwaway',
+      `git -C ${REPO} branch -D review/5-1-throwaway`,
+      'git branch -D review/8-throwaway 2>&1',
+      'git branch -D shipped review/5-1-throwaway',
+    ]))
+
+  test('a branch holding a commit found on no other branch is never deleted', () =>
+    refused([
+      ['git branch -D review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -d review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git update-ref -d refs/heads/review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+      ['git branch -D review/5-1-throwaway review/10-throwaway', ONLY_COPY('review/10-throwaway')],
+    ]))
+
+  test('two review branches holding the same commit and deleted together are refused, in one command or across one call, and either goes alone', async () => {
+    await refused([
+      ['git branch -D review/7-a-throwaway review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+      ['git branch -D review/7-a-throwaway && git branch -D review/7-b-throwaway', ONLY_COPY('review/7-a-throwaway')],
+      ['git branch -D review/7-b-throwaway; git update-ref -d refs/heads/review/7-a-throwaway', ONLY_COPY('review/7-b-throwaway')],
+      [`git branch -D review/7-a-throwaway\ngit -C ${REPO} branch -d review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+      [`sh -c 'git branch -D review/7-a-throwaway' && git branch -D review/7-b-throwaway`, ONLY_COPY('review/7-a-throwaway')],
+    ])
+    await passes(['git branch -D review/7-a-throwaway', 'git branch -D review/7-b-throwaway'])
+  })
+
+  test('the branch that holds its commit going in the same call leaves it the only copy', async () => {
+    await refused([
+      ['git branch -D shipped review/8-throwaway', ONLY_COPY('review/8-throwaway')],
+      ['git branch -D review/8-throwaway && git branch -D shipped', ONLY_COPY('review/8-throwaway')],
+      ['git update-ref -d refs/heads/shipped; git branch -D review/8-throwaway', ONLY_COPY('review/8-throwaway')],
+    ])
+    await passes(['git branch -D review/8-throwaway', 'git branch -D review/8-throwaway && git branch -D also-shipped'])
+  })
+
+  test('one a worktree still has checked out is refused, in words that say so', () =>
+    refused([['git branch -D review/9-throwaway', 'delete the branch review/9-throwaway, which a worktree still has checked out']]))
+
+  test('when git cannot answer, it is refused unless its work is merged, as any branch is', async () => {
+    await refused([
+      ['git branch -D review/13-throwaway', UNMERGED('review/13-throwaway')],
+      ['git branch -D review/11-throwaway', 'delete the branch review/11-throwaway, and whether its work is merged could not be told'],
+    ])
+    await passes(['git branch -D review/12-throwaway'])
+  })
+
+  test('a name the command does not spell, or a repository named apart from the folder, is never asked about', async () => {
+    spared.length = 0
+    await refused([
+      ['git branch -D "review/$N-throwaway"', /could not be told/],
+      ['git branch -D review/*-throwaway', /could not be told/],
+      [`git --git-dir=${REPO}/.git branch -D review/5-1-throwaway`, UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('a branch on GitHub is not deleted by this route', async () => {
+    spared.length = 0
+    await refused([
+      ['git push origin --delete review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['git push origin :review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['git push origin :refs/heads/review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+      ['gh api -X DELETE repos/o/r/git/refs/heads/review/5-1-throwaway', UNMERGED('review/5-1-throwaway')],
+    ])
+    expect(spared).toEqual([])
+  })
+
+  test('every other branch delete is judged exactly as before: only a name beginning review/ and ending -throwaway is asked about', async () => {
+    spared.length = 0
+    const others = ['wip', 'review/5-1', 'throwaway', 'review-5-throwaway', 'reviews/5-throwaway', 'my/review/5-throwaway', 'review/5-throwaway-kept', 'Review/5-throwaway', 'review/5-Throwaway', 'review/5throwaway']
+    await refused(others.map((b): [string, string] => [`git branch -D ${b}`, UNMERGED(b)]))
+    await refused(others.map((b): [string, string] => [`git update-ref -d refs/heads/${b}`, UNMERGED(b)]))
+    await passes(['git branch -D -r origin/review/5-1-throwaway', 'git branch -D shipped'])
+    expect(spared).toEqual([])
+  })
+
+  test('git is asked in the folder the command runs in, about every local branch the call deletes', async () => {
+    spared.length = 0
+    await bash(`git branch -D shipped && git -C ${REPO} branch -d review/5-1-throwaway review/5-2-throwaway; git update-ref -d refs/heads/also-shipped`)
+    const gone = ['shipped', 'review/5-1-throwaway', 'review/5-2-throwaway', 'also-shipped']
+    expect(spared).toEqual([
+      { dir: REPO, branch: 'review/5-1-throwaway', gone },
+      { dir: REPO, branch: 'review/5-2-throwaway', gone },
+    ])
+  })
 })

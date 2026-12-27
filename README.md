@@ -20572,7 +20572,13 @@ is `hooks/branchmerged.ts`: its last commit is on the default branch, or is the 
 merged pull request from that branch, since a squash merge leaves no trace in git; one that cannot
 be told is refused, saying so. A branch GitHub answers "not found" for is gone only when the
 repository itself reads (a repository gh cannot see answers the same), and a delete pushed to an
-address or to a remote other than origin is judged in the repository that remote is. A merge has to
+address or to a remote other than origin is judged in the repository that remote is. A local branch
+whose name begins `review/` and ends `-throwaway` is asked about first by `spareBranchBy` in the
+same file (#4465), which only reads: `git worktree list` for a worktree that has it checked out,
+then `git for-each-ref --contains` its last commit over local and remote branches, leaving out
+every local branch the same call deletes (`localDeletes` in `hooks/overnight.ts` reads those from
+each `git branch -d` and `git update-ref -d` of the call). A read that fails or is cut short
+answers nothing, and the branch is then judged as any other is. A merge has to
 go through `gh pr merge` or the merge helper: a merge through the
 GitHub API is refused, and so is a change to a branch's protection, a ruleset, a commit status or a
 check run, since green checks rest on those. A merge is refused too where the repository it reaches
@@ -23116,7 +23122,15 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    the default branch or is the head of a merged pull request from that branch; when that cannot be
    told, the delete is refused. A branch GitHub no longer shows counts as already gone only when
    the repository itself can be read, and a delete pushed to another remote, or to an address, is
-   judged in the repository that remote is. Deleting a tag is not deleting a branch.
+   judged in the repository that remote is. Deleting a tag is not deleting a branch. A reviewer's
+   throwaway branch on this Mac goes too, merged or not, once no commit is lost with it (#4465,
+   where you said on 2026-12-12: "You should be allowed to delete branches in sleep mode"). Its
+   name begins `review/` and ends `-throwaway`, no worktree has it checked out, and its last commit
+   is on another branch, on this Mac or on a remote as this Mac last fetched it, that the same call
+   does not also delete. So two review branches holding the same commit cannot both go in one
+   call, one holding a commit of its own waits for you, and so does one whose worktree is removed
+   in the same call as the delete. Who made the branch is not read. The copy of such a branch on
+   GitHub is judged as any other branch is.
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
