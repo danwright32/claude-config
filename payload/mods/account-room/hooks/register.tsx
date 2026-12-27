@@ -25,8 +25,7 @@ import type { MacFile } from './store.ts'
 //   login file still names that account afterwards. The session's account is read at its start and
 //   moved when mod-kit raises a login (a /login here, or one made elsewhere and seen at the next
 //   prompt, #1235, L175), or when that later look finds another. Figures go to this Mac's readings
-//   file in the private readings repository on GitHub (#750), rewritten only when a figure moved
-//   or its newest reading is over 10 minutes old.
+//   file in the private readings repository on GitHub (#750).
 // - When this account reaches 95% on the 5 hour limit or 90% weekly, a boxed card in the band names
 //   the account with the most room, from every Mac's readings, with Switch and Dismiss.
 // - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then

@@ -545,8 +545,6 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     open.boardReadAgain()
     #expect(open.saysNotSavedUnder == ["Personal"], "the window drawn again after the board was read no longer says Personal's switch could not be saved")
     #expect(open.isOn("Personal") == false, "Personal's switch moved when the window was drawn again")
-    // The app's own redraw cannot run in these tests, so its source is held to the same rule: it
-    // hands the window the words as they are, and only a press and the window closing change them.
     let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
     let touching = try String(contentsOf: wiring, encoding: .utf8).components(separatedBy: "\n")
       .filter { $0.contains("settings.unsaved") }.map { $0.trimmingCharacters(in: .whitespaces) }

@@ -1,4 +1,5 @@
-// The board helper's entry point: `node bin/board.ts --out <board.json> --board-version <n> --repo <owner/name>`.
+// The board helper's entry point: `node bin/board.ts --out <board.json> --board-version <n> --repo <owner/name>`,
+// with `--rename <account key> --name <new name>` or `--delete <account key>` for a change to save first.
 // It builds the real collaborators (gh through a child process, the disk, the clock, mod-kit's
 // readAccount) and runs one figures run of bin/board-core.ts, which takes every one of them.
 //
@@ -75,7 +76,7 @@ const argsOf = argv => {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i]
     const value = argv[i + 1]
-    if (!flag.startsWith('--') || ![...REQUIRED, ...EDITS].includes(flag.slice(2)) || value === undefined || flag.slice(2) in out) return `the arguments ${JSON.stringify(argv)} are not --out <path> --board-version <n> --repo <owner/name>`
+    if (!flag.startsWith('--') || ![...REQUIRED, ...EDITS].includes(flag.slice(2)) || value === undefined || flag.slice(2) in out) return `the arguments ${JSON.stringify(argv)} are not --out <path> --board-version <n> --repo <owner/name>, with --rename <account key> --name <new name> or --delete <account key> for a change`
     out[flag.slice(2)] = value
   }
   if (!out.out || !out['board-version'] || !out.repo) return 'each of --out, --board-version and --repo is needed'

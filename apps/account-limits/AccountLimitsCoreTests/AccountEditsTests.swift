@@ -48,6 +48,12 @@ import Testing
     #expect(shown?.canSave == false)
   }
 
+  @Test(arguments: ["Work @ Acme", "me@home"])
+  func aNameThatOnlyHoldsAnAtSignIsTheAccountsOwnAndStartsInTheField(name: String) {
+    let start = Self.after([.renameChosen(account: "key-Studio", name: name)]).editing
+    #expect(Self.model(start).rows[1].renaming?.text == name)
+  }
+
   @Test func aBlankNameIsNotSavedAndAnUnchangedOneClosesTheFieldAskingForNothing() {
     let blank = Self.after([.renameChosen(account: "key-Studio", name: "Studio"), .typed("   "), .saveChosen])
     #expect(blank.asked.isEmpty)
@@ -164,6 +170,7 @@ import Testing
 
   @MainActor
   @Test func theMenuIsAMacMenuWhoseItemsSayWhatWasChosenWithDeleteInRed() throws {
+    _ = NSApplication.shared
     var chosen: [AccountMenuItem] = []
     let menu = AccountMenu(canDelete: true) { chosen.append($0) }
     #expect(menu.items.map(\.title) == ["Rename\u{2026}", "Delete\u{2026}"])

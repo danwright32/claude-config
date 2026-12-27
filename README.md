@@ -18160,7 +18160,9 @@ next sync, and one that looks like an email address is refused, because that fil
 delete asks first, naming the account, and is refused for the account in use on that Mac. It is
 kept as a time in `readings/.deleted-<Mac>.json` in the private readings repository, one file per
 Mac that only that Mac writes. An account last seen at or before that time is on no surface of
-either Mac, and one signed in to since, on either Mac, is back. No reading is removed. The helper's
+either Mac, and one signed in to since, on either Mac, is back. A Mac still signed in to the
+account when the other one deletes it goes on showing it, and its next recorded use there is a
+later sighting, which brings the account back on both. No reading is removed. The helper's
 exit code says what became of the change: 0, 3 and 8 mean it was saved (8 with the board not
 written, so the app runs the helper once more), and 7 that the name looked like an email address.
 The app takes anything else as not saved and says so, keeping what was typed or asked. That
@@ -21310,10 +21312,12 @@ transcript the kind as given, its percent used and its reset in the Mac's time (
 Claude Code handed this session a limit it does not show yet: ..."), and files nothing of it
 (#4404). A limit missing its kind name or a numeric share is skipped without a word, as the 5 hour
 and week readings skip one. Each Mac
-writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
+writes only its own files, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
-file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
-or its newest reading is over 10 minutes old; it reads every Mac's only while the card is up,
+file's sha so a stale write is refused, never forced), and only when a figure the card shows moved,
+the account last seen is another one or its newest reading is over 10 minutes old. The accounts
+deleted on a Mac are in its own `readings/.deleted-<LocalHostName>.json` beside it (#5849). The mod
+reads every Mac's files only while the card is up,
 keeping a good read for a minute, and keeps one figure per account and window: the one read later,
 whatever the figures say, and only two read at the same instant are judged by what they hold (the
 later reset, then the higher use; #3979, replacing #848). The readings file is version 2. A version

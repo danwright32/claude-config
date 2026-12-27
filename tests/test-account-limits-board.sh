@@ -226,7 +226,6 @@ same "and the board there is left as it was" "$before" "$(cat "$OUT")"
 out="$(helper --out relative.json --board-version 1 --repo test-owner/readings)"; rc=$?
 exits "an output path that is not absolute is refused" 2 "$rc" "$out"
 
-# 8b. A rename and a delete, as the app asks for them: saved, and on the board the same run writes.
 cat > "$WORK/bin/scutil" <<'SCUTIL'
 #!/usr/bin/env bash
 [ "$*" = "--get LocalHostName" ] && echo mac-one

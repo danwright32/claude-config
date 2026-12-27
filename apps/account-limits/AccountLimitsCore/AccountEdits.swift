@@ -274,7 +274,7 @@ extension SettingsWords {
   static func fieldName(_ account: String) -> String { "New name for \(account)" }
   static func moreName(_ account: String, canDelete: Bool) -> String { canDelete ? "Rename or delete \(account)" : "Rename \(account)" }
 
-  static func ownName(shownAs name: String) -> String { name.contains("@") ? "" : name }
+  static func ownName(shownAs name: String) -> String { name.contains(/[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+/) ? "" : name }
 
   static func underWay(_ what: String, since: Int64, now: Int64) -> String {
     let seconds = (now - since) / 1_000
