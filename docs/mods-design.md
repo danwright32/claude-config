@@ -5149,14 +5149,16 @@ byte copy in the design round guard's tests.
 - **The guard's rows** (`design-round-guard/tests/run-forms.test.ts`): every listed form, typed
   around a script that writes a screen file, is held. On main 214 of the 1,819 ran unasked.
 - **The reader's rows** (mod-kit's `tests/run-forms.test.ts`): the reader names the script where
-  it stands for 1,586 forms (a shell's script, a file run by its own name, a file sourced), says
-  it cannot read what runs for 75, and shows neither for 158, which the test lists by name so a
-  form joining or leaving them fails it. Those 158 are the forms only the guard reads: loops,
-  which the guard fills, the wrong placings of the list above, and the words and feeds below.
-  That list is not signed off. Making the reader name them was asked for and stopped at the
-  first kind: 31 of the 158 are a command that is no shell and no interpreter behind `noglob`,
-  `nocorrect`, `-` or `coproc`, which the reader leaves as the program it was on purpose
-  (#3496, a question still open for Dan, pinned by a row of mod-kit's).
+  it stands for 1,586 forms (a shell's script, a file run by its own name, a file sourced) and
+  says it cannot read what runs for 75. The other 158 it leaves to the guard.
+- **The forms left to the guard** (`tests/run-forms-left.ts`, with a byte copy in the guard's
+  tests): those 158, each kind with its reason. A row of the guard's asserts it holds every one,
+  and mod-kit's row asserts they are exactly the forms the reader leaves, so one joining or
+  leaving them fails a test. 31 are a command that is no shell and no interpreter behind
+  `noglob`, `nocorrect`, `-` or `coproc`, which the reader leaves as the program it was on
+  purpose (#3496, a question still open for Dan, pinned by a row of mod-kit's). The other 127
+  have no decision against them and are a follow-up for the reader: 43 placings, 36 loops, 30
+  feeds, 8 startup files, 7 behind `builtin` or `emulate`, 3 run by `find` or `xargs`.
 
 **How the guard holds what the reader does not show** (rules.ts `scriptsRunIn`). Each is an
 added reading, so a script found this way is judged for what it writes and never lets a line run.
