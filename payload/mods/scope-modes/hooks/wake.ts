@@ -148,7 +148,7 @@ export const othersSaid = (t: { open: number; closed: number; unknown?: string }
   return parts.join(' ')
 }
 
-export const MORNING_UNANSWERED = `This session's morning is not finished: a question it asked came back unanswered (dismissed, closed by itself or refused), or its turn ended first. Before anything else, finish it from the morning turn above. Put to Dan again only what that turn left unanswered or had still to ask him: for rows of the morning's one picker, call ${MORNING_TOOL} again with the rows still open and ask with the input it hands back, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.`
+export const MORNING_UNANSWERED = `This session's morning is not finished: a question it asked came back unanswered (dismissed, closed by itself or refused), or its turn ended first. Before anything else, finish it from the morning turn above. Put to Dan again only what that turn left unanswered or had still to ask him: for rows of the morning's own pickers, call ${MORNING_TOOL} with nothing in it and ask with the input it hands back, one picker after another until none is left, and for a question asked alone, ask it again in its own AskUserQuestion picker. Where that turn listed proposed issues, file each one worth filing that is neither filed nor named as left unfiled, as it said.`
 
 /** Asked once a night per session, of a message from Dan in the daytime while asleep (#837, decision 9). */
 export const awakeAsk = (when: string) =>
@@ -273,8 +273,6 @@ export const morningPrompt = (o: {
   lead?: string
   uncheckedHeld?: boolean
   summaryLater?: boolean
-  /** This session's report's name without .md (#1287), which a page of the night's results is titled. */
-  reportName?: string
   filed?: readonly FiledProposal[]
   notFiled?: readonly NotFiled[]
   elsewhere?: number
@@ -322,8 +320,6 @@ export const morningPrompt = (o: {
   // the session is awake (#4384). An earlier night offered later is no wake.
   if (o.lead === undefined) out.push(firstLineAsk(o.worker, asksAny))
   if (o.lead === undefined && o.worker) out.push(SUMMARISE)
-  // One name for every sleep output, text and page alike (#1287).
-  if (o.reportName) out.push(`If you publish a page of the night's results for Dan, title it "${o.reportName}", the name of this session's report.`)
   // What this session held instead of handing it to Dan while he slept (#1284), delivered now.
   const held = heldAtWake(o.held ?? [])
   if (held) out.push(held)
@@ -336,7 +332,7 @@ export const morningPrompt = (o: {
     out.push(`The night's notes could not be read (${o.unread}), so any question this session noted for Dan is not listed here: read those the night's report${o.reportAt ? ` at ${o.reportAt}` : ''} lists under Questions for you as asked in this session's folder. ${ONLY_HIS} Each one asked is an AskUserQuestion picker of its own. ${notesAreData("The report's Questions for you")}`)
   if (questions.length) {
     out.push(
-      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s one picker (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices that needs him is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after the one picker, offering the choices given with it word for word (the ones the bedtime picker showed; one noted with no choices is offered the choices its answer needs, and its picker says none were given), its question beginning with its number ("3.1 " and on). One that needs nothing of him, however many choices it has, is a row with "answer", the one you settle on. Either way the answer is recorded, as his or as settled without asking him, and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is still given to that tool, with the noted choice that fits what happened as its answer, and you tell Dan what settled it, since only that answer is recorded.',
+      'Questions for Dan noted overnight that this session asks, numbered 3.n in the block below: each noted with two choices is a row of this morning\'s pickers (below), where a tick records one of its choices and no tick the other, word for word; one noted with more or fewer than two choices that needs him is named in that tool\'s "alone" and put to him in its own AskUserQuestion picker after those, offering the choices given with it word for word (the ones the bedtime picker showed; one noted with no choices is offered the choices its answer needs, and its picker says none were given), its question beginning with its number ("3.1 " and on). One that needs nothing of him, however many choices it has, is a row with "answer", the one you settle on. Either way the answer is recorded, as his or as settled without asking him, and no later morning puts it to him again. Sleep mode posts each answer to a question naming its issue on that issue and checks it off there itself: never post it again, and never pass it to another session; one naming no issue is recorded, so no later morning asks it. Before asking one, check it is still open: one settled since (its pull request merged, its decision recorded) is still given to that tool, with the noted choice that fits what happened as its answer, and you tell Dan what settled it, since only that answer is recorded.',
     )
     data.push(...questions.map((q, k) => `${questionRow(q, k)} ${placeOf(q)}${q.text}${q.unchecked ? ` (${q.unchecked})` : ''}${q.options?.length ? ` (choices: ${q.options.join(' / ')})` : ' (noted with no choices)'}`))
   }
@@ -348,7 +344,7 @@ export const morningPrompt = (o: {
     data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
-    out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. " + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
+    out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. " + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   if (o.needsUnread !== undefined)
@@ -356,7 +352,7 @@ export const morningPrompt = (o: {
       `What the night's report says needs Dan could not be read here (${o.needsUnread.why}), so none of it is listed: go through every row ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} lists under ${o.needsUnread.withLook ? 'Needs a look and Parked and failed' : "Parked and failed for this session's own work"}. ${ONLY_HIS} Each one asked is an AskUserQuestion picker of its own, rows in the same words together in one that says how many there are. ${notesAreData("The report's rows")}`,
     )
   if (look.length) {
-    out.push("What the night's report lists under Needs a look, numbered 7.n in the block below with rows of one kind together: each 7.n is a row of this morning's one picker (below), saying in plain words what it is and what a tick does about it (look into it now, or file an issue for it: say which), where no tick leaves it as nothing needed; a 7.n holding several rows (7.n.1, 7.n.2 and on) is one row that says how many rows it holds and what they share, never one row each.")
+    out.push("What the night's report lists under Needs a look, numbered 7.n in the block below with rows of one kind together: each 7.n is a row of this morning's pickers (below), saying in plain words what it is and what a tick does about it (look into it now, or file an issue for it: say which), where no tick leaves it as nothing needed; a 7.n holding several rows (7.n.1, 7.n.2 and on) is one row that says how many rows it holds and what they share, never one row each.")
     lookKinds(look).forEach((rows, k) => {
       if (rows.length === 1) data.push(`7.${k + 1} ${rows[0]}`)
       else data.push(`7.${k + 1} ${rows.length} rows of one kind: ${lookKind(rows[0] ?? '')}`, ...rows.map((t, i) => `7.${k + 1}.${i + 1} ${t}`))
@@ -365,11 +361,11 @@ export const morningPrompt = (o: {
   if (o.needsUnfinished)
     out.push(`The night's report was not finished at wake, so Needs a look may lack what only the end of the night shows (a session that ended unexpectedly, what GitHub shows done): read Needs a look in ${o.reportAt ? `the report at ${o.reportAt}` : "this session's report"} too, and go through any row not listed here. ${ONLY_HIS} Each one asked is a picker of its own.`)
   if (parked.length) {
-    out.push("What the night's report lists under Parked and failed that this session hands over (its own, and in the session that ended sleep those of sessions since closed), numbered 8.n in the block below: each is a row of this morning's one picker (below), saying what was set aside or failed and why, and what a tick does about it (pick it up now, or file an issue for it: say which), where no tick leaves it; rows in the same words are one 8.n that says how many there are, one row, never one row each.")
+    out.push("What the night's report lists under Parked and failed that this session hands over (its own, and in the session that ended sleep those of sessions since closed), numbered 8.n in the block below: each is a row of this morning's pickers (below), saying what was set aside or failed and why, and what a tick does about it (pick it up now, or file an issue for it: say which), where no tick leaves it; rows in the same words are one 8.n that says how many there are, one row, never one row each. One where a tick would only pick it up now, and what it waits on has not happened yet, is not asked: give it \"waitsOn\", what that is, and no reason in \"needs\". The tool leaves such rows out of the pickers and shows them to Dan in one line itself.")
     data.push(...sameRows(parked).map((g, k) => `8.${k + 1} ${g.count > 1 ? `${g.count} rows in the same words: ` : ''}${g.text}`))
   }
   if (banned.length) {
-    out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: each is a row of this morning\'s one picker (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ' + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.'))
+    out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ' + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.'))
     data.push(...banned.map((b, k) => `9.${k + 1} ${b.label}. The call refused: ${b.call}`))
   }
   // Rows a fact settled are said with the fact, never asked (#4561).
@@ -392,28 +388,19 @@ export const morningPrompt = (o: {
     )
     data.push(...[...waitsIn].map(([at, n], k) => `12.${k + 1} ${at}: ${n} question${n === 1 ? '' : 's'}`))
   }
-  // Dan no longer reads the report (#4613), so the session that ended the night judges it for him.
-  // The report's rows this session hands over are already above; what else in it needs him is asked
-  // after the one picker, since that tool takes only the rows this morning offered. Which of the
-  // report's other parts need him is left to this judgment: no rule here decides it.
   if (o.judge !== undefined && 'path' in o.judge)
     out.push(
-      `${JUDGE_OPENING}: before the one picker, ${READ_REPORT(o.judge.path)}, all of it (in parts, with offset, where it is long). Whatever of its Needs a look and Parked and failed rows this session hands over is numbered in this prompt already. Put to Dan anything else in it that needs him, such as a session or claim that went quiet, a limit reached, an overnight check that failed or did not run, or work that stopped partway, each in its own AskUserQuestion picker after the one picker, saying in plain words what it is and what each answer does (look into it now, file an issue for it, or leave it), or as a manual steps card item where it is a step only he can take. ${ONLY_HIS} What needs nothing done is not mentioned, a night where nothing in it needed acting on adds nothing, and never tell him the report exists, where it is, or that you read it. ${notesAreData("The night's report's lines")}`,
+      `${JUDGE_OPENING}: before this morning's pickers, ${READ_REPORT(o.judge.path)}, all of it (in parts, with offset, where it is long). Whatever of its Needs a look and Parked and failed rows this session hands over is numbered in this prompt already. Put to Dan anything else in it that needs him, such as a session or claim that went quiet, a limit reached, an overnight check that failed or did not run, or work that stopped partway, each in its own AskUserQuestion picker after them, saying in plain words what it is and what each answer does (look into it now, file an issue for it, or leave it), or as a manual steps card item where it is a step only he can take. ${ONLY_HIS} What needs nothing done is not mentioned, a night where nothing in it needed acting on adds nothing, and never tell him the report exists, where it is, or that you read it. ${notesAreData("The night's report's lines")}`,
     )
   else if (o.judge !== undefined)
     out.push(`The night's report could not be read (${o.judge.unread}), so nothing in it beyond the rows in this prompt was judged for Dan: tell him so in one line.`)
-  // Every row that needs Dan is asked in one call, which the tool builds (#4561).
-  if (rowsAsked || guardOwed > 0)
+  if (rowsAsked)
     out.push(
-      `This morning's one picker: every row above that needs Dan is asked in ONE AskUserQuestion call, never a picker a row, and every other row is settled on your recommendation.${o.summaryLater ? '' : ' First tell him the night in a short summary.'} ${
-        guardOwed > 0
-          ? `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: first call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and pass what it answers as "beside" to the tool below, unchanged, in place of asking it by itself. `
-          : ''
-      }${
-        rowsAsked
-          ? `Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records).`
-          : `Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows" as an empty list and that "beside".`
-      } Where a row is left to ask, it hands back the exact input to ask him with: send that and nothing else. Rows that do not fit are put on a page it writes: open the page for him as it says, and when he pastes his selection call the tool again with "pasted". Only his choice in a dialog acts on a row asked, and one he leaves unticked is left.`,
+      `This morning's pickers: every row above that needs Dan is asked in AskUserQuestion pickers of one question each, rows of a kind together as tick boxes, one picker after another, and every other row is settled on your recommendation.${o.summaryLater ? '' : ' First tell him the night in a short summary in the chat.'} Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records). Where a row is left to ask, it hands back the exact input of the first picker: send that and nothing else, and each answer of his hands you the next. Ask them all before you start on what he ticked. Only his choice in a dialog acts on a row asked, and one he leaves unticked is left. Nothing else about the night is written for him to read.`,
+    )
+  if (guardOwed > 0)
+    out.push(
+      `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: ${rowsAsked ? "after this morning's pickers" : 'after a short summary of the night in the chat'}, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back.`,
     )
   const KEEP =
     'Everything from the night that Dan has to answer, decide or approve is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.'

@@ -174,7 +174,7 @@ test('a night with a quiet session and a limit reached gives both a row of the m
   const m = morningOf(both.w)[0] as string
   expect(m).toContain('7.1 Session s2 ended unexpectedly: it never wrote a note.')
   expect(m).toContain('7.2 Limit reached overnight: 5 hour limit at 100% (s1 at 3:10 AM ET).')
-  expect(m).toContain("This morning's one picker")
+  expect(m).toContain("This morning's pickers")
 })
 test('a night with neither puts nothing to Dan at wake: no row and no picker of its own (#4613)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'] }) } })
@@ -182,7 +182,7 @@ test('a night with neither puts nothing to Dan at wake: no row and no picker of 
   await command($ as never, 'wake')
   await clock.settle()
   const m = morningOf(w)[0] as string
-  expect(m).not.toMatch(/\n7\.\d|Needs a look, numbered|This morning's one picker/)
+  expect(m).not.toMatch(/\n7\.\d|Needs a look, numbered|This morning's pickers/)
 })
 
 test('a worker that closed overnight is said, what of its night needs Dan is put to him here, and the open ones put their own morning (#837, #1285)', withDeps, async ($, on) => {
@@ -473,7 +473,7 @@ test('what the report says needs a look and what failed are rows of the morning 
   const m = morningOf(w)[0] as string
   expect(m).toContain('7.1 Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"')
   expect(m).toContain('7.2 Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET')
-  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: each 7\.n is a row of this morning's one picker \(below\)/)
+  expect(m).toMatch(/What the night's report lists under Needs a look, numbered 7\.n in the block below with rows of one kind together: each 7\.n is a row of this morning's pickers \(below\)/)
   // Its own failure, and one of a session that has closed in its repository; never one of a session still open.
   expect(m).toContain('8.1 Failed a repo not named: the auto mode classifier refused Bash: it gave no reason')
   expect(m).toContain('8.2 Parked o/r#30 (branch fix-30): two hours with no fix')
@@ -542,7 +542,7 @@ test('an action Dan bans while he sleeps, refused overnight, is a row of that se
   await clock.settle()
   expect(morningOf(w).length).toBe(1)
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's one picker \(below\), done now where Dan ticks it, or where it needs nothing of him and you recommend it/)
+  expect(m).toMatch(/refused because Dan bans it while he sleeps, numbered 9\.n in the block below: each is a row of this morning's pickers \(below\), done now where Dan ticks it, or where it needs nothing of him and you recommend it/)
   expect(m).toContain('9.1 delete the branch replaced-fix, and whether its work is merged could not be told. The call refused: git push origin --delete replaced-fix')
   expect(m).toContain('9.2 run gh issue delete. The call refused: gh issue delete 44 --yes')
   expect(m).not.toContain('9.3 ')
@@ -946,7 +946,7 @@ test("Dan's answer to a question in this session's morning picker is recorded, s
   await clock.settle()
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Keep the old export flag?')
-  expect(m).toMatch(/put to him in its own AskUserQuestion picker after the one picker, [^\n]*its question beginning with its number/)
+  expect(m).toMatch(/put to him in its own AskUserQuestion picker after those, [^\n]*its question beginning with its number/)
   await call($ as never, { tool: 'AskUserQuestion', tool_use_id: 'p1', questions: [{ question: '3.1 Keep the old export flag?', header: 'Flag', multiSelect: false, options: [{ label: 'Keep it', description: 'x' }, { label: 'Drop it', description: 'y' }] }] } as never)
   const kept = w.files[answeredAt('o/r', null, 'Keep the old export flag?')]
   expect(kept).toBeDefined()
@@ -1336,14 +1336,15 @@ test('two sessions with the same name tonight get two files: a name another sess
   expect(w.files[`${REPORTS_G0}/s1.path`]).toBe(`${REPORTS_G0}/1969-12-31 repo s1 sleep report (2).md`)
 })
 
-test("at wake a per session night opens nothing and names no report, and its morning names the page after this session's own (#1287, #4613)", withDeps, async ($, on) => {
+test("at wake a per session night opens nothing and names no report, and its morning asks for no page of the night (#4613, #5123)", withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: perSession({ workers: ['s1'] }), [`${REPORTS_G0}/s1.path`]: OWN, [OWN]: '# report' } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
   expect(r.text).not.toMatch(/report is at|BBEdit|Downloads|no report of its own/)
   expect(w.opened).toEqual([])
   await clock.settle()
-  expect(morningOf(w)[0]).toContain('If you publish a page of the night\'s results for Dan, title it "1969-12-31 repo s1 sleep report", the name of this session\'s report.')
+  expect(morningOf(w)[0]).toMatch(/^Dan is up/)
+  expect(morningOf(w)[0]).not.toMatch(/publish a page|title it/)
 })
 
 test('sleep ending by itself at noon has the session that ended it deliver what it held too (#1284)', withDeps, async ($, on) => {
