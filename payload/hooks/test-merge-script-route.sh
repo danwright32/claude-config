@@ -1172,11 +1172,17 @@ done <<< "$flat_texts"
 if [ "$flat_rows" -eq 10 ]; then pass; else fail "control: $flat_rows texts were asked of mt__flat, not the 10 written"; fi
 # The empty text is no record of the list above, which read ends at its separator.
 if declare -F mt__flat >/dev/null && mt__flat "" && [ "$MT__FLAT" = "" ]; then pass; else fail "mt__flat did not make the empty text of the empty text"; fi
-# And no line of the reader's code makes them the slow way: one such line on a long text is the
-# whole cost again.
-slow_lines="$(grep -n -v -E '^[[:space:]]*#' "$HOOK_DIR/lib/merge-target.sh" | grep -F "//\$'\\n'/" | cut -c 1-80)"
+slow_lines=""; slow_homes=""
+for slow_home in merge-target.sh:mt__flat push-scope.sh:ps__flat; do
+  slow_lib="${slow_home%%:*}"
+  if grep -q "^${slow_home#*:}() {" "$HOOK_DIR/lib/$slow_lib" 2>/dev/null; then slow_homes+="$slow_lib "; fi
+  slow_in="$(grep -n -v -E '^[[:space:]]*#' "$HOOK_DIR/lib/$slow_lib" 2>/dev/null | grep -F "//\$'\\n'/" | cut -c 1-80)"
+  [ -z "$slow_in" ] || slow_lines+="lib/$slow_lib: $slow_in"$'\n'
+done
+if [ "$slow_homes" = "merge-target.sh push-scope.sh " ]; then pass
+else fail "control: the search for a pattern substitution of a newline read [$slow_homes], not both libraries the reader's code lives in, each found by the function it makes a text's newlines spaces with (mt__flat in lib/merge-target.sh, ps__flat in lib/push-scope.sh)"; fi
 if [ -z "$slow_lines" ]; then pass
-else fail "lib/merge-target.sh makes a text's newlines spaces by pattern substitution, which costs the square of a long text in bash 3.2; use mt__flat: $slow_lines"; fi
+else fail "the reader's code makes a text's newlines spaces by pattern substitution, which costs the square of a long text in bash 3.2; use ps__flat, or mt__flat in lib/merge-target.sh: $slow_lines"; fi
 slow_found="$(printf '%s\n' '  cmd="${cmd//$'"'"'\n'"'"'/ }"' | grep -n -v -E '^[[:space:]]*#' | grep -F "//\$'\\n'/" | cut -c 1-80)"
 if [ -n "$slow_found" ]; then pass
 else fail "control: the search for a pattern substitution of a newline does not find one written out"; fi

@@ -850,12 +850,6 @@ ps__crude_unread() {   # $1 = a command, or a script's text
 # and each used to read it again, and to ask python for the words of each of its commands one at a
 # time: 48 python starts for a heredoc commit then a push, in every push hook (measured 2026-10-12).
 #
-# The reading is kept in shell arrays, so it is the one thing in this file that is not pure: a
-# question asked in a command substitution reads in that subshell and keeps nothing, which costs a
-# start and never an answer. It is found by its command's whole text, compared exactly, so it can
-# never answer for another command, and dropped whenever PATH or the reader's path changes, so a
-# reader taken away (a test, a reinstall) is never answered for by the one before it.
-#
 # Each record: PS__R_DIR, the directory the cds before it moved its shell to (empty for none);
 # PS__R_TEXT, the command as written; PS__R_WORDS, its words as the shell reads them, 0x1f between;
 # PS__R_GITDIR, the directory its `git -C` options name; PS__R_CMD, the command from its own name on,
