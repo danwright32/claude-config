@@ -146,8 +146,8 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     nothing before it but cd (plain_supabase()), nothing in the command can write a file before
     that run reads it, so its `db query -f` file IS read and each statement judged, the same as
     execute_sql; L64 is why a file is read in no other command, but one whose only writes are its
-    own heredocs (the next item). A file that cannot be read
-    (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
+    own heredocs (the next item), or a run in a local test database (the last item). A file that
+    cannot be read (missing, a folder, not a regular file, not UTF-8, too large, named relative to a --workdir)
     is asked about. Such a `db push`, and such a `db query` write from a file it read, is
     Applicable, which db-write-ask.sh lets through when Dan's /db-apply Apply covers it
     (lib/db-apply-approval.py). cli_read_approval() is what
@@ -176,6 +176,9 @@ echo, a commit message, a heredoc body, `command -v psql`) is not.
     be python3 -I -c, which never puts it on the path (#2969).
   - a client run through CARRIERS (docker exec, ssh, npx, a secret runner) is read from the
     client's own name on, or from the quoted command line handed over.
+  - psql run by docker exec in a throwaway Postgres container on this Mac, since #5861: left out of
+    the findings, reads and writes alike, where lib/local-test-db.py can follow the whole command
+    and read all the run is given, its files included. Any doubt leaves it to the rules above.
 
 WHAT IT DOES NOT SEE: a script file's commands (`bash change.sh`), a client run by a name held in a
 variable, a program that opens a database itself (python, node, an ORM's own CLI), and a carrier
@@ -187,10 +190,12 @@ API (curl, a script). The setting in supabase/config.toml is never read; the she
 would apply it is asked about whatever its flags.
 """
 import contextlib
+import importlib.util
 import json
 import os
 import re
 import stat
+import types
 
 SUPABASE = "mcp__claude_ai_Supabase__"
 # Asked about whatever the call holds: its statements are not in it.
@@ -1030,8 +1035,8 @@ def _run(words, judge, sw, depth, here=None):
     return out
 
 
-def _line(command, judge, sw, depth, plain=None):
-    out = []
+def _line(command, judge, sw, depth, plain=None, cwd=""):
+    out, throwaway = [], None
     for _, text, wrapper, why, _ in sw.every_command(command):
         if why:
             # A string handed to a shell or eval that cannot be read (`eval "$RUNNER psql ..."`) is
@@ -1049,8 +1054,38 @@ def _line(command, judge, sw, depth, plain=None):
         if any(name == "command" for name, _ in passed) and re.search(r"(?:^|\s)command\s+-[A-Za-z]*[vV]", text):
             continue
         here = plain[0] if plain is not None and depth == 0 and text == plain[1] else None
-        out.extend(_run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here))
+        found = _run(sw.command_words(strip_redirects(rest)), judge, sw, depth, here)
+        if found and depth == 0 and not wrapper and "docker" in text:
+            if throwaway is None:
+                throwaway = _throwaway_runs(command, sw, cwd)
+            if LOOP_BODY.sub("", text.strip()) in throwaway:
+                continue
+        out.extend(found)
     return out
+
+
+LOOP_BODY = re.compile(r"\Ado\s+")
+_containers = []
+
+
+def _local_test_db():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local-test-db.py")
+    spec = importlib.util.spec_from_file_location("local_test_db", path)
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    return lib
+
+
+def _throwaway_runs(command, sw, cwd):
+    try:
+        lib = _local_test_db()
+        if not _containers:
+            _containers.append(lib.Containers())
+        reader = types.SimpleNamespace(expand=_script_expand, name_ok=_script_name_ok, read_file=read_statement_file,
+                                       strip_redirects=strip_redirects, psql=PSQL)
+        return lib.runs_in_throwaway(_script_tree(command, sw, cwd), reader, sw, _containers[0], cwd or "")
+    except Exception:
+        return frozenset()
 
 
 def plain_supabase(command, sw, cwd):
@@ -1926,7 +1961,7 @@ def _bash_findings(command, judge, sw, cwd):
     if scripted is not None:
         found = _scripted_findings(scripted, judge)
     else:
-        found = _line(command, judge, sw, 0, plain_supabase(command, sw, cwd))
+        found = _line(command, judge, sw, 0, plain_supabase(command, sw, cwd), cwd)
     if read_crudely(command, sw, cwd):
         found = list(found) + [(UNTOLD, None)]
     return found

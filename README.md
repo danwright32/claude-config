@@ -14076,7 +14076,7 @@ command alone in its call, with only the options it knows. It stays silent, so a
 and a command it cannot read. It still asks about creating a Supabase project or branch or bringing a
 paused one back (each is billed), about deploying a function with its
 sign in check off or from a shell, about a connector statement it cannot read, about a run sent to a database by its address (`--db-url`), and about every other
-database. A question about a command names every
+database but a local test database (last part of this section). A question about a command names every
 write in it, those the answer covers included. `DB_STANDING_OFF=1` turns the exception off for one run. The rest of this section is what
 happens without it.
 
@@ -14155,7 +14155,8 @@ the statement and the project named) for:
 - anything it cannot classify: a missing or non text query, a payload it cannot read whose text names
   one of these tools, or `lib/sql-read-only.py` failing to load (then a select is asked about too). For
   a shell client that also means statements in a file or on its input (`-f`, a pipe, a heredoc; the
-  file is never read, since the same command can write it first), an option it does not know, a shell
+  file is not read, since the same command can write it first; a local test database, below, is the
+  exception), an option it does not know, a shell
   variable or a psql variable in a statement, and `lib/db-write-calls.py` or `lib/shell-words.py`
   failing to load. It is registered with `onFailure: "block"`, so a crash or a timeout refuses the call
   rather than letting a write through unasked.
@@ -14361,6 +14362,36 @@ The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
 The repository lines of `environment` are written there by `hooks/lib/automode_environment.py`
 ("The repository lines are written from GitHub, and a line that goes wrong is said", below).
+
+### A local test database is not asked about
+
+Since #5861 (Dan's pick, 2026-12-27: "Stop asking for reads and writes"), `psql` run by `docker exec` in a
+throwaway Postgres container on this Mac passes with no question, reads and writes alike. An agent
+testing a migration had been stopped for each file of SQL it ran there. The hook says nothing for such
+a call, so auto mode's own check still decides. `hooks/lib/local-test-db.py` decides, and every doubt
+leaves the call to the rules above:
+
+- **Throwaway, by what Docker says of the container and never by its name.** `docker inspect` must show
+  a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
+  it), a network of its own, no privileged mode, and no setting that aims `psql` at another host. The
+  Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
+  only when a command holds such a run, and gets 2 seconds to answer.
+- **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
+  knows, no host but the container's own, and a plain database name.
+- **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac
+  sent to its input. The command is followed step by step (folders, variables, loops, the files its
+  heredocs write), so the text judged is the text that runs. A file asks once a program that may have
+  changed it has run earlier in the command. A pipe, and a file inside the container, always ask.
+- **Nothing in it reaches out or runs a program:** `\connect`, `\!`, `\i`, `copy ... program`, `dblink`,
+  a foreign server, a web request, a subscription, a server setting, an untrusted language. A word on
+  that list asks even where it is harmless, such as a query that looks for the `dblink` extension.
+
+What this cannot see: SQL that builds such a name from pieces, and a function already in the test
+database that reaches out when it is called.
+
+Of 62 database commands recorded from builders on the work MacBook, the hook asked about 45 before and
+32 after (2026-12-27). Some of the 32 name files since deleted, which ask because they cannot be read,
+so the figure is high. Suite: `test-db-write-ask-local-container.sh`.
 
 ## Connector deletes and live changes ask Dan first
 

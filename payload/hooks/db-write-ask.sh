@@ -50,6 +50,8 @@
 #     and python3 missing from PATH (asked the same way, naming python3). For a shell client it
 #     also covers statements in a file or on its input, an option it does not know, a shell
 #     variable in a statement, and lib/db-write-calls.py or lib/shell-words.py failing to load.
+#     psql run in a throwaway Postgres container on this Mac is the exception, since #5861
+#     (lib/local-test-db.py; README, "A local test database is not asked about").
 #     The registration carries onFailure block, so a crash or a timeout refuses the call rather than
 #     letting a write through unasked.
 #
