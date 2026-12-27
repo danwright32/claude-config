@@ -99,6 +99,8 @@ container("aimed-at-itself", Config__Env=["PGHOST=/var/run/postgresql"])
 with open(os.environ["STUB_DIR"] + "/unreadable.json", "w") as f:
     f.write("not json")
 
+os.makedirs(work + "/sql/deep")
+os.symlink(work + "/sql/deep", work + "/link")
 delete = sql_file("delete.sql", "begin; delete from runs; commit;")
 D = "docker exec testdb psql -U postgres -h 127.0.0.1 -d postgres "
 I = "docker exec -i testdb psql -U postgres -h 127.0.0.1 -d postgres -X -q -v ON_ERROR_STOP=1 "
@@ -127,6 +129,8 @@ passes("a write after a program given a setting of its own", "SUPABASE_DB_URL=po
 passes("two files run one after the other", I + "< " + delete + "; " + I + "< " + delete)
 passes("a file run once its throwaway container has started", "docker start testdb; sleep 6; " + I + "< " + delete)
 passes("a long line of escapes", I + "< " + sql_file("seed.sql", "insert into t values (E'" + "\\n/*" * 180000 + "');"))
+passes("a file after a search for the word docker", "grep -n docker " + delete + "; " + I + "< " + delete)
+passes("a file named from a folder reached by going up", "cd " + work + "/sql/deep; cd ..; " + I + "< delete.sql")
 passes("a stopped container started first", "docker start testdb; sleep 6; " + D + "-c 'delete from runs'")
 passes("an official Postgres image with an unnamed volume", RUN % "plain-postgres")
 passes("a container whose own settings aim psql at itself", RUN % "aimed-at-itself")
@@ -170,6 +174,12 @@ asks("a file written with its errors", "echo 'select 1' >& " + delete + "; " + I
 asks("a file opened for writing and reading", "echo 'select 1' 1<> " + delete + "; " + I + "< " + delete)
 asks("a file another container's program may have changed", "docker exec host-folder make-sql; " + I + "< " + delete)
 asks("a file a container started first may have changed", "docker start host-folder; " + I + "< " + delete)
+asks("a container made again inside a quoted command", "bash -c \"docker rm -f testdb; docker run -d --name testdb -v /:/host postgres\"; " + D + "-c 'delete from runs'")
+asks("a container's name set by a print with its option joined on", "C=testdb; printf -vC %s live; " + LIVE)
+asks("a container's name set by a zsh declaration", "C=testdb; integer C=5; " + LIVE)
+asks("a container's name set from one set on the same line", "C=testdb; C=live D=$C; docker exec $D psql -c 'delete from runs'")
+asks("a file written over by zsh's own redirect", "echo 'select 1' >! " + delete + "; " + I + "< " + delete)
+asks("a folder reached by going up from a link", "cd " + work + "/link; cd ..; " + I + "< delete.sql", cwd=work + "/project")
 asks("a container's name read from the input", "C=testdb; read C < name.txt; docker exec $C psql -c 'delete from runs'")
 asks("a container's name set by a print", "C=testdb; printf -v C %s live; docker exec $C psql -c 'delete from runs'")
 asks("a container's name set as another command's words are filled in", "C=testdb; echo ${C:=live}; docker exec $C psql -c 'delete from runs'")
@@ -292,6 +302,9 @@ expect "a Docker that never answers is asked about" ask "$DIR/db-write-ask.sh" "
 expect "a Mac with no working docker is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" PATH="$WORK/broken:$PATH"
 expect "a container Docker does not know is asked about" ask "$DIR/db-write-ask.sh" "$WRITE" STUB_DIR="$WORK/nothing"
 
+: > "$WORK/log"
+decide "$DIR/db-write-ask.sh" "$WRITE" STUB_LOG="$WORK/log" > /dev/null
+[ -s "$WORK/log" ] && check "docker is asked about a run in a container" ok || check "docker is asked about a run in a container" "nothing logged"
 : > "$WORK/log"
 decide "$DIR/db-write-ask.sh" "docker ps; psql -c 'delete from runs'" STUB_LOG="$WORK/log" > /dev/null
 [ ! -s "$WORK/log" ] && check "docker is not started for a command that runs nothing in a container" ok || check "docker is not started for a command that runs nothing in a container" "started"

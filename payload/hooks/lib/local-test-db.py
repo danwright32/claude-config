@@ -17,12 +17,14 @@ EXEC_VALUED = {"-u", "--user"}
 DOCKER_KEEPING_CONTAINERS = {"exec", "ps", "inspect", "logs", "port", "version", "info", "images", "cp",
                              "start", "stop", "restart", "top", "stats"}
 DOCKER_ONLY_READS = {"ps", "inspect", "logs", "port", "version", "info", "images", "top", "stats"}
-OTHER_CONTAINER_PROGRAMS = {"podman", "nerdctl", "colima", "limactl", "orb", "orbctl"}
+CONTAINER_PROGRAM = re.compile(r"docker|podman|nerdctl|colima|limactl|\borb(?:ctl)?\b")
 CHANGES_THE_SHELL = {"export", "alias", "unalias", "source", ".", "eval", "function", "declare", "typeset",
                      "local", "readonly", "unset", "shopt", "setopt", "unsetopt", "trap", "exec", "builtin",
                      "command", "hash", "enable", "autoload", "emulate", "zmodload", "pushd", "popd", "env",
                      "read", "mapfile", "readarray", "getopts", "let", "vared", "print", "time", "noglob",
-                     "nocorrect", "repeat", "coproc", "-", "break", "continue", "return"}
+                     "nocorrect", "repeat", "coproc", "-", "break", "continue", "return",
+                     "integer", "float", "getln", "zparseopts", "zformat", "zstyle", "zstat", "strftime",
+                     "sysread", "disable", "unfunction", "unhash", "chdir"}
 SETS_A_VARIABLE = re.compile(r"\$\{[^}]*=|\$\(\(|\$\[")
 PLAIN_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+\Z|\[\Z")
 SHELL_OPTION = re.compile(r"[-+][euxo]+\Z|pipefail\Z")
@@ -233,6 +235,13 @@ class Walk:
             return os.path.realpath(name)
         return None if self.folder is None else os.path.realpath(os.path.join(self.folder, name))
 
+    def moved_to(self, name):
+        if self.folder is None and not os.path.isabs(name):
+            return None
+        joined = os.path.join(self.folder or "/", name)
+        by_name, by_link = os.path.normpath(joined), os.path.realpath(joined)
+        return by_name if os.path.isdir(by_link) and os.path.realpath(by_name) == by_link else None
+
     def run(self, nodes):
         before = None
         for node in nodes:
@@ -283,7 +292,8 @@ class Walk:
         if not words:
             self.note_files(words, redirects, heredoc)
             return True
-        if in_pipeline and self.sets_the_shell(words) or not self.shell_stays_known(words, conditional):
+        if in_pipeline and self.sets_the_shell(words) or not self.shell_stays_known(
+                words, conditional, uses_a_value="$" in raw):
             return False
         ok = False
         if "psql" in words and words[0] == "docker":
@@ -320,7 +330,7 @@ class Walk:
             self.any_file_may_have_changed = True
         return True
 
-    def shell_stays_known(self, words, conditional):
+    def shell_stays_known(self, words, conditional, uses_a_value=False):
         if self.words.ASSIGNMENT.match(words[0]):
             program = next((i for i, w in enumerate(words) if not self.words.ASSIGNMENT.match(w)), None)
             if program is not None:
@@ -329,28 +339,26 @@ class Walk:
                 name, _, value = word.partition("=")
                 if name.endswith("+") or not self.reader.name_ok(name):
                     return False
-                if conditional:
+                if conditional or uses_a_value and len(words) > 1:
                     self.env.pop(name, None)
                 else:
                     self.env[name] = value
             return True
         program = os.path.basename(words[0])
-        if program in CHANGES_THE_SHELL or program == "printf" and "-v" in words:
+        if program in CHANGES_THE_SHELL or program == "printf" and any(
+                w.startswith("-v") for w in words):
             return False
         if program == "set":
             return all(SHELL_OPTION.match(w) for w in words[1:])
         if program == "cd":
-            to = self.path(words[1]) if len(words) == 2 else None
-            self.folder = to if not conditional and to is not None and os.path.isdir(to) else None
+            self.folder = self.moved_to(words[1]) if len(words) == 2 and not conditional else None
             return True
         if program == "docker":
             return words[0] == "docker" and len(words) > 1 and words[1] in DOCKER_KEEPING_CONTAINERS
-        return not self.names_docker(words)
+        return self.only_reads(words) or not self.names_docker(words)
 
     def names_docker(self, words):
-        names = [os.path.basename(w) for w in words]
-        return "docker" in names or "docker" in names[0] or any(
-            n == "docker-compose" or n in OTHER_CONTAINER_PROGRAMS for n in names)
+        return any(CONTAINER_PROGRAM.search(w) for w in words)
 
     def note_files(self, words, redirects, heredoc, stayed_inside=False):
         outputs = [target for op, target in redirects if writes_a_file(op, target)]
@@ -359,7 +367,7 @@ class Walk:
                 op for op, _ in redirects if op in (">", ">|")]:
             texts = self.heredoc_text(heredoc)
         for target in outputs:
-            path = self.path(target)
+            path = None if target.startswith("!") else self.path(target)
             if path is None:
                 self.any_file_may_have_changed = True
             elif path != "/dev/null":
