@@ -127,9 +127,10 @@ OLD - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cov
 NEW - **One pick covers a milestone's phases.** Load `mcp__bigger-is-better__cover` with ToolSearch first, since it is not shown at the session start, then call it with `offer`, `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch that names one of those issues is then built under that offer, in any session, until its pull request merges, or until that issue's pass has gone 14 days without use, a phase not yet started included.
 
 # claude-config#4186: no bar was set for size, which logs until merges have been sized for two
-# weeks and the count is taken again (claude-config#5847).
+# weeks and the count is taken again (claude-config#5847). A size is written only while the
+# session that ran the merge is running (claude-config#5860).
 OLD The guard also writes down the size of each merged pull request beside the size the version Dan picked stated, for a job picked as asked or built while he was away too. It holds nothing for size until its bar is set (#4186).
-NEW The guard also writes down the size of each merged pull request beside the size the version Dan picked stated, for a job picked as asked or built while he was away too. It holds nothing for size: that bar only logs until merges have been sized for two weeks and the count is taken again (#5847).
+NEW The guard also writes down the size of each merged pull request beside the size the version Dan picked stated, for a job picked as asked or built while he was away too. It holds nothing for size: that bar only logs until merges have been sized for two weeks and the count is taken again (#5847). It writes the size once GitHub says the pull request merged, where that is within a day of the merge command and the session that ran the command is still running. A merge that finishes after that session has ended is not sized (#5860).
 
 OLD 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it. Do not ask the picker.
 NEW 1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it. Where the answer says his standing answer settled it, do what it says and skip the rest of this list. Otherwise do not ask the picker.

@@ -665,9 +665,10 @@ async function unreadElsewhere($: EngineInterface, key: string, subject: string)
   return whys
 }
 
-// A pass written over what the store held when it was read, and never over a live pass from Dan's
-// answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
-// with what the key held before: `replaced` where that was a live pass, `before` live or ended.
+// A pass written over what the store held when it was read, and never, when the new one is a
+// tool's, over a pass from Dan's answer that still passes (`passesNow`: live, and used within
+// `PASS_IDLE_DAYS`). It answers the pass that stands in its way, or what it wrote with what the key
+// held before: `replaced` where that was a pass that still passed, `before` live or ended.
 // `sending` is handed what the key held each time a write is about to be sent, so a caller that
 // undoes its writes knows of one the store kept and this could not read back.
 //
@@ -835,9 +836,11 @@ async function claimedOnNoBranch($: EngineInterface, main: string, agent: string
 }
 
 /**
- * The live pass a change to `subject` is made under: a claim before any other, the branch's own
- * before an issue's. A change `agent` makes in a checkout on no branch is also under the pass that
- * agent claimed for an issue of the repository. With none, whether a pass was there and has ended. A pass written for an
+ * The pass a change to `subject` is made under, one that still passes (`passesNow`): a claim
+ * before any other, the branch's own before an issue's. A change `agent` makes in a checkout on no
+ * branch is also under the pass that agent claimed for an issue of the repository. With none,
+ * whether a pass was there and has ended (`pass-ended`), or is live and has gone `PASS_IDLE_DAYS`
+ * without use (`pass-idle`), which is not returned. A pass written for an
  * exempt pairing has ended once the pairing is out of the pairings file. It throws when a stored
  * pass, or the pairings file such a pass rests on, cannot be read, which is the guard's own failure
  * and never a verdict.

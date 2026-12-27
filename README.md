@@ -22479,7 +22479,9 @@ pull request still open when its merge command returns (a merge queued, or one a
 later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, a
 minute on and then ever less often, for a day, until it is merged or closed (#5847). It is read
 by its number, and it stops waiting only once its size is written: a size that could not be
-written is tried again at the next reading. One
+written is tried again at the next reading. It is read only while the session that ran the merge
+command is running: the wait ends with that session, no size is written then, and only its
+`merge-size-waiting` line remains (#5860). One
 past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `decisions.jsonl`,
 and nothing is held for size: #4186 left that bar logging until merges have been sized for two
 weeks. Each session start in a repository lists
