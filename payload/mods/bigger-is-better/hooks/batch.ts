@@ -1,4 +1,4 @@
-import { TICK_ROWS, type MorningQuestion, type Ticks } from './mod-kit/morningpicker.ts'
+import { TICKED_ONLY, TICK_ROWS, noneLabel, plainLabel, rowsTicked, settleQuestion, type MorningQuestion, type Ticks } from './mod-kit/morningpicker.ts'
 import { bare } from './passes.ts'
 
 export const BATCH_FORMAT = 1
@@ -15,7 +15,7 @@ export const CHOOSE = 'Choose which myself'
 /** One question of the batch: its id, the wording number it stood at, the job in the offer's words and what its bigger version gets. */
 export type BatchRow = { id: string; wording: number; job: string; gets: string }
 export type LeftRows = { ids: string[]; bigger: string[] }
-export type Batch = { v: 1; id: string; at: string; session: string; form: 'ticks' | 'stated'; rows: BatchRow[]; recommended: string[]; left?: LeftRows; why: string; question: MorningQuestion }
+export type Batch = { v: 1; id: string; at: string; session: string; form: 'ticks' | 'stated'; rows: BatchRow[]; recommended: string[]; left?: LeftRows; settles?: string[]; why: string; question: MorningQuestion }
 
 // Unlike passes.ts's `clip`, it trims the space a cut leaves before the ellipsis.
 const clipEnd = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text)
@@ -38,9 +38,7 @@ const namesOf = (rows: readonly BatchRow[]): Map<string, string> => {
 // The rows in the order Dan reads them: the recommended ones first, each group in the order kept.
 const ordered = (rows: readonly BatchRow[], recommended: readonly string[]): BatchRow[] => [...rows.filter(r => recommended.includes(r.id)), ...rows.filter(r => !recommended.includes(r.id))]
 
-const builtSaid = (n: number): string => `${n} ${n === 1 ? 'job' : 'jobs'} built as you asked while you were gone`
 const keepAll = (n: number): string => `Keep all ${n} as built`
-const noneLabel = (n: number): string => `None: keep ${n === 1 ? 'it' : 'each'} as built`
 
 /** The question a batch asks, and the form it takes. */
 export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly string[], why: string, left?: LeftRows): { form: Batch['form']; question: MorningQuestion } => {
@@ -50,16 +48,16 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
   const inOrder = ordered(rows, recommended)
   const reason = bare(why)
   if (n <= TICK_ROWS) {
-    const none = { label: `${noneLabel(n)}${recommended.length ? '' : RECOMMENDED}`, description: 'No bigger version is built.' }
+    const none = { label: `${noneLabel(n, `keep ${n === 1 ? 'it' : 'each'} as built`)}${recommended.length ? '' : RECOMMENDED}`, description: 'No bigger version is built.' }
     const ticks = inOrder.map(r => ({ label: `${name(r)}${recommended.includes(r.id) ? RECOMMENDED : ''}`, description: clipEnd(`You get: ${bare(r.gets)}`, GETS_MAX) }))
     const says = recommended.length ? `tick ${listOf(inOrder.filter(r => recommended.includes(r.id)).map(name))}` : `tick None, and keep ${n === 1 ? 'it' : 'each'} as built`
     const more = left?.ids.length ?? 0
     const asks =
       left !== undefined
-        ? `${n === 1 ? '1 job' : `${n} jobs`} built as you asked while you were gone${more ? `, with ${more} more to choose after ${n === 1 ? 'it' : 'these'}` : ''}. ${n === 1 ? 'Build its bigger version next?' : 'Tick each bigger version to build next.'}`
+        ? `${n === 1 ? '1 job' : `${n} jobs`} built as you asked while you were gone${more ? `, with ${more} more to choose after ${n === 1 ? 'it' : 'these'}` : ''}. ${n === 1 ? 'Build its bigger version next?' : 'Tick each bigger version to build next. One left unticked is kept as built.'}`
         : n === 1
         ? '1 job was built as you asked while you were gone, with a bigger version on offer. Build the bigger version next?'
-        : `${n} jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next.`
+        : `${n} jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next. One left unticked is kept as built.`
     return {
       form: 'ticks',
       question: { question: [asks, '', `Recommended: ${says}. ${reason}.`].join('\n'), header: HEADER, multiSelect: n > 1, options: recommended.length ? [...ticks, none] : [none, ...ticks] },
@@ -92,9 +90,11 @@ export const batchQuestion = (rows: readonly BatchRow[], recommended: readonly s
 }
 
 /** A batch, with the question it asks. */
-export const batchOf = (x: { id: string; at: string; session: string; rows: readonly BatchRow[]; recommended: readonly string[]; why: string; left?: LeftRows }): Batch => {
-  const { form, question } = batchQuestion(x.rows, x.recommended, x.why, x.left)
-  return { v: BATCH_FORMAT, id: x.id, at: x.at, session: x.session, form, rows: [...x.rows], recommended: [...x.recommended], ...(x.left !== undefined ? { left: { ids: [...x.left.ids], bigger: [...x.left.bigger] } } : {}), why: x.why, question }
+export const batchOf = (x: { id: string; at: string; session: string; rows: readonly BatchRow[]; recommended: readonly string[]; why: string; left?: LeftRows; settles?: readonly string[] }): Batch => {
+  const { form, question: asks } = batchQuestion(x.rows, x.recommended, x.why, x.left)
+  const names = namesOf(x.rows)
+  const question = x.settles === undefined ? asks : settleQuestion(asks, x.settles.map(id => names.get(id) ?? id))
+  return { v: BATCH_FORMAT, id: x.id, at: x.at, session: x.session, form, rows: [...x.rows], recommended: [...x.recommended], ...(x.left !== undefined ? { left: { ids: [...x.left.ids], bigger: [...x.left.bigger] } } : {}), ...(x.settles !== undefined ? { settles: [...x.settles] } : {}), why: x.why, question }
 }
 
 export const namedRows = (b: Batch): { key: string; label: string }[] => {
@@ -102,21 +102,23 @@ export const namedRows = (b: Batch): { key: string; label: string }[] => {
   return ordered(b.rows, b.recommended).map(r => ({ key: r.id, label: names.get(r.id) ?? r.id }))
 }
 
-export type BatchChoice = { chose: Record<string, 'bigger' | 'keep'> } | { none: 'unanswered' | 'mixed' | 'choose' } | { none: 'typed'; words: string }
+export type BatchChoice = { chose: Record<string, 'bigger' | 'keep'> } | { none: 'unanswered' | 'choose' } | { none: 'mixed'; ticked: string[] } | { none: 'typed'; words: string }
 
 export const batchChoices = (b: Batch, ticks: Ticks): BatchChoice => {
   if (ticks.state === 'unanswered') return { none: 'unanswered' }
   if (ticks.state === 'typed') return { none: 'typed', words: ticks.words }
   const n = b.rows.length
   const all = (bigger: readonly string[]): BatchChoice => ({ chose: Object.fromEntries(b.rows.map(r => [r.id, bigger.includes(r.id) ? 'bigger' : 'keep'])) })
-  const plain = ticks.labels.map(l => (l.endsWith(RECOMMENDED) ? l.slice(0, -RECOMMENDED.length) : l))
+  if (b.settles !== undefined) return all(ticks.labels[0] === TICKED_ONLY ? b.settles : [])
+  const plain = ticks.labels.map(plainLabel)
   if (b.form === 'stated') {
     if (plain[0] === CHOOSE) return { none: 'choose' }
     return all(plain[0] === keepAll(n) ? [] : b.recommended)
   }
-  if (plain.includes(noneLabel(n))) return plain.length === 1 ? all([]) : { none: 'mixed' }
+  const { rows, mixed } = rowsTicked(ticks.labels)
   const names = namesOf(b.rows)
-  return all(b.rows.filter(r => plain.includes(names.get(r.id) ?? '')).map(r => r.id))
+  const ticked = b.rows.filter(r => rows.includes(names.get(r.id) ?? '')).map(r => r.id)
+  return mixed ? { none: 'mixed', ticked } : all(ticked)
 }
 
 const isFields = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -125,7 +127,7 @@ const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => ty
 /** A batch as it was kept, or undefined for anything that does not read as one: the question is worded again from its rows, and must be the one kept. */
 export const readBatch = (kept: unknown): Batch | undefined => {
   if (!isFields(kept) || kept.v !== BATCH_FORMAT) return undefined
-  const { id, at, session, why, rows, recommended, left } = kept
+  const { id, at, session, why, rows, recommended, left, settles } = kept
   if (typeof id !== 'string' || typeof at !== 'string' || typeof session !== 'string' || typeof why !== 'string' || !Array.isArray(rows) || !rows.length || !isIds(recommended)) return undefined
   if (left !== undefined && (!isFields(left) || !isIds(left.ids) || !isIds(left.bigger))) return undefined
   const read: BatchRow[] = []
@@ -135,6 +137,7 @@ export const readBatch = (kept: unknown): Batch | undefined => {
   }
   const ids = read.map(r => r.id)
   if (new Set(ids).size !== ids.length || !recommended.every(x => ids.includes(x))) return undefined
-  const b = batchOf({ id, at, session, rows: read, recommended, why, ...(left !== undefined ? { left: left as LeftRows } : {}) })
+  if (settles !== undefined && (!isIds(settles) || !settles.length || !settles.every(x => ids.includes(x)))) return undefined
+  const b = batchOf({ id, at, session, rows: read, recommended, why, ...(left !== undefined ? { left: left as LeftRows } : {}), ...(settles !== undefined ? { settles } : {}) })
   return b.form === kept.form && JSON.stringify(b.question) === JSON.stringify(kept.question) ? b : undefined
 }

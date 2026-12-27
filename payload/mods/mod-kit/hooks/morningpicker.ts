@@ -34,9 +34,17 @@ export const sameCall = (kept: unknown, call: Record<string, unknown>): boolean 
 export type Ticks = { state: 'unanswered' } | { state: 'picked'; labels: string[] } | { state: 'typed'; words: string }
 
 const joinedLabels = (given: string, labels: readonly string[]): string[] | undefined => {
-  for (let set = 1; set < 1 << labels.length; set++) {
-    const some = labels.filter((_, i) => (set & (1 << i)) !== 0)
-    if (some.join(', ') === given) return some
+  for (const label of labels) {
+    const quoted = JSON.stringify(label)
+    if (given === label || given === quoted) return [label]
+    for (const form of label.includes(',') ? [quoted] : [label, quoted]) {
+      if (!given.startsWith(`${form}, `)) continue
+      const rest = joinedLabels(
+        given.slice(form.length + 2),
+        labels.filter(l => l !== label),
+      )
+      if (rest !== undefined) return [label, ...rest]
+    }
   }
   return undefined
 }
@@ -47,7 +55,32 @@ export const ticksIn = (q: MorningQuestion, answers: unknown): Ticks => {
   const list = Array.isArray(given) ? given.filter((g): g is string => typeof g === 'string').map(g => g.trim()).filter(Boolean) : typeof given === 'string' && given.trim() ? [given.trim()] : []
   if (!list.length) return { state: 'unanswered' }
   const words = list.join(', ')
-  const picked = list.every(g => labels.includes(g)) ? [...new Set(list)] : list.length === 1 ? joinedLabels(list[0] ?? '', labels) : undefined
+  const whole = list.map(g => labels.find(l => g === l || g === JSON.stringify(l)))
+  const picked = whole.every(l => l !== undefined) ? [...new Set(whole)] : list.length === 1 ? joinedLabels(list[0] ?? '', labels) : undefined
   if (picked === undefined || (!q.multiSelect && picked.length !== 1)) return { state: 'typed', words }
   return { state: 'picked', labels: labels.filter(l => picked.includes(l)) }
 }
+
+const RECOMMENDED = ' (Recommended)'
+export const plainLabel = (label: string): string => (label.endsWith(RECOMMENDED) ? label.slice(0, -RECOMMENDED.length) : label)
+
+export const noneLabel = (rows: number, does: string): string => `${rows === 1 ? 'None' : 'None of these'}: ${does}`
+const isNone = (label: string): boolean => /^None(?: of these)?: /.test(label)
+
+export const rowsTicked = (labels: readonly string[]): { rows: string[]; mixed: boolean } => {
+  const rows = labels.filter(l => !isNone(l)).map(plainLabel)
+  return { rows, mixed: rows.length > 0 && rows.length < labels.length }
+}
+
+export const TICKED_ONLY = 'Only what I ticked'
+export const NONE_OF_THEM = 'None of them'
+
+export const settleQuestion = (asked: MorningQuestion, ticked: readonly string[]): MorningQuestion => ({
+  question: `You ticked None as well as the ${ticked.length === 1 ? 'row' : `${ticked.length} rows`} below, so nothing is recorded yet. Which did you mean?\n\n${ticked.join('\n')}`,
+  header: asked.header,
+  multiSelect: false,
+  options: [
+    { label: TICKED_ONLY, description: `${ticked.length === 1 ? 'The row' : 'Each row'} named above, and no other.` },
+    { label: NONE_OF_THEM, description: asked.options.find(o => isNone(o.label))?.description ?? 'None of the rows.' },
+  ],
+})

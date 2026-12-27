@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { MORNING_SOURCE, TICK_ROWS, morningId, sameCall, sameQuestion, ticksIn, type MorningCall, type MorningQuestion } from '../hooks/morningpicker.ts'
+import { MORNING_SOURCE, NONE_OF_THEM, TICKED_ONLY, TICK_ROWS, morningId, noneLabel, rowsTicked, sameCall, sameQuestion, settleQuestion, ticksIn, type MorningCall, type MorningQuestion } from '../hooks/morningpicker.ts'
+import { askFault } from '../hooks/shown.ts'
 
 const q = (question: string, labels: string[], multiSelect = true): MorningQuestion => ({ question, header: 'Morning', multiSelect, options: labels.map(label => ({ label, description: 'What it does.' })) })
 const MERGE = q('Tick the pull requests to merge.', ['3.1 Merge #41', '3.2 Merge #42', 'None: hold each one'])
@@ -15,7 +16,6 @@ test('the morning picker is told by its source, which carries its id after a col
 
 test('a question sent is the one a mod built only to the letter, with nothing beside it', () => {
   expect(sameQuestion(JSON.parse(JSON.stringify(MERGE)), MERGE)).toBe(true)
-  // The order a session writes the fields in is not a difference.
   expect(sameQuestion({ options: MERGE.options.map(o => ({ description: o.description, label: o.label })), multiSelect: true, header: 'Morning', question: MERGE.question }, MERGE)).toBe(true)
   expect(sameQuestion({ ...MERGE, question: `${MERGE.question} ` }, MERGE)).toBe(false)
   expect(sameQuestion({ ...MERGE, header: 'Merge' }, MERGE)).toBe(false)
@@ -51,6 +51,48 @@ test('what Dan ticked is read from the dialog result by whole labels, given as a
   // One label inside another is never read as both.
   expect(read('Much faster report', BIGGER)).toEqual({ state: 'picked', labels: ['Much faster report'] })
   expect(read('Faster report, Much faster report', BIGGER)).toEqual({ state: 'picked', labels: ['Faster report', 'Much faster report'] })
+})
+
+test('a ticked label the dialog put in double quotes is read as that label, alone and beside others, in whatever order they come (#5720)', () => {
+  const COMMA = '3.7 The same line height question, noted twic... (Recommended)'
+  const PLAIN = '3.8 The referral credit design: you said Skip... (Recommended)'
+  const QUOTED = '3.9 Fix "carries on" line'
+  const of = q('Tick each to have looked into now.', [COMMA, PLAIN, QUOTED, 'None of these: leave each as reported'])
+  const read = (given: unknown) => ticksIn(of, { [of.question]: given })
+  expect(read('"3.7 The same line height question, noted twic... (Recommended)", 3.8 The referral credit design: you said Skip... (Recommended)')).toEqual({ state: 'picked', labels: [COMMA, PLAIN] })
+  expect(read(`"${COMMA}"`)).toEqual({ state: 'picked', labels: [COMMA] })
+  expect(read(COMMA)).toEqual({ state: 'picked', labels: [COMMA] })
+  expect(read(`${PLAIN}, "3.9 Fix \\"carries on\\" line", "${COMMA}"`)).toEqual({ state: 'picked', labels: [COMMA, PLAIN, QUOTED] })
+  expect(read(QUOTED)).toEqual({ state: 'picked', labels: [QUOTED] })
+  expect(read([`"${COMMA}"`, PLAIN])).toEqual({ state: 'picked', labels: [COMMA, PLAIN] })
+  expect(read(`"${COMMA}", "and tell me more, please"`)).toEqual({ state: 'typed', words: `"${COMMA}", "and tell me more, please"` })
+  expect(read(`"${COMMA}", "${COMMA}"`).state).toBe('typed')
+})
+
+test('the answer that ticks none says it means none of the rows, and one given beside a tick is told from either alone (#5794)', () => {
+  expect(noneLabel(3, 'keep each as built')).toBe('None of these: keep each as built')
+  expect(noneLabel(1, 'keep it as built')).toBe('None: keep it as built')
+  const none = noneLabel(2, 'hold each one')
+  expect(rowsTicked(['3.1 Merge #41 (Recommended)', none])).toEqual({ rows: ['3.1 Merge #41'], mixed: true })
+  expect(rowsTicked([`${none} (Recommended)`])).toEqual({ rows: [], mixed: false })
+  expect(rowsTicked(['3.1 Merge #41', '3.2 Merge #42'])).toEqual({ rows: ['3.1 Merge #41', '3.2 Merge #42'], mixed: false })
+})
+
+test('a None ticked beside rows is settled by one question that names the rows and takes one answer (#5794)', () => {
+  const of = { ...MERGE, options: MERGE.options.map(o => (o.label.startsWith('None') ? { ...o, description: 'Nothing is merged.' } : o)) }
+  const settle = settleQuestion(of, ['3.1 Merge #41', '3.2 Merge #42'])
+  expect(settle).toEqual({
+    question: 'You ticked None as well as the 2 rows below, so nothing is recorded yet. Which did you mean?\n\n3.1 Merge #41\n3.2 Merge #42',
+    header: 'Morning',
+    multiSelect: false,
+    options: [
+      { label: TICKED_ONLY, description: 'Each row named above, and no other.' },
+      { label: NONE_OF_THEM, description: 'Nothing is merged.' },
+    ],
+  })
+  expect(settleQuestion(of, ['3.1 Merge #41']).question).toContain('as well as the row below')
+  expect(askFault({ questions: [settle] })).toBeUndefined()
+  expect(ticksIn(settle, { [settle.question]: `${TICKED_ONLY}, ${NONE_OF_THEM}` }).state).toBe('typed')
 })
 
 test('a question with no answer is unanswered, and words that are not its labels are words Dan typed, never a tick', () => {

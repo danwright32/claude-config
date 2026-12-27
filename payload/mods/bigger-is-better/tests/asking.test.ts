@@ -727,7 +727,7 @@ test('rule 5: a cut hook whose dialog on a question gave words Dan typed writes 
 
 const BATCH = 'mcp__bigger-is-better__batch'
 const WHY = 'Each was a small fix.'
-const KEEP_EACH = 'None: keep each as built (Recommended)'
+const KEEP_EACH = 'None of these: keep each as built (Recommended)'
 type Row = Kept & { answer?: { chose: string; session?: string } }
 const rowAt = (w: TW, id: string) => w.store[`owed:${id}`] as Row
 const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string }[]).map(o => o.label)

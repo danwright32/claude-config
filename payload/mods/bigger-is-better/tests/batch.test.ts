@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CHOOSE, LISTED_ROWS, batchChoices, batchOf, batchQuestion, readBatch, type BatchRow, type LeftRows } from '../hooks/batch.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
-import { ticksIn } from '../hooks/mod-kit/morningpicker.ts'
+import { NONE_OF_THEM, TICKED_ONLY, ticksIn } from '../hooks/mod-kit/morningpicker.ts'
 
 const row = (n: number): BatchRow => ({ id: `t${n}`, wording: 0, job: `making report ${n} faster`, gets: `report ${n} loads in 0.4 seconds` })
 const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1))
@@ -13,11 +13,11 @@ test('up to three rows are asked as tick boxes, each row an answer that says wha
   const b = batch(3)
   expect(b.form).toBe('ticks')
   expect(b.question).toEqual({
-    question: ['3 jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next.', '', 'Recommended: tick None, and keep each as built. Each was a small fix.'].join('\n'),
+    question: ['3 jobs were built as you asked while you were gone, each with a bigger version on offer. Tick each bigger version to build next. One left unticked is kept as built.', '', 'Recommended: tick None, and keep each as built. Each was a small fix.'].join('\n'),
     header: 'On return',
     multiSelect: true,
     options: [
-      { label: 'None: keep each as built (Recommended)', description: 'No bigger version is built.' },
+      { label: 'None of these: keep each as built (Recommended)', description: 'No bigger version is built.' },
       { label: 'Making report 1 faster', description: 'You get: report 1 loads in 0.4 seconds' },
       { label: 'Making report 2 faster', description: 'You get: report 2 loads in 0.4 seconds' },
       { label: 'Making report 3 faster', description: 'You get: report 3 loads in 0.4 seconds' },
@@ -28,7 +28,7 @@ test('up to three rows are asked as tick boxes, each row an answer that says wha
 
 test('the rows the session recommends come first and say so, and one row alone takes one answer', () => {
   const b = batch(3, ['t2'])
-  expect(b.question.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'Making report 1 faster', 'Making report 3 faster', 'None: keep each as built'])
+  expect(b.question.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'Making report 1 faster', 'Making report 3 faster', 'None of these: keep each as built'])
   expect(b.question.question).toContain('Recommended: tick Making report 2 faster. Each was a small fix.')
   const one = batch(1)
   expect(one.question.multiSelect).toBe(false)
@@ -40,8 +40,8 @@ test('a tick chooses the bigger version of its row and keep for every other, Non
   const b = batch(3, ['t2'])
   expect(answered(b, ['Making report 2 faster (Recommended)', 'Making report 3 faster'])).toEqual({ chose: { t1: 'keep', t2: 'bigger', t3: 'bigger' } })
   expect(answered(b, 'Making report 1 faster')).toEqual({ chose: { t1: 'bigger', t2: 'keep', t3: 'keep' } })
-  expect(answered(b, 'None: keep each as built')).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep' } })
-  expect(answered(b, ['None: keep each as built', 'Making report 1 faster'])).toEqual({ none: 'mixed' })
+  expect(answered(b, 'None of these: keep each as built')).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep' } })
+  expect(answered(b, ['None of these: keep each as built', 'Making report 1 faster'])).toEqual({ none: 'mixed', ticked: ['t1'] })
   expect(answered(b, 'You pick')).toEqual({ none: 'typed', words: 'You pick' })
   expect(answered(b, undefined)).toEqual({ none: 'unanswered' })
   expect(answered(b, [])).toEqual({ none: 'unanswered' })
@@ -83,7 +83,7 @@ test('a stated answer that recommends every bigger version names no rows kept as
 test('rows he chooses himself are asked as tick boxes that say how many come after, and a tick there chooses as any other (#5123)', () => {
   const b = batch(3, ['t2'], { ids: ['t4', 't5'], bigger: ['t5'] })
   expect(b.form).toBe('ticks')
-  expect(b.question.question.split('\n')[0]).toBe('3 jobs built as you asked while you were gone, with 2 more to choose after these. Tick each bigger version to build next.')
+  expect(b.question.question.split('\n')[0]).toBe('3 jobs built as you asked while you were gone, with 2 more to choose after these. Tick each bigger version to build next. One left unticked is kept as built.')
   expect(answered(b, 'Making report 1 faster')).toEqual({ chose: { t1: 'bigger', t2: 'keep', t3: 'keep' } })
   expect(batch(1, [], { ids: [], bigger: [] }).question.question.split('\n')[0]).toBe('1 job built as you asked while you were gone. Build its bigger version next?')
   expect(askFault({ questions: [b.question] })).toBeUndefined()
@@ -103,4 +103,16 @@ test('a batch is read back from what was kept only where it reads as one', () =>
   const b = batch(3, ['t2'])
   expect(readBatch(JSON.parse(JSON.stringify(b)))).toEqual(b)
   for (const bad of [undefined, null, {}, { ...b, v: 2 }, { ...b, rows: [] }, { ...b, rows: [{ id: 't1' }] }, { ...b, question: 'x' }, { ...b, form: 'other' }, { ...b, recommended: ['t9'] }]) expect(readBatch(bad)).toBeUndefined()
+})
+
+test('a batch settling a None ticked beside rows asks one question of two answers, and is read back as kept (#5794)', () => {
+  const b = batchOf({ ...batch(3, ['t2'], { ids: ['t4'], bigger: [] }), settles: ['t1', 't2'] })
+  expect(b.question.multiSelect).toBe(false)
+  expect(b.question.question).toContain('\n\nMaking report 1 faster\nMaking report 2 faster')
+  expect(askFault({ questions: [b.question] })).toBeUndefined()
+  expect(answered(b, TICKED_ONLY)).toEqual({ chose: { t1: 'bigger', t2: 'bigger', t3: 'keep' } })
+  expect(answered(b, NONE_OF_THEM)).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep' } })
+  expect(answered(b, 'neither')).toEqual({ none: 'typed', words: 'neither' })
+  expect(readBatch(JSON.parse(JSON.stringify(b)))).toEqual(b)
+  for (const settles of [[], ['t9'], 'x']) expect(readBatch({ ...b, settles })).toBeUndefined()
 })

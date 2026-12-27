@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CHOOSE } from '../hooks/batch.ts'
+import { NONE_OF_THEM, TICKED_ONLY } from '../hooks/mod-kit/morningpicker.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
 import { KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, said, type R, type TW } from './world.ts'
 
@@ -30,7 +31,7 @@ test('the batch tool words the keep or build bigger questions waiting here as on
   const call = callIn(made)
   expect(call.metadata).toEqual({ source: `${OWED_SOURCE}:b1` })
   expect(call.questions).toHaveLength(1)
-  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'Making the report page faster', 'Making report 3 faster', 'None: keep each as built'])
+  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Making report 2 faster (Recommended)', 'Making the report page faster', 'Making report 3 faster', 'None of these: keep each as built'])
   w.ctl.answer = 'Making report 2 faster (Recommended), Making report 3 faster'
   const told = await ask($, call)
   expect(told.deny).toBeUndefined()
@@ -56,7 +57,7 @@ test('the answer that ticks none keeps every row as built, and a turn end is hel
   expect(held.block).toContain('t1: ')
   expect(held.block).toContain('t2: ')
   const call = callIn(await batch($, { bigger: [], why: WHY }))
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   const told = await ask($, call)
   expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep', recommended: 'keep' })
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep', recommended: 'keep' })
@@ -71,7 +72,7 @@ test('words Dan typed, no answer, the dialog closing by itself and a row ticked 
     ['You decide', 'Dan typed "You decide" in place of choosing'],
     [undefined, 'Dan gave no answer'],
     ['afk', 'the dialog closed by itself'],
-    ['None: keep each as built (Recommended), Making report 2 faster', 'Dan ticked a row beside the answer that ticks none'],
+    ['None of these: keep each as built (Recommended), Making report 2 faster', 'Dan ticked None as well as Making report 2 faster'],
   ] as const) {
     w.ctl.answer = answer
     const told = await ask($, call)
@@ -85,10 +86,10 @@ test('words Dan typed, no answer, the dialog closing by itself and a row ticked 
 test('under the batch source only the call the guard handed is asked: other words, an answer filled in, a subagent and a batch never made are refused', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 2)
   const call = callIn(await batch($, { bigger: [], why: WHY }))
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   const reworded = { ...call, questions: [{ ...call.questions[0], question: 'Keep both?' }] }
   expect((await ask($, reworded)).deny).toContain('This is not the question the bigger is better guard worded for batch b1')
-  expect((await ask($, { ...call, answers: { [String(call.questions[0]?.question)]: 'None: keep each as built (Recommended)' } })).deny).toContain('without answers already filled in')
+  expect((await ask($, { ...call, answers: { [String(call.questions[0]?.question)]: 'None of these: keep each as built (Recommended)' } })).deny).toContain('without answers already filled in')
   expect((await ask($, call, { agentId: 'a1' })).deny).toContain('Only the main session asks Dan')
   expect((await ask($, { ...call, metadata: { source: `${OWED_SOURCE}:b9` } })).deny).toContain('names no question')
   expect(w.asked).toEqual([])
@@ -110,7 +111,7 @@ test('more than three rows are asked as one stated answer with every row named o
   const one = callIn(await batch($, first, 'b2'))
   expect(one.questions).toHaveLength(1)
   expect(one.questions[0]?.question).toContain('3 jobs built as you asked while you were gone, with 5 more to choose after these.')
-  expect(one.questions[0]?.options.map(o => o.label)).toEqual(['Making report 5 faster (Recommended)', 'Making the report page faster', 'Making report 2 faster', 'None: keep each as built'])
+  expect(one.questions[0]?.options.map(o => o.label)).toEqual(['Making report 5 faster (Recommended)', 'Making the report page faster', 'Making report 2 faster', 'None of these: keep each as built'])
   expect((await ask($, call)).deny).toContain('names no question')
   w.ctl.answer = 'Making report 2 faster'
   const second = await ask($, one)
@@ -118,7 +119,7 @@ test('more than three rows are asked as one stated answer with every row named o
   expect(inputIn(second)).toEqual({ bigger: [], choose: true })
   expect(said(second)).toContain('a new "why" (one line) for the rows left')
   const two = callIn(await batch($, { bigger: [], why: WHY, choose: true }, 'b3'))
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   const third = await ask($, two)
   expect(inputIn(third)).toEqual({ bigger: [], why: WHY, choose: true })
   const three = callIn(await batch($, inputIn(third), 'b4'))
@@ -150,7 +151,7 @@ test('the batch tool refuses what it cannot word: no such question waiting, an i
   w.ctl.whileOpen = () => {
     w.store['owed:t1'] = { ...(w.store['owed:t1'] as object), answer: { at: new Date(T0).toISOString(), session: 's9', chose: 'bigger', wording: 0 } }
   }
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   const told = await ask($, call)
   expect(kept(w, 't1').answer).toMatchObject({ chose: 'bigger', session: 's9' })
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep' })
@@ -168,7 +169,7 @@ test('with no keep or build bigger question waiting the batch tool says so, and 
   ])
   w.tctl.asleep = false
   const call = callIn(await batch($, { bigger: [], why: WHY }))
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   await ask($, call)
   expect((await batch($, { bigger: [], why: WHY }, 'b2')).deny).toContain('No keep or build bigger question waits on Dan here')
 })
@@ -195,11 +196,35 @@ test('a keep or build bigger question due while Dan slept is asked once, in the 
 test('a batch row whose decisions line could not be written is said as missing that line, never listed as recorded whole', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 2)
   const call = callIn(await batch($, { bigger: [], why: WHY }))
-  w.ctl.answer = 'None: keep each as built (Recommended)'
+  w.ctl.answer = 'None of these: keep each as built (Recommended)'
   w.ctl.appendFails = ['decisions.jsonl']
   const told = await ask($, call)
   expect(told.deny).toBeUndefined()
   expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
   expect(kept(w, 't2').answer).toMatchObject({ chose: 'keep' })
   expect(said(told)).toContain("Recorded on t1 and t2. The decisions.jsonl line for t1 and t2 is still missing: those answers stand in the guard's store.")
+})
+
+test('None ticked beside a job records nothing and hands back one question that settles it, whichever way he then answers (#5794)', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  const call = callIn(await batch($, { bigger: [], why: WHY, choose: true }))
+  w.ctl.answer = 'None of these: keep each as built (Recommended), Making report 2 faster'
+  const settle = callIn(await ask($, call))
+  expect(answers(w)).toEqual([])
+  expect(settle.questions[0]?.options.map(o => o.label)).toEqual([TICKED_ONLY, NONE_OF_THEM])
+  w.ctl.answer = TICKED_ONLY
+  const told = await ask($, settle)
+  expect(told.deny).toBeUndefined()
+  expect(answers(w).map(l => [l.owed, l.chose])).toEqual([
+    ['t1', 'keep'],
+    ['t2', 'bigger'],
+    ['t3', 'keep'],
+  ])
+  expect(inputIn(told)).toMatchObject({ bigger: [], choose: true })
+  const rest = callIn(await batch($, inputIn(told), 'b2'))
+  w.ctl.answer = String(rest.questions[0]?.options.slice(0, 2).map(o => o.label).join(', '))
+  const again = callIn(await ask($, rest))
+  w.ctl.answer = NONE_OF_THEM
+  await ask($, again)
+  expect(answers(w).slice(3).map(l => l.chose)).toEqual(['keep', 'keep'])
 })

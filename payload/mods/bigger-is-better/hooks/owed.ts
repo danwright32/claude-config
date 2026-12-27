@@ -2262,16 +2262,6 @@ async function recorded<R extends { readonly result?: unknown; readonly context?
 
 type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }
 
-/**
- * What the question's catch answers when the hook was cut after Dan had answered: the dialog's own
- * result, with a line for the session, said to Dan too, on where his answer stands. The store is
- * read to find whether his answer reached it, and a decisions line a stored answer lacks is
- * written here. Nothing is recorded from the dialog's result at this point: asking again costs him
- * one more key. The dialog is over once its result is replayed, however that went, so this
- * session's record that it is open is taken off then and no sooner: a hook can be cut while he
- * still reads the dialog. A batch is answered row by row
- * (`unfinishedBatch`).
- */
 async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next: ((e: E) => R | Promise<R>) & Caught): Promise<R> {
   const id = owedOf(e)
   const mine = id !== undefined && OFFER_ID.test(id)
@@ -2484,9 +2474,6 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
 // none was written.
 type OpenRows = { rows: string[]; own: Process | undefined }
 
-// The questions a call of the dialog's hook can have recorded as open, for its catch: the one its
-// source names, or each row of the batch it names. Never
-// throws: a batch that could not be read is said, and the id is taken as a question's.
 async function dialogsOf($: EngineInterface, e: unknown): Promise<string[]> {
   const id = owedOf(e)
   if (id === undefined || !OFFER_ID.test(id)) return []
@@ -2564,7 +2551,13 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   if ('none' in choice) {
     if (choice.none === 'unanswered') return unanswered('empty', `Dan gave no answer to the guard's question, so ${still}. To ask him again, ${again}.`)
     if (choice.none === 'typed') return unanswered('typed', `Dan typed "${clip(choice.words, 80)}" in place of choosing, so ${still}. Answer what he said, then ${again}.`)
-    if (choice.none === 'mixed') return unanswered('mixed', `Dan ticked a row beside the answer that ticks none, so ${still}. Tell him the two cannot both stand, then ${again}.`)
+    if (choice.none === 'mixed') {
+      const names = new Map(namedRows(b).map(p => [p.key, p.label]))
+      const settle = batchOf({ ...b, settles: choice.ticked })
+      const kept = await step($, `keep the question that settles batch ${b.id}`, 'nothing is recorded', async () => $.state.set(batchRef, settle))
+      const both = `Dan ticked None as well as ${listOf(choice.ticked.map(id => names.get(id) ?? id))}, so ${still}`
+      return unanswered('mixed', 'said' in kept ? `${both}. Tell him the two cannot both stand, then ${again}.` : `${both}. Ask him now which he meant, with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [settle.question], metadata: { source: `${OWED_SOURCE}:${b.id}` } })}`)
+    }
     return unanswered(
       choice.none,
       `Dan chose to pick the rows himself, so ${still}. Call ${BATCH_TOOL} again now with ${HANDED} ${JSON.stringify({ bigger: b.recommended, why: b.why, choose: true })}, which asks them as tick boxes, up to three to a picker, and ask with the input it hands back.`,
@@ -2637,14 +2630,6 @@ const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): strin
   ]
 }
 
-/**
- * What the catch answers for a batch, kept or ended. Each
- * row's own question is read from the store, and a row holds Dan's answer only where that question
- * holds one there. Nothing is recorded from the dialog's result, which is read only to tell a
- * stored answer this dialog gave from any other. A decisions line that a stored answer of this
- * dialog's lacks is written here. The rows that hold no answer are asked again through the batch
- * tool, which reads the store itself and so never words a row answered since.
- */
 async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at: { b: Batch; ended: boolean }, cut: Error): Promise<R> {
   const { b, ended } = at
   const n = b.rows.length
@@ -2744,7 +2729,6 @@ async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at:
   return { ...r, context: [...(r.context ?? []), [said, ...batchTold(b, holds), ...both, ...again].join(' ')] }
 }
 
-// Only the guard's own wording is asked, and nothing of any other question is read.
 async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: (e: never) => Promise<Answered>, b: Batch): Promise<Answered> {
   const args = toolArgs(e) as AskInput & Record<string, unknown>
   const questions: unknown[] = Array.isArray(args.questions) ? args.questions : []
@@ -2791,12 +2775,6 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
-/**
- * The owed feature: the urgent, release, recommend and batch tools, the hook that asks Dan a
- * question the guard owes him (one question alone, or a night's keep or build bigger questions as
- * one batch question) and holds
- * one built from parts until it carries the session's recommendation, and the turn end held for one.
- */
 export const owed = (on: On, tool: OffersTool) => {
   tool({ name: 'urgent', description: URGENT_DESCRIPTION, inputSchema: URGENT_SCHEMA })
   // A headless session has it too: nobody at the prompt is one of the three reasons for a release.

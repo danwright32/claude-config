@@ -19,7 +19,6 @@ import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 //   2026-10-05). The band question it drew before is gone: its tool.call hook waited for a press
 //   through the mod's own $ noun, which Claude Code cuts off at 10 seconds, so the dialog then asked
 //   every question a second time.
-// - One question per call (CLAUDE.md): more are refused, and so is none.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
 //   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
