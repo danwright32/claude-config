@@ -10210,7 +10210,12 @@ nor a shell script leaves before python starts; 0.055 to 0.090 seconds on a capt
 which the judge reads. Since #3472 the judge reads the command a second time, asking the reader
 which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
 2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
-and 63.1
+and 63.1. A command that runs a long script costs the most, since the judge reads the script twice.
+On `pr-opening-check.sh` (129 KB, 2,993 commands), 18 runs a side taken turn about on 2026-12-27 on
+the personal MacBook (12 cores) at a load average of 60 to 99 gave a median of 0.62 seconds before
+#5658 and 0.33 after, worst 1.46 and 0.38. Since #5658 the judge keeps the reader's answers for texts
+of up to 1,024 characters, the 8,192 last used of each kind (`KEPT`), which is most of that, and
+raises its scheduling priority with `lib/gate-qos.py`, so on a busy Mac it is run ahead of the suites
 
 </td></tr>
 <tr><td>
@@ -12003,7 +12008,7 @@ application role), so the gate first takes the default application role, then as
 (`taskpolicy -c`, a ceiling nothing inside a process can lift) the trace says it was not raised, and
 a refusal for running out of time names the level it ran at. When the level cannot be read back, the
 trace and the refusal say exactly that, never that the raise failed. `test-slack-drafts-gate-qos.sh`
-holds it.
+holds it. `check-screenshot-window.sh` raises its judge the same way (#5658), held by its own suite.
 
 The suite's cost checks (`test-slack-drafts-only-gate.sh`) hold the gate's processor time in units of
 a fixed workload that shares nothing with the gate (0.095 s each on the personal MacBook), the least
