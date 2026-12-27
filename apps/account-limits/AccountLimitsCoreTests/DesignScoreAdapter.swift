@@ -62,7 +62,7 @@ let editFrames: [(id: String, edits: [AccountEditEvent], secondsLater: Int64)] =
   return [
     ("f30", [rename, .typed("Agency")], 0),
     ("f31", [rename, .typed("Agency"), .saveChosen], 3),
-    ("f32", [rename, .typed("me@a.example"), .saveChosen, .finished(.rename(account: "Client", to: "me@a.example"), .emailRefused)], 0),
+    ("f32", [rename, .typed("user1@example.com"), .saveChosen, .finished(.rename(account: "Client", to: "user1@example.com"), .emailRefused)], 0),
     ("f33", [delete], 0),
     ("f34", [delete, .confirmed], 4),
     ("f35", [delete, .confirmed, .finished(.delete(account: "Archive"), .notSaved)], 0),

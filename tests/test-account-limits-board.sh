@@ -266,7 +266,7 @@ out="$(figures)"; rc=$?
 exits "R80: the next run is clean" 0 "$rc" "$out"
 same "R80: and still leaves it off" "[\"$KA\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
 if [ "$(id -u)" -eq 0 ]; then
-  echo "UNMEASURED: a saved change whose board could not be written, since root writes into a folder that refuses writes"
+  echo "SUITE-PART-UNMEASURED a saved change whose board could not be written, since root writes into a folder that refuses writes"
 else
   chmod a-w "$WORK/out"
   out="$(edit --rename "$KC" --name "Third")"; rc=$?

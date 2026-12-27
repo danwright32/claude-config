@@ -15,7 +15,7 @@ import Testing
 
   static let states: [(name: String, model: SettingsModel, openMenu: String?)] = {
     let rename: [AccountEditEvent] = AccountEditsTests.renamingStudio
-    let email: [AccountEditEvent] = [rename[0], .typed("me@example.com"), .saveChosen, .finished(.rename(account: "key-Studio", to: "me@example.com"), .emailRefused)]
+    let email: [AccountEditEvent] = [rename[0], .typed("user1@example.com"), .saveChosen, .finished(.rename(account: "key-Studio", to: "user1@example.com"), .emailRefused)]
     let deleting = AccountEditsTests.deletingArchive
     return [
       ("at-rest", model(), nil),

@@ -113,7 +113,6 @@ export const putFile = async (io: ReadingsIo, repo: string, path: string, text: 
   return r.status === 404 ? unseen(io, repo, deadline) : r
 }
 
-/** A Mac whose readings GitHub could not give, with why. */
 export type MacUnavailable = { mac: string; kind: Failure['kind']; why: string }
 
 export const deleteNoteUnread = (why: string) => `its note of deleted accounts could not be read: ${why}`

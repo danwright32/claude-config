@@ -156,8 +156,6 @@ public enum SettingsWords {
     "\(showInList), \(account)"
   }
 
-  /// Under an account's row when its switch could not be saved: what happened, then what to do
-  /// about it.
   public static let notSaved = "Could not save this change."
   public static let notSavedNext = "Ask a Claude Code session to check why."
   /// The two sentences as a screen reader is told them when they appear.
@@ -312,8 +310,6 @@ public enum SettingsMetrics {
 
   static let rowHeight: CGFloat = 1 + rowPadding + rowContent + rowPadding
 
-  /// The words under a row whose switch could not be saved: the space between the row's line of
-  /// name and switch and the words, their size, and the height of each line they take.
   static let notSavedAbove: CGFloat = 4
   static let notSavedFontSize: CGFloat = 11
   static let notSavedLineHeight: CGFloat = 15

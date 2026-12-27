@@ -71,11 +71,11 @@ import Testing
   }
 
   @Test func anEmailRefusedAsANameKeepsWhatWasTypedAndSaysWhyUnderTheRow() {
-    let events = [AccountEditEvent.renameChosen(account: "key-Studio", name: "Studio"), .typed("me@example.com"), .saveChosen]
-    let refused = Self.after(events + [.finished(.rename(account: "key-Studio", to: "me@example.com"), .emailRefused)]).editing
+    let events = [AccountEditEvent.renameChosen(account: "key-Studio", name: "Studio"), .typed("user1@example.com"), .saveChosen]
+    let refused = Self.after(events + [.finished(.rename(account: "key-Studio", to: "user1@example.com"), .emailRefused)]).editing
     let row = Self.model(refused).rows[1]
     #expect(row.says == .emailRefused)
-    #expect(row.renaming == RenameField(text: "me@example.com", save: "Save", saving: false, canSave: true))
+    #expect(row.renaming == RenameField(text: "user1@example.com", save: "Save", saving: false, canSave: true))
     #expect(refused.problem == "That looks like an email address. Names are public, so use another one.")
     #expect(Self.model(Self.after([.typed("me")], from: refused).editing).rows[1].says == nil)
   }
