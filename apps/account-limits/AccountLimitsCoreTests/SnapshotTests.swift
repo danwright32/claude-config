@@ -382,19 +382,39 @@ struct Picture {
     return found
   }
 
-  /// How many pixels differ from another picture of the same width, over the rows both have.
   func pixelsDiffering(from other: Picture) -> Int {
     guard width == other.width else { return max(width * height, other.width * other.height) }
-    var count = 0
-    for index in 0..<(width * min(height, other.height)) {
-      let at = index * 4
-      if pixels[at..<(at + 4)] != other.pixels[at..<(at + 4)] { count += 1 }
+    let rowBytes = width * 4
+    return pixels.withUnsafeBytes { mine in
+      other.pixels.withUnsafeBytes { theirs in
+        guard let a = mine.baseAddress, let b = theirs.baseAddress else { return 0 }
+        var count = 0
+        for row in 0..<min(height, other.height) where memcmp(a + row * rowBytes, b + row * rowBytes, rowBytes) != 0 {
+          var at = row * rowBytes
+          let end = at + rowBytes
+          while at < end {
+            if a.loadUnaligned(fromByteOffset: at, as: UInt32.self) != b.loadUnaligned(fromByteOffset: at, as: UInt32.self) { count += 1 }
+            at += 4
+          }
+        }
+        return count
+      }
     }
-    return count
   }
 }
 
 @Suite struct SnapshotTests {
+  @Test func eachPixelThatDiffersInAnyOfItsFourBytesIsCountedOnceOverTheRowsBothPicturesHave() {
+    func picture(rows: Int, changed: [Int] = []) -> Picture {
+      var pixels = [UInt8](repeating: 7, count: 3 * rows * 4)
+      for at in changed { pixels[at] = 8 }
+      return Picture(width: 3, height: rows, pixels: pixels, png: Data())
+    }
+    #expect(picture(rows: 4).pixelsDiffering(from: picture(rows: 4)) == 0)
+    #expect(picture(rows: 4, changed: [0, 3, 11, 12, 47]).pixelsDiffering(from: picture(rows: 4)) == 4)
+    #expect(picture(rows: 4, changed: [0, 47]).pixelsDiffering(from: picture(rows: 3)) == 1)
+  }
+
   static let folder: URL = {
     if let named = ProcessInfo.processInfo.environment["ACCOUNT_LIMITS_SNAPSHOT_DIR"], !named.isEmpty {
       return URL(fileURLWithPath: named, isDirectory: true)

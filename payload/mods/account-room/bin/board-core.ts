@@ -19,7 +19,7 @@ import type { NicknamesIo } from '../hooks/nicknames-io.ts'
 import { deleteNoteUnread, listReadingsIfChanged, macName, readFile, writeDeletion } from '../hooks/readings-io.ts'
 import type { ReadingsIo } from '../hooks/readings-io.ts'
 import type { Offset } from '../hooks/room.ts'
-import { accountKey, deleteNoteFiles, deleteNotePath, lastSeenAt, macFiles, merge, nicknameRefusal, parseDeleteNote, parseMacFile, parseNicknames, serializeDeleteNote, withAccount } from '../hooks/store.ts'
+import { accountKey, deleteNoteFiles, deleteNotePath, lastSeenAt, macFiles, merge, nicknameRefusal, parseDeleteNote, parseMacFile, parseNicknames, serializeDeleteNote, signInIn, withAccount } from '../hooks/store.ts'
 import type { MacFile, Nicknames } from '../hooks/store.ts'
 
 /**
@@ -82,14 +82,7 @@ type Outcome = { wrote: boolean; problems: Problem[]; refused?: string; edit?: E
 const message = (err: unknown) => String((err as Error)?.message ?? err)
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-const SIGN_IN_SHAPES: readonly [RegExp, string][] = [
-  [/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{16,}/, 'an Anthropic key or token'],
-  [/"(?:accessToken|refreshToken|access_token|refresh_token|oauthToken|oauth_token|apiKey|api_key)"\s*:/, 'a token field'],
-  [/\bgh[opsur]_[A-Za-z0-9]{30,}/, 'a GitHub token'],
-]
-
-/** Which shape of sign in a text carries, or undefined when it carries none. */
-export const signInIn = (text: string): string | undefined => SIGN_IN_SHAPES.find(([re]) => re.test(text))?.[1]
+export { signInIn }
 
 const heldFiles = (v: unknown): Record<string, HeldFile> => {
   const files: Record<string, HeldFile> = {}
@@ -233,10 +226,8 @@ const notSaved = (why: string): EditOutcome => ({ saved: false, refused: 'not-sa
 const rename = async (h: Helper, edit: Edit & { kind: 'rename' }, problems: Problems): Promise<EditOutcome> => {
   const name = edit.name.trim()
   if (!name) return notSaved('no name was given')
-  const email = nicknameRefusal(name)
-  if (email) return { saved: false, refused: 'email', why: email }
-  const carried = signInIn(name)
-  if (carried) return notSaved(`the name holds ${carried}, and the names file is public`)
+  const refusal = nicknameRefusal(name)
+  if (refusal) return { saved: false, refused: refusal.kind === 'email' ? 'email' : 'not-saved', why: refusal.why }
   try {
     await writeNickname(namesIo(h, problems), h.home, edit.key, name)
     return { saved: true }

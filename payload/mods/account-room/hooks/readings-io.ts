@@ -1,5 +1,5 @@
-// The readings repository's calls: listing, reading and writing the Macs' readings files through
-// `gh api`, for the account room mod and the board helper alike, so both read and write the
+// The readings repository's calls: listing, reading and writing the Macs' readings files and their
+// notes of deleted accounts through `gh api`, for the account room mod and the board helper alike, so both read and write the
 // repository one way. Requests and answers are built and read in github.ts.
 //
 // Every call goes through the runner the caller passes, with the sleep and clock it passes, and

@@ -2,6 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { figuresRun } from '../bin/board-core.ts'
 import type { BoardFileV1, Edit } from '../bin/board-core.ts'
+import { writeNickname } from '../hooks/nicknames-io.ts'
 import { accountKey, deleteNotePath, nicknamesPath, parseDeleteNote, parseNicknames } from '../hooks/store.ts'
 import type { MacFile } from '../hooks/store.ts'
 import { HOME, HOUR, LIST, LOGIN, makeWorld, MIN, OFFLINE, OUT, REPO, T0 } from './board-fakes.ts'
@@ -153,11 +154,25 @@ test('R85: an email address is refused as a name before anything is read or writ
   expect(w.r.state.calls).toEqual([])
 })
 
+const PASTED = [`${'sk-'}ant-api03-${'a'.repeat(30)}`, `${'gh'}p_${'a'.repeat(36)}`, `my key ${'github'}_pat_${'a'.repeat(40)}`]
+
+test('every writer of the names file refuses a key or token, since the refusal is in the write they share', async () => {
+  const touched = () => {
+    throw new Error('something was read or written')
+  }
+  const io = { run: touched, sleep: touched, now: touched, read: touched, write: touched, names: touched, modifiedAt: touched, note: touched }
+  for (const pasted of PASTED) {
+    const why = await writeNickname(io, '/home', keyB, pasted).then(() => 'saved', err => String(err.message))
+    expect(why).toMatch(/^it holds an? .*public repository/)
+    expect(why).not.toContain(pasted)
+  }
+})
+
 test('a key or token pasted as a name is refused before anything is read or written, and never repeated in the reason', async () => {
-  for (const pasted of [`${'sk-'}ant-api03-${'a'.repeat(30)}`, `${'gh'}p_${'a'.repeat(36)}`]) {
+  for (const pasted of PASTED) {
     const w = makeWorld(await macs())
     const out = await figuresRun(w.helper(), ask({ kind: 'rename', key: keyB, name: pasted }))
-    expect(out.edit).toMatchObject({ saved: false, refused: 'not-saved', why: expect.stringMatching(/^the name holds /) })
+    expect(out.edit).toMatchObject({ saved: false, refused: 'not-saved', why: expect.stringMatching(/^it holds an? .*public repository/) })
     expect(JSON.stringify(out)).not.toContain(pasted)
     expect(w.d.files[NICKNAMES]).toBeUndefined()
     expect(w.r.state.calls).toEqual([])

@@ -265,11 +265,15 @@ same "R80: the account is off the board the same run wrote" "[\"$KA\",\"$KC\"]" 
 out="$(figures)"; rc=$?
 exits "R80: the next run is clean" 0 "$rc" "$out"
 same "R80: and still leaves it off" "[\"$KA\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
-chmod a-w "$WORK/out"
-out="$(edit --rename "$KC" --name "Third")"; rc=$?
-chmod u+w "$WORK/out"
-exits "a change that was saved while the board could not be written has its own exit code" 8 "$rc" "$out"
-same "and the change is there" "Third" "$(jq -r ".names[\"$KC\"].name" "$NAMES")"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "UNMEASURED: a saved change whose board could not be written, since root writes into a folder that refuses writes"
+else
+  chmod a-w "$WORK/out"
+  out="$(edit --rename "$KC" --name "Third")"; rc=$?
+  chmod u+w "$WORK/out"
+  exits "a change that was saved while the board could not be written has its own exit code" 8 "$rc" "$out"
+  same "and the change is there" "Third" "$(jq -r ".names[\"$KC\"].name" "$NAMES")"
+fi
 
 # 9. R10: no board this suite saw carries a sign in.
 absent "R10: the last board carries no Anthropic token shape" "sk-ant-" "$(cat "$OUT")"

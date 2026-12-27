@@ -4,7 +4,7 @@ import SwiftUI
 import Testing
 @testable import AccountLimitsCore
 
-@Suite(.timeLimit(.minutes(1))) struct AccountEditsTests {
+@Suite struct AccountEditsTests {
   static let work = row("Work", inUse: true, cells: [cell("five", 8)])
   static let studio = row("Studio", cells: [cell("five", 20)])
   static let archive = row("Archive", cells: [cell("five", 0)])

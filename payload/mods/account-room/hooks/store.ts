@@ -361,12 +361,22 @@ export const withAccount = (accounts: ReadonlyMap<string, Account>, a: Account):
   return out
 }
 
-/**
- * Why a nickname cannot be saved, or undefined when it can. The nicknames file is in the public
- * claude-config repository, so a name that looks like an email address would publish it (#758).
- */
-export const nicknameRefusal = (name: string): string | undefined =>
-  /[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+/.test(name) ? 'it looks like an email address, and the nicknames file is published in a public repository. Use a name instead.' : undefined
+const SIGN_IN_SHAPES: readonly [RegExp, string][] = [
+  [/sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{16,}/, 'an Anthropic key or token'],
+  [/"(?:accessToken|refreshToken|access_token|refresh_token|oauthToken|oauth_token|apiKey|api_key)"\s*:/, 'a token field'],
+  [/\b(?:gh[opsur]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/, 'a GitHub token'],
+]
+
+export const signInIn = (text: string): string | undefined => SIGN_IN_SHAPES.find(([re]) => re.test(text))?.[1]
+
+export type NicknameRefusal = { kind: 'email' | 'sign-in'; why: string }
+
+export const nicknameRefusal = (name: string): NicknameRefusal | undefined => {
+  const refused = (kind: NicknameRefusal['kind'], what: string): NicknameRefusal => ({ kind, why: `it ${what}, and the nicknames file is published in a public repository. Use a name instead.` })
+  const carried = signInIn(name)
+  if (carried) return refused('sign-in', `holds ${carried}`)
+  return /[^\s@()<>]+@[^\s@()<>]+\.[^\s@()<>]+/.test(name) ? refused('email', 'looks like an email address') : undefined
+}
 
 const filesNamed = (entries: readonly { name: string; type: string }[], name: RegExp): { mac: string; file: string }[] =>
   entries.flatMap(e => {

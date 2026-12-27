@@ -402,7 +402,7 @@ test('the nicknames file is written as version 2, one account per line in key or
 })
 
 test('a nickname that looks like an email address is refused, since the nicknames file is public (#758)', () => {
-  for (const n of ['dan@example.com', 'Work (dan@pennie.co.uk)', ' a.b+c@d.io ']) expect(nicknameRefusal(n)).toMatch(/looks like an email address/)
+  for (const n of ['dan@example.com', 'Work (dan@pennie.co.uk)', ' a.b+c@d.io ']) expect(nicknameRefusal(n)).toMatchObject({ kind: 'email', why: expect.stringMatching(/looks like an email address/) })
   // An at sign on its own, or a name with a dot, is a name.
   for (const n of ['Work', 'Dan @ Acme', 'team@home', 'dwright (team)', 'v1.2']) expect(nicknameRefusal(n)).toBeUndefined()
 })

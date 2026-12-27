@@ -130,7 +130,7 @@ const updateNicknames = async (io: NicknamesIo, home: string, answer?: { id: str
 
 export const writeNickname = async (io: NicknamesIo, home: string, id: string, name: string | null) => {
   const refused = name === null ? undefined : nicknameRefusal(name)
-  if (refused) throw new Error(refused)
+  if (refused) throw new Error(refused.why)
   return updateNicknames(io, home, { id, name })
 }
 
