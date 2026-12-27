@@ -3,7 +3,7 @@ import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
 import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -11,7 +11,7 @@ import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
-import { sameCall } from './mod-kit/morningpicker.ts'
+import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
 //
@@ -19,10 +19,7 @@ import { sameCall } from './mod-kit/morningpicker.ts'
 //   2026-10-05). The band question it drew before is gone: its tool.call hook waited for a press
 //   through the mod's own $ noun, which Claude Code cuts off at 10 seconds, so the dialog then asked
 //   every question a second time.
-// - One question per call (CLAUDE.md): more are refused, and so is none. The one exception is the
-//   morning picker scope modes builds after a night of sleep mode, up to four questions in one call
-//   (#4561), told apart by scope modes' own word (morningPicker). Nothing of it is written onto an
-//   issue: the guards that worded its questions record them.
+// - One question per call (CLAUDE.md): more are refused, and so is none.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
 //   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
@@ -237,16 +234,11 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
   return false
 }
 
-// #4561: whether a call is the morning picker scope modes built. As with a mod's own dialog, the
-// building mod says it first: scope modes keeps the call it built in its own $.state, which a
-// session cannot write, and the call must be that one to the letter. A state that cannot be read,
-// scope modes not loaded, or a call that differs by a word is a session's picker, held to one
-// question. Scope modes is no dependency of this mod, so the read is cast as ownDialog's are.
-const morningPicker = async ($: EngineInterface, call: Record<string, unknown>): Promise<boolean> => {
+const morningFault = async ($: EngineInterface, call: Record<string, unknown>): Promise<string | undefined> => {
   try {
-    return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call)
-  } catch {
-    return false
+    return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call) ? undefined : MORNING_CHANGED
+  } catch (err) {
+    return morningUnread(err instanceof Error ? err.message : String(err))
   }
 }
 
@@ -273,19 +265,15 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    // Asked of every call: a morning picker of one question needs no exception to be asked, but
-    // it is still scope modes' to record, and nothing of it is written onto an issue below.
-    const morning = await morningPicker($, e as unknown as Record<string, unknown>)
     const why = refusal(e.questions ?? [], {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
-      morning,
     })
     if (why) return { deny: why }
     if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
-    // The guards that worded its questions judge and record them, each its own, so this mod writes
-    // none of it onto an issue and adds none of it open for /sleep to ask again.
-    if (morning) {
+    if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
+      const fault = await morningFault($, e as unknown as Record<string, unknown>)
+      if (fault !== undefined) return { deny: fault }
       const asked = await next(e)
       await keepTyped($, e.questions ?? [], asked)
       return asked

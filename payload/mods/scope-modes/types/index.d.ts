@@ -162,7 +162,6 @@ declare module 'claude-code' {
        */
       placeSeen: number
       wakeHeld: { label: string; call: string; why?: string }[]
-      // This morning's one picker while it is asked, to the letter (#4561); null once it is answered.
       morningPicker: unknown
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null
       /**

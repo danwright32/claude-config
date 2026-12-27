@@ -123,6 +123,7 @@ import {
   askedAlone,
   morningAsked,
   morningRecorded,
+  morningWaits,
   noteMorningCount,
   addMorningQuestions,
   answeredAlone,
@@ -2245,16 +2246,12 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       read = { unread: msg(err) }
     }
   }
-  // A page of the night's results is named as this session's report is (#1287); a report that cannot
-  // be found only leaves the page's name to Claude, so a failed read is logged, not said.
-  let reportName: string | undefined
   let reportAt: string | undefined
   if (night.generation !== null) {
     const own = await ownReport($, night.generation).catch((err: unknown) => {
       $.ui.log(`scope-modes: where this session's report is could not be read (${msg(err)})`, { to: 'debug' })
       return null
     })
-    if (own) reportName = (own.split('/').pop() ?? own).replace(/\.md$/, '')
     if (own) reportAt = own
   }
   // The whole night's report, which the session that ended the night reads for Dan (#4613), since
@@ -2320,7 +2317,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     const p = { issues: [], lessons: [], unread: read.unread }
     const own = night.offers ? (await repoOf($)).slug : null
     return {
-      prompt: morningPrompt({ ...needsSaid(), ...rowsSaid([]), ...reportSaid, worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}), ...(reportName ? { reportName } : {}) }),
+      prompt: morningPrompt({ ...needsSaid(), ...rowsSaid([]), ...reportSaid, worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}) }),
       anything: true,
     }
   }
@@ -2388,7 +2385,6 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       ...(sorted.elsewhere ? { elsewhere: sorted.elsewhere } : {}),
       ...(sorted.unchecked !== undefined ? { unchecked: sorted.unchecked } : {}),
       ...(mine ? { forRepo: mine } : {}),
-      ...(reportName ? { reportName } : {}),
     }),
     // A needs file that cannot be read starts a turn only where Needs a look would have been handed
     // over; elsewhere it is said in a morning the session has anyway (a worker always has one).
@@ -6722,6 +6718,7 @@ export const register: Register = on => {
     // The main conversation's turn is over: a night /sleep owed this session starts now (#3136).
     if (e.agentId === undefined) await startOwed($)
     const r = await next(e)
+    if (e.agentId === undefined && (await morningWaits($))) await setLeftUnanswered($, true)
     const mp = morningPickers
     if (mp && e.agentId === undefined && mp.turnId === e.turnId) {
       morningPickers = undefined
@@ -6820,7 +6817,6 @@ export const register: Register = on => {
       return { result: text, text }
     }
 
-    // This morning's one picker (#4561), built after mod-kit's screen as the other tools are.
     if (tool === MORNING_TOOL) {
       const refused = await $.modkit.screen(e)
       if (refused) return refused
@@ -6860,7 +6856,7 @@ export const register: Register = on => {
         ownMorning = await morningKeptFor($, input)
         // Under this mod's own source only the call it built is asked, and only until it is answered.
         if (ownMorning === undefined && morningId((input.metadata as { source?: unknown } | undefined)?.source) !== undefined)
-          return { deny: `This is not the morning picker scope modes built, to the letter, or that picker was already answered, so nothing was asked. Call ${MORNING_TOOL} again and ask with exactly the input it hands back.` } as Awaited<ReturnType<typeof next>>
+          return { deny: `This is not the morning picker scope modes built, to the letter, or that picker was already answered, so nothing was asked. Its rows are still owed to Dan: call ${MORNING_TOOL} with nothing in it and ask with exactly the input it hands back.` } as Awaited<ReturnType<typeof next>>
       }
       // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
       // a refused one never reached him and counts neither way, as any other refusal.
@@ -6880,7 +6876,6 @@ export const register: Register = on => {
       }
       const answered = ownMorningPicker ? pickerAnswered(r) : undefined
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
-      // The morning picker asked after the morning turn (the read back of its page, a row asked again) is that morning's too.
       if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
       // A Monitor the session's own call started is the only kind a sleeping session rests on (#4580).
       if (tool === 'Monitor' && input.agentId === undefined && !r.deny) await noteStartedMonitor($, r)
@@ -6891,8 +6886,8 @@ export const register: Register = on => {
         if (ownMorning) morningAsked(ownMorning)
         else askedAlone(input.questions)
       }
-      if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
-        const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, r) : await noteAnswered($, input, r)
+      if (tool === 'AskUserQuestion' && !r.deny && !r.isError && (ownMorning || pickerAnswered(r) === true)) {
+        const answeredSaid = ownMorning ? await morningRecorded($, morningIo($), ownMorning, pickerAnswered(r) === true ? r : {}) : await noteAnswered($, input, r)
         // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
         // closed (#3779). What his answer recorded, withdrew or could not record is said at once: to
         // him in the transcript, and to the session with this result, below.

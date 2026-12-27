@@ -2,7 +2,7 @@
 // multiple sessions are working on the same project." Named night first, then the project, then the
 // session: "2026-10-16 Bidspoke Fix the parser sleep report.md", the session's title where it has
 // one, else the first 8 characters of its id, and " (2)" for a second sleep the same night. The name
-// is fixed when the file is first written, and the morning page that session publishes gets it too.
+// is fixed when the file is first written.
 // Only the naming lives here; register.ts chooses and records each session's file.
 
 // A slash, a colon, a backslash or a control character, which would make a folder or a broken name.

@@ -3,8 +3,8 @@ import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import { CUT_MARK, TYPED_MAX, asked, askedPicker, dialogText, labelShown, recordText, rowsFact, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
-import { BATCH_MAX, LISTED_ROWS, batchChoices, batchOf, pageRows, readBatch, type Batch, type BatchRow } from './batch.ts'
-import { morningParts, sameCall, sameQuestion, ticksIn } from './mod-kit/morningpicker.ts'
+import { BATCH_MAX, LISTED_ROWS, batchChoices, batchOf, namedRows, readBatch, type Batch, type BatchRow } from './batch.ts'
+import { TICK_ROWS, sameQuestion, ticksIn } from './mod-kit/morningpicker.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { handedReleased, handedUrgent, type Handed } from './handed.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
@@ -2269,12 +2269,11 @@ type Answered = { readonly result?: unknown; readonly context?: readonly string[
  * written here. Nothing is recorded from the dialog's result at this point: asking again costs him
  * one more key. The dialog is over once its result is replayed, however that went, so this
  * session's record that it is open is taken off then and no sooner: a hook can be cut while he
- * still reads the dialog. A batch, asked alone or in the morning picker, is answered row by row
+ * still reads the dialog. A batch is answered row by row
  * (`unfinishedBatch`).
  */
 async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next: ((e: E) => R | Promise<R>) & Caught): Promise<R> {
-  const alone = owedOf(e)
-  const id = alone ?? morningOwed(e)
+  const id = owedOf(e)
   const mine = id !== undefined && OFFER_ID.test(id)
   const named = mine ? await step($, `read the batch on ${id}`, `whether it names a batch is not known. For each row of one, ${LEFT_OPEN}`, () => batchNamed($, id)) : undefined
   const was = named !== undefined && 'value' in named ? named.value : undefined
@@ -2301,7 +2300,7 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const say = (said: string): R => ({ ...r, context: [...(r.context ?? []), said] })
   const cut = new Error(cutWhy(next.error))
   const nothing = NOTHING_ON_IT
-  if (batch !== undefined) return unfinishedBatch($, r, batch, alone === undefined, cut)
+  if (batch !== undefined) return unfinishedBatch($, r, batch, cut)
   // A read that fails is said as the cut it follows, which is what left his answer unrecorded.
   const reading = async (): Promise<Owed | undefined> => {
     const kept: unknown = await $.store.get(keyOf(id))
@@ -2315,11 +2314,8 @@ async function unfinished<E, R extends Answered>($: EngineInterface, e: E, next:
   const o = stored.value
   if (o === undefined || o.answer === undefined) {
     await event($, 'owed-unanswered', { owed: id, why: 'hook-cut' })
-    // A morning picker names only a batch, and an id whose batch could not be read may be one: its
-    // rows are not known here, so nothing is said of them and the same call is not handed back.
-    const batchUnread = named !== undefined && 'said' in named
-    if (o === undefined && (alone === undefined || batchUnread)) {
-      const said = await fault($, `record Dan's answer on ${id}`, `whether his answer is recorded is not known: the guard holds no question under that id${batchUnread ? '' : ' and keeps no batch under it now'}`, cut)
+    if (o === undefined && named !== undefined && 'said' in named) {
+      const said = await fault($, `record Dan's answer on ${id}`, `whether his answer is recorded is not known: the guard holds no question under that id`, cut)
       return say(`${said} ${nothing}, then call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his.`)
     }
     const said = await fault($, `record Dan's answer on ${id}`, 'his answer is not recorded', cut)
@@ -2367,12 +2363,12 @@ export const BATCH_SCHEMA = {
   properties: {
     bigger: { type: 'array', items: { type: 'string' }, description: 'The ids of the questions whose bigger version you recommend building next: an empty list where you recommend keeping each as built.' },
     why: text(`One line of why you recommend that, at most ${WHY_MAX} characters. Dan reads it under the rows.`),
-    ticked: { type: 'array', items: { type: 'string' }, description: 'Only after Dan chose the rows himself: the ids he ticked or named, an empty list for none. The guard reads them back to him, and only his choice there records anything.' },
+    choose: { type: 'boolean', description: 'True only once Dan chose to pick the rows himself: the rows are then asked as tick boxes, up to three to a picker, one picker after another.' },
   },
   required: ['bigger', 'why'],
 } as const
 export const BATCH_DESCRIPTION =
-  'Word the keep or build bigger questions the guard owes Dan as one question, in place of one picker each: every job built as asked while he was gone that has a bigger version on offer. Up to three are tick boxes, more are one stated answer. It answers with the exact AskUserQuestion input to ask him with, and the same question as the "beside" of scope modes\' morning picker. Each row\'s answer is recorded on its own question, from his choice in the dialog alone.'
+  'Word the keep or build bigger questions the guard owes Dan as one question, in place of one picker each: every job built as asked while he was gone that has a bigger version on offer. Up to three are tick boxes, more are one stated answer. It answers with the exact AskUserQuestion input to ask him with, in a picker of its own. Each row\'s answer is recorded on its own question, from his choice in the dialog alone.'
 
 const idList = (v: unknown, name: string): string[] => (Array.isArray(v) && v.every(x => typeof x === 'string' && OFFER_ID.test(x)) ? [] : [`"${name}" must be a list of question ids`])
 export const batchProblem = (input: Record<string, unknown>): string | undefined => {
@@ -2380,7 +2376,7 @@ export const batchProblem = (input: Record<string, unknown>): string | undefined
     ...strangers(input, BATCH_SCHEMA, 'the batch tool'),
     ...idList(input.bigger, 'bigger'),
     ...(oneLine(input.why) && input.why.trim().length <= WHY_MAX ? [] : [`"why" must be one line of why you recommend that, at most ${WHY_MAX} characters`]),
-    ...(input.ticked === undefined ? [] : idList(input.ticked, 'ticked')),
+    ...(input.choose === undefined || typeof input.choose === 'boolean' ? [] : ['"choose" must be true or false']),
   ]
   return faults.length ? refusal('the batch', faults) : undefined
 }
@@ -2456,31 +2452,29 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
       }
     const ids = found.map(f => f.row.id)
     const waiting = `Those waiting: ${found.map(f => `${f.row.id} (${f.row.job})`).join('; ')}${there ? `.${there}` : ''}`
-    for (const name of ['bigger', 'ticked'] as const) {
-      const stray = ((input[name] as string[] | undefined) ?? []).find(x => !ids.includes(x))
-      if (stray !== undefined) return { deny: `"${name}" names ${stray}, which is no keep or build bigger question waiting here. ${waiting}` }
-    }
+    const wanted = input.bigger as string[]
+    const stray = wanted.find(x => !ids.includes(x))
+    if (stray !== undefined) return { deny: `"bigger" names ${stray}, which is no keep or build bigger question waiting here. ${waiting}` }
     const now = await $.clock.now()
-    const pick = (v: unknown) => ids.filter(x => (v as string[]).includes(x))
+    const bigger = ids.filter(x => wanted.includes(x))
+    const asked = input.choose === true ? [...bigger, ...ids.filter(x => !bigger.includes(x))].slice(0, TICK_ROWS) : ids
+    const later = ids.filter(x => !asked.includes(x))
     const b = batchOf({
       id: idFor(callId, now),
       at: iso(now),
       session: await $.session.id(),
-      rows: found.map(f => f.row),
-      recommended: pick(input.bigger),
+      rows: found.filter(f => asked.includes(f.row.id)).map(f => f.row),
+      recommended: bigger.filter(x => asked.includes(x)),
       why: (input.why as string).trim(),
-      ...(input.ticked !== undefined ? { ticked: pick(input.ticked) } : {}),
+      ...(input.choose === true ? { left: { ids: later, bigger: bigger.filter(x => later.includes(x)) } } : {}),
     })
     const unread = askFault({ questions: [b.question] })
-    if (unread !== undefined) return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked. Give a shorter "why"${b.form === 'readback' ? ', or fewer in "ticked" and ask the rest in a batch of their own' : ''}.` }
+    if (unread !== undefined) return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked. Give a shorter "why".` }
     await $.state.set(batchRef, b)
-    await event($, 'owed-batched', { batch: b.id, owed: ids, form: b.form, recommended: b.recommended })
+    await event($, 'owed-batched', { batch: b.id, owed: asked, form: b.form, recommended: b.recommended })
     const source = `${OWED_SOURCE}:${b.id}`
-    const beside = { source, question: b.question, ...(b.form === 'stated' ? { rows: pageRows(b) } : {}) }
     return {
-      result:
-        `${GUARD_SAID} worded ${many(ids.length, 'question')} as one, batch ${b.id}: ${listOf(ids)}.${there} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}\n` +
-        `Where scope modes is building this morning's picker, hand its tool this in place of asking now, unchanged, as "beside": ${JSON.stringify(beside)}`,
+      result: `${GUARD_SAID} worded ${many(asked.length, 'question')} as one, batch ${b.id}: ${listOf(asked)}.${there}${later.length ? ` ${many(later.length, 'more question')} ${later.length === 1 ? 'is' : 'are'} asked after it.` : ''} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}`,
     }
   })
   return 'said' in made ? unkept(made, AGAIN) : made.value
@@ -2490,17 +2484,11 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
 // none was written.
 type OpenRows = { rows: string[]; own: Process | undefined }
 
-// The batch a morning picker's parts name as the guard's question, or undefined.
-const morningOwed = (e: unknown): string | undefined =>
-  morningParts(e as Record<string, unknown>)
-    ?.map(p => biggerOwed(p))
-    .find(named => named !== undefined)
-
 // The questions a call of the dialog's hook can have recorded as open, for its catch: the one its
-// source names, or each row of the batch it names, by itself or in the morning picker. Never
+// source names, or each row of the batch it names. Never
 // throws: a batch that could not be read is said, and the id is taken as a question's.
 async function dialogsOf($: EngineInterface, e: unknown): Promise<string[]> {
-  const id = owedOf(e) ?? morningOwed(e)
+  const id = owedOf(e)
   if (id === undefined || !OFFER_ID.test(id)) return []
   const batch = await step($, `read the batch on ${id}`, `whether it names a batch is not known. For each row of one, ${LEFT_OPEN}`, () => batchKept($, id))
   return 'value' in batch && batch.value !== undefined ? batch.value.rows.map(row => row.id) : [id]
@@ -2565,7 +2553,7 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   const out = (r.result ?? {}) as AskResult
   const n = b.rows.length
   const still = `nothing is recorded and the ${many(n, 'question')} of batch ${b.id} ${n === 1 ? 'is' : 'are'} still owed`
-  const again = `call ${BATCH_TOOL} again and ask with the input it hands back`
+  const again = `call ${BATCH_TOOL} again${b.left !== undefined ? ', with "choose": true still in it,' : ''} and ask with the input it hands back`
   const unanswered = async (why: string, said: string): Promise<R> => {
     await event($, 'owed-unanswered', { batch: b.id, why })
     await closedOnEach($, open.rows, open.own)
@@ -2574,13 +2562,12 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
   if (out.afkTimeoutMs !== undefined) return unanswered('closed-by-itself', `Dan did not answer: the dialog closed by itself while he was away, so ${still}. When he is back, ${again}.`)
   const choice = batchChoices(b, ticksIn(b.question, out.answers))
   if ('none' in choice) {
-    const rows = pageRows(b).map(p => `${p.key}: ${p.label}`).join('; ')
     if (choice.none === 'unanswered') return unanswered('empty', `Dan gave no answer to the guard's question, so ${still}. To ask him again, ${again}.`)
     if (choice.none === 'typed') return unanswered('typed', `Dan typed "${clip(choice.words, 80)}" in place of choosing, so ${still}. Answer what he said, then ${again}.`)
     if (choice.none === 'mixed') return unanswered('mixed', `Dan ticked a row beside the answer that ticks none, so ${still}. Tell him the two cannot both stand, then ${again}.`)
     return unanswered(
       choice.none,
-      `Dan chose to pick the rows himself, so ${still}. He ticks them on the morning page where scope modes wrote one, or names them to you. The rows: ${rows}. Then call ${BATCH_TOOL} again with "ticked" (the ids he chose, an empty list for none) beside the same "bigger" and "why", and ask with the input it hands back: only his choice there records anything.`,
+      `Dan chose to pick the rows himself, so ${still}. Call ${BATCH_TOOL} again now with ${HANDED} ${JSON.stringify({ bigger: b.recommended, why: b.why, choose: true })}, which asks them as tick boxes, up to three to a picker, and ask with the input it hands back.`,
     )
   }
   const session = await $.session.id()
@@ -2624,14 +2611,23 @@ async function batchRecorded<R extends { readonly result?: unknown; readonly con
     ...(unlined.length ? [`The ${DECISIONS} line for ${listOf(unlined)} is still missing: ${unlined.length === 1 ? 'that answer stands' : 'those answers stand'} in the guard's store.`] : []),
     ...failed,
     ...(failed.length ? ['Tell Dan in one line which were not recorded; each is still asked by itself where it is still owed.'] : []),
+    ...leftTold(b),
   ]
   return say(said.join(' '))
+}
+
+const leftTold = (b: Batch): string[] => {
+  if (b.left === undefined || !b.left.ids.length) return []
+  const input = { bigger: b.left.bigger, ...(b.recommended.length ? {} : { why: b.why }), choose: true }
+  return [
+    `He still has ${many(b.left.ids.length, 'more question')} to choose. Call ${BATCH_TOOL} now with ${HANDED} ${JSON.stringify(input)}${b.recommended.length ? ', and beside it a new "why" (one line) for the rows left' : ''}, and ask him with the input it hands back.`,
+  ]
 }
 
 // What the session is told of the rows that hold Dan's answer: each bigger version he chose by its
 // name, how many are kept as built, and the questions it is recorded on.
 const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): string[] => {
-  const names = new Map(pageRows(b).map(p => [p.key, p.label]))
+  const names = new Map(namedRows(b).map(p => [p.key, p.label]))
   const bigger = done.filter(d => d.chose === 'bigger')
   const keeps = done.length - bigger.length
   return [
@@ -2642,14 +2638,14 @@ const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): strin
 }
 
 /**
- * What the catch answers for a batch, kept or ended, asked alone or in the morning picker. Each
+ * What the catch answers for a batch, kept or ended. Each
  * row's own question is read from the store, and a row holds Dan's answer only where that question
  * holds one there. Nothing is recorded from the dialog's result, which is read only to tell a
  * stored answer this dialog gave from any other. A decisions line that a stored answer of this
  * dialog's lacks is written here. The rows that hold no answer are asked again through the batch
  * tool, which reads the store itself and so never words a row answered since.
  */
-async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at: { b: Batch; ended: boolean }, morning: boolean, cut: Error): Promise<R> {
+async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at: { b: Batch; ended: boolean }, cut: Error): Promise<R> {
   const { b, ended } = at
   const n = b.rows.length
   const out = (r.result ?? {}) as AskResult
@@ -2721,41 +2717,35 @@ async function unfinishedBatch<R extends Answered>($: EngineInterface, r: R, at:
   const err = causes.length ? new Error(`${cut.message}, and ${causes.join(', and ')}`) : cut
   const said = await fault($, whole ? `finish answering after Dan's answers to batch ${b.id}` : `record Dan's answers to batch ${b.id}`, stands, err)
   // Dan knows a row by its job, so the session is handed each row it must name to him with it.
-  const names = new Map(pageRows(b).map(p => [p.key, p.label]))
+  const names = new Map(namedRows(b).map(p => [p.key, p.label]))
   const called = (id: string) => `${id} (${names.get(id) ?? 'a row of the batch'})`
   const both = other.length
     ? [...other.map(x => `The store holds ${x.holds} for ${called(x.id)}, and this dialog ${answered(x)}.`), `Start nothing on the strength of this dialog's answer for ${listOf(other.map(x => x.id))}. Tell Dan both answers in one line, and do what he then says.`]
     : []
   let again: string[] = []
   if (rest.length && !ended && open.length === n) {
-    // No row is answered, so the batch the guard still keeps stands as it was asked. The morning
-    // picker is asked once, so the guard's question is handed back to ask under its own source.
-    again = [`${NOTHING_ON_IT}, then ${morning ? `ask him the guard's question by itself: AskUserQuestion with ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source: `${OWED_SOURCE}:${b.id}` } })}` : 'ask him again with the same call.'}`]
+    again = [`${NOTHING_ON_IT}, then ask him again with the same call.`]
   } else if (rest.length) {
     // A row whose question could not be read may still be owed, so its recommendation stands: the
     // tool reads the store itself and refuses a row that no longer waits, naming those that do.
     const mayWait = (id: string) => open.includes(id) || unknownIds.includes(id)
-    const bigger = b.recommended.filter(mayWait)
+    const bigger = [...b.recommended.filter(mayWait), ...(b.left?.bigger ?? [])]
     const dropped = b.recommended.filter(id => !mayWait(id))
     // The reason was given for the batch's whole recommendation. Beside a recommendation that lost
     // a row it would be read as the reason for what is left, so the session writes a new one.
-    const input = dropped.length ? { bigger } : { bigger, why: b.why }
+    const input = { bigger, ...(dropped.length ? {} : { why: b.why }), ...(b.left !== undefined ? { choose: true } : {}) }
     const call = dropped.length
       ? `The "why" you gave covered ${listOf(dropped)}, which this input no longer names, so write a new "why" (one line) for the rows left and call it with that beside ${HANDED} ${JSON.stringify(input)}`
       : `Call it with ${HANDED} ${JSON.stringify(input)}`
-    // His ticks are never handed back: the tool words every question waiting when it is called, so
-    // a read back would record one that came due since as kept, from ticks that never named it.
-    const unticked = b.ticked !== undefined ? ' His ticks in the read back are not handed back, so he chooses for the rows left himself.' : ''
     again = [
-      `Start nothing on the strength of his answer for ${listOf(rest.map(called))}. Tell Dan so in one line, then ask him again for ${rest.length === 1 ? 'that row' : 'those rows'} only: call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his.${unticked} ${call}`,
+      `Start nothing on the strength of his answer for ${listOf(rest.map(called))}. Tell Dan so in one line, then ask him again for ${rest.length === 1 ? 'that row' : 'those rows'} only: call ${BATCH_TOOL} again and ask with the input it hands back, which leaves out every question that holds an answer of his. ${call}`,
     ]
-  }
+  } else again = leftTold(b)
   return { ...r, context: [...(r.context ?? []), [said, ...batchTold(b, holds), ...both, ...again].join(' ')] }
 }
 
-// A batch asked: alone under its own source, or as question `at` of the morning picker scope modes
-// keeps. Only the guard's own wording is asked, and nothing of any other question is read.
-async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: (e: never) => Promise<Answered>, b: Batch, at: number | undefined): Promise<Answered> {
+// Only the guard's own wording is asked, and nothing of any other question is read.
+async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: (e: never) => Promise<Answered>, b: Batch): Promise<Answered> {
   const args = toolArgs(e) as AskInput & Record<string, unknown>
   const questions: unknown[] = Array.isArray(args.questions) ? args.questions : []
   const refuse = async (why: string, deny: string): Promise<Answered> => {
@@ -2763,12 +2753,10 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
     return { deny }
   }
   const again = `Nothing was asked and nothing is recorded. Call ${BATCH_TOOL} again and ask with the input it hands back.`
-  if (at === undefined) {
-    if (args.answers !== undefined && (typeof args.answers !== 'object' || args.answers === null || Object.keys(args.answers).length > 0))
-      return refuse('prefilled', `Ask Dan without answers already filled in: only his choice in the dialog decides this. ${again}`)
-    if (!Object.keys(args).every(k => k === 'questions' || k === 'metadata' || k === 'answers') || questions.length !== 1) return refuse('other-text', `This is not the question ${GUARD} worded for batch ${b.id}: under this source it is asked alone, with nothing sent beside it. ${again}`)
-  }
-  if (!sameQuestion(questions[at ?? 0], b.question))
+  if (args.answers !== undefined && (typeof args.answers !== 'object' || args.answers === null || Object.keys(args.answers).length > 0))
+    return refuse('prefilled', `Ask Dan without answers already filled in: only his choice in the dialog decides this. ${again}`)
+  if (!Object.keys(args).every(k => k === 'questions' || k === 'metadata' || k === 'answers') || questions.length !== 1) return refuse('other-text', `This is not the question ${GUARD} worded for batch ${b.id}: under this source it is asked alone, with nothing sent beside it. ${again}`)
+  if (!sameQuestion(questions[0], b.question))
     return refuse('other-text', `This is not the question ${GUARD} worded for batch ${b.id}. Dan's choice is recorded against the words he reads, so under this source only the guard's own wording is asked. ${again}`)
   const stale = await step($, `read the questions of batch ${b.id}`, 'nothing was asked and nothing is recorded', async () => {
     const changed: string[] = []
@@ -2790,7 +2778,7 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   // A stated answer names only the first rows, so every row is put on his screen in the guard's own words first.
   if (b.rows.length > LISTED_ROWS)
     await step($, `name the rows of batch ${b.id} to Dan`, 'the rows past those the question lists are not named on his screen', async () =>
-      $.ui.log(`${GUARD_SAID}: the ${b.rows.length} jobs its question is about: ${pageRows(b).map((p, i) => `${i + 1}. ${p.label}`).join('; ')}`),
+      $.ui.log(`${GUARD_SAID}: the ${b.rows.length} jobs its question is about: ${namedRows(b).map((p, i) => `${i + 1}. ${p.label}`).join('; ')}`),
     )
   const r = await next(e as never)
   // The write of an answer takes a row's record off with it; any other end of the dialog leaves it to this.
@@ -2801,22 +2789,12 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   return batchRecorded($, r, b, open)
 }
 
-// The morning picker scope modes keeps in its own state, which no session can write, or why it
-// cannot be read: a failed read is no evidence the call differs from what is kept.
-async function morningKept($: EngineInterface): Promise<{ kept: unknown } | { unread: string }> {
-  try {
-    return { kept: (await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value }
-  } catch (err) {
-    return { unread: err instanceof Error ? err.message : String(err) }
-  }
-}
-
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
 /**
  * The owed feature: the urgent, release, recommend and batch tools, the hook that asks Dan a
  * question the guard owes him (one question alone, or a night's keep or build bigger questions as
- * one batch question, by itself or as a question of the morning picker scope modes keeps) and holds
+ * one batch question) and holds
  * one built from parts until it carries the session's recommendation, and the turn end held for one.
  */
 export const owed = (on: On, tool: OffersTool) => {
@@ -2858,33 +2836,15 @@ export const owed = (on: On, tool: OffersTool) => {
   // judges only those under its own source, so its catch answers nothing for any other.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const x = e as unknown as Record<string, unknown>
-    // A question of the morning picker is the guard's where its place names the guard's source (#4561).
-    const parts = morningParts(x)
-    const mine = parts?.flatMap((p, i) => (biggerOwed(p) !== undefined ? [i] : [])) ?? []
-    const id = parts !== undefined ? biggerOwed(parts[mine[0] ?? -1]) : owedOf(e)
+    const id = owedOf(e)
     if (id === undefined) return next(e)
     if (e.agentId !== undefined) {
       await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'subagent' })
       return { deny: `Only the main session asks Dan a question the guard owes him. ${SUBAGENT}` }
     }
-    if (parts !== undefined) {
-      const morning = await morningKept($)
-      if ('unread' in morning) {
-        await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'morning-picker-unread' })
-        return { deny: `Whether this call is the morning picker scope modes keeps could not be read (${clip(morning.unread, 120)}), so the guard's question in it was not asked and nothing is recorded. Ask it again with exactly the input scope modes handed you, and if this is said again, ask the guard's question by itself: call ${BATCH_TOOL} and ask with the input it hands back.` }
-      }
-      if (mine.length !== 1 || !sameCall(morning.kept, x)) {
-        await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'not-the-morning-picker' })
-        return { deny: `This call is not the morning picker scope modes keeps, to the letter and with one question of the guard's, so the guard's question in it was not asked and nothing is recorded. Ask with exactly the input scope modes handed you.` }
-      }
-    }
     const batch = await step($, `read the batch on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => batchKept($, id))
     if ('said' in batch) return unkept(batch, AGAIN)
-    if (batch.value !== undefined) return askedBatch($, x, next as never, batch.value, parts !== undefined ? mine[0] : undefined) as never
-    if (parts !== undefined) {
-      await event($, 'owed-ask-refused', { owed: clip(id, 80), why: 'no-batch' })
-      return { deny: `The morning picker names batch ${clip(id, 80)}, which ${GUARD} does not keep, so its question was not asked and nothing is recorded. Call ${BATCH_TOOL} again and hand scope modes what it answers.` }
-    }
+    if (batch.value !== undefined) return askedBatch($, x, next as never, batch.value) as never
     const checked = await step($, `read the question on ${clip(id, 80)}`, 'nothing was asked and nothing is recorded', () => readied($, e as unknown as Record<string, unknown>, id))
     // Under this source only the guard's own words are asked, so a question it cannot read is not asked at all.
     if ('said' in checked) return unkept(checked, AGAIN)
@@ -2910,7 +2870,7 @@ export const owed = (on: On, tool: OffersTool) => {
     const answered = r.deny !== undefined || r.isError ? r : await recorded($, r, ready)
     if (opened.own !== undefined) await closedOn($, id, opened.own)
     return answered
-  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined || (morningParts(e as unknown as Record<string, unknown>)?.some(p => biggerOwed(p) !== undefined) ?? false), held: () => unopened($, e, next), after: () => unfinished($, e, next) }))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined, held: () => unopened($, e, next), after: () => unfinished($, e, next) }))
 
   // The hold leads to a question for Dan, so this hook reads the sleep predicate itself and the
   // hold is decided on that reading: while the Mac is asleep nothing is held and nothing is asked.

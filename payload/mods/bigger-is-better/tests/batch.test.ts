@@ -1,16 +1,12 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { CHANGE, LISTED_ROWS, ON_PAGE, RECORD, batchChoices, batchOf, batchQuestion, readBatch, type BatchRow } from '../hooks/batch.ts'
+import { CHOOSE, LISTED_ROWS, batchChoices, batchOf, batchQuestion, readBatch, type BatchRow, type LeftRows } from '../hooks/batch.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 import { ticksIn } from '../hooks/mod-kit/morningpicker.ts'
 
-// The keep or build bigger questions of one night, asked together (#4561): up to three as tick
-// boxes, more as one stated answer Dan records, or changes by choosing the rows himself. Pure: what Dan reads, and what
-// his answer chooses for each row.
-
 const row = (n: number): BatchRow => ({ id: `t${n}`, wording: 0, job: `making report ${n} faster`, gets: `report ${n} loads in 0.4 seconds` })
 const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1))
-const batch = (n: number, recommended: string[] = [], ticked?: string[]) => batchOf({ id: 'b1', at: '2026-12-06T12:00:00.000Z', session: 's1', rows: rows(n), recommended, why: 'Each was a small fix.', ...(ticked ? { ticked } : {}) })
+const batch = (n: number, recommended: string[] = [], left?: LeftRows) => batchOf({ id: 'b1', at: '2026-12-06T12:00:00.000Z', session: 's1', rows: rows(n), recommended, why: 'Each was a small fix.', ...(left ? { left } : {}) })
 const answered = (b: ReturnType<typeof batch>, given: unknown) => batchChoices(b, ticksIn(b.question, { [b.question.question]: given }))
 
 test('up to three rows are asked as tick boxes, each row an answer that says what its bigger version gets, with an answer that ticks none', () => {
@@ -60,10 +56,10 @@ test('more than three rows are asked as one stated answer: the rows are listed, 
   expect(lines.slice(1, 1 + LISTED_ROWS)).toEqual(Array.from({ length: LISTED_ROWS }, (_, i) => `${i + 1}. Making report ${i + 1} faster`))
   expect(lines[1 + LISTED_ROWS]).toBe(`and ${16 - LISTED_ROWS} more, named in the guard's line above.`)
   expect(lines.at(-1)).toBe('Recommended: keep all 16 as built. Each was a small fix.')
-  expect(b.question.options.map(o => o.label)).toEqual(['Keep all 16 as built (Recommended)', ON_PAGE])
+  expect(b.question.options.map(o => o.label)).toEqual(['Keep all 16 as built (Recommended)', CHOOSE])
   expect(askFault({ questions: [b.question] })).toBeUndefined()
   expect(answered(b, 'Keep all 16 as built (Recommended)')).toEqual({ chose: Object.fromEntries(rows(16).map(r => [r.id, 'keep'])) })
-  expect(answered(b, ON_PAGE)).toEqual({ none: 'page' })
+  expect(answered(b, CHOOSE)).toEqual({ none: 'choose' })
   expect(answered(b, 'Later')).toEqual({ none: 'typed', words: 'Later' })
 })
 
@@ -71,7 +67,7 @@ test('a stated answer that recommends bigger versions lists those rows first and
   const b = batch(5, ['t4', 't2'])
   expect(b.question.question.split('\n').slice(1, 6)).toEqual(['1. Making report 2 faster', '2. Making report 4 faster', '3. Making report 1 faster', '4. Making report 3 faster', '5. Making report 5 faster'])
   expect(b.question.question).toContain('Recommended: build the bigger version of 1 and 2, and keep the other 3 as built. Each was a small fix.')
-  expect(b.question.options.map(o => o.label)).toEqual(['Build the bigger version of 1 and 2 (Recommended)', 'Keep all 5 as built', ON_PAGE])
+  expect(b.question.options.map(o => o.label)).toEqual(['Build the bigger version of 1 and 2 (Recommended)', 'Keep all 5 as built', CHOOSE])
   expect(answered(b, 'Build the bigger version of 1 and 2 (Recommended)')).toEqual({ chose: { t1: 'keep', t2: 'bigger', t3: 'keep', t4: 'bigger', t5: 'keep' } })
   expect(answered(b, 'Keep all 5 as built')).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep', t4: 'keep', t5: 'keep' } })
   expect(askFault({ questions: [b.question] })).toBeUndefined()
@@ -84,19 +80,15 @@ test('a stated answer that recommends every bigger version names no rows kept as
   expect(askFault({ questions: [b.question] })).toBeUndefined()
 })
 
-test('what Dan chose himself is read back to him as the rows it builds bigger, and only his choice to record it chooses anything', () => {
-  const b = batch(16, [], ['t3', 't9'])
-  expect(b.form).toBe('readback')
-  expect(b.question.question).toBe(
-    ['As you chose, of the 16 jobs built as you asked while you were gone, build the bigger version of 2:', '1. Making report 3 faster', '2. Making report 9 faster', 'The other 14 are kept as built.', '', 'The session recommended: keep all 16 as built. Each was a small fix.'].join('\n'),
-  )
-  expect(b.question.options.map(o => o.label)).toEqual([RECORD, CHANGE])
-  expect(answered(b, RECORD)).toEqual({ chose: { ...Object.fromEntries(rows(16).map(r => [r.id, 'keep'])), t3: 'bigger', t9: 'bigger' } })
-  expect(answered(b, CHANGE)).toEqual({ none: 'change' })
-  const none = batch(5, ['t1'], [])
-  expect(none.question.question.split('\n')[0]).toBe('As you chose, no bigger version is built: all 5 jobs built as you asked while you were gone are kept as built.')
-  expect(answered(none, RECORD)).toEqual({ chose: { t1: 'keep', t2: 'keep', t3: 'keep', t4: 'keep', t5: 'keep' } })
+test('rows he chooses himself are asked as tick boxes that say how many come after, and a tick there chooses as any other (#5123)', () => {
+  const b = batch(3, ['t2'], { ids: ['t4', 't5'], bigger: ['t5'] })
+  expect(b.form).toBe('ticks')
+  expect(b.question.question.split('\n')[0]).toBe('3 jobs built as you asked while you were gone, with 2 more to choose after these. Tick each bigger version to build next.')
+  expect(answered(b, 'Making report 1 faster')).toEqual({ chose: { t1: 'bigger', t2: 'keep', t3: 'keep' } })
+  expect(batch(1, [], { ids: [], bigger: [] }).question.question.split('\n')[0]).toBe('1 job built as you asked while you were gone. Build its bigger version next?')
   expect(askFault({ questions: [b.question] })).toBeUndefined()
+  expect(readBatch(JSON.parse(JSON.stringify(b)))).toEqual(b)
+  expect(readBatch({ ...b, left: { ids: ['t4'] } })).toBeUndefined()
 })
 
 test('two rows that would read the same are told apart, and a long job is cut to one row of the dialog', () => {

@@ -1316,22 +1316,21 @@ asked(){
   mkdir -p "$PICKERS/$1"
   printf '{"at":%s,"by":"%s","asked":%s}\n' "$((S0 + 86400000 * $2 + 36000000))" "$3" "$4" >> "$PICKERS/$1/$3.jsonl"
 }
-# Night g60, then its morning: one session asked the one picker and the read back of its page, another asked one.
-asked g60 1 aaaa1111 1; asked g60 1 aaaa1111 1; asked g60 1 bbbb2222 1
+asked g60 1 aaaa1111 7; asked g60 1 aaaa1111 1; asked g60 1 bbbb2222 1
 night_after g60 1
 night_after g61 2
 r="$(report_of g61)"
 has "the report says how many pickers the morning before asked, and the most by one session (#4561)" \
-  "The morning before this night asked 3 pickers across 2 sessions, 2 at most in one session." "$r"
-has "a morning within two a session is a sentence, never a row handed to the morning (#4561)" "Nothing needs a look." "$r"
+  "The morning before this night asked 9 pickers across 2 sessions, 8 at most in one session." "$r"
+has "a morning of eight pickers in a session, each of one question, is a sentence, never a row handed to the morning (#5123)" "Nothing needs a look." "$r"
 check_eq "and hands the morning no row (#4561)" "" "$(needs_rows "$SLEEPDIR/notes/g61.needs.json")"
 lacks "the night that morning followed says nothing of its own morning, which had not happened (#4561)" "The morning before this night" "$(report_of g60)"
 # Night g62 follows a morning shaped like 2026-12-06: one session asked 35.
 asked g61 2 aaaa1111 33; asked g61 2 aaaa1111 2; asked g61 2 bbbb2222 1
 night_after g62 3
 r="$(report_of g62)"
-has "a morning where one session asked more than two is a Needs a look row, with the count (#4561)" \
-  "The morning before this night asked 35 pickers in one session (aaaa1111), over the 2 a morning should take, and 36 across 2 sessions." "$(section_rows "$r" 'Needs a look')"
+has "a morning where one session asked more than eight is a Needs a look row, with the count (#5123)" \
+  "The morning before this night asked 35 pickers in one session (aaaa1111), over the 8 a morning should take, and 36 across 2 sessions." "$(section_rows "$r" 'Needs a look')"
 has "and the row is handed to the morning (#4561)" "look|||The morning before this night asked 35 pickers in one session" "$(needs_rows "$SLEEPDIR/notes/g62.needs.json")"
 lacks "the morning two nights back is never said again (#4561)" "asked 3 pickers" "$r"
 # Night g63 follows a morning that kept no count: nothing is said, and the count from two mornings back is not said in its place.

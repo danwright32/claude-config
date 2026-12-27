@@ -1,18 +1,13 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ON_PAGE, RECORD } from '../hooks/batch.ts'
+import { CHOOSE } from '../hooks/batch.ts'
 import { OWED_SOURCE } from '../hooks/owed.ts'
-import { KIT, KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, said, start, treeWorld, type R, type TW } from './world.ts'
-
-// The keep or build bigger questions of a night asked as one picker (#4561): the batch tool words
-// them together, the guard asks only its own wording, and each row's answer is recorded on its own
-// question exactly as a single pick is, from the dialog's own result and from nothing else.
+import { KIT_SCOPE_LIVE, T0, ask, batched as batch, end, night, said, type R, type TW } from './world.ts'
 
 const BATCH = 'mcp__bigger-is-better__batch'
 const WHY = 'Each was a small fix.'
 type Question = { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }
-type Call = { questions: Question[]; metadata: { source: string; parts?: string[] } }
-type Beside = { source: string; question: Question; rows?: { key: string; label: string }[] }
+type Call = { questions: Question[]; metadata: { source: string } }
 
 const jsonAfter = <T>(text: string, mark: string): T => {
   const line = text.split('\n').find(l => l.includes(mark))
@@ -20,7 +15,11 @@ const jsonAfter = <T>(text: string, mark: string): T => {
   return JSON.parse(line.slice(line.indexOf(mark) + mark.length).trim()) as T
 }
 const callIn = (r: R) => jsonAfter<Call>(said(r), 'exactly this input:')
-const besideIn = (r: R) => jsonAfter<Beside>(said(r), 'as "beside":')
+const inputIn = (r: R) => {
+  const text = said(r)
+  const from = text.indexOf('{', text.lastIndexOf('exactly this input:'))
+  return JSON.parse(text.slice(from, text.indexOf('}', from) + 1)) as { bigger: string[]; why?: string; choose?: boolean }
+}
 const kept = (w: TW, id: string) => w.store[`owed:${id}`] as Record<string, unknown> & { answer?: { chose: string; recommended?: string; wording?: number } }
 const answers = (w: TW) => w.decisions().filter(l => l.kind === 'owed-answered')
 
@@ -96,59 +95,49 @@ test('under the batch source only the call the guard handed is asked: other word
   for (const id of ['t1', 't2']) expect(kept(w, id).answer).toBeUndefined()
 })
 
-test('more than three rows are asked as one stated answer with every row named on screen first, and choosing the rows himself records nothing until the read back is confirmed', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 12)
-  const made = await batch($, { bigger: [], why: WHY })
+test('more than three rows are asked as one stated answer with every row named on screen first, and choosing the rows himself asks them in pickers of up to three tick boxes until none is left (#5123)', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 8)
+  const made = await batch($, { bigger: ['t5'], why: WHY })
+  expect(said(made)).not.toContain('beside')
   const call = callIn(made)
-  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Keep all 12 as built (Recommended)', ON_PAGE])
-  expect(besideIn(made).rows?.map(r => r.key)).toEqual(['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't10', 't11', 't12'])
-  w.ctl.answer = ON_PAGE
+  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['Build the bigger version of 1 (Recommended)', 'Keep all 8 as built', CHOOSE])
+  w.ctl.answer = CHOOSE
   const told = await ask($, call)
-  expect(w.logs.join('\n')).toContain('12. Making report 12 faster')
-  expect(said(told)).toContain(`call ${BATCH} again with "ticked"`)
   expect(answers(w)).toEqual([])
-  const back = await batch($, { bigger: [], why: WHY, ticked: ['t3', 't9'] }, 'b2')
-  const again = callIn(back)
-  expect(again.metadata).toEqual({ source: `${OWED_SOURCE}:b2` })
-  expect(again.questions[0]?.question).toContain('build the bigger version of 2:\n1. Making report 3 faster\n2. Making report 9 faster\nThe other 10 are kept as built.')
-  // The batch asked before it is no longer the one kept.
+  expect(said(told)).toContain('Dan chose to pick the rows himself, so nothing is recorded')
+  const first = inputIn(told)
+  expect(first).toEqual({ bigger: ['t5'], why: WHY, choose: true })
+  const one = callIn(await batch($, first, 'b2'))
+  expect(one.questions).toHaveLength(1)
+  expect(one.questions[0]?.question).toContain('3 jobs built as you asked while you were gone, with 5 more to choose after these.')
+  expect(one.questions[0]?.options.map(o => o.label)).toEqual(['Making report 5 faster (Recommended)', 'Making the report page faster', 'Making report 2 faster', 'None: keep each as built'])
   expect((await ask($, call)).deny).toContain('names no question')
-  w.ctl.answer = RECORD
-  await ask($, again)
-  expect(answers(w)).toHaveLength(12)
-  expect(kept(w, 't3').answer).toMatchObject({ chose: 'bigger', recommended: 'keep' })
-  expect(kept(w, 't9').answer).toMatchObject({ chose: 'bigger' })
-  expect(kept(w, 't12').answer).toMatchObject({ chose: 'keep' })
+  w.ctl.answer = 'Making report 2 faster'
+  const second = await ask($, one)
+  expect(said(second)).toContain('He still has 5 more questions to choose.')
+  expect(inputIn(second)).toEqual({ bigger: [], choose: true })
+  expect(said(second)).toContain('a new "why" (one line) for the rows left')
+  const two = callIn(await batch($, { bigger: [], why: WHY, choose: true }, 'b3'))
+  w.ctl.answer = 'None: keep each as built (Recommended)'
+  const third = await ask($, two)
+  expect(inputIn(third)).toEqual({ bigger: [], why: WHY, choose: true })
+  const three = callIn(await batch($, inputIn(third), 'b4'))
+  expect(three.questions[0]?.question).toContain('2 jobs built as you asked while you were gone. Tick each')
+  const last = await ask($, three)
+  expect(said(last)).not.toContain('more question')
+  expect(answers(w)).toHaveLength(8)
+  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger', recommended: 'keep' })
+  expect(kept(w, 't5').answer).toMatchObject({ chose: 'keep', recommended: 'bigger' })
+  expect((await batch($, { bigger: [], why: WHY }, 'b5')).deny).toContain('No keep or build bigger question waits on Dan here')
 })
 
-test('as a question of the morning picker scope modes keeps, the batch is recorded from its own question alone, and the same call scope modes does not keep is refused', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 2)
-  const beside = besideIn(await batch($, { bigger: [], why: WHY }))
-  expect(beside.source).toBe(`${OWED_SOURCE}:b1`)
-  const merges: Question = { question: 'Tick the pull requests to merge.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the Slack drafts gate.' }, { label: 'None: hold each one', description: 'Nothing is merged.' }] }
-  const morning: Call = { questions: [merges, beside.question], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', beside.source] } }
-  w.ctl.answers = { [merges.question]: 'None: keep each as built', [beside.question.question]: 'Making report 2 faster' }
-  expect((await ask($, morning)).deny).toContain('is not the morning picker scope modes keeps')
-  expect(w.asked).toEqual([])
-  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...morning }) } as never)
-  const told = await ask($, morning)
-  expect(told.deny).toBeUndefined()
-  expect(w.asked.at(-1)?.questions).toHaveLength(2)
-  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
-  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
-  expect(said(told)).toContain('Recorded on t1 and t2.')
-})
-
-test('a morning picker none of whose questions is the guard\'s is left alone, and one that names a batch with other words in its place is refused', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 2)
-  const beside = besideIn(await batch($, { bigger: [], why: WHY }))
-  const other: Question = { question: 'Run it now?', header: 'Held', multiSelect: false, options: [{ label: '4.1 Run it now', description: 'Runs the held command.' }, { label: 'None: leave it', description: 'Nothing runs.' }] }
-  const own: Call = { questions: [other, other], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', 'scope-modes-morning:m1'] } }
-  expect((await ask($, own)).deny).toBeUndefined()
-  const swapped: Call = { questions: [other, { ...beside.question, question: 'Keep both?' }], metadata: { source: 'scope-modes-morning:m2', parts: ['scope-modes-morning:m2', beside.source] } }
-  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm2', ...swapped }) } as never)
-  expect((await ask($, swapped)).deny).toContain('This is not the question the bigger is better guard worded for batch b1')
-  for (const id of ['t1', 't2']) expect(kept(w, id).answer).toBeUndefined()
+test('a picker of rows he chooses himself that he closes records nothing, and is asked again as tick boxes (#5123)', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 5)
+  const call = callIn(await batch($, { bigger: [], why: WHY, choose: true }))
+  w.ctl.answer = undefined
+  expect(said(await ask($, call))).toContain('with "choose": true still in it')
+  expect(answers(w)).toEqual([])
+  expect((await batch($, { bigger: [], why: WHY, choose: 'yes' })).deny).toContain('"choose" must be true or false')
 })
 
 test('the batch tool refuses what it cannot word: no such question waiting, an id it does not hold, no reason, a subagent, and a row answered meanwhile is left out of the record', KIT_SCOPE_LIVE, async ($, on) => {
@@ -184,59 +173,18 @@ test('with no keep or build bigger question waiting the batch tool says so, and 
   expect((await batch($, { bigger: [], why: WHY }, 'b2')).deny).toContain('No keep or build bigger question waits on Dan here')
 })
 
-test('without scope modes loaded a morning picker is never honored for the guard\'s question', KIT, async ($, on) => {
-  const w = treeWorld($, on)
-  await start($, w)
-  const q: Question = { question: 'Keep both?', header: 'On return', multiSelect: false, options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }
-  const r = await ask($, { questions: [q, q], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', `${OWED_SOURCE}:b1`] } })
-  expect(r.deny).toContain('is not the morning picker scope modes keeps')
-})
-
-test('a morning picker scope modes keeps that cannot be read is said as unread, never as a call that differs from it, and is asked once the read answers', KIT_SCOPE_LIVE, async ($, on) => {
+test('a keep or build bigger question due while Dan slept is asked once, in the guard\'s own picker: answered there it is recorded and never asked again, at a turn end, through the batch tool or by itself (#4594, #5123)', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 2)
-  const beside = besideIn(await batch($, { bigger: [], why: WHY }))
-  const merges: Question = { question: 'Tick the pull requests to merge.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the Slack drafts gate.' }, { label: 'None: hold each one', description: 'Nothing is merged.' }] }
-  const morning: Call = { questions: [merges, beside.question], metadata: { source: 'scope-modes-morning:m1', parts: ['scope-modes-morning:m1', beside.source] } }
-  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...morning }) } as never)
-  w.ctl.answers = { [merges.question]: 'None: hold each one', [beside.question.question]: 'Making report 2 faster' }
-  w.ctl.stateUnread = ['morningPicker']
-  const r = await ask($, morning)
-  expect(r.deny).toContain('Whether this call is the morning picker scope modes keeps could not be read (')
-  expect(r.deny).toContain("so the guard's question in it was not asked and nothing is recorded.")
-  expect(r.deny).not.toContain('is not the morning picker')
-  expect(w.asked).toEqual([])
-  w.ctl.stateUnread = []
-  expect((await ask($, morning)).deny).toBeUndefined()
-  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
-})
-
-test('a keep or build bigger question due while Dan slept is asked once, in the morning picker: answered there it is recorded on its question and the guard never asks it again, at a turn end, through the batch tool or in its own picker (#4594)', KIT_SCOPE_LIVE, async ($, on) => {
-  const w = await night($, on, 2)
-  // Asleep, nothing is held: each due question is noted for the morning naming the guard and its id,
-  // which is what sends the morning to ask it through the guard and never as a row of its own.
   w.tctl.asleep = true
   expect((await end($, w)).block).toBeUndefined()
-  expect(w.tctl.notes.map(n => [n.kind, n.guard, n.owed])).toEqual([
-    ['question', 'bigger-is-better', 't1'],
-    ['question', 'bigger-is-better', 't2'],
-  ])
   w.tctl.asleep = false
-  // The morning: the guard's batch question is one question of the one picker scope modes keeps.
-  const beside = besideIn(await batch($, { bigger: [], why: WHY }))
-  const merges: Question = { question: 'Tick the pull requests to merge.', header: 'Merge', multiSelect: true, options: [{ label: '3.1 Merge #41', description: 'Changes the Slack drafts gate.' }, { label: 'None: hold each one', description: 'Nothing is merged.' }] }
-  const morning: Call = { questions: [beside.question, merges], metadata: { source: 'scope-modes-morning:m1', parts: [beside.source, 'scope-modes-morning:m1'] } }
-  await $.command.run({ command: 'keep-morning', args: JSON.stringify({ id: 'm1', ...morning }) } as never)
-  w.ctl.answers = { [beside.question.question]: 'Making report 2 faster', [merges.question]: 'None: hold each one' }
-  const told = await ask($, morning)
-  expect(told.deny).toBeUndefined()
+  w.ctl.answer = 'Making report 2 faster'
+  expect((await ask($, callIn(await batch($, { bigger: [], why: WHY })))).deny).toBeUndefined()
   expect(w.asked).toHaveLength(1)
-  expect(kept(w, 't1').answer).toMatchObject({ chose: 'keep' })
-  expect(kept(w, 't2').answer).toMatchObject({ chose: 'bigger' })
   expect(answers(w).map(l => [l.owed, l.chose])).toEqual([
     ['t1', 'keep'],
     ['t2', 'bigger'],
   ])
-  // The next turn end holds nothing, and neither the batch tool nor the question's own picker asks again.
   expect((await end($, w)).block).toBeUndefined()
   expect((await batch($, { bigger: [], why: WHY }, 'b2')).deny).toContain('No keep or build bigger question waits on Dan here')
   const single: Question = { question: 'Build the bigger version too?', header: 'Bigger', multiSelect: false, options: [{ label: 'Build the bigger version too', description: '' }, { label: 'Stop at what was built', description: '' }] }

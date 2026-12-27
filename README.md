@@ -20770,7 +20770,7 @@ is up (`isDaytimeEt` in `hooks/sleep.ts`,
 tested at both edges in each season and on both change days). The one session whose move of the
 record succeeds opens nothing and never says the report exists (#4613, Dan's decision of
 2026-12-07: "I literally never need to read this"): its morning turn reads the whole night's report
-with the Read tool and puts to Dan, as pickers after the one picker or as steps card items, only
+with the Read tool and puts to Dan, as pickers after the morning's own or as steps card items, only
 what in it needs him and was not already put to him (a session or claim gone quiet, a limit
 reached, an overnight check that failed or did not run, work that stopped partway), and a night
 where nothing more needs him adds nothing. A limit that reached 100%, and a lasting save held for
@@ -22227,7 +22227,7 @@ store that did not keep the write. Any other wording under that source is refuse
 Dan chose in the dialog is recorded. Two or more on return
 questions due at once are asked together (#4561): `mcp__bigger-is-better__batch` builds one picker
 for them, tick boxes for up to three and one stated answer for more (beside choosing them himself,
-which is read back to him in a second picker before it is recorded), and each is recorded as a
+which asks them as tick boxes, up to three to a picker, one picker after another), and each is recorded as a
 single pick is. That picker is a dialog on each of its questions: the record of an open dialog is
 written on every one before he is asked and taken off each as a single dialog's is, and the batch
 tool leaves out a question he is being asked in another session and says where. The hold is a
@@ -23251,8 +23251,7 @@ second sleep the same night adds ` (2)` rather than writing over the first. The 
 sleep started (anything before 9 AM ET counts as the night before). The name is fixed when the file
 is first written, by the session itself (at `/sleep`, its first prompt asleep as a worker, or its
 first minute asleep with news) or, for a session that never got to it, by the report script from its
-id and the folder its notes name (two minutes after its first note, or at the end of the night), and
-a page of the night's results a session publishes at wake is given the same name. Each report holds
+id and the folder its notes name (two minutes after its first note, or at the end of the night). Each report holds
 that session's own notes, with the parts that belong to the whole Mac (the overnight check, limits
 and usage, sessions gone quiet) repeated in every one. It exists from the first minute it has news
 and is rebuilt after every note, so it is there however the night ends. At wake it is finished: what was
@@ -23288,15 +23287,20 @@ driver times a claim, not the work, and a claim left held after its done note ke
 Done one sentence says how many finished issues took longer than the 2 hours, measured from claim
 to done note.
 
-The morning after, every row that needs Dan is asked in one picker (#4561): tick boxes for the
-merges, the held actions and the report's rows, with rows that do not fit put on a page he ticks and
-a second picker that reads the page back before anything is done. A row a fact has settled since it
+The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
+(#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for the
+merges, the held actions and the report's rows, up to three to a picker: his answer to one hands the
+session the next, and one he closes, types into or leaves waiting stays owed and comes back the next time
+he writes. A parked row whose tick would only pick it up now, while what it waits on has not happened,
+is not asked and is named in one line of that summary. `tests/test-morning-pickers.sh` runs a morning
+of 16 rows through picker manners' own rule and scope modes' own tool together, and fails where any
+picker of it is refused, holds two questions or loses a row. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)
 is told to him in one line and not asked. A row needs him only for a reason on the short list (#5715),
 or because it was already put to him or is a noted question during an interview he asked for:
 any other is settled on the session's recommendation, told to him under "Decided for you", and, where it
 was a question, recorded and posted as settled without asking him, never as his answer. Each report says how many pickers the morning before it
-asked, and lists it under Needs a look when one session asked more than two.
+asked, and lists it under Needs a look when one session asked more than eight.
 
 **Tested against the real engine.** `tests/test-sleep-real-engine.sh` runs one night with Claude
 Code itself, in a scratch home folder and a scratch repository that never reach GitHub: `/sleep`,
