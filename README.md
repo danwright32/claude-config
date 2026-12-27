@@ -9606,14 +9606,19 @@ a text four times as long (fifteen shapes), and each form at `no-verify-gate.sh`
 `amend-force-push-gate.sh` and every merge gate.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
-after, counts only. Over the 148,905 distinct Bash commands in this Mac's transcripts, 60,496
-hold a character the change can read differently and were read by both, with one in 25 of the
-rest (3,536) as the control on that filter, which found no difference. No record and no
-unreadable mark given before is missing, 4 commands gain a record (each behind a word that closes
-a compound command, two of them a `git diff`), and none is newly marked unreadable or newly read
-by the crude cut. For a caller that keeps a word that adds as the command's name, none of them
-reads differently. Over 150,000 made up lines that put the forms together with wrappers, groups,
-subshells and each other (one seed), nothing given before is missing for either caller.
+after, counts only. Over the 140,465 distinct Bash commands in this Mac's transcripts of the last
+30 days, 57,134 hold a character the change can read differently and were read by both, with one
+in 25 of the rest (3,333) as the control on that filter, which found no difference. No record and
+no unreadable mark given before is missing. Six commands read differently: each gains one record,
+none of them a `gh`, `git` or `rtk` command that was not read already, and one of the six also
+gains a change of folder the reading does not follow and holds no such command. A seventh, which
+the reader of before raised on, is read by the crude cut with its unreadable marks. For a caller
+that keeps a word that adds as the command's name, only the seventh reads differently. Over 150,000 made up lines that
+put the forms together with wrappers, groups, subshells and each other, and 30,000 more from a
+second seed, nothing given before is missing for either caller; 5,291 and 982 of them hold a
+merge or a push beside a `cd` the reading newly names, which the merge gates now place nowhere.
+The reader's processor time over 4,000 real commands, five alternating rounds, each command's
+least time summed: 1.220 s before and 1.311 s after (7.5% more, 0.02 ms a command).
 
 Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
 (`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
