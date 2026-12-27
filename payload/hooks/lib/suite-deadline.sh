@@ -241,11 +241,6 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   return 0
 }
 
-# How the waiter and the watchdog below look at the suite, when this file is RUN rather than
-# sourced: through pid_running (pid-lock.sh), whose third answer, could not tell, is what kill -0
-# gives for a suite this shell may not signal, under a sandbox that refuses signals. Could not tell
-# is taken as still running: the suite is watched on to its deadline and its folder is kept, and a
-# suite that has gone still reads as gone, since kill -0 of a pid nobody holds says so even there.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # shellcheck source=recorded-pid.sh
   . "$_suite_deadline_dir/recorded-pid.sh" 2>/dev/null
