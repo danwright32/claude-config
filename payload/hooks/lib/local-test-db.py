@@ -27,13 +27,6 @@ CHANGES_THE_SHELL = {"export", "alias", "unalias", "source", ".", "eval", "funct
                      "integer", "float", "getln", "zparseopts", "zformat", "zstyle", "zstat", "strftime",
                      "sysread", "disable", "unfunction", "unhash", "chdir"}
 SETS_A_VARIABLE = re.compile(r"\$\{[^}]*=|\$\(\(|\$\[")
-ZSH_OWN_NAMES = set("""
-    aliases argv builtins cdpath commands dirstack dis_aliases dis_builtins dis_functions dis_functions_source
-    dis_galiases dis_patchars dis_reswords dis_saliases fignore fpath funcfiletrace funcsourcetrace funcstack
-    functions functions_source functrace galiases histchars history historywords jobdirs jobstates jobtexts
-    mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus prompt psvar
-    reswords saliases status userdirs usergroups zsh_eval_context
-""".split())
 PLAIN_PROGRAM = re.compile(r"[A-Za-z0-9_./-]+\Z|\[\Z")
 SHELL_OPTION = re.compile(r"[-+][euxo]+\Z|pipefail\Z")
 FUNCTION = re.compile(r"\s*[^\s=()]+\s*\(\s*\)")
@@ -270,16 +263,13 @@ class Walk:
             before = node[2]
         return True
 
-    def may_set(self, name):
-        return not name.endswith("+") and name not in ZSH_OWN_NAMES and self.reader.name_ok(name)
-
     def loop(self, node):
         text = self.reader.expand(node[1], self.env)
         try:
             words = self.words.shell_split(text) if text is not None else []
         except ValueError:
             return False
-        if len(words) < 3 or words[0] != "for" or words[2] != "in" or not self.may_set(words[1]):
+        if len(words) < 3 or words[0] != "for" or words[2] != "in" or not self.reader.name_ok(words[1]):
             return False
         for value in words[3:]:
             self.env[words[1]] = value
@@ -330,7 +320,7 @@ class Walk:
             return False
         if self.words.ASSIGNMENT.match(words[0]):
             name = words[0].partition("=")[0]
-            if len(words) > 1 or not self.may_set(name):
+            if len(words) > 1 or not self.reader.name_ok(name):
                 return False
             self.env.pop(name, None)
             return True
@@ -352,7 +342,7 @@ class Walk:
                 return not self.names_docker(words) and self.shell_stays_known(words[program:], conditional)
             for word in words:
                 name, _, value = word.partition("=")
-                if not self.may_set(name):
+                if not self.reader.name_ok(name):
                     return False
                 if conditional or uses_a_value and len(words) > 1:
                     self.env.pop(name, None)

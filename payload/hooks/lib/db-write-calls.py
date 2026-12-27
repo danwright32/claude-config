@@ -1146,6 +1146,13 @@ SCRIPT_VARIABLE = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z
 # Names whose value changes what the shell, cd, python or the Supabase CLI does.
 SCRIPT_DENIED_NAMES = {"PATH", "IFS", "CDPATH", "HOME", "ENV", "PWD", "OLDPWD", "SHELLOPTS", "BASHOPTS",
                        "GLOBIGNORE", "PS4"}
+ZSH_OWN_NAMES = set("""
+    aliases argv builtins cdpath commands dirstack dis_aliases dis_builtins dis_functions dis_functions_source
+    dis_galiases dis_patchars dis_reswords dis_saliases fignore fpath funcfiletrace funcsourcetrace funcstack
+    functions functions_source functrace galiases histchars history historywords jobdirs jobstates jobtexts
+    mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus prompt psvar
+    reswords saliases status userdirs usergroups zsh_eval_context
+""".split())
 SCRIPT_DENIED_PREFIXES = ("BASH", "LD_", "DYLD_", "PYTHON", "SUPABASE", "PG")
 
 
@@ -1153,9 +1160,11 @@ def _script_name_ok(name):
     """Whether the command may set a shell variable of this name. An assignment to a name already
     exported changes the environment of every program after it, and exported names are, by
     convention, upper case: so only a single letter or a name with a lower case letter in it, never
-    one naming a proxy (http_proxy is lower case too), and never one listed above."""
-    return (name not in SCRIPT_DENIED_NAMES and not name.startswith(SCRIPT_DENIED_PREFIXES)
-            and "proxy" not in name.lower() and (len(name) == 1 or name != name.upper()))
+    one naming a proxy (http_proxy is lower case too), and never one listed above. zsh's path is its
+    PATH, so zsh's own names are refused in lower case too. A name ending in + is one NAME+=value
+    adds to: the value kept for the name would not be the one the shell puts in."""
+    return (not name.endswith("+") and name not in ZSH_OWN_NAMES and name not in SCRIPT_DENIED_NAMES
+            and not name.startswith(SCRIPT_DENIED_PREFIXES) and "proxy" not in name.lower() and (len(name) == 1 or name != name.upper()))
 SCRIPT_RESERVED = {"do", "done", "then", "else", "elif", "fi", "if", "while", "until", "case", "esac",
                    "select", "function", "time", "!", "{", "}", "(", ")"}
 # python3 -c, read only: these modules, imported under their own names; sys only for its streams,
@@ -1428,9 +1437,7 @@ def scripted_queries(command, sw, cwd):
                 return False
             for w in words:
                 name, _, value = w.partition("=")
-                # NAME+=value adds to what the name holds, which this reading does not follow: the
-                # value kept for the name would not be the one the shell puts in.
-                if name.endswith("+") or not _script_name_ok(name):
+                if not _script_name_ok(name):
                     return False
                 env[name] = value
             return True
