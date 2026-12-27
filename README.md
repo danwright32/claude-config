@@ -14375,7 +14375,8 @@ leaves the call to the rules above:
   a Postgres image, no named volume and no folder of this Mac (either would outlive it or reach out of
   it), a network of its own, no privileged mode, and no setting that aims `psql` at another host. The
   Docker in use must be on this Mac: `DOCKER_HOST` and the current context are both read. Docker is asked
-  only when a command holds such a run, and gets 2 seconds to answer.
+  only when a command holds such a run, and one that does not answer in time (`DOCKER_SECONDS`) leaves the
+  hook asking.
 - **The run stays in it.** `docker exec` with only `-i`, `-t` and `-u`, then `psql` itself, with options it
   knows, no host but the container's own, and a plain database name.
 - **Everything it runs can be read:** the words of `-c`, a heredoc, a here string, or a file on this Mac

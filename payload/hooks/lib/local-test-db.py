@@ -384,11 +384,11 @@ class Walk:
         program = words[0]
         if self.sets_the_shell(words):
             return True
-        if program == "git":
-            rest = words[1:]
-            while len(rest) > 1 and rest[0] == "-C":
-                rest = rest[2:]
-            return bool(rest) and rest[0] in GIT_ONLY_READS and not any(w.startswith("--output") for w in rest)
+        as_git = self.words.git_read(words)
+        if as_git is not None:
+            subcommand, front, after = as_git
+            return ("/" not in program and subcommand in GIT_ONLY_READS and all(w == "-C" for w in front[::2])
+                    and not any(w.startswith("--output") for w in after))
         if program == "docker":
             return words[1] in DOCKER_ONLY_READS or words[1] in ("start", "restart", "stop") and all(
                 CONTAINER_NAME.match(w) and self.containers.throwaway(w) for w in words[2:])

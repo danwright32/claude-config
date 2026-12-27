@@ -194,6 +194,7 @@ import json
 import os
 import re
 import stat
+import sys
 import types
 
 SUPABASE = "mcp__claude_ai_Supabase__"
@@ -1069,6 +1070,7 @@ _containers = []
 
 
 def _local_test_db():
+    sys.dont_write_bytecode = True
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "local-test-db.py")
     spec = importlib.util.spec_from_file_location("local_test_db", path)
     lib = importlib.util.module_from_spec(spec)

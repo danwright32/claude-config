@@ -28,6 +28,7 @@ mkdir -p "$STUB_DIR"
 cat > "$WORK/rows.py" <<'PY'
 import importlib.util, json, os, sys
 
+sys.dont_write_bytecode = True
 hooks, work = sys.argv[1:3]
 
 
@@ -88,7 +89,7 @@ container("testdb")
 container("plain-postgres", Config__Image="postgres:16-alpine",
           Mounts=[{"Type": "volume", "Name": "a2" * 32, "Destination": "/var/lib/postgresql/data"}])
 container("named-volume", Mounts=[{"Type": "volume", "Name": "supabase_db_app", "Destination": "/var/lib/postgresql/data"}])
-container("host-folder", Mounts=[{"Type": "bind", "Source": "/Users/x", "Destination": "/work"}])
+container("host-folder", Mounts=[{"Type": "bind", "Source": "/Volumes/work", "Destination": "/work"}])
 container("host-network", HostConfig__NetworkMode="host")
 container("shared-network", HostConfig__NetworkMode="container:abc")
 container("privileged", HostConfig__Privileged=True)
@@ -178,6 +179,10 @@ asks("a container made again inside a quoted command", "bash -c \"docker rm -f t
 asks("a container's name set by a print with its option joined on", "C=testdb; printf -vC %s live; " + LIVE)
 asks("a container's name set by a zsh declaration", "C=testdb; integer C=5; " + LIVE)
 asks("a container's name set from one set on the same line", "C=testdb; C=live D=$C; docker exec $D psql -c 'delete from runs'")
+passes("a file read after git, in a named folder, only reads", "git -C " + work + " log -3; " + I + "< " + delete)
+asks("a file read after git is given a setting", "git -c core.pager=./x log; " + I + "< " + delete)
+asks("a file read after git writes its output to a file", "git diff --output=" + delete + "; " + I + "< " + delete)
+asks("a file read after a program of the folder named git", "./git log; " + I + "< " + delete)
 asks("a file written first under its name in other capitals", "echo 'select 1' > " + work + "/sql/Delete.SQL; " + I + "< " + delete)
 asks("a file written over by zsh's own redirect", "echo 'select 1' >! " + delete + "; " + I + "< " + delete)
 asks("a folder reached by going up from a link", "cd " + work + "/link; cd ..; " + I + "< delete.sql", cwd=work + "/project")
