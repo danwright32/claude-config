@@ -109,7 +109,8 @@ def shot_command(env):
     if not cmd:
         raise Usage("%s is unset, so nothing names the command that runs the offscreen test: either the run's"
                     " areas.json has no commands.native_shot, or this was not run through run_session.py drive,"
-                    " which hands that command over from the run's own copy of areas.json" % v.NATIVE_SHOT_ENV)
+                    " which hands that command over from the run's own copy of areas.json, or the run was started"
+                    " before drive handed it over, in which case start a new head run" % v.NATIVE_SHOT_ENV)
     return cmd
 
 

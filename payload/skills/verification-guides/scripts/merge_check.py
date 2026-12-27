@@ -1599,7 +1599,9 @@ class _Verdict:
             what.append("no %s section was written from its run" % shots.HEADING)
         self.shots["problems"].append({"kind": "screenshots-owed", "area": name, "message": (
             "%s says the pictures of %s are owed (%s): %s. Once they are taken and the section is written (run_session.py"
-            " compare), render the record again without `pictures_owed` (verification.py record render) and post it"
+            " compare), render the record again (verification.py record render) from a draft that lists every head picture"
+            " in `screenshots` and has no `pictures_owed`, and post it; a head run whose stop did not end clean can never"
+            " have its section written, so that takes a new head run and the record of that one"
             % (at, name, " and ".join(what), owed["why"].strip().rstrip(".")))})
 
     def changed_since(self, q, areas, touched, pr_files, final):

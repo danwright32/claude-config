@@ -896,7 +896,8 @@ The main session:
    blame, and for each unreached one on what stopped the run, as MAINTAIN says. Where it hands back a refusal of the pictures (step 7 of its brief), the
    pull request's description is not known to hold this run's pictures: act on the refusal's own
    words, as Screenshots below says. Where a record says its pictures are owed, that section's
-   last paragraph says how a record that owes none replaces it.
+   paragraph beginning "A record cannot leave the pictures out" says how a record that owes none
+   replaces it.
 
 The runner's brief:
 
@@ -1076,7 +1077,9 @@ A record rendered with `pictures_owed` says "pictures owed" in its area's headin
 under it, and the merge check reports it under the pictures check as `screenshots-owed` for as
 long as it is the record judged, whatever the description holds by then. So once the pictures are
 taken and the section is written, the main session takes `pictures_owed` out of the runner's
-draft, renders it again and posts the new record.
+draft, names every head picture in `screenshots`, renders it again and posts the new record. A
+head run whose stop did not end clean can never have its section written (`head-stop-unclean`):
+that takes a new head run and a new record.
 
 If the runner ends without stopping, `run_session.py stop <receipt id>` from the main session
 stops serve, runs the project's stop command and removes the worktree; the run's deadline does the

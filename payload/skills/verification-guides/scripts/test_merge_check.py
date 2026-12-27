@@ -3011,6 +3011,9 @@ class Screenshots(unittest.TestCase):
         said = out["screenshots"]["problems"][0]
         self.assertEqual(said["area"], "invoices")
         self.assertIn("record render", said["message"])
+        self.assertIn("lists every head picture", said["message"])
+        self.assertIn("a head run whose stop did not end clean can never have its section written", said["message"])
+        self.assertIn("a new head run", said["message"])
         self.assertIn("while a run record of this pull request says its pictures are owed", out["text"])
         self.assertNotIn("until this pull request's body carries its screenshots", out["text"])
         self.f.comments.append(comment(dict(record(), pictures={"due": 4, "owed": None})))

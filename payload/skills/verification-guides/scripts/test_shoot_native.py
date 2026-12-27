@@ -160,6 +160,7 @@ class Contract(Base):
         for env in (self.env, dict(self.env, VERIFICATION_NATIVE_SHOT="")):
             said, _ = unread(lambda: n.main(ARGS, env), 2)
             self.assertIn("commands.native_shot", said)
+            self.assertIn("start a new head run", said)
             self.assertIn("run_session.py drive", said)
 
     def test_the_png_reader_gives_the_size_and_refuses_what_is_not_one(self):
