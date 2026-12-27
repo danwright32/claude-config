@@ -9307,17 +9307,28 @@ A fourth gate reads the same library for a different thing an agent does to its 
   name the shell makes as the line runs: a variable, a substitution, an array or a pattern, alone
   or as the last part of a path (`$X`, `"${G[@]}"`, `$(which git)`, `$DIR/$X`, `/usr/bin/gi?`).
   Nobody can read which program such a word names before the line runs, so the library reads the
-  command twice more: with git standing where the word is, and with the word as a program that
-  runs the words behind it (`$SUDO git push --force`). `X=git; $X push --force origin main`,
-  `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused, saying which word
-  could not be read and to write git out. The first reading counts only where the other words
-  place one of git's own subcommands behind options git has, so `"${G[@]}" show`, `$X push origin
-  main`, `"$PY" tool.py --no-verify` and `"$RM" -f push` go through. A word in braces that cannot
-  be worked out is refused behind such a name too (`$X push --forc{e..e} origin main`), where the
-  reader marks the same word behind git written out. Not judged: a variable that holds more than
-  the program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
-  variable), a variable among git's own words (`git push $F origin main`), and a function or an
-  alias that stands for git.
+  command again: with git standing where the word is, and with the word as a program that runs
+  words behind it. Those words are read from the first one behind the name (`$SUDO git push
+  --force`), from each of the first three written out as git (`$SUDO -u me git push --force`,
+  `$TIMEOUT 30 git push --force`, `$A $B $C $D git push --force`), and as the string of a shell
+  behind each of the first three `-c` (`$SHELL -c 'git push --force'`). `X=git; $X push --force
+  origin main`, `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused,
+  saying which word could not be read and to write git out. The reading as git counts only where
+  the other words place one of git's own subcommands behind options git has, a value written as a
+  bare substitution included (`$X -C $(pwd) push --force`), so `"${G[@]}" show`, `$X push origin
+  main`, `"$PY" tool.py --no-verify`, `"$RM" -f push` and `$SHELL -c 'npm test'` go through. A
+  word in braces that cannot be worked out is refused behind such a name where it may make a
+  flag: it starts with a `-`, a `+` or the brace, or holds a `+` behind push (`$X push
+  --forc{e..e} origin main`). One that cannot (`"${G[@]}" add f{1..3}.txt`, `"${G[@]}" push origin
+  v{1..3}`) goes through, as it does with git written out. If this reading itself fails, the
+  command is refused, never judged by its words alone. It costs this: a program that is not git
+  behind such a name is refused when its words read as one of these (`"$DOCKER" push -f img`,
+  `"$GREP" -c 'git push --force' notes.txt`). Not judged: a variable that holds more than the
+  program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
+  variable), a variable read as git behind another variable's options (`$SUDO -u me $X push
+  --force`) or behind more than two variables, a heredoc fed to a shell behind a variable, a
+  variable among git's own words (`git push $F origin main`), and a function or an alias that
+  stands for git.
 
 And a fifth reads it for what an agent's command prints:
 

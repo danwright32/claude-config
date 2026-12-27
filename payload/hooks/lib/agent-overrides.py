@@ -179,8 +179,15 @@ READ_AS_GIT = ("%s, reading %s as git, since nobody can read what that word hold
                "is not)")
 RUN_BEHIND = ("%s, behind %s, which may be a program that runs the words after it, since nobody can read "
               "what that word holds before the line runs (claude-config#5269; write its name out)")
-BRACES_UNTOLD = "git %s with a word in braces that cannot be worked out"
+BRACES_UNTOLD = "git %s with a word in braces that cannot be worked out and may make one of its flags"
+NAME_UNJUDGED = ("a command whose program's name may be made as the line runs, and the reading that judges such "
+                 "a command by its other words failed (%s), so it is refused unjudged (claude-config#5269; write "
+                 "the program's name out)")
 NAMES_READ_DEEP = 3
+READS_BEHIND = 3
+MAY_BE_MADE = re.compile(r"[$`*?\[]")
+SHELL_STRING_FLAG = re.compile(r"-[A-Za-z]*c\Z")
+BRACES_MAKE_NO_FLAG = re.compile(r"[A-Za-z0-9_./~:@%=,$]")
 
 
 def _name_made_as_run(rest):
@@ -229,21 +236,85 @@ def _braces_untold(text):
     return any(wrap.split("\x1d")[0] == sw.BRACE for _d, _text, wrap, _rest, _assigns, _field, _depth in records)
 
 
-def _by_other_words(rest, depth, read, braces_count, found):
-    cut = _name_made_as_run(rest) if depth < NAMES_READ_DEEP else None
+def _words_behind(tail):
+    s = sw.join_continuations(sw.unredirected(tail)[0])
+    probe, n, i, words = s + "\n", len(s), 0, []
+    while True:
+        while i < n and s[i] in " \t":
+            i += 1
+        if i >= n or s[i] == "\n":
+            return s, words, True
+        end = sw._word_end(s, i, probe)
+        if not end or end <= i:
+            return s, words, False
+        words.append((i, end))
+        i = end
+
+
+def _commands_behind(tail):
+    s, words, _whole = _words_behind(tail)
+    texts, gits, strings = [], 0, 0
+    for at, (i, end) in enumerate(words):
+        if gits >= READS_BEHIND and strings >= READS_BEHIND:
+            break
+        word = s[i:end]
+        if "git" in word:
+            if at and gits < READS_BEHIND and (sw._plain_word(word) or "").rsplit("/", 1)[-1] == "git":
+                gits += 1
+                texts.append(s[i:])
+        elif ("c" in word and word[0] in "-'\"" and strings < READS_BEHIND and s[end:].strip()
+              and SHELL_STRING_FLAG.match(sw._plain_word(word) or "")):
+            strings += 1
+            texts.append("bash -c" + s[end:])
+    return texts
+
+
+def _braces_may_make_a_flag(tail, sub):
+    s, words, whole = _words_behind(tail)
+    if not whole:
+        return True
+    for i, end in words:
+        word = s[i:end]
+        if "{" not in word:
+            continue
+        front = re.sub(r"[\"'\\]", "", word[:word.index("{")])
+        if not BRACES_MAKE_NO_FLAG.match(front) or (sub == "push" and "+" in word):
+            return True
+    return False
+
+
+def _placed_as_gits(as_git, sub):
+    why = sw.git_unplaced(as_git)
+    return why == "" or (why == "front" and sub in sw.GIT_OWN_COMMANDS)
+
+
+def _read_by_other_words(rest, depth, names, read, braces_count):
+    cut = _name_made_as_run(rest) if names < NAMES_READ_DEEP else None
     if cut is None:
         return []
     name, tail = cut
     as_git = "git" + tail
     sub = sw.git_path(list(sw.command_words(tail)))[0]
     parts = []
-    if sub and ("{" in sub or sw.git_unplaced(as_git) == ""):
-        parts = [(READ_AS_GIT, part) for part in read(as_git, depth + 1)]
-        if "{" in tail and ("{" in sub or braces_count(sub)) and _braces_untold(as_git):
+    if sub and ("{" in sub or _placed_as_gits(as_git, sub)):
+        parts = [(READ_AS_GIT, part) for part in read(as_git, depth, names + 1)]
+        if ("{" in tail and ("{" in sub or (braces_count(sub) and _braces_may_make_a_flag(tail, sub)))
+                and _braces_untold(as_git)):
             parts.append((READ_AS_GIT, (BRACES_UNTOLD % sub, as_git, False)))
-    parts.extend((RUN_BEHIND, part) for part in read(tail, depth + 1))
-    return [(how % (what, name), text, persistent) for how, (what, text, persistent) in parts
-            if (what, text, persistent) not in found]
+    for text in [tail] + _commands_behind(tail):
+        parts.extend((RUN_BEHIND, part) for part in read(text, depth, names + 1) if (RUN_BEHIND, part) not in parts)
+    return [(how % (part[0], name), part) for how, part in parts]
+
+
+def _by_other_words(rest, depth, names, read, braces_count, found):
+    try:
+        parts = _read_by_other_words(rest, depth, names, read, braces_count)
+    except Exception as failure:
+        first = (rest.split(None, 1) or [""])[0]
+        if first in TEST_NAMES or not MAY_BE_MADE.search(first):
+            return []
+        return [(NAME_UNJUDGED % type(failure).__name__, rest.strip(), False)]
+    return [(said, part[1], part[2]) for said, part in parts if part not in found]
 
 
 def _commit_skips(after):
@@ -447,7 +518,7 @@ def _config_hooks_change(after):
     return None
 
 
-def _findings(s, depth=0):
+def _findings(s, depth=0, names=0):
     found = []
     unread = []
     exported = []
@@ -510,9 +581,9 @@ def _findings(s, depth=0):
             found.append(("git %s with %s" % (sub, ", ".join(dict.fromkeys(why))), text.strip(), persistent))
         if depth < 3:
             for inner in _exec_values(sub, after):
-                found.extend(_findings(inner, depth + 1))
+                found.extend(_findings(inner, depth + 1, names))
     for shown, rest in unread:
-        for what, _text, persistent in _by_other_words(rest, depth, _findings, lambda sub: True, found):
+        for what, _text, persistent in _by_other_words(rest, depth, names, _findings, lambda sub: True, found):
             found.append((what, shown, persistent))
     return found
 
@@ -687,7 +758,7 @@ def _push_forces(after):
 REWRITING_SUBCOMMANDS = ("push", "commit")
 
 
-def _rewrite_findings(s, depth=0):
+def _rewrite_findings(s, depth=0, names=0):
     found = []
     unread = []
     for text, _pairs, words, rest in _commands_as_written(s):
@@ -705,9 +776,9 @@ def _rewrite_findings(s, depth=0):
                 found.append(("git push with %s" % ", ".join(dict.fromkeys(why)), first, False))
         if depth < 3:
             for inner in _exec_values(sub, after):
-                found.extend(_rewrite_findings(inner, depth + 1))
+                found.extend(_rewrite_findings(inner, depth + 1, names))
     for first, rest in unread:
-        for what, _text, _persistent in _by_other_words(rest, depth, _rewrite_findings,
+        for what, _text, _persistent in _by_other_words(rest, depth, names, _rewrite_findings,
                                                         REWRITING_SUBCOMMANDS.__contains__, found):
             found.append((what, first, False))
     return found

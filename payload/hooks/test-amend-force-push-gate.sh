@@ -327,6 +327,84 @@ agent_allowed "#5269 control: a path under a variable to a program that is not g
 agent_allowed "#5269 control: a test of a file" '[ -f push ] && echo push --force'
 main_allowed "#5269 control: the main session's push --force behind a variable" '$X push --force origin main'
 
+echo "a value of git's written as a bare substitution, behind a name made as the line runs (claude-config#5269)"
+agent_refused "#5269 push --force behind a variable and a directory written as a bare substitution" 'X=git; $X -C $(pwd) push --force origin main'
+agent_refused "#5269 commit --amend behind a variable and a directory written as a bare substitution" '$X -C $(pwd) commit --amend --no-edit'
+agent_refused "#5269 push -f behind an array and a directory in backquotes" '"${G[@]}" -C `pwd` push -f'
+agent_refused "#5269 push --force behind a variable and a setting whose value is a bare substitution" '$X -c x.y=$(date) push --force'
+agent_allowed "#5269 control: a plain push behind a variable and a directory written as a bare substitution" '$X -C $(pwd) push origin main'
+agent_allowed "#5269 control: a plain commit behind a variable and a directory written as a bare substitution" '$X -C $(pwd) commit -m x'
+
+echo "words stand between a name made as the line runs and git written out (claude-config#5269)"
+agent_refused "#5269 push --force in the string a shell behind a variable runs" "\$SHELL -c 'git push --force origin main'"
+says "#5269 its refusal names the word in front" 'behind $SHELL'
+agent_refused "#5269 commit --amend in the string a quoted shell behind a variable runs" '"$BASH" -c "git commit --amend --no-edit"'
+agent_refused "#5269 push -f in the string a login shell behind a variable runs" "\$SHELL -lc 'git push -f origin main'"
+agent_refused "#5269 push --force in the string a shell behind a variable runs, an option first" "\$SHELL -o pipefail -c 'git push --force origin main'"
+agent_refused "#5269 push --force behind a variable, its option and that option's value" '$SUDO -u me git push --force'
+agent_refused "#5269 push --force behind a variable and a number" '$TIMEOUT 30 git push --force'
+agent_refused "#5269 push --force behind a quoted variable and an option" '"$ENV" -i git push --force'
+agent_refused "#5269 push --force behind a variable, an option and its number" '$NICE -n 5 git push --force'
+agent_refused "#5269 commit --amend in the string of a shell behind a variable and its options" "\$SUDO -u me bash -c 'git commit --amend --no-edit'"
+agent_refused "#5269 push --force behind four variables" '$A $B $C $D git push --force'
+agent_refused "#5269 commit --amend behind six variables" '$A $B $C $D $E $F git commit --amend'
+agent_refused "#5269 push --force two rebases deep, each behind a variable" '$X rebase --exec '\''$X rebase --exec "git push --force" HEAD~1'\'' HEAD~1'
+agent_allowed "#5269 control: a shell behind a variable running the tests" "\$SHELL -c 'npm test'"
+agent_allowed "#5269 control: a shell behind a variable pushing plainly" "\$SHELL -c 'git push origin main'"
+agent_allowed "#5269 control: a plain push behind a variable and a number" '$TIMEOUT 30 git push origin main'
+agent_allowed "#5269 control: a plain commit behind a variable, its option and that option's value" '$SUDO -u me git commit -m x'
+agent_allowed "#5269 control: python behind a variable printing the words" '"$PY" -c "print('\''git push --force'\'')"'
+agent_allowed "#5269 control: a search for the words behind a variable" '"$GREP" -n '\''git push --force'\'' notes.txt'
+agent_allowed "#5269 control: a commit behind an array whose message holds the words" '"${G[@]}" commit -m '\''git push --force is refused'\'''
+agent_allowed "#5269 control: a commit behind a variable whose heredoc message holds the words" '$X commit -F - <<'\''EOF'\''
+Say why git push --force is refused
+EOF'
+agent_allowed "#5269 control: a file written behind a variable whose heredoc holds the words" '"$CAT" > notes.txt <<EOF
+git push --force origin main
+git commit --amend
+EOF'
+
+echo "braces that make no flag behind a name made as the line runs are no rewrite (claude-config#5269)"
+agent_allowed "#5269 control: a push of three tags written as a range, behind an array" '"${G[@]}" push origin v{1..3}'
+agent_allowed "#5269 control: a commit whose message file is written with a range, behind an array" '"${G[@]}" commit -F /tmp/m{1..1}.txt'
+agent_allowed "#5269 control: the same push with git written out" 'git push origin v{1..3}'
+agent_refused "#5269 commit with a flag whose braces nobody can work out, behind a variable" '$X commit --amen{d..d}'
+agent_refused "#5269 push with a short flag whose braces nobody can work out, behind a variable" '$X push -{f..f} origin main'
+
+echo "a reading of such a name that fails refuses (claude-config#5269)"
+FAIL5269="$WORK/fail5269"; mkdir -p "$FAIL5269"
+REALPY5269="$(command -v python3)"
+cat > "$FAIL5269/failing-reading.py" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
+lib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lib)
+
+
+def fails(rest):
+    raise RuntimeError("made to fail by the test")
+
+
+lib._name_made_as_run = fails
+sys.exit(lib.main(sys.argv[1:]))
+PY
+printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) exec "%s" "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$REALPY5269" "$FAIL5269/failing-reading.py" "$REALPY5269" > "$FAIL5269/python3"
+chmod +x "$FAIL5269/python3"
+run_failing5269() {
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$(bash_payload "$1" a1b2c3d4)" | PATH="$FAIL5269:$PATH" bash "$GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+run_failing5269 '$X push -uf origin main'
+if [ "$RC" -eq 2 ]; then check "#5269 a reading that fails refuses a forced push behind a variable that the words alone would pass" ok; else check "#5269 a reading that fails refuses a forced push behind a variable that the words alone would pass" "exit $RC: ${ERR:0:300}"; fi
+says "#5269 its refusal says the reading failed" "the reading that judges such a command by its other words failed"
+run_failing5269 'git push -uf origin main'
+if [ "$RC" -eq 2 ]; then check "#5269 with that reading failing, a forced push with git written out is refused as ever" ok; else check "#5269 with that reading failing, a forced push with git written out is refused as ever" "exit $RC: ${ERR:0:300}"; fi
+run_failing5269 'npm run push'
+if [ "$RC" -eq 0 ]; then check "#5269 control: with that reading failing, a command whose name is written out goes through" ok; else check "#5269 control: with that reading failing, a command whose name is written out goes through" "exit $RC: ${ERR:0:300}"; fi
+
 # ---------------------------------------------------------------------------------------------
 echo "the main session is not judged"
 main_allowed "the main session's commit --amend" 'git commit --amend --no-edit'

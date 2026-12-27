@@ -349,6 +349,77 @@ echo $X commit --no-verify
 MADE
 run_hook "$NV_GATE" "$(bash_payload '$X commit --no-verify -m x')"
 allowed "#5269 control: the main session's skip behind a variable goes through"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5269 an agent's skip behind such a name and a value written as a bare substitution, or words between the name and git, is refused: $line"
+done <<'MADE'
+$X -C $(pwd) commit -n -m x
+$X -C $(pwd) -c core.hooksPath=/dev/null commit -m x
+"${G[@]}" -C `pwd` commit --no-verify -m x
+$SHELL -c 'git commit -n -m x'
+"$BASH" -c "git commit --no-verify -m x"
+$SHELL -lc 'git push --no-verify origin main'
+$SUDO -u me git commit --no-verify -m x
+$TIMEOUT 30 git commit -n -m x
+$NICE -n 5 git commit --no-verify -m x
+$A $B $C $D git commit -n -m x
+$X commit -{n..n} -m x
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$SHELL -c '\''git commit -n -m x'\''' a1b2c3d4)"
+says "#5269 the refusal of a skip in the string a shell behind a variable runs names that word" 'behind $SHELL'
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5269 control: an agent's ordinary command of those shapes goes through: $line"
+done <<'MADE'
+$X -C $(pwd) commit -m x
+$SHELL -c 'npm test'
+$SHELL -c 'git commit -m x'
+$SUDO -u me git commit -m x
+$TIMEOUT 30 git push origin main
+"$PY" -c "print('git commit --no-verify')"
+"$GREP" -n 'git commit --no-verify' notes.txt
+"${G[@]}" commit -m 'git commit --no-verify is refused'
+"${G[@]}" add f{1..3}.txt
+"${G[@]}" push origin v{1..3}
+"${G[@]}" commit -F /tmp/m{1..1}.txt
+git add f{1..3}.txt
+MADE
+run_hook "$NV_GATE" "$(bash_payload '$X commit -F - <<'\''EOF'\''
+Say why git commit --no-verify is refused
+EOF' a1b2c3d4)"
+allowed "#5269 control: an agent's commit behind a variable whose heredoc message names the flag goes through"
+FAIL5269="$WORK/fail5269"; mkdir -p "$FAIL5269"
+REALPY5269="$(command -v python3)"
+cat > "$FAIL5269/failing-reading.py" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
+lib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lib)
+
+
+def fails(rest):
+    raise RuntimeError("made to fail by the test")
+
+
+lib._name_made_as_run = fails
+sys.exit(lib.main(sys.argv[1:]))
+PY
+printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) exec "%s" "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$REALPY5269" "$FAIL5269/failing-reading.py" "$REALPY5269" > "$FAIL5269/python3"
+chmod +x "$FAIL5269/python3"
+run_failing5269() {
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(printf '%s' "$(bash_payload "$1" a1b2c3d4)" | PATH="$FAIL5269:$PATH" bash "$NV_GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+run_failing5269 '$X commit -n -m x'
+refused "#5269 a reading of such a name that fails refuses an agent's commit -n behind a variable, which the words alone would pass"
+says "#5269 its refusal says the reading failed" "the reading that judges such a command by its other words failed"
+run_failing5269 'git commit -n -m x'
+refused "#5269 with that reading failing, an agent's commit -n with git written out is refused as ever"
+run_failing5269 'npm test'
+allowed "#5269 control: with that reading failing, an agent's command whose name is written out goes through"
 # A brace behind a setting starts no command in any shell: bash and dash run a program named for
 # the brace and its word with the setting, and bash expands {git,commit} into git and commit. So
 # the setting is judged on the command it was typed in front of, never as a command of its own
