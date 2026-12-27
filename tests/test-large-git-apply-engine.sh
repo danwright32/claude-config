@@ -1,38 +1,4 @@
 #!/usr/bin/env bash
-# A git apply of a 2,000 line patch, on the REAL Claude Code with every mod loaded, answered inside the
-# hooks worker's heartbeat (claude-config#2948).
-#
-# On 2026-11-13 and 14, in a work repository, `git apply <patch>` of a 2,234 line patch changing seven
-# files under docs/design (three 720 line captured pages, four edits) failed five times with "no answer
-# to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)". Measured
-# on 2026-11-14 with Claude Code 2.1.325: a captured page inlines its fonts as base64, and the design
-# round guard's name reader before #2972 read each such run for minutes; the engine's debug log said
-# "the heartbeat verdict names design-round-guard". No mod's own test can see this, since the
-# heartbeat belongs to the engine's hooks worker, and `claude plugin test` has none.
-#
-# A run: a headless `claude -p` in a scratch HOME (none of this Mac's hooks, settings or installed
-# mods), its model the scripted stand in tests/sleep-real-engine-model.py on 127.0.0.1, which runs one
-# Bash call, `git apply` of the patch tests/large-apply-patch.py makes in a scratch checkout. Its debug
-# log is then read.
-#   - every: every mod in payload/mods. No heartbeat is missed, every tool.check and tool.call hook
-#     settles within SETTLE_MS, and the call has its answer: applied, or held by a guard (the
-#     design round guard holds it here, since nobody has answered for the scratch checkout).
-#   - whole (the control): mod-kit and tests/large-apply-probe, a stand-in hook reading for
-#     WHOLE_SPIN_MS in one stretch. The heartbeat is missed, so this suite is seen to catch a hook that
-#     stops answering, and the engine's log names the stand-in, which is how the hook that did not
-#     answer is named. The log's miss line also states the engine's heartbeat window.
-#   - pieces: a read 2 s longer than that window, in stretches of 50 ms with the pause the design
-#     round guard takes between pieces (a call to $.clock.now()). No heartbeat is missed and the hook
-#     settles after the window, so that pause keeps the worker answering through a reading longer
-#     than the heartbeat.
-# The window is read from the engine rather than written here: 2.1.325 to 2.1.337 used 5000ms and
-# 2.1.339 uses 20000ms (#4655).
-#
-# It says SUITE-PART-UNMEASURED, never a pass, when it cannot measure: CI (no Claude Code there), no
-# claude, python3 or git, or a session that does not finish within its deadline.
-# LARGE_APPLY_CLAUDE names the claude to run (default the one on PATH); LARGE_APPLY_REAL_ENGINE=0 skips.
-# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
-# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
 OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -uo pipefail
 
@@ -137,7 +103,6 @@ if run_session every "" "$every:$WORK/probe"; then
   n="$(missed every)"
   if [ "$n" -eq 0 ]; then check "every: no hook missed the hooks worker's heartbeat" ok
   else check "every: no hook missed the hooks worker's heartbeat" "missed $n times; the engine named: $(grep -o 'heartbeat verdict names [^ ]*' "$WORK/every.log" | sort -u | tr '\n' ' ')"; fi
-  # The control for the timings: a dispatch of each was seen at all, so none missing reads as none slow (L98).
   for ev in tool.check tool.call; do
     times="$(settled every | awk -v e="$ev" '$1 == e { print $2 }')"
     if [ -z "$times" ]; then check "every: each $ev dispatch settled within ${SETTLE_MS}ms" "the engine logged no $ev dispatch through the hooks worker"; continue; fi
