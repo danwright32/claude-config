@@ -379,35 +379,36 @@ const SCRIPT_NAME = /\.sh$/i
 const settingValue = (word: string): string => (/^[\w-]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
 const fileName = (word: string): string => (settingValue(word).replace(/\/+$/, '').split('/').pop() ?? '').toLowerCase()
 
-const COPIES: ReadonlySet<string> = new Set(['cp', 'mv', 'ln', 'install', 'rsync', 'ditto', 'tee', 'dd'])
 const SOURCES: ReadonlySet<string> = new Set(['source', '.'])
-type HelperCopies = { helper?: string; names: Set<string> }
+type HelperCopies = { helper?: string; names: Set<string>; landed: Set<string> }
 
-const copiesMade = (c: Cmd, helperWord: string): string[] => {
-  const copier = COPIES.has(toolOf(c.words[0]))
-  const out: string[] = []
-  c.words.forEach((w, i) => {
-    if (i === 0 || w === helperWord || w.startsWith('-')) return
-    const redirected = REDIRECT.exec(w)
-    const target = redirected ? (redirected[1] ?? '') : w
-    const written = redirected !== null || REDIRECT.test(c.words[i - 1] ?? '')
-    if (target && (copier || written || target.includes('/') || /^[\w-]+=/.test(target))) out.push(fileName(target))
-  })
-  return out.filter(Boolean)
+const namedBeside = (c: Cmd, helperWord: string): { name: string; landed: boolean }[] => {
+  const helperAt = c.words.indexOf(helperWord)
+  const fedIn = REDIRECT.test(c.words[helperAt - 1] ?? '')
+  return c.words
+    .map((w, i) => ({ w, i, redirected: REDIRECT.exec(w) }))
+    .filter(({ w, i }) => i > 0 && w !== helperWord && !w.startsWith('-'))
+    .map(({ w, i, redirected }) => ({
+      name: fileName(redirected ? (redirected[1] ?? '') : w),
+      landed: fedIn || i > helperAt || redirected !== null || REDIRECT.test(c.words[i - 1] ?? '') || /^[\w-]+=/.test(w),
+    }))
+    .filter(({ name }) => name !== '')
 }
-const ranAt = (c: Cmd, names: ReadonlySet<string>): number =>
+const ranAt = (c: Cmd, copies: HelperCopies): number =>
   c.words.findIndex((w, i) => {
-    if (!names.has(fileName(w))) return false
-    if (i === 0 || (c.script?.files ?? []).includes(w)) return true
+    const name = fileName(w)
+    if (!copies.names.has(name)) return false
+    if (i === 0) return w.includes('/') || copies.landed.has(name)
+    if ((c.script?.files ?? []).includes(w)) return true
     return SOURCES.has(toolOf(c.words[0])) && i === c.words.findIndex((x, k) => k > 0 && !x.startsWith('-'))
   })
 
-export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0, copies: HelperCopies = { names: new Set() }): Promise<Cmd[]> => {
+export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0, copies: HelperCopies = { names: new Set(), landed: new Set() }): Promise<Cmd[]> => {
   const out: Cmd[] = []
   for (const c of commands) {
     out.push(c)
     if (!c.mergeHelper) {
-      const at = copies.helper === undefined ? -1 : ranAt(c, copies.names)
+      const at = copies.helper === undefined ? -1 : ranAt(c, copies)
       if (at >= 0) {
         const asHelper = (await read(c.words.map((w, i) => asTyped(i === at ? (copies.helper as string) : w)).join(' '))).filter(x => x.mergeHelper)
         if (asHelper.length) out.push(OPENS, ...asHelper, CLOSES)
@@ -416,7 +417,10 @@ export const expandCommands = async (commands: readonly Cmd[], read: (text: stri
         const named = settingValue(w)
         if (!SCRIPT_NAME.test(named) || !(await read(asTyped(named))).some(x => x.mergeHelper && !x.mergeHelper.unreadable)) continue
         copies.helper = named
-        for (const name of copiesMade(c, w)) copies.names.add(name)
+        for (const { name, landed } of namedBeside(c, w)) {
+          copies.names.add(name)
+          if (landed) copies.landed.add(name)
+        }
         break
       }
     }

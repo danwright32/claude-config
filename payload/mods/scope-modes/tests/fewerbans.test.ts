@@ -1390,11 +1390,13 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       `sed s/a/b/ ${HELPER} > mutant.sh && bash mutant.sh 12`,
       `dd if=${HELPER} of=/tmp/m.sh && bash /tmp/m.sh 12`,
       `cp ~/.claude/hooks/lib/Merge-When-Ready.sh /tmp/m.sh && bash /tmp/m.sh 12`,
+      `cp ${HELPER} ~/bin/mwr && mwr 12 --squash`,
+      `tee ~/bin/mwr < ${HELPER} && mwr 12`,
     ])
       expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
   })
   test('a copy alone, a read of the helper, and a run of another file beside either are no merge (#5481)', async () => {
-    for (const c of [`cp ${HELPER} /tmp/m.sh`, `cat ${HELPER} > /tmp/m.txt; bash other.sh 12`, 'cp a.sh /tmp/m.sh && bash /tmp/m.sh 12', `grep -n merge ${HELPER} && bash tests/test-x.sh`, `cp ${HELPER} /tmp/m.sh && cat /tmp/m.sh`])
+    for (const c of [`cp ${HELPER} /tmp/m.sh`, `cat ${HELPER} > /tmp/m.txt; bash other.sh 12`, 'cp a.sh /tmp/m.sh && bash /tmp/m.sh 12', `grep -n merge ${HELPER} && bash tests/test-x.sh`, `cp ${HELPER} /tmp/m.sh && cat /tmp/m.sh`, `grep -n gh ${HELPER} && gh pr view 5`])
       expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
   })
   test('a change to a file installed in ~/.claude/hooks is refused, however it is written (#5481)', async () => {
