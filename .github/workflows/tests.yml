@@ -647,8 +647,7 @@ jobs:
         # needs it here, as tests/test-mods.sh does for the real mods' strict type check. The lockfile pins the version and carries the linux-x64 binary.
         run: npm ci --prefix tools/typescript --no-audit --no-fund
 
-      # Claude Code, so the real tree's parts (tests/test-mods.sh, test-mods-real-tree-2.sh and -3.sh,
-      # #3622) run `claude plugin validate` and `claude plugin test` on every mod between them and
+      # Claude Code, so the real tree's parts run `claude plugin validate` and `claude plugin test` on every mod between them and
       # tests/test-mods-load-engine.sh loads them all, and a mod that fails either is a
       # red check (claude-config#3297). Until then this runner had no claude and both said UNMEASURED
       # inside a green check, so #3291 and #3285 reached main. One exact version, written in
@@ -784,16 +783,6 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      # THE COLD COST READING, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#3863). The
-      # drafts gate's suite prints its cold cost case's readings and the limit this runner got as one
-      # note, which run-all-tests shows under the passing suite, and until this the part's log was
-      # the only place it lived. tools/ci-cold-cost-streak.sh holds that case over main's last nine
-      # runs, so the one part that ran the suite keeps the line and hands it on, kept the seven days
-      # the tree's green record is. A part whose log holds no such line keeps nothing and uploads
-      # nothing: an empty record would read as a run with a reading that could not be read. Neither
-      # step can turn a part red. Priced on 2026-11-28: a grep of one log on every part, and one
-      # upload of about a kilobyte from one part of each full run, on a Linux runner (multiplier 1,
-      # free on this public repository).
       - name: Keep this part's cold cost reading
         if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
         continue-on-error: true

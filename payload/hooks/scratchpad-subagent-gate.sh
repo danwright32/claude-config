@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # scratchpad-subagent-gate.sh
 # Claude Code PreToolUse(Write|Bash) hook: refuse a SUBAGENT writing a file straight into the

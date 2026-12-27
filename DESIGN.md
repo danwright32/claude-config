@@ -2502,7 +2502,7 @@ the guard on gh catches them where the call runs. An address built from a variab
 substitution or `$'...'` is sent on and then read as written, which names no merge (#4725), and
 a script's line whose address is cut by a quote is not kept by the script reading. The guard on
 gh reads the words gh is handed, so each of those is put to the gates where the call runs.
-`test-gh-merge-gates.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
+`test-gh-merge-gates-copy.sh` runs every row of `lib/merge-spellings.tsv` through the guard with the
 reader that ships and fails when one is not put to the gates. In an install where
 `lib/merge-gates.sh` does not load, the guard's fallback refuses every `gh api` call that can
 write, the merge helper's own retarget and branch delete included. That is the side to be wrong
@@ -5512,8 +5512,9 @@ picked the bigger of two versions offered on #4432: run only the suites the pull
 touch at receive time, plus a full run each night with a missed run alert. The choices:
 
 - **The pick is the merge helper's rule, moved into `hooks/lib/touched-suites.sh` and read by both**
-  (L370). Considered: the send path's `send_suites_covering`, which greps suites for a hook's
-  basename. It sees only hooks, and two pickers would come to decide differently about one change.
+  (L370). Considered: the send path's `send_suites_covering`, which at the time only grepped suites
+  for a hook's basename. It sees only hooks, and two pickers would come to decide differently about
+  one change. Since #5690 the send reads the shared rule as well.
 - **What landed is the apply's log, not a git diff.** It is what was written into `~/.claude`,
   repairs of a drifted installed copy included, and it is there with no git at all. Its labeled
   entries are left out but for the hooks section of settings.json, read as settings.hooks.json.
@@ -6141,7 +6142,9 @@ work MacBook was a fourth; each needed `gh pr update-branch` by hand.
   has no job timed out, and no job canceled for any reason but the one below; every note names
   only suites; main's latest finished run of the workflow passed (a canceled or skipped run is
   passed over); the pull request touches none of the suites, by the same rule the untested step
-  uses (`lib/touched-suites.sh`) against the head's tree; and every file it changes or deletes is
+  uses (`lib/touched-suites.sh`) against the head's tree; every library those suites source could be
+  read there; it changes or deletes no library nearly every suite sources, nor one such a library
+  sources in turn, which the pick chooses no suite for; and every file it changes or deletes is
   one a suite could name. A file the rule gives no key, such as `DESIGN.md` beside
   `payload/skills/production-ready/DESIGN.md`, leaves what the change touches unread, so it stops.
   Main is judged by its run's conclusion rather than suite by suite, so a main red in some other

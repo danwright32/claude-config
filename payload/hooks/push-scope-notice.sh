@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # push-scope-notice.sh
 # Claude Code PreToolUse(Bash) hook: REFUSE a push no push gate can judge, because the push names a

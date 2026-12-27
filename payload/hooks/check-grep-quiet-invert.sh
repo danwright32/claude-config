@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: block a `git push` that ADDS a quiet inverted grep (L645).
 #
 # WHY. `grep` in Dan's shells is a FUNCTION that shims to ugrep, and ugrep's quiet
