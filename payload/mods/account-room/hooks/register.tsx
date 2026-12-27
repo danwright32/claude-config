@@ -4,15 +4,17 @@ import type { AccountRoomAsking, AccountRoomPhase, AccountRoomSession, AccountRo
 import type { ModKitAccount } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { isRepoName, notRepoName } from './github.ts'
 import { planOf, planText } from './plan.ts'
-import { readEveryMac, writeMacFile } from './readings-io.ts'
+import { loadNicknames, settleNicknames, writeNickname } from './nicknames-io.ts'
+import type { NicknamesIo } from './nicknames-io.ts'
+import { macName, readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
 import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
 import type { Loops } from './replies.ts'
 import { card, fromRateLimits, nameOf, notShown, notShownLine, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
 import { isShown } from './board.ts'
-import { accountKey, combine, hiddenPath, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseHidden, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
-import type { MacFile, Nicknames } from './store.ts'
+import { accountKey, combine, hiddenPath, isWorthWriting, merge, moved, nicknamesPath, parseHidden, withAccount, withSighting } from './store.ts'
+import type { MacFile } from './store.ts'
 
 // The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
 // sentence settled in design rounds the same day (docs/mods-design.md "Account room (#659)").
@@ -23,14 +25,13 @@ import type { MacFile, Nicknames } from './store.ts'
 //   login file still names that account afterwards. The session's account is read at its start and
 //   moved when mod-kit raises a login (a /login here, or one made elsewhere and seen at the next
 //   prompt, #1235, L175), or when that later look finds another. Figures go to this Mac's readings
-//   file in the private readings repository on GitHub (#750), rewritten only when a figure moved
-//   or its newest reading is over 10 minutes old.
+//   file in the private readings repository on GitHub (#750).
 // - When this account reaches 95% on the 5 hour limit or 90% weekly, a boxed card in the band names
 //   the account with the most room, from every Mac's readings, with Switch and Dismiss.
 // - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then
 //   opens the sign in page with that account's email filled in.
-// - The first session on an account not seen before asks once for a nickname; /accounts rename
-//   changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
+// - The first session on an account not seen before asks once for a nickname; /accounts rename or
+//   the account limits app changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
 //
 // The one recorder of rate limits: the status bar draws its 5 hour and weekly figures from Claude
 // Code's status line JSON in statusline.sh and records nothing. This mod reads the limits Claude
@@ -40,7 +41,6 @@ import type { MacFile, Nicknames } from './store.ts'
 const MOD = 'account-room'
 const PANE = 'account-room-nickname'
 const MIN = 60_000
-const LOCK_STALE_MS = 30_000
 const LOGIN_TIMEOUT_MS = 10 * MIN
 
 const sessionRef = { plugin: 'account-room', key: 'session' } as const
@@ -101,7 +101,6 @@ const READ_FRESH_MS = 60_000
 // danwright32/account-room-readings), so it can move without a code change (#750).
 let readingsRepo = ''
 
-const lockDir = (home: string) => `${home}/.claude/state/account-room`
 const message = (err: unknown) => String((err as Error)?.message ?? err)
 
 const once = ($: EngineInterface, key: string, text: string, debug = false) => {
@@ -116,83 +115,6 @@ const readText = async ($: EngineInterface, path: string): Promise<string | unde
   return (await $.fs.read(path)) as string
 }
 
-/**
- * Written whole and moved into place, so no reader on either Mac sees half a file. The temp file is
- * in this Mac's own state folder, never beside the target: the nicknames sit in the mirrored mods
- * tree, which would carry a stray temp file to the other Mac.
- */
-const writeWhole = async ($: EngineInterface, home: string, path: string, text: string) => {
-  await $.process.run(['mkdir', '-p', lockDir(home)])
-  // The target's folder too: on a Mac where nothing was ever saved it does not exist yet.
-  const mk = await $.process.run(['mkdir', '-p', path.slice(0, path.lastIndexOf('/'))])
-  if (mk.exitCode !== 0) throw new Error(mk.stderr.trim() || `mkdir exited ${mk.exitCode}`)
-  const tmp = `${lockDir(home)}/${crypto.randomUUID()}.tmp`
-  await $.fs.write(tmp, text)
-  const mv = await $.process.run(['mv', '-f', tmp, path])
-  if (mv.exitCode !== 0) {
-    await $.process.run(['rm', '-f', tmp]).catch(() => undefined)
-    throw new Error(mv.stderr.trim() || `mv exited ${mv.exitCode}`)
-  }
-}
-
-/**
- * Two sessions on this Mac write the same nicknames file, so each read, change and write holds a
- * lock (assume it runs twice). A lock left by a session that died is taken over after 30 seconds.
- * The readings file takes no lock: it lives on GitHub, whose sha check refuses a stale write, and
- * a lock held across the network would hold up every other session for as long as GitHub took.
- */
-const locked = async <T,>($: EngineInterface, home: string, work: () => Promise<T>): Promise<T> => {
-  await $.process.run(['mkdir', '-p', lockDir(home)])
-  const lock = `${lockDir(home)}/write.lock`
-  for (let i = 0; i < 50; i++) {
-    const r = await $.process.run(['mkdir', lock])
-    if (r.exitCode === 0) {
-      // A token inside the lock says whose it is. A lock taken over as stale while this work ran
-      // has been moved aside with the token in it, so the token's removal fails and this session
-      // leaves the other's lock alone.
-      const token = `${lock}/${crypto.randomUUID()}`
-      try {
-        await $.fs.write(token, '')
-      } catch (err) {
-        // Held but not yet marked as ours: let it go now rather than leave it to go stale.
-        await $.process.run(['rmdir', lock]).catch(() => undefined)
-        throw err
-      }
-      try {
-        return await work()
-      } finally {
-        const mine = await $.process.run(['rm', token]).catch(() => undefined)
-        if (mine && mine.exitCode === 0) await $.process.run(['rmdir', lock]).catch(() => undefined)
-      }
-    }
-    const st = await $.fs.stat(lock).catch(() => undefined)
-    if (st && (await $.clock.now()) - st.mtimeMs > LOCK_STALE_MS) {
-      // Moved aside rather than removed: a rename succeeds for one session only, so two that both
-      // judged it stale cannot remove the lock the other has just taken.
-      const aside = `${lock}.stale.${crypto.randomUUID()}`
-      const mv = await $.process.run(['mv', lock, aside]).catch(() => undefined)
-      if (mv && mv.exitCode === 0) {
-        // It still holds the dead session's token, so it goes whole, by its exact new name.
-        const rm = await $.process.run(['rm', '-rf', aside]).catch(() => undefined)
-        if (!rm || rm.exitCode !== 0) once($, 'stale-lock', `account-room: a stale lock was moved aside but could not be removed: ${aside}`, true)
-      }
-      continue
-    }
-    await $.clock.sleep(100)
-  }
-  throw new Error(`another session has held ${lock} for over 5 seconds`)
-}
-
-/** The shared file alone, or why it cannot be read. A missing file is no names yet. */
-const loadNicknameFile = async ($: EngineInterface, home: string): Promise<Nicknames | string> => {
-  try {
-    const text = await readText($, nicknamesPath(home))
-    return text === undefined ? { names: {} } : parseNicknames(text)
-  } catch (err) {
-    return message(err)
-  }
-}
-
 /** The accounts hidden on this Mac, or why its file cannot be read. A missing file hides none. */
 const loadHidden = async ($: EngineInterface, home: string): Promise<Set<string> | string> => {
   try {
@@ -203,90 +125,16 @@ const loadHidden = async ($: EngineInterface, home: string): Promise<Set<string>
   }
 }
 
-// When both Macs change the nicknames before a sync, claude-sync applies the other Mac's file and
-// sets this Mac's aside beside it as `account-room-nicknames.json.conflict-<Mac>` (it never carries
-// such a copy to the other Mac). The answers in it are still Dan's, so the mod merges them back by
-// its own rule, a name over a skip and the later of two names (#747). The sync itself stays blind to
-// what the file means; this mod is the one reader that knows.
-const COPY_PREFIX = 'account-room-nicknames.json.conflict-'
-
-/** The conflict copies beside the file, each read, or why it could not be. */
-const conflictCopies = async ($: EngineInterface, home: string): Promise<{ name: string; file: Nicknames | string }[]> => {
-  const dir = `${home}/.claude/mods`
-  let names: string[]
-  try {
-    // No folder yet is no copies. One that is there and cannot be listed is said, and any copies
-    // in it stay where they are until it can be (L215).
-    if (!(await $.fs.exists(dir))) return []
-    names = (await $.fs.list(dir)).map(e => e.name).filter(n => n.startsWith(COPY_PREFIX))
-  } catch (err) {
-    once($, 'copies-unlisted', `Account room: ${dir} could not be listed, so a nickname conflict copy in it is not merged: ${message(err)}`)
-    return []
-  }
-  const out: { name: string; file: Nicknames | string }[] = []
-  for (const name of names) {
-    const file = await readText($, `${dir}/${name}`).then(t => (t === undefined ? 'gone from the folder' : parseNicknames(t)), err => message(err))
-    // A copy that cannot be read is left where it is and named, never merged or moved (L105).
-    if (typeof file === 'string') once($, `copy-unreadable:${name}`, `Account room: the nickname conflict copy ${name} could not be read: ${file}. It is left where it is.`)
-    out.push({ name, file })
-  }
-  return out
-}
-
-/** The nicknames as both Macs gave them: the file merged with any conflict copy beside it. */
-const loadNicknames = async ($: EngineInterface, home: string): Promise<Nicknames | string> => {
-  const main = await loadNicknameFile($, home)
-  if (typeof main === 'string') return main
-  const copies = (await conflictCopies($, home)).flatMap(c => (typeof c.file === 'string' ? [] : [c.file]))
-  return copies.length ? mergeNicknames([main, ...copies]) : main
-}
-
-/**
- * The shared file brought up to date under the lock: every readable conflict copy merged in, then
- * one answer recorded when given, merged rather than replacing (#747). Written only when the
- * nicknames it holds change, so a file the first build wrote stays as it is until there is
- * something new to say. A file that cannot be read is never overwritten (L105). Once the file is
- * read back holding the merge, each copy merged into it leaves the mirrored mods tree for this
- * Mac's state folder, kept whole rather than deleted (L5).
- */
-const updateNicknames = async ($: EngineInterface, home: string, answer?: { id: string; name: string | null }) =>
-  locked($, home, async () => {
-    const main = await loadNicknameFile($, home)
-    if (typeof main === 'string') throw new Error(`the nicknames file could not be read: ${main}`)
-    const copies = (await conflictCopies($, home)).filter((c): c is { name: string; file: Nicknames } => typeof c.file !== 'string')
-    let next = mergeNicknames([main, ...copies.map(c => c.file)])
-    if (answer) next = withName(next, answer.id, answer.name, await $.clock.now())
-    const text = serializeNicknames(next)
-    if (text !== serializeNicknames(main)) await writeWhole($, home, nicknamesPath(home), text)
-    if (!copies.length) return
-    const back = await loadNicknameFile($, home)
-    if (typeof back === 'string' || serializeNicknames(back) !== text) throw new Error('the nicknames file did not read back as written, so the conflict copies were left where they are')
-    await $.process.run(['mkdir', '-p', lockDir(home)])
-    const at = await $.clock.now()
-    for (const c of copies) {
-      const to = `${lockDir(home)}/${c.name}.merged-${at}`
-      const mv = await $.process.run(['mv', '-n', `${home}/.claude/mods/${c.name}`, to])
-      if (mv.exitCode !== 0) {
-        once($, `copy-unmoved:${c.name}`, `Account room: ${c.name} is merged into the nicknames, but could not be moved out of the mods folder: ${mv.stderr.trim() || `mv exited ${mv.exitCode}`}`)
-        continue
-      }
-      once($, `copy-merged:${c.name}`, `Account room: merged the nicknames claude-sync set aside as ${c.name} back into the shared file (a name beats a skip; the later of two names wins). The copy is kept as ${to}.`)
-    }
-  })
-
-/** One answer written into the shared file. */
-const writeNickname = async ($: EngineInterface, home: string, id: string, name: string | null) => {
-  // Refused here, where every save passes, before the lock is taken (#758).
-  const refused = name === null ? undefined : nicknameRefusal(name)
-  if (refused) throw new Error(refused)
-  return updateNicknames($, home, { id, name })
-}
-
-/** At session start: any conflict copy the sync left beside the file merged back into it (#747). */
-const settleNicknames = async ($: EngineInterface, home: string) => {
-  if (!(await conflictCopies($, home)).some(c => typeof c.file !== 'string')) return
-  await updateNicknames($, home).catch(err => once($, 'nicknames-settle', `Account room: the nickname conflict copies could not be merged back: ${message(err)}`))
-}
+const namesIo = ($: EngineInterface): NicknamesIo => ({
+  run: argv => $.process.run(argv),
+  sleep: ms => $.clock.sleep(ms),
+  now: () => $.clock.now(),
+  read: path => readText($, path),
+  write: async (path, text) => void (await $.fs.write(path, text)),
+  names: async dir => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).map(e => e.name) : []),
+  modifiedAt: path => $.fs.stat(path).then(st => st?.mtimeMs, () => undefined),
+  note: (key, text, debug) => once($, key, text, debug),
+})
 
 // The readings repository through `gh api` (#750), in readings-io.ts, run by the engine.
 const ioOf = ($: EngineInterface): ReadingsIo => ({ run: (argv, init) => $.process.run(argv, init), sleep: ms => $.clock.sleep(ms), now: () => $.clock.now() })
@@ -300,7 +148,7 @@ const fetchReadings = async ($: EngineInterface): Promise<Readings> => {
   // (L215). This Mac's own file is read too: it holds the other accounts used here.
   const read = await readEveryMac(ioOf($), readingsRepo)
   if (!read.ok) return { accounts: new Map(), unavailable: [{ mac: null, why: read.why }] }
-  return { accounts: merge(read.value.files), unavailable: read.value.unavailable.map(({ mac, why }) => ({ mac, why })) }
+  return { accounts: merge(read.value.files, read.value.notes, null), unavailable: read.value.unavailable.map(({ mac, why }) => ({ mac, why })) }
 }
 
 /**
@@ -408,7 +256,7 @@ const recompute = async ($: EngineInterface) => {
       phase = phase.step === 'logout' ? { kind: 'failed', cause: 'interrupted' } : { kind: 'idle' }
       await $.state.set(phaseRef, phase)
     }
-    const nick = await loadNicknames($, s.home)
+    const nick = await loadNicknames(namesIo($), s.home)
     if (typeof nick === 'string') once($, 'nicknames', `Account room: the nicknames could not be read (${nicknamesPath(s.home)}): ${nick}`)
     const names = typeof nick === 'string' ? {} : nick.names
     const nameFor = (id: string) => (Object.prototype.hasOwnProperty.call(names, id) ? (names[id]?.name ?? null) : null)
@@ -617,7 +465,7 @@ const finishAsk = async ($: EngineInterface, name: string | null, close: boolean
   if (name !== null && !name.trim()) return
   try {
     // A skip of an account already named changes nothing; a skip of a new one records the ask.
-    if (name !== null || a.current === null) await writeNickname($, s.home, a.id, name === null ? null : name.trim())
+    if (name !== null || a.current === null) await writeNickname(namesIo($), s.home, a.id, name === null ? null : name.trim())
   } catch (err) {
     $.ui.toast(`The nickname could not be saved: ${message(err)}`)
     return
@@ -654,10 +502,7 @@ const sessionFrom = async ($: EngineInterface, acct: ModKitAccount | undefined, 
     $.ui.log('account-room: no Claude account is logged in (an API key session?), so nothing is recorded', { to: 'debug' })
     return 'none'
   }
-  const mac = await $.process.run(['scutil', '--get', 'LocalHostName']).then(
-    x => (x.exitCode === 0 && x.stdout.trim() ? x.stdout.trim() : null),
-    () => null,
-  )
+  const mac = await macName(argv => $.process.run(argv))
   const plan = planOf(acct.organizationType)
   return {
     id: await accountKey(acct.accountUuid, acct.organizationUuid),
@@ -717,9 +562,9 @@ const afterStart = async ($: EngineInterface, s: AccountRoomSession) => {
   // Started here and awaited once the card is drawn, so the start never waits on GitHub (#758).
   const write = started(record($, s, undefined))
   try {
-    await settleNicknames($, s.home)
+    await settleNicknames(namesIo($), s.home)
     if (s.isInteractive) {
-      const nick = await loadNicknames($, s.home)
+      const nick = await loadNicknames(namesIo($), s.home)
       if (typeof nick === 'string') once($, 'nicknames', `Account room: the nicknames could not be read (${nicknamesPath(s.home)}): ${nick}`)
       else if (!Object.prototype.hasOwnProperty.call(nick.names, s.id)) await ask($, { ...own(s), current: null })
     }
@@ -999,7 +844,7 @@ export const register: Register = (on, options) => {
     if (sub !== 'rename') return { text: usage }
     const s = (await $.state.get(sessionRef)).value
     if (!s) return { text: 'This session has no Claude account, so there is nothing to rename.' }
-    const nick = await loadNicknames($, s.home)
+    const nick = await loadNicknames(namesIo($), s.home)
     if (typeof nick === 'string') return { text: `The nicknames could not be read, so none can be changed: ${nick}` }
     const current = (id: string) => (Object.prototype.hasOwnProperty.call(nick.names, id) ? (nick.names[id]?.name ?? null) : null)
     const q = rest.join(' ').trim()
