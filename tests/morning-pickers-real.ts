@@ -198,5 +198,16 @@ for (const [how, answer] of [
   check('a picker kept in the shape from before is read as none, never answered into an error', r.deny === 'scope modes keeps no such picker', r.deny ?? r.context?.join())
 }
 
+{
+  const w = world()
+  setMorningRows({ questions: questions as never, merges: 0, look: [], parked: [], banned: 0 })
+  const first = pickerOf((await w.build({ rows: rows.slice(0, 2) }, 'm10')).result)
+  const kept = w.state.get('scope-modes/morningPicker') as { rows: object[] }
+  w.state.set('scope-modes/morningPicker', { ...kept, rows: kept.rows.map(r => ({ ...r, of: 'a morning from before the mods reloaded' })) })
+  const r = await w.ask(first, none)
+  check('a question numbered before the mods reloaded is never recorded under a number given since', r.deny === undefined && w.answered.length === 0 && (r.context ?? []).join('\n').includes('3.1 (Whether to keep flag 1) is recorded for no question'), `${w.answered.join()} ${r.deny ?? r.context?.join('\n')}`)
+  check('and he is told so', w.drawn.some(t => t.startsWith('Your answer to 3.1, "Drop it", could not be matched to its question')), w.drawn.join('\n'))
+}
+
 console.log(`SUITE-RESULT passed=${pass} failed=${fail}`)
 process.exit(fail ? 1 : 0)

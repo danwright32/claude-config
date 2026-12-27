@@ -23290,9 +23290,11 @@ to done note.
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
 (#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for the
 merges, the held actions and the report's rows, up to three to a picker: his answer to one hands the
-session the next, and one he closes, types into or leaves waiting stays owed and comes back the next time
-he writes. A parked row whose tick would only pick it up now, while what it waits on has not happened,
-is not asked and is named in one line of that summary. `tests/test-morning-pickers.sh` runs a morning
+session the next. One he closes or leaves waiting stays owed and comes back the next time he writes, and one
+he types into is asked again once what he said is answered. None ticked beside a row brings one question
+that settles which he meant. Rows an earlier morning in the same session left waiting are asked after the
+later morning's own. A parked row whose tick would only pick it up now, while what it waits on has not
+happened, is not asked: the mod names it in one line on his screen. `tests/test-morning-pickers.sh` runs a morning
 of 16 rows through picker manners' own rule and scope modes' own tool together, and fails where any
 picker of it is refused, holds two questions or loses a row. A row a fact has settled since it
 was noted (its work merged, its worktree gone, GitHub answering again, every refused call finished)

@@ -2750,11 +2750,16 @@ filing itself and says which it left (#5715).
   7.n, 8.n, 9.n) is now a row of a picker the `morning_picker` tool builds (`hooks/morningbatch.ts`
   holds the words and what an answer ticks, `hooks/morningwire.ts` the tool, the record and the
   checks). Each picker is one AskUserQuestion call of one question: up to three rows of one kind as
-  tick boxes with the recommended rows first, and an answer that ticks none ("None: hold each one"),
-  since an empty multi select cannot be told from a dialog left unanswered. One call of the tool builds
-  them all and hands back the first; his answer to each hands back the next, so nothing rests on the
-  session remembering a row. A None beside a tick and typed words record nothing and hand the same
-  picker back. One he closed records nothing and is not asked again in the same breath: it comes back
+  tick boxes with the recommended rows first, and an answer that ticks none ("None of these: hold each
+  one"), since an empty multi select cannot be told from a dialog left unanswered. The question says what
+  an unticked row means: a held one is not run, and a 3.n one records its other noted choice as his
+  answer. One call of the tool builds them all and hands back the first; his answer to each hands back
+  the next, for as long as this session's process keeps them. Typed words record nothing and hand the
+  same picker back. None ticked beside a row records nothing and hands back one question of two answers,
+  "Only what I ticked" and "None of them", which settles it (#5794; `settleQuestion` in
+  `mod-kit/morningpicker.ts`, which the bigger is better guard's batch asks from too). The dialog puts
+  a label holding a comma or a double quote in double quotes, as JSON writes a string, and the shared
+  reader takes it either way (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
   with his next message, as any picker still waiting at a turn end does. The tool called with nothing
   hands back the picker still to ask. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
@@ -2765,13 +2770,19 @@ filing itself and says which it left (#5715).
   as are the proposed lessons (2.n) and the paths taken when the notes or the needs file cannot be
   read. The session files the proposed issues (1.n) itself, with no picker (#5715). A parked row
   (8.n) whose tick would only pick it up now, while what it waits on has not happened, carries
-  `waitsOn`: it is left out and the tool hands the session the one line that names it. The picker to ask and
+  `waitsOn`: it is left out and the mod draws the one line that names it, unless the row also gives a
+  reason in `needs`, which is asked. What is drawn on his screen after an answer is only what became of it: the
+  next picker's input and the words meant for the session go to the session alone. The picker to ask and
   the ones after it are kept to the letter in the mod's own state (`morningPicker`), so a subagent
   cannot ask one, a changed copy is refused with the call that hands back the right one, and an answered
   one is spent. The call carries no field the dialog's own schema does not name: until #5123 it held up
   to four questions and a `parts` list in its metadata, sessions copied it without that list, and
   each of the 11 calls refused between 2026-12-10 and 2026-12-22 for holding more than one question was one of those.
-  A later morning's pickers name the rows an earlier morning in the same session still had waiting.
+  Rows an earlier morning in the same session still had waiting are asked after the later morning's own,
+  in pickers that say "Still waiting from before", whether or not the later morning has a row. Each row
+  carries the morning it was built for (`of`), so an answer to one morning's 4.1 neither marks nor settles
+  another's. An answer moves the pickers on only where the one answered is still the one kept, so a set built
+  while a dialog was open is not lost.
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and
   asks them in the guard's own picker, so they are asked once and recorded by that guard alone. One a closed
@@ -13946,7 +13957,9 @@ after which the tool called again with `choose` asks them as tick boxes, three t
 naming the call for the next (#5123). Past eight rows the guard also prints every row's name in the transcript
 before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
 `owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
-reply, a None beside a tick and a closed dialog record nothing. The batch is kept in the guard's own
+reply and a closed dialog record nothing, and None ticked beside a job is settled by the same question of
+two answers the morning's pickers use (#5794). One left unticked is kept as built, which the question
+says. The batch is kept in the guard's own
 state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
 questions are due. After a night of sleep mode it is asked the same way, in its own picker, once the
 morning's own are answered. The note the guard writes for the morning carries `guard` and
