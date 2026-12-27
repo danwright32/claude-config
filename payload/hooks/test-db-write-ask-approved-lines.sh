@@ -489,6 +489,9 @@ NOGIT_T="$WORK/nogit.jsonl"; : > "$NOGIT_T"
 TRANSCRIPT="$NOGIT_T" trust "$R" nogitref0000000001
 r="$(TRANSCRIPT="$NOGIT_T" before "$KEEP" "$OK_R")"
 case "$r" in "none rc=0||"*nogitref0000000001*"could not be saved"*"git rev-parse failed"*) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" ok ;; *) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" "${r:0:400}" ;; esac
+rm -rf "$R"
+r="$(TRANSCRIPT="$NOGIT_T" before "$KEEP" "$OK_R")"
+case "$r" in "none rc=0||") check "an approval for a list whose folder is gone is not said again on every command (#5864)" ok ;; *) check "an approval for a list whose folder is gone is not said again on every command (#5864)" "${r:0:400}" ;; esac
 REC_B="$WORK/home-nowrite/.claude/state/supabase-test-projects"
 HOME_B="$WORK/home-nowrite"; mkdir -p "$REC_B"; chmod 500 "$REC_B"
 R="$WORK/nowrite"; new_repo "$R" nowriteref00000001

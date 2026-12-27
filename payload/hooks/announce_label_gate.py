@@ -41,7 +41,7 @@ still holds what merges (Dan, 2026-11-25: "Always allow it").
 And the record of what he approved, whatever the command names:
   Edit, Write, MultiEdit, NotebookEdit of a file under the record's folder
   a Bash command naming that folder that is not one only reading it (lib/db-apply-approval.py's
-    reading of "only reads", the one the record of approved test project lines is held by)
+    _only_reads)
   a Bash command that runs lib/announce-approval.py, the library that writes the record, in any
     form but the two that only read: `list`, and `check` without --claim and with every value
     written out (claude-config#3703). Refused: `check --claim` and `used`, which are the merge

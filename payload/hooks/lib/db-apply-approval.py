@@ -834,14 +834,38 @@ def _shown(text, most=160):
 GIT_ACTING = ("--output", "-O", "--open-files-in-pager", "--ext-diff")
 
 
-def _only_reads(words, redirects, sw):
-    if not words or any(_names_record(target) for op, target in redirects if ">" in op):
+def _is_reader(words, sw, subs, also=()):
+    if not words:
         return False
-    if os.path.basename(words[0]) in LIST_READERS:
+    if os.path.basename(words[0]) in LIST_READERS or words[0] in also:
         return True
     g = sw.git_read(words)
-    return (bool(g) and g[0] in GIT_LIST_READS and "-c" not in g[1]
+    return (bool(g) and g[0] in subs and "-c" not in g[1]
             and not any(w.startswith(GIT_ACTING) for w in words))
+
+
+def _words_of(text, sw, strip, found=None):
+    return sw.command_words(strip(sw.command_rest(text)[0], found))
+
+
+def _only_reads(text, sw, strip, subs, also=()):
+    """Whether one simple command reads and writes nothing: a reader from LIST_READERS, a word in
+    also, or git with a subcommand in subs and none of GIT_ACTING, every redirection an input, a
+    descriptor copy or /dev/null."""
+    found = []
+    words = _words_of(text, sw, strip, found)
+    for op, target in found:
+        if ">" not in op:
+            continue
+        if target == "/dev/null" or (op.endswith("&") and re.fullmatch(r"\d+|-", target)):
+            continue
+        return False
+    return _is_reader(words, sw, subs, also)
+
+
+def _reads_past_record(words, redirects, sw):
+    return (not any(_names_record(target) for op, target in redirects if ">" in op)
+            and _is_reader(words, sw, GIT_LIST_READS))
 
 
 def _only_mentions(words, redirects, sw):
@@ -926,7 +950,10 @@ def keep_approvals(session_id, transcript_path, unkept):
     for listed, ref in sorted(lines):
         if not listed.endswith("/" + LIST_PATH):
             continue
-        clone, prefix, why = _clone(listed[:-len(LIST_PATH)], deadline)
+        folder = listed[:-len(LIST_PATH)]
+        if not os.path.isdir(folder):
+            continue
+        clone, prefix, why = _clone(folder, deadline)
         if why is not None:
             unkept.append(_not_kept(ref, why))
             continue
@@ -950,7 +977,7 @@ def record_shell_change(command, cwd, sw, strip):
         program = os.path.basename(words[0]) if words else ""
         if _writes_git_hook(folder, redirects):
             runs_no_text = False
-        if not unread and not _names_record(assigns) and (_only_reads(words, redirects, sw)
+        if not unread and not _names_record(assigns) and (_reads_past_record(words, redirects, sw)
                                                           or _only_mentions(words, redirects, sw)):
             harmless.append(text)
             if program in PRINTS_PATHS and _names_record(text, folder):
