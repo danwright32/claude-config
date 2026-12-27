@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that runs screencapture on anything wider than one window
 # named by its id (claude-config#2908).
 #

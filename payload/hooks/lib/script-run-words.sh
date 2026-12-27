@@ -33,7 +33,7 @@
 # `\noglob ./x`), so any word holding a quote or a backslash is passed; behind `repeat` and its
 # count; and behind the head of a short form, which ends in a ) or in ]] (`for x (1) ./x`,
 # `if [[ -n x ]] ./x`, `case x { x) ./x ;; }`). The modifiers are the reader's ZSH_MODIFIERS, and
-# test-merge-push-route-zsh.sh holds this pattern to every one of them. What can begin it is
+# test-merge-push-route-zsh.sh and -zsh-counts.sh hold this pattern to every one of them. What can begin it is
 # `source`, `.`, or a path: a word holding a slash, its name before the slash free of = and : as the reader
 # requires, or starting ~ or /, or a variable then a slash, optionally quoted or escaped. The
 # payload is JSON: a line break is \n and a double quote \" there.

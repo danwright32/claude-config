@@ -515,7 +515,7 @@ mk_readers readers
 run
 check_eq "the check exits 1" "1" "$RC"
 check "it runs the two suites that name the library beside the ones the push gate lists" "Running 4 whole repository suites" "$OUT"
-check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying how many it picked, and why" "(2 the push gate lists, 2 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
 check "it names the suite main changed as failed, by its path" "FAILED: tests/test-widget-rows.sh:" "$OUT"
 check "and the suite naming the library that main never changed (claude-config#5515)" "FAILED: tests/test-widget-other.sh:" "$OUT"
 check "and says the branch is not ready, counting both" "is not ready to open. 2 failed: " "$OUT"
@@ -556,6 +556,14 @@ check_eq "no pass is recorded" "1" "$VRC"
 OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=4 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
 check "at a ceiling the cost does not pass, the suites run" "Running 4 whole repository suites" "$OUT"
 check_not "and nothing is refused for its cost" "FAILED: the suites chosen" "$OUT"
+mk reachceiling
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves payload/hooks/lib/outer.sh '. "${BASH_SOURCE[0]%/*}/widget.sh"'
+main_moves tests/test-by-outer.sh "$(printf '%s\n' '#!/usr/bin/env bash' '. "$ROOT/payload/hooks/lib/outer.sh"' 'printf "SUITE-RESULT passed=1 failed=0\n"')"
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+OUT="$(PR_OPENING_CHECK_SUITE_SECONDS=2 bash "$CHECK" --dir "$REPO" 2>&1)"; RC=$?
+check "a suite that reaches the changed library through another is counted for the library the branch changed (#5690)" "1 more picked for what this branch changes, most of them for payload/hooks/lib/widget.sh (1)) took 3s one after another" "$OUT"
 
 echo "a suite the push gate does not list that the branch itself changes is run (claude-config#5515)"
 # The shape of test-merge-helper-sources.sh on PR 5503: the branch changed the suite, no other
@@ -606,6 +614,20 @@ check "it names the suite that names it as failed, by its path" "FAILED: tests/t
 check "and the one that reaches it through a pattern" "FAILED: tests/test-runs-pattern.sh:" "$OUT"
 check_not "a bare test-*.sh pattern picks nothing" "test-every-suite.sh" "$OUT"
 
+echo "a suite that loads a library the head holds and nothing can read is said, never left out in silence (claude-config#5661)"
+mk unreadlib
+main_moves payload/hooks/lib/widget.sh "answer a"
+main_moves tests/test-lost.sh "$(printf '%s\n' '#!/usr/bin/env bash' '. "$ROOT/payload/hooks/lib/gone.sh"' 'printf "SUITE-RESULT passed=1 failed=0\n"')"
+G fetch -q origin; G checkout -q -B main origin/main
+ln -s missing.sh "$REPO/payload/hooks/lib/gone.sh"; G add -A; G commit -q -m "a library that leads nowhere"
+git -C "$ORIGIN" fetch -q "$REPO" main:main 2>/dev/null
+G fetch -q origin; G checkout -q -B feat/x origin/main
+printf 'answer b\n' > "$REPO/payload/hooks/lib/widget.sh"; G commit -q -am "the library answers b"
+run
+check_eq "the check exits 0" "0" "$RC"
+check "it names the suite and the library it could not read" "tests/test-lost.sh loads payload/hooks/lib/gone.sh, which could not be read at $(G rev-parse HEAD | cut -c1-7), so whether it reads what this branch changes is not known" "$OUT"
+check "and still runs the suites the gate lists" "All 2 whole repository suites passed" "$OUT"
+
 echo "with nothing the branch changes read by a suite the gate does not list, only the listed suites run"
 mk noreaders
 main_moves tests/test-runs-all.sh "$runs_all"
@@ -655,7 +677,7 @@ G add -A; G commit -q -m "change a mod"
 run
 check_eq "a change under the folder: the check exits 1" "1" "$RC"
 check "it runs the marked suite beside the two listed" "Running 3 whole repository suites" "$OUT"
-check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
+check "saying what picked it" "(2 the push gate lists, 1 more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does)" "$OUT"
 check "and names the marked suite as failed, by its path" "FAILED: tests/test-parts.sh:" "$OUT"
 check_not "a mark in a comment is no mark" "test-commented.sh" "$OUT"
 
