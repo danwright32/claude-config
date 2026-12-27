@@ -2249,7 +2249,18 @@ the ban list knowing that an action it does not name is approved.
      substitution or a pattern, unless it spells its kind first (`refs/tags/$T`). Until then
      those forms ran unjudged, or judged only by the names in their words, but for two refused
      already: a `git branch -d` or deleting push that `xargs` feeds and that writes no name, and the
-     `find` form of either. Still judged by the
+     `find` form of either. Since #5852 and #5481 the same judge reads a forced rename or copy
+     (`branchReplaced`) as a delete of the branch it replaces, a fetch or pull that lands on local
+     branches by a pattern (`fetchReaches`, `reroutedBy`) as a delete that names no branch,
+     `git send-pack` and `git http-push` as a push, a git command `xargs` or `find` hands its
+     words as refused where those words could delete (`fedRefusal`), and a command git is handed
+     to run as that command (`handedToGit` in `hooks/nightbans.ts`). The command of a call comes
+     from `hooks/commandtools.ts`, which names every tool that runs one (Bash and Monitor), and a
+     change landing in `~/.claude/hooks` is refused (`installedHooksRefusal`). The merge helper is
+     matched in any letter case (mod-kit's `gh.ts`), a copy the same call makes is read as the
+     helper (`expandCommands`), and the admin merge judge reads check runs page by page
+     (`runReports` in `hooks/adminmerge.ts`). `tests/test-sleep-night-forms.sh` holds the forms
+     to real git and the tools to the pinned types. Still judged by the
      names in its words alone: a delete with a wrapper between `xargs` and git
      (`xargs chronic git branch -D ...`), or one `parallel` feeds.
   3. A change to a password or key: `gh secret`, `gh auth login` and the like (`gh auth setup-git`

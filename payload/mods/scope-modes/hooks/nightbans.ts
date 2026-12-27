@@ -3,6 +3,7 @@ import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from 
 import { hasFlag, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
+import { gitGlobals } from './gitplace.ts'
 
 export type GhBan = { refuse: string } | { deletes: { branch: string; repo: string | null | undefined } } | undefined
 
@@ -339,10 +340,86 @@ const takesText = (program: string): boolean => ['gh', GH_THROUGH_ALLOWANCE, 'gi
 const OPENS: Cmd = { words: ['('] }
 const CLOSES: Cmd = { words: [')'] }
 
-export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0): Promise<Cmd[]> => {
+const GIT_RUNS_SETTING = /^(?:alias\..+|pager\..+|core\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\.editor|diff\.external|.+\.(?:textconv|cmd|command|driver|program|helper|clean|smudge|process|uploadpack|receivepack))$/
+const GIT_RUNS_VARIABLE = /^GIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|SSH_COMMAND|SSH|EXTERNAL_DIFF|ASKPASS|PROXY_COMMAND|CONFIG_VALUE_\d+)=/
+const GIT_RUNS_OPTION = /^--(?:exec|upload-pack|receive-pack|extcmd|[a-z]+(?:-[a-z]+)*-filter)$/
+const GIT_RUNS_SHORT: ReadonlySet<string> = new Set(['rebase', 'difftool'])
+const SETS_VARIABLES: ReadonlySet<string> = new Set(['export', 'declare', 'typeset', 'local', 'readonly'])
+
+const handedToGit = (c: Cmd): string[] => {
+  const out: string[] = []
+  const settings = [...(c.env ?? []), ...(SETS_VARIABLES.has(toolOf(c.words[0])) ? c.words.slice(1) : [])]
+  for (const s of settings) if (GIT_RUNS_VARIABLE.test(s)) out.push(s.slice(s.indexOf('=') + 1).replace(/^!/, ''))
+  const g = c.git
+  if (!g) return out.filter(text => text.trim() !== '')
+  const globals = gitGlobals(c.words, g)
+  globals.forEach((w, i) => {
+    const at = w.indexOf('=')
+    if (globals[i - 1] !== '-c' || at < 0) return
+    const key = w.slice(0, at).toLowerCase()
+    const value = w.slice(at + 1)
+    if (GIT_RUNS_SETTING.test(key)) out.push(value.startsWith('!') ? value.slice(1) : key.startsWith('alias.') ? `git ${value}` : value)
+  })
+  const args = withoutRedirects(g.args)
+  args.forEach((a, i) => {
+    const at = a.indexOf('=')
+    const flag = at < 0 ? a : a.slice(0, at)
+    if (!GIT_RUNS_OPTION.test(flag) && !(flag === '-x' && GIT_RUNS_SHORT.has(g.sub ?? ''))) return
+    out.push((at < 0 ? args[i + 1] : a.slice(at + 1)) ?? '')
+  })
+  const pastFlags = (words: readonly string[]) => words.slice(Math.max(0, words.findIndex(w => !w.startsWith('-'))))
+  const typed = (words: readonly string[]) => (words.length === 1 ? (words[0] as string) : words.map(asTyped).join(' '))
+  if (g.sub === 'bisect' && args[0] === 'run') out.push(typed(args.slice(1)))
+  if (g.sub === 'submodule' && args.includes('foreach')) out.push(typed(pastFlags(args.slice(args.indexOf('foreach') + 1))))
+  if (g.sub === 'for-each-repo') out.push(typed(['git', ...(args.includes('--') ? args.slice(args.indexOf('--') + 1) : pastFlags(args))]))
+  return out.filter(text => text.trim() !== '')
+}
+
+const SCRIPT_NAME = /\.sh$/i
+const settingValue = (word: string): string => (/^[\w-]+=/.test(word) ? word.slice(word.indexOf('=') + 1) : word)
+const fileName = (word: string): string => (settingValue(word).replace(/\/+$/, '').split('/').pop() ?? '').toLowerCase()
+
+const COPIES: ReadonlySet<string> = new Set(['cp', 'mv', 'ln', 'install', 'rsync', 'ditto', 'tee', 'dd'])
+const SOURCES: ReadonlySet<string> = new Set(['source', '.'])
+type HelperCopies = { helper?: string; names: Set<string> }
+
+const copiesMade = (c: Cmd, helperWord: string): string[] => {
+  const copier = COPIES.has(toolOf(c.words[0]))
+  const out: string[] = []
+  c.words.forEach((w, i) => {
+    if (i === 0 || w === helperWord || w.startsWith('-')) return
+    const redirected = REDIRECT.exec(w)
+    const target = redirected ? (redirected[1] ?? '') : w
+    const written = redirected !== null || REDIRECT.test(c.words[i - 1] ?? '')
+    if (target && (copier || written || target.includes('/') || /^[\w-]+=/.test(target))) out.push(fileName(target))
+  })
+  return out.filter(Boolean)
+}
+const ranAt = (c: Cmd, names: ReadonlySet<string>): number =>
+  c.words.findIndex((w, i) => {
+    if (!names.has(fileName(w))) return false
+    if (i === 0 || (c.script?.files ?? []).includes(w)) return true
+    return SOURCES.has(toolOf(c.words[0])) && i === c.words.findIndex((x, k) => k > 0 && !x.startsWith('-'))
+  })
+
+export const expandCommands = async (commands: readonly Cmd[], read: (text: string) => Promise<readonly Cmd[]>, depth = 0, copies: HelperCopies = { names: new Set() }): Promise<Cmd[]> => {
   const out: Cmd[] = []
   for (const c of commands) {
     out.push(c)
+    if (!c.mergeHelper) {
+      const at = copies.helper === undefined ? -1 : ranAt(c, copies.names)
+      if (at >= 0) {
+        const asHelper = (await read(c.words.map((w, i) => asTyped(i === at ? (copies.helper as string) : w)).join(' '))).filter(x => x.mergeHelper)
+        if (asHelper.length) out.push(OPENS, ...asHelper, CLOSES)
+      }
+      for (const w of c.words) {
+        const named = settingValue(w)
+        if (!SCRIPT_NAME.test(named) || !(await read(asTyped(named))).some(x => x.mergeHelper && !x.mergeHelper.unreadable)) continue
+        copies.helper = named
+        for (const name of copiesMade(c, w)) copies.names.add(name)
+        break
+      }
+    }
     const request = webRequest(withoutRedirects(c.words))
     const github = request && asGhApi(request)
     if (github !== undefined) out.push(OPENS, ...(await read(github)), CLOSES)
@@ -350,8 +427,9 @@ export const expandCommands = async (commands: readonly Cmd[], read: (text: stri
     const texts = c.program && 'text' in c.program && c.verdict?.does === 'run a process' ? codeLines(c.program.text, RUNS, takesText, c.words.some(w => PYTHON.test(toolOf(w)))) : []
     const wrapped = wrappedCommand(c)
     if (wrapped !== undefined) texts.push(wrapped)
+    texts.push(...handedToGit(c))
     const inside: Cmd[] = []
-    for (const text of texts) inside.push(...(await expandCommands(await read(text), read, depth + 1)))
+    for (const text of texts) inside.push(...(await expandCommands(await read(text), read, depth + 1, copies)))
     if (inside.length) out.push(OPENS, ...inside, CLOSES)
   }
   return out

@@ -119,7 +119,7 @@ const protectionChecks = (json: unknown): string[] | null => {
 // One report on the commit: its name, and the state it is in, 'success' when it passed.
 type Report = { name: string; state: string }
 
-const runReports = (json: unknown): Report[] | { short: true } | null => {
+const runPage = (json: unknown): { total: number; reports: Report[] } | null => {
   const o = record(json)
   if (!o || typeof o.total_count !== 'number' || !Array.isArray(o.check_runs)) return null
   const out: Report[] = []
@@ -130,7 +130,27 @@ const runReports = (json: unknown): Report[] | { short: true } | null => {
     else if (typeof r.conclusion === 'string') out.push({ name: r.name, state: r.conclusion })
     else return null
   }
-  return o.total_count > out.length ? { short: true } : out
+  return { total: o.total_count, reports: out }
+}
+
+const RUNS_A_PAGE = 100
+const RUN_PAGES = 10
+type Asked = { json: unknown } | { refuse: string }
+const runReports = async (first: string, ask: (endpoint: string) => Promise<Asked>): Promise<Report[] | { short: true } | { refuse: string } | null> => {
+  const out: Report[] = []
+  let total: number | undefined
+  for (let page = 1; page <= RUN_PAGES; page++) {
+    const answer = await ask(page === 1 ? first : `${first}&page=${page}`)
+    if ('refuse' in answer) return answer
+    const read = runPage(answer.json)
+    if (!read) return null
+    if (total !== undefined && read.total !== total) return { short: true }
+    total = read.total
+    out.push(...read.reports)
+    if (out.length >= total) return out
+    if (read.reports.length < RUNS_A_PAGE) return { short: true }
+  }
+  return { short: true }
 }
 
 const statusReports = (json: unknown): Report[] | { short: true } | null => {
@@ -196,11 +216,10 @@ export const judgeAdminMerge = async (night: unknown, g: ModKitGh, repo: string,
   const required = [...new Set([...fromRules, ...fromProtection])]
   if (!required.length) return `${pr}, whose base branch ${base} requires no check, so there is nothing to hold an admin merge to`
 
-  const runs = await ask(runsAt)
-  if ('refuse' in runs) return runs.refuse
+  const r = await runReports(runsAt, ask)
+  if (r && 'refuse' in r) return r.refuse
   const statuses = await ask(statusAt)
   if ('refuse' in statuses) return statuses.refuse
-  const r = runReports(runs.json)
   const s = statusReports(statuses.json)
   if (!r || !s) return `${pr}, whose head commit's checks could not be read`
   if ('short' in r || 'short' in s) return `${pr}, whose head commit's checks GitHub did not list in full`

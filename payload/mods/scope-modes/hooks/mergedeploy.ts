@@ -4,7 +4,7 @@ import { plainHelperLine } from './mod-kit/helperline.ts'
 import { deployWith, ghHostAdded, hasFlag, runnerScript, type Cmd } from './nobuild.ts'
 import { resolveDir, SYNC_INSTALLS_OR_SENDS, syncCall } from './overnight.ts'
 import { FILE_COMMIT } from './nightbans.ts'
-import { gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
+import { GIT_PUSHES, gitEnvNamed, gitFolder, gitGlobals, gitPlace, gitSpellsNaming } from './gitplace.ts'
 
 // Sleep mode phase 7 (#843): what may merge and deploy overnight, per repository.
 //
@@ -341,7 +341,7 @@ export const actsOf = (c: Cmd, where: Where): Act[] => {
     const rewrite = word ? { rewrite: `If it merges nothing, write the command out where \`${word}\` stands: written that way it can be read, and you may send it again.` } : {}
     out.push({ kind: 'merge', what, repo: helperRepo(c, c.mergeHelper), ...rewrite })
   }
-  if (c.git?.sub === 'push') {
+  if (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) {
     const p = pushToDefault(c.git.args, where)
     if (p) out.push({ kind: 'push-default', what: p })
   }
@@ -537,7 +537,7 @@ export const dirsOf = (commands: Cmd[], cwd: string, home: string, raw: string):
 
 /** What a call needs read before it can be judged: whether it pushes or calls gh, or runs a package script. */
 export const needsOf = (commands: Cmd[]) => ({
-  branch: commands.some(c => c.git?.sub === 'push' || name(c.words[0]) === 'gh'),
+  branch: commands.some(c => (c.git?.sub !== undefined && GIT_PUSHES.has(c.git.sub)) || name(c.words[0]) === 'gh'),
   scripts: commands.some(c => runnerScript(c.words) !== undefined),
 })
 

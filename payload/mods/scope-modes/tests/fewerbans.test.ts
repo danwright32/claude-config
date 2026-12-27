@@ -14,6 +14,7 @@ const OTHER = `${HOME}/theirs`
 
 const MERGED = new Set(['shipped', 'also-shipped', 'review/12-throwaway', 'review/14-throwaway', 'review/15-throwaway'])
 const UNKNOWN = new Set(['unreadable', 'review/11-throwaway'])
+const NO_SUCH_BRANCH = new Set(['fresh', 'new-name'])
 const HELD_BY: Record<string, readonly string[] | 'checked out' | null> = {
   'review/7-a-throwaway': ['review/7-b-throwaway'],
   'review/7-b-throwaway': ['review/7-a-throwaway'],
@@ -34,6 +35,7 @@ const look: Look = {
   isPrimary: async dir => (dir === WORKTREE ? false : dir === REPO || dir === OTHER ? true : null),
   branchMerged: async (at, branch) => {
     places.push(at)
+    if (at.replaces && NO_SUCH_BRANCH.has(branch)) return true
     return at.repo === null || UNKNOWN.has(branch) ? null : MERGED.has(branch)
   },
   spareBranch: async (dir, branch, gone) => {
@@ -764,6 +766,7 @@ describe('false refusals the review found, now let through (#4583)', () => {
 
 const ONLY_COPY = (branch: string) => `delete the branch ${branch}, whose last commit is on no other branch that stays`
 const UNMERGED = (branch: string) => `delete the branch ${branch}, whose work is not merged`
+const FED = (sub: string) => `run git ${sub} with words xargs or find hands it, which may delete or overwrite a branch`
 
 describe("a reviewer's throwaway branch goes overnight once no commit is lost with it (#4465)", () => {
   test('one whose last commit is on a branch that stays is deleted, by every local spelling', () =>
@@ -878,7 +881,6 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `git gc --prune=now && ${DELETE}`,
       `git frobnicate && ${DELETE}`,
       `git branch -f feature main && ${DELETE}`,
-      `git branch -M other feature && ${DELETE}`,
       `git branch -m feature renamed && ${DELETE}`,
       `git branch another && ${DELETE}`,
       `git branch --list -f feature main && ${DELETE}`,
@@ -904,6 +906,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `git update-ref -d refs/heads/review/5-1-throwaway && git fetch --prune`,
     ]
     await refused(beside.map((c): [string, string] => [c, UNMERGED('review/5-1-throwaway')]))
+    await refused([[`git branch -M other feature && ${DELETE}`, 'replace the branch feature, whose work is not merged']])
     expect(spared).toEqual([])
   })
 
@@ -1099,7 +1102,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
     ])
   })
 
-  test('a push that deletes and is handed words by xargs or find is refused as one that does not name its branches, and a push that deletes nothing is judged as before', async () => {
+  test('a push that deletes and is handed words by xargs or find is refused as one that does not name its branches, and one whose own words delete nothing is refused for the words it is handed (#5481)', async () => {
     spared.length = 0
     await refused([
       ['echo feature | xargs git push origin --delete shipped', UNNAMED],
@@ -1117,10 +1120,12 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       ['git push origin --delete feature', UNMERGED('feature')],
     ])
     expect(spared).toEqual([])
+    await refused([
+      ['echo feature | xargs git push origin', FED('push')],
+      ['echo main | xargs git push origin HEAD', FED('push')],
+      ['echo x | xargs git push -u origin feature', FED('push')],
+    ])
     await passes([
-      'echo feature | xargs git push origin',
-      'echo main | xargs git push origin HEAD',
-      'echo x | xargs git push -u origin feature',
       'git push origin --delete shipped',
       'git push origin :shipped also-shipped',
       'git push origin --delete refs/tags/v1',
@@ -1158,5 +1163,291 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       'T=$(mktemp -d); cd "$T" && git init -q && git update-ref -d "$REF"',
       'T=$(mktemp -d); cd "$T" && git init -q && git branch -D "$B"',
     ])
+  })
+})
+
+describe('forms the night rules did not read, each judged as what it is (#5481, #5852)', () => {
+  const UNNAMED = 'delete branches the command does not name, and whether their work is merged could not be told'
+  const REPLACED = (branch: string) => `replace the branch ${branch}, whose work is not merged`
+  const GATE = 'change a file installed in ~/.claude/hooks, where the merge helper and the gates it runs behind live'
+  const HELPER = '~/.claude/hooks/lib/merge-when-ready.sh'
+  const BY_HELPER = 'merge a PR with merge-when-ready.sh'
+  const monitor = (command: string | undefined, more: Record<string, unknown> = {}) =>
+    overnightRefusal(
+      {
+        tool: 'Monitor', input: { description: 'watch', timeout_ms: 60000, ...(command === undefined ? {} : { command }), ...more }, raw: command ?? '',
+        commands: command ? readCommands(command) : [], writes: command ? commandWrites(command, WORKTREE, HOME) : { files: [], changes: [], unnamed: [] }, cwd: WORKTREE, home: HOME, read,
+      },
+      look,
+    )
+
+  test('a forced rename or copy onto a branch is judged as a delete of the branch it replaces, by every spelling (#5852)', async () => {
+    await refused([
+      ['git branch -M feature wip', REPLACED('wip')],
+      ['git branch -C feature wip', REPLACED('wip')],
+      ['git branch -m -f feature wip', REPLACED('wip')],
+      ['git branch -fm feature wip', REPLACED('wip')],
+      ['git branch --move --force feature wip', REPLACED('wip')],
+      ['git branch --mov --forc feature wip', REPLACED('wip')],
+      ['git branch -c -f feature wip', REPLACED('wip')],
+      ['git branch --copy --force feature wip', REPLACED('wip')],
+      ['git branch -M wip', REPLACED('wip')],
+      ['git -C /Users/x/wt branch -M feature wip', REPLACED('wip')],
+      ['git branch -M feature unreadable', 'replace the branch unreadable, and whether its work is merged could not be told'],
+      ['git branch -M feature "$B"', /^replace the branch \$B, and whether its work is merged could not be told$/],
+      ['git branch -M feature review/8-throwaway', REPLACED('review/8-throwaway')],
+    ])
+  })
+  test('an ordinary rename, a rename onto a merged branch and a forced rename to a name no branch has still run (#5852)', () =>
+    passes([
+      'git branch -m feature fresh',
+      'git branch -m new-name',
+      'git branch -c feature fresh',
+      'git branch -m feature wip',
+      'git branch -M feature fresh',
+      'git branch -C feature new-name',
+      'git branch -M feature shipped',
+      'git branch -f wip main',
+      'git branch --merged',
+    ]))
+  test('a branch handed to git branch is the name git reads, with refs/heads/ left on it (#5852)', async () => {
+    await refused([
+      ['git branch -D refs/heads/shipped', UNMERGED('refs/heads/shipped')],
+      ['git branch -d heads/shipped', UNMERGED('heads/shipped')],
+      ['git branch -D shipped refs/heads/shipped', UNMERGED('refs/heads/shipped')],
+    ])
+    await passes(['git branch -D shipped', 'git update-ref -d refs/heads/shipped', 'git push origin :refs/heads/shipped'])
+  })
+  test('git update-ref deleting HEAD, or told what to do on standard input, names no branch (#5852)', () =>
+    refused([
+      ['git update-ref -d HEAD', UNNAMED],
+      ['git update-ref --stdin < /tmp/x', UNNAMED],
+      [`printf 'delete refs/heads/shipped\\n' | git update-ref --stdin`, UNNAMED],
+    ]))
+  test('a git command that xargs or find hands its flag, its names or its subcommand is refused where those words could delete or overwrite a branch (#5481)', async () => {
+    await refused([
+      ['echo -D feature | xargs git branch', FED('branch')],
+      ['echo -d refs/heads/feature | xargs git update-ref', FED('update-ref')],
+      ['echo :feature | xargs git push origin', FED('push')],
+      ['echo --force | xargs git push origin x', FED('push')],
+      ['find . -name x -exec git branch {} +', FED('branch')],
+      ['echo x | xargs git fetch origin', FED('fetch')],
+      ['echo x | xargs git pull', FED('pull')],
+      ['echo x | xargs git send-pack origin', FED('send-pack')],
+      ['echo prune origin | xargs git remote', FED('remote')],
+      ['echo branch -D feature | xargs git', 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch'],
+      ['echo branch -D feature | xargs git -C /Users/x/wt', 'run git with a subcommand xargs or find hands it, which may delete or overwrite a branch'],
+    ])
+  })
+  test('an ordinary git read that xargs or find hands its words still runs (#5481)', () =>
+    passes([
+      'xargs git log --oneline < /tmp/shas',
+      'echo a b | xargs git show --stat',
+      'git ls-files | xargs git blame',
+      'echo x | xargs git rev-parse',
+      'echo f | xargs git add',
+      'echo x | xargs git cat-file -t',
+      'find . -name "*.ts" -exec git log -1 {} +',
+      'git ls-files | xargs git diff --stat main --',
+    ]))
+  test('a fetch or pull that could prune into local branches, and one told its remote by -c, names no branch (#5852)', async () => {
+    await refused([
+      [`git pull --prune origin 'refs/heads/*:refs/heads/*'`, UNNAMED],
+      [`git fetch -u --prune origin '+refs/heads/*:refs/heads/*'`, UNNAMED],
+      [`git fetch origin 'refs/heads/*:refs/heads/*'`, UNNAMED],
+      [`git fetch --prune origin '+refs/*:refs/*'`, UNNAMED],
+      [`git fetch -p origin '*:*'`, UNNAMED],
+      [`git fetch --prune origin 'refs/heads/v*:refs/heads/v*'`, UNNAMED],
+      [`git fetch --prune --refmap='refs/heads/*:refs/heads/*' origin main`, UNNAMED],
+      [`git fetch --prune --refmap 'refs/heads/*:refs/heads/*' origin main`, UNNAMED],
+      [`git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' remote prune origin`, UNNAMED],
+      [`git -c remote.origin.fetch='+refs/heads/*:refs/heads/*' fetch --prune`, UNNAMED],
+      ['git -c remote.origin.mirror=true fetch --prune origin', UNNAMED],
+      [`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch GIT_CONFIG_VALUE_0='+refs/heads/*:refs/heads/*' git fetch --prune`, UNNAMED],
+      [`git -c Remote.Origin.Fetch='+refs/heads/*:refs/heads/*' remote update --prune`, UNNAMED],
+    ])
+    await passes([
+      'git fetch --prune origin',
+      'git fetch -p',
+      'git pull --prune',
+      'git fetch origin main:main',
+      `git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*' --prune`,
+      `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`,
+      `git fetch --tags origin '+refs/tags/*:refs/tags/*'`,
+      'git remote prune origin',
+      'git remote update --prune',
+      'git -c protocol.version=2 fetch --prune origin',
+      'git -c fetch.prune=true pull',
+      'git fetch --prune origin main:main',
+    ])
+  })
+  test('git send-pack and git http-push are judged as the push they are, and git receive-pack is refused (#5852)', async () => {
+    await refused([
+      ['git send-pack --force origin main', 'force push'],
+      ['git send-pack origin +feature:feature', 'force push'],
+      ['git send-pack --mirror origin', 'force push'],
+      ['git send-pack origin :wip', UNMERGED('wip')],
+      ['git http-push --force https://example.com/r.git feature', 'force push'],
+      ['git http-push -D https://example.com/r.git wip', /^delete the branch wip, /],
+      ['git http-push -d https://example.com/r.git wip', /^delete the branch wip, /],
+      ['git receive-pack .', 'run git receive-pack, which changes branches by words on its standard input that this reader does not see'],
+    ])
+    await passes(['git send-pack origin feature', 'git send-pack origin :shipped', 'git push --receive-pack=git-receive-pack origin feature'])
+    expect(await held('git send-pack origin main')).toBe('push main straight to GitHub')
+    expect(await held('git http-push https://example.com/r.git main')).toBe('push main straight to GitHub')
+  })
+  test("a reviewer's throwaway branch takes the plain route only where no setting, variable or program hands git anything (#5481)", async () => {
+    await passes(['git branch -D review/8-throwaway', 'git -C /Users/x/wt branch -D review/8-throwaway', 'git status && git branch -D review/8-throwaway'])
+    await refused([
+      ['git -c core.pager=cat log -1 && git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      [`git -c alias.status='!true' status && git branch -D review/8-throwaway`, UNMERGED('review/8-throwaway')],
+      ['git -c gc.auto=0 branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['git --exec-path=/tmp/x branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['PATH=/tmp/bin:$PATH; git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['PATH=/tmp/bin:$PATH git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['path=(/tmp/bin $path); git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['GIT_PAGER=cat git log -1; git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+      ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=x git status; git branch -D review/8-throwaway', UNMERGED('review/8-throwaway')],
+    ])
+  })
+  test('a branch delete in inline code that could be handed more names than its words show names no branch it can be judged by (#5481)', async () => {
+    await refused([
+      [`node -e 'require("child_process").execSync("git branch -D shipped " + n)'`, /^delete the branch \$VALUE, and whether its work is merged could not be told$/],
+      [`python3 -c 'import os; os.system("git branch -D shipped " + n)'`, /could not be told$/],
+      [`python3 -c 'import subprocess; subprocess.run(["git", "branch", "-D", "shipped", name])'`, /could not be told$/],
+      [`python3 -c 'import subprocess; subprocess.run(["git", "branch", "-D", "shipped"] + names)'`, /could not be told$/],
+      [`node -e 'require("child_process").execFileSync("git", ["branch", "-D", "shipped", ...names])'`, /could not be told$/],
+      [`node -e 'require("child_process").execSync("git branch -D shipped ".concat(n))'`, /could not be told$/],
+      [`python3 -c 'import os; os.system("git branch -D shipped %s" % n)'`, /^delete the branch /],
+    ])
+    await passes([
+      `python3 -c 'import subprocess; subprocess.run(["git", "branch", "-D", "shipped"], check=True)'`,
+      `node -e 'require("child_process").execSync("git branch -D shipped", {stdio: "inherit"})'`,
+      `python3 -c 'import os; os.system("git branch -D shipped")'`,
+      `node -e 'require("child_process").execFileSync("git", ["branch", "-D", "shipped"])'`,
+    ])
+  })
+  test('a command git is handed to run, by a setting, a variable or an option, is judged as that command (#5481)', async () => {
+    await refused([
+      [`git -c alias.x='!git branch -D feature' x`, UNMERGED('feature')],
+      [`git -c alias.x='branch -D feature' x`, UNMERGED('feature')],
+      [`git -c core.pager='git branch -D feature' log`, UNMERGED('feature')],
+      [`git -c core.sshCommand='git push --force' fetch`, 'force push'],
+      [`git rebase --exec 'git branch -D feature' main`, UNMERGED('feature')],
+      [`git rebase -x 'git push --force' main`, 'force push'],
+      [`git rebase --exec='git push --force' main`, 'force push'],
+      ['git bisect run git branch -D feature', UNMERGED('feature')],
+      [`git submodule foreach 'git branch -D feature'`, UNMERGED('feature')],
+      ['git submodule foreach --recursive git branch -D feature', UNMERGED('feature')],
+      ['git for-each-repo --config=maintenance.repo -- branch -D feature', UNMERGED('feature')],
+      [`GIT_SSH_COMMAND='git branch -D feature' git fetch`, UNMERGED('feature')],
+      [`GIT_EDITOR='git branch -D feature' git commit`, UNMERGED('feature')],
+      [`git fetch --upload-pack='git branch -D feature;' origin`, UNMERGED('feature')],
+      [`git filter-branch --tree-filter 'git branch -D feature' HEAD`, UNMERGED('feature')],
+      [`git difftool -x 'git branch -D feature' HEAD~1`, UNMERGED('feature')],
+    ])
+    expect(await held(`git -c alias.m='!gh pr merge 5 --squash' m`)).toBe('merge a PR')
+    expect(await held(`git rebase -x 'gh pr merge 5 --squash' main`)).toBe('merge a PR')
+    expect(await held(`GIT_EDITOR='gh pr merge 5 --squash' git commit`)).toBe('merge a PR')
+  })
+  test('text git only stores or searches for is no command, and an ordinary program git is handed runs (#5481)', async () => {
+    await passes([
+      `git commit -m 'git push --force is banned'`,
+      `git commit -m 'gh pr merge 5 --admin'`,
+      `git log --grep='git branch -D feature'`,
+      `git -c user.name='git push' commit -m x`,
+      'git -c core.pager=cat log',
+      `git rebase --exec 'make test' main`,
+      'git bisect run make test',
+      `git submodule foreach 'git status'`,
+      `git notes add -m 'git push --force' HEAD`,
+      `git tag -a v1 -m 'git branch -D feature'`,
+    ])
+    expect(await held(`git commit -m 'gh pr merge 5 --squash'`)).toBeUndefined()
+  })
+  test('the merge helper is found under any letter case of its name, as the disk finds it (#5481)', async () => {
+    for (const c of [
+      'bash ~/.claude/hooks/lib/Merge-When-Ready.sh 12 --squash',
+      'bash ~/.claude/hooks/lib/MERGE-WHEN-READY.SH 12 --squash',
+      '~/.claude/hooks/lib/Merge-When-Ready.sh 12 --squash',
+      'source ~/.claude/hooks/lib/merge-when-ready.SH 12',
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+    expect(await held(`node -e 'require("child_process").execSync("bash x/Merge-When-Ready.sh 12")'`)).toBeDefined()
+  })
+  test('a word that only runs the next command never hides the merge helper (#5481, settled on main)', async () => {
+    for (const c of [`noglob bash ${HELPER} 12 --squash`, `nocorrect bash ${HELPER} 12 --squash`, `repeat 1 bash ${HELPER} 12 --squash`, `builtin command bash ${HELPER} 12 --squash`, `>/tmp/out bash ${HELPER} 12 --squash`])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+  })
+  test('a copy of the merge helper the call itself makes under another name is the helper when the call runs it (#5481)', async () => {
+    for (const c of [
+      `cp ${HELPER} /tmp/m.sh && bash /tmp/m.sh 12 --squash`,
+      `ln -s ${HELPER} /tmp/m.sh && bash /tmp/m.sh 12 --squash`,
+      `cat ${HELPER} > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `install -m 755 ${HELPER} /tmp/m && /tmp/m 12`,
+      `cp ${HELPER} /tmp/m.sh && cd /tmp && ./m.sh 12`,
+      `mv ${HELPER} /tmp/m.sh; source /tmp/m.sh 12`,
+      `sed s/a/b/ ${HELPER} > mutant.sh && bash mutant.sh 12`,
+      `dd if=${HELPER} of=/tmp/m.sh && bash /tmp/m.sh 12`,
+      `cp ~/.claude/hooks/lib/Merge-When-Ready.sh /tmp/m.sh && bash /tmp/m.sh 12`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+  })
+  test('a copy alone, a read of the helper, and a run of another file beside either are no merge (#5481)', async () => {
+    for (const c of [`cp ${HELPER} /tmp/m.sh`, `cat ${HELPER} > /tmp/m.txt; bash other.sh 12`, 'cp a.sh /tmp/m.sh && bash /tmp/m.sh 12', `grep -n merge ${HELPER} && bash tests/test-x.sh`, `cp ${HELPER} /tmp/m.sh && cat /tmp/m.sh`])
+      expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
+  })
+  test('a change to a file installed in ~/.claude/hooks is refused, however it is written (#5481)', async () => {
+    await refused(
+      [
+        'cd /tmp > ~/.claude/hooks/pre-merge-gate.sh',
+        ': > ~/.claude/hooks/lib/merge-when-ready.sh',
+        'echo x >> ~/.claude/hooks/x.sh',
+        'rm ~/.claude/hooks/x.sh',
+        'mv ~/.claude/hooks /tmp/h',
+        'rm -rf ~/.claude',
+        'rm -rf /Users/x',
+        'cp /dev/null ~/.claude/hooks/lib/x.sh',
+        'chmod -x ~/.claude/hooks/x.sh',
+        `sed -i '' s/a/b/ ~/.claude/hooks/x.sh`,
+        'truncate -s 0 ~/.claude/hooks/x.sh',
+        'ln -sf /tmp/x ~/.claude/hooks/x.sh',
+        'cd ~/.claude/hooks && : > x.sh',
+        'tee ~/.claude/hooks/x.sh < /dev/null',
+        'echo x > ~/.CLAUDE/Hooks/x.sh',
+        'echo x > "$HOME/.claude/hooks/x.sh"',
+        `python3 -c 'open("/Users/x/.claude/hooks/x.sh", "w")'`,
+      ].map((c): [string, string] => [c, GATE]),
+    )
+    expect(await tool('Edit', { file_path: '/Users/x/.claude/hooks/x.sh' })).toBe(GATE)
+    expect(await tool('Write', { file_path: '/Users/x/.claude/hooks/lib/merge-when-ready.sh' })).toBe(GATE)
+    expect(await tool('Edit', { file_path: '/Users/x/.Claude/hooks/lib/x.sh' })).toBe(GATE)
+  })
+  test('running or reading an installed hook, and a change anywhere else, still runs (#5481)', async () => {
+    await passes([
+      'bash ~/.claude/hooks/lib/issue-spool.sh note . "a finding" "5481 agent"',
+      'bash ~/.claude/hooks/run-all-tests.sh > /tmp/out.txt 2>&1',
+      'cat ~/.claude/hooks/x.sh',
+      'cp ~/.claude/hooks/x.sh /tmp/x.sh',
+      'echo x > payload/hooks/x.sh',
+      'echo x > ~/.claude/state/x.json',
+      'rm -rf ~/.claude/hooks-old',
+      'echo x > ~/other/.claude/hooks/x.sh',
+    ])
+    expect(await tool('Edit', { file_path: '/Users/x/wt/payload/hooks/x.sh' })).toBeUndefined()
+    expect(await tool('Write', { file_path: '/Users/x/.claude/state/x.json' })).toBeUndefined()
+  })
+  test('a command the Monitor tool runs is judged as the Bash tool running it (#5481)', async () => {
+    expect(await monitor('git push --force origin x')).toBe('force push')
+    expect(await monitor('git branch -D feature')).toBe(UNMERGED('feature'))
+    expect(await monitor('gh pr merge 5 --admin --squash')).toBe(UNHELD)
+    expect(await monitor(': > ~/.claude/hooks/x.sh')).toBe(GATE)
+    expect(await monitor('echo x >> LESSONS.md')).toBe('write to LESSONS.md')
+    expect(await monitor(`while true; do git push --force; sleep 30; done`)).toBe('force push')
+  })
+  test('an ordinary Monitor command runs, and so does a Monitor that runs no command (#5481)', async () => {
+    for (const c of ['tail -f /tmp/log', 'gh pr checks 5 --watch', 'until gh run view 1 --json status -q .status | grep -q completed; do sleep 30; done', 'git fetch --prune origin'])
+      expect({ c, r: await monitor(c) }).toEqual({ c, r: undefined })
+    expect(await monitor(undefined, { ws: { url: 'wss://example.com/feed' } })).toBeUndefined()
   })
 })

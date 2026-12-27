@@ -184,6 +184,55 @@ describe('GitHub must show the pinned commit green', () => {
     const odd = { ...green(), [`repos/o/r/commits/${SHA}/check-runs?per_page=100`]: { total_count: 1, check_runs: [{ name: 'test', status: 'completed' }] } }
     expect(await judge(PINNED, odd)).toBe("admin merge PR #846 in o/r, whose head commit's checks could not be read")
   })
+  test('a head with more than 100 check runs is read page by page, and judged on all of them (#5481)', async () => {
+    const first = `repos/o/r/commits/${SHA}/check-runs?per_page=100`
+    const passed = (name: string) => ({ name, status: 'completed', conclusion: 'success' })
+    const page = (from: number, count: number, total: number, more: unknown[] = []) => ({ total_count: total, check_runs: [...Array.from({ length: count - more.length }, (_, i) => passed(`job-${from + i}`)), ...more] })
+    const paged = (pages: unknown[]): Answers => ({ ...green(), ...Object.fromEntries(pages.map((p, i) => [i === 0 ? first : `${first}&page=${i + 1}`, p])) })
+
+    const asked: string[] = []
+    expect(await judge(PINNED, paged([page(0, 100, 140, [passed('test')]), page(100, 40, 140, [passed('lint')])]), NIGHT, asked)).toBeUndefined()
+    expect(asked.filter(a => a.includes('check-runs'))).toEqual([first, `${first}&page=2`])
+
+    const three = paged([page(0, 100, 250, [passed('test'), passed('lint')]), page(100, 100, 250), page(200, 50, 250)])
+    expect(await judge(PINNED, three)).toBeUndefined()
+
+    const redOnTwo = paged([page(0, 100, 140, [passed('test'), passed('lint')]), page(100, 40, 140, [{ name: 'e2e', status: 'completed', conclusion: 'failure' }])])
+    expect(await judge(PINNED, redOnTwo)).toBe('admin merge PR #846 in o/r, whose check e2e is failure on its head commit')
+
+    const requiredRedOnTwo = paged([page(0, 100, 140, [passed('test')]), page(100, 40, 140, [{ name: 'lint', status: 'in_progress', conclusion: null }])])
+    expect(await judge(PINNED, requiredRedOnTwo)).toBe('admin merge PR #846 in o/r, whose required check lint is in_progress on its head commit')
+
+    const requiredNowhere = paged([page(0, 100, 140, [passed('test')]), page(100, 40, 140)])
+    expect(await judge(PINNED, requiredNowhere)).toBe('admin merge PR #846 in o/r, whose required check lint has not reported on its head commit')
+  })
+  test('a head whose check runs cannot all be read is still refused, page by page (#5481)', async () => {
+    const first = `repos/o/r/commits/${SHA}/check-runs?per_page=100`
+    const passed = (name: string) => ({ name, status: 'completed', conclusion: 'success' })
+    const full = (from: number, total: number) => ({ total_count: total, check_runs: [passed('test'), passed('lint'), ...Array.from({ length: 98 }, (_, i) => passed(`job-${from + i}`))] })
+    const notListed = "admin merge PR #846 in o/r, whose head commit's checks GitHub did not list in full"
+
+    expect(await judge(PINNED, { ...green(), [first]: full(0, 140) })).toBe(`admin merge PR #846 in o/r, which GitHub could not be asked about (HTTP 404: Not Found (${first}&page=2))`)
+    expect(await judge(PINNED, { ...green(), [first]: full(0, 140), [`${first}&page=2`]: { total_count: 140, check_runs: [passed('a')] } })).toBe(notListed)
+    expect(await judge(PINNED, { ...green(), [first]: full(0, 140), [`${first}&page=2`]: { total_count: 140, check_runs: [] } })).toBe(notListed)
+    expect(await judge(PINNED, { ...green(), [first]: full(0, 140), [`${first}&page=2`]: { message: 'odd' } })).toBe("admin merge PR #846 in o/r, whose head commit's checks could not be read")
+
+    const endless: Answers = { ...green(), [first]: full(0, 5000) }
+    for (let p = 2; p <= 60; p++) endless[`${first}&page=${p}`] = full(p * 100, 5000)
+    const asked: string[] = []
+    expect(await judge(PINNED, endless, NIGHT, asked)).toBe(notListed)
+    expect(asked.filter(a => a.includes('check-runs')).length).toBe(10)
+  })
+  test('a head with 100 check runs or fewer is asked about once, as before (#5481)', async () => {
+    const first = `repos/o/r/commits/${SHA}/check-runs?per_page=100`
+    const passed = (name: string) => ({ name, status: 'completed', conclusion: 'success' })
+    const hundred = { ...green(), [first]: { total_count: 100, check_runs: [passed('test'), passed('lint'), ...Array.from({ length: 98 }, (_, i) => passed(`job-${i}`))] } }
+    for (const answers of [green(), hundred]) {
+      const asked: string[] = []
+      expect(await judge(PINNED, answers, NIGHT, asked)).toBeUndefined()
+      expect(asked).toEqual(adminEndpoints('o/r', 846, SHA, 'main'))
+    }
+  })
   test('a link to another repository than the one judged is refused', async () => {
     expect(await judge(`gh pr merge https://github.com/x/y/pull/846 --admin --squash --match-head-commit ${SHA}`)).toBe('admin merge PR #846 through a link to x/y from a checkout of o/r')
     expect(await judge(`gh pr merge https://github.com/O/R/pull/846 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()

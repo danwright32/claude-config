@@ -20730,8 +20730,26 @@ checked out, and a `git update-ref -d` whose reference is a variable, a command 
 pattern (`unspelledRef`). One that spells its kind first is judged by it as before: `refs/tags/$T`
 is a tag, and `refs/heads/$B` is refused as a branch whose name is not spelled. A `git push` that
 deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs` or `find` is
-refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing is
-judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and the
+refused the same way, whatever it names, a tag included (`pushRefusal`); one whose own words delete
+nothing is refused for the words it is handed, and so is `git`, `git branch`, `update-ref`,
+`send-pack`, `http-push`, `receive-pack`, `fetch`, `pull` or `remote` fed that way (#5481,
+`fedRefusal`), but for a `git branch` that lists or names remote branches only. Since #5852 a
+forced rename or copy (`git branch -M`, `-C`, or `-m` or `-c` with `--force`) is judged as a delete
+of the branch it replaces, which loses nothing where no such branch exists (`replaces` in
+`hooks/branchmerged.ts`); `git branch` reads a name as git does, so `refs/heads/x` is the branch of
+that whole name; a fetch or pull whose refspec or `--refmap` lands on local branches by a pattern,
+or whose remote is set by `-c remote.<name>.fetch` or `GIT_CONFIG_`, names no branch; `git
+send-pack` and `git http-push` are judged as the push they are, by the bans and by the push to a
+default branch rule; and `git receive-pack` is refused. A command git is handed to run is judged
+as that command (`handedToGit` in `hooks/nightbans.ts`): an alias or a program set by `-c`, a
+`GIT_` variable that names one, `--exec`, `--upload-pack`, `--receive-pack`, `--extcmd`, a filter of
+`filter-branch`, `bisect run`, `submodule foreach` and `for-each-repo`. Inline code that goes on
+adding to a git command after its last quoted word is read once more with a name nobody spelled
+(`codeLines`). The review route above is off where the call sets `PATH`, `HOME` or a `GIT_`
+variable, or hands git any option before its subcommand but one `-C`. `tests/test-sleep-night-forms.sh`
+runs these forms against real git in a throwaway repository and fails where one loses a commit
+that sleep mode would have let go, and where this git has a subcommand the suite has not classed.
+Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and the
 reference not spelled ran overnight unjudged, or judged only by the names in their words, but for a
 `git branch -d` or a deleting push that `xargs` feeds and that writes no name, which was refused
 already.
@@ -23321,7 +23339,10 @@ named in this section goes ahead (your decision of 2026-12-22, #4583, which repl
    `git update-ref --stdin`, `git update-ref -d HEAD`, and `git update-ref -d` with a variable
    where the branch should be. One form is still judged by the names it writes: a delete with
    another program between `xargs` and git (`xargs chronic git branch -D ...`), or one
-   `parallel` feeds.
+   `parallel` feeds. A forced rename or copy onto a branch that exists, and a fetch that prunes
+   into local branches, are judged as the delete they are (#5852). A command given to the
+   Monitor tool is judged as one given to Bash, and no call may change a file installed in
+   `~/.claude/hooks` (#5481).
 3. Change a password or a key, a secret kept in a cluster or a parameter store included.
 4. Delete, archive, disable, pause or stop something in an outside service, by its command line
    tool, a connector, an API call or `curl`: scaling a service to zero, stopping or terminating a
@@ -23400,7 +23421,10 @@ every change to this file it counts from the next night, since the lists are set
 merge there then goes ahead overnight only through the merge helper installed in `~/.claude`, or as
 an admin merge held to the same rules as above: a squash pinned to the exact commit at the head of
 an open pull request, with every check the base branch requires passing on that commit and nothing
-else failing or still running. A merge sent any other way is refused and told those two forms, and
+else failing or still running (its check runs are read page by page, up to 1,000, and a head whose
+runs cannot all be read is refused, #5481). The helper is the helper under any letter case of its
+name, and a copy the same call makes under another name is judged as the helper when the call runs
+it. A merge sent any other way is refused and told those two forms, and
 a deploy typed by hand is still refused. The helper has to be typed plainly: `bash
 ~/.claude/hooks/lib/merge-when-ready.sh`, the pull request's number and the flags (never `--log`),
 with nothing in front of it but `cd <folder> &&` and `rtk`, and nothing after the flags but

@@ -57,6 +57,7 @@ import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, prima
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
+import { commandOf } from './commandtools.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
@@ -1646,7 +1647,7 @@ const noteRedone = async ($: EngineInterface, toolUseId: string, isError: boolea
   }
 }
 const overnightWhy = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<string | undefined> => {
-  const raw = tool === 'Bash' ? String(input.command ?? '') : ''
+  const raw = commandOf(tool, input)
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
   const spelling = (await $.env.get('GH_REPO')) || undefined
@@ -5954,7 +5955,7 @@ type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[] } | undefined
 const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   const { tool, input, toolUseId, scope, away, asleep } = j
   let cleanupsLet: ScopeModesCleanup[] = []
-  const raw = tool === 'Bash' ? String(input.command ?? '') : ''
+  const raw = commandOf(tool, input)
   const commands = raw ? await readCommands($, raw) : []
 
   if (scope === 'NO BUILD') {
@@ -6840,7 +6841,7 @@ export const register: Register = on => {
     // A call that may open a PR, or make a branch the session's own (#1074), is watched whatever mode
     // is on, so winding down later knows what this session opened and touched. The words are a cheap
     // first look; the reader decides.
-    const raw = tool === 'Bash' ? String(input.command ?? '') : ''
+    const raw = commandOf(tool, input)
     const mayOpen = /\bgh\b/.test(raw) && /\bpr\b/.test(raw) && /\bcreate\b/.test(raw)
     const mayBranch = /\bgit\b/.test(raw) && /\b(checkout|switch|branch|worktree|push|commit)\b/.test(raw)
     const mayWrite = tool === 'Bash' || EDITORS.has(tool)

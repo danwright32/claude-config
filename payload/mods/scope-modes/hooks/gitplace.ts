@@ -34,6 +34,8 @@ export const gitRead = (g: ModKitGit): GitRead => ({
 })
 
 /** git's own words before its subcommand, by the split mod-kit's reading made. */
+export const GIT_PUSHES: ReadonlySet<string> = new Set(['push', 'send-pack', 'http-push'])
+
 export const gitGlobals = (words: readonly string[], g: { sub?: string; args: readonly string[] }): string[] =>
   g.sub === undefined ? words.slice(1) : words.slice(1, words.length - g.args.length - 1)
 
