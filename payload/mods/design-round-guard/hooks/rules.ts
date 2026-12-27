@@ -2096,6 +2096,11 @@ export const namesAStartupFile = (c: RunCommand): boolean => {
 
 export const emulatesWithText = (c: RunCommand): boolean => c.words[0] === 'emulate' && c.words.includes('-c')
 
+export const setFromAValue = (word: string, command: string): boolean => {
+  const own = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))\//.exec(word)
+  const v = own?.[1] ?? own?.[2]
+  return v !== undefined && new RegExp(`(?:^|[\\s;&|(])${v}=(?:"[^"]*|[^\\s;&|()]*)[$\`]`).test(command)
+}
 export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'object' && c.program !== null && 'unreadable' in c.program
 
 export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => STARTUP_SETTING.test(word)) || c.words.some(word => STARTUP_SETTING.test(word))
@@ -2605,7 +2610,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         const made = written.get(path)
         const text = made ?? (await textOf(path))
         const lang: ScriptLang | undefined = run.shell ? 'shell' : (scriptLanguage(path, c.language) ?? (/\.(?:sh|bash|zsh)$/i.test(path) ? 'shell' : undefined))
-        if (text === null && /[$`]/.test(run.word)) loose()
+        if (text === null && setFromAValue(run.word, from?.whole ?? line)) loose()
         else if (text === null) lostRun(run)
         if (text !== null && typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
         else if (text !== null && lang) {

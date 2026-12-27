@@ -5153,6 +5153,10 @@ byte copy in the design round guard's tests.
   it cannot read what runs for 75, and shows neither for 158, which the test lists by name so a
   form joining or leaving them fails it. Those 158 are the forms only the guard reads: loops,
   which the guard fills, the wrong placings of the list above, and the words and feeds below.
+  That list is not signed off. Making the reader name them was asked for and stopped at the
+  first kind: 31 of the 158 are a command that is no shell and no interpreter behind `noglob`,
+  `nocorrect`, `-` or `coproc`, which the reader leaves as the program it was on purpose
+  (#3496, a question still open for Dan, pinned by a row of mod-kit's).
 
 **How the guard holds what the reader does not show** (rules.ts `scriptsRunIn`). Each is an
 added reading, so a script found this way is judged for what it writes and never lets a line run.
@@ -5172,7 +5176,8 @@ added reading, so a script found this way is judged for what it writes and never
   (by its name, or its first line) is judged as a script the line may run (`named`). At most 48
   names, 6 folders, 256 lookups and 16 scripts a call.
 - **A script that is not where it was placed** is looked for in those folders by its own name
-  alone. This is what holds the wrong placings of the list above and a `cd` inside a plain
+  alone, and one named through a variable set from another value (`p=$d/x.sh`) by the wider
+  reading above. One named through a variable set to a plain value is left as on main. This is what holds the wrong placings of the list above and a `cd` inside a plain
   `bash -c` text: the reader's placing is as it was, and the guard finds the script anyway.
 - **A loop word that is an option, standing where a shell takes its script**
   (`for f in -s; do bash $f <<'EOF'`, `for f in -c; do bash $f 'text'; done`) makes the shell

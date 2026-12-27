@@ -1021,17 +1021,16 @@ test('#5762, #5759, #5755: the same forms around a script that writes no screen 
   expect(w.ran.length).toBe(runs.length + fills.length)
 })
 
-test('#5755: a filled reading is placed by the whole command, so a folder variable the command sets beside the loop variable is followed to the script, which is held where it writes a screen file and runs unasked where it does not; and since #5800 one the command sets no reader can follow, or sets only after the loop, is asked about where the rest of the name spells a script in the folder the call starts in that writes a screen file, never refused as a variable the command never sets, and runs unasked where that script writes none', withKit, async ($, on) => {
+test('#5755: a filled reading is placed by the whole command, so a folder variable the command sets beside the loop variable is followed to the script, which is held where it writes a screen file and runs unasked where it does not; and since #5800 one the command sets no reader can follow is asked about where the rest of the name spells a script in the folder the call starts in that writes a screen file, never refused as a variable the command never sets, and runs unasked where that script writes none, as one the command sets only after the loop does, as on main', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
   const held = [
     'D=/w/slate/tools; for f in writes.sh; do bash "$D/$f"; done; f=x',
     'D=/w/slate/tools; for f in -x; do bash $f "$D/writes.sh"; done',
     'D=$(pwd)/tools; for f in writes.sh counts.sh; do bash "$D/$f"; done; f=x',
-    'for d in tools; do for f in writes.sh; do bash "$ROOT/$d/$f"; done; done; ROOT=x',
   ]
   for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
   expect(w.ran).toEqual([])
-  const runs = ['D=/w/slate/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'D=$(pwd)/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'for d in tools; do for f in counts.sh; do bash "$ROOT/$d/$f"; done; done; ROOT=x']
+  const runs = ['D=/w/slate/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'D=$(pwd)/tools; for f in counts.sh; do bash "$D/$f"; done; f=x', 'for d in tools; do for f in writes.sh; do bash "$ROOT/$d/$f"; done; done; ROOT=x']
   for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
   expect(w.ran.length).toBe(runs.length)
 })
