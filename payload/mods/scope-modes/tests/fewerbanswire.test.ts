@@ -30,6 +30,14 @@ test("a reviewer's throwaway branch is deleted overnight where git says its last
   expect(await call($ as never, bash(`git status --short && ${DELETE}`, 'b4'))).toBe('ran')
 })
 
+test("a reviewer's throwaway branch is deleted overnight as rtk-rewrite.sh hands the command over, with rtk in front of git (#4465)", withDeps, async ($, on) => {
+  const { clock } = world(on, { ...CLOSED, branchTip: TIP, night: { [HOLDERS]: 'refs/heads/feature\nrefs/heads/review/5-1-throwaway\n' } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(`rtk ${DELETE}`, 'r0'))).toBe('ran')
+  expect(await call($ as never, bash(`rtk git status --short && rtk ${DELETE}`, 'r1'))).toBe('ran')
+  expect(await call($ as never, bash(`rtk git fetch --prune && rtk ${DELETE}`, 'r2'))).toMatch(/so this did not delete the branch review\/5-1-throwaway, /)
+})
+
 test("a reviewer's throwaway branch is kept overnight where git says its last commit is on no other branch (#4465)", withDeps, async ($, on) => {
   const { clock } = world(on, { ...CLOSED, branchTip: TIP, night: { [HOLDERS]: 'refs/heads/review/5-1-throwaway\n' } })
   await start($ as never, clock)

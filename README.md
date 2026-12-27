@@ -20593,11 +20593,12 @@ typed with no folder in front: `cd`, `echo`, `printf`, `true`, `:`, the marks of
 file with `-o` is not one). And each command must be typed as it runs (`typedAsItRuns`): not
 behind a runner, a wrapper, a shell string, `xargs` or `find -exec` (`behind` on its reading),
 not one the reader could not read (`unread`: `eval`, a name kept in a variable, an alias), and no
-inline program (`program`). So inline code holding the delete, `chronic` or `timeout` in front of
-it, `bash -c`, a script, `ls` or any other program beside it turns the reader off for the whole
-call, and the branch is then judged as any other is: a false match costs only this route. What a
-listed command writes through a redirect is not read. A delete that takes names
-from outside its words is refused as one that names no branch (`namesElsewhere` in
+inline program (`program`). A plain `rtk` in front is the one exception, since `rtk-rewrite.sh`
+writes it there in a main session (`rtk git branch -D ...`); `rtk proxy` is not. So inline code
+holding the delete, `chronic` or `timeout` in front of it, `bash -c`, a script, `ls` or any other
+program beside it turns the reader off for the whole call, and the branch is then judged as any
+other is: a false match costs only this route. What a listed command writes through a redirect is
+not read. A delete that takes names from outside its words is refused as one that names no branch (`namesElsewhere` in
 `hooks/overnight.ts`): a `git branch -d` or `git update-ref -d` that `xargs` or `find` hands
 words, `git update-ref --stdin`, `git update-ref -d HEAD`, which deletes the branch checked out,
 and a `git update-ref -d` whose reference is a variable, a command substitution or a pattern
@@ -20606,7 +20607,8 @@ tag, and `refs/heads/$B` is refused as a branch whose name is not spelled. A `gi
 deletes (`--delete`, `-d`, `--prune` or `:branch`) and is handed words by `xargs` or `find` is
 refused the same way, whatever it names, a tag included (`pushRefusal`); one that deletes nothing
 is judged as before. Until #4465 the forms `xargs` feeds, the two plain `update-ref` forms and
-the reference not spelled ran overnight unjudged, or judged only by the names in their words.
+the reference not spelled ran overnight unjudged, or judged only by the names in their words, but
+for a delete `xargs` feeds that writes no name at all, which was refused already.
 Still judged by the names in its words alone, as before #4465: a delete with a wrapper between
 `xargs` and git (`xargs chronic git branch -D <a merged branch>`), where the mark that `xargs`
 feeds it is lost, or one `parallel` feeds. A merge has to

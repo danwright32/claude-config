@@ -952,6 +952,7 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
     spared.length = 0
     await refused([
       ['echo feature | xargs git branch -D review/8-throwaway', UNNAMED],
+      ['echo feature | xargs rtk git branch -D review/8-throwaway', UNNAMED],
       ['echo feature | xargs git branch -D review/5-1-throwaway', UNNAMED],
       ['echo feature | xargs git branch -D shipped', UNNAMED],
       ['echo feature | xargs -n1 git branch -d shipped also-shipped', UNNAMED],
@@ -998,7 +999,14 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `timeout 5 ${REVIEW_8}`,
       `env ${REVIEW_8}`,
       `sudo ${REVIEW_8}`,
-      `rtk ${REVIEW_8}`,
+      `rtk proxy ${REVIEW_8}`,
+      `rtk proxy '${REVIEW_8}'`,
+      `rtk err ${REVIEW_8}`,
+      `rtk summary ${REVIEW_8}`,
+      `rtk chronic ${REVIEW_8}`,
+      `chronic rtk ${REVIEW_8}`,
+      `rtk ls; rtk ${REVIEW_8}`,
+      `rtk git fetch --prune; rtk ${REVIEW_8}`,
       `command ${REVIEW_8}`,
       `nice ${REVIEW_8}`,
       `rtk proxy 'git status'; ${REVIEW_8}`,
@@ -1022,6 +1030,8 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       `/tmp/bin/echo hi; ${REVIEW_8}`,
       `sort -o .git/refs/heads/shipped names; ${REVIEW_8}`,
       `sort --output=.git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --out=.git/refs/heads/shipped names; ${REVIEW_8}`,
+      `sort --o .git/refs/heads/shipped names; ${REVIEW_8}`,
       `git branch | sort -uo .git/refs/heads/shipped; ${REVIEW_8}`,
       `sh -c 'git status' && ${REVIEW_8}`,
       `${REVIEW_8}; sh -c 'echo done'`,
@@ -1074,6 +1084,9 @@ describe("a reviewer's throwaway branch goes overnight once no commit is lost wi
       'git branch -D review/8-1-throwaway; git branch | sort -r',
       `(cd ${REPO} && git branch -D review/8-1-throwaway)`,
       'B=review/8-1-throwaway; git branch -D review/8-1-throwaway',
+      'rtk git branch -D review/8-1-throwaway',
+      `cd ${REPO} && rtk git branch -D review/8-1-throwaway`,
+      'rtk git worktree list; rtk git branch -D review/8-1-throwaway && rtk git branch -D review/8-2-throwaway',
     ]
     for (const c of plain) {
       spared.length = 0

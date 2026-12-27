@@ -2236,7 +2236,8 @@ the ban list knowing that an action it does not name is approved.
      name: `cd`, `echo`, `printf`, `true`, `:`, the marks of a subshell, and `grep`, `head`,
      `tail`, `wc` and `sort` (never `sort -o`). Each must be typed as it runs: nothing `behind`
      it (a runner, a wrapper, a shell string, `xargs`, `find -exec`), not `unread`, no inline
-     `program`. Anything else turns this off for the whole call and the branch is judged as
+     `program`. A plain `rtk` in front is allowed, since `rtk-rewrite.sh` writes it before git in a
+     main session, and `rtk proxy` is not. Anything else turns this off for the whole call and the branch is judged as
      every branch is, which is all a false match costs. So two review branches on one commit go
      together only when a third branch that stays holds it, or their work is merged.
      Who made it is not read, since nothing records it and those two proofs already mean no

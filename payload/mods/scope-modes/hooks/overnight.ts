@@ -305,8 +305,8 @@ const besideSpare = (sub: string, args: readonly string[]): boolean => {
   return flags.every(f => BRANCH_LISTS.has(f)) && (flags.length === args.length || flags.includes('-l') || flags.includes('--list'))
 }
 const PROGRAMS_BESIDE_SPARE: ReadonlySet<string> = new Set(['(', ')', 'cd', 'echo', 'printf', 'true', ':', 'grep', 'head', 'tail', 'wc', 'sort'])
-const SORT_WRITES = /^(?:-[a-zA-Z]*o|--output)/
-const typedAsItRuns = (c: Cmd): boolean => !c.behind && c.unread === undefined && !c.program
+const SORT_WRITES = /^(?:-[a-zA-Z]*o|--o)/
+const typedAsItRuns = (c: Cmd): boolean => (c.behind ?? []).every(b => b === 'rtk') && !c.proxied && c.unread === undefined && !c.program
 const mayShareSpare = (c: Cmd): boolean => {
   if (!typedAsItRuns(c)) return false
   if (c.git) return besideSpare(c.git.sub ?? '', withoutRedirects(c.git.args))
