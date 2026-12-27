@@ -2075,8 +2075,7 @@ export const behindLeftStanding = (c: RunCommand): string | undefined => {
     .join(' ')
 }
 
-export const runsABareShell = (c: RunCommand): boolean => {
-  if (c.program !== undefined || (c.script !== undefined && c.script.files.length > 0)) return false
+const runsAShell = (c: RunCommand): boolean => {
   let at = 0
   while (at < c.words.length) {
     const word = c.words[at] as string
@@ -2088,10 +2087,12 @@ export const runsABareShell = (c: RunCommand): boolean => {
   return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string)
 }
 
+export const runsABareShell = (c: RunCommand): boolean => c.program === undefined && !(c.script !== undefined && c.script.files.length > 0) && runsAShell(c)
+
 export const namesAStartupFile = (c: RunCommand): boolean => {
   const option = c.words.findIndex(word => STARTUP_OPTION.test(word))
   const operand = scriptOf(c)
-  return option >= 0 && (operand === undefined || c.words.indexOf(operand.word) > option)
+  return option >= 0 && runsAShell(c) && (operand === undefined || c.words.indexOf(operand.word) > option)
 }
 
 export const emulatesWithText = (c: RunCommand): boolean => c.words[0] === 'emulate' && c.words.includes('-c')
@@ -2457,9 +2458,13 @@ export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder:
  *   SHELL_DEPTH, its variables read from its own text;
  * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
  * - a script the same command writes first from a heredoc, read as the text it writes.
- * Two readings are added after those, each script they reach marked `added` so that nothing lets a
- * line run by it (#5762, #5759, #5755): every command mod-kit gives as a second reading, all of
- * them, and the whole line read once more for each word a for loop writes out for a variable one
+ * More readings are added after those, each script they reach marked `added` so that nothing lets
+ * a line run by it (#5762, #5759, #5755, #5800), and each read in turn until a round queues nothing
+ * more: every command mod-kit gives as a second reading; the command behind a word left standing
+ * in front (behindLeftStanding), read as a line of its own with what the line's earlier heredocs
+ * wrote; each shell script a line names where what the line runs cannot be tied down (named:
+ * NAMED_PIECES_MAX names, NAMED_FOLDERS_MAX folders, NAMED_LOOKUPS_MAX lookups, NAMED_SCRIPTS_MAX
+ * scripts a call); and the whole line read once more for each word a for loop writes out for a variable one
  * of its commands holds (loopFills), with the word written in place of the variable wherever the
  * line names it (filledLine). The filled line is read from its start as the same words typed
  * are, so a cd back, a file written from a heredoc, a pipe and a redirect before or around the
@@ -2469,9 +2474,10 @@ export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder:
  * it was typed holds the same words as a check that stayed one (stayedAsTyped), as a loop
  * mod-kit itself writes out does: a check only the filling spells is read as a run, which
  * #5709's rows ask for, a check getting the verdict of the same line without its -n. Only the
- * scripts the filled line runs are read from it: what its commands write themselves, a text a
- * loop word makes a shell read included, is read by mod-kit's write reader from the line as
- * typed alone. A command holding two loop variables is read for each pair of their words, up to
+ * scripts the filled line runs are read from it: what its commands write themselves is read by
+ * mod-kit's write reader from the line as typed alone, but where a loop word that is an option
+ * stands where a shell takes its script in the command as typed, which makes the shell read a
+ * text: the filled line is then given whole as a shell text (FILLED_COMMAND). A command holding two loop variables is read for each pair of their words, up to
  * LOOP_FILLS_MAX for one command, and a line is read once for one filling however many commands
  * hold the variable, up to ADDED_READS_MAX readings and ADDED_TEXT_MAX characters of filled
  * lines in all. The fillings of the command as typed are counted first, in the order its
@@ -2481,10 +2487,12 @@ export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder:
  * three the loop word is not filled in, and the first reading of the line stands alone.
  * A script the command names through a variable it never sets cannot be found, and since #3214 is
  * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
- * script named through a variable set another way (a command's output, two values), or by a
- * shell script the command runs through a variable that script's text never sets, a pattern or a
- * command's output, a relative name where the folder is unknown, one not there, one larger than
- * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read. A
+ * script named through a variable set another way (a command's output, two values), a pattern or
+ * a command's output, a relative name where the folder is unknown, and one not there where it
+ * was placed are not read by their path; in the command itself each makes the line one whose
+ * scripts are looked up by name (named). One a shell script the command runs names through a
+ * variable that script's text never sets, one larger than SCRIPT_MAX, and one run by its own name
+ * with no python, node or shell extension are not read. A
  * relative name where the folder is unknown because the command went back to an earlier folder
  * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
  * `word` says which file, and for a module or a script a shell script runs, which script brought it
@@ -2499,7 +2507,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
   const deeper: Fill[] = []
   let adding = false
   const give = (run: ScriptRun) => out.push(adding ? { ...run, added: true } : run)
-  type LooseLine = { line: string; at: string; cmds: readonly RunCommand[] }
+  type LooseLine = { line: string; at: string; cmds: readonly RunCommand[]; written: Map<string, string> }
   const looseLines: LooseLine[] = []
   let behindReads = 0
   const looseRuns = new Map<string, boolean>()
@@ -2541,9 +2549,9 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
   }
   // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: LooseLine; back?: boolean }) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: LooseLine; back?: boolean; written?: ReadonlyMap<string, string> }) => {
     // The text each file an earlier command in the line wrote from a heredoc now holds.
-    const written = new Map<string, string>()
+    const written = new Map<string, string>(from?.written ?? [])
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
     const first = cmds.filter(c => !c.second)
@@ -2552,16 +2560,19 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const stays = (c: RunCommand) => !c.second && firstStays(c)
     const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
     const topLine = depth === 1 && via === undefined
-    const looseLine: LooseLine = from?.loose ?? { line, at, cmds }
+    const looseLine: LooseLine = from?.loose ?? { line, at, cmds, written: new Map() }
     const loose = () => {
-      if (topLine && !looseLines.includes(looseLine)) looseLines.push(looseLine)
+      if (!topLine) return
+      for (const [path, text] of written) looseLine.written.set(path, text)
+      if (!looseLines.includes(looseLine)) looseLines.push(looseLine)
     }
     const lostRun = (run: { word: string; shell?: true }) => {
       if (!topLine || /[$`*?[]/.test(run.word)) return
+      for (const [path, text] of written) looseLine.written.set(path, text)
       looseRuns.set(run.word, looseRuns.get(run.word) === true || run.shell === true)
       if (!lostLines.includes(looseLine)) lostLines.push(looseLine)
     }
-    const filledAs = new Set<string>()
+    const filledAs = new Map<string, { fedAText: boolean }>()
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
     let wentBack = from?.back === true
     const read = async (c: RunCommand) => {
@@ -2579,14 +2590,19 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
       for (const fill of fillings) {
         const filled = filledLine(line, fill)
-        if (filledAs.has(filled)) continue
-        filledAs.add(filled)
         const fedAText = topLine && run?.shell === true && fill.some(([name, word]) => word.startsWith('-') && usesOf(name).test(run.word))
+        const queued = filledAs.get(filled)
+        if (queued) {
+          queued.fedAText ||= fedAText
+          continue
+        }
+        const filling = { fedAText }
+        filledAs.set(filled, filling)
         ;(depth === 1 ? fills : deeper).push({
           text: filled.length,
           read: async () => {
             await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: looseLine })
-            if (fedAText && !seen.has(`\n\n${filled}`)) {
+            if (filling.fedAText && !seen.has(`\n\n${filled}`)) {
               seen.add(`\n\n${filled}`)
               give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
             }
@@ -2631,13 +2647,19 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       const behind = behindLeftStanding(c)
       if (behind !== undefined && behindReads++ < ADDED_READS_MAX) {
         const back = wentBack
-        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: looseLine, back }))
+        const made = new Map(written)
+        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: looseLine, back, written: made }))
       } else if (behind !== undefined) loose()
     }
   }
+  const looked = new Set<string>()
+  let lookups = 0
+  let found = 0
   const named = async () => {
     const pieces = new Map<string, { run: boolean; shell: boolean }>()
     const folders = new Set<string>([cwd])
+    const made = new Map<string, string>()
+    for (const { written } of [...lostLines, ...looseLines]) for (const [path, text] of written) made.set(path, text)
     for (const [word, shell] of looseRuns) pieces.set(word, { run: true, shell })
     for (const { at, cmds } of lostLines) {
       folders.add(at)
@@ -2652,17 +2674,15 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     }
     const from = [...folders].filter(folder => folder !== UNPLACED && !folder.startsWith(`${UNPLACED}/`)).slice(0, NAMED_FOLDERS_MAX)
     const names = [...pieces].slice(0, NAMED_PIECES_MAX)
-    const looked = new Set<string>()
     const inside: { path: string; from: string }[] = []
-    let lookups = 0
-    let found = 0
     const look = async (path: string, as: { run: boolean; shell: boolean }, folder: string, mayBeAFolder: boolean) => {
       if (looked.has(path) || lookups >= NAMED_LOOKUPS_MAX || found >= NAMED_SCRIPTS_MAX) return
       looked.add(path)
       lookups++
+      const madeText = made.get(path)
       let kind: { kind: string; size?: number } | undefined
       try {
-        kind = await io.stat(path)
+        kind = madeText === undefined ? await io.stat(path) : { kind: 'file' }
       } catch {
         return
       }
@@ -2670,17 +2690,21 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       if (!kind || kind.kind !== 'file' || (kind.size ?? 0) > SCRIPT_MAX || seen.has(path)) return
       const byName: ScriptLang | undefined = as.shell || SHELL_FILE.test(path) ? 'shell' : as.run ? scriptLanguage(path) : undefined
       if (byName === undefined && /\.[^/]*$/.test(path.slice(path.lastIndexOf('/') + 1))) return
+      const word = `${relTo(path, cwd)}, which the command names and may run,`
       let text: string
       try {
-        text = await io.read(path)
-      } catch {
+        text = madeText ?? (await io.read(path))
+      } catch (err) {
+        if (byName === undefined) return
+        seen.add(path)
+        found++
+        give({ word, unread: scriptUnreadable(word, err instanceof Error ? err.message : String(err)) })
         return
       }
       const lang = byName ?? (SHELL_FIRST_LINE.test(text) ? 'shell' : undefined)
       if (lang === undefined) return
       seen.add(path)
       found++
-      const word = `${relTo(path, cwd)}, which the command names and may run,`
       give({ word, path, lang, folder, text })
       if (lang === 'shell') await visit(text, folder, 2, word, path)
       else await imports(lang, { path, text, word, folder })
@@ -2693,19 +2717,42 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
   }
   await visit(command, cwd, 1, undefined, undefined)
   adding = true
-  for (let n = 0; n < seconds.length; n++) await (seconds[n] as () => Promise<void>)()
+  const queues = [fills, deeper].map(queue => ({ queue, next: 0 }))
+  let secondsRead = 0
   let filledReads = 0
   let filledText = 0
-  for (const queue of [fills, deeper]) {
-    for (let n = 0; n < queue.length && filledReads < ADDED_READS_MAX && filledText <= ADDED_TEXT_MAX; n++) {
-      const fill = queue[n] as Fill
-      filledText += fill.text
-      if (filledText > ADDED_TEXT_MAX) break
-      filledReads++
-      await fill.read()
+  const drain = async (): Promise<boolean> => {
+    let read = false
+    for (let more = true; more; ) {
+      more = false
+      while (secondsRead < seconds.length) {
+        more = true
+        await (seconds[secondsRead++] as () => Promise<void>)()
+      }
+      for (const q of queues) {
+        while (q.next < q.queue.length && filledReads < ADDED_READS_MAX && filledText <= ADDED_TEXT_MAX) {
+          const fill = q.queue[q.next] as Fill
+          filledText += fill.text
+          if (filledText > ADDED_TEXT_MAX) break
+          q.next++
+          filledReads++
+          more = true
+          await fill.read()
+        }
+      }
+      read ||= more
     }
+    return read
   }
-  if (looseLines.length > 0 || looseRuns.size > 0) await named()
+  let namedFor = 0
+  for (;;) {
+    const read = await drain()
+    const loosened = looseLines.length + lostLines.length + looseRuns.size
+    if (loosened > namedFor) {
+      namedFor = loosened
+      await named()
+    } else if (!read) break
+  }
   return out
 }
 

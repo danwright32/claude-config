@@ -4794,8 +4794,9 @@ What is read now. Each is a line that ran unasked before where the script change
   word, `./tools/$f`, `python3 $f gen.py`). `scriptsRunIn` reads the whole line once more for
   each word the loop writes out for a variable one of its commands holds (rules.ts `loopFills`),
   with the word written in place of the variable wherever the line names it (`filledLine`). The
-  filled line is read from its start for the scripts it runs, so what stands before the filled
-  command counts as it does when the same words are typed: a cd back, a script the line wrote
+  filled line is read from its start for the scripts it runs (and, since #5800, judged whole
+  for what it writes where a loop word that is an option makes a shell read a text), so what
+  stands before the filled command counts as it does when the same words are typed: a cd back, a script the line wrote
   first from a heredoc, a pipe, a redirect, a heredoc. A file a shell, python or node is fed on
   its standard input in the filled line is read as the script it is (`fedScript`). The bounds:
   64 readings for one command (a command holding two loop variables is read for each pair of
@@ -4840,7 +4841,7 @@ stood in the middle of the line.
 
 **Where each reading is placed.** The folder the reader gives a reading is where a script or a
 write it names by a relative path is looked for, and this list is the one place that says
-which folder that is: the `second` doc in the types and "What is still not read" below point
+which folder that is: the `second` doc in the types and "What the reader still does not read" below point
 here. `readLine` hands the write reader a call as lines: the call's own line, and one line
 more for each entry below that says "a line of its own". `writes.ts` follows `cd`, `pushd` and
 `popd` along one line at a time, through its commands in the order they stand, first readings
@@ -4984,8 +4985,10 @@ only the shell can work out still runs beside it.
 The third lessons review (e3b13be) found four things of one class: an added reading is put on
 the same flat line as the commands typed, so it carries none of the structure a shell gives it.
 Each was run in the guard's test world on main's tree and on e3b13be before anything changed.
-One was a loosening and is fixed. The other three let nothing through that main holds, and are
-left for #5800, which rebuilds added readings as lines of their own.
+One was a loosening and is fixed. The other three let nothing through that main holds, and
+were left for #5800. #5800 did not rebuild added readings as lines of their own: the reader's
+placing is as it was, and the guard holds each of the three by a reading of its own, as each
+entry below says.
 
 - Loosened, fixed. `writes.ts` leaves the folder of every substitution on a line unknown once
   any command of the line is a `cd`, a `pushd` or a `popd`, and it counted the commands of added
@@ -4997,14 +5000,15 @@ left for #5800, which rebuilds added readings as lines of their own.
   itself still leaves both unknown, as on main. Main reads a `cd` inside a plain `bash -c` text
   as one of the line itself, so `echo $(bash tools/writes.sh); bash -c 'cd /tmp'` runs on main
   and here: that is main's reading, left as it is and recorded for #5800.
-- Left: two loop variables in different commands are never filled into one line together. The
-  twelve nested spellings tried are all held here (ten of them run on main), because a script
+- Left, and pinned by rows since #5800: two loop variables in different commands are never
+  filled into one line together. The twelve nested spellings tried are all held here (ten of them run on main), because a script
   named through a variable the filled line never sets is held as one the guard could not check.
-- Left: a loop variable used in a setting is not filled, so
-  `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done` runs on main and here.
-- Left: the `&` after a command is not carried to its added readings, so
-  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with no background mark. The first
-  reading keeps its mark as on main, and the two mods that read the mark (the collision guard
+- Held since #5800: a loop variable used in a setting is still not filled, but
+  `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done`, which ran on main, is held as a
+  line that names a script through a variable set from another value (the run forms rows).
+- Carried since #5800: the `&` after a command is carried to its added readings, so
+  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with the background mark, but for
+  a reading added inside a substitution. The two mods that read the mark (the collision guard
   and the goal box) ask whether any command of the line carries it.
 
 The review of that fix (23a4392) found its other edge, by reading: the test now leaves an added
@@ -5124,8 +5128,10 @@ that the list "Where each reading is placed" above marks wrong: the `cd` after t
 named earlier in this paragraph, two that later reviews named, and six found by printing
 the list. Main makes no second reading, so each is a hold this build misses or adds
 beside main's, never one of main's holds lost. Since #5800 the guard holds a script behind
-every one of these, and the write a loop feeds a shell from a heredoc, and the `&` mark is
-carried: the next two parts say how.
+most of these, and the write a loop feeds a shell from a heredoc, and the `&` mark is
+carried: the next two parts say how. Still not held: a cd back inside a script the command
+runs, a loop past its limits, a `cd -N` or a `pushd` with no folder, and a git move, a typed
+array and every other reading of the register, which see the line as typed.
 
 **The measured list of run forms (#5800, 2026-12-27).** `payload/mods/mod-kit/tests/run-forms.ts`
 is the list of the ways bash and zsh run a script, measured and never written by hand, with a
@@ -5170,7 +5176,7 @@ added reading, so a script found this way is judged for what it writes and never
 - **A line the guard cannot tie down**: a command the reader marks unread (`eval`, a text a value
   spells), a shell with no script and no text or one fed what the reader cannot read
   (`exec < x.sh; bash`, `{ bash; } < x.sh`), a startup file (`BASH_ENV=`, `ENV=`,
-  `PROMPT_COMMAND=`, `--rcfile`, `--init-file` before the script), zsh's `emulate` with a text, a
+  `PROMPT_COMMAND=`, a shell's `--rcfile` or `--init-file` before the script), zsh's `emulate` with a text, a
   script named by a value no reader follows or by a descriptor (`bash $p/x.sh`,
   `bash /dev/fd/3 3< x.sh`), and a script `find` or `xargs` names. Every name the line spells
   is then looked for in the folder the call starts in and each folder a command of the line
@@ -5185,6 +5191,13 @@ added reading, so a script found this way is judged for what it writes and never
   (`for f in -s; do bash $f <<'EOF'`, `for f in -c; do bash $f 'text'; done`) makes the shell
   read a text. The command as the loop fills it is then judged whole, as a shell text run in the
   line's folder, so a write typed in that text is held as it is when the option is typed.
+- **Every queue is read until none gains anything.** A reading made late (a filled line, a
+  script the line names, the command behind a word left standing) can queue more: a loop inside
+  a named script, a word left standing in a filled line. The second readings, the filled lines
+  and the named scripts are read in turn until a round adds nothing, under the same limits. The
+  command behind a word left standing and the named scripts also see what an earlier heredoc of
+  the line wrote (`cat > x.sh <<EOF ... ; noglob ./x.sh`), as a script run plainly does. A
+  named script that is there and cannot be read is held as one that could not be checked.
 - **The reader's own two**: a file `source` or `.` is fed on the standard input it is handed by
   name (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`) is given as a second reading
   for each file (commands.ts `emit`, `fedSources`), and a reading added for a command a lone `&`

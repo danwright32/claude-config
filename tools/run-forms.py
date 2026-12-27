@@ -21,7 +21,7 @@ ABOUT = (
     "in to a log. {root} stands for the folder a form runs in. A form in this list ran the script "
     "in one shell or both; `in` is the folder the script ran in where that is not {root}. The "
     "suites of the design round guard and of mod-kit's reader each hold a row for every form here. "
-    "Never edited by hand: run tools/run-forms.py --write to measure again."
+    "Never edited by hand: run python3 tools/run-forms.py --write payload/mods/mod-kit/tests/run-forms.ts to measure again."
 )
 SCRIPT = "tools/writes.sh"
 RUN = "bash " + SCRIPT
