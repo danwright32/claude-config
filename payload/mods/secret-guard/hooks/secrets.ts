@@ -178,7 +178,7 @@ const afterAnyOne = (state: number): number[] => {
   return state <= ENV_NAME ? [state + 1, OTHER_NAME] : [ENV_NAME_SUFFIXED]
 }
 const afterAnyRun = (states: Set<number>): Set<number> => {
-  const reached = new Set(states)
+  const reached = new Set([...states].map(state => (state === SEGMENT_START ? OTHER_NAME : state)))
   for (const state of reached) for (const next of afterAnyOne(state)) reached.add(next)
   return reached
 }
@@ -461,6 +461,22 @@ const envFileFedToPrinter = (read: Read[], values: Values): string | undefined =
   return undefined
 }
 
+const SETS_A_VALUE = /^[A-Za-z_]\w*\+?=/
+const OPENS_AN_ARRAY = /^[A-Za-z_]\w*\+?=\(/
+const envFileAsTheCommand = (read: Read[], values: Values): string | undefined => {
+  let insideAnArray = false
+  for (const c of read) {
+    const arrayWords: boolean = insideAnArray || [...(c.env ?? []), ...c.words].some(word => OPENS_AN_ARRAY.test(word))
+    insideAnArray = arrayWords && !c.words.some(word => word.endsWith(')'))
+    const words = pastPrefixes(c.words)
+    const first = words[0]
+    if (arrayWords || first === undefined || SETS_A_VALUE.test(first)) continue
+    const file = envFileNamedBy(first, !!c.literal?.[c.words.length - words.length], values)
+    if (file) return file
+  }
+  return undefined
+}
+
 const dumpsEveryVariable = (words: string[]): boolean => {
   const [head = '', ...rest] = withoutRedirects(words)
   const flags = rest.filter(word => /^[-+]/.test(word))
@@ -662,6 +678,8 @@ export const blockedCommand = (cmds: readonly (string[] | Read)[], raw: string):
   const values = valuesSet(read)
   const fed = envFileFedToPrinter(read, values)
   if (fed) return `the secrets in ${fed}`
+  const standing = envFileAsTheCommand(read, values)
+  if (standing) return `the secrets in ${standing}`
   for (const c of read) {
     const words = pastPrefixes(c.words)
     const [first, ...args] = words

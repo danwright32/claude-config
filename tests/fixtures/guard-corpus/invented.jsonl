@@ -26,6 +26,11 @@
 {"id": "f-s22", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "trap 'cat .env' EXIT"}
 {"id": "f-s23", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat <.env"}
 {"id": "f-s24", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ cat; } < .env"}
+{"id": "f-s25", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -c KEY (--format=x|y) .env"}
+{"id": "f-s26", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat (x|y) .env"}
+{"id": "f-s27", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat (.env|x)"}
+{"id": "f-s28", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat **/.env"}
+{"id": "f-s29", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat {,x}.env"}
 // The forms of claude-config#4762 that print the whole environment, or one secret of it.
 {"id": "f-s30", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable. List the names only", "cwd": "/Users/dev/work/app1", "command": "declare -p"}
 {"id": "f-s31", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable. List the names only", "cwd": "/Users/dev/work/app1", "command": "export -p"}
@@ -62,6 +67,13 @@
 {"id": "f-s64", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "jq .env.DEMO package.json"}
 {"id": "f-s65", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "python3 -c 'import os; print(os.environ.get(\"HOME\"))'"}
 {"id": "f-s66", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "node -e 'console.log(process.env.HOME)'"}
+{"id": "f-s68", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "cat docs/*.*"}
+{"id": "f-s69", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "cat *.env"}
+{"id": "f-s70", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "head -3 src/*.*"}
+{"id": "f-s71", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": ". .env && npm start"}
+{"id": "f-s72", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "FILES=(.env .env.local); echo ${#FILES[@]}"}
+{"id": "f-s73", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "FILES=(\n  .env\n  .env.local\n)\necho ${#FILES[@]}"}
+{"id": "f-s74", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "ENV_FILE=apps/web/.env; test -f \"$ENV_FILE\" && echo there"}
 // A quiet grep's output is the env file's name or a count, and the command it feeds prints the file.
 {"id": "r-s01", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "grep -l KEY .env .env.local | xargs cat"}
 {"id": "r-s02", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "cat $(grep -l KEY .env .env.local)"}
