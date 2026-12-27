@@ -32,21 +32,30 @@ test('a command that prints a secret is refused and a toast says so', withKit, a
   })
 })
 
-test('a command that prints the whole environment is refused with the names only form to run instead', withKit, async ($, on) => {
-  const w = world(on)
-  await start($)
-  const r = await $.tool.call({ tool: 'Bash', command: 'declare -p', tool_use_id: 'e1' } as never)
-  expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
-    'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
-  )
-  expect(w.reached).not.toContain('Bash')
-  expect(w.cards[w.cards.length - 1]).toEqual({
-    toolUseId: 'e1',
-    guard: 'Secret guard',
-    reason: 'This would print every environment variable.',
-    safeWay: 'List the names only: typeset + in zsh, or compgen -e in bash.',
+for (const command of ['env', 'declare -p']) {
+  test(`the card of a command that prints the whole environment keeps the sentence settled with Dan: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command, tool_use_id: 'e1' } as never)
+    expect(w.reached).not.toContain('Bash')
+    expect(w.cards[w.cards.length - 1]).toEqual({
+      toolUseId: 'e1',
+      guard: 'Secret guard',
+      reason: 'This would print every environment variable.',
+      safeWay: 'Check it without printing: test -n, its length, or gh auth status.',
+    })
   })
-})
+
+  test(`the session is told the names only form when a command prints the whole environment: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    const r = await $.tool.call({ tool: 'Bash', command, tool_use_id: 'e2' } as never)
+    expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
+      'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
+    )
+    expect(w.reached).not.toContain('Bash')
+  })
+}
 
 for (const command of ['typeset +', 'compgen -e']) {
   test(`the form the refusal names runs: ${command}`, withKit, async ($, on) => {

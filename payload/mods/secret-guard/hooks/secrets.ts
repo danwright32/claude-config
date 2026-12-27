@@ -23,7 +23,9 @@ export const SAFE_WAY = 'Check it without printing: test -n, its length, or gh a
 export const NAMES_ONLY = 'List the names only: typeset + in zsh, or compgen -e in bash.'
 const EVERY_VARIABLE = 'every environment variable'
 export const safeWayFor = (what: string): string => (what === EVERY_VARIABLE ? NAMES_ONLY : SAFE_WAY)
-export const commandRefusal = (what: string): string => `Blocked: this would print ${what}. ${safeWayFor(what)}`
+const refusal = (what: string, safeWay: string): string => `Blocked: this would print ${what}. ${safeWay}`
+export const commandRefusal = (what: string): string => refusal(what, safeWayFor(what))
+export const refusalShownOnScreen = (what: string): string => refusal(what, SAFE_WAY)
 
 export const isEnvFile = (path: string): boolean => {
   const base = path.split('/').pop() ?? ''

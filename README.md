@@ -18808,9 +18808,11 @@ array of the names pass). And a command that prints the whole environment is ref
 one included (#4762): a `declare`, `typeset`, `export` or `set` that names no variable (sent to a
 file or piped on included, all but one piped straight into `cut -d= -f1`), `jq` or `gh --jq` naming
 `env` or `$ENV` (one variable by name passes unless its name is a secret's), python printing
-`os.environ` and node printing `process.env`. That refusal names what to run instead, `typeset +` in
+`os.environ` and node printing `process.env`. The text that refusal hands the session names what to run instead, `typeset +` in
 zsh or `compgen -e` in bash, never `declare -p | cut -d= -f1`, which `env-print-gate.sh` refuses
-from an agent because cut leaves the later lines of a value in. What still passes: a check that an
+from an agent because cut leaves the later lines of a value in. The blocked card on screen keeps the
+sentence settled with Dan on 2026-10-03 for every refusal, and so does the text of a refusal that
+has no card (a call with no id, whose row shows the text). What still passes: a check that an
 env file exists, a listing of the files, a count or a yes or no from grep (#5329), `diff -q`, an
 edit (`>>`, `cp`, `perl -i`), a program run with it loaded (`source`, `--env-file`), and one
 ordinary variable by name. What it cannot see: a value carried through a variable inside python or

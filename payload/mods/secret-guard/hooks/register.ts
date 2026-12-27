@@ -5,7 +5,8 @@ import {
   commandRefusal,
   findKnownSecret,
   isEnvFile,
-  safeWayFor,
+  refusalShownOnScreen,
+  SAFE_WAY,
   scrub,
   secretsFromEnvList,
   secretsFromEnvText,
@@ -156,9 +157,9 @@ const refusalFor = async ($: EngineInterface, input: Record<string, unknown>): P
   if (input.tool === 'Bash') {
     const what = await printedBy($, String(input.command ?? ''))
     if (what) {
-      await $.modkit.blocked({ toolUseId, guard: GUARD, reason: `This would print ${what}.`, safeWay: safeWayFor(what) })
+      await $.modkit.blocked({ toolUseId, guard: GUARD, reason: `This would print ${what}.`, safeWay: SAFE_WAY })
       await $.ui.toast('Blocked a command that would print a secret.')
-      return { deny: commandRefusal(what) }
+      return { deny: toolUseId ? commandRefusal(what) : refusalShownOnScreen(what) }
     }
   }
   const path = String(input.file_path ?? input.notebook_path ?? '')
