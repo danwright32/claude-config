@@ -50,7 +50,10 @@
    A stylesheet the page cannot read (another origin's, without CORS) and a font or image that cannot
    be fetched, or that the page's policy does not allow reading, are listed in the answer's first
    comment, never silently left out: a chrome missing its font draws in a fallback font, and every
-   picture compared against it differs.
+   picture compared against it differs. The browser reads some rules back with empty values: one that
+   sets a shorthand through a CSS variable and then one of its sides apart, such as border: 1px solid
+   var(--line) followed by border-bottom: none (claude-config#5754). Those are copied from the
+   stylesheet's own source instead, and any whose source cannot be read or matched is listed the same way.
 
    A theme on <html> (data-theme, a "dark" or "light" class, an inline color-scheme) that the page's
    own script set is taken out, so the chrome follows the same theme rule as the built page rather
@@ -171,6 +174,96 @@ async (options) => {
     }
     return out;
   };
+  const WHOLE_TOKEN = /\\[\s\S]|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|url\(\s*(?!["'\s])(?:\\[\s\S]|[^\\)])*\)/iy;
+  const COMMENTS = new RegExp("(" + WHOLE_TOKEN.source + ")|/\\*[^]*?(?:\\*/|$)", "gi");
+  const CLOSER = { "(": ")", "[": "]", "{": "}" };
+  const past = (text, at) => {
+    WHOLE_TOKEN.lastIndex = at;
+    if (WHOLE_TOKEN.test(text)) return WHOLE_TOKEN.lastIndex;
+    const close = CLOSER[text[at]];
+    let next = at + 1;
+    if (close) {
+      while (next < text.length && text[next] !== close) next = past(text, next);
+      next += 1;
+    }
+    return Math.min(next, text.length);
+  };
+  const cutAt = (text, mark) => {
+    const pieces = [];
+    let start = 0;
+    for (let at = 0; at < text.length;) {
+      const next = past(text, at);
+      if (text[at] === mark) {
+        pieces.push({ before: text.slice(start, at), mark: text.slice(at, next) });
+        start = next;
+      } else if (text[at] === ";") start = next;
+      at = next;
+    }
+    return pieces;
+  };
+  const GROUPING = /^(?:\s|\/\*\*\/)*@(?:media|supports|layer|container|scope|starting-style)\b/i;
+  const sourceRules = (text) => cutAt(text, "{").flatMap(({ before, mark }) =>
+    GROUPING.test(before) ? sourceRules(mark.slice(1, -1)) : [(before + mark).trim()]);
+  const MAY_BE_EMPTY = /:\s*(?:!important)?\s*;/;
+  const headOf = (rule) => (cutAt(rule.cssText, "{")[0] || { before: "" }).before.trim();
+  const emptied = (rule, outer) => {
+    if (!MAY_BE_EMPTY.test(rule.cssText)) return [];
+    const name = (outer + " " + headOf(rule)).trim();
+    const properties = !rule.style ? [] : cutAt(rule.style.cssText, ";")
+      .map(({ before }) => /^\s*(-?[a-z][a-z-]*)\s*:\s*(?:!important)?\s*$/i.exec(before))
+      .filter(Boolean).map((m) => m[1]);
+    return (properties.length ? [{ name, properties }] : [])
+      .concat([...(rule.cssRules || [])].flatMap((inner) => emptied(inner, name)));
+  };
+  const keptWhole = (rule) => (rule.cssRules && GROUPING.test(rule.cssText) ? [...rule.cssRules].flatMap(keptWhole) : [rule]);
+  const cssOf = async (sheet, rules) => {
+    const broken = rules.flatMap(keptWhole).filter((rule) => emptied(rule, "").length);
+    if (!broken.length) return rules.map((r) => r.cssText).join("\n");
+    const where = sheet.href || "an inline stylesheet";
+    const written = new Map();
+    for (const rule of broken) {
+      const readBack = rule.cssText;
+      if (!written.has(readBack)) written.set(readBack, { alike: [], sources: [] });
+      written.get(readBack).alike.push(rule);
+    }
+    let unread = "";
+    try {
+      const source = sheet.href ? await (await read(sheet.href)).text() : sheet.ownerNode.textContent;
+      const scratch = new CSSStyleSheet();
+      for (const text of sourceRules(source.replace(COMMENTS, (all, token) => token || "/**/"))) {
+        scratch.replaceSync(text + "\nafter {}");
+        const closed = scratch.cssRules.length === 2 && scratch.cssRules[1].selectorText === "after";
+        const same = closed && written.get(scratch.cssRules[0].cssText);
+        if (same) same.sources.push(text);
+      }
+    } catch (e) {
+      unread = "the stylesheet's source could not be read: " + String(e && e.message ? e.message : e);
+    }
+    const repaired = new Map();
+    for (const { alike, sources } of written.values()) {
+      const oneMeaning = new Set(sources).size === 1;
+      if (oneMeaning || sources.length === alike.length) {
+        alike.forEach((rule, nth) => repaired.set(rule, oneMeaning ? sources[0] : sources[nth]));
+      }
+    }
+    const textOf = (rule, outer) => {
+      if (repaired.has(rule)) return repaired.get(rule);
+      const name = (outer + " " + headOf(rule)).trim();
+      if (GROUPING.test(rule.cssText) && emptied(rule, "").length) {
+        return headOf(rule) + " {\n" + [...rule.cssRules].map((inner) => textOf(inner, name)).join("\n") + "\n}";
+      }
+      const same = written.get(rule.cssText);
+      const why = unread || (same && same.sources.length
+        ? "more than one rule in the stylesheet's source reads back the same"
+        : "no rule in the stylesheet's source reads back the same, as when a script wrote it");
+      for (const { name: which, properties } of emptied(rule, outer)) {
+        missing.push(("the rule " + which + " in " + where + ", read back with no value for " + properties.join(", ") +
+          " (" + why + ")").replace(/--(?=!?>)/g, "- -"));
+      }
+      return rule.cssText;
+    };
+    return rules.map((rule) => textOf(rule, "")).join("\n");
+  };
   let css = "";
   for (const sheet of [...document.styleSheets]) {
     let rules;
@@ -180,7 +273,7 @@ async (options) => {
       missing.push((sheet.href || "an inline stylesheet") + " (its rules cannot be read from this page)");
       continue;
     }
-    css += (await inlineUrls(rules.map((r) => r.cssText).join("\n"), sheet.href || location.href)) + "\n";
+    css += (await inlineUrls(await cssOf(sheet, rules), sheet.href || location.href)) + "\n";
   }
   const root = document.documentElement.cloneNode(true);
   // The theme on <html> follows the same rule as the page it came from (claude-config#2045). A theme

@@ -362,6 +362,7 @@ issue, and keep the name and the path for the report.
 | A new milestone title names a feature | `ensure-milestone.sh`, on the create path only | `ALLOW_ANY_MILESTONE_TITLE=1 <command>` |
 | A new milestone is for 2 or more issues | the same script, which refuses to create without `--for-issues <n>` and refuses a stated count of 1 | `ALLOW_SINGLE_ISSUE_MILESTONE=1 <command>` |
 | A new milestone is not a twin of an open one | the same script, comparing titles with any generic noun the two SHARE (integration, sync, page, dashboard, cleanup, migration) removed first | `--distinct-approved`, once Dan has confirmed the two are separate features |
+| Nothing these helpers create in a public repository names a work organization or repository (claude-config#5230): not a milestone's title or description, an issue's title or body, or a new label's name or description. A repository that is not public and says in its `.github/expected-visibility` that it is meant to be is held to the same rule. A public repository a work owner owns is not: the publish gate judges nothing written there, and this rule is the gate's | `create-milestone.sh`, over the whole plan before it creates anything (exit 13, listing each part and its line and never the name), and `ensure-milestone.sh`, over a new milestone's title and description. Both ask `~/.claude/hooks/work_names_publish_gate.py --plan-text`, the publish gate's own answer. A check that could not run, or that judged fewer texts than it was handed, creates nothing either and says so (exit 14), in a private repository too | none, reword the text |
 
 Every override is visible in the command itself, so it cannot happen by accident or
 go unnoticed in the transcript. Explain to Dan why you are using one, first. An
@@ -372,5 +373,6 @@ A create missing two things says so once, and each rule keeps its own override s
 waiving one never waives another. Adding another rule is one entry in that table.
 
 Tests: `test-ensure-milestone.sh`, `test-ensure-priority-labels.sh`,
-`test-create-milestone.sh` in this directory, and `test-require-issue-fields.sh` in
+`test-create-milestone.sh` and `test-create-milestone-work-names.sh` in this directory, and
+`test-require-issue-fields.sh` in
 `~/.claude/hooks/`. All use a fake `gh`, so none of them can reach a real repo.

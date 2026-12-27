@@ -54,7 +54,8 @@ case "$(cat "$FAKE_GH_MODE" 2>/dev/null)" in
   leak) printf 'gh: could not use the token %s\nfor this call (HTTP 401)\n' "$FAKE_GH_LEAK" >&2; exit 1 ;;
 esac
 [ "${1:-}" = api ] || { echo "fake gh: not an api call: $*" >&2; exit 2; }
-path="$2"; shift 2
+put=0
+if [ "$2" = -X ] && [ "$3" = PUT ]; then put=1; path="$4"; shift 4; else path="$2"; shift 2; fi
 include=0; match=""
 while [ $# -gt 0 ]; do
   case "$1" in --include) include=1 ;; -H) match="${2#If-None-Match: }"; shift ;; esac
@@ -63,7 +64,7 @@ done
 prefix="repos/test-owner/readings/contents/readings"
 if [ "$path" = "$prefix" ]; then
   listing="["; sep=""
-  for f in "$FAKE_GH_ROOT"/*.json; do
+  for f in "$FAKE_GH_ROOT"/*.json "$FAKE_GH_ROOT"/.*.json; do
     [ -e "$f" ] || continue
     listing="$listing$sep{\"name\":\"$(basename "$f")\",\"type\":\"file\",\"sha\":\"$(git hash-object "$f")\"}"; sep=","
   done
@@ -76,6 +77,14 @@ if [ "$path" = "$prefix" ]; then
 fi
 name="${path#"$prefix"/}"
 f="$FAKE_GH_ROOT/$name"
+if [ "$put" = 1 ]; then
+  body="$(cat)"
+  held=""; [ -f "$f" ] && held="$(git hash-object "$f")"
+  if [ "$(printf '%s' "$body" | jq -r '.sha // ""')" != "$held" ]; then echo "gh: $name does not match (HTTP 409)" >&2; exit 1; fi
+  printf '%s' "$body" | jq -r '.content' | tr -d '\n' | base64 -d > "$f"
+  printf '{"content":{"sha":"%s"}}' "$(git hash-object "$f")"
+  exit 0
+fi
 if [ ! -f "$f" ]; then echo '{"message":"Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
 printf '{"type":"file","name":"%s","path":"readings/%s","encoding":"base64","content":"%s","sha":"%s"}' "$name" "$name" "$(base64 < "$f" | tr -d '\n')" "$(git hash-object "$f")"
 GH
@@ -216,6 +225,55 @@ check "by name" "board version 2 was asked for, and this helper writes only vers
 same "and the board there is left as it was" "$before" "$(cat "$OUT")"
 out="$(helper --out relative.json --board-version 1 --repo test-owner/readings)"; rc=$?
 exits "an output path that is not absolute is refused" 2 "$rc" "$out"
+
+cat > "$WORK/bin/scutil" <<'SCUTIL'
+#!/usr/bin/env bash
+[ "$*" = "--get LocalHostName" ] && echo mac-one
+SCUTIL
+chmod +x "$WORK/bin/scutil"
+NAMES="$WORK/home/.claude/mods/account-room-nicknames.json"
+edit(){ helper --out "$OUT" --board-version 1 --repo test-owner/readings "$@"; }
+unchanged(){ same "$1 changes no name, note or board" "$kept" "$(cat "$NAMES" "$OUT"; ls -A "$WORK/repo")"; }
+keep(){ kept="$(cat "$NAMES" "$OUT"; ls -A "$WORK/repo")"; }
+out="$(edit --rename "$KB" --name "Side project")"; rc=$?
+exits "R84: a rename is saved" 0 "$rc" "$out"
+same "R84: the shared names file holds the new name" "Side project" "$(jq -r ".names[\"$KB\"].name" "$NAMES")"
+same "R84: and so does the board the same run wrote" "Side project" "$(jq -r ".entries[0].rows[] | select(.key == \"$KB\") | .name" "$OUT")"
+same "a rename leaves no lock behind" "no" "$([ -e "$WORK/home/.claude/state/account-room/write.lock" ] && echo yes || echo no)"
+keep
+out="$(edit --rename "$KB" --name "user2@example.com")"; rc=$?
+exits "R85: an email address is refused as a name, with its own exit code" 7 "$rc" "$out"
+unchanged "R85: a refused name"
+out="$(edit --delete "$KA")"; rc=$?
+exits "R82: the account in use here is not deleted" 6 "$rc" "$out"
+unchanged "R82: a refused delete"
+echo offline > "$FAKE_GH_MODE"
+out="$(edit --delete "$KB")"; rc=$?
+exits "R86: a delete that cannot reach GitHub says it was not saved" 6 "$rc" "$out"
+unchanged "R86: a delete that was not saved"
+: > "$FAKE_GH_MODE"
+for bad in "--rename $KB" "--name Lonely" "--delete $KB --rename $KB --name Both" "--delete not-a-key"; do
+  read -r -a words <<< "$bad"
+  out="$(edit "${words[@]}")"; rc=$?
+  exits "a change asked for as \"${bad//$KB/<key>}\" is refused" 2 "$rc" "$out"
+done
+unchanged "a change asked for wrongly"
+out="$(edit --delete "$KB")"; rc=$?
+exits "R80: a delete is saved" 0 "$rc" "$out"
+same "R80: the note of it is in the shared repository, under this Mac's name" "[\"$KB\"]" "$(jq -c '.deleted | keys' "$WORK/repo/.deleted-mac-one.json")"
+same "R80: the account is off the board the same run wrote" "[\"$KA\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
+out="$(figures)"; rc=$?
+exits "R80: the next run is clean" 0 "$rc" "$out"
+same "R80: and still leaves it off" "[\"$KA\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SUITE-PART-UNMEASURED a saved change whose board could not be written, since root writes into a folder that refuses writes"
+else
+  chmod a-w "$WORK/out"
+  out="$(edit --rename "$KC" --name "Third")"; rc=$?
+  chmod u+w "$WORK/out"
+  exits "a change that was saved while the board could not be written has its own exit code" 8 "$rc" "$out"
+  same "and the change is there" "Third" "$(jq -r ".names[\"$KC\"].name" "$NAMES")"
+fi
 
 # 9. R10: no board this suite saw carries a sign in.
 absent "R10: the last board carries no Anthropic token shape" "sk-ant-" "$(cat "$OUT")"
@@ -379,7 +437,7 @@ out="$(node "$TOOL" scan-source "$WORK/planted/mods/account-room/bin/board.ts" 2
 exits "a file the helper loads that is missing is a scan that cannot vouch, never a pass" 2 "$rc" "$out"
 
 # 11. R20: every email and organisation in the committed fixtures and test data is invented.
-data=("$FIXTURES"/*.json "$MOD/tests/board-helper.test.ts" "$MOD/tests/board-fakes.ts" "$MOD/tests/usage-report.test.ts" "$TOOL" "$ROOT/tests/test-account-limits-board.sh")
+data=("$FIXTURES"/*.json "$MOD/tests/board-helper.test.ts" "$MOD/tests/board-fakes.ts" "$MOD/tests/edits.test.ts" "$MOD/tests/delete-note.test.ts" "$MOD/tests/usage-report.test.ts" "$TOOL" "$ROOT/tests/test-account-limits-board.sh")
 out="$(node "$TOOL" invented "$INVENTED" "${data[@]}" 2>&1)"; rc=$?
 exits "R20: the fixtures and test data hold only invented accounts" 0 "$rc" "$out"
 checked="$(printf '%s\n' "$out" | sed -n 's/.* \([0-9]*\) emails and organisations checked.*/\1/p')"

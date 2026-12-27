@@ -7,7 +7,7 @@ import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
-import { GIT_MS, base, changedLines, counted, endPasses, isDocs, iso, passFor, sha256, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject } from './passes.ts'
+import { GIT_MS, base, changedLines, counted, endPasses, isDocs, iso, passFor, sha256, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject, type Unpassed } from './passes.ts'
 import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
@@ -27,7 +27,7 @@ export const pathsOf = (input: Record<string, unknown>): string[] =>
 
 /** A pull request the guard was told is merging and found still open is asked about again no sooner than this. */
 export const MERGE_ASK_AGAIN_MS = 60_000
-const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
+export const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
 const GH_MS = 20_000
 const HELD_MAX = 500
 const SEEN_MAX = 200
@@ -93,7 +93,7 @@ const working = (rel: string) => rel === '' || rel === '.claude' || rel.startsWi
 const gits = (subject: Subject, path: string) => path === subject.git || path.startsWith(`${subject.git}/`)
 
 // One would have held line, once a session for a subject, a reason and a tool.
-async function wouldHold($: EngineInterface, call: Call, subject: Subject, file: string, why: 'no-pass' | 'pass-ended' | 'not-docs'): Promise<void> {
+async function wouldHold($: EngineInterface, call: Call, subject: Subject, file: string, why: Unpassed | 'not-docs'): Promise<void> {
   const key = `${subject.key}\n${why}\n${call.tool}`
   if ((await watchOf($)).held.includes(key)) return
   await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
@@ -215,7 +215,7 @@ export async function placedPaths($: EngineInterface, paths: readonly string[], 
 }
 
 /** What the guard makes of a change: judged nowhere, under no pass, or under a pass, with the first file a notes or docs exemption does not cover as `notDocs`. */
-export type Verdict = { notJudged: NotJudged } | { none: 'no-pass' | 'pass-ended' } | { pass: Pass; key: string; notDocs?: string }
+export type Verdict = { notJudged: NotJudged } | { none: Unpassed } | { pass: Pass; key: string; notDocs?: string }
 
 /**
  * The one judgment of the files of a checkout that `agent` (null for the main session) changes:
@@ -246,8 +246,7 @@ async function judged($: EngineInterface, call: Call, subject: Subject, files: r
     else await wouldHold($, call, subject, files[0] as string, v.none)
   } else {
     if (v.notDocs !== undefined) await wouldHold($, call, subject, v.notDocs, 'not-docs')
-    // An exemption that has been crossed counts no further file.
-    for (const f of files) if (await counted($, v, f, lines)) break
+    await counted($, v, files, lines)
     await stamped($, v)
   }
   await sawFiles($, subject.key, files)
@@ -358,7 +357,7 @@ async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: strin
   if ('failures' in r) {
     const why = r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'
     await event($, 'merge-unread', { why: 'gh-failed', pr: at.pr, error: why })
-    await unreadSaid($, at, 'a pass for its branch still passes', new Error(why))
+    await unreadSaid($, at, 'a pass for its branch is left as it was', new Error(why))
     return 'done'
   }
   const x: unknown = JSON.parse(r.stdout)
@@ -383,7 +382,7 @@ async function mergeRead($: EngineInterface, at: Asked, cwd: string, main: strin
   // No branch read by this session and the branches not being readable end the same passes, so the second is said.
   if ('unread' in read) {
     await event($, 'branch-issues-unread', { pr: x.number, branch: x.headRefName, error: readable(read.unread) })
-    await fault($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close still passes', read.unread)
+    await fault($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close is left as it was', read.unread)
   }
   return 'done'
 }
@@ -426,13 +425,13 @@ async function asked($: EngineInterface, at: Asked): Promise<Read> {
     const where = await placed($, at)
     if (where === null) {
       await event($, 'merge-unread', { why: 'folder-gone', pr: at.pr, root: at.root })
-      await unreadSaid($, at, 'a pass for its branch still passes, and it is not asked about again', new Error(`the folder it was merged from, ${at.root}, is gone, and neither its repository nor its pull request's number is known`))
+      await unreadSaid($, at, 'a pass for its branch is left as it was, and it is not asked about again', new Error(`the folder it was merged from, ${at.root}, is gone, and neither its repository nor its pull request's number is known`))
       return 'done'
     }
     return await mergeRead($, { ...at, args: where.args }, where.cwd, where.main)
   } catch (err) {
     await event($, 'merge-unread', { why: 'read-failed', pr: at.pr, error: readable(err) })
-    await unreadSaid($, at, 'a pass for its branch still passes until it is read, and it is asked about again a minute on', err)
+    await unreadSaid($, at, 'a pass for its branch is left as it was until it is read, and it is asked about again a minute on', err)
     return 'failed'
   }
 }
@@ -533,7 +532,7 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
       continue
     }
     const folder = m.folder
-    const s = await step($, `follow the merge of pull request ${pr}`, 'a pass for its branch still passes', () => mergeSeen($, folder, m.gh))
+    const s = await step($, `follow the merge of pull request ${pr}`, 'a pass for its branch is left as it was', () => mergeSeen($, folder, m.gh))
     if ('said' in s) await event($, 'merge-unread', { why: 'failed', pr, error: readable(s.err) })
   }
   await step($, 'ask again about the merges it waits on', 'they are asked about again at the next command', () => waitingRead($))

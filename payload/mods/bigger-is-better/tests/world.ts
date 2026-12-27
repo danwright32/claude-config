@@ -735,6 +735,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusCut?: boolean
     statusOutOfTime?: boolean
     hangs?: (argv: readonly string[]) => boolean
+    takes?: (argv: readonly string[]) => number
     pairings?: string
     pairingsFails?: string
     outside?: string[]
@@ -903,7 +904,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     delete versions[e.key]
     return { value: { isDeleted: true, version: 0 } }
   }
-  const run = (named: string[], cwd?: string, timeoutMs?: number) => {
+  const programs: string[][] = []
+  const runNow = (named: string[], cwd?: string, timeoutMs?: number) => {
+    if (!['__modkit', '__scope', '__live'].includes(named[0] as string)) programs.push(named)
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
     if (named[0] === 'git' || named[0] === 'gh' || named[0] === 'ssh') limits.push({ argv: named, timeoutMs })
     if (tctl.hangs?.(named) === true) {
@@ -1126,6 +1129,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     }
     return undefined
   }
+  const run = (named: string[], cwd?: string, timeoutMs?: number) => {
+    const takes = tctl.takes?.(named) ?? 0
+    return takes > 0 ? (w.clock.sleep(takes).then(() => runNow(named, cwd, timeoutMs)) as never) : runNow(named, cwd, timeoutMs)
+  }
   const w = world($, on, init, {
     session: () => tctl.session,
     call: e => {
@@ -1153,7 +1160,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return r
   }
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung, programs }
 }
 export type TW = ReturnType<typeof treeWorld>
 

@@ -8,8 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export const WEEK_DAYS = 7
 /** A question the guard owes Dan counts as left unanswered once it has been due this long: the turn end asks it in its own session, so one older than this outlived that session. */
 export const UNANSWERED_AFTER_MS = DAY_MS
-/** A pairing with fewer picks than this prints as not yet measured. A test bar: it only chooses what is printed, and is not measured from the spread of picks yet (#4186). */
-export const MIN_PICKS_TEST_BAR = 5
+export const PAIRING_OFFER_BAR = { picks: 8, askedShare: 0.5 } as const
 
 /** The kind of the line a refused first change writes, with the `subject` a would have held line carries. */
 export const HOLD_KIND = 'held'
@@ -484,6 +483,8 @@ export const tally = (records: Records, pairings: PairingsRead, o: { now: number
 
 /** The picks Dan gave for a pairing: each an answer in the dialog. */
 export const picksOf = (p: PairTally): number => p.asked + p.bigger + p.noneBigger
+const betweenTwo = (p: PairTally): number => p.asked + p.bigger
+export const isOfferedForExemption = (p: PairTally): boolean => picksOf(p) >= PAIRING_OFFER_BAR.picks && betweenTwo(p) > 0 && p.asked >= PAIRING_OFFER_BAR.askedShare * betweenTwo(p)
 
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
 // A day in US Eastern time, as YYYY-MM-DD.
@@ -549,8 +550,8 @@ export const reviewLines = (t: Tallies): string[] => {
   for (const p of t.pairs) {
     const picks = picksOf(p)
     const declined = p.declined > 0 ? ` Refused a claim of no bigger version: ${p.declined}.` : ''
-    if (picks < MIN_PICKS_TEST_BAR) {
-      out.push(`  ${pairingName(p)}: not yet measured (${many(picks, 'pick')}, under the test bar of ${MIN_PICKS_TEST_BAR}).${declined}`)
+    if (picks < PAIRING_OFFER_BAR.picks) {
+      out.push(`  ${pairingName(p)}: not yet measured (${many(picks, 'pick')}, under the bar of ${PAIRING_OFFER_BAR.picks}).${declined}`)
       continue
     }
     const two = p.asked + p.bigger
@@ -576,8 +577,9 @@ export const reviewLines = (t: Tallies): string[] => {
   for (const { pairing, jobs } of t.through)
     out.push(`  ${pairingName(pairing)}, decided ${pairing.decided} (issue #${pairing.issue}): ${many(jobs, 'job')} let through. To have Dan asked whether to switch it back: ${callFor(pairing, 'switch back')}`)
   if (t.throughElsewhere > 0) out.push(`  ${many(t.throughElsewhere, 'job')} went through under an exemption that is no longer in the file.`)
-  const offerable = t.pairs.filter(p => picksOf(p) >= MIN_PICKS_TEST_BAR && !t.through.some(l => samePairing(l.pairing, p)))
-  for (const p of offerable) out.push(`  ${pairingName(p)} has ${many(picksOf(p), 'pick')}, at or over the test bar. To have Dan asked whether to exempt it: ${callFor(p, 'exempt')}`)
+  const offerable = t.pairs.filter(p => isOfferedForExemption(p) && !t.through.some(l => samePairing(l.pairing, p)))
+  for (const p of offerable)
+    out.push(`  ${pairingName(p)} has ${many(picksOf(p), 'pick')}, and ${p.asked} of the ${betweenTwo(p)} between two versions went to the version asked for, at or over the bar. To have Dan asked whether to exempt it: ${callFor(p, 'exempt')}`)
 
   out.push('', 'Also')
   out.push(`  Changes seen only afterwards: ${many(t.unseen.lines, 'time')}, ${many(t.unseen.files, 'file')}.`)

@@ -1550,7 +1550,7 @@ untested_wiring(){ # untested_wiring <workflow> -> ok, or each thing missing
 # THE COST READINGS EACH PART KEEPS (#3863, #4370). tools/ci-cold-cost-streak.sh holds every drafts
 # gate cost row over main's last nine runs, and a run's readings are in its part's log and nowhere
 # else. So each part keeps its cost lines and hands them on as part-cost-rows-<part>, and the part
-# that ran the drafts gate's main suite also its cold line alone as part-cold-cost-<part>, which is
+# that ran the drafts gate's cost sync suite also its cold line alone as part-cold-cost-<part>, which is
 # all a run from before #4370 has, each kept as long as the green record of the tree. Each step's
 # own script is run here, from the checkout's root as the job runs it, on a log holding the cold
 # note and a note that is not a cost row, and on one holding only the latter: a part with no cost

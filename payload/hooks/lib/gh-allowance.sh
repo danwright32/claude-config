@@ -618,14 +618,6 @@ gha_gh(){
   gha__one "This call was not made." "$@"
 }
 
-# RUN AS A COMMAND, for the Python twin and claude-sync, which do not source this file:
-#   call ARGS...                   gha_gh ARGS...; exits with its exit
-#   floor [LIMIT]                  the floor for a bucket of LIMIT (5000)
-#   stop-exit WHAT                 gha_stop_exit WHAT
-#   said                           prints why the run is stopped and exits 0, or prints nothing and exits 1
-#   failed                         gha_failed
-#   replays                        gha_replays
-# Returns where the command would exit; stop-exit's exit is kept in a subshell of its own.
 gha__command(){
   case "${1:-}" in
     call) shift; gha_gh "$@" ;;

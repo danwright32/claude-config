@@ -215,6 +215,15 @@ class WhatNeedSays(tm.Need):
                     self.assertEqual(out["held_areas"], ["invoices"])
                     self.assertEqual("first put right the pictures" in out["say"], first, out["say"])
 
+    def test_a_record_that_owes_pictures_is_said_to_come_first_as_a_record_and_not_as_the_body(self):
+        self.post(dict(failing(), pictures={"due": 4, "owed": {
+            "why": "The phone view never loaded.", "not_listed": [], "published": False}}))
+        self.areas["screenshots"] = {"mode": "block"}
+        out = self.need()
+        self.assertEqual((out["screenshots"], out["held_areas"]), (["screenshots-owed"], ["invoices"]))
+        self.assertIn("first post a run record that owes no pictures", out["say"])
+        self.assertNotIn("the pictures its body must show", out["say"])
+
     def test_wording_changed_since_the_run_needs_a_run(self):
         self.f.receipt(tm.RID_OLD, tm.OLD)
         self.post(failing(sha=tm.OLD))

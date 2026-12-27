@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Refuse a pull request merge whose title, description or commit messages name a work organisation
 # or repository, in a repository that guards its files against them (claude-config#1995, #2111).
@@ -47,9 +48,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# Before every Bash command, so the commonest case leaves here before anything is loaded: a payload
-# in which the first filter finds no route to a merge (lib/merge-first-words.sh says which
-# payloads it sends on).
 WHAT="Cannot tell whether this merge publishes a work organisation or repository name"
 # shellcheck source=lib/merge-first-words.sh
 { . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {

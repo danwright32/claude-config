@@ -606,7 +606,8 @@ export async function failed($: EngineInterface, doing: string, so: string, err:
 /**
  * One thing a line says its write took the place of:
  *
- *   pass      a live pass written over: its kind, the offer where it was a claim, and the issue
+ *   pass      a pass written over that still passed (not ended, and used within
+ *             PASS_IDLE_DAYS): its kind, the offer where it was a claim, and the issue
  *             where the write is one of a cover's
  *   unread    a pass the guard kept that did not read as one, written over or removed for a claim
  *             under Dan's pick: why it did not read, and the issue as above
