@@ -27,8 +27,7 @@ gmg_doc_files
 if [ "$(wc -c < "$FEAT/deep.json" | tr -d ' ')" -ge 800000 ] && grep -q mergePullRequest "$FEAT/deep.json"; then pass; else fail "control: the deeply nested request body was not written, so the rows that send it ask about another file"; fi
 if grep -q -F '{\nmergePullRequest' "$FEAT/after-newline.json" && [ "$(grep -o '"query"' "$FEAT/after-newline.json" | grep -c .)" = 2 ]; then pass; else fail "control: the body with a newline escape and a key written twice was not written as meant, so the rows that send it ask about another file"; fi
 
-n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"
-if [ "$n_gates" -ge 6 ]; then pass; else fail "control: only $n_gates merge gates are listed, so the typed rows below were asked of few gates or none: [$merge_gates]"; fi
+gmg_gates_listed
 for g in $merge_gates; do
   for c in 'gh api graphql -F query=@land.graphql' 'gh api graphql --input body.json' 'gh api graphql -F query=@gone.graphql' 'gh api graphql --input gone.json'; do
     out="$(gate "$g" "$FEAT" "$c")"

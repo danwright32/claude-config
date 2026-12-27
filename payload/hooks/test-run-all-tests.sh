@@ -1587,7 +1587,7 @@ esac
 CKP="$TMPROOT/checks-part"
 CKPSTORE="$TMPROOT/checks-part-store"
 mkdir -p "$CKP/suites" "$CKPSTORE"
-parted_drop(){   # parted_drop <checks> <part>... -> what the run says of a drop
+parted_drop(){
   local n="$1" p; shift
   { printf '#!/usr/bin/env bash\n'
     for p in "$@"; do printf 'echo "SUITE-PART-UNMEASURED %s"\n' "$p"; done

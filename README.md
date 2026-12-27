@@ -13069,8 +13069,7 @@ million characters before) and whether it runs shopt (`sh_runs_shopt`). Measured
 personal MacBook, ten readings each taken in turn at a load of 37 to 103: 5.61 s and 56.4 units
 before, 5.33 s and 53.7 after (the middle readings, a unit 0.100 s). No limit was changed with it.
 The limits were set again on 2026-11-23, to 67 units on macOS and 91 off it (Dan's choice, the
-highest reading on each platform plus 15 percent; the comment above them in the gate's suite
-holds the readings). From 2026-11-26 the Linux limit was 83.2 units of the median yardstick sample
+highest reading on each platform plus 15 percent). From 2026-11-26 the Linux limit was 83.2 units of the median yardstick sample
 rather than 91 of the least (#3406, below), and since #3863 it follows the runner's speed, by the
 same median (below); macOS keeps 67 of the least.
 Suite: `test-slack-drafts-held-once.sh`, which holds each reading by a count and saw each count
@@ -13427,8 +13426,8 @@ first judgement that ran out of the gate's seconds. A judgement takes 7 to 15 s 
 runner's slow and fast spells alike, while the least of the 0.1 s yardstick samples catches only
 its fastest moment. 83.2 keeps the room 91 had above the median passing reading (1.178 times it,
 70.6 by the median). macOS keeps the least sample and 67, since nothing was read on a Mac, and every
-other cost check keeps the least sample. Where the unit is set is `cost_unit` in the gate's suite,
-beside `cost_limit`; `cost.py` takes it as `SLACK_GATE_COST_UNIT`, and the record says `median of N`
+other cost check keeps the least sample. Where the unit is set is `cost_unit`, beside `cost_limit` in
+`hooks/lib/slack-drafts-gate-cost-harness.sh`; `cost.py` takes it as `SLACK_GATE_COST_UNIT`, and the record says `median of N`
 for each reading in place of `from N`, N being every sample the case took. Judged this way, those
 139 run attempts give 137 green, none red, and 2 that cannot be told: runs 45752799634 and
 45825401342 read 85.1 and 84.0 on their one reading, and the check would now take readings CI never

@@ -43,6 +43,7 @@ for row in "${BUILT[@]}"; do
   done
 done
 export DESIGN_SCORE_GATE_PY="$WORK/judge-refuses-merges.py"
+gmg_gates_listed
 for g in $merge_gates; do
   judged=0
   for row in "${BUILT[@]}"; do

@@ -24,6 +24,7 @@ gmg_doc_files
 
 echo "gh-merge-gates: a merge in a file at another spelling of the address, typed and through the guard (#4360)"
 
+gmg_gates_listed
 for g in $merge_gates; do
   for c in 'gh api /graphql -F query=@land.graphql' 'gh api https://api.github.com/graphql --input body.json' \
     'gh api GRAPHQL -F query=@land.graphql' 'gh api %67raphql --input body.json' 'gh api GRAPHQL -F query=@gone.graphql' \

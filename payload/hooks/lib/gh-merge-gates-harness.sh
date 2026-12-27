@@ -48,6 +48,12 @@ through() {
 }
 }
 
+gmg_gates_listed() {
+  local n_gates
+  n_gates="$(printf '%s\n' "$merge_gates" | grep -c .)"
+  if [ "$n_gates" -ge 6 ]; then pass; else fail "control: only $n_gates merge gates are listed, so the typed rows below were asked of few gates or none: [$merge_gates]"; fi
+}
+
 gmg_world_files() {
 printf 'land:\n\tgh pr merge 7 --squash\nlook:\n\tgh run list\n' > "$FEAT/Makefile"
 cat > "$FEAT/land.py" <<'PY'
