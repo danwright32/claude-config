@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # Refuse a gh pr or issue create, edit, comment or review, or a gh api write to issues, pulls or
 # comments, whose text names a work organisation or repository, when the repository it posts to is
 # public (claude-config#2105).

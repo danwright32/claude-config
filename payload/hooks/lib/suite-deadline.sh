@@ -207,6 +207,7 @@ suite_deadline_arm(){   # [$1] = the suite's own limit in seconds, when it is no
   # checkouts in their own folders, not in the hook's repository (claude-config#5058). A suite about
   # them sets its own after arming.
   suite_isolation_no_git_repo
+  suite_isolation_no_hook_times
   if ! suite_isolation_complete; then
     isolated="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-suite-work.isolated.XXXXXXXX" 2>/dev/null)" || isolated=""
     suite_isolate "$isolated" unset || {

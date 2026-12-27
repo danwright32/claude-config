@@ -49,7 +49,7 @@ rows = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rows)
 
 # The gate's own code, as the gate counts it when it asks whether a change touched it (untouched()
-# in payload/hooks/test-slack-drafts-only-gate.sh): its two files and its lib folder.
+# in payload/hooks/lib/slack-drafts-gate-cost-harness.sh): its two files and its lib folder.
 GATE_CODE = ("payload/hooks/slack-drafts-only-gate.sh", "payload/hooks/slack_drafts_only_gate.py", "payload/hooks/lib/")
 # The fit written above ROW_LINES for rows whose runs make one window: the middle of nine plus 3.29
 # times 1.25 of one run's sd over 3, the scatter of a middle of nine under a normal curve.

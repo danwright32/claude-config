@@ -13,8 +13,7 @@
 # sharing the harness lacks one of the helpers every case is driven through.
 #
 # test-slack-drafts-code-loaders.sh was cut the same way into five suites on the same harness
-# (claude-config#3624), so their copies are held here too, against the same text: a case in one of
-# them is driven exactly as a case in the six above. And each suite sharing the harness is run once
+# (claude-config#3624), so their copies are held here too, against the same text. And each suite sharing the harness is run once
 # with the harness taken away, and must stop at once with a failed result line, so a suite that
 # went on without the world it runs in, judging nothing, is a failure here and never a quiet pass.
 #

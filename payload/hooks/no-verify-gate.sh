@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # no-verify-gate.sh
 # Claude Code PreToolUse(Bash|Edit|Write|MultiEdit|NotebookEdit) hook: refuse an AGENT's command that skips the repository's own
@@ -68,8 +69,6 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
-# Only a subagent's payload is judged, and most commands name no git at all, so both leave before
-# anything starts.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 # A file edit is read whatever it names: a file a config include names need not mention git
 # (claude-config#2140). So, since claude-config#2160, is a shell command, which can write that file

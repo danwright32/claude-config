@@ -74,6 +74,11 @@ suite_isolation_git_repo_vars(){
     GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
 }
 
+suite_isolation_no_hook_times(){
+  HOOK_TIME_OFF=1
+  export HOOK_TIME_OFF
+}
+
 # One seam per line: the variable, then where it points inside the throwaway folder.
 suite_isolation_seams(){
   printf '%s\n' \
