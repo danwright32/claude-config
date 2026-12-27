@@ -138,6 +138,7 @@ struct RenameFieldView: View {
 
 struct NameField: NSViewRepresentable {
   static let ownInset: CGFloat = 2
+  static let longestName = 100
 
   let text: String
   let enabled: Bool
@@ -165,7 +166,9 @@ struct NameField: NSViewRepresentable {
     }
 
     func controlTextDidChange(_ notification: Notification) {
-      if let field = notification.object as? NSTextField { onEdit(.typed(field.stringValue)) }
+      guard let field = notification.object as? NSTextField else { return }
+      if field.stringValue.count > NameField.longestName { field.stringValue = String(field.stringValue.prefix(NameField.longestName)) }
+      onEdit(.typed(field.stringValue))
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {

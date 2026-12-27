@@ -97,6 +97,14 @@ import Testing
     #expect(SettingsUnsaved(account: "key-Archive").after(.editStarted).account == nil)
   }
 
+  @Test func choosingRenameOrDeleteStartsAnEditEvenWhileAnotherRowsFieldIsOpenAndNothingElseDoes() {
+    let events: [AccountEditEvent] = [
+      .renameChosen(account: "key-Studio", name: "Studio"), .deleteChosen(account: "key-Studio", name: "Studio"),
+      .typed("a"), .saveChosen, .confirmed, .cancelChosen, .switchPressed, .finished(Self.theRename, .saved), .boardRead([]), .windowClosed,
+    ]
+    #expect(events.map(\.startsAnEdit) == [true, true] + Array(repeating: false, count: 8))
+  }
+
   @Test func deletingAsksFirstByNameAndAsksTheHelperOnlyOnceItIsConfirmed() throws {
     let asking = Self.after([.deleteChosen(account: "key-Archive", name: "Archive")])
     #expect(asking.asked.isEmpty)

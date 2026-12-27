@@ -45,6 +45,13 @@ public enum AccountEditEvent: Equatable, Sendable {
   case finished(AccountEdit, EditOutcome)
   case boardRead([BoardRow])
   case windowClosed
+
+  public var startsAnEdit: Bool {
+    switch self {
+    case .renameChosen, .deleteChosen: true
+    case .typed, .saveChosen, .confirmed, .cancelChosen, .switchPressed, .finished, .boardRead, .windowClosed: false
+    }
+  }
 }
 
 public struct AccountEditing: Equatable, Sendable {

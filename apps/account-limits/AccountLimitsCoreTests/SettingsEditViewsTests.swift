@@ -188,6 +188,16 @@ import Testing
   }
 
   @MainActor
+  @Test func aNamePastedLongerThanTheLimitIsCutToItInTheFieldAndInWhatIsSaved() {
+    var said: [AccountEditEvent] = []
+    let field = NSTextField(string: String(repeating: "a", count: 5_000))
+    let typing = NameField.Coordinator { said.append($0) }
+    typing.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+    #expect(field.stringValue.count == 100)
+    #expect(said == [.typed(String(repeating: "a", count: 100))])
+  }
+
+  @MainActor
   @Test func theNameIsSelectedReadyToTypeOverAndReturnSavesAndEscapeCancels() throws {
     let live = LiveWindow()
     live.send(.renameChosen(account: "key-Studio", name: "Studio"))

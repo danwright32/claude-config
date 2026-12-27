@@ -16,9 +16,6 @@ import SwiftUI
 enum FrameBuild: Equatable {
   /// The full list under the menu bar item, from this fixture scenario.
   case list(scenario: String, theme: Theme)
-  /// The Settings window alone, in dark and in light, from this fixture scenario. `unsaved` names
-  /// the account whose switch was just pressed and could not be saved, on the frame that draws that,
-  /// and `edits` is what the person did to rename or delete an account, with the seconds since.
   case settings(scenario: String, unsaved: String?, edits: [AccountEditEvent] = [], secondsLater: Int64 = 0)
   /// The menu bar alone, the list closed and open, on a light and on a dark menu bar, with the
   /// gauges of this fixture scenario.

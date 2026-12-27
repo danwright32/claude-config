@@ -198,9 +198,6 @@ public enum SwitchEvent: Equatable, Sendable {
   case windowClosed
 }
 
-/// The account whose switch was pressed last and could not be saved, which the Settings window
-/// says under that account's row. There is none in a window just opened, and none once a press
-/// has saved.
 public struct SettingsUnsaved: Equatable, Sendable {
   /// The account's key on the board.
   public var account: String?

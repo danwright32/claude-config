@@ -3,10 +3,6 @@ import type { Account, Limit, Reading } from './room.ts'
 
 // The account room's files (#659), as pure data so the merging and refusals are tested alone.
 //
-// Readings: one file per Mac in a private GitHub repository (`readings/<Mac>.json`, #750). Each Mac
-// writes only its own, so two Macs never write one file (L83); each reads every Mac's and keeps the
-// newest reading per account. A file that cannot be read is named, never read as no readings (L215).
-//
 // Nicknames: one file in the claude-sync payload, so both Macs share them. The repository is
 // public, so accounts are keyed by a hash of the account and org ids and no email is written there.
 // Two Macs can answer for one account before a sync, so each entry carries when it was recorded and

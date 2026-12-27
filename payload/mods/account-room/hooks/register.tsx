@@ -30,8 +30,8 @@ import type { MacFile } from './store.ts'
 //   the account with the most room, from every Mac's readings, with Switch and Dismiss.
 // - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then
 //   opens the sign in page with that account's email filled in.
-// - The first session on an account not seen before asks once for a nickname; /accounts rename
-//   changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
+// - The first session on an account not seen before asks once for a nickname; /accounts rename or
+//   the account limits app changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
 //
 // The one recorder of rate limits: the status bar draws its 5 hour and weekly figures from Claude
 // Code's status line JSON in statusline.sh and records nothing. This mod reads the limits Claude

@@ -4,10 +4,6 @@ import { RESET_TOLERANCE_MS, accountKey, combine, hiddenPath, isWorthWriting, ma
 import type { Account, Reading } from '../hooks/room.ts'
 import type { MacFile } from '../hooks/store.ts'
 
-// The two files the account room keeps (#659): one readings file per Mac in a private GitHub
-// repository (#750), each Mac writing only its own (L83), and the nicknames file in the claude-sync
-// payload. Pure, so the merging and the refusals are tested on their own.
-
 const H = 3_600_000
 const T = 1_000 * H
 

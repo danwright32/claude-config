@@ -291,7 +291,7 @@ final class AppModel: NSObject, NSWindowDelegate {
     let was = settings.editing
     let (editing, asked) = was.after(event, now: clock.nowMs())
     settings.editing = editing
-    if (editing.isOpen && !was.isOpen) || asked != nil { settings.unsaved = settings.unsaved.after(.editStarted) }
+    if event.startsAnEdit || asked != nil { settings.unsaved = settings.unsaved.after(.editStarted) }
     if editing.isDeleting && !was.isDeleting { settings.keyboard.sheet = nil }
     redraw()
     if editing.isDeleting && !was.isDeleting, let sheet = settings.model.sheet { announce(sheet.spoken) }

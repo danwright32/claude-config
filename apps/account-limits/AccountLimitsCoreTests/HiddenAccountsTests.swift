@@ -552,7 +552,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
       touching == [
         "let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved, editing: settings.editing)",
         "settings.unsaved = settings.unsaved.after(.windowClosed)",
-        "if (editing.isOpen && !was.isOpen) || asked != nil { settings.unsaved = settings.unsaved.after(.editStarted) }",
+        "if event.startsAnEdit || asked != nil { settings.unsaved = settings.unsaved.after(.editStarted) }",
         "settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)",
       ], "the app's lines that read or change the words are not the redraw, the close, an edit and the press alone: \(touching)")
     open.close()
