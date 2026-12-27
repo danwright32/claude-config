@@ -18011,7 +18011,7 @@ report_other_clones_position(){
 # finished worktrees by, so the two can never disagree about which are finished (L261).
 OC_MERGED=""; OC_MERGED_READ=0
 other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  $5 upstream
-  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main rc=0
+  local d="$1" br="$2" head="$3" n="$4" up="$5" verdict num slug main landing rc=0
   if [ "$OC_MERGED_READ" -eq 0 ]; then
     OC_MERGED_READ=2
     if slug="$(repo_slug)" && [ -n "$slug" ]; then
@@ -18025,7 +18025,14 @@ other_clone_branch_notice(){   # $1 dir  $2 branch  $3 head  $4 commits behind  
     esac
   fi
   verdict="unread"
-  [ "$OC_MERGED_READ" -eq 1 ] && IFS=$'\t' read -r verdict num <<<"$(floor_lib landing "$d" "$br" "$head" "$OC_MERGED")"
+  if [ "$OC_MERGED_READ" -eq 1 ]; then
+    rc=0; landing="$(floor_lib landing "$d" "$br" "$head" "$OC_MERGED")" || rc=$?
+    if [ "$rc" -eq "$FLOOR_UNLOADED" ]; then
+      OC_MERGED_READ=3
+    else
+      IFS=$'\t' read -r verdict num <<<"$landing"
+    fi
+  fi
   if [ "$verdict" = "landed" ]; then
     if [ -f "$d/.git" ]; then
       main="$(cd "$d" && cd "$(git rev-parse --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd -P)"

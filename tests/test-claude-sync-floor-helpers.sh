@@ -76,21 +76,26 @@ run_lifted(){
     GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED" 2>&1)"
   lifted="$(tr '\n' ' ' <<< "$lifted") calls=$(grep -c call "$d/calls") said=$(tr '\n' ' ' < "$d/err")"
 }
-printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$WORK/gh-fails"; chmod +x "$WORK/gh-fails"
+printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$*" >> "$OC_GH_LOG"' \
+  '[ -n "${OC_GH_ANSWER:-}" ] || exit 1' 'printf "%s\n" "$OC_GH_ANSWER"' \
+  '[ -z "${OC_GH_BREAK:-}" ] || printf "%s\n" "return 1" > "$OC_GH_BREAK"' > "$WORK/fake-gh"
+chmod +x "$WORK/fake-gh"
 LIFTED_OC="$WORK/lifted-notice.sh"
 {
-  printf 'sync_gh(){ printf %%s "%s"; }\n' "$WORK/gh-fails"
+  printf 'sync_gh(){ printf %%s "%s"; }\n' "$WORK/fake-gh"
   printf '%s\n' 'repo_slug(){ printf acme/widgets; }'
   sed -n '/^FLOOR_RESTORE=/p;/^FLOOR_UNLOADED=/p;/^floor_lib(){/,/^}/p;/^floor_lost(){/,/^}/p;/^OC_MERGED=""; OC_MERGED_READ=0$/p;/^other_clone_branch_notice(){/,/^}/p' "$SCRIPT" 2>/dev/null
   printf '%s\n' 'other_clone_branch_notice /work/other topic abc123 2 origin/main'
 } > "$LIFTED_OC"
 notice_heads="$(grep -c -E '^(FLOOR_RESTORE=.*|FLOOR_UNLOADED=.*|floor_lib[(][)][{]|floor_lost[(][)][{]|OC_MERGED=""; OC_MERGED_READ=0|other_clone_branch_notice[(][)][{].*)$' "$LIFTED_OC")"
 check "(fixture) the other clone notice and the floor's loader were lifted out of claude-sync" "[ '$notice_heads' = 6 ]" "$(cat "$LIFTED_OC")"
-notice=""
+notice=""; gh_calls=""
 run_notice(){
   local d="$1"
-  mkdir -p "$d/allowance"
-  notice="$(SYNC_SELF_PAYLOAD="$d/payload" GH_ALLOWANCE_STATE_DIR="$d/allowance" GHA_RUN=floor-helpers bash -u "$LIFTED_OC" 2>&1)"
+  mkdir -p "$d/notice-allowance"; : > "$d/gh-calls"
+  notice="$(SYNC_SELF_PAYLOAD="$d/payload" GH_ALLOWANCE_STATE_DIR="$d/notice-allowance" GHA_RUN=floor-helpers \
+    OC_GH_LOG="$d/gh-calls" bash -u "$LIFTED_OC" 2>&1)"
+  gh_calls="$(grep -c . "$d/gh-calls")"
 }
 
 d="$(clone both merged-prs.sh gh-allowance.sh)"
@@ -107,6 +112,12 @@ check "and each read loads the helper for itself, never into claude-sync's own s
 run_notice "$d"
 check "the control: with both loaded and gh failing, the other clone notice says only that the read failed" \
   "line_has \"\$notice\" 'behind origin/main' 'whether its PR has merged could not be read' && out_lacks \"\$notice\" 'but did not (both )?load|is missing from'"
+check "and the fake gh records the read it was asked for" "[ '$gh_calls' = 1 ]" "calls: $gh_calls"
+
+d="$(clone landing-then-broken merged-prs.sh gh-allowance.sh)"
+OC_GH_ANSWER="$(printf 'topic\tabc123\t77')" OC_GH_BREAK="$d/payload/hooks/lib/merged-prs.sh" run_notice "$d"
+check "merged-prs.sh broken after the merged list was read: the notice keeps the caveat and names the helper, not a bare rebase" \
+  "[ '$gh_calls' = 1 ] && line_has \"\$notice\" 'behind origin/main' 'It may be finished' 'are in .* but did not both load' 'Restore them with git checkout -- payload/hooks/lib/gh-allowance.sh payload/hooks/lib/merged-prs.sh'"
 
 BROKEN="$WORK/broken-allowance.sh"; printf '%s\n' 'return 1' > "$BROKEN"
 d="$(clone both-then-broken merged-prs.sh gh-allowance.sh)"
@@ -129,7 +140,7 @@ check "(fixture) the clone holds merged-prs.sh and no gh-allowance.sh" \
   "[ -f '$d/payload/hooks/lib/merged-prs.sh' ] && [ ! -e '$d/payload/hooks/lib/gh-allowance.sh' ]"
 run_notice "$d"
 check "merged-prs.sh without gh-allowance.sh: the other clone notice asks GitHub nothing and names the missing helper" \
-  "line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh is missing from'"
+  "[ '$gh_calls' = 0 ] && line_has \"\$notice\" 'behind origin/main' 'was not read, because lib/gh-allowance.sh is missing from'" "calls: $gh_calls"
 
 d="$(clone broken merged-prs.sh gh-allowance.sh)"
 cp "$BROKEN" "$d/payload/hooks/lib/gh-allowance.sh"
