@@ -388,10 +388,6 @@ export const morningPrompt = (o: {
     )
     data.push(...[...waitsIn].map(([at, n], k) => `12.${k + 1} ${at}: ${n} question${n === 1 ? '' : 's'}`))
   }
-  // Dan no longer reads the report (#4613), so the session that ended the night judges it for him.
-  // The report's rows this session hands over are already above; what else in it needs him is asked
-  // after this morning's pickers, since that tool takes only the rows this morning offered. Which of the
-  // report's other parts need him is left to this judgment: no rule here decides it.
   if (o.judge !== undefined && 'path' in o.judge)
     out.push(
       `${JUDGE_OPENING}: before this morning's pickers, ${READ_REPORT(o.judge.path)}, all of it (in parts, with offset, where it is long). Whatever of its Needs a look and Parked and failed rows this session hands over is numbered in this prompt already. Put to Dan anything else in it that needs him, such as a session or claim that went quiet, a limit reached, an overnight check that failed or did not run, or work that stopped partway, each in its own AskUserQuestion picker after them, saying in plain words what it is and what each answer does (look into it now, file an issue for it, or leave it), or as a manual steps card item where it is a step only he can take. ${ONLY_HIS} What needs nothing done is not mentioned, a night where nothing in it needed acting on adds nothing, and never tell him the report exists, where it is, or that you read it. ${notesAreData("The night's report's lines")}`,
