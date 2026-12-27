@@ -7,8 +7,8 @@ prints that many samples of it timed by the wall clock, one a line in seconds to
 exits 2 on a count it cannot take. The scripts suite times its budget row's judgement by the wall
 clock, so its yardstick is timed the same way: a runner whose cores are busy slows both alike.
 
-Imported, sample(clock) times one sample by the clock it is handed; the main suite's cost cases
-hand it time.process_time, as they time the gate.
+Imported, sample(clock) times one sample by the clock it is handed; the drafts gate's cost
+suites hand it time.process_time, as they time the gate.
 
 The workload shares no code and no input with the gate (Dan's decision of 2026-11-15): it cuts a
 made up shell-like text into tokens with a pattern, counts them in a dict through a small function,

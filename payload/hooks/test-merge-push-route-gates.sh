@@ -6,16 +6,6 @@
 #
 # Every merge gate the hooks block registers, handed such a push as a hook payload, in the world the
 # rows of test-merge-push-route.sh leave (lib/merge-push-route-harness.sh, mpr_world).
-#
-# test-merge-push-route.sh held every case of this reading, 3,769 checks, until on 2026-12-04 it took
-# 752 s on GitHub's runners (725 s on this Mac), past the 600 s line the suite cost guard draws at
-# half of run-all-tests.sh's 1,200 second wall limit (claude-config#3575, L315). Its sections are now
-# six suites, dealt by their measured cost: test-merge-push-route.sh itself (the reader's answers),
-# -gates and -gates-front (the rows of every merge gate the hooks block registers), and -zsh,
-# -zsh-gates and -zsh-gates-push (a word only zsh reads in front of a command; the last two hand
-# every merge gate each form of it). Every check is as it was, and a comment saying "above" or
-# "below" means in whichever of the six holds it. The world they all run in, the throwaway
-# repositories and script files and the gates' stand ins, is lib/merge-push-route-harness.sh.
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -33,6 +23,7 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 mpr_world
 mpr_gates
+mpr_tests_through "$HOOK_DIR/lib/shell-words.py" "$HOOK_DIR/lib/merge-target.sh" "$HOOK_DIR/lib/push-scope.sh" "$HOOK_DIR/lib/merge-first-words.sh" "$HOOK_DIR/lib/script-run-words.sh" "$HOOK_DIR/lib/merge-gates.sh" "$HOOK_DIR/lib/settings-file.sh" "$HOOK_DIR/block-red-merge.sh" "$HOOK_DIR/require-changelog-tag.sh"
 
 echo "merge-push-route: every merge gate the hooks block registers (#3772)"
 

@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that keeps several words in one variable and uses it
 # unquoted, before it runs, and name the form to write (claude-config#5334).
 #

@@ -729,11 +729,6 @@ led_line 77 "$NOW" > "$LEDGER.$gone"; printf '%s\n' "$gone" > "$LEDGER.lock.$gon
 check_eq "#4839 a merge already recorded removes them too" \
   "record-merge: recorded sha=none|merged.jsonl merged.jsonl.$$ merged.jsonl.bak merged.jsonl.lock.$$" "$(rec_at 9)|$(ls "${LEDGER%/*}" | paste -sd ' ' -)"
 
-# =================================================================================================
-# 9. The sweep (claude-config#4770, #4772): the branches under merge-line/ the repository holds on
-#    GitHub, in one call, and nothing more when there are none and the ledger is empty. What it
-#    deletes, and when, is tested in test-merge-ahead-line.sh, section 7.
-# =================================================================================================
 REFS="repos/$R/git/matching-refs/heads/merge-line/?per_page=100"
 sweep(){ bash "$MA" sweep --repo "$R" --now 1000 --orphan-age 100 --retention 100 2>"$WORKDIR/stderr"; }
 reset; put "$REFS" '[]'

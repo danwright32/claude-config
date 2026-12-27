@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # check-add-scope.sh
 # Claude Code PreToolUse(Bash) hook: refuse an UNSCOPED `git add` when the checkout holds changes

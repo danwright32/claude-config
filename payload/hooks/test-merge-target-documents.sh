@@ -176,7 +176,7 @@ doc_passes "gh api graphql -f query=@land.graphql" "-f, which sends the text aft
 doc_passes "gh api repos/acme/widget/issues --input gone.json" "a body sent to an endpoint that is not GraphQL"
 doc_passes "echo graphql --input land.graphql" "the words written out, with no gh running them"
 # Standard input is not here to read when a command is typed. The guard on gh reads it where the
-# call runs (test-gh-merge-gates.sh), so the typed command passes as it did.
+# call runs (test-gh-merge-gates-stdin.sh), so the typed command passes as it did.
 doc_passes "gh api graphql --input -" "a request body from standard input"
 doc_passes "gh api graphql -F query=@-" "a document from standard input"
 
@@ -504,7 +504,7 @@ doc_passes "gh api repos/acme/widget/issues/7/comments -F body=@land.graphql" "#
 
 echo "merge-target: every spelling of a merge GitHub serves reaches the reader (claude-config#4650)"
 
-# THE SHARED TABLE of spellings (lib/merge-spellings.tsv), which test-gh-merge-gates.sh holds the
+# THE SHARED TABLE of spellings (lib/merge-spellings.tsv), which test-gh-merge-gates-copy.sh holds the
 # guard on gh to as well. A row reaches the reader past the gates' first filter when the filter
 # sends its payload on. It reaches the reader past the reader's own filter when a stand in reader
 # that stops is what answers: a command read on is then refused as one the reader stopped on,
