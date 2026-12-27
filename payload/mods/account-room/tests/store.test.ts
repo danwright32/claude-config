@@ -4,10 +4,6 @@ import { RESET_TOLERANCE_MS, accountKey, combine, hiddenPath, isWorthWriting, ma
 import type { Account, Reading } from '../hooks/room.ts'
 import type { MacFile } from '../hooks/store.ts'
 
-// The two files the account room keeps (#659): one readings file per Mac in a private GitHub
-// repository (#750), each Mac writing only its own (L83), and the nicknames file in the claude-sync
-// payload. Pure, so the merging and the refusals are tested on their own.
-
 const H = 3_600_000
 const T = 1_000 * H
 
@@ -32,7 +28,7 @@ test("two Macs' files merge by the newest reading per account", () => {
     b: { email: 'b@x.com', org: 'Acme', seenAt: T + H, reading: { takenAt: T + H, week: { used: 5, resetsAt: null } } },
     c: { email: 'c@x.com', org: 'Side', seenAt: T },
   })
-  const m = merge([here, there])
+  const m = merge([here, there], [], null)
   expect(m.get('a')?.reading?.five?.used).toBe(70)
   expect(m.get('b')?.reading?.week?.used).toBe(40)
   // Seen on the other Mac with no reading yet: known, and unread.
@@ -65,7 +61,7 @@ test('an entry this build cannot read is carried through a rewrite unchanged, ne
   const next = withSighting(p, 'm', { id: 'a', email: 'a@x.com', org: 'Acme' }, undefined, T + H)
   expect(JSON.parse(serialize(next)).accounts.z).toEqual({ email: 'z@x.com', future: true })
   // Not counted as an account the card can use.
-  expect(merge([next]).has('z')).toBe(false)
+  expect(merge([next], [], null).has('z')).toBe(false)
 })
 
 test('readings are combined window by window whichever arrives first, on one Mac and across Macs (L510)', () => {
@@ -75,7 +71,7 @@ test('readings are combined window by window whichever arrives first, on one Mac
   const f = file('m', { a: { email: 'a@x.com', org: 'Acme', seenAt: T + H, reading: fiveNew } })
   expect(withSighting(f, 'm', { id: 'a', email: 'a@x.com', org: 'Acme' }, weekOld, T + 2 * H).accounts.a?.reading).toEqual({ takenAt: T, five: { used: 70, resetsAt: null, takenAt: T + H }, week: { used: 30, resetsAt: null } })
   // Across Macs: one has the newer five hour figure, the other the only weekly one.
-  const m = merge([file('A', { a: { email: 'a@x.com', org: 'Acme', seenAt: T + H, reading: fiveNew } }), file('B', { a: { email: 'a@x.com', org: 'Acme', seenAt: T, reading: weekOld } })])
+  const m = merge([file('A', { a: { email: 'a@x.com', org: 'Acme', seenAt: T + H, reading: fiveNew } }), file('B', { a: { email: 'a@x.com', org: 'Acme', seenAt: T, reading: weekOld } })], [], null)
   expect(m.get('a')?.reading).toEqual({ takenAt: T, five: { used: 70, resetsAt: null, takenAt: T + H }, week: { used: 30, resetsAt: null } })
 })
 
@@ -99,7 +95,7 @@ const entry = (reading: ReturnType<typeof at>) => ({ a: { email: who.email, org:
 const settled = (first: ReturnType<typeof at>, second: ReturnType<typeof at>) => [
   combine(first, second)?.five?.used,
   withSighting(file('m', entry(first)), 'm', who, second, second.takenAt).accounts.a?.reading?.five?.used,
-  merge([file('A', entry(first)), file('B', entry(second))]).get('a')?.reading?.five?.used,
+  merge([file('A', entry(first)), file('B', entry(second))], [], null).get('a')?.reading?.five?.used,
 ]
 
 test('a later, lower reading with the same or an earlier reset time replaces the older one (R4)', () => {
@@ -197,7 +193,7 @@ test('a window this build does not know is copied through a combine unchanged', 
   // And it survives this Mac's file and a merge of two.
   const saved = withSighting(file('m', { a: { email: who.email, org: who.org, seenAt: T, reading: a } }), 'm', who, b, T + H)
   expect((JSON.parse(serialize(saved)) as { accounts: { a: { reading: { fable: unknown } } } }).accounts.a.reading.fable).toEqual(fable)
-  const merged = merge([file('A', { a: { email: who.email, org: who.org, seenAt: T, reading: a } }), file('B', { a: { email: who.email, org: who.org, seenAt: T + H, reading: b } })])
+  const merged = merge([file('A', { a: { email: who.email, org: who.org, seenAt: T, reading: a } }), file('B', { a: { email: who.email, org: who.org, seenAt: T + H, reading: b } })], [], null)
   expect((merged.get('a')?.reading as unknown as { fable: unknown }).fable).toEqual(fable)
 })
 
@@ -233,12 +229,12 @@ test('a figure from a version 1 file never reaches a merge, though it is later, 
   if (typeof old === 'string') throw new Error(old)
   const own = file('mac-b', { a: { email: 'user1@example.com', org: 'Example Org', seenAt: T, reading: { takenAt: T, five: { used: 9, resetsAt: W1 } } } })
   for (const files of [[old, own], [own, old]]) {
-    const m = merge(files)
+    const m = merge(files, [], null)
     expect(m.get('a')?.reading).toEqual({ takenAt: T, five: { used: 9, resetsAt: W1 } })
     // An account only the old file names is known, and unread.
     expect(m.get('b')).toEqual({ id: 'b', email: 'user2@example.com', org: 'Example Org' })
   }
-  expect(merge([old]).get('a')?.reading).toBeUndefined()
+  expect(merge([old], [], null).get('a')?.reading).toBeUndefined()
 })
 
 test("this Mac's version 1 file is rewritten once as version 2 without its figures, and not again", () => {
@@ -406,7 +402,7 @@ test('the nicknames file is written as version 2, one account per line in key or
 })
 
 test('a nickname that looks like an email address is refused, since the nicknames file is public (#758)', () => {
-  for (const n of ['dan@example.com', 'Work (dan@pennie.co.uk)', ' a.b+c@d.io ']) expect(nicknameRefusal(n)).toMatch(/looks like an email address/)
+  for (const n of ['dan@example.com', 'Work (dan@pennie.co.uk)', ' a.b+c@d.io ']) expect(nicknameRefusal(n)).toMatchObject({ kind: 'email', why: expect.stringMatching(/looks like an email address/) })
   // An at sign on its own, or a name with a dot, is a name.
   for (const n of ['Work', 'Dan @ Acme', 'team@home', 'dwright (team)', 'v1.2']) expect(nicknameRefusal(n)).toBeUndefined()
 })
