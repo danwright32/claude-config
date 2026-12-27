@@ -4873,6 +4873,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: no scan can tell which resolution a time value was kept at
   SHORT: Compare two timestamps of different resolution at the coarser one and record what was counted, or a later event in the same unit is dropped.
 
+- **L952. A verdict built from several separate reads of one record can mix its state before and after a change, so read every deciding field in one query.**
+  (slate#6762, 2026-12-27)
+  NO CHECK: a scan cannot tell which separate reads feed one verdict about one record
+
 - **L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.**
   (ovation#1218, 2026-12-24)
   NO CHECK: no scan can tell which actions read which fields, so each screen needs a test that types and presses at once
