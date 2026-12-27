@@ -400,7 +400,7 @@ export const morningPrompt = (o: {
     )
   if (guardOwed > 0)
     out.push(
-      `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: ${rowsAsked ? "after this morning's pickers" : 'after a short summary of the night in the chat'}, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with exactly the input it hands back.`,
+      `${guardOwed} of the night's questions ${guardOwed === 1 ? 'is' : 'are'} the bigger is better guard's own, which records an answer only from its own picker, so ${guardOwed === 1 ? 'it is' : 'they are'} not in the block below: ${rowsAsked ? "after this morning's pickers" : 'after a short summary of the night in the chat'}, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back.`,
     )
   const KEEP =
     'Everything from the night that Dan has to answer, decide or approve is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.'

@@ -2789,6 +2789,20 @@ filing itself and says which it left (#5715).
   a later morning that offers it again asks it, whatever is said of it, and never settles it.
   An answer moves the pickers on only where the one answered is still the one kept, so a set built
   while a dialog was open is not lost.
+  What the morning's rows rest on is kept in the session's state too (`morningRows`, written whole by
+  `keepRows` in `morningwire.ts` after every change and read once by a copy of the mod with fresh memory):
+  the rows the wake prompt numbered, which were put to him, the morning each picker was built for, the
+  night questions that are his, the number each night question was given, the rows a session settled
+  whose record failed, and what he ticked that the session was told to do later. On 2026-12-27 the
+  installed mod was replaced between the wake prompt and the tool call, the rows were in memory only,
+  and the tool answered that there was no morning (#5123). A reload now loses none of it; where that
+  state cannot be read the tool says so and that the rows are still owed. What he ticked while pickers
+  were left is handed to the session to do as soon as a later picker comes back unanswered or the tool
+  is called with nothing, and is said again with the last picker, so a tick never waits on a question
+  he has not answered. A row of an earlier morning whose answer could not be posted stays in the
+  pickers left, since the tool no longer takes it by name. At `session.end` the pickers, the rows and
+  the numbers are all emptied (`morningEnded`), so a conversation begun after `/clear` is told nothing
+  of a morning it never saw.
   The keep or build bigger questions the bigger is better guard noted (`guard` and `owed` on the
   note) are not 3.n rows: after the morning's pickers the session calls that guard's `batch` tool and
   asks them in the guard's own picker, so they are asked once and recorded by that guard alone. One a closed

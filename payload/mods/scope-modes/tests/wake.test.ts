@@ -311,11 +311,15 @@ describe('morningPrompt in every session: its own questions and approvals as row
   })
   test('the keep or build bigger questions the other guard noted are asked through that guard, in a picker of its own after the rows, never as 3.n (#4561, #5123)', () => {
     const g = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], questions: [q], guardOwed: 16 })
-    expect(g).toContain('16 of the night\'s questions are the bigger is better guard\'s own, which records an answer only from its own picker, so they are not in the block below: after this morning\'s pickers, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with exactly the input it hands back.')
+    expect(g).toContain('16 of the night\'s questions are the bigger is better guard\'s own, which records an answer only from its own picker, so they are not in the block below: after this morning\'s pickers, call mcp__bigger-is-better__batch (load it with ToolSearch first) with "bigger" and "why", and ask him with AskUserQuestion and exactly the input it hands back.')
     const alone = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], guardOwed: 1 })
     expect(alone).toContain('1 of the night\'s questions is the bigger is better guard\'s own')
     expect(alone).toContain('after a short summary of the night in the chat, call mcp__bigger-is-better__batch')
     expect(alone).not.toContain('morning_picker')
+  })
+  test("a morning whose only question is the other guard's is one that asks, so a turn cut short before its picker is brought back (#5123)", () => {
+    expect(asksOwn(morningPrompt({ worker: true, offers: false, issues: [], lessons: [], guardOwed: 1 }))).toBe(true)
+    expect(asksOwn(morningPrompt({ worker: true, offers: false, issues: [], lessons: [], guardWaits: ['/gone'] }))).toBe(false)
   })
   test('a guard question a closed session noted where this session cannot ask it is told to Dan as waiting there, never asked and never dropped (#4561)', () => {
     const one = morningPrompt({ worker: true, offers: true, issues: [], lessons: [], guardWaits: ['/gone'] })

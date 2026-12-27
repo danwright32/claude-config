@@ -2,12 +2,12 @@ import type { EngineInterface } from 'claude-code'
 import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
-import { isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
+import { MORNING_TOOL, isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
 import { dirsOf } from './mergedeploy.ts'
 import type { HeldDelivery } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
 import { ghWords, type Cmd } from './nobuild.ts'
-import type { ItemState, Named } from './settled.ts'
+import { settledKey, type ItemState, type Named } from './settled.ts'
 import { lookKinds, questionRow, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
 
@@ -35,16 +35,139 @@ export type MorningIo = {
   his: () => Promise<HisWords>
 }
 
-export type Recorded = { said: string[]; told?: string[]; kept: boolean; overruled?: true }
+export type Recorded = { said: string[]; told?: string[]; again?: string; kept: boolean; overruled?: true }
 
 export type Answered = { told: string[]; handed: string[] }
 
 const morningPickerRef = { plugin: 'scope-modes', key: 'morningPicker' } as const
+const morningRowsRef = { plugin: 'scope-modes', key: 'morningRows' } as const
+
+export type Numbered = { q: NightQuestion; repo: string | null }
+type KeptRows = {
+  required: [string, readonly string[] | null][] | null
+  put: string[]
+  facts: string[]
+  key: string | null
+  keys: string[]
+  his: string[]
+  unsettled: string[]
+  ticked: string[]
+  numbered: [string, Numbered][]
+}
 
 let morningRows: Offered | undefined
 let morningKey: string | undefined
 const keysGiven = new Set<string>()
 const hisQuestions = new Set<string>()
+const unsettled = new Set<string>()
+const tickedBefore: string[] = []
+const numbered = new Map<string, Numbered>()
+let rowsRead = false
+
+const why = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [])
+const pairs = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.filter((p): p is [string, unknown] => Array.isArray(p) && p.length === 2 && typeof p[0] === 'string') : [])
+const isQuestion = (v: unknown): v is Numbered => typeof v === 'object' && v !== null && typeof (v as { q?: unknown }).q === 'object' && (v as { q?: unknown }).q !== null
+const forget = () => {
+  morningRows = undefined
+  morningKey = undefined
+  keysGiven.clear()
+  hisQuestions.clear()
+  unsettled.clear()
+  tickedBefore.length = 0
+  numbered.clear()
+}
+const takeKept = (v: unknown) => {
+  forget()
+  if (typeof v !== 'object' || v === null) return
+  const k = v as Partial<Record<keyof KeptRows, unknown>>
+  if (Array.isArray(k.required))
+    morningRows = { required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])), put: new Set(strings(k.put)), facts: new Set(strings(k.facts)) }
+  morningKey = typeof k.key === 'string' ? k.key : undefined
+  for (const key of strings(k.keys)) keysGiven.add(key)
+  for (const n of strings(k.his)) hisQuestions.add(n)
+  for (const n of strings(k.unsettled)) unsettled.add(n)
+  tickedBefore.push(...strings(k.ticked))
+  for (const [n, a] of pairs(k.numbered)) if (isQuestion(a)) numbered.set(n, a)
+}
+async function ready($: EngineInterface): Promise<void> {
+  if (rowsRead) return
+  const v: unknown = (await $.state.get(morningRowsRef)).value
+  if (rowsRead) return
+  takeKept(v)
+  rowsRead = true
+}
+async function readyOrAsHeld($: EngineInterface): Promise<void> {
+  try {
+    await ready($)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows this session kept could not be read (${why(err)}), so this morning starts from what this copy of the mod holds: a question numbered or put to Dan before a reload of the mods is not known to it`, { to: 'debug' })
+    rowsRead = true
+  }
+}
+async function readyOrAsIs($: EngineInterface): Promise<void> {
+  try {
+    await ready($)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows this session kept could not be read (${why(err)}), so this call goes by what this copy of the mod holds`, { to: 'debug' })
+  }
+}
+async function keepRows($: EngineInterface): Promise<void> {
+  const kept: KeptRows = {
+    required: morningRows === undefined ? null : [...morningRows.required].map(([n, options]) => [n, options ?? null]),
+    put: [...(morningRows?.put ?? [])],
+    facts: [...(morningRows?.facts ?? [])],
+    key: morningKey ?? null,
+    keys: [...keysGiven],
+    his: [...hisQuestions],
+    unsettled: [...unsettled],
+    ticked: [...tickedBefore],
+    numbered: [...numbered],
+  }
+  try {
+    await $.state.set(morningRowsRef, kept as never)
+  } catch (err) {
+    $.ui.log(`scope-modes: the morning's rows could not be kept in this session's state (${why(err)}), so a reload of the mods before they are answered loses them`, { to: 'debug' })
+  }
+}
+export async function morningEnded($: EngineInterface): Promise<void> {
+  forget()
+  rowsRead = true
+  await $.state.set(morningPickerRef, null as never)
+  await $.state.set(morningRowsRef, null as never)
+}
+export async function numberAsked($: EngineInterface, asked: readonly Numbered[]): Promise<NightQuestion[]> {
+  await readyOrAsHeld($)
+  const now = new Map<string, NightQuestion>()
+  for (const a of asked) {
+    const key = settledKey(a.repo, a.q)
+    const had = [...numbered].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
+    const n = had ?? `3.${numbered.size + 1}`
+    const q = { ...a.q, n }
+    numbered.set(n, { q, repo: a.repo })
+    now.set(n, q)
+  }
+  if (asked.length) await keepRows($)
+  return [...now.values()]
+}
+export async function numbersGiven($: EngineInterface): Promise<Set<string>> {
+  await readyOrAsIs($)
+  return new Set(numbered.keys())
+}
+export async function questionNumbered($: EngineInterface, n: string): Promise<Numbered | undefined> {
+  await readyOrAsIs($)
+  return numbered.get(n)
+}
+const heldSaid = (lead: string, last: boolean): string => {
+  const one = tickedBefore.length === 1
+  return `${lead}He ticked ${tickedBefore.join('; ')} in the pickers he answered before. Do ${one ? 'it' : 'each'} now, checking first that it is still needed${last ? '.' : `: ${one ? 'it does' : 'they do'} not wait on the rows still owed to him.`}`
+}
+const handHeld = (lead = '', last = false): string => {
+  if (!tickedBefore.length) return ''
+  const said = heldSaid(lead, last)
+  tickedBefore.length = 0
+  return said
+}
 const isOfThisMorning = (r: TickRow): boolean => morningRows === undefined || (morningKey !== undefined && r.of === morningKey)
 const isNumberedHere = (r: TickRow): boolean => isNoted(r) && r.of !== undefined && keysGiven.has(r.of)
 const nowPut = (rows: readonly string[]) => {
@@ -53,22 +176,36 @@ const nowPut = (rows: readonly string[]) => {
 const nowFacts = (rows: readonly { n: string; fact?: boolean }[]) => {
   if (morningRows !== undefined) morningRows = { ...morningRows, facts: new Set([...(morningRows.facts ?? []), ...rows.filter(r => r.fact).map(r => r.n)]) }
 }
-export const morningAsked = (kept: KeptMorning) => nowPut(kept.rows.filter(isOfThisMorning).map(r => r.n))
+export async function morningAsked($: EngineInterface, kept: KeptMorning): Promise<void> {
+  await ready($)
+  nowPut(kept.rows.filter(isOfThisMorning).map(r => r.n))
+  await keepRows($)
+}
 const onlyStillOpen = (open: (n: string) => boolean) => {
-  if (morningRows !== undefined) morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
+  if (morningRows === undefined) return
+  morningRows = { ...morningRows, required: new Map([...morningRows.required].filter(([n]) => open(n))) }
+  for (const n of [...unsettled]) if (!morningRows.required.has(n)) unsettled.delete(n)
 }
 const putSaidOf = (built: ReadonlySet<string>, named: readonly string[] = []): string => {
   const put = [...(morningRows?.required.keys() ?? [])].filter(n => !named.includes(n) && !built.has(n) && morningRows?.put?.has(n))
   const one = put.length === 1
   return put.length ? `${put.join(', ')} ${one ? 'was' : 'were'} put to Dan already: go by his answer, and name ${one ? 'it' : 'one'} again only where he gave none, or it did not reach you or could not be posted.` : ''
 }
-export const askedAlone = (questions: unknown) => {
+export async function askedAlone($: EngineInterface, questions: unknown): Promise<void> {
   const asked = (Array.isArray(questions) ? questions : []).map(q => /^\s*(3\.\d+)\b/.exec(String((q as { question?: unknown } | null)?.question ?? ''))?.[1]).filter((n): n is string => n !== undefined)
+  if (!asked.length) return
+  await ready($)
   for (const n of asked) if (morningRows?.required.has(n)) hisQuestions.add(n)
   nowPut(asked)
+  await keepRows($)
 }
-export const answeredAlone = (n: string) => onlyStillOpen(other => other !== n)
-export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }) => {
+export async function answeredAlone($: EngineInterface, n: string): Promise<void> {
+  await ready($)
+  onlyStillOpen(other => other !== n)
+  await keepRows($)
+}
+export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }): Promise<void> {
+  await readyOrAsHeld($)
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(questionRow(q, k), q.options ?? []))
   for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
@@ -77,8 +214,11 @@ export const setMorningRows = (o: { questions: readonly NightQuestion[]; merges:
   for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
   morningRows = { required }
   morningKey = undefined
+  unsettled.clear()
+  await keepRows($)
 }
-export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
+export async function addMorningQuestions($: EngineInterface, questions: readonly NightQuestion[]): Promise<void> {
+  await readyOrAsHeld($)
   const added = questions.map((q, k) => [questionRow(q, k), q.options ?? []] as const)
   const put = new Set(morningRows?.put)
   const facts = new Set(morningRows?.facts)
@@ -87,6 +227,7 @@ export const addMorningQuestions = (questions: readonly NightQuestion[]) => {
     facts.delete(n)
   }
   morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
+  await keepRows($)
 }
 
 // A held or refused call whose label says the reader could not tell what it does: the only kind a green pull request settles.
@@ -269,6 +410,11 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     leftOut.push(leftOutSaid(n, await io.leftUnfiled(n)))
   }
   const withLeftOut = (text: string) => [text, ...leftOut].filter(Boolean).join('\n')
+  try {
+    await ready($)
+  } catch (err) {
+    return { deny: withLeftOut(`The rows this session's morning holds could not be read (${why(err)}), so no picker was built or handed back and every row is still owed to Dan. Call this tool again.`) }
+  }
   const dir = await io.sleepDir()
   const had = await keptNow($)
   const waiting = had === undefined || isWordedRight(had) ? had : wordedAgain(id, rowsLeft(had))
@@ -278,7 +424,10 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if (input.rows === undefined && input.alone === undefined) {
     if (waiting !== had) await $.state.set(morningPickerRef, waiting as never)
     const unnamed = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n) && !built.has(n))
+    const tickedSaid = handHeld()
+    if (tickedSaid) await keepRows($)
     const said = [
+      tickedSaid,
       waiting !== undefined ? handed(waiting) : '',
       unnamed.length ? `${unnamed.join(', ')} still ${unnamed.length === 1 ? 'waits' : 'wait'}: name every row in "rows" or "alone" of this tool.` : '',
       putSaidOf(built),
@@ -291,6 +440,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
   if ('problem' in read) return { deny: withLeftOut(read.problem) }
   const putSaid = putSaidOf(built, [...read.rows, ...read.settled, ...read.waiting].map(r => r.n).concat(read.alone))
   const key = morningKey ?? id
+  const given = new Set(read.rows.map(r => r.n))
   const settle = async (): Promise<string> => {
     morningKey = key
     keysGiven.add(key)
@@ -303,14 +453,17 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
       said.push(...recorded.said)
       if (!recorded.kept) done.delete(s.n)
       if (!recorded.kept || recorded.overruled) stands.delete(s.n)
+      if (recorded.kept) unsettled.delete(s.n)
+      else unsettled.add(s.n)
     }
     if (read.waiting.length) $.ui.log(waitingTold(read.waiting))
     for (const r of read.waiting) done.add(r.n)
+    for (const n of [...given, ...read.alone]) unsettled.delete(n)
     onlyStillOpen(n => !done.has(n))
+    await keepRows($)
     return withLeftOut([waitingSaid(read.waiting), settledSaid(read.settled.filter(s => stands.has(s.n))), ...said, putSaid].filter(Boolean).join('\n'))
   }
-  const given = new Set(read.rows.map(r => r.n))
-  const today = [...read.rows.map(r => ({ ...r, of: key })), ...own.filter(r => !given.has(r.n))]
+  const today =[...read.rows.map(r => ({ ...r, of: key })), ...own.filter(r => !given.has(r.n))]
   const before = waitingRows.filter(r => !isOfThisMorning(r) && !(isNumberedHere(r) && morningRows?.required.has(r.n)))
   const alone = read.alone.length ? `ask ${listOf(read.alone)}${read.alone.length > 1 ? ', each' : ''} in its own AskUserQuestion picker, as the morning says` : ''
   const kept = !read.rows.length && own.length + before.length === waitingRows.length ? waiting : keptOf(id, [...morningPickers(id, today), ...pickersFromBefore(id, before)])
@@ -336,7 +489,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
     result: [
       `This morning has ${count === 1 ? 'one picker' : `${count} pickers, each of one question, asked one after another: his answer to one hands you the next`}. ${handed(kept)}`,
       `Send exactly that.${alone ? ` After ${count === 1 ? 'it' : 'the last of them'}, ${alone}.` : ''}`,
-      older.length ? `The last ${older.length === 1 ? 'of them holds' : `${older.length} of them hold`} ${olderRows === 1 ? 'a row' : `${olderRows} rows`} he was asked about before and has not answered.` : '',
+      older.length ? `The last ${older.length === 1 ? 'of them holds' : `${older.length} of them hold`} ${olderRows === 1 ? 'a row' : `${olderRows} rows`} still waiting from an earlier morning.` : '',
       settledToo,
     ]
       .filter(Boolean)
@@ -347,6 +500,7 @@ export async function morningPickerTool($: EngineInterface, io: MorningIo, input
 const isStillAsked = (now: KeptMorning | undefined, kept: KeptMorning): now is KeptMorning => now !== undefined && callOf(now) === callOf(kept)
 
 export async function morningRecorded($: EngineInterface, io: MorningIo, kept: KeptMorning, result: { result?: unknown }): Promise<Answered> {
+  await ready($)
   const t = tickedIn(kept, (result.result as { answers?: unknown } | undefined)?.answers)
   const rows = listOf(kept.rows.map(r => r.n))
   const now = await keptNow($)
@@ -354,11 +508,17 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
   if ('open' in t) {
     const still = now ?? kept
     const owed = `${kept.rows.length === 1 ? 'It is' : 'They are'} still owed to him${kept.later.length ? ', and so is every row after' : ''}`
-    if (t.open === 'unanswered')
+    if (t.open === 'unanswered') {
+      const tickedSaid = handHeld()
+      if (tickedSaid) await keepRows($)
       return {
         told: [`Nothing is recorded for ${rows}: you gave no answer, so ${kept.rows.length === 1 ? 'it is' : 'they are'} asked again the next time you write here.`],
-        handed: [`Nothing is recorded for ${rows}: he gave that question no answer. ${owed}. Do not ask it again now: the next time he writes in this session, ask him with AskUserQuestion and ${HANDED_INPUT} ${callOf(still)}`],
+        handed: [
+          `Nothing is recorded for ${rows}: he gave that question no answer. ${owed}. Do not ask it again now: the next time he writes in this session, ask him with AskUserQuestion and ${HANDED_INPUT} ${callOf(still)}`,
+          ...(tickedSaid ? [tickedSaid] : []),
+        ],
       }
+    }
     if (t.open === 'typed')
       return {
         told: [`Nothing is recorded for ${rows}: you typed words in place of an answer, so ${kept.rows.length === 1 ? 'it is' : 'they are'} asked again.`],
@@ -387,11 +547,17 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
     told.push(...(recorded.told ?? []))
     said.push(...recorded.said)
     if (!recorded.kept) unkept.add(r.n)
+    if (!recorded.kept && recorded.again !== undefined && isOfThisMorning(r)) said.push(recorded.again)
   }
   const done = kept.rows.filter(r => !unkept.has(r.n))
   const ticked = done.filter(r => t.ticked.includes(r.n))
   const left = done.filter(r => !t.ticked.includes(r.n))
-  const next = stands ? keptOf(kept.id, kept.later) : now
+  const carried = stands ? kept.rows.filter(r => unkept.has(r.n) && !isOfThisMorning(r)) : []
+  const next = stands ? keptOf(kept.id, [...kept.later, ...pickersFromBefore(kept.id, carried)]) : now
+  if (carried.length) {
+    const one = carried.length === 1
+    said.push(`${listOf(carried.map(r => r.n))} ${one ? 'is a row' : 'are rows'} of an earlier morning, which the tool no longer takes by name: ${one ? 'it is' : 'they are'} kept in the pickers left, so ask ${one ? 'it' : 'them'} from there.`)
+  }
   const named = (r: TickRow): string => (kept.before ? `${r.n} (${r.says})` : r.n)
   const shown = [
     ticked.some(r => !isNoted(r)) ? `Ticked: ${ticked.filter(r => !isNoted(r)).map(r => `${r.n} (${r.says})`).join('; ')}.` : '',
@@ -407,12 +573,21 @@ export async function morningRecorded($: EngineInterface, io: MorningIo, kept: K
     await $.state.set(morningPickerRef, (next ?? null) as never)
     const closed = new Set(done.filter(r => isOfThisMorning(r) || isNumberedHere(r)).map(r => r.n))
     onlyStillOpen(n => !closed.has(n))
+    if (next !== undefined) tickedBefore.push(...ticked.map(r => `${r.n} (${r.says})`))
+  }
+  if (next === undefined) {
+    const tickedSaid = handHeld('That was the last picker. ', true)
+    if (tickedSaid) said.push(tickedSaid)
   }
   if (next === undefined && morningKey !== undefined) {
-    const unasked = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n))
+    const open = [...(morningRows?.required.keys() ?? [])].filter(n => !morningRows?.put?.has(n))
+    const unasked = open.filter(n => !unsettled.has(n))
+    const toSettle = open.filter(n => unsettled.has(n))
     if (unasked.length) said.push(`That was the last of this morning's pickers of rows. Still to ask, each in its own AskUserQuestion picker: ${unasked.join(', ')}.`)
+    if (toSettle.length) said.push(`What you settled for ${listOf(toSettle)} could not be recorded, so ${toSettle.length === 1 ? 'it is' : 'they are'} still to settle: name ${toSettle.length === 1 ? 'it' : 'each'} to ${MORNING_TOOL} again.`)
   }
   if (next !== undefined) said.push(`${1 + next.later.length === 1 ? 'One picker is' : `${1 + next.later.length} pickers are`} left. ${handed(next)}`)
+  await keepRows($)
   return { told, handed: said }
 }
 

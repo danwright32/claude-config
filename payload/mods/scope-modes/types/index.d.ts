@@ -163,6 +163,7 @@ declare module 'claude-code' {
       placeSeen: number
       wakeHeld: { label: string; call: string; why?: string }[]
       morningPicker: unknown
+      morningRows: unknown
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null
       /**
        * The last morning this session put to Dan (#1383): its night's generation and the held calls

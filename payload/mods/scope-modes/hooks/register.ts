@@ -122,9 +122,13 @@ import {
   morningPickerTool,
   askedAlone,
   morningAsked,
+  morningEnded,
   morningRecorded,
   morningWaits,
   noteMorningCount,
+  numberAsked,
+  numbersGiven,
+  questionNumbered,
   addMorningQuestions,
   answeredAlone,
   setMorningRows,
@@ -2295,8 +2299,8 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // A parked row the report itself marked settled is said, never asked (#4561).
   const parkedAll = needs !== null && !('unread' in needs) ? needs.parked : []
   const parkedRows = parkedAll.filter(r => r.settled === undefined)
-  const rowsSaid = (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
-    setMorningRows({ questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
+  const rowsSaid = async (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
+    await setMorningRows($, { questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
     return { ...(settled.length ? { settled } : {}), ...(guard.owed ? { guardOwed: guard.owed } : {}), ...(guard.waits.length ? { guardWaits: guard.waits } : {}) }
   }
   let open: Set<string> | null = null
@@ -2319,7 +2323,7 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     const p = { issues: [], lessons: [], unread: read.unread }
     const own = night.offers ? (await repoOf($)).slug : null
     return {
-      prompt: morningPrompt({ ...needsSaid(), ...rowsSaid([]), ...reportSaid, worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}) }),
+      prompt: morningPrompt({ ...needsSaid(), ...(await rowsSaid([])), ...reportSaid, worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}) }),
       anything: true,
     }
   }
@@ -2359,8 +2363,8 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const lessons = claimed.has(LESSONS_KEY) ? read.lessons : []
   // Only those still open (#3018): not answered on record, and not about closed or merged work.
   const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)], settled)
-  const questions = numberAsked(asked)
-  const rows = rowsSaid(questions, guard)
+  const questions = await numberAsked($, asked)
+  const rows = await rowsSaid(questions, guard)
   // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
   // of its questions (#4377): his next /sleep asks it again.
   const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
@@ -2651,36 +2655,23 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settl
   return out
 }
 
-const askedByNumber = new Map<string, { q: NightQuestion; repo: string | null }>()
-const numberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]): NightQuestion[] => {
-  const numbered = new Map<string, NightQuestion>()
-  for (const a of asked) {
-    const key = settledKey(a.repo, a.q)
-    const had = [...askedByNumber].find(([, b]) => settledKey(b.repo, b.q) === key)?.[0]
-    const n = had ?? `3.${askedByNumber.size + 1}`
-    const q = { ...a.q, n }
-    askedByNumber.set(n, { q, repo: a.repo })
-    numbered.set(n, q)
-  }
-  return [...numbered.values()]
-}
-
 const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }): Promise<Answered> => {
   const told: string[] = []
   const handed: string[] = []
   const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  const found = askedByNumber.size ? answeredIn(input.questions, answers, new Set(askedByNumber.keys())) : []
+  const given = await numbersGiven($)
+  const found = given.size ? answeredIn(input.questions, answers, given) : []
   for (const { n, answer } of found) {
     const recorded = await recordQuestion($, (await sleepPaths($)).dir, n, answer)
     told.push(...(recorded.told ?? []))
-    handed.push(...recorded.said)
-    if (recorded.kept) answeredAlone(n)
+    handed.push(...recorded.said, ...(!recorded.kept && recorded.again !== undefined ? [recorded.again] : []))
+    if (recorded.kept) await answeredAlone($, n)
   }
   return { told, handed }
 }
 
 const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
-  const a = askedByNumber.get(n)
+  const a = await questionNumbered($, n)
   if (!a) return { told: [notMatched(n, answer)], said: [`${n} is recorded for no question: this session's mods were reloaded since it gave that number. "${answer}" stands here only, so a later morning may offer that question again.`], kept: true }
   const by = await $.session.id()
   if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
@@ -2721,7 +2712,7 @@ const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, rep
     $.ui.toast(settled ? `${what}, and the session tries again.` : `${what} as answered and is asked again.`)
     if (settled) return { said: [`${what}: name row ${n} to this tool again.`], kept: false }
     const again = q.options?.length === 2 ? `Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.` : `Ask ${n} again in its own AskUserQuestion picker, with ${n} at the start of the question.`
-    return { told: [`${what} as answered and is asked again.`], said: [`${what} as answered and is asked again. ${again}`], kept: false }
+    return { told: [`${what} as answered and is asked again.`], said: [`${what} as answered and is asked again.`], again, kept: false }
   }
   if (settled) {
     const had = await whoAnswered($, answeredQuestionPath(dir, repo, q))
@@ -2877,8 +2868,8 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   // The questions still open, each once across the nights (#3018: on 2026-11-15 four were offered
   // here, two a note that asked nothing written twice, two answered the morning after).
   const asked = await stillOpen($, withoutQuiet(questions, quiet))
-  const stillAsked = numberAsked(asked)
-  if (stillAsked.length) addMorningQuestions(stillAsked)
+  const stillAsked = await numberAsked($, asked)
+  if (stillAsked.length) await addMorningQuestions($, stillAsked)
   if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =
     issues.length || stillAsked.length
@@ -2941,9 +2932,11 @@ const putHeldHere = async ($: EngineInterface, generation: string): Promise<numb
   const { merges, banned } = hereRows(held)
   hereInFlight = carried
   $.clock.after(0, () => {
-    setMorningRows({ questions: [], merges: merges.length, look: [], parked: [], banned: banned.length })
     watchMorningPickers(prompt)
-    void whileHeld(heldBy($, 'morning', 'the prompt taking up what this session held overnight'), () => $.prompt.submit({ text: prompt }))
+    void whileHeld(heldBy($, 'morning', 'the prompt taking up what this session held overnight'), async () => {
+      await setMorningRows($, { questions: [], merges: merges.length, look: [], parked: [], banned: banned.length })
+      return $.prompt.submit({ text: prompt })
+    })
       .then(
         async () => {
           putHere = { generation, calls: [...(putHere?.generation === generation ? putHere.calls : []), ...carried.calls] }
@@ -6863,7 +6856,7 @@ export const register: Register = on => {
       }
       // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
       // a refused one never reached him and counts neither way, as any other refusal.
-      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, new Set(askedByNumber.keys())) : undefined
+      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, await numbersGiven($)) : undefined
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
       const stashed = raw ? await stashedFiles($, raw) : []
@@ -6886,8 +6879,8 @@ export const register: Register = on => {
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       let picked: string[] = []
       if (tool === 'AskUserQuestion' && !r.deny && !r.isError) {
-        if (ownMorning) morningAsked(ownMorning)
-        else askedAlone(input.questions)
+        if (ownMorning) await morningAsked($, ownMorning)
+        else await askedAlone($, input.questions)
       }
       if (tool === 'AskUserQuestion' && !r.deny && !r.isError && (ownMorning || pickerAnswered(r) === true)) {
         const answer = ownMorning ? await morningRecorded($, morningIo($), ownMorning, pickerAnswered(r) === true ? r : {}) : await noteAnswered($, input, r)
@@ -7278,6 +7271,7 @@ export const register: Register = on => {
     await $.state.set(putHereRef, null)
     await $.state.set(morningUnansweredRef, false)
     await $.state.set(reportUnreadRef, null)
+    await morningEnded($)
     judgeReads.clear()
     morningJudge = null
     prSeen.clear()
