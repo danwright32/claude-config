@@ -1247,6 +1247,13 @@ test('#5800, lessons review: where the guard cannot tie down what a line runs, a
     `builtin eval 'bash ${script}; echo ok'`,
     `emulate zsh -c 'bash ${script}; echo ok'`,
     `for f in 1; do eval 'bash ${script}; echo ok'; done`,
+    `eval 'x=$(${script})'`,
+    `eval 'x=\`${script}\`'`,
+    `eval 'echo \`bash ${script}\`'`,
+    `eval 'bash "$(git rev-parse --show-toplevel)/${script}"; echo ok'`,
+    `eval 'bash \`pwd\`/${script}'`,
+    `eval 'cd .; bash $"/w/slate/${script}"; echo ok'`,
+    `eval '${Array.from({ length: 60 }, (_, i) => `cd d${i}`).join('; ')}; bash ${script}'`,
   ]
   const ranUnasked: string[] = []
   for (const command of against('tools/writes.sh')) if (!(await heldOf($, command)).held) ranUnasked.push(command)
