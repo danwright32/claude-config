@@ -1043,12 +1043,12 @@ suite_part_marks(){
   done | awk '{ printf "%s%s", sep, $1; sep = "," }'
 }
 
-suite_ran_as_recorded(){   # <a suite's output> <its exit> <its part marks> <its record's part marks>
-  local _ar_mark
-  [ "$2" = 0 ] && suite_output_clean "$1" || return 1
-  [ "$4" != "?" ] || return 0
-  for _ar_mark in ${3//,/ }; do
-    case ",$4," in *",$_ar_mark,"*) ;; *) return 1 ;; esac
+suite_ran_as_recorded(){
+  local output="$1" exit_code="$2" marks="$3" recorded_marks="$4" _ar_mark
+  [ "$exit_code" = 0 ] && suite_output_clean "$output" || return 1
+  [ "$recorded_marks" != "?" ] || return 0
+  for _ar_mark in ${marks//,/ }; do
+    case ",$recorded_marks," in *",$_ar_mark,"*) ;; *) return 1 ;; esac
   done
 }
 
@@ -2093,9 +2093,6 @@ LAUNCH
   # records are looked up by the paths of the suites this run actually found, and a run over ONE
   # named directory legitimately mentions almost none of them. Deleting whatever a run did not
   # mention would turn every narrow run into a purge of everything else (L211).
-  # The order matters and is the whole of it: the write below replaces the
-  # record this comparison is against, so reading afterwards would compare every suite with itself
-  # and no drop could ever be seen (L105).
   # wall_now is the wall clock THIS run read for the suite, and nothing else: the only figure the
   # cost ceiling below may judge (claude-config#3575). Not rank_now, which rank_figure may keep
   # above the reading when the record names a smaller share: right for the launch order, and not

@@ -15295,10 +15295,11 @@ because it decides how many processes start.
 <tr><td><code>HOOK_TESTS_TIMINGS</code></td><td><code>~/.cache/claude-config/suite-timings</code></td><td>
 
 Where each suite's measured wall clock is kept between runs, one small file per suite, keyed on the
-suite's path inside the repo, as `<seconds> <checks> <share>`: the seconds are its time at the
-smallest share of the budget it has been measured at, and the share is that number of slots, and a
-new reading within one second of the seconds leaves them as they are (#4116). A clean run with fewer
-checks than the record replaces all three with its own (#5664). It is
+suite's path inside the repo, as `<seconds> <checks> <share> <parts>`: the seconds are its time at
+the smallest share of the budget it has been measured at, and the share is that number of slots, and
+a new reading within one second of the seconds leaves them as they are (#4116). The parts are a mark
+for each part the run left unmeasured. A dash stands for a share not known, or for no such part. A
+clean run with fewer checks than the record replaces the whole record with its own (#5664). It is
 what the launch order is built from. Set it to empty to turn the
 record off, so a run reads nothing and writes nothing. Deliberately outside the config directory: a
 duration measured on this machine is not configuration, and mirroring it would make the other Mac

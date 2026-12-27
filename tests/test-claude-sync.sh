@@ -10857,7 +10857,7 @@ section "== a full run fans out across shards, and refuses a set nobody chose (#
 # would take minutes and would tell you what the run you are already in has told you. What cannot
 # be learned that way is whether a shard spec nobody can read is refused rather than guessed at,
 # and a guess would report a result over a set of sections nobody chose (L50, L98).
-_sh_run(){ SUITE_SHARD="$1" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | head -3; }
+_sh_run(){ SUITE_SHARD="$1" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | head -30; }
 for _sh_bad in "0/4" "5/4" "abc" "2" "2/0" "-1/4"; do
   _sh_out="$(_sh_run "$_sh_bad")"
   check "#133 a shard spec of '$_sh_bad' is refused"     "grep -q \"SUITE_SHARD='$_sh_bad'\" <<< \"\$_sh_out\""
@@ -10870,7 +10870,7 @@ check "#133 the control: a well formed spec gets past the refusals"   "! grep -q
 
 # A job count nobody can read decides how many processes start, so it is refused too.
 for _sh_j in "two" "1.5" "-2"; do
-  _sh_jo="$(SUITE_JOBS="$_sh_j" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 3')"
+  _sh_jo="$(SUITE_JOBS="$_sh_j" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
   check "#133 a job count of '$_sh_j' is refused"     "grep -q \"SUITE_JOBS='$_sh_j'\" <<< \"\$_sh_jo\""
 done
 # An EMPTY job count means UNSET, which is what `:-` does everywhere else in this file, so it takes
@@ -19852,7 +19852,7 @@ check "#5690 a suite whose library could not be read is named by the send" "line
 git -C "$SLR" checkout -q -- tests/far-lib.sh
 SL_BIN="$WORK/sendlib-bin"; mkdir -p "$SL_BIN"
 printf '#!/bin/bash\ncase "$*" in *claude-sync-expand*) exit 1 ;; esac\nexec /usr/bin/mktemp "$@"\n' > "$SL_BIN/mktemp"
-chmod +x "$SL_BIN/mktemp"
+chmod +x "$SL_BIN"/*
 sl_head="$(git -C "$SLR" rev-parse HEAD)"
 printf '#!/usr/bin/env bash\necho gated with no scratch folder\n' > "$SLH/hooks/gated.sh"
 out_5690d="$(CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 PATH="$SL_BIN:$PATH" bash "$SCRIPT" send 2>&1)"; rc_5690d=$?

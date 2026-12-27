@@ -11,9 +11,8 @@
 # nine runs measured on 2026-11-20 and 21 (#2589).
 #
 # Every fixture suite here finishes at once, so each one, launched first, measures what a sharding
-# suite measures in lane 1: much less than its record from an ordinary lane. The records are seeded
-# in the shape the runner writes, `<seconds> <checks> <share>`, and the store is read back with the
-# runner's own key, so nothing here agrees with a scheme only this file believes in.
+# suite measures in lane 1: much less than its record from an ordinary lane. The store is
+# read back with the runner's own key, so nothing here agrees with a scheme only this file believes in.
 #
 # What each fixture suite reads as its time is set through HOOK_TESTS_SUITE_SECONDS, never left to the
 # clock (claude-config#4116): a suite that does nothing reads 0 or 1 by where a second boundary falls,

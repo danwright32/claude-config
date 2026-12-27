@@ -168,7 +168,7 @@ check "#5690 a file the change deletes and a library there still sources is list
 q_pick hooks/lib/all-load.sh
 check "#5690 and a change to that library chooses only the suites that test it, by running it or in a script handed its path" \
   "[ $q_rc -eq 0 ] && [ \"\$(cut -f1 '$Q/chosen' | tr '\n' ' ')\" = 'hooks/test-all-load-handed.sh hooks/test-all-load.sh ' ]" "$(cat "$Q/chosen")"
-cp "$Q/paths" "$Q/paths.all"; printf 'hooks/test-harness.sh\n' > "$Q/paths"
+printf 'hooks/test-harness.sh\n' > "$Q/paths"
 q_pick hooks/lib/timer.sh
 check "#5690 which library every suite loads is told from every suite there is, not the ones asked about" \
   "[ $q_rc -eq 0 ] && [ ! -s '$Q/chosen' ] && grep -qx hooks/lib/all-load.sh '$Q/everywhere'" "$(cat "$Q/chosen" "$Q/everywhere")"
@@ -236,7 +236,7 @@ zsh_builtin_gate.py|test-merge-push-route-zsh-counts.sh
 lib/merge-file-word-harness.sh|test-merge-file-word.sh test-merge-file-word-cost.sh test-merge-file-word-untried.sh test-merge-file-word-zsh.sh test-merge-file-word-gates.sh
 lib/gh-merge-gates-harness.sh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
 bin/gh|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
-block-red-merge.sh|test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-gates.sh test-merge-push-route-gates-front.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh test-merge-script-route-lost.sh
+block-red-merge.sh|test-merge-push-route-zsh-gates-push.sh test-merge-push-route-zsh-gates-words.sh test-merge-push-route-zsh-gates-quoted.sh test-merge-push-route-zsh-gates-quoted-curl.sh test-merge-push-route-zsh-gates-quoted-push.sh test-merge-push-route-zsh-gates-untold.sh test-merge-push-route-zsh-gates.sh test-merge-push-route-gates.sh test-merge-push-route-gates-front.sh test-merge-push-route-gates-pipe.sh test-merge-push-route-gates-undone.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 pr-review-gate.sh|test-merge-script-route.sh test-merge-script-route-lost.sh
 require-changelog-tag.sh|test-merge-push-route-gates.sh test-merge-script-route.sh test-merge-script-route-lost.sh
 lib/gh-stdin-words.txt|test-gh-merge-gates.sh test-gh-merge-gates-files.sh test-gh-merge-gates-addresses.sh test-gh-merge-gates-pairs.sh test-gh-merge-gates-twos.sh test-gh-merge-gates-stdin.sh test-gh-merge-gates-copy.sh
