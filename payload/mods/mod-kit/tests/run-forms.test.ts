@@ -9,7 +9,7 @@ type Shown = { words: string[]; folder?: string | null; script?: { files: string
 const ROWS = LIST.forms as Row[]
 const LEFT_TO_THE_GUARD = LEFT.left.flatMap(group => group.forms)
 const ROOT = '/w/slate'
-const HOME = '/Users/dan'
+const HOME = '/fake-home/x'
 const SCRIPT = `${ROOT}/tools/writes.sh`
 
 const placedAt = (folder: string | null | undefined, word: string): string | undefined => {
