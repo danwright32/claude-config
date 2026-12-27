@@ -9377,6 +9377,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L953. A tool other people run on their own computers must work, and be tried, on every operating system they use before it is announced, because it always works on its author's machine and nothing fails until somebody else tries it.**
+  (bidspoke#6057, 2026-12-27)
+  NO CHECK: only a person knows which computers a tool's users have
+  SHORT: A tool others run on their own computers must be tried on every operating system they use before it is announced.
 - **L941. A limit that bounds a total across a burst must keep its count where every spender reads and writes it, because a counter that starts at zero inside each call gives every step, retry or concurrent request its own whole allowance, so the limit holds only when one caller acts alone.**
   (slate#6486, 2026-12-20)
   NO CHECK: whether a counter must be shared is intent that no static scan can read
