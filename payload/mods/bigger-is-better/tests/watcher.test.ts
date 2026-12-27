@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
+import { SMALL_EDIT_FILES_KEPT, SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
 import { STORE_VERSIONS_SINCE } from '../hooks/versions.ts'
 import { MERGE_ASK_AGAIN_MS, SESSION_END_HOLD_MS, SESSION_END_KEPT_MS, TURN_END_HOLD_MS, TURN_END_KEPT_MS, behind, pathsOf, sessionEndLimit, turnEndLimit } from '../hooks/watcher.ts'
 import { TWO } from './fixtures.ts'
@@ -239,6 +239,39 @@ test('a small edit exemption counts changed lines too, and a write of more than 
   await w.call($, 'Write', { file_path: FILE, content: 'x\n' })
   expect(lines(w, 'exemption-crossed')).toHaveLength(1)
   expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ files: 1, lines: SMALL_EDIT_TEST_BAR.lines + 1 })
+})
+
+type Sized = { exempt: { files: string[]; lines: number; crossed?: string } }
+
+test('#4186: a small edit exemption goes on counting past its bar, so its pass holds its full size, and the crossing is logged once with the size it had then', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, SMALL)
+  const past = SMALL_EDIT_TEST_BAR.files + 3
+  for (let i = 1; i <= past; i++) await edit(w, $, `${APP}/src/f${i}.ts`)
+  await w.call($, 'Write', { file_path: `${APP}/src/f1.ts`, content: 'x\n'.repeat(SMALL_EDIT_TEST_BAR.lines + 10) })
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ files: SMALL_EDIT_TEST_BAR.files + 1, lines: SMALL_EDIT_TEST_BAR.files + 1, bar: { files: 3, lines: 30 } })
+  const kept = w.kept('pass:')[0] as unknown as Sized
+  expect(kept.exempt.files).toEqual(Array.from({ length: past }, (_, i) => `src/f${i + 1}.ts`))
+  expect(kept.exempt.lines).toBe(past + SMALL_EDIT_TEST_BAR.lines + 10)
+  expect(typeof kept.exempt.crossed).toBe('string')
+  expect(held(w)).toEqual([])
+})
+
+test('#4186: the files one command changed under a small edit exemption are all counted in one write of its pass, and the paths kept stop at their cap', KIT, async ($, on) => {
+  const w = await app($, on)
+  await own($, EXEMPT, SMALL)
+  const status = (n: number) => Array.from({ length: n }, (_, i) => ` M src/s${i}.ts\n`).join('')
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: status(7) })
+  await w.call($, 'Bash', { command: 'git apply rename.patch' })
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect(lines(w, 'exemption-crossed')[0]).toMatchObject({ files: 7, lines: 0 })
+  expect((w.kept('pass:')[0] as unknown as Sized).exempt.files).toHaveLength(7)
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: status(SMALL_EDIT_FILES_KEPT + 50) })
+  await w.call($, 'Bash', { command: 'git apply more.patch' })
+  expect(lines(w, 'exemption-crossed')).toHaveLength(1)
+  expect((w.kept('pass:')[0] as unknown as Sized).exempt.files).toHaveLength(SMALL_EDIT_FILES_KEPT)
+  expect(SMALL_EDIT_FILES_KEPT).toBe(200)
 })
 
 test('a small edit exemption counts the tracked files a script changed, from git status', KIT, async ($, on) => {

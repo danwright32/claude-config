@@ -89,6 +89,7 @@ export type DriverRecord = {
   restDue?: boolean
   /** The background work the rest now running waits on, as counted (#2511); null or absent for none. */
   waitingOn?: string | null
+  workSeen?: number | null
 }
 
 export type DriverReading = { state: 'none' } | { state: 'ok'; record: DriverRecord } | { state: 'unreadable'; why: string }
@@ -115,7 +116,7 @@ export const readDriver = (text: string | null, generation: string, session: str
   const nums = [r.since, r.blocks, r.idleBlocks, r.progressAt, r.waitStep, r.claimFails]
   const numOrNull = (x: unknown) => x === null || isNum(x)
   const strOrNull = (x: unknown) => x === null || typeof x === 'string'
-  if (!nums.every(isNum) || !Array.isArray(r.waits) || !numOrNull(r.resumeAt) || !numOrNull(r.weeklyAt)) {
+  if (!nums.every(isNum) || !Array.isArray(r.waits) || !numOrNull(r.resumeAt) || !numOrNull(r.weeklyAt) || !(r.workSeen === undefined || numOrNull(r.workSeen))) {
     return { state: 'unreadable', why: "the driver's counter is missing a count" }
   }
   // Each wait's two ends, and every other field, so a damaged one never reads as sound (L50).
@@ -357,11 +358,12 @@ const mins = (ms: number) => `${Math.round(ms / MIN)} minutes`
 export const NO_GOAL_WHY = 'no goal was set for this session before bed, so it does no work tonight'
 
 const CLOCK_SLACK_MS = MIN
-const isNewWork = (progressAt: number, workAt: number | null | undefined, now: number): workAt is number =>
-  typeof workAt === 'number' && workAt > progressAt && workAt <= now + CLOCK_SLACK_MS
+const wholeSecond = (ms: number) => Math.floor(ms / 1000) * 1000
+const isNewWork = (d: Pick<DriverRecord, 'progressAt' | 'workSeen'>, workAt: number | null | undefined, now: number): workAt is number =>
+  typeof workAt === 'number' && workAt !== d.workSeen && wholeSecond(workAt) >= wholeSecond(d.progressAt) && workAt <= now + CLOCK_SLACK_MS
 
-export const seesProgress = (d: Pick<DriverRecord, 'fingerprint' | 'progressAt'>, fingerprint: string | null, workAt: number | null | undefined, now: number): boolean =>
-  (fingerprint !== null && fingerprint !== d.fingerprint) || isNewWork(d.progressAt, workAt, now)
+export const seesProgress = (d: Pick<DriverRecord, 'fingerprint' | 'progressAt' | 'workSeen'>, fingerprint: string | null, workAt: number | null | undefined, now: number): boolean =>
+  (fingerprint !== null && fingerprint !== d.fingerprint) || isNewWork(d, workAt, now)
 
 /**
  * One Stop of an enrolled session while the Mac sleeps. Blocks to keep it working, or lets it stop
@@ -389,7 +391,9 @@ export const decideStop = (i: StopInput): StopDecision => {
   if (progressed) {
     d.fingerprint = i.fingerprint ?? d.fingerprint
     d.idleBlocks = 0
-    d.progressAt = isNewWork(d.progressAt, i.workAt, now) ? Math.max(now, i.workAt) : now
+    const newWork = isNewWork(d, i.workAt, now) ? i.workAt : null
+    d.progressAt = newWork === null ? now : Math.max(now, newWork)
+    if (newWork !== null) d.workSeen = newWork
   }
   const claim = i.claim.state === 'held' ? i.claim.claim : null
   const where = claim ? { repo: claim.repo, issue: claim.issue } : i.repo ? { repo: i.repo } : {}

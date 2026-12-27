@@ -438,7 +438,7 @@ ut_fixture(){
   printf '#!/usr/bin/env bash\necho a\n' > "$UW/hooks/test-a.sh"
   printf '#!/usr/bin/env bash\n. "$HERE/../hooks/lib/b-code.sh"\n' > "$UW/tests/test-b.sh"
   printf '#!/usr/bin/env bash\ncat "$ROOT/mods/one/register.ts"\ncat "$ROOT/hooks/lib/b-code.sh.orig"\n' > "$UW/tests/test-c.sh"
-  printf 'echo b\n' > "$UW/hooks/lib/b-code.sh"; printf 'echo b2\n' > "$UW/hooks/lib/b-code.sh.orig"
+  printf 'echo b\n. "${BASH_SOURCE[0]%%/*}/b-deep.sh"\n' > "$UW/hooks/lib/b-code.sh"; printf 'echo deep\n' > "$UW/hooks/lib/b-deep.sh"; printf 'echo b2\n' > "$UW/hooks/lib/b-code.sh.orig"
   printf 'one\n' > "$UW/mods/one/register.ts"; printf 'two\n' > "$UW/mods/two/register.ts"
   printf 'n\n' > "$UW/notes.txt"; printf 'n\n' > "$UW/hooks/lib/notes.txt"
   # UT_REAL: suites that run and report as real ones do, beside a copy of the real runner and its
@@ -469,6 +469,11 @@ ut_before(){ # ut_before <text> <later text> <output>: ok when the first is said
   b="$(awk -v t="$2" 'index($0, t) && !n { n = NR } END { if (n) print n }' <<< "$3")"
   if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then echo ok; else echo "at ${a:-never}, then ${b:-never}"; fi
 }
+
+ut_fixture reach 'echo "echo more" >> hooks/lib/b-deep.sh'
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 a suite that reaches the changed library through one it sources runs here, and it merges" "0" "$rc"
+check "#5690 named with the library it is reached through" "test-b.sh (reaches hooks/lib/b-deep.sh through hooks/lib/b-code.sh)" "$out"
 
 # The pull request changes test-a.sh itself and the code test-b.sh names: those two run here, in a
 # part of their own, test-c.sh does not, and the merge goes on once both pass.
@@ -534,7 +539,7 @@ check "#3312 after running test-c.sh, which names it" "test-c.sh (names mods/one
 ut_fixture two 'echo more >> mods/two/register.ts'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change no untested suite is touched by merges" "0" "$rc"
-check "#3312 saying none of them runs here" "None of the 3 suites the checks left a part of untested is changed by this pull request or names a file it changed, so none was run here" "$out"
+check "#3312 saying none of them runs here" "None of the 3 suites the checks left a part of untested is changed by this pull request or was picked as naming or reaching a file it changed, so none was run here" "$out"
 check_eq "#3312 and runs no suite" "0" "$(count runner-calls 'part ')"
 
 # A pull request that only deletes a file no suite names chooses nothing. A deleted file is named as
@@ -579,6 +584,11 @@ ut_fixture notes 'echo more >> notes.txt'
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a change it cannot judge still merges" "0" "$rc"
 check "#3312 saying which file it could not tell about, and why" "Could not tell which suites test notes.txt: another file in the tree has a path ending the same way, so no suite can name it alone" "$out"
+
+ut_fixture unread 'git checkout -q main; ln -s missing.sh hooks/lib/gone.sh; echo ". \"\$HERE/lib/gone.sh\"" >> tests/test-b.sh; git add -A; git commit -qm lost; git checkout -q -B feat/x; echo three >> mods/one/register.ts'
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5661 a suite whose library cannot be read does not stop the merge" "0" "$rc"
+check "#5661 and is said, with the library, as one whose reach is not known" "Could not tell whether test-b.sh reads what this pull request changes: it loads hooks/lib/gone.sh, which could not be read at ${UT_HEAD:0:7}" "$out"
 
 # A suite that fails refuses the merge, with the runner's own lines.
 ut_fixture fail 'echo "echo more" >> hooks/test-a.sh'
@@ -1019,6 +1029,34 @@ check_not "#4777 and not stopped on the failed job" "It was not updated, since a
 check_eq "#4777 the update past it is in the merge timings record, with its suites" '[{"kind":"update","head":"'"$UT_HEAD"'","runs":["5100"],"suites":["test-a.sh FLAKY"]}]' "$(jq -c '[.untouched_red[] | del(.at)]' "$MWR_TIMINGS_DIR/acme/widget.jsonl" 2>/dev/null | tail -1)"
 check_eq "#4777 and the throwaway clone is removed" "0" "$(find "$UT_TMP" -mindepth 1 -maxdepth 1 -name 'mwr-untouched*' | wc -l | tr -d ' ')"
 check_eq "#4777 the update is in the record of passes a restart reads, before it is sent" "update $UT_HEAD" "$(cut -d' ' -f1,2 "$UC_PASSES" 2>/dev/null)"
+
+ut_fixture uc-reached 'echo "echo more" >> hooks/lib/b-deep.sh'
+uc_state 4 success 'test-b.sh'
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 red in a suite that reaches the changed library through one it sources stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5690 naming the suite, the changed library and the one it is reached through" "touches test-b.sh (reaches hooks/lib/b-deep.sh through hooks/lib/b-code.sh)" "$out"
+
+UC_ALL_LOAD='git checkout -q main; echo ". \"\$HERE/lib/under.sh\"" > hooks/lib/all-load.sh; echo "echo under" > hooks/lib/under.sh; for n in d e f g h i; do printf "#!/usr/bin/env bash\necho %s\n" "$n" > "tests/test-$n.sh"; done; printf "#!/usr/bin/env bash\necho j\n" > tests/test-j.sh; for s in hooks/test-a.sh tests/test-[b-i].sh; do echo ". \"\$HERE/lib/all-load.sh\"" >> "$s"; done; git add -A; git commit -qm loads; git checkout -q -B feat/x;'
+ut_fixture uc-everywhere "$UC_ALL_LOAD"' echo "echo more" >> hooks/lib/all-load.sh'
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 a red where the pull request changes a library nine in ten suites source stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5690 naming that library and why the red may be its own" "this pull request changes hooks/lib/all-load.sh, which nearly every suite sources, itself or through another library, so the red may be its own" "$out"
+ut_fixture uc-everywhere-under "$UC_ALL_LOAD"' echo "echo more" >> hooks/lib/under.sh'
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 a red where it changes only a library that one sources stops too, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5690 naming the library it changes" "this pull request changes hooks/lib/under.sh, which nearly every suite sources, itself or through another library, so the red may be its own" "$out"
+ut_fixture uc-everywhere-kept "$UC_ALL_LOAD"' echo d > docs.txt'
+uc_state 4 success 'test-a.sh'
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n' ': > "$ST/merged"' > "$ST/on-sleep"
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#5690 the same tree with that library unchanged is still updated past the red" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
 
 # A restart of the helper, or a later run of it, reads that record: one update past a red the pull
 # request did not cause is the most it gets, so the next such red stops as before.

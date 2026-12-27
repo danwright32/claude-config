@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # slack-drafts-only-gate.sh
 # Claude Code PreToolUse(Bash|mcp__.*slack.*|mcp__.*Slack.*) hook: refuse every Slack send or schedule,

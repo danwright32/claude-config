@@ -34,7 +34,7 @@
 3	2	verification-guides/scripts/test_kernel_readings.py
 3	1	coffee-profile/tests/test_analyze.py
 3	18	verification-guides/scripts/test_guide_from_base.py
-4	68	verification-guides/scripts/test_run_session_lifecycle.py
+4	92	verification-guides/scripts/test_run_session_lifecycle.py
 4	44	verification-guides/scripts/test_run_session_cutoff.py
 4	1	verification-guides/scripts/test_run_session_lineage.py
 4	16	verification-guides/scripts/test_egress_refusing.py

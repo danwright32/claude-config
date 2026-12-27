@@ -3262,6 +3262,27 @@ class ScreenshotsSectionTests(unittest.TestCase):
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual((self.section()["written"], self.section()["kind"]), (True, None))
 
+    def test_what_the_write_keeps_is_what_a_record_of_the_run_judges_its_pictures_by(self):
+        due = [s["name"] for s in run_session.shots.required_shots(self.ts.areas_doc(), ["invoices"])
+               if s["side"] == "head"]
+        self.assertTrue(due)
+        run_session.update_receipt(os.path.join(self.home, "receipts", self.ts.RID_H), pictures_due={"invoices": due})
+
+        def judged():
+            return v._pictures(v.load_record(self.ts.RID_H, self.home), self.ts.RID_H, "invoices", {"screenshots": due})
+        pictures, wrong = judged()
+        self.assertEqual((pictures, [kind for kind, _ in wrong]), (None, ["render-pictures-unpublished"]))
+        self.assertIn("run_session.py compare was not run", wrong[0][1])
+        self.gh.edit_fails = "gh: Bad Gateway (HTTP 502)"
+        self.assertEqual(self.run_it()[0], 4)
+        pictures, wrong = judged()
+        self.assertEqual((pictures, [kind for kind, _ in wrong]), (None, ["render-pictures-unpublished"]))
+        self.assertIn("screenshots-body-not-written", wrong[0][1])
+        self.assertIn("HTTP 502", wrong[0][1])
+        self.gh.edit_fails = None
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(judged(), ({"due": len(due), "owed": None}, []))
+
     def test_a_refusal_before_the_edit_is_kept_in_the_receipt_too(self):
         self.gh.pulls = {}
         code, _, err = self.run_it()

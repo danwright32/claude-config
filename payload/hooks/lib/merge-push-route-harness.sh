@@ -3,16 +3,6 @@
 # merge-push-route-harness.sh: the one world the suites of a push that lands another branch on the
 # default branch run in (claude-config#3772).
 #
-# test-merge-push-route.sh held every case of this reading, 3,769 checks, until on 2026-12-04 it took
-# 752 s on GitHub's runners (725 s on this Mac), past the 600 s line the suite cost guard draws at
-# half of run-all-tests.sh's 1,200 second wall limit (claude-config#3575, L315). Its sections are now
-# six suites, dealt by their measured cost: test-merge-push-route.sh itself (the reader's answers),
-# -gates and -gates-front (the rows of every merge gate the hooks block registers), and -zsh,
-# -zsh-gates and -zsh-gates-push (a word only zsh reads in front of a command; the last two hand
-# every merge gate each form of it). Every check is as it was, and a comment saying "above" or
-# "below" means in whichever of the six holds it. The world they all run in, the throwaway
-# repositories and script files and the gates' stand ins, is lib/merge-push-route-harness.sh.
-#
 # Sourced, never run, after the suite has armed its own deadline (lib/suite-deadline.sh) and set
 # HOOK_DIR to the hooks folder. Sourcing it sets WORK, a throwaway folder removed when the suite
 # exits, with this Mac's git settings shut out and the refused sign in ledger kept inside it;
@@ -26,7 +16,9 @@
 # them reads the world those rows always read. mpr_gates makes what a gate is run through: the
 # stand in gh, a scratch home, gate, gate_bare, refused, as_merge and merge_gates, the merge gates
 # listed from the hooks block. mpr_zsh_words, mpr_zsh_forms and mpr_write_quiet_script are lines
-# of test-merge-push-route-zsh.sh, for it, -zsh-gates and -zsh-gates-push. Bodies are not indented, which keeps each
+# of test-merge-push-route-zsh.sh, for it, -zsh-counts, -zsh-gates, -zsh-gates-push,
+# -zsh-gates-words, -zsh-gates-quoted, -zsh-gates-quoted-curl, -zsh-gates-quoted-push and
+# -zsh-gates-untold. Bodies are not indented, which keeps each
 # heredoc's end marker at the left margin, where bash looks for it.
 #
 # USE, in a suite:
@@ -36,13 +28,6 @@
 #   mpr_world; mpr_gates
 #   out="$(gate "$h" "$FEAT" 'git push origin HEAD:main')"
 #   mpr_harness_result   # last: the totals and the SUITE-RESULT line, returning 1 on a failure
-#
-# A row line, a line of the suite's own file that calls pass, a row helper of this file or a
-# function of the suite's own that a check ran inside, must run at least once: mpr_harness_result
-# fails naming each that no check came from, and a suite that ends with success before it fails
-# the same way (claude-config#5120). A row bash could not run counts nothing, so without this the
-# suite read green. A row that legitimately does not run on some machine carries
-# "# row-may-skip: <why>" at the end of its line.
 
 # The files this one sources are named from its own folder, set plainly here, because a reader
 # that follows this file on its own (the Slack drafts gate does, before a suite is run) can name
@@ -57,8 +42,11 @@ case "$MPR_SUITE_SRC" in
   "") MPR_SUITE_FILE="" ;;
   *) MPR_SUITE_FILE="$PWD/$MPR_SUITE_SRC" ;;
 esac
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-push.XXXXXX")"
-WORK="$(cd "$WORK" && pwd -P)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/mt-push.XXXXXX")" && [ -d "$WORK" ] && WORK="$(cd "$WORK" && pwd -P)" && [ -n "$WORK" ] || {
+  echo "FAIL: $(basename "$0"): no scratch folder could be made under ${TMPDIR:-/tmp}, so there is nowhere to work. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 MPR_RESULT_DONE=0
 # A suite that ends with success before mpr_harness_result has rows that never ran, and says
 # nothing of them, so it ends failing and naming them. One that ends failing keeps its own code.
@@ -87,10 +75,6 @@ export GIT_AUTHOR_NAME=suite GIT_AUTHOR_EMAIL=suite@example.invalid GIT_COMMITTE
 
 passed=0
 failed=0
-# Every line of the suite's own file on the call stack of a check, and every function of the
-# suite's own a check ran inside, each once between spaces. A row line is one of the suite's lines
-# that calls pass or a row helper; mpr_harness_result fails on each that is not here
-# (claude-config#5120). A check in a subshell is lost with its count, so its line reads as unrun.
 MPR_RAN=" "
 MPR_ROW_FUNCS=" "
 # The row helpers below, by name, kept here so no command line of this file names them as words.
@@ -101,6 +85,10 @@ mpr__note_row() {
     if [ "${BASH_SOURCE[$j]}" = "$MPR_SUITE_SRC" ]; then
       l="${BASH_LINENO[$((j - 1))]}"
       case "$MPR_RAN" in *" $l "*) ;; *) MPR_RAN="$MPR_RAN$l " ;; esac
+      case "${FUNCNAME[$((j - 1))]}" in
+        pass|fail) ;;
+        *) case "$MPR_ROW_FUNCS" in *" ${FUNCNAME[$((j - 1))]} "*) ;; *) MPR_ROW_FUNCS="$MPR_ROW_FUNCS${FUNCNAME[$((j - 1))]} " ;; esac ;;
+      esac
       if [ "${FUNCNAME[$j]}" != main ]; then
         case "$MPR_ROW_FUNCS" in *" ${FUNCNAME[$j]} "*) ;; *) MPR_ROW_FUNCS="$MPR_ROW_FUNCS${FUNCNAME[$j]} " ;; esac
       fi
@@ -527,9 +515,6 @@ else
 fi
 }
 
-# What the suites of a word only zsh reads in front of a command ask with, moved unchanged from
-# test-merge-push-route-zsh.sh, which calls each where its lines stood: the reader asked through
-# zsh-words.py and ZSH_MODIFIERS, the reader's own list of zsh's precommand modifiers.
 mpr_zsh_words() {
 cat > "$WORK/zsh-words.py" <<'PY'
 import importlib.util, sys
@@ -594,15 +579,16 @@ script "$OWN/quiet.sh" <<'EOF'
 echo nothing lands
 EOF
 }
+mpr_tests_through() {
+  local lib
+  for lib in "$@"; do
+    [ -r "$lib" ] && continue
+    echo "FAIL: $(basename "$MPR_SUITE_SRC"): $lib is missing, and this suite tests it through its harness. Refusing to run."
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1
+  done
+}
 
-# The row lines of the suite's own file, one to a line as "first last text": a code line where pass,
-# a row helper of this file, or a function of the suite's own that a check ran inside stands as a
-# command, read on its code alone (no quoted text, comment or heredoc body), with the lines a
-# trailing backslash or an open quote joins to it. Which lines are code is lib/shell_code_lines.py's
-# answer, the one reader of shell quoting and heredocs (claude-config#2080). A line holding only
-# fail is no row: it is the branch a check takes when it fails. A line marked
-# "# row-may-skip: <why>" is left out, for a row that does not run on some machine. "ERROR" first
-# says the file cannot be read that way: the reader did not load, or a heredoc it cannot vouch for.
 mpr__row_lines() {  # $1 = the suite's file, $2 = the row helpers' names, space separated
 python3 -B -c '
 import re
