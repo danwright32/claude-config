@@ -9601,9 +9601,9 @@ with a stand in that records its folder: the reader must place the merge where e
 or name a change of folder. A form a shell ran its command from that the reader neither
 reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
 row says, where the shells are the versions measured. It also holds the records a gate refuses by
-name, the lines no shell runs and the lines that only look like these forms, the reader's time on
-a text four times as long (fifteen shapes), and each form at `no-verify-gate.sh`,
-`amend-force-push-gate.sh` and every merge gate.
+name, the lines no shell runs and the lines that only look like these forms, the reader's
+processor time on a text four times as long (fifteen shapes), and each form at
+`no-verify-gate.sh`, `amend-force-push-gate.sh` and every merge gate.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
 after, counts only. Over the 140,465 distinct Bash commands in this Mac's transcripts of the last

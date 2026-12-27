@@ -20,14 +20,14 @@ SW="$HOOK_DIR/lib/shell-words.py"
 STAND="$WORK/stand-in"
 mkdir -p "$STAND/bin" "$STAND/where" "$STAND/run/sub"
 cat > "$STAND/bin/gh" <<'EOF'
-#!/bin/sh
+#!/bin/bash
 printf '%s' "${0##*/}" >> "$STAND_IN_LOG"
 for word in "$@"; do printf ' %s' "$word" >> "$STAND_IN_LOG"; done
 printf '\n' >> "$STAND_IN_LOG"
 EOF
 cp "$STAND/bin/gh" "$STAND/bin/git"
 cat > "$STAND/where/gh" <<'EOF'
-#!/bin/sh
+#!/bin/bash
 printf '%s\n' "${PWD##*/}" >> "$STAND_IN_LOG"
 EOF
 chmod +x "$STAND/bin/gh" "$STAND/bin/git" "$STAND/where/gh"
@@ -684,9 +684,9 @@ def least_pair(short_of, long_of, n=3):
 
 def read_time(text):
     def once():
-        t0 = time.perf_counter()
+        t0 = time.process_time()
         sw.read(text)
-        return time.perf_counter() - t0
+        return time.process_time() - t0
     return once
 
 
