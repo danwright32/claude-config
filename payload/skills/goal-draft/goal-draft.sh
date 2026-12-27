@@ -55,19 +55,26 @@ APPROVAL_STEMS = [
 STEM_PREFIXES = ["un", "pre", "re", "auto"]
 APPROVAL_WORDS = ["ok", "oks", "okd", "oked", "o k", "lgtm"]
 PERSON_WORDS = [
-    "i", "we", "my", "our", "ours", "you", "your", "yours", "dan", "dans", "daniel", "daniels",
+    "i", "im", "ive", "me", "my", "we", "weve", "our", "ours",
+    "you", "youre", "youve", "youll", "youd", "your", "yours",
+    "dan", "dans", "daniel", "daniels",
 ]
 GO_AHEAD_PHRASES = [
     "without asking", "without waiting", "without checking",
     "no need to ask", "no need to wait",
     "do not ask", "do not wait", "don t ask", "don t wait", "dont ask", "dont wait",
     "never ask", "never wait",
-    "claude may", "claude can", "sessions may", "sessions can", "agents may", "agents can",
+    "claude may", "claude can", "session may", "session can", "sessions may", "sessions can",
+    "agent may", "agent can", "agents may", "agents can",
     "feel free", "is free to", "are free to", "good to go", "safe to", "yes",
 ]
 PLAIN_SPACES = " \n"
 BLANK_SYMBOL = "\u2800"
-UNREADABLE = "a character that cannot be read plainly (an invisible one, a space that is not a plain space, or a letter from outside the Latin alphabet)"
+LETTERS_WITH_NO_ACCENT_TO_DROP = str.maketrans({
+    "\u0131": "i", "\u00f8": "o", "\u0142": "l", "\u0111": "d", "\u00f0": "d", "\u0127": "h",
+    "\u0167": "t", "\u014b": "n", "\u00fe": "th", "\u00e6": "ae", "\u0153": "oe",
+})
+UNREADABLE = "a character that cannot be read plainly (an invisible one, a space that is not a plain space, or a letter with no plain Latin form)"
 
 
 def any_of(entries):
@@ -89,11 +96,26 @@ def read_plainly(ch):
     return not ch.isalpha() or ord(ch) < 0x250 or 0x1E00 <= ord(ch) <= 0x1EFF
 
 
+def without_marks(title):
+    kept = []
+    for ch in unicodedata.normalize("NFKD", title):
+        if unicodedata.category(ch)[0] != "M":
+            kept.append(ch)
+        elif not unicodedata.combining(ch) and kept and kept[-1].isalpha():
+            return None
+    return "".join(kept)
+
+
 def wording(title):
     if not all(read_plainly(ch) for ch in unicodedata.normalize("NFC", title)):
         return UNREADABLE
-    unmarked = "".join(ch for ch in unicodedata.normalize("NFKD", title) if unicodedata.category(ch)[0] != "M")
-    words = re.sub(r"[^a-z0-9]+", " ", unmarked.casefold()).strip()
+    unmarked = without_marks(title)
+    if unmarked is None:
+        return UNREADABLE
+    plain = unmarked.casefold().translate(LETTERS_WITH_NO_ACCENT_TO_DROP)
+    if any(ch.isalpha() and not ch.isascii() for ch in plain):
+        return UNREADABLE
+    words = re.sub(r"[^a-z0-9]+", " ", plain).strip()
     for label, pattern in LISTS:
         if re.search(pattern, words):
             return label
