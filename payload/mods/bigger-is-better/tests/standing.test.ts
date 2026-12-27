@@ -164,8 +164,8 @@ const review = (decisions: string[]) =>
   reviewLines(tally({ decisions: { state: 'read', texts: [`${decisions.join('\n')}\n`] }, events: MISSING, errors: MISSING }, { pairings: [] }, { now: NOW })).join('\n')
 
 test('the weekly review counts a pick his standing answer made apart from the ones he read', () => {
-  const out = review([...['p1', 'p2', 'p3', 'p4', 'p5'].map(id => picked(id)), picked('s1', { by: 'standing' }), picked('s2', { by: 'standing' })])
-  expect(out).toContain('5 picks. Asked for 0, bigger 5, no bigger version confirmed 0. Followed the recommendation in 5 of 5')
+  const out = review([...['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'].map(id => picked(id)), picked('s1', { by: 'standing' }), picked('s2', { by: 'standing' })])
+  expect(out).toContain('8 picks. Asked for 0, bigger 8, no bigger version confirmed 0. Followed the recommendation in 8 of 8')
   expect(out).toContain('Decided by his standing answer: 2.')
 })
 

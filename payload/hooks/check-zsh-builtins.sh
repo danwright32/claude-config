@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command whose `log`, in command position, would run zsh's own
 # builtin rather than /usr/bin/log (claude-config#2200), and one that assigns path or another name
 # zsh ties to an uppercase twin, which replaces the command search path (claude-config#2347).

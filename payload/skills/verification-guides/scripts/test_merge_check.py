@@ -2984,6 +2984,78 @@ class Screenshots(unittest.TestCase):
         out = self.f.judge()
         self.assertEqual((out["decision"], shot_kinds(out)), ("refuse", ["screenshots-stale"]))
 
+    WHY = "stop exited 1 on a Node module type warning, so no base run was taken"
+
+    def owing(self, **said):
+        owed = dict({"why": self.WHY, "not_listed": [], "published": False}, **said)
+        return dict(record(), pictures={"due": 4, "owed": owed})
+
+    def test_a_record_that_says_pictures_are_owed_is_never_read_as_complete(self):
+        self.f.comments = [comment(self.owing())]
+        for shots_mode, decision in (("warn", "allow"), ("block", "refuse")):
+            with self.subTest(screenshots_mode=shots_mode):
+                self.f.areas = with_screens(areas_doc(), shots_mode=shots_mode)
+                out = self.f.judge()
+                self.assertEqual(kinds(out), [], "the checks all passed, and the pictures are judged apart")
+                self.assertEqual(shot_kinds(out), ["screenshots-missing", "screenshots-owed"])
+                self.assertEqual((out["decision"], out["say"]), (decision, True))
+                self.assertIn(self.WHY, out["text"])
+                self.assertIn(RID, out["text"])
+
+    def test_a_record_that_says_pictures_are_owed_is_said_even_once_the_section_is_written(self):
+        self.f.areas = with_screens(areas_doc(), shots_mode="block")
+        self.publish_block()
+        self.f.comments = [comment(self.owing())]
+        out = self.f.judge()
+        self.assertEqual((out["decision"], shot_kinds(out)), ("refuse", ["screenshots-owed"]))
+        said = out["screenshots"]["problems"][0]
+        self.assertEqual(said["area"], "invoices")
+        self.assertIn("record render", said["message"])
+        self.assertIn("lists every head picture", said["message"])
+        self.assertIn("Where the head run took every one of them and its stop ended clean", said["message"])
+        self.assertIn("a head picture it never took cannot be taken once it has stopped", said["message"])
+        self.assertIn("a new head run", said["message"])
+        self.assertIn("while a run record of this pull request says its pictures are owed", out["text"])
+        self.assertNotIn("until this pull request's body carries its screenshots", out["text"])
+        self.f.comments.append(comment(dict(record(), pictures={"due": 4, "owed": None})))
+        out = self.f.judge()
+        self.assertEqual((out["decision"], out["screenshots"]["problems"], out["say"]), ("allow", [], False))
+
+    def test_a_record_that_names_pictures_it_did_not_list_says_how_many(self):
+        self.f.comments = [comment(self.owing(not_listed=["invoices__list__head__1440__dark.png",
+                                                          "invoices__list__head__1280__dark.png"], published=True))]
+        self.publish_block()
+        said = self.f.judge()["screenshots"]["problems"]
+        self.assertEqual([p["kind"] for p in said], ["screenshots-owed"])
+        self.assertIn("2 of its 4", said[0]["message"])
+
+    def test_the_pictures_override_lifts_a_record_that_says_pictures_are_owed(self):
+        self.f.areas = with_screens(areas_doc(), shots_mode="block")
+        self.f.comments = [comment(self.owing())]
+        self.f.allow_no_screenshots = True
+        out = self.f.judge()
+        self.assertEqual((out["decision"], out["screenshots"]["overridden"]), ("allow", True))
+        self.assertIn(self.WHY, out["text"])
+
+    def test_a_record_that_says_pictures_are_owed_is_said_where_no_area_declares_screens(self):
+        self.f.areas = areas_doc()
+        self.f.comments = [comment(self.owing())]
+        out = self.f.judge()
+        self.assertEqual((out["decision"], shot_kinds(out), out["say"]), ("allow", ["screenshots-owed"], True))
+
+    def test_a_record_from_before_pictures_were_counted_is_judged_as_it_was(self):
+        self.f.areas = with_screens(areas_doc(), shots_mode="block")
+        self.assertNotIn("pictures", record())
+        self.publish_block()
+        out = self.f.judge()
+        self.assertEqual((out["decision"], kinds(out), out["screenshots"]["problems"]), ("allow", [], []))
+
+    def test_a_record_whose_pictures_do_not_read_is_malformed_and_passes_nothing(self):
+        self.publish_block()
+        self.f.comments = [comment(dict(record(), pictures={"due": 4, "owed": "later"}))]
+        out = self.f.judge()
+        self.assertEqual((out["decision"], kinds(out)), ("refuse", ["malformed-record"]))
+
     def test_warn_tally_carries_the_screenshot_kinds(self):
         self.f.areas = with_screens(areas_doc(mode="warn"))
         self.f.judge()

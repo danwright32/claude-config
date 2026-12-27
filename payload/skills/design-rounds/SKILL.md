@@ -485,7 +485,9 @@ So capture the chrome before round one, in the main session (a subagent never dr
 open the product's page at the width the round is drawn at, signed in as the person the screen is
 for, and run `capture-chrome.js` (beside this skill) by whichever route the session's browser tools
 give it. It makes the page one self contained document, every stylesheet, font and image inlined and
-every script taken out, and names anything it could not inline in its first comment.
+every script taken out, and names anything it could not inline in its first comment. That includes a
+style rule the browser reads back with empty values and whose source it could not read or match, which
+is drawn without those values, often a border (claude-config#5754).
 
 **First, read the page's content security policy and pass it as `csp`** (claude-config#2894). The
 capture reads fonts, images and the page's own markup with `fetch`, which the policy governs, and a read

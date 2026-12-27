@@ -43,7 +43,7 @@ import { cutCall } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_TOOL } from './offer.ts'
 import { RELEASE_TOOL, scopeSays } from './owed.ts'
-import { CLAIM_TOOL, EXEMPT_TOOL, passFor, subjectAt, type Subject } from './passes.ts'
+import { CLAIM_TOOL, EXEMPT_TOOL, PASS_IDLE_DAYS, passFor, subjectAt, type Subject, type Unpassed } from './passes.ts'
 import { event, headlessOf, newlyGone, type GoneList } from './records.ts'
 import { OFF_ENV } from './review.ts'
 import { fault, step } from './step.ts'
@@ -58,7 +58,7 @@ export const WRITES: ReadonlySet<string> = new Set(['Edit', 'Write', 'NotebookEd
 
 // `push-unpassed` holds a push and names no file. `built` says whether the store holds that an
 // agent's change was let through in the checkout it pushes from.
-type Why = 'no-pass' | 'pass-ended' | 'not-docs' | 'push-unpassed'
+type Why = Unpassed | 'not-docs' | 'push-unpassed'
 type Hold = { subject: Subject; file: string; why: Why; built?: boolean }
 
 const toolOf = (e: unknown): string => {
@@ -122,6 +122,7 @@ const HELD_IS: Record<Why, (hold: Hold) => string> = {
   'no-pass': h => `${h.file} is in ${h.subject.shown}, which has no pass`,
   // A pass ends at its pull request's merge, and one written for an exempt pairing once the pairing leaves the file.
   'pass-ended': h => `${h.file} is in ${h.subject.shown}, whose pass has ended (its pull request merged, or its pairing is no longer exempt), so a change there now is a new job`,
+  'pass-idle': h => `${h.file} is in ${h.subject.shown}, whose pass ended after ${PASS_IDLE_DAYS} days without use, so a change there now is a new job`,
   'not-docs': h => `${h.file} is in ${h.subject.shown}, which is exempt for notes or docs only, and this file is neither`,
   'push-unpassed': h =>
     h.built === true
@@ -131,6 +132,7 @@ const HELD_IS: Record<Why, (hold: Hold) => string> = {
 const CARD_IS: Record<Why, (hold: Hold) => string> = {
   'no-pass': h => `This would change ${h.file}, and ${h.subject.shown} has no pass.`,
   'pass-ended': h => `This would change ${h.file}, and the pass of ${h.subject.shown} has ended.`,
+  'pass-idle': h => `This would change ${h.file}, and the pass of ${h.subject.shown} ended after ${PASS_IDLE_DAYS} days without use.`,
   'not-docs': h => `This would change ${h.file}, and ${h.subject.shown} is exempt for notes or docs only.`,
   'push-unpassed': h => `This would push what was built in ${h.subject.shown}, which has no pass.`,
 }

@@ -64,7 +64,8 @@
 #                             to 8, then two thirds of them, #2548)
 #   HOOK_TESTS_CORES          the core count that default is derived from (default: this machine's)
 #   HOOK_TESTS_SLOTS          set BY this script FOR each suite: its share of that budget
-#   HOOK_TESTS_TIMINGS        where each suite's ranked time, check count and share are kept between runs.
+#   HOOK_TESTS_TIMINGS        where each suite's ranked time, check count, share and unmeasured
+#                             parts are kept between runs.
 #                             Empty turns the record off entirely: nothing is read, nothing written.
 #   HOOK_TESTS_FLAKY_OUTPUT   where the first, failing run of a suite marked FLAKY is kept, its
 #                             path named on the FAIL line (default
@@ -804,86 +805,22 @@ suite_key(){   # suite_key <suite path> -> the record's file name, or nothing
   printf '%s' "${_sk#"$root"/}" | sed 's/%/%25/g; s#/#%2F#g'
 }
 
-# What that suite's record holds (its ranked figure, check count and share), or NOTHING for each
-# part that is missing or unreadable. A record that is not a whole number of seconds
-# is treated as no record rather than guessed at as a number: the store is a cache, and a corrupt
-# entry there is not a reason to refuse to run the tests. Falling back is safe here in a way it
-# usually is not, because the only thing the record decides is the launch ORDER, and being wrong
-# about that costs wall clock and nothing else.
-# A record is `<seconds>`, `<seconds> <checks>` or `<seconds> <checks> <share>`, the last being
-# what every run writes since #3388 (below). It was seconds alone until #219 needed a second
-# perishable number about the same suite, and one record with two fields is the answer rather than
-# a second store: the two facts are written by the same run, read by the same reader, and switched
-# off by the same empty HOOK_TESTS_TIMINGS. A second store would be a second absence to announce
-# and a second thing to key correctly (L15).
-#
-# Every record on disk the day this ships holds seconds alone, so the second field is OPTIONAL on
-# the way in and the first is read the same way either way. A reader of one field that refused a
-# record carrying two would have turned the next run into a cold start (L255).
-#
-# The third field is the SHARE the first was measured at, the slots that suite was granted
-# (claude-config#3388), and the first is no longer simply the last wall clock: it is the time at the
-# smallest share the suite has been measured at, kept within what later runs prove. Lane 1 grants
-# the largest share, and a suite that divides its own work by it finishes there in a fraction of its
-# time anywhere else: the sync suite took about 7 minutes in lane 1 and 23 to 27 outside it on the
-# 18 core Mac. Recording the last wall clock alone gave that suite lane 1 on every other run, because
-# each run that gave it the lane recorded it as quick (nine runs in a row on 2026-11-20 and 21, #2589).
-# A record without the third field says nothing about its share and is replaced by the next
-# measurement, the way every record was before. See rank_figure below for the rule.
-suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and _rec_share, each a whole number or empty
-  _rec_sec=""; _rec_checks=""; _rec_share=""
+suite_record(){
+  _rec_sec=""; _rec_checks=""; _rec_share=""; _rec_parts=""
   [ -n "$TIMINGS" ] || return 0
   _sr_k="$(suite_key "$1")"
   [ -n "$_sr_k" ] && [ -f "$TIMINGS/$_sr_k" ] || return 0
-  _sr_1=""; _sr_2=""; _sr_3=""
-  IFS=' ' read -r _sr_1 _sr_2 _sr_3 _sr_rest < "$TIMINGS/$_sr_k" 2>/dev/null || [ -n "$_sr_1" ] || return 0
+  _sr_1=""; _sr_2=""; _sr_3=""; _sr_4=""
+  IFS=' ' read -r _sr_1 _sr_2 _sr_3 _sr_4 _sr_rest < "$TIMINGS/$_sr_k" 2>/dev/null || [ -n "$_sr_1" ] || return 0
   case "$_sr_1" in ''|*[!0-9]*) ;; *) _rec_sec="$_sr_1" ;; esac
   case "$_sr_2" in ''|*[!0-9]*) ;; *) _rec_checks="$_sr_2" ;; esac
   # A share is at least one slot, so a zero there, however written, is as unreadable as a word (L50).
   if _sr_wn="$(whole_above_zero "$_sr_3")"; then _rec_share="$_sr_wn"; fi
+  case "$_sr_4" in -) ;; ''|*[!0-9,]*) _rec_parts="?" ;; *) _rec_parts="$_sr_4" ;; esac
 }
 
 
-# The figure a suite is ranked by after a run, from what its record held and what this run
-# measured (claude-config#3388). Prints `<seconds> <share>`.
-#
-# A measurement is whole seconds read off the clock at each end of the suite's run, so a reading of
-# R says only that the suite took more than R - 1 seconds and less than R + 1 (claude-config#4116).
-# A suite taking 1.0 to 1.9 seconds reads 1 or 2 by where a second boundary falls, and one at 0.0 to
-# 0.9 reads 0 or 1. Every bound below uses the reading as that range and nothing finer.
-#
-# A measurement at a share no larger than the figure's replaces it, as does any measurement when
-# there is no figure or nothing says what share the figure was measured at: it is the closer
-# description of what the suite costs in an ordinary lane, which is the question the launch order
-# asks (which suite becomes the tail of the run if it does NOT get lane 1). Except that a reading
-# within one second of the figure leaves the seconds alone, and only takes the smaller share: such a
-# reading is the same time read off a whole second clock, and replacing the figure with it moved a
-# suite of one to two seconds across the quick suites on about one run in two (20 and 19 of 39 pairs
-# of runs back to back, measured 2026-12-01 and 2026-12-03 for #4116). So a figure moves only on a reading two
-# seconds or more away from it.
-#
-# A measurement at a LARGER share cannot replace it, because it describes a suite given more of the
-# machine. It is still evidence, within two bounds that need no model of how a suite divides its
-# work. More slots never make a suite slower, so the figure is at least what the suite was just
-# measured to take, which is more than one second less than it read; and s slots cannot make it more
-# than s/r times quicker than r slots, so the figure is at most the new seconds times new share over
-# the figure's share, from one second more than it read. The floor raises a suite that got slower; the
-# ceiling brings down a suite that got quicker while lane 1 kept it from being measured anywhere
-# else, which would otherwise keep lane 1 for good on a figure from before it changed. Within one
-# second of the figure neither bound can move it, the same hold as above.
-#
-# What this never records: a suite whose time stays within one second either side of its figure,
-# so a change of up to just under two seconds (from one second below the figure to one second above
-# it) can stand unrecorded for good. That is the clock's own error on every reading, so no reading
-# could tell it from no change. A change past that is recorded on the first run that reads two
-# seconds away, and once the time is two seconds past the figure every run reads that far. The
-# figure decides only the launch order and the deal into CI parts; the run's printed times and the
-# cost ceiling read this run's own wall clock (wall_now), so a held figure never hides a slow run.
-#
-# On the 18 core Mac at a budget of 12, lane 1 is 6 slots: the sync suite's 7 minutes there bound
-# its one slot figure between 7 and 42 minutes, and its 23 to 27 minutes at one slot (both measured
-# 2026-11-20 and 2026-11-21, #2589) sit well inside, so an unchanged tree never moves it.
-rank_figure(){   # rank_figure <old seconds> <old share> <new seconds> <new share> -> "<seconds> <share>"
+rank_figure(){
   local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi _lo
   if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ]; then
     printf '%s %s' "$_ns" "$_nsh"
@@ -1094,6 +1031,25 @@ suite_output_clean(){   # suite_output_clean <a suite's output> -> 0 when clean
   [ -n "$r" ] || return 0
   f="${r#*failed=}"
   [ "$f" -eq 0 ]
+}
+
+suite_part_marks(){
+  local _pm_part
+  case "$1" in *SUITE-PART-UNMEASURED*) ;; *) return 0 ;; esac
+  suite_unmeasured_parts "$1" \
+    | sed -E -e 's#(/private)?/(tmp|var/folders)/[^[:space:],:;]*#P#g' -e 's/(^|[^0-9A-Za-z])[0-9a-f]{7,40}([^0-9A-Za-z]|$)/\1H\2/g' -e 's/([^#0-9.])[0-9][0-9.]*/\1N/g' \
+    | sort -u | while IFS= read -r _pm_part; do
+    printf '%s\n' "$_pm_part" | cksum
+  done | awk '{ printf "%s%s", sep, $1; sep = "," }'
+}
+
+suite_ran_as_recorded(){
+  local output="$1" exit_code="$2" marks="$3" recorded_marks="$4" _ar_mark
+  [ "$exit_code" = 0 ] && suite_output_clean "$output" || return 1
+  [ "$recorded_marks" != "?" ] || return 0
+  for _ar_mark in ${marks//,/ }; do
+    case ",$recorded_marks," in *",$_ar_mark,"*) ;; *) return 1 ;; esac
+  done
 }
 
 # Who holds the lock a run was refused, or nothing when it was not refused (claude-config#1083,
@@ -1742,12 +1698,6 @@ if [ "$ran" -gt 0 ]; then
   #
   # Nothing here learns WHICH suite is slow from a list anybody maintains. The record is written
   # by the run itself, at the bottom of this file, from the clock (L96).
-  #
-  # What it ranks by is each suite's time at the smallest share it has been measured at, never the
-  # last wall clock alone (claude-config#3388, rank_figure). Lane 1's grant makes a suite that
-  # divides its work by its share look quick, and ranking by that time gave the sync suite lane 1 on
-  # every other run, which cost about 5 minutes of every other run at a budget of 12 (measured
-  # 2026-11-20 and 2026-11-21, #2589).
   # THE LIVE SPOOL, before anything runs. No suite may write into Dan's real
   # store of subagent findings, and for weeks one did: test-blank-check-cost.sh
   # sourced the spool library and only then set the override, so the location had
@@ -2143,36 +2093,32 @@ LAUNCH
   # records are looked up by the paths of the suites this run actually found, and a run over ONE
   # named directory legitimately mentions almost none of them. Deleting whatever a run did not
   # mention would turn every narrow run into a purge of everything else (L211).
-  # What this run ran, and what the LAST one ran, both read before a single record is rewritten
-  # (claude-config#219). The order matters and is the whole of it: the write below replaces the
-  # record this comparison is against, so reading afterwards would compare every suite with itself
-  # and no drop could ever be seen (L105).
-  #
-  # And from the same read, the figure each suite will be ranked by from now on (claude-config#3388):
-  # rank_figure of its record and this run's measurement for a suite whose run counts (it measured a
-  # whole number of seconds and left a result line, the same test the writer below applies), or the
-  # figure its record already holds for one that does not. Worked out whether or not the store is
-  # on, because the check further down that names a wrong lead asks the same question the launch
-  # order does and must get the same answer (L261).
   # wall_now is the wall clock THIS run read for the suite, and nothing else: the only figure the
   # cost ceiling below may judge (claude-config#3575). Not rank_now, which rank_figure may keep
   # above the reading when the record names a smaller share: right for the launch order, and not
   # what the suite took. Empty where this run read no time.
-  now_checks=(); prev_checks=(); rank_now=(); rank_share=(); wall_now=()
+  now_checks=(); prev_checks=(); kept_checks=(); kept_parts=(); rank_now=(); rank_share=(); wall_now=()
   _ci=0
   for suite in ${suites[@]+"${suites[@]}"}; do
-    now_checks[$_ci]="$(suite_result_checks "$(cat "$WORK/$_ci.out" 2>/dev/null)")"
+    _ci_out="$(cat "$WORK/$_ci.out" 2>/dev/null)"
+    now_checks[$_ci]="$(suite_result_checks "$_ci_out")"
     suite_record "$suite"
     # Empty, never zero, for a first run, a new suite and a record from before #219: a suite
     # compared against a stored zero has dropped nothing, so a zero here would hide the one case
     # the comparison exists to catch (L90, L98).
     prev_checks[$_ci]="$_rec_checks"
+    kept_checks[$_ci]="${now_checks[$_ci]}"; kept_parts[$_ci]="$(suite_part_marks "$_ci_out")"
     rank_now[$_ci]="$_rec_sec"; rank_share[$_ci]="$_rec_share"
     _rn_sec="$(cat "$WORK/$_ci.sec" 2>/dev/null)"
     case "$_rn_sec:${now_checks[$_ci]}" in
       *[!0-9:]*|:*|*:) ;;
       *)
-        _rn_fig="$(rank_figure "$_rec_sec" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
+        _rn_old="$_rec_sec"
+        if [ -n "$_rec_checks" ] && [ "${now_checks[$_ci]}" -lt "$_rec_checks" ]; then
+          if suite_ran_as_recorded "$_ci_out" "$(cat "$WORK/$_ci.rc" 2>/dev/null)" "${kept_parts[$_ci]}" "$_rec_parts"; then _rn_old=""
+          else kept_checks[$_ci]="$_rec_checks"; kept_parts[$_ci]="$_rec_parts"; fi
+        fi
+        _rn_fig="$(rank_figure "$_rn_old" "$_rec_share" "$_rn_sec" "${share_of[$_ci]:-}")"
         rank_now[$_ci]="${_rn_fig%% *}"; rank_share[$_ci]="${_rn_fig#* }"; wall_now[$_ci]="$_rn_sec" ;;
     esac
     _ci=$((_ci + 1))
@@ -2191,8 +2137,8 @@ LAUNCH
         # (it was killed, it refused, it comes from outside this repo) records its seconds alone
         # rather than a fabricated zero, so the next run reads no count for it and says it had
         # none, instead of reporting that everything it had is gone (L90).
-        _rc="${now_checks[$_ri]:-}"
-        _rf="${rank_now[$_ri]:-}"; _rs="${rank_share[$_ri]:-}"
+        _rc="${kept_checks[$_ri]:-}"
+        _rf="${rank_now[$_ri]:-}"; _rs="${rank_share[$_ri]:-}"; _rp="${kept_parts[$_ri]:-}"
         _ri=$((_ri + 1))
         [ -n "$_rk" ] || continue
         case "$_rv" in ''|*[!0-9]*) continue ;; esac
@@ -2213,11 +2159,9 @@ LAUNCH
         # did the work is a better answer than none, and being wrong about launch order costs wall
         # clock and nothing else.
         case "$_rc" in ''|*[!0-9]*) continue ;; esac
-        # The figure worked out above and the share it stands for, never this run's wall clock
-        # alone (claude-config#3388). A share nobody recorded leaves the record at two fields,
-        # which the next run reads as a figure of unknown share and replaces.
         case "$_rf" in ''|*[!0-9]*) _rf="$_rv"; _rs="" ;; esac
         case "$_rs" in ''|*[!0-9]*) _rline="$_rf $_rc" ;; *) _rline="$_rf $_rc $_rs" ;; esac
+        [ "$_rp" = "?" ] || _rline="$_rf $_rc ${_rs:--} ${_rp:--}"
         _rt="$TIMINGS/.writing.$$.$_rk"
         if printf '%s\n' "$_rline" > "$_rt" 2>/dev/null && mv -f "$_rt" "$TIMINGS/$_rk" 2>/dev/null; then
           :
@@ -2252,11 +2196,6 @@ fi
 # off, unwritable, or absent for a suite that lives outside the repo and has no key. The store also
 # keeps records for suites that no longer exist, deliberately unpruned, so a summary fed from it
 # would name suites this run never found.
-# How many suites this run could compare against the last one (claude-config#219). Said out loud
-# for the same reason the launch order's rule is: a run that compared NOTHING prints exactly the
-# silence of a run in which nothing dropped, and the silence is the entire signal here (L98). A
-# first run, a store switched off, a store nobody could write and a suite added today all reach
-# this line as a smaller number rather than as no line at all.
 if [ "$ran" -gt 0 ]; then
   _cmp=0
   _ci=0
@@ -2266,7 +2205,7 @@ if [ "$ran" -gt 0 ]; then
     fi
     _ci=$((_ci + 1))
   done
-  echo "run-all-tests: check counts compared against the last run for $_cmp of $ran suite(s)"
+  echo "run-all-tests: check counts compared against their records for $_cmp of $ran suite(s)"
 fi
 
 slow_profile=""
@@ -2733,7 +2672,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
         printf '          note: ...and %s more line(s) this suite marked, not shown\n' "$(( n_notes - SUITE_NOTE_MAX ))"
       fi
     fi
-    # Fewer checks than last time, said where the verdict is read (claude-config#219). Under both
+    # Under both
     # branches, because a suite can lose checks and go red in the same change and the drop is then
     # the more useful half of the two.
     #
@@ -2748,7 +2687,7 @@ run-all-tests: this suite left no exit status, so it was killed or never started
     _pc="${prev_checks[$((idx - 1))]:-}"
     _nc="${now_checks[$((idx - 1))]:-}"
     if [ -n "$_pc" ] && [ -n "$_nc" ] && [ "$_nc" -lt "$_pc" ]; then
-      printf '          %s ran fewer checks than the last run: %s now, %s then. Deliberate, or did it finish early?\n' \
+      printf '          %s ran fewer checks than its record: %s now, %s then. Deliberate, or did it finish early?\n' \
         "$name" "$_nc" "$_pc"
     fi
 done
@@ -2791,7 +2730,7 @@ if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
     _li=$((_li + 1))
   done
   if [ -n "$_lead_first" ] && [ -n "$_lead_slowest" ] && [ "$_lead_first" != "$_lead_slowest" ]; then
-    echo "run-all-tests: the suite launched first is not the one that costs the most: it led with $_lead_first and $_lead_slowest costs more (${_lead_top}s against ${_lead_fig}s, each at the smallest share it has been measured at)."
+    echo "run-all-tests: the suite launched first is not the one that costs the most: it led with $_lead_first and $_lead_slowest costs more (${_lead_top}s against ${_lead_fig}s, each the figure it is ranked by)."
     echo "  Lane 1 carries the largest share of the budget and is whatever launches first, so this run spent the machine on the wrong suite."
     echo "  The order comes from $TIMINGS. A record there that measured a refusal rather than a run is how this happens (#229)."
   fi

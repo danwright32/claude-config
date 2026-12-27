@@ -1,4 +1,5 @@
-// The board helper's entry point: `node bin/board.ts --out <board.json> --board-version <n> --repo <owner/name>`.
+// The board helper's entry point: `node bin/board.ts --out <board.json> --board-version <n> --repo <owner/name>`,
+// with `--rename <account key> --name <new name>` or `--delete <account key>` for a change to save first.
 // It builds the real collaborators (gh through a child process, the disk, the clock, mod-kit's
 // readAccount) and runs one figures run of bin/board-core.ts, which takes every one of them.
 //
@@ -15,6 +16,9 @@
 //   4  refused: this node cannot run TypeScript
 //   5  refused: started by a test runner. Loaded by another module rather than run, it throws on
 //      loading instead, so it never sets the exit code of the process that loaded it.
+//   6  the rename or delete asked for was not saved, and nothing was changed
+//   7  the new name looks like an email address, so nothing was changed
+//   8  the rename or delete was saved, and the board could not be written
 
 const MIN_NODE = '22.18'
 const write = text => process.stderr.write(`board helper: ${text}\n`)
@@ -54,17 +58,32 @@ if (typeof module === 'undefined' || typeof require === 'undefined' || require.m
   throw new Error('board helper: it was loaded by another module rather than run, and only a run builds the real collaborators; a test passes its own to bin/board-core.ts')
 }
 
+const REQUIRED = ['out', 'board-version', 'repo']
+const EDITS = ['rename', 'name', 'delete']
+const ACCOUNT_KEY = /^[0-9a-f]{16}$/
+
+const editOf = given => {
+  const asked = EDITS.filter(name => given[name] !== undefined).join(' ')
+  if (asked === '') return undefined
+  if (asked !== 'rename name' && asked !== 'delete') return 'a run takes one change: --rename <account key> --name <new name>, or --delete <account key>'
+  const key = asked === 'delete' ? given.delete : given.rename
+  if (!ACCOUNT_KEY.test(key)) return `${JSON.stringify(key)} is not an account's key`
+  return asked === 'delete' ? { kind: 'delete', key } : { kind: 'rename', key, name: given.name }
+}
+
 const argsOf = argv => {
   const out = {}
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i]
     const value = argv[i + 1]
-    if (!['--out', '--board-version', '--repo'].includes(flag) || value === undefined || flag.slice(2) in out) return `the arguments ${JSON.stringify(argv)} are not --out <path> --board-version <n> --repo <owner/name>`
+    if (!flag.startsWith('--') || ![...REQUIRED, ...EDITS].includes(flag.slice(2)) || value === undefined || flag.slice(2) in out) return `the arguments ${JSON.stringify(argv)} are not --out <path> --board-version <n> --repo <owner/name>, with --rename <account key> --name <new name> or --delete <account key> for a change`
     out[flag.slice(2)] = value
   }
   if (!out.out || !out['board-version'] || !out.repo) return 'each of --out, --board-version and --repo is needed'
   if (!out.out.startsWith('/')) return `--out ${out.out} is not an absolute path`
-  return { out: out.out, version: Number(out['board-version']), repo: out.repo }
+  const edit = editOf(out)
+  if (typeof edit === 'string') return edit
+  return { out: out.out, version: Number(out['board-version']), repo: out.repo, ...(edit ? { edit } : {}) }
 }
 
 const main = async () => {
@@ -138,7 +157,12 @@ const main = async () => {
       write: (p, text) => fs.writeFile(p, text, 'utf8'),
       rename: (from, to) => fs.rename(from, to),
       remove: p => fs.rm(p, { force: true }),
-      list: dir => fs.readdir(dir),
+      list: dir =>
+        fs.readdir(dir).catch(err => {
+          if (err && err.code === 'ENOENT') return []
+          throw err
+        }),
+      modifiedAt: p => fs.stat(p).then(st => st.mtimeMs, () => undefined),
     },
     account: () =>
       readAccount(
@@ -167,7 +191,11 @@ const main = async () => {
     return 2
   }
   for (const p of outcome.problems) say(`${p.kind}${p.mac ? ` (${p.mac})` : ''}: ${p.why}`)
-  if (!outcome.wrote) return 1
+  if (outcome.edit && !outcome.edit.saved) {
+    say(`the change was not saved: ${outcome.edit.why}`)
+    return outcome.edit.refused === 'email' ? 7 : 6
+  }
+  if (!outcome.wrote) return outcome.edit ? 8 : 1
   return outcome.problems.length ? 3 : 0
 }
 

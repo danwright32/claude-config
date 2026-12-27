@@ -25,6 +25,7 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOKS="$DIR/../payload/hooks"
 LIB="$HOOKS/lib/suite-isolation.sh"
+. "$HOOKS/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing, so no wait here would have a ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$DIR/suite-home-writes.sh"
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.suiteiso.XXXXXXXX")" || W=""
@@ -83,6 +84,23 @@ bc_seen="$(env "${unsets[@]}" PYTHONDONTWRITEBYTECODE= HOME="$W/home1" SUITE_WAL
   suite_deadline_arm || exit 8
   python3 -c "import sys; print(sys.flags.dont_write_bytecode)"' _ "$HOOKS")"
 eq "arming on its own turns bytecode off for what the suite runs" 1 "$bc_seen"
+mkdir -p "$W/timed/hooks/lib"
+python3 -B "$HOOKS/lib/install-hook-libs.py" "$HOOKS/lib" "$W/timed/hooks/lib" hook-time.sh hook-time.pl > /dev/null \
+  || bad "the hook time recorder could not be installed beside the stand in hooks"
+printf '%s\n' '{"hooks": {}}' > "$W/timed/settings.json"
+for n in armed-hook.sh control-hook.sh; do
+  printf '%s\n' '#!/bin/bash' '. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh"' > "$W/timed/hooks/$n"
+done
+env "${unsets[@]}" -u HOOK_TIME_OFF HOME="$W/home1" SUITE_WALL_TIMEOUT=0 bash -c '
+  . "$1/lib/suite-deadline.sh" || exit 9
+  suite_deadline_arm || exit 8
+  bash "$2/hooks/armed-hook.sh"' _ "$HOOKS" "$W/timed"; armed_rc=$?
+eq "the armed suite's hook ran, so its missing line is one not recorded (#5688)" 0 "$armed_rc"
+env -u HOOK_TIME_OFF -u HOOK_TESTS_RUNNING bash "$W/timed/hooks/control-hook.sh"
+hang_wait 'grep -q "	control-hook[.]sh	" "$W/timed/state/hook-times.tsv" 2>/dev/null'
+eq "control: a hook run with nothing armed records its time (#5688)" 1 "$(grep -c '	control-hook[.]sh	' "$W/timed/state/hook-times.tsv" 2>/dev/null)"
+window_wait 1 'grep -q "	armed-hook[.]sh	" "$W/timed/state/hook-times.tsv"'; armed_seen=$?
+if [ "$armed_seen" = 1 ]; then ok; else bad "a hook an armed suite ran was added to the hook times (#5688)"; fi
 
 # A seam the suite or the runner already set wins, and a fully set environment makes no folder.
 kept="$(env "${unsets[@]}" HOME="$W/home1" SUITE_WALL_TIMEOUT=0 WRAPPED_REFUSAL_LEDGER_DIR="$W/mine" bash -c '
@@ -277,8 +295,6 @@ says "and says the seams to clear are unknown" "the seams to clear are unknown" 
 eq "the refusals never wrote under the HOME they were started with" "" "$(find "$W/realhome" -mindepth 1 2>/dev/null)"
 
 # ---- 5. the folder goes with the suite ----
-# Last, after every fixture that sources a path through an argument, since the waits below go
-# through lib/hang-wait.sh, whose eval the Slack drafts gate cannot follow past.
 # The folder goes with the suite that made it (claude-config#3253). On 2026-11-19 this Mac's temp
 # folder held 1,687 of them, all empty, because nothing removed one but claude-sync's daily sweep of
 # scratch four hours old: one section of test-claude-sync.sh run on its own, passing, left one. So
@@ -292,8 +308,6 @@ iso_suite(){ # iso_suite <temp folder> <deadline seconds, 0 for none> <body>
     '"$3" _ "$HOOKS" "$W"
 }
 isos(){ find "$1" -maxdepth 1 -name 'claude-sync-suite-work.isolated.*' 2>/dev/null; }
-# Waits on the folder itself, with the one ceiling only a hang reaches (lib/hang-wait.sh, L290).
-. "$HOOKS/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 gone(){ hang_wait "[ -z \"\$(isos '$1')\" ]" 0.2; }
 ended(){ # ended <description> <name>: the suite recorded the folder it made, and that folder went
   local made; made="$(cat "$W/made-$2" 2>/dev/null)"
