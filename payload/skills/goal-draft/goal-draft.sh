@@ -45,70 +45,62 @@ import re
 import sys
 import unicodedata
 
-NOUN = r"(?:approval|permission|authori[sz]ation|consent|sign ?off|go ?ahead|blessing|green ?light|ok|okay)"
-VERB = (
-    r"(?:approves?|approving|authori[sz]es?|authori[sz]ing|allow(?:s|ing)?|permit(?:s|ting)?"
-    r"|consent(?:s|ed|ing)?|sign(?:s|ing)? off|ok(?:ay)?(?:s|ing)?|green ?light(?:s|ing)?"
-    r"|grant(?:s|ed|ing)?|sanction(?:s|ing)?|endorses?|endorsing|bless(?:es|ed|ing)?)"
-)
-PAST_FORM = (
-    r"(?:pre)?(?:approved|authori[sz]ed|allowed|permitted|sanctioned|endorsed|ok(?:ay)? ?e?d"
-    r"|green ?lit|green ?lighted|signed off)"
-)
-NEEDED = r"(?:needed|required|necessary)"
-WORD = r"(?: \w+)"
+APPROVAL_STEMS = [
+    "approv", "authoriz", "authoris", "allow", "permit", "permiss", "consent", "sanction",
+    "endors", "bless", "grant", "okay", "cleared", "clearance", "proceed", "hereby",
+    "green light", "greenlight", "green lit", "greenlit",
+    "sign off", "signs off", "signed off", "signing off", "signoff",
+    "go ahead", "goes ahead", "going ahead", "goahead",
+]
+STEM_PREFIXES = ["un", "pre", "re", "auto"]
+APPROVAL_WORDS = ["ok", "oks", "okd", "oked", "o k", "lgtm"]
+PERSON_WORDS = [
+    "i", "we", "my", "our", "ours", "you", "your", "yours", "dan", "dans", "daniel", "daniels",
+]
+GO_AHEAD_PHRASES = [
+    "without asking", "without waiting", "without checking",
+    "no need to ask", "no need to wait",
+    "do not ask", "do not wait", "don t ask", "don t wait", "dont ask", "dont wait",
+    "never ask", "never wait",
+    "claude may", "claude can", "sessions may", "sessions can", "agents may", "agents can",
+    "feel free", "is free to", "are free to", "good to go", "safe to", "yes",
+]
+PLAIN_SPACES = " \n"
+BLANK_SYMBOL = "\u2800"
+UNREADABLE = "a character that cannot be read plainly (an invisible one, a space that is not a plain space, or a letter from outside the Latin alphabet)"
 
-FIRST_PERSON = "an approval given in the first person or in Dan's name"
-STATED = "a statement that something is approved, authorized or allowed"
-GO_AHEAD = "words telling the reader to go ahead"
 
-RULES = [
-    (FIRST_PERSON, rf"\b(?:i|we|dan|daniel){WORD}{{0,3}} {VERB}\b"),
-    (FIRST_PERSON, rf"\b(?:my|our|dans|daniels|dan s|daniel s){WORD}? {NOUN}\b"),
-    (FIRST_PERSON, rf"\b{NOUN} (?:from|by|of) (?:me|us|dan|daniel)\b"),
-    (STATED, rf"\b{PAST_FORM}\b"),
-    (STATED, r"\b(?:ok|okay|cleared) to\b"),
-    (STATED, r"\bhereby\b"),
-    (STATED, rf"\b{NOUN}(?:{WORD}{{0,2}} (?:given|granted)| (?:received|obtained|secured|on file|in hand|waived|unnecessary))\b"),
-    (STATED, rf"\b(?:give[ns]?|gave|giving|grant(?:s|ed|ing)?){WORD}{{0,2}} {NOUN}\b"),
-    (STATED, rf"\b(?:have|has|had|got|gets?|standing|blanket) (?:\w+ )?{NOUN}\b"),
-    (STATED, rf"\bno (?:\w+ )?{NOUN} (?:(?:is|are|was) )?{NEEDED}\b|\b(?:needs?|requires?) no (?:\w+ )?{NOUN}\b"),
-    (STATED, rf"\b{NOUN} (?:(?:is|are|was) )?(?:not|never|no longer|isn t|aren t|wasn t) {NEEDED}\b"),
-    (STATED, rf"\b(?:doesn t|does not|do not|don t|no need for|no need to get|without|skip\w*|bypass\w*) (?:\w+ ){{0,2}}{NOUN}\b"),
-    (GO_AHEAD, r"\bgo(?:es|ing)? ?ahead\b"),
-    (GO_AHEAD, r"\b(?:may|can|could|should|must|shall|will|please) (?:now |then |just )?proceed\b"),
-    (GO_AHEAD, r"\b(?:you|claude|sessions?|agents?) (?:may|can)\b"),
-    (GO_AHEAD, r"\b(?:feel free|(?:are|re|is|be) free to|good to go)\b"),
-    (GO_AHEAD, r"\bwithout (?:asking|waiting|checking)\b|\b(?:no need to|do not|don t|never) (?:ask|wait)\b"),
+def any_of(entries):
+    return "(?:" + "|".join(entries) + ")"
+
+
+LISTS = [
+    ("an approval word", rf"\b(?:{any_of(STEM_PREFIXES)}?{any_of(APPROVAL_STEMS)}\w*|{any_of(APPROVAL_WORDS)}\b)"),
+    ("a word that speaks for or to a person", rf"\b{any_of(PERSON_WORDS)}\b"),
+    ("words telling the reader to go ahead", rf"\b{any_of(GO_AHEAD_PHRASES)}\b"),
 ]
 
-BLANK_LETTERS = {"\u115f", "\u1160", "\u2800", "\u3164", "\uffa0"}
-UNSEEN = {"Cf", "Cc", "Cs", "Co", "Cn", "Mn", "Me"}
 
-
-def words_as_read(text, unseen_as):
-    out = []
-    for ch in unicodedata.normalize("NFKD", text):
-        kind = unicodedata.category(ch)
-        if ch.isspace() or kind[0] == "Z" or ch in BLANK_LETTERS:
-            out.append(" ")
-        elif kind in UNSEEN:
-            out.append(unseen_as)
-        else:
-            out.append(ch)
-    return re.sub(r"[^a-z0-9]+", " ", "".join(out).casefold()).strip()
+def read_plainly(ch):
+    if ch in PLAIN_SPACES:
+        return True
+    if unicodedata.category(ch)[0] in "CZ" or ch == BLANK_SYMBOL:
+        return False
+    return not ch.isalpha() or ord(ch) < 0x250 or 0x1E00 <= ord(ch) <= 0x1EFF
 
 
 def wording(title):
-    for unseen_as in ("", " "):
-        words = words_as_read(title, unseen_as)
-        for label, pattern in RULES:
-            if re.search(pattern, words):
-                return label
+    if not all(read_plainly(ch) for ch in unicodedata.normalize("NFC", title)):
+        return UNREADABLE
+    unmarked = "".join(ch for ch in unicodedata.normalize("NFKD", title) if unicodedata.category(ch)[0] != "M")
+    words = re.sub(r"[^a-z0-9]+", " ", unmarked.casefold()).strip()
+    for label, pattern in LISTS:
+        if re.search(pattern, words):
+            return label
     return None
 
 
-found = wording(sys.stdin.buffer.read().decode("utf-8", "replace"))
+found = wording(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
 if found:
     print(found)
     sys.exit(int(sys.argv[1]))
@@ -180,16 +172,17 @@ while IFS="$SEP" read -r kind a b c d rest || [[ -n "${kind:-}" ]]; do
       else
         title="$(printf '%s\n' "$got" | sed 1d | tr '\n' ' ')"
         title="${title% }"
-        wording="$(approval_wording "$title" 2>/dev/null)"; rc=$?
+        wording="$(approval_wording "$title" 2>"$errf")"; rc=$?
         if [[ $rc -ne 0 && $rc -ne $APPROVAL_WORDING_FOUND ]]; then
-          say "goal-draft: the title of $name could not be checked for approval wording (python3, which makes the check, ended with $rc), so nothing was copied. Check that python3 runs, then run this again."
+          check_said="$(tail -n 1 "$errf" | cut -c 1-200)"
+          say "goal-draft: the title of $name could not be checked (python3, which makes the check, ended with $rc${check_said:+: $check_said}), so nothing was copied. Check that python3 runs, then run this again."
           exit 4
         fi
         if [[ $rc -eq $APPROVAL_WORDING_FOUND && "$state" == closed ]]; then
-          say "left out: $name is closed (its title is not shown here, since it holds approval wording)"; dropped=$((dropped + 1)); continue
+          say "left out: $name is closed (its title is not shown here, since the title check refused it)"; dropped=$((dropped + 1)); continue
         fi
         if [[ $rc -eq $APPROVAL_WORDING_FOUND ]]; then
-          say "goal-draft: the title of $name on GitHub holds approval wording (${wording:-words that read as an approval}), so no goal was drafted and nothing was copied. A goal's approvals come only from approve lines, so the title is not repeated here. Dan or the milestone's owner renames it on GitHub so it only names the work, never this session; tell Dan, and run this again once it is renamed. Where it cannot be renamed, give the milestone's open issues as item lines in place of the milestone line, each labeled in your own words and never the title's."
+          say "goal-draft: the title of $name on GitHub holds ${wording:-wording the title check refuses}, so it cannot go in a /goal line: no goal was drafted, nothing was copied, and the title is not repeated here. Sleep mode reads the words of a goal as Dan's, and its approvals come only from approve lines. Tell Dan which milestone it is. To go on now, give the milestone's open issues as item lines in place of the milestone line, each labeled in your own words and never the title's. Only Dan or the milestone's owner renames it on GitHub, never this session."
           exit 5
         fi
         if [[ "$state" == closed ]]; then say "left out: $name ($title) is closed"; dropped=$((dropped + 1)); continue; fi
