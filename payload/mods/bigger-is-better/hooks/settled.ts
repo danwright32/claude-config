@@ -16,7 +16,8 @@ export const UNBUILT_BIGGER_PICK_KEEP_DAYS = 90
 export const ANSWERED_KEEP_DAYS = 1
 export const CLOSED_KEEP_MS = DAY_MS
 export const SWEEP_EVERY_MS = DAY_MS
-export const PASS_IDLE_DAYS_TEST_BAR = 14
+export const PASS_IDLE_DAYS = 14
+export const idlePast = (usedAt: number, now: number): boolean => now - usedAt > PASS_IDLE_DAYS * DAY_MS
 export const SWEPT_KEY = 'sweep:last'
 export const SETTLED_KEY = 'sweep:settled'
 const LEASE_TAKEN_FOR_STOPPED_AFTER_MS = 30 * 60 * 1000
@@ -620,7 +621,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     unbuiltPicks,
     raced,
     unread: judging?.unread ?? null,
-    idle: judging === undefined ? null : judging.passes.filter(p => p.live && p.lasting && ended - p.usedAt > PASS_IDLE_DAYS_TEST_BAR * DAY_MS).map(p => p.subject),
+    idle: judging === undefined ? null : judging.passes.filter(p => p.live && p.lasting && idlePast(p.usedAt, ended)).map(p => p.subject),
     keptPasses: count('pass:'),
     keptOffers: count('offer:'),
     charsBefore,
@@ -674,7 +675,7 @@ export async function clearedDaily($: EngineInterface, mode: 'start' | 'write'):
     if (!cleared.ran) return
     await clearedSaid($, mode, cleared)
     const idle = cleared.idle ?? []
-    if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS_TEST_BAR, subjects: idle.slice(0, 20) })
+    if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS, subjects: idle.slice(0, 20) })
     if (cleared.pruned !== null && 'lines' in cleared.pruned && cleared.pruned.lines > 0) await event($, 'archive-pruned', { lines: cleared.pruned.lines, keepDays: ARCHIVE_KEEP_DAYS })
   })
 }

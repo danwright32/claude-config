@@ -7,7 +7,7 @@ import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { isFields } from './offer-format-4.ts'
-import { GIT_MS, base, changedLines, counted, endPasses, isDocs, iso, passFor, sha256, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject } from './passes.ts'
+import { GIT_MS, base, changedLines, counted, endPasses, isDocs, iso, passFor, sha256, stamped, subjectAt, subjectsRead, tidy, type Pass, type Subject, type Unpassed } from './passes.ts'
 import { event, headlessOf } from './records.ts'
 import type { Until } from './programs.ts'
 import { fault, ran, step } from './step.ts'
@@ -27,7 +27,7 @@ export const pathsOf = (input: Record<string, unknown>): string[] =>
 
 /** A pull request the guard was told is merging and found still open is asked about again no sooner than this. */
 export const MERGE_ASK_AGAIN_MS = 60_000
-const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
+export const MERGE_WAIT_MS = 24 * 60 * 60 * 1000
 const GH_MS = 20_000
 const HELD_MAX = 500
 const SEEN_MAX = 200
@@ -93,7 +93,7 @@ const working = (rel: string) => rel === '' || rel === '.claude' || rel.startsWi
 const gits = (subject: Subject, path: string) => path === subject.git || path.startsWith(`${subject.git}/`)
 
 // One would have held line, once a session for a subject, a reason and a tool.
-async function wouldHold($: EngineInterface, call: Call, subject: Subject, file: string, why: 'no-pass' | 'pass-ended' | 'not-docs'): Promise<void> {
+async function wouldHold($: EngineInterface, call: Call, subject: Subject, file: string, why: Unpassed | 'not-docs'): Promise<void> {
   const key = `${subject.key}\n${why}\n${call.tool}`
   if ((await watchOf($)).held.includes(key)) return
   await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
@@ -215,7 +215,7 @@ export async function placedPaths($: EngineInterface, paths: readonly string[], 
 }
 
 /** What the guard makes of a change: judged nowhere, under no pass, or under a pass, with the first file a notes or docs exemption does not cover as `notDocs`. */
-export type Verdict = { notJudged: NotJudged } | { none: 'no-pass' | 'pass-ended' } | { pass: Pass; key: string; notDocs?: string }
+export type Verdict = { notJudged: NotJudged } | { none: Unpassed } | { pass: Pass; key: string; notDocs?: string }
 
 /**
  * The one judgment of the files of a checkout that `agent` (null for the main session) changes:
@@ -246,8 +246,7 @@ async function judged($: EngineInterface, call: Call, subject: Subject, files: r
     else await wouldHold($, call, subject, files[0] as string, v.none)
   } else {
     if (v.notDocs !== undefined) await wouldHold($, call, subject, v.notDocs, 'not-docs')
-    // An exemption that has been crossed counts no further file.
-    for (const f of files) if (await counted($, v, f, lines)) break
+    await counted($, v, files, lines)
     await stamped($, v)
   }
   await sawFiles($, subject.key, files)

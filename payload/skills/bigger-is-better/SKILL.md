@@ -717,7 +717,11 @@ record beside that promise before it merges, and the guard holds the merge until
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
-until its bar is set (#4186).
+until its bar is set (#4186). It writes the size once GitHub says the pull request merged, however
+long after the merge command that is, up to a day.
+
+A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
+make the offer again, or declare the exemption that fits.
 
 ## An exempt pairing
 

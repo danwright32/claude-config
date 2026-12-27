@@ -21979,7 +21979,9 @@ files read as docs and no other. The mod draws the line Dan sees for each itself
 or the reason. A pass from his answer is never replaced by one a tool wrote, and every write of a
 pass is on the store's version. A pass ends when the mod sees its pull request merge (it asks gh
 after a merge command), with its session on the default branch or a branch naming no issue, and
-after days unused, which for now is only logged (#4186). A watcher runs once each call has returned
+14 days after its last use (`PASS_IDLE_DAYS`, set by #4186): a change there is then refused as a
+new job, in words that name the days, and a new claim, exemption or dispatch is written over it. A
+watcher runs once each call has returned
 and costs the call nothing: it writes `would-have-held` to `events.jsonl` for a first change with no
 pass, reads git status after every command mod-kit's reader cannot call read only (a script, a tool,
 a git command that changes files) and logs each changed or new file with no pass once, as
@@ -22430,10 +22432,14 @@ merge is held for the pick unless a job or a record already held it, or it names
 a job is kept for and its pull request was read and judged there, and the one step is a folder
 written out, since a pick names no repository to look in. A stored offer that does not read, that
 nothing names and that may be this session's, is said as the mod's own failure and holds nothing.
-Once a merge has returned, the pull request's size is written to `events.jsonl` (`merge-size`)
-beside the size the picked version stated, for a released job and one picked as asked too. One
+Once GitHub says a pull request merged, its size is written to `events.jsonl` (`merge-size`)
+beside the size the picked version stated, for a released job and one picked as asked too. A
+pull request still open when its merge command returns (a merge queued, or one a helper finishes
+later) is kept as waiting (`merge-size-waiting`) and read again off every command's path, a
+minute on and then ever less often, for a day, until it is merged or closed (#5847). One
 past `GREW_TEST_BAR` (three times its lines or its files) is a `grew` line in `decisions.jsonl`,
-and nothing is held for size until #4186 sets the bar. Each session start in a repository lists
+and nothing is held for size: #4186 left that bar logging until merges have been sized for two
+weeks. Each session start in a repository lists
 the results due after shipping whose day has passed and the bigger picks whose pull request merged
 with no result, until one is recorded
 (`docs/mods-design.md`, "Results and the merge hold"). Since #4767 a merge the hold could not see
@@ -22467,8 +22473,10 @@ it let through, questions unanswered, merges with no result, judgement time, how
 merge judgment's read of the stored offers took (an `offers-read` line in `events.jsonl` at every
 merge command, with its milliseconds, the offers it read and the picks it looked up, #4811), and
 how full the store was at its newest clearing out (the `swept` line's characters and limit, #5555).
-A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks than
-the test bar as not yet measured. The end of turn issue review carries one line about the guard,
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer than 8
+picks as not yet measured. A pairing is listed for exemption only with 8 picks or more of which at
+least half of those between two versions went to the version asked for (`PAIRING_OFFER_BAR`, set
+by #4186). The end of turn issue review carries one line about the guard,
 at most once a week
 and only when something needs Dan: errors, a mod that never started, questions unanswered for over a
 day, merges with no result, exemptions past their bar, a record file that could not be read, a read

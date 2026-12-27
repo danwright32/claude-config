@@ -8,7 +8,7 @@ import {
   EXEMPT_SCHEMA,
   KEEP_DAYS,
   MAX_COVERED,
-  PASS_IDLE_DAYS_TEST_BAR,
+  PASS_IDLE_DAYS,
   PASS_KINDS,
   SWEEP_EVERY_MS,
   changedLines,
@@ -634,7 +634,7 @@ test('a session start moves out an offer nothing builds under once it is past th
   expect(sweepLine(w)[0]).toMatchObject({ offers: 1, passes: 0, unread: 0, idle: 1 })
   expect(typeof sweepLine(w)[0]?.chars).toBe('number')
   expect(w.events().filter(l => l.kind === 'pass-idle')).toHaveLength(1)
-  expect(w.events().find(l => l.kind === 'pass-idle')).toMatchObject({ count: 1, days: PASS_IDLE_DAYS_TEST_BAR, subjects: [`issue:${APP}#12`] })
+  expect(w.events().find(l => l.kind === 'pass-idle')).toMatchObject({ count: 1, days: PASS_IDLE_DAYS, subjects: [`issue:${APP}#12`] })
   expect(passesKept(w)[0]?.ended).toBeUndefined()
 })
 

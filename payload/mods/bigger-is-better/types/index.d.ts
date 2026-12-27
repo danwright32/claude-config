@@ -26,11 +26,21 @@ export type BiggerIsBetterWatch = {
  * seen merged (`sought`), by the question's id.
  */
 export type BiggerIsBetterOwed = { held: string[]; sought: Record<string, number> }
-/**
- * What the results feature keeps for its session: each pull request it has sized against an offer
- * (`sized`, as `<offer>#<number>`), so a merge sent again writes its size once.
- */
-export type BiggerIsBetterResults = { sized: string[] }
+export type BiggerIsBetterResults = {
+  sized: string[]
+  waiting?: {
+    root: string
+    main: string
+    gh: { positionals: string[]; named?: string | null; unreadable: boolean; api?: 'graphql' | 'graphql-unread' | 'branches'; head?: string; filled?: string }
+    pr: string
+    pull: number
+    jobs: { offer: string; picked: 'asked' | 'bigger' | 'none-bigger-confirmed' | 'released'; subject: string }[]
+    began: number
+    next: number
+    until: number
+    reads: number
+  }[]
+}
 /**
  * When this session last looked for bigger picks merged with no result, by the guard's clock, so a
  * session looks once in ten minutes however many commands it runs.

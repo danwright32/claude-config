@@ -13,19 +13,13 @@ import { pairingStands } from './pairings-file.ts'
 import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
-import { clearedDaily, reads } from './settled.ts'
+import { clearedDaily, idlePast, reads } from './settled.ts'
 import { standingSince } from './standing-answers.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
-// ---- The bars ----
-
-/**
- * How far a small mechanical edit goes before it is no longer one. A bar for the tests and the
- * log: a crossing is written to the events file and the change still passes, until the measured
- * bar is set (#4186).
- */
 export const SMALL_EDIT_TEST_BAR = { files: 3, lines: 30 } as const
-export { KEEP_DAYS, PASS_IDLE_DAYS_TEST_BAR, SWEEP_EVERY_MS } from './settled.ts'
+export const SMALL_EDIT_FILES_KEPT = 200
+export { KEEP_DAYS, PASS_IDLE_DAYS, SWEEP_EVERY_MS } from './settled.ts'
 export const MAX_COVERED = 20
 // A pass in use is stamped no more often than this, so a run of edits is one write.
 const USED_EVERY_MS = 6 * 60 * 60 * 1000
@@ -178,8 +172,8 @@ export const readPass = (subject: string, kept: unknown): { pass: Pass } | { unr
   return reader(subject, x)
 }
 
-/** Whether a pass still passes. */
 export const live = (pass: Pass | undefined): pass is Pass => pass !== undefined && pass.ended === undefined
+export const passesNow = (pass: Pass | undefined, now: number): pass is Pass => live(pass) && !idlePast(Date.parse(pass.used), now)
 
 // ---- What an exemption is bounded by ----
 
@@ -202,13 +196,14 @@ export const changedLines = (tool: string, input: Record<string, unknown>): numb
   return null
 }
 
-/** An exemption with one more write counted under it, and whether that write took it past the bar. */
-export const withWrite = (pass: Pass, file: string, lines: number | null, at: string): { pass: Pass; crossed: boolean } => {
+export const withWrite = (pass: Pass, written: readonly string[], lines: number | null, at: string): { pass: Pass; crossed: boolean } => {
   const was = pass.exempt
-  if (was === undefined || was.crossed !== undefined) return { pass, crossed: false }
-  const files = was.files.includes(file) ? was.files : [...was.files, file]
-  const total = was.lines + (lines ?? 0)
-  const crossed = files.length > SMALL_EDIT_TEST_BAR.files || total > SMALL_EDIT_TEST_BAR.lines
+  if (was === undefined || !written.length) return { pass, crossed: false }
+  const files = [...was.files]
+  for (const f of written) if (files.length < SMALL_EDIT_FILES_KEPT && !files.includes(f)) files.push(f)
+  const total = was.lines + (lines ?? 0) * written.length
+  if (was.crossed !== undefined && files.length === was.files.length && total === was.lines) return { pass, crossed: false }
+  const crossed = was.crossed === undefined && (files.length > SMALL_EDIT_TEST_BAR.files || total > SMALL_EDIT_TEST_BAR.lines)
   return { pass: { ...pass, used: at, exempt: { ...was, files, lines: total, ...(crossed ? { crossed: at } : {}) } }, crossed }
 }
 
@@ -731,7 +726,7 @@ export async function keepPass(
         held = unread.held
         over = unread.why ?? over
       }
-      const was = live(held.pass) ? held.pass : undefined
+      const was = passesNow(held.pass, await $.clock.now()) ? held.pass : undefined
       const pass = next(was)
       if (pass.from === 'tool' && was?.from === 'dan') {
         standing = was
@@ -822,7 +817,8 @@ async function unkeep($: EngineInterface, w: Written, version: number, offer: st
   return !('said' in s)
 }
 
-export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ended' }
+export type Unpassed = 'no-pass' | 'pass-ended' | 'pass-idle'
+export type Found = { pass: Pass; key: string } | { none: Unpassed }
 
 // The issues of the repository `main` that `agent` holds a pass for, written in `session`. A
 // checkout on no branch names no issue, and an agent's claim there is kept for the issue its
@@ -857,13 +853,16 @@ export async function passFor($: EngineInterface, subject: Subject, agent: strin
   if (seededAt !== undefined) places.push([subject.key, seededAt])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
+  let idle = false
+  const now = await $.clock.now()
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
     if (held.pass === undefined || (key === seededAt && held.pass.kind !== 'predates-guard')) continue
     if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
+    else if (!passesNow(held.pass, now)) idle = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }
-  return found ?? { none: ended ? 'pass-ended' : 'no-pass' }
+  return found ?? { none: ended ? 'pass-ended' : idle ? 'pass-idle' : 'no-pass' }
 }
 
 // One change to a stored pass, written over the version it was read at.
@@ -885,16 +884,12 @@ export async function stamped($: EngineInterface, found: { pass: Pass; key: stri
   await changed($, found.key, found.pass.subject, p => ({ ...p, used: iso(now) }))
 }
 
-/**
- * One write counted under a small edit exemption, and whether it took the exemption past the bar.
- * The crossing is written to the events file once, and the pass still passes.
- */
-export async function counted($: EngineInterface, found: { pass: Pass; key: string }, file: string, lines: number | null): Promise<boolean> {
-  if (found.pass.exempt?.reason !== 'small mechanical edit' || found.pass.exempt.crossed !== undefined) return false
+export async function counted($: EngineInterface, found: { pass: Pass; key: string }, files: readonly string[], lines: number | null): Promise<boolean> {
+  if (found.pass.exempt?.reason !== 'small mechanical edit') return false
   const at = iso(await $.clock.now())
   let crossed = false
   const next = await changed($, found.key, found.pass.subject, p => {
-    const w = withWrite(p, file, lines, at)
+    const w = withWrite(p, files, lines, at)
     crossed = w.crossed
     return w.pass === p ? undefined : w.pass
   })
@@ -1004,7 +999,7 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 // `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
 // whichever session he gave it in. A refusal is logged under the tool's own name, and `called` is
 // the call to send again where the offer could not be read.
-export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
+export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool, boundOnce = ''): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
   if ('said' in read) return unkept(read, `Send the ${called} again, and if it fails again tell Dan.`)
   const s: Stored | undefined = read.value
@@ -1013,7 +1008,7 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
   if (s.state === 'declined' || s.picked === undefined)
     return refused($, tool, 'declined', `Offer ${id} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer: id })
   if (!boundElsewhere && s.picked.session !== (await $.session.id()))
-    return refused($, tool, 'another-session', `Offer ${id} was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with ${OFFER_TOOL} and ask him.`, { offer: id })
+    return refused($, tool, 'another-session', `Offer ${id} was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with ${OFFER_TOOL} and ask him.${boundOnce}`, { offer: id })
   return { stored: s, picked: s.picked.picked }
 }
 

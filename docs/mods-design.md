@@ -10483,8 +10483,11 @@ The second built part: `hooks/passes.ts` (what a change is about, the pass it is
 the tools that write one) and `hooks/watcher.ts` (what the guard would have held, written
 down once a call has returned). As this part was built it refused no call that was not one of the
 mod's own tools. The refusal at the first change came with #4185
-([refusing is turned on](#refusing-is-turned-on-4185-built-2026-12-12)), and the numbers named as
-test bars below are measured and set by #4186.
+([refusing is turned on](#refusing-is-turned-on-4185-built-2026-12-12)). #4186 measured the bars
+and set two of them (Dan, by picker on 2026-12-27): the picks before a pairing is listed for
+exemption, and the days without use that end a pass. The small edit bar, the ratio bar and the
+slow read of the stored offers are still named test bars and only log, until merges have been
+sized for two weeks (#5847) and the count is taken again.
 
 - **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
   issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
@@ -10643,8 +10646,14 @@ test bars below are measured and set by #4186.
   line and the guard's own failure say the branch was not looked up, which a session that read
   no branch never writes. Still open: it is asked again at a later
   command, no sooner than a minute on, for a day. The session's end, for a pass that does not
-  last. And days without use, which for now only writes a `pass-idle` line once a lasting pass
-  has gone `PASS_IDLE_DAYS_TEST_BAR` days unused, and ends nothing until #4186 sets the number.
+  last. And days without use: a pass ends `PASS_IDLE_DAYS` (14) days after its last use (#4186;
+  Dan, by picker on 2026-12-27). Nothing is written to the pass for it: the rule is read where a
+  pass is read (`passesNow` in `hooks/passes.ts`, over `idlePast` in `hooks/settled.ts`), so a
+  change of the number changes every pass at once. A change under such a pass is refused with
+  `why: pass-idle`, in words that name the days, and the pass stands in the way of no new one: a
+  claim, an exemption or a dispatch is written over it, and a cover that ended this way binds no
+  later session. A dispatch under a cover is a use of it. The daily clearing out still writes a
+  `pass-idle` line naming each such pass, and does not move it out of the store.
 - **What the merge reading does not see.** A merge made anywhere but a command of this session
   (the web page, another session, a merge queue finishing more than a day later, `gh api`). A
   pull request in a repository that is not the checkout's origin, which writes `merge-unread`.
@@ -10671,7 +10680,9 @@ test bars below are measured and set by #4186.
   files, and the lines the call's own input says it changes (the lines a Write writes, the longer
   side of an Edit, nothing for a command or a change found by git status). Past 3 files or 30
   changed lines (`SMALL_EDIT_TEST_BAR`, a test bar) one `exemption-crossed` line is written and
-  the change still passes. Declaring the same reason again keeps the count. Under `notes or docs
+  the change still passes. The count goes on past the bar, so the pass holds the exemption's full
+  size for the next count (#4186): the files of one call are counted in one write, and the paths
+  kept stop at `SMALL_EDIT_FILES_KEPT` (200). Declaring the same reason again keeps the count. Under `notes or docs
   only` a file whose name does not end md, mdx, markdown, txt, rst or adoc is refused since
   #4185, with a `held` line saying `why: not-docs` (a `would-have-held` line where the session
   is asleep or switched off).
@@ -11317,14 +11328,16 @@ for such a job is held until it has. What ran in real sessions is under
   allowed holds the merge and nothing is asked, since the question is worded from the list
   (#4600, "A record of a job in the merge that cannot be read" below). Not covered: a removal
   that deletes no file (a setting, a column, a route), which nothing checks.
-- **Size is logged and never held.** Once a merge has returned unrefused, the pull request's
+- **Size is logged and never held.** Once a merge has returned unrefused and GitHub says the
+  pull request merged, its
   files and its added plus deleted lines are written to `events.jsonl` (`merge-size`) beside the
   size the picked version stated: the bigger version's for a bigger pick, and the version asked
   for's for a job picked as asked, one with no bigger version, and a released one, whose offer
   is read from the question its release left. One past `GREW_TEST_BAR`, more than three times
   the stated lines or the stated files, is a `grew` line in `decisions.jsonl`, written once for
-  a pull request and an offer in a session. The bar is a named test bar. Phase 10 (#4186) sets
-  the measured one from the `merge-size` lines and turns the hold on. A job with no bigger pick
+  a pull request and an offer in a session. The bar is a named test bar. Phase 10 (#4186) left
+  it logging: this Mac had sized no merge since 2026-12-18 (#5847), so the count is taken again
+  once merges have been sized for two weeks. A job with no bigger pick
   is looked up only here, after its merge returned, and a job with no offer on record never.
 - **The guard's own failure passes the merge and says so** (Dan, 2026-12-02, of the guard's own
   failure: the call goes through with a visible line). A pull request the command names that
@@ -11550,9 +11563,13 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
   `tests/test-bigger-is-better-review.sh` fails when a module starts to name `held` or `seeded`
   while `NOT_WRITTEN_YET` in `hooks/review.ts` still lists it, and when a kind the review counts
   is written by no module.
-- **A pairing with few picks is not yet measured.** Under `MIN_PICKS_TEST_BAR` picks (5, a test
-  bar that only chooses what is printed, until #4186 sets the number) a pairing prints its count
-  and nothing else, and the review does not list it for exemption.
+- **A pairing with few picks is not yet measured.** Under 8 picks (`PAIRING_OFFER_BAR`, set by
+  #4186) a pairing prints its count and nothing else. The review lists a pairing for exemption
+  only at 8 picks or more, and only where at least half of its picks between two versions went
+  to the version asked for (Dan, by picker on 2026-12-27: the count and the share), so a pairing
+  he mostly picks the bigger version for is never listed. A pick that confirmed no bigger version
+  counts toward the 8 and toward neither side of the share. The bar chooses what the review
+  lists and refuses nothing: Dan can still be asked about any pairing.
 - **Exempt pairings are a committed file, changed only by pull request**, never a value each
   Mac keeps in the mod's store, so the list is the same on both Macs, visible and reversible
   (R12). `pairings.json` holds `{"v":1,"pairings":[...]}`, each entry a kind of work, what
@@ -14126,8 +14143,18 @@ in the session's folder.
   real gh on the PATH the engine was started with; a session the desktop app starts could not be
   ([where gh was found](#what-was-measured-of-where-gh-is-found)).
 - **The merge is sized only once GitHub says it merged.** The pull request is read again after
-  the command has returned, and a state other than `MERGED` is logged as `merge-unsized` and not
-  sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
+  the command has returned. One still `OPEN` (a merge queued, or one a helper finishes later) is
+  kept in the session's state and logged once as `merge-size-waiting` (#5847): it is read again
+  off every command's path, a minute on and then at twice the wait each time up to half an hour
+  (`MERGE_SIZE_WAIT`), by a timer of the guard's own and after any later command that returns,
+  until GitHub says `MERGED` (sized, with `waitedMs`) or `CLOSED`, or a day has passed
+  (`merge-unsized`, with the state, how long it waited and how often it was read). A reading
+  that fails while it waits is taken again at the next turn and said only in that last line. At
+  most 20 wait at once in a session, and the oldest past that is written down as unsized. The
+  merge command's return waits on none of it: on the test clock it is held 0 ms for sizing, as
+  before. Not built: a waiting size outlives no session (it is kept in the session's state), so
+  one whose session ends first leaves only its `merge-size-waiting` line. A state other than
+  `OPEN` or `MERGED` is logged as `merge-unsized` and not sized. A merge whose folder mod-kit cannot follow is logged `merge-unread` with why
   `unfollowed-folder`, never read in the session's folder.
 - **A command in a folder mod-kit cannot follow is read in no checkout.** Where such a command
   may have changed a file, or is a git command that can change the working tree and names no
