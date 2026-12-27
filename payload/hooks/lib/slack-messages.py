@@ -1,0 +1,605 @@
+#!/usr/bin/env python3
+import ast
+import datetime
+import importlib.util
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import uuid
+
+sys.dont_write_bytecode = True
+
+REFUSES = False
+
+ISSUE = "claude-config#5091"
+EDIT_SECONDS = 8
+COMMIT_SECONDS = 100
+PRINT_SECONDS = 60
+SECONDS_SETTING = "SLACK_MESSAGE_GATE_SECONDS"
+PRINT_SECONDS_SETTING = "SLACK_MESSAGE_GATE_PRINT_SECONDS"
+LOG_SETTING = "SLACK_MESSAGE_GATE_LOG_DIR"
+LOG_NAME = "log.jsonl"
+DECLARATION = ".claude/slack-messages.json"
+PRINTED = ".claude/slack-messages.printed.json"
+SKILL = "slack-alerts"
+SKILL_FILE = "/skills/slack-alerts/SKILL.md"
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+READ_MAX = 1024 * 1024
+FILES_MAX = 400
+PRINT_MAX = 8 * 1024 * 1024
+KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+PLAIN = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
+RULE = re.compile(r"[a-z]+(?:-[a-z]+)*")
+NOT_CODE = re.compile(r"(^|/)(tests?|__tests__|fixtures|[^/]*-fixtures)/|(^|/)test[-_][^/]*$"
+                      r"|[._-](test|spec)\.[^/]*$|_test\.[^/]*$|\.(md|mdx|txt|rst)$", re.I)
+REQUEST_RECORD = b'"type":"api-request'
+TYPED = "<command-name>/%s</command-name>" % SKILL
+HOLDING = ("fails-checker", "waiting-still-fails", "waiting-mark-kept", "waiting-mark-added")
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOOKS = os.path.dirname(HERE)
+USAGE = "usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern"
+
+
+class OutOfTime(Exception):
+    pass
+
+
+class Unreadable(Exception):
+    pass
+
+
+class PrintFault(Exception):
+    def __init__(self, outcome, detail=None):
+        super().__init__(outcome)
+        self.outcome = outcome
+        self.detail = detail
+
+
+def limit(setting, most):
+    asked = os.environ.get(setting, "")
+    if asked.isdigit() and 0 < int(asked) < most:
+        return int(asked)
+    return most
+
+
+def plain(value):
+    return value if isinstance(value, str) and PLAIN.fullmatch(value) else None
+
+
+class Log:
+    def __init__(self, payload):
+        self.folder = os.environ.get(LOG_SETTING) or ""
+        self.id = None
+        self.base = {"mac": plain(socket.gethostname().split(".")[0]), "session": plain(payload.get("session_id")),
+                     "agent": plain(payload.get("agent_id")), "agent_type": plain(payload.get("agent_type"))}
+
+    def begin(self):
+        self.id = uuid.uuid4().hex[:16]
+        self.write("began")
+
+    def write(self, event, **fields):
+        if not os.path.isabs(self.folder):
+            raise OSError("no log folder")
+        row = dict(self.base, at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   event=event, id=self.id, refuses=REFUSES, **fields)
+        os.makedirs(self.folder, mode=0o700, exist_ok=True)
+        opened = os.open(os.path.join(self.folder, LOG_NAME),
+                         os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.write(opened, (json.dumps(row, sort_keys=True) + "\n").encode("ascii"))
+        finally:
+            os.close(opened)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_")[:-3], os.path.join(HERE, name))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def sender_pattern():
+    with open(os.path.join(HOOKS, "slack_drafts_only_gate.py"), encoding="utf-8") as gate:
+        source = gate.read()
+    lines = source[source.index("\nMARKER = re.compile(") + 1:].split("\n", 12)[:12]
+    for taken in range(1, len(lines) + 1):
+        try:
+            call = ast.parse("\n".join(lines[:taken])).body[0].value
+        except SyntaxError:
+            continue
+        pattern, flags = call.args
+        if not (isinstance(pattern, ast.Constant) and isinstance(pattern.value, str)
+                and isinstance(flags, ast.Attribute) and flags.attr == "I"):
+            break
+        return pattern.value
+    raise ValueError("the drafts gate's MARKER is not a pattern this reads")
+
+
+class Senders:
+    def __init__(self):
+        self.marker = None
+
+    def named_in(self, text):
+        low = text.lower()
+        if "slack" not in low and "chat" not in low:
+            return False
+        if self.marker is None:
+            self.marker = re.compile(sender_pattern(), re.I)
+        return self.marker.search(text) is not None
+
+
+def read_text(path):
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > READ_MAX:
+            return None
+        with open(path, "rb") as held:
+            return held.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def root_of(path):
+    folder = os.path.dirname(path)
+    while True:
+        if os.path.exists(os.path.join(folder, ".git")):
+            return folder
+        above = os.path.dirname(folder)
+        if above == folder:
+            return None
+        folder = above
+
+
+def repo_name(root):
+    pointer = os.path.join(root, ".git")
+    if os.path.isfile(pointer):
+        said = read_text(pointer) or ""
+        if said.startswith("gitdir:") and "/.git/worktrees/" in said:
+            root = said[len("gitdir:"):].strip().split("/.git/worktrees/")[0]
+    return os.path.basename(root.rstrip("/"))[:80]
+
+
+def read_declaration(root):
+    try:
+        with open(os.path.join(root, DECLARATION), encoding="utf-8") as held:
+            given = json.load(held)
+    except (OSError, ValueError) as error:
+        raise Unreadable(type(error).__name__)
+    if not isinstance(given, dict):
+        raise Unreadable("shape")
+    command, files = given.get("print"), given.get("files")
+    issue, record = given.get("conversionIssue"), given.get("record")
+    if (not isinstance(command, list) or not command or any(not isinstance(word, str) or not word for word in command)
+            or command[0].startswith("-")):
+        raise Unreadable("print")
+    if not isinstance(files, list) or any(
+            not isinstance(name, str) or not name or name.startswith("/") or ".." in name.split("/") for name in files):
+        raise Unreadable("files")
+    if issue is not None and (isinstance(issue, bool) or not isinstance(issue, int) or issue < 1):
+        raise Unreadable("conversionIssue")
+    if record is not None and (not isinstance(record, str) or not record.strip()):
+        raise Unreadable("record")
+    return {"print": command, "files": [os.path.normpath(name) for name in files], "issue": issue, "record": record}
+
+
+def read_messages(text):
+    try:
+        given = json.loads(text)
+    except ValueError:
+        raise Unreadable("json")
+    entries = given.get("messages") if isinstance(given, dict) else None
+    if not isinstance(entries, list):
+        raise Unreadable("messages")
+    messages = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise Unreadable("entry")
+        key, kind, urgent = entry.get("key"), entry.get("kind"), entry.get("urgent", False)
+        sent, waiting = entry.get("payload"), entry.get("waiting", False)
+        if (not isinstance(key, str) or not KEY.fullmatch(key) or key in messages or not isinstance(kind, str)
+                or not isinstance(urgent, bool) or not isinstance(sent, dict) or not isinstance(waiting, bool)):
+            raise Unreadable("entry")
+        messages[key] = {"kind": kind, "urgent": urgent, "payload": sent, "waiting": waiting}
+    return messages
+
+
+def words(entry):
+    return json.dumps([entry["kind"], entry["urgent"], entry["payload"]], sort_keys=True)
+
+
+def own_transcript(payload):
+    if "agent_id" in payload:
+        own, parent, agent = payload.get("agent_transcript_path"), payload.get("transcript_path"), payload.get("agent_id")
+        if isinstance(own, str) and os.path.isfile(own):
+            return own
+        if isinstance(parent, str) and parent.endswith(".jsonl") and plain(agent):
+            return os.path.join(parent[:-len(".jsonl")], "subagents", "agent-%s.jsonl" % agent)
+        return ""
+    own = payload.get("transcript_path")
+    return own if isinstance(own, str) else ""
+
+
+def typed(content):
+    if isinstance(content, list):
+        content = "".join(block["text"] for block in content
+                          if isinstance(block, dict) and isinstance(block.get("text"), str))
+    return isinstance(content, str) and content.lstrip().startswith("<command-") and TYPED in content
+
+
+def skill_loaded(transcript):
+    if not os.path.isabs(transcript):
+        raise OSError("no transcript")
+    named = SKILL.encode("ascii")
+    asked = {}
+    with open(transcript, "rb") as held:
+        for line in held:
+            if named not in line and not any(one in line for one in asked):
+                continue
+            if REQUEST_RECORD in line[:64]:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(record, dict) or not isinstance(record.get("message"), dict):
+                continue
+            content = record["message"].get("content")
+            if record.get("type") == "user" and typed(content):
+                return "typed"
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict):
+                    continue
+                given = block.get("input")
+                if block.get("type") == "tool_use" and isinstance(given, dict) and isinstance(block.get("id"), str):
+                    if block.get("name") == "Skill" and str(given.get("skill", "")).split(":")[-1] == SKILL:
+                        asked[block["id"].encode("utf-8")] = "tool"
+                    elif block.get("name") == "Read" and str(given.get("file_path", "")).endswith(SKILL_FILE):
+                        asked[block["id"].encode("utf-8")] = "read"
+                elif block.get("type") == "tool_result" and not block.get("is_error"):
+                    how = asked.get(str(block.get("tool_use_id", "")).encode("utf-8"))
+                    if how:
+                        return how
+    return None
+
+
+def written(given):
+    parts = [given.get(name) for name in ("content", "new_string", "new_source")]
+    if isinstance(given.get("edits"), list):
+        parts += [one.get("new_string") for one in given["edits"] if isinstance(one, dict)]
+    return "\n".join(part for part in parts if isinstance(part, str))
+
+
+def edit(payload, log):
+    given = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    path = given.get("file_path") or given.get("notebook_path")
+    if not isinstance(path, str) or not path:
+        return []
+    path = os.path.normpath(os.path.join(str(payload.get("cwd") or "/"), path))
+    root = root_of(path)
+    if root is None:
+        return []
+    name, why = os.path.relpath(path, root), None
+    if os.path.isfile(os.path.join(root, DECLARATION)):
+        try:
+            if name in read_declaration(root)["files"]:
+                why = "listed"
+        except Unreadable:
+            log.begin()
+            log.write("edit", repo=repo_name(root), outcome="declaration-unreadable", hold=False, reasons=[])
+            return []
+    if why is None and not NOT_CODE.search(name):
+        senders = Senders()
+        if senders.named_in(read_text(path) or "") or senders.named_in(written(given)):
+            why = "sender"
+    if why is None:
+        return []
+    log.begin()
+    try:
+        how = skill_loaded(own_transcript(payload))
+    except OSError:
+        log.write("edit", repo=repo_name(root), why=why, outcome="transcript-unreadable", hold=False, reasons=[], skill=None)
+        return []
+    reasons = [] if how else ["skill-not-loaded"]
+    log.write("edit", repo=repo_name(root), why=why, outcome="skill-loaded" if how else "skill-not-loaded",
+              hold=not how, reasons=reasons, skill=how)
+    return reasons
+
+
+def git(root, *asked):
+    ran = subprocess.run(["git", "--no-optional-locks", "-C", root] + list(asked), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return ran.returncode, ran.stdout
+
+
+def changed_files(root):
+    has_head = git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")[0] == 0
+    listings = [("diff", "--no-renames", "--name-only", "-z", "HEAD", "--") if has_head else ("ls-files", "-z"),
+                ("ls-files", "-z", "--others", "--exclude-standard")]
+    found = set()
+    for listing in listings:
+        code, out = git(root, *listing)
+        if code:
+            raise Unreadable("git")
+        found.update(os.fsdecode(one) for one in out.split(b"\0") if one)
+    return has_head, found
+
+
+def at_head(root, name):
+    code, out = git(root, "show", "HEAD:" + name)
+    return None if code else out.decode("utf-8", "replace")
+
+
+def changed_senders(root, changed, senders):
+    named, unread = [], 0
+    for name in sorted(changed):
+        if NOT_CODE.search(name) or name in (DECLARATION, PRINTED):
+            continue
+        if len(named) + unread >= FILES_MAX:
+            unread += 1
+            continue
+        path = os.path.join(root, name)
+        text = read_text(path)
+        if text is None:
+            unread += 1 if os.path.isfile(path) else 0
+        elif senders.named_in(text):
+            named.append(name)
+    return named, unread
+
+
+def printed_now(root, command):
+    seconds = limit(PRINT_SECONDS_SETTING, PRINT_SECONDS)
+    with tempfile.TemporaryFile() as out:
+        try:
+            ran = subprocess.Popen([os.path.join(HOOKS, "no-network-run.sh")] + command, cwd=root,
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            raise PrintFault("print-failed", "not-started")
+        try:
+            code = ran.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            raise PrintFault("print-timed-out")
+        finally:
+            if ran.poll() is None:
+                try:
+                    os.killpg(ran.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                ran.wait()
+        if code:
+            raise PrintFault("print-failed", "exit-%d" % code if code > 0 else "signal-%d" % -code)
+        out.seek(0)
+        text = out.read(PRINT_MAX + 1)
+    if len(text) > PRINT_MAX:
+        raise PrintFault("print-unreadable", "too-long")
+    try:
+        return read_messages(text.decode("utf-8", "replace"))
+    except Unreadable as error:
+        raise PrintFault("print-unreadable", str(error))
+
+
+def design_rounds():
+    folder = os.path.join(os.path.dirname(HOOKS), "skills", "design-rounds")
+    if not os.path.isfile(os.path.join(folder, "chrome_frame.py")):
+        return None
+    sys.path.insert(0, folder)
+    try:
+        import chrome_frame
+    except ImportError:
+        return None
+    return chrome_frame
+
+
+def recorded_app(frame, root):
+    for rules in ("CLAUDE.md", "AGENTS.md"):
+        text = read_text(os.path.join(root, rules))
+        if text is not None:
+            apps = frame.slack_app.recorded_apps(text)
+            return apps[0][0] if len(apps) == 1 else None
+    return None
+
+
+def verdict(frame, key, entry, app, record, keys):
+    if frame is None:
+        return "checker-not-run", []
+    variant = {"kind": entry["kind"], "urgent": entry["urgent"], "message": entry["payload"]}
+    if record:
+        variant["alert"] = key
+    if frame._slack_said(variant, record, keys):
+        return "entry-unreadable", []
+    try:
+        wordings = frame._slack_wordings(entry["payload"])
+    except frame._Unread:
+        return "entry-unreadable", []
+    rules = set()
+    try:
+        for _, wording, labels in wordings:
+            for failure in frame._slack_verdict(key, wording, labels, variant, app, record, keys):
+                rule = failure.split(":", 1)[0].strip()
+                rules.add(rule if RULE.fullmatch(rule) else "unnamed")
+    except frame.ChromeError:
+        return "checker-not-run", []
+    return ("fails" if rules else "passes"), sorted(rules)
+
+
+def judged(root, declaration, fresh, last, marks):
+    frame = design_rounds()
+    keys = sorted(fresh)
+    record = None
+    if frame is not None and declaration["record"]:
+        try:
+            record, keys = frame._slack_record({"record": declaration["record"], "alertKeys": keys}, root)
+        except frame.ChromeError:
+            raise Unreadable("record")
+    app = recorded_app(frame, root) if frame is not None else None
+    rows = []
+    for key in sorted(fresh):
+        entry, before = fresh[key], (last or {}).get(key)
+        was_waiting, now_waiting = bool(before and before["waiting"]), bool(marks.get(key, {}).get("waiting"))
+        if before is not None and words(before) == words(entry):
+            if now_waiting and not was_waiting:
+                rows.append({"key": key, "outcome": "waiting-mark-added", "rules": [], "new": False, "waiting": False})
+            continue
+        if last is None and now_waiting:
+            continue
+        found, rules = verdict(frame, key, entry, app, record, keys)
+        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting}
+        if found == "passes" and now_waiting:
+            row["outcome"] = "waiting-mark-kept" if was_waiting else "waiting-mark-added"
+        elif found == "fails" and was_waiting:
+            row.update(outcome="waiting-still-fails", issue=declaration["issue"])
+        elif found == "fails":
+            row["outcome"] = "waiting-mark-added" if now_waiting else "fails-checker"
+        else:
+            row["outcome"] = found
+        rows.append(row)
+    return rows
+
+
+def commit(folder, log):
+    log.begin()
+    code, out = git(folder, "rev-parse", "--show-toplevel")
+    root = os.fsdecode(out).strip()
+    if code or not os.path.isabs(root):
+        log.write("commit", repo=None, outcome="not-a-repository", hold=False, reasons=[])
+        return []
+    said = {"repo": repo_name(root)}
+    try:
+        has_head, changed = changed_files(root)
+    except Unreadable:
+        log.write("commit", outcome="changes-unread", hold=False, reasons=[], **said)
+        return []
+    said["changed"] = len(changed)
+    senders = Senders()
+    sending, unread = changed_senders(root, changed, senders)
+    if unread:
+        said["unread"] = unread
+    if not os.path.isfile(os.path.join(root, DECLARATION)):
+        added = [name for name in sending if not has_head or not senders.named_in(at_head(root, name) or "")]
+        if added:
+            reasons = ["sender-added-no-declaration"]
+            log.write("commit", outcome=reasons[0], hold=True, reasons=reasons, **said)
+            return reasons
+        log.write("commit", outcome="sender-changed-no-declaration" if sending else "nothing-to-check",
+                  hold=False, reasons=[], **said)
+        return []
+    try:
+        declaration = read_declaration(root)
+    except Unreadable as error:
+        reasons = ["declaration-unreadable"] if DECLARATION in changed else []
+        log.write("commit", outcome="declaration-unreadable", detail=str(error), hold=bool(reasons), reasons=reasons, **said)
+        return reasons
+    listed = changed.intersection(declaration["files"])
+    if not listed and not sending and not changed.intersection((DECLARATION, PRINTED)):
+        log.write("commit", outcome="no-listed-file-changed", hold=False, reasons=[], **said)
+        return []
+    try:
+        fresh = printed_now(root, declaration["print"])
+    except PrintFault as fault:
+        reasons = [fault.outcome]
+        log.write("commit", outcome=fault.outcome, detail=fault.detail, hold=True, reasons=reasons, messages=[], **said)
+        return reasons
+    last = None
+    if has_head and git(root, "cat-file", "-e", "HEAD:" + PRINTED)[0] == 0:
+        try:
+            last = read_messages(at_head(root, PRINTED) or "")
+        except Unreadable:
+            log.write("commit", outcome="last-printed-unreadable", hold=False, reasons=[], messages=[], **said)
+            return []
+    try:
+        marks = read_messages(read_text(os.path.join(root, PRINTED)) or "")
+    except Unreadable:
+        marks = None
+    said["stale"] = marks is None or sorted(marks) != sorted(fresh) or any(words(marks[key]) != words(fresh[key]) for key in fresh)
+    try:
+        rows = judged(root, declaration, fresh, last, marks or {})
+    except Unreadable:
+        log.write("commit", outcome="record-unreadable", hold=False, reasons=[], messages=[], **said)
+        return []
+    reasons = sorted({row["outcome"] for row in rows if row["outcome"] in HOLDING})
+    if rows and not listed:
+        reasons.append("words-changed-no-listed-file")
+        said["candidates"] = len(changed.difference((DECLARATION, PRINTED)))
+    log.write("commit", outcome="judged" if rows else "no-message-changed", hold=bool(reasons), reasons=reasons,
+              messages=rows, **said)
+    return reasons
+
+
+def commits(payload, log):
+    given = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+    command = given.get("command")
+    if not isinstance(command, str):
+        return []
+    reader = load("agent-overrides.py")
+    folders, untold = load("agent-commit-folders.py").commit_folders(command, str(payload.get("cwd") or ""), reader)
+    if untold:
+        log.begin()
+        log.write("commit", repo=None, outcome="folder-untold", hold=False, reasons=[])
+        return []
+    reasons = []
+    for folder in folders:
+        reasons += commit(folder, log)
+    return reasons
+
+
+def refusal(reasons):
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": "HELD (slack-message-gate.sh): %s. ~/.claude/skills/slack-alerts/SKILL.md says "
+                                    "what each of these means and what clears it (%s)."
+                                    % (", ".join(sorted(set(reasons))), ISSUE)}}
+
+
+def out_of_time(*_):
+    raise OutOfTime()
+
+
+def judge():
+    payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    if not isinstance(payload, dict):
+        raise ValueError("the payload is not an object")
+    tool = payload.get("tool_name")
+    log = Log(payload)
+    signal.signal(signal.SIGALRM, out_of_time)
+    signal.alarm(limit(SECONDS_SETTING, COMMIT_SECONDS if tool == "Bash" else EDIT_SECONDS))
+    reasons = []
+    try:
+        if tool == "Bash":
+            reasons = commits(payload, log)
+        elif tool in EDIT_TOOLS:
+            reasons = edit(payload, log)
+        signal.alarm(0)
+    except OutOfTime:
+        log.write("guard", outcome="timed-out", hold=False)
+        return 0
+    except Exception as error:
+        signal.alarm(0)
+        log.write("guard", outcome="crashed", detail=type(error).__name__, hold=False)
+        return 0
+    if REFUSES and reasons:
+        print(json.dumps(refusal(reasons)))
+    return 0
+
+
+def main(argv):
+    mode = argv[1] if len(argv) == 2 else ""
+    if mode == "judge":
+        return judge()
+    if mode == "limits":
+        print("edit %d commit %d print %d" % (limit(SECONDS_SETTING, EDIT_SECONDS), limit(SECONDS_SETTING, COMMIT_SECONDS),
+                                              limit(PRINT_SECONDS_SETTING, PRINT_SECONDS)))
+        return 0
+    if mode == "sender-pattern":
+        print(sender_pattern())
+        return 0
+    print(USAGE, file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

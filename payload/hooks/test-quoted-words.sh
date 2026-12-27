@@ -65,6 +65,7 @@ rtk-rewrite.sh|it refuses nothing: it hands the command to rtk's own binary, whi
 scratchpad-subagent-gate.sh|its text test is for a folder's path and the agent's id, and it reads every command naming the folder
 read-only-query-allow.sh|it allows, never refuses, and only for a tool call that is no Bash command
 slack-drafts-only-gate.sh|it reads every Bash command with no word tested first
+slack-message-gate.sh|it refuses nothing while it only records (claude-config#5091), and its first test is for the words git and commit as typed, so a commit spelled with quotes inside a word leaves no record
 announce-label-ask.sh|its first test is for a label's name, not a program's, so it is asked rows of its own in place of the table's: the lines it cannot read, further down
 "
 

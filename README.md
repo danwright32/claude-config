@@ -9614,7 +9614,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-nine PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -10333,6 +10333,20 @@ average 5 to 7; it reads every Bash call and every file edit, and one naming nei
 `changelog/announce` label nor the record of approved wording leaves after reading its input, before
 loading anything. Since #3703 that first test also looks for the file name of the library that
 writes the record, one more pattern in the same test, and the hook was not timed again
+
+</td></tr>
+<tr><td>
+
+`slack-message-gate.sh` (#5091)
+
+</td><td>
+
+2026-12-27: a median of 0.0014 seconds added to `git status --short`, which leaves the hook where a
+plain `git push` does, and 0.0015 to `ls -la`: five rounds of 20 runs each, turn about with a hook
+that only reads its input, at a load average of 86 falling to 50. A command that does not name both
+git and commit as words leaves before python starts. One that names both and commits nothing added
+0.126 seconds in the same readings, and a commit in a repository that declares no messages 0.160.
+The hook only records and refuses nothing, and was not timed through `tools/time-push-gates.sh`
 
 </td></tr>
 </tbody>
@@ -13706,6 +13720,71 @@ now sources `lib/merge-read.sh`, the half of the merge reading that asks GitHub 
 `lib/merge-target.sh` sources that file for every other caller. The same line then took 7,192
 steps. `test-merge-helper-sources.sh` fails when the helper sources the reader of commands again,
 or calls a reading the file it sources does not define.
+
+## Slack: what a message edit would have been held for (#5091)
+
+Dan wants every change to a message code posts to Slack held until it passes the `slack-alerts`
+checker. A first guard guessed from source code which text reaches Slack, and it was deleted on
+2026-11-17 after 22 issues of wrong holds and 13 of misses (his words, 2026-11-12: "the slack guard
+is far too strict. I'd much rather an alert get posted to slack that I didn't approve than deal
+with stopping every 2 seconds to approve wording that nobody will ever see"). The second guard is
+built in four phases, and this is the first: `hooks/slack-message-gate.sh` **records only**. It
+refuses nothing and prints nothing, on every Mac and in every repository. What it would have held,
+and why, goes to a log, and the counts from both MacBooks are what Dan decides the later phases on.
+
+- **At an edit** (Edit, Write, MultiEdit, NotebookEdit) it asks one thing: has this session, or
+  this agent, loaded the `slack-alerts` skill. It asks only about a file the repository lists in
+  `.claude/slack-messages.json`, or a file that names a Slack posting method or address and is
+  neither a test nor a document. The pattern for that is the drafts gate's own `MARKER`, read from
+  `slack_drafts_only_gate.py`. It never searches the repository and follows no import. An agent is
+  judged by its own transcript, and the skill counts as loaded by the Skill tool, by
+  `/slack-alerts` typed, or by a read of the skill's file.
+- **At a `git commit`** in a repository that declares its messages, it runs the repository's print
+  command behind `hooks/no-network-run.sh`, compares what that prints with the
+  `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
+  message whose payload, kind or urgency changed. It judges through the reading the round tool
+  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them. A message
+  that did not change is never judged. A message marked `"waiting"` in the printed file failed
+  before the repository declared its messages: one that changes and still fails is recorded with
+  the repository's conversion issue. The folders a command commits in come from
+  `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
+  the format of both files and what clears each reason.
+- **A print that fails is recorded as that** (`print-failed`, `print-timed-out` after 60 seconds,
+  `print-unreadable`), never as a failing message, and so is a checker that could not run.
+- **The guard's own failure lets the call through and is recorded**: `crashed`, `timed-out` (8
+  seconds for an edit and 100 for a commit, inside the 10 and 120 its registration declares) and
+  `no-python`. Each judged call writes a `began` line before its work, so a run killed outright is
+  counted as one that did not finish.
+- **The log** is `~/.claude/state/slack-message-gate/log.jsonl`, one JSON object a line, with
+  `edits-seen` beside it, which grows by one byte for every edit the hook saw. A line holds the
+  time, the Mac, the session, the agent, the repository's folder name, each message's key, the
+  rules it failed and the outcome. It holds no word of any message, no path and no command, since
+  a message can carry a customer's name. It is not synced, and nothing trims it.
+- **The counts**: `python3 tools/count-slack-edits.py [folder ...]` prints, for each log and for
+  all of them together, the edits seen and judged, the edits and commits that would have been
+  held by reason, the repositories, and the guard's own failures. It only reads. Where there is no
+  log it says so and exits 1, never a count of zero. For both MacBooks, copy the other Mac's
+  folder over and name both.
+- **The switch** for the last phase is one line, `REFUSES = False` in `hooks/lib/slack-messages.py`.
+  Turning it on is not the whole of that phase: the hook is registered with no `onFailure`, classed
+  as advisory in `test-gate-onfailure.sh` and listed with no row in `test-quoted-words.sh`, and
+  its own suite fails while the switch is on.
+
+**What it costs**, 2026-12-27, medians of five rounds of 20 runs each, turn about with a hook that
+only reads its input, at a load average of 86 falling to 50: 0.0015 seconds added to `ls -la`,
+0.006 to an ordinary edit, 0.041 to a write of 500 KB, and 0.069 to an edit of a file that names a
+posting method, which starts python. An ordinary command and an ordinary edit start no python. The
+print a declared repository runs at a commit is not timed, since no repository declares one yet.
+
+**What a repository adds** is the two files, in the later phases: none has them yet, so today the
+commit half records only whether a commit changed a file that names a posting method. Four
+files here name a posting method and word no alert (the drafts gate's two files, its harness and
+`nudge.py`). No exemption is recorded for them, so an edit to one is logged like any other.
+
+**Not covered**: a commit is judged from the working tree, not from what is staged, since a print
+command reads files. A commit whose folder cannot be told (a variable, a substitution) is recorded
+as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record.
+Tests: `hooks/test-slack-message-gate.sh` and `tools/test-count-slack-edits.sh`.
 
 ## Slack drafts are compared with what Dan sent
 
@@ -17618,7 +17697,9 @@ hands the drawing the texts it judged as `SlackMock.checked`, frozen, so `screen
 any text a builder draws that was not judged. `test-slack-round.sh` and `tests/settled_tests.py` hold
 it, and the three wordings of `example-slack/` each pass. This is the drawing only: nothing yet holds an edit to a
 file that words a Slack message, a push or a merge, which are the later phases of #5091, and the tool
-reads the tab's copy of the message, so it cannot tell that the code posts the same text.
+reads the tab's copy of the message, so it cannot tell that the code posts the same text. A guard
+records each such edit and commit it would have held and holds none ("Slack: what a message edit
+would have been held for" above).
 
 **A mod's design is settled in the shared terminal** (#1413). A Claude Code mod's rounds are drawn in
 the shared terminal (`"screen": "terminal"`), which is itself a mod's chrome, and so is its settled

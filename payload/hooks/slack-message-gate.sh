@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
+set -uo pipefail
+payload="$(cat 2>/dev/null || true)"
+case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
+
+LOG_DIR="${SLACK_MESSAGE_GATE_LOG_DIR:-}"
+[ -n "$LOG_DIR" ] || [ -z "${HOME:-}" ] || LOG_DIR="$HOME/.claude/state/slack-message-gate"
+
+A_COMMAND='"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
+AN_EDIT='"tool_name"[[:space:]]*:[[:space:]]*"(Edit|Write|MultiEdit|NotebookEdit)"'
+GIT_AS_A_WORD='git[^A-Za-z0-9_]'
+COMMIT_AS_A_WORD='commit([^A-Za-z]|$)'
+EDITED_PATH='"(file_path|notebook_path)"[[:space:]]*:[[:space:]]*"(/[^"\\]*)"'
+SENDER_WORDS='[sS][lL][aA][cC][kK]|[cC][hH][aA][tT][._]'
+
+names() {
+  local LC_ALL=C
+  [[ $payload =~ $1 ]]
+}
+
+unrecorded() {
+  printf 'slack-message-gate.sh: %s, so this call left no record (claude-config#5091).\n' "$1" >&2
+  exit 0
+}
+
+log_ready() {
+  [ -n "$LOG_DIR" ] || return 1
+  [ -d "$LOG_DIR" ] || mkdir -p -m 700 "$LOG_DIR" 2> /dev/null
+}
+
+guard_failed() {
+  local at mac=""
+  log_ready || unrecorded "the guard $1 and its log folder could not be made"
+  at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2> /dev/null)" || at=""
+  . "$HOOK_DIR/lib/this-mac.sh" 2> /dev/null && mac="$(this_mac_name 2> /dev/null)"
+  { printf '{"at":"%s","mac":"%s","event":"guard","outcome":"%s","hold":false}\n' "$at" "${mac//[^A-Za-z0-9._-]/}" "$1" >> "$LOG_DIR/log.jsonl"; } 2> /dev/null \
+    || unrecorded "the guard $1 and its log could not be written"
+  exit 0
+}
+
+edit_needs_reading() {
+  local LC_ALL=C path dir written
+  [[ $payload =~ $EDITED_PATH ]] || return 0
+  path="${BASH_REMATCH[2]}"
+  written=${payload#*\"tool_input\"}
+  [[ ${written%%"$path"*}${written#*"$path"} =~ $SENDER_WORDS ]] && return 0
+  dir="${path%/*}"
+  while [ -n "$dir" ]; do
+    if [ -e "$dir/.git" ]; then
+      [ -e "$dir/.claude/slack-messages.json" ] && return 0
+      break
+    fi
+    dir="${dir%/*}"
+  done
+  [ -n "$dir" ] && [ -f "$path" ] || return 1
+  LC_ALL=C grep -q -i -E 'slack|chat[._]' -- "$path" 2> /dev/null
+}
+
+if names "$A_COMMAND"; then
+  case "$payload" in *commit*) ;; *) exit 0 ;; esac
+  names "$GIT_AS_A_WORD" && names "$COMMIT_AS_A_WORD" || exit 0
+elif names "$AN_EDIT"; then
+  if log_ready; then
+    { printf x >> "$LOG_DIR/edits-seen"; } 2> /dev/null || printf 'slack-message-gate.sh: this edit was not counted, because %s could not be written (claude-config#5091).\n' "$LOG_DIR/edits-seen" >&2
+  fi
+  edit_needs_reading || exit 0
+else
+  exit 0
+fi
+
+command -v python3 > /dev/null 2>&1 || guard_failed no-python
+. "$HOOK_DIR/lib/push-scope.sh" 2> /dev/null && payload="$(ps_clean_payload "$payload")"
+said="$(printf '%s' "$payload" | SLACK_MESSAGE_GATE_LOG_DIR="$LOG_DIR" python3 -I -B "$HOOK_DIR/lib/slack-messages.py" judge 2> /dev/null)" || guard_failed crashed
+[ -z "$said" ] || printf '%s\n' "$said"
+exit 0

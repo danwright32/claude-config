@@ -219,6 +219,78 @@ second copy of an entry) exits 2 naming the line, and the whole record is refuse
 record nothing beyond the standard is allowed. Each entry is Dan's to add, with his date: never
 add one to make a failing message pass.
 
+## What is recorded at an edit and at a commit
+
+A guard, `~/.claude/hooks/slack-message-gate.sh`, runs before every edit and every `git commit`
+(claude-config#5091). **Today it only records.** It refuses nothing and says nothing, in every
+repository. It writes what it would have held, and why, to a log on this Mac, and whether it ever
+holds anything is Dan's decision once the counts from both MacBooks are in. Nothing in this section
+is a hold yet, and nothing here asks you to wait for it.
+
+**At an edit** it asks one thing: has this session, or this agent, loaded this skill (the Skill
+tool, `/slack-alerts` typed, or a read of this file)? It asks that only about a file the repository
+lists (below), or a file that names a Slack posting method or address and is neither a test nor a
+document. It never searches the repository to work out which text reaches Slack. An edit made
+without the skill loaded is recorded as `skill-not-loaded`.
+
+**At a commit** it judges the messages themselves, in a repository that says how to print them.
+Such a repository keeps two files:
+
+- `.claude/slack-messages.json`, its declaration:
+
+      {"print": ["python3", "tools/print-slack-messages.py"],
+       "files": ["alerts/heartbeat.py", "alerts/words.json"],
+       "conversionIssue": 41,
+       "record": "slack-alerts-record.txt"}
+
+  `print` is a command, one word to an entry, that writes every message the code posts to its
+  standard output, each with the longest values the code can produce. The guard runs it from the
+  top of the repository behind `~/.claude/hooks/no-network-run.sh`, so it has no network and can
+  post nothing, and it has 60 seconds. `files` names each file that words a message, as a path
+  from the top of the repository. `conversionIssue` is the issue that tracks the messages marked
+  `waiting`. `record` is the project's record (above), and is left out where there is none.
+- `.claude/slack-messages.printed.json`, what that command printed, committed with the change:
+
+      {"messages": [
+        {"key": "heartbeat-missed", "kind": "alert", "urgent": true,
+         "payload": {"text": "*Heartbeat missed for 2 hours*"}},
+        {"key": "queue-backlog", "kind": "alert", "urgent": false, "waiting": true,
+         "payload": {"text": "Queue is backed up", "blocks": []}}]}
+
+  `key` names the message (letters, digits, dot, colon, dash and underscore, 64 at most, each key
+  once). `kind` and `urgent` are what the checker is told. `payload` is exactly what Slack
+  receives. `"waiting": true` marks a message that failed the standard before the repository
+  declared its messages and has not been reworded yet. The print command never writes that mark:
+  it lives in the committed file only.
+
+When a commit changes a listed file, the declaration, the printed file or a file that names a
+posting method, the guard prints again, compares the result with the printed file of the last
+commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
+text and on the words of its blocks and attachments, as Slack shows them. A message that did not
+change is never judged, waiting or not. What it records as something it would have held:
+
+| Recorded | What happened | What clears it |
+|---|---|---|
+| `skill-not-loaded` | an edit to a listed file, or to one naming a posting method, with this skill not loaded | load this skill before the edit |
+| `fails-checker` | a message that changed fails the standard | reword it until the checker passes |
+| `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
+| `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
+| `waiting-mark-added` | a message carries the mark and the last commit did not hold it as waiting | take the mark off and reword the message |
+| `words-changed-no-listed-file` | messages changed and no changed file is listed in `files` | add the file that words them to `files` |
+| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its time, or printed something that is not the format above | fix the print command |
+| `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method | add the two files above |
+| `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |
+
+A print that failed is recorded as a print that failed, never as a failing message, and so is a
+checker that could not run (`checker-not-run`, which holds nothing). The log keeps the
+repository's folder name, the message's key, the rules it failed and the outcome. It keeps no word
+of any message, no path and no command. The guard's own crash or time out lets the call through
+and is recorded as that.
+
+Read the counts with `python3 tools/count-slack-edits.py` from a checkout of claude-config. It
+reads `~/.claude/state/slack-message-gate/` and changes nothing. That folder is on one Mac and is
+not synced, so for both MacBooks copy the other Mac's folder over and name both.
+
 ## Around the message
 
 - **The project's CLAUDE.md** records the bot and channel, which alerts are urgent, the one person

@@ -1,0 +1,595 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+. "$HERE/lib/settings-file.sh"
+
+HOOK="$HERE/slack-message-gate.sh"
+LIB="$HERE/lib/slack-messages.py"
+CHECKER="$HERE/../skills/slack-alerts/check_alert.py"
+SETTINGS="$(hook_settings_file "$HERE/..")"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export HOME="$WORK/home" GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$WORK/bin"
+printf '[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n' > "$GIT_CONFIG_GLOBAL"
+REAL_PYTHON="$(command -v python3)"
+printf '#!/bin/sh\n: > "%s/python-started"\nexec "%s" "$@"\n' "$WORK" "$REAL_PYTHON" > "$WORK/bin/python3"
+chmod +x "$WORK/bin/python3"
+LOG="$WORK/log"
+ADDRESS="$(printf 'https://hooks.%s.com/services/T0/B0/x' slack)"
+METHOD="$(printf 'chat.%sMessage' post)"
+
+pass=0
+fail=0
+check() {
+  if [ "$2" = ok ]; then
+    pass=$((pass + 1))
+    echo "ok: $1"
+  else
+    fail=$((fail + 1))
+    echo "FAIL: $1 ($2)"
+  fi
+}
+is() {
+  if [ "$3" = "$2" ]; then check "$1" ok; else check "$1" "wanted $2, got $3"; fi
+}
+
+tree() {
+  local t="$WORK/$1"
+  mkdir -p "$t/hooks"
+  cp "$HOOK" "$t/hooks/slack-message-gate.sh" 2> /dev/null
+  ln -s "$HERE/lib" "$t/hooks/lib"
+  ln -s "$HERE/slack_drafts_only_gate.py" "$t/hooks/slack_drafts_only_gate.py"
+  ln -s "$HERE/../skills" "$t/skills"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/wrapped"\nexec "$@"\n' "$t" > "$t/hooks/no-network-run.sh"
+  chmod +x "$t/hooks/no-network-run.sh"
+}
+
+run() {
+  rm -f "$WORK/python-started"
+  OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" bash "$WORK/$1/hooks/slack-message-gate.sh" < "$2" 2> "$WORK/err")"
+  RC=$?
+}
+quiet() {
+  if [ "$RC" -eq 0 ] && [ -z "$OUT" ]; then check "$1: the call goes ahead and nothing is said" ok; else check "$1: the call goes ahead and nothing is said" "rc=$RC out=$OUT"; fi
+}
+lines() {
+  if [ -f "$LOG/log.jsonl" ]; then wc -l < "$LOG/log.jsonl" | tr -d ' '; else echo 0; fi
+}
+got() {
+  tail -n 1 "$LOG/log.jsonl" 2> /dev/null | jq -r "$1" 2> /dev/null
+}
+seen() {
+  if [ -f "$LOG/edits-seen" ]; then wc -c < "$LOG/edits-seen" | tr -d ' '; else echo 0; fi
+}
+
+edit_json() {
+  jq -c -n --arg f "$1" --arg n "$2" --arg t "$3" --arg a "${4:-}" --arg at "${5:-}" '
+    {session_id: "sess-1", hook_event_name: "PreToolUse", cwd: "/", transcript_path: $t, tool_name: "Edit",
+     tool_input: {file_path: $f, old_string: "a", new_string: $n}}
+    + (if $a == "" then {} else {agent_id: $a} end)
+    + (if $at == "" then {} else {agent_transcript_path: $at} end)' > "$WORK/in.json"
+}
+bash_json() {
+  jq -c -n --arg c "$1" --arg cmd "$2" --arg t "$WORK/none.jsonl" '
+    {session_id: "sess-1", hook_event_name: "PreToolUse", cwd: $c, transcript_path: $t, tool_name: "Bash",
+     tool_input: {command: $cmd}}' > "$WORK/in.json"
+}
+commit() {
+  bash_json "$1" "${2:-git commit -q -m words}"
+  run "${3:-plain}" "$WORK/in.json"
+}
+
+cat > "$WORK/transcript.py" <<'PY'
+import json
+import sys
+
+how, out = sys.argv[1], sys.argv[2]
+rows = [{"type": "user", "message": {"role": "user", "content": "reword the heartbeat alert"}}]
+use = {"type": "assistant", "message": {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "toolu_1", "name": "Skill", "input": {"skill": "slack-alerts"}}]}}
+result = {"type": "user", "message": {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "Launching skill: slack-alerts"}]}}
+if how == "tool":
+    rows += [use, result]
+elif how == "unanswered":
+    rows += [use]
+elif how == "refused":
+    result["message"]["content"][0]["is_error"] = True
+    rows += [use, result]
+elif how == "typed":
+    rows += [{"type": "user", "message": {"role": "user", "content": "<command-name>/slack-alerts</command-name>"}}]
+elif how == "read":
+    use["message"]["content"][0].update(name="Read", input={"file_path": "/Users/x/.claude/skills/slack-alerts/SKILL.md"})
+    result["message"]["content"][0]["content"] = "the standard"
+    rows += [use, result]
+elif how == "other":
+    use["message"]["content"][0]["input"] = {"skill": "no-ai-tells"}
+    result["message"]["content"][0]["content"] = "Launching skill: no-ai-tells, not slack-alerts"
+    rows += [use, result]
+with open(out, "w") as f:
+    for row in rows:
+        f.write(json.dumps(row) + "\n")
+PY
+transcript() {
+  "$REAL_PYTHON" "$WORK/transcript.py" "$1" "$WORK/t-$1.jsonl"
+  printf '%s\n' "$WORK/t-$1.jsonl"
+}
+
+GOOD=$'*Pull request 641 has a check stuck on pending*\nA CI re-run finished without reporting its result.\n<https://example.com/pulls/641|View pull request>'
+GOOD2=$'*Pull request 641 has a check that failed*\nA CI re-run finished and one check did not pass.\n<https://example.com/pulls/641|View pull request>'
+BAD='the queue is backed up again, somebody take a look'
+BAD2='the queue is badly backed up again, somebody take a look'
+msg() {
+  jq -c -n --arg k "$1" --arg kind "$2" --argjson u "$3" --arg t "$4" '{key: $k, kind: $kind, urgent: $u, payload: {text: $t}}'
+}
+marked() {
+  jq -c '. + {waiting: true}'
+}
+set_of() {
+  printf '%s\n' "$@" | jq -s '{messages: .}'
+}
+repo() {
+  R="$WORK/$1"
+  mkdir -p "$R/.claude" "$R/alerts"
+  git init -q "$R"
+  jq -n '{print: ["cat", "alerts/words.json"], files: ["alerts/words.json", "alerts/heartbeat.py"], conversionIssue: 41}' > "$R/.claude/slack-messages.json"
+  set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+  set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+  printf 'beat = 1\n' > "$R/alerts/heartbeat.py"
+  printf 'notes = 1\n' > "$R/other.py"
+  git -C "$R" add .
+  git -C "$R" commit -q -m first
+}
+plain_repo() {
+  P="$WORK/$1"
+  mkdir -p "$P/src"
+  git init -q "$P"
+  printf 'value = 1\n' > "$P/src/app.py"
+  git -C "$P" add .
+  git -C "$P" commit -q -m first
+}
+
+tree plain
+
+echo "the fixture's words are what the cases take them for"
+out="$(printf '%s' "$GOOD" | "$REAL_PYTHON" "$CHECKER" --kind alert 2>&1)"
+is "the first passing message passes the checker" 0 "$?"
+out="$(printf '%s' "$GOOD2" | "$REAL_PYTHON" "$CHECKER" --kind alert 2>&1)"
+is "the second passing message passes the checker" 0 "$?"
+out="$(printf '%s' "$BAD" | "$REAL_PYTHON" "$CHECKER" --kind alert 2>&1)"
+is "the failing message fails the checker" 1 "$?"
+
+echo "an ordinary command and an ordinary edit start no Python"
+plain_repo ordinary
+bash_json "$P" "ls -la"
+run plain "$WORK/in.json"
+quiet "an ordinary command"
+is "an ordinary command starts no Python" absent "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+is "an ordinary command leaves no line in the log" 0 "$(lines)"
+before="$(seen)"
+edit_json "$P/src/app.py" "value = 2" "$WORK/none.jsonl"
+run plain "$WORK/in.json"
+quiet "an ordinary edit"
+is "an ordinary edit starts no Python" absent "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+is "an ordinary edit leaves no line in the log" 0 "$(lines)"
+is "an ordinary edit is counted as one edit seen" "$((before + 1))" "$(seen)"
+edit_json "$P/src/app.py" "the team channel in Slack is where we talk" "$WORK/none.jsonl"
+run plain "$WORK/in.json"
+quiet "an edit that names Slack and no posting address"
+is "an edit that names Slack and no posting address is read by the guard" started "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+is "an edit that names Slack and no posting address leaves no line" 0 "$(lines)"
+bash_json "$P" "gh api https://api.github.com/repos/o/r/commits --jq length"
+run plain "$WORK/in.json"
+quiet "a command with git and commit only inside other words"
+is "a command with git and commit only inside other words starts no Python" absent "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+bash_json "$P" "git log --oneline --grep commit"
+run plain "$WORK/in.json"
+quiet "a command that names git and the word commit and commits nothing"
+is "a command that names git and the word commit is read by the guard" started "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+is "a command that names git and the word commit and commits nothing leaves no line" 0 "$(lines)"
+plain_repo slack-notes
+edit_json "$P/src/app.py" "value = 2" "$WORK/none.jsonl"
+run plain "$WORK/in.json"
+quiet "an ordinary edit in a folder whose name says slack"
+is "an ordinary edit in a folder whose name says slack starts no Python" absent "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+edit_json "$P/src/app.py" "the team channel in Slack is where we talk" "$WORK/none.jsonl"
+run plain "$WORK/in.json"
+is "an edit in that folder whose new text says Slack is read by the guard" started "$([ -e "$WORK/python-started" ] && echo started || echo absent)"
+is "none of those edits left a line" 0 "$(lines)"
+P="$WORK/ordinary"
+
+echo "an edit is judged only on whether the skill was loaded"
+repo harbor
+edit_json "$R/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
+run plain "$WORK/in.json"
+quiet "a listed file edited with the skill not loaded"
+is "a listed file edited with the skill not loaded is recorded as an edit" edit "$(got .event)"
+is "it would have been held" true "$(got .hold)"
+is "the reason is the skill" skill-not-loaded "$(got '.reasons | join(",")')"
+is "the record says the file was listed" listed "$(got .why)"
+is "the record names the repository by its folder" harbor "$(got .repo)"
+is "the record says refusing is off" false "$(got .refuses)"
+for how in tool typed read; do
+  edit_json "$R/alerts/heartbeat.py" "beat = 2" "$(transcript "$how")"
+  run plain "$WORK/in.json"
+  quiet "a listed file edited after the skill was loaded ($how)"
+  is "the skill loaded ($how) is recorded as loaded that way" "$how" "$(got .skill)"
+  is "the skill loaded ($how) holds nothing" false "$(got .hold)"
+done
+for how in unanswered refused; do
+  edit_json "$R/alerts/heartbeat.py" "beat = 2" "$(transcript "$how")"
+  run plain "$WORK/in.json"
+  is "a skill call that is $how is not a loaded skill" true "$(got .hold)"
+done
+edit_json "$R/alerts/heartbeat.py" "beat = 2" "$WORK/absent.jsonl"
+run plain "$WORK/in.json"
+quiet "a listed file edited with no transcript to read"
+is "a transcript that cannot be read is recorded as that" transcript-unreadable "$(got .outcome)"
+is "a transcript that cannot be read holds nothing" false "$(got .hold)"
+before="$(lines)"
+edit_json "$R/other.py" "notes = 2" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a file the declaration does not list leaves no line" "$before" "$(lines)"
+
+"$REAL_PYTHON" "$WORK/transcript.py" tool "$WORK/t-parent.jsonl"
+"$REAL_PYTHON" "$WORK/transcript.py" other "$WORK/t-agent.jsonl"
+edit_json "$R/alerts/heartbeat.py" "beat = 2" "$WORK/t-parent.jsonl" agent7 "$WORK/t-agent.jsonl"
+run plain "$WORK/in.json"
+is "an agent is judged by its own transcript, not the session's" true "$(got .hold)"
+is "an agent's record names the agent" agent7 "$(got .agent)"
+mkdir -p "$WORK/t-parent/subagents"
+"$REAL_PYTHON" "$WORK/transcript.py" tool "$WORK/t-parent/subagents/agent-agent8.jsonl"
+"$REAL_PYTHON" "$WORK/transcript.py" other "$WORK/t-parent.jsonl"
+edit_json "$R/alerts/heartbeat.py" "beat = 2" "$WORK/t-parent.jsonl" agent8
+run plain "$WORK/in.json"
+is "an agent's transcript is found beside the session's when the call names none" tool "$(got .skill)"
+
+echo "a file that names a Slack posting address is judged in any repository"
+plain_repo undeclared
+edit_json "$P/src/app.py" "post(\"$ADDRESS\", body)" "$(transcript other)"
+run plain "$WORK/in.json"
+quiet "an edit that writes a posting address"
+is "an edit that writes a posting address is recorded as a sender" sender "$(got .why)"
+is "an edit that writes a posting address would have been held" true "$(got .hold)"
+printf 'client.%s(channel=c, text=t)\nvalue = 1\n' "$METHOD" > "$P/src/sender.py"
+edit_json "$P/src/sender.py" "value = 2" "$(transcript tool)"
+run plain "$WORK/in.json"
+is "an edit to a file that already names a posting method is a sender's" sender "$(got .why)"
+is "with the skill loaded it holds nothing" false "$(got .hold)"
+before="$(lines)"
+mkdir -p "$P/tests"
+edit_json "$P/tests/test_sender.py" "assert url == \"$ADDRESS\"" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a test file that names a posting address leaves no line" "$before" "$(lines)"
+edit_json "$P/NOTES.md" "post to $ADDRESS" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a document that names a posting address leaves no line" "$before" "$(lines)"
+
+echo "the log holds no words of a message, no path and no command"
+if grep -q -e 'beat = 2' -e 'heartbeat.py' -e 'services/T0' -e "$WORK" "$LOG/log.jsonl" 2> /dev/null; then
+  check "an edit's record holds neither the file's path nor the text written" "$(grep -c -e 'beat = 2' -e 'heartbeat.py' -e 'services/T0' -e "$WORK" "$LOG/log.jsonl") lines hold one"
+elif [ -s "$LOG/log.jsonl" ]; then
+  check "an edit's record holds neither the file's path nor the text written" ok
+else
+  check "an edit's record holds neither the file's path nor the text written" "the log is empty, so nothing was measured"
+fi
+
+echo "a commit in a repository that declares nothing"
+plain_repo quietrepo
+printf 'value = 2\n' > "$P/src/app.py"
+commit "$P"
+quiet "a commit with nothing about Slack"
+is "a commit with nothing about Slack is recorded as a commit" commit "$(got .event)"
+is "it is recorded as nothing to check" nothing-to-check "$(got .outcome)"
+is "it holds nothing" false "$(got .hold)"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/src/sender.py"
+commit "$P"
+quiet "a commit that adds a sender with no declaration"
+is "a commit that adds a sender with no declaration would have been held" true "$(got .hold)"
+is "the reason is the missing declaration" sender-added-no-declaration "$(got '.reasons | join(",")')"
+git -C "$P" add .
+git -C "$P" commit -q -m sender
+printf 'client.%s(channel=c, text=t)\nvalue = 3\n' "$METHOD" > "$P/src/sender.py"
+commit "$P" "git -C $P commit -q -a -m again" plain
+is "a commit that changes a file already naming a sender holds nothing" false "$(got .hold)"
+is "it is recorded as a sender changed with no declaration" sender-changed-no-declaration "$(got .outcome)"
+before="$(lines)"
+bash_json "$P" "git log --grep commit && echo commit"
+run plain "$WORK/in.json"
+quiet "a command that only names the word commit"
+is "a command that only names the word commit leaves no line" "$before" "$(lines)"
+bash_json "$P" 'git -C "$WHERE" commit -q -m x'
+run plain "$WORK/in.json"
+quiet "a commit in a folder the command does not say"
+is "a commit in a folder the command does not say is recorded as that" folder-untold "$(got .outcome)"
+is "a commit in a folder the command does not say holds nothing" false "$(got .hold)"
+
+echo "a commit in a repository that declares its messages"
+R="$WORK/harbor"
+rm -f "$WORK/plain/wrapped"
+printf 'notes = 2\n' > "$R/other.py"
+commit "$R"
+quiet "a commit that changes no listed file"
+is "a commit that changes no listed file is recorded as that" no-listed-file-changed "$(got .outcome)"
+is "a commit that changes no listed file prints nothing" absent "$([ -e "$WORK/plain/wrapped" ] && echo printed || echo absent)"
+git -C "$R" checkout -q -- other.py
+
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R" "cd $R && git commit -q -a -m words"
+quiet "a commit whose changed message passes"
+is "the print ran behind the wrapper" "cat alerts/words.json" "$(tail -n 1 "$WORK/plain/wrapped" 2> /dev/null)"
+is "a changed message that passes holds nothing" false "$(got .hold)"
+is "the changed message is named by its key with its outcome" "heartbeat-missed passes" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
+is "a waiting message whose words did not change is not judged" 1 "$(got '.messages | length')"
+is "the commit's record is tied to the start it wrote" "began $(got .id)" "$(tail -n 2 "$LOG/log.jsonl" 2> /dev/null | head -n 1 | jq -r '.event + " " + .id' 2> /dev/null)"
+is "the id that ties them is 16 characters" 16 "$(got '.id | length')"
+
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+quiet "a commit whose changed message fails"
+is "a changed message that fails would have been held" true "$(got .hold)"
+is "the reason is the checker" fails-checker "$(got '.reasons | join(",")')"
+is "the rules it fails are named" yes "$(got '.messages[0].rules | if (index("first-line-bold") != null and index("link-missing") != null) then "yes" else tostring end')"
+if [ ! -s "$LOG/log.jsonl" ]; then
+  check "a commit's record holds no words of a message" "the log is empty, so nothing was measured"
+elif grep -q -e 'backed up' -e 'somebody' -e 'Pull request' "$LOG/log.jsonl"; then
+  check "a commit's record holds no words of a message" "the log holds words of a fixture message"
+else
+  check "a commit's record holds no words of a message" ok
+fi
+
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD2")" > "$R/alerts/words.json"
+commit "$R"
+is "a waiting message that changes and still fails would have been held" true "$(got .hold)"
+is "its reason says it was waiting" waiting-still-fails "$(got '.reasons | join(",")')"
+is "its record names the conversion issue" 41 "$(got '.messages[0].issue')"
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$GOOD2")" > "$R/alerts/words.json"
+commit "$R"
+is "a waiting message that now passes and keeps its mark would have been held" waiting-mark-kept "$(got '.reasons | join(",")')"
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$GOOD2")" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "a waiting message that now passes and lost its mark holds nothing" false "$(got .hold)"
+is "the printed file is recorded as matching the print" false "$(got .stale)"
+
+git -C "$R" checkout -q -- .
+set_of "$(msg heartbeat-missed alert false "$BAD" | marked)" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "a waiting mark put on a message the last commit did not hold as waiting would have been held" true "$(got '.reasons | index("waiting-mark-added") != null')"
+
+git -C "$R" checkout -q -- .
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD")" "$(msg disk-full alert false "$BAD2")" > "$R/alerts/words.json"
+commit "$R"
+is "a new message that fails would have been held" "disk-full fails-checker true" "$(got '.messages | map(.key + " " + .outcome + " " + (.new | tostring)) | join(",")')"
+
+git -C "$R" checkout -q -- .
+jq '.print = ["cat", "words.json"] | .files = ["alerts/heartbeat.py"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+git -C "$R" mv alerts/words.json words.json
+git -C "$R" commit -q -a -m "words kept in a file the list does not hold"
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD")" > "$R/words.json"
+set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "words that changed with no listed file in the commit would have been held" words-changed-no-listed-file "$(got '.reasons | join(",")')"
+is "its record counts the files that could be the one to list, and names none" 1 "$(got .candidates)"
+
+echo "a print that fails is recorded as that, never as a failing message"
+repo broken
+before="$(lines)"
+jq '.print = ["sh", "-c", "exit 3"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+commit "$R"
+quiet "a commit whose print fails"
+is "a print that fails is recorded as that" "print-failed exit-3" "$(got '.outcome + " " + .detail')"
+is "a print that fails names no message" 0 "$(got '.messages | length')"
+is "a print that fails would have been held for the print" print-failed "$(got '.reasons | join(",")')"
+jq '.print = ["sh", "-c", "echo not json"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+commit "$R"
+is "a print that is not the messages is recorded as unreadable" print-unreadable "$(got .outcome)"
+jq '.print = ["sh", "-c", "sleep 30"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+bash_json "$R" "git commit -q -m words"
+started="$(date +%s)"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" SLACK_MESSAGE_GATE_PRINT_SECONDS=1 bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a commit whose print does not end"
+is "a print that does not end is recorded as timed out" print-timed-out "$(got .outcome)"
+if [ "$(($(date +%s) - started))" -lt 20 ]; then check "a print that does not end is stopped at its limit" ok; else check "a print that does not end is stopped at its limit" "the hook took $(($(date +%s) - started)) seconds"; fi
+printf '{"print": "cat words"}\n' > "$R/.claude/slack-messages.json"
+commit "$R"
+is "a declaration that cannot be read is recorded as that" declaration-unreadable "$(got .outcome)"
+after="$(lines)"
+if [ "$after" -le "$before" ]; then
+  check "none of the failed prints was recorded as a failing message" "no record was written, so nothing was measured"
+elif tail -n "$((after - before))" "$LOG/log.jsonl" | grep -q fails-checker; then
+  check "none of the failed prints was recorded as a failing message" "a record says fails-checker"
+else
+  check "none of the failed prints was recorded as a failing message" ok
+fi
+
+tree refusing
+printf '#!/bin/bash\necho "nothing was run" >&2\nexit 70\n' > "$WORK/refusing/hooks/no-network-run.sh"
+repo walled
+printf 'beat = 2\n' > "$R/alerts/heartbeat.py"
+commit "$R" "git commit -q -m words" refusing
+quiet "a commit whose print the wrapper refuses"
+is "a wrapper that runs nothing is recorded as a failed print" "print-failed exit-70" "$(got '.outcome + " " + .detail')"
+
+tree unskilled
+rm "$WORK/unskilled/skills"
+mkdir "$WORK/unskilled/skills"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R" "git commit -q -m words" unskilled
+quiet "a commit with no checker to run"
+is "a checker that is not there is recorded as that, not as a failing message" "heartbeat-missed checker-not-run" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
+
+echo "a message is judged as Slack shows it"
+repo blocks
+jq -c -n --arg t "$GOOD" --arg b "$BAD" '{key: "heartbeat-missed", kind: "alert", urgent: false,
+  payload: {text: $t, blocks: [{type: "section", text: {type: "mrkdwn", text: $b}}]}}' > "$WORK/blocks.json"
+set_of "$(cat "$WORK/blocks.json")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "a message whose text passes and whose blocks fail would have been held" "heartbeat-missed fails-checker" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
+
+echo "the first commit of a printed file"
+mkdir -p "$WORK/fresh/.claude" "$WORK/fresh/alerts"
+git init -q "$WORK/fresh"
+printf 'x = 1\n' > "$WORK/fresh/readme.py"
+git -C "$WORK/fresh" add .
+git -C "$WORK/fresh" commit -q -m first
+jq -n '{print: ["cat", "alerts/words.json"], files: ["alerts/words.json"], conversionIssue: 41}' > "$WORK/fresh/.claude/slack-messages.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD")" > "$WORK/fresh/alerts/words.json"
+set_of "$(msg heartbeat-missed alert false "$BAD")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$WORK/fresh/.claude/slack-messages.printed.json"
+commit "$WORK/fresh"
+is "a message first printed as waiting is not judged, and one first printed unmarked is" "heartbeat-missed fails-checker" "$(got '.messages | map(.key + " " + .outcome) | join(",")')"
+
+echo "the print has no network"
+if "$HERE/no-network-run.sh" /usr/bin/true > /dev/null 2>&1; then
+  tree walled-off
+  cp "$HERE/no-network-run.sh" "$WORK/walled-off/hooks/no-network-run.sh"
+  repo offline
+  cat > "$R/print.py" <<'PY'
+import json
+import socket
+import sys
+
+try:
+    socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=3).close()
+    key = "network-open"
+except OSError:
+    key = "network-refused"
+print(json.dumps({"messages": [{"key": key, "kind": "alert", "urgent": False, "payload": {"text": "x"}}]}))
+PY
+  cat > "$WORK/listen.py" <<'PY'
+import socket
+import sys
+import time
+
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen(4)
+with open(sys.argv[1], "w") as f:
+    f.write(str(s.getsockname()[1]))
+time.sleep(60)
+PY
+  "$REAL_PYTHON" "$WORK/listen.py" "$WORK/port" &
+  listener=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ -s "$WORK/port" ] && break
+    sleep 0.25
+  done
+  out="$("$REAL_PYTHON" "$R/print.py" "$(cat "$WORK/port")" | jq -r '.messages[0].key')"
+  is "outside the wrapper the fixture's print reaches its listener" network-open "$out"
+  jq --arg p "$(cat "$WORK/port")" --arg py "$REAL_PYTHON" '.print = [$py, "print.py", $p]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+  cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+  commit "$R" "git commit -q -m words" walled-off
+  kill "$listener" 2> /dev/null
+  wait "$listener" 2> /dev/null
+  quiet "a commit printed behind the real wrapper"
+  is "behind the real wrapper the print reaches no listener" network-refused "$(got '.messages[0].key')"
+else
+  echo "SUITE-PART-UNMEASURED the print behind the real no network wrapper, because the wrapper cannot start a sandbox here (no macOS sandbox tool, or this suite is itself running inside one)"
+fi
+
+echo "a guard that fails lets the call through and leaves a record"
+tree crashing
+rm "$WORK/crashing/hooks/lib"
+mkdir "$WORK/crashing/hooks/lib"
+printf 'raise RuntimeError("broken")\n' > "$WORK/crashing/hooks/lib/slack-messages.py"
+edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
+run crashing "$WORK/in.json"
+quiet "a guard whose reading crashes"
+is "a guard whose reading crashes is recorded as crashed" "guard crashed" "$(got '.event + " " + .outcome')"
+mkdir -p "$WORK/nopython"
+for tool in bash grep mkdir date cat; do ln -s "$(command -v "$tool")" "$WORK/nopython/$tool"; done
+OUT="$(PATH="$WORK/nopython" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" "$(command -v bash)" "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a guard with no python3"
+is "a guard with no python3 is recorded as that" "guard no-python" "$(got '.event + " " + .outcome')"
+tree emptied
+rm "$WORK/emptied/hooks/slack_drafts_only_gate.py"
+printf 'pass\n' > "$WORK/emptied/hooks/slack_drafts_only_gate.py"
+edit_json "$WORK/undeclared/src/app.py" "post(\"$ADDRESS\", body)" "$(transcript other)"
+run emptied "$WORK/in.json"
+quiet "a guard that cannot read which addresses post"
+is "a guard that cannot read which addresses post is recorded as crashed" "guard crashed" "$(got '.event + " " + .outcome')"
+mkfifo "$WORK/never.jsonl"
+edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$WORK/never.jsonl"
+started="$(date +%s)"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" SLACK_MESSAGE_GATE_SECONDS=1 bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a guard that runs out of time"
+is "a guard that runs out of time is recorded as timed out" "guard timed-out" "$(got '.event + " " + .outcome')"
+if [ "$(($(date +%s) - started))" -lt 8 ]; then check "a guard that runs out of time ends at its limit" ok; else check "a guard that runs out of time ends at its limit" "it took $(($(date +%s) - started)) seconds"; fi
+OUT="$(SLACK_MESSAGE_GATE_SECONDS=900 SLACK_MESSAGE_GATE_PRINT_SECONDS=900 "$REAL_PYTHON" -I -B "$LIB" limits 2>&1)"
+is "neither limit can be raised from the environment" "edit 8 commit 100 print 60" "$OUT"
+
+echo "refusing is off, behind one switch"
+is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in test-quoted-words.sh, claude-config#5091)" 1"$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"
+is "the switch is written once" 1 "$(grep -c '^REFUSES = ' "$LIB" 2> /dev/null)"
+tree switched
+rm "$WORK/switched/hooks/lib"
+mkdir "$WORK/switched/hooks/lib"
+for f in "$HERE"/lib/*; do ln -s "$f" "$WORK/switched/hooks/lib/$(basename "$f")"; done
+rm -f "$WORK/switched/hooks/lib/slack-messages.py"
+sed 's/^REFUSES = False$/REFUSES = True/' "$LIB" > "$WORK/switched/hooks/lib/slack-messages.py" 2> /dev/null
+edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
+run switched "$WORK/in.json"
+is "with the switch on, the same edit is refused" deny "$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.permissionDecision' 2> /dev/null)"
+is "with the switch on, the record says refusing is on" true "$(got .refuses)"
+run plain "$WORK/in.json"
+quiet "with the switch off, the same edit"
+wired="$(jq -r '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | select(.command | endswith("/hooks/slack-message-gate.sh")) | $m + " " + (.timeout | tostring) + " " + (.onFailure // "none")] | sort | join("; ")' "$SETTINGS" 2>&1)"
+is "the hook is registered for a command and for an edit, each with a time limit, and fails open" "Bash 120 none; Edit|Write|MultiEdit|NotebookEdit 10 none" "$wired"
+is "the hook is classed as one that never refuses" 1 "$(sed -n '/^ADVISORY=(/,/^)/p' "$HERE/test-gate-onfailure.sh" | grep -c '^  slack-message-gate.sh$')"
+if [ -f "$HOOK" ]; then
+  is "the hook's own file holds no refusal" 0 "$(grep -c -E 'exit 2|permissionDecision|"decision"' "$HOOK")"
+else
+  check "the hook's own file holds no refusal" "there is no $HOOK"
+fi
+
+echo "the guard's records are kept out of the real ones under a suite"
+is "the log's folder is a seam every suite is given" 1 "$(grep -c "^    'SLACK_MESSAGE_GATE_LOG_DIR slack-message-gate'" "$HERE/lib/suite-isolation.sh")"
+edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
+env -u SLACK_MESSAGE_GATE_LOG_DIR PATH="$WORK/bin:$PATH" bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" > /dev/null 2>&1
+is "with no seam the log is under this account's Claude state" "edits-seen log.jsonl " "$(ls "$HOME/.claude/state/slack-message-gate" 2> /dev/null | sort | tr '\n' ' ')"
+
+echo "the quick look at an edit lets through nothing the reading would judge"
+pattern="$("$REAL_PYTHON" -I -B "$LIB" sender-pattern 2> "$WORK/err")"
+if [ -z "$pattern" ]; then
+  check "the addresses that post are read from the drafts gate" "nothing was read: $(head -c 200 "$WORK/err")"
+else
+  check "the addresses that post are read from the drafts gate" ok
+  cat > "$WORK/unseen.py" <<'PY'
+import re
+import sys
+
+alternatives, depth, cur = [], 0, ""
+for ch in sys.stdin.read().strip():
+    if ch == "(":
+        depth += 1
+    elif ch == ")":
+        depth -= 1
+    if ch == "|" and depth == 0:
+        alternatives.append(cur)
+        cur = ""
+    else:
+        cur += ch
+alternatives.append(cur)
+print(" ".join(a for a in alternatives if not re.search(r"slack|^chat\[\._\]", a, re.I)))
+PY
+  is "every address the drafts gate knows is one the quick look sends on" "" "$(printf '%s' "$pattern" | "$REAL_PYTHON" "$WORK/unseen.py")"
+  is "the check of the quick look fires on an address it would not send on" "files\\.upload" "$(printf '%s' 'files\.upload|hooks\.slack\.com' | "$REAL_PYTHON" "$WORK/unseen.py")"
+fi
+
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
