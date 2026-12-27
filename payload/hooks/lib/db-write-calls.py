@@ -247,8 +247,8 @@ DB_WORDS = {
     "aurora", "rds",
 }
 MAX_DEPTH = 4
-# The largest `db query -f` file read (#2763); a larger one is asked about unread. A read back is a
-# line or two; the hook has ten seconds in all.
+# The largest `db query -f` file (#2763), or file fed to psql in a local test database, that is read;
+# a larger one is asked about unread. The hook has ten seconds in all.
 STATEMENT_FILE_MAX = 1 << 20
 NO_STATEMENT = "its statements are not in the command, so it reads them from its input"
 SHELL_VALUE = "it holds a shell variable or a substitution, known only as it runs"

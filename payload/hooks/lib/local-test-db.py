@@ -2,6 +2,7 @@ import json
 import os
 import re
 import subprocess
+import unicodedata
 
 DOCKER_SECONDS = 2
 MAX_STEPS = 400
@@ -86,6 +87,10 @@ def reaches_out(text):
 
 def writes_a_file(op, target):
     return bool(OUTPUT.match(op) or DESCRIPTOR.match(op) and not target.isdigit() and target != "-")
+
+
+def same_file_key(path):
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", path).casefold())
 
 
 def is_postgres_image(image):
@@ -371,7 +376,7 @@ class Walk:
             if path is None:
                 self.any_file_may_have_changed = True
             elif path != "/dev/null":
-                self.written.setdefault(path, []).append(texts)
+                self.written.setdefault(same_file_key(path), []).append(texts)
         if words and not stayed_inside and not self.only_reads(words):
             self.any_file_may_have_changed = True
 
@@ -397,7 +402,7 @@ class Walk:
         path = self.path(name)
         if path is None or self.any_file_may_have_changed:
             return None
-        texts = list(self.written.get(path, []))
+        texts = list(self.written.get(same_file_key(path), []))
         if any(t is None for t in texts):
             return None
         if not texts or os.path.lexists(path):

@@ -178,6 +178,7 @@ asks("a container made again inside a quoted command", "bash -c \"docker rm -f t
 asks("a container's name set by a print with its option joined on", "C=testdb; printf -vC %s live; " + LIVE)
 asks("a container's name set by a zsh declaration", "C=testdb; integer C=5; " + LIVE)
 asks("a container's name set from one set on the same line", "C=testdb; C=live D=$C; docker exec $D psql -c 'delete from runs'")
+asks("a file written first under its name in other capitals", "echo 'select 1' > " + work + "/sql/Delete.SQL; " + I + "< " + delete)
 asks("a file written over by zsh's own redirect", "echo 'select 1' >! " + delete + "; " + I + "< " + delete)
 asks("a folder reached by going up from a link", "cd " + work + "/link; cd ..; " + I + "< delete.sql", cwd=work + "/project")
 asks("a container's name read from the input", "C=testdb; read C < name.txt; docker exec $C psql -c 'delete from runs'")
