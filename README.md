@@ -10188,9 +10188,9 @@ which the judge reads. Since #3472 the judge reads the command a second time, as
 which lines it is unsure of: on `screencapture -l 4242 shot.png`, 30 runs a side taken turn about on
 2026-11-27 at a load average of 23 to 27 gave a median of 54.8 ms before and 65.8 after, least 52.5
 and 63.1. A command that runs a long script costs the most, since the judge reads the script twice.
-On `pr-opening-check.sh` (129 KB, 2,993 commands), 15 runs a side taken turn about on 2026-12-27 on
-the personal MacBook at a load average of 36 to 38 gave a median of 0.73 seconds before #5658 and
-0.35 after, worst 0.82 and 0.36. Since then the judge works out each answer once for each text
+On `pr-opening-check.sh` (129 KB, 2,993 commands), 18 runs a side taken turn about on 2026-12-27 on
+the personal MacBook (12 cores) at a load average of 60 to 99 gave a median of 0.62 seconds before
+#5658 and 0.33 after, worst 1.46 and 0.38. Since then the judge works out each answer once for each text
 (`KEPT`), which is most of that, and raises its scheduling priority with `lib/gate-qos.py`, so on a
 busy Mac it is run ahead of the suites
 
