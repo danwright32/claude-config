@@ -1231,6 +1231,24 @@ and open to his correction.
   session until it has its own."; "... could not see this session's Remote Control entry, so it cannot check the name there. ..."; and, after two checks in a row fail, "... could not
   check whether this session needs its name set again (the reason). It keeps checking. ...", each
   once.
+- After an account switch a session is connected again under its exact name (#5821, Dan, 2026-12-26:
+  "can we get rid of "chat on"? and the dashes"). #5752 left this out because a mod cannot disconnect
+  a session, but the switch does it: at a real one on 2026-12-26 all 11 open sessions lost their entry
+  within 2 seconds, and each stayed without one until its next message or `/login`, 45 seconds to 2
+  minutes 50 seconds later. Measured on 2.1.358 the same day in throwaway sessions: a mod's
+  `/remote-control <name>` on a session with no entry gives the exact name, which later messages
+  keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
+  Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
+  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  `command.run` hook does not hear the command that mod runs. A trial of this code with only the
+  account's answer made up connected a session 12 seconds after it lost its entry, and left one
+  disconnected by hand alone. A switch is a change of account since the last look, never since the last
+  entry, so one away and back while a turn runs still counts. The command answers a mod with nothing
+  when it connects, and what a refusal answers was not measured, so no entry 15 seconds
+  after the answer counts as refused, and so does no answer in 3 minutes. The prefix and the changed spacing of #5752 stay for what this does not
+  reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
+  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  exact name (the reason), so the app may show "Chat on" and the name."
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what

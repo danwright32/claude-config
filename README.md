@@ -18676,11 +18676,16 @@ A mod holds back mod-kit's own reload of it while it waits on work a reload woul
 its time lets the reload go and says, in the transcript, which wait may have been dropped. Claude
 Code's own reload of a mod whose files changed cannot be held by any mod. The status bar holds its
 reload while its Compact runs.
+A mod's `/remote-control` runs only where the session's own record shows no Remote Control entry
+(#5821). On a connected session it would open a menu, and a command queued during a turn can reach
+one by the turn's end, so it is canceled there and where the record cannot be read. Dan's own
+always runs.
 
 </td><td>
 
 #607 to #609, #605, #610, #663, #667, #688, #690, #698, #700, #703, #705, #707, #712, #726, #730,
-#743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467
+#743, #744, #939, #1012, #1190, #1252, #1306, #1484, #1682, #1765, #1814, #1830, #2100, #2467,
+#5821
 
 </td></tr>
 <tr><td>
@@ -18900,14 +18905,25 @@ otherwise. So at every look the mod sets that variable, in its own session's pro
 session's name, and the next entry opens as "Chat on kitchen-shelf-paint-order" (Claude Code lower
 cases it and puts hyphens between the words; measured on 2.1.358 on 2026-12-26). The first message
 in a new entry would replace that title with one made from the message, unless the session's name
-has changed since the entry opened, so the mod sets the name again on every new entry with one
-space doubled, or single again the next time (a one word name gains or loses a full stop). The same
-words set again do not hold the title (measured). It does this on the same account too: a
-conversation that came from another account gets a new entry at every reconnect, and nothing on
-this Mac says which account a conversation belongs to. A message that arrives before the mod has
-seen the new entry carries the name itself. An entry that opened before the label was set (a
+has changed since the entry opened, so the mod sets the name again on every new entry Claude Code
+opens, with one space doubled, or single again the next time (a one word name gains or loses a full
+stop). The same words set again do not hold the title (measured). It does this on the same account
+too: a conversation that came from another account gets a new entry at every reconnect, and nothing
+on this Mac says which account a conversation belongs to. A message that arrives before the mod has
+seen such an entry carries the name itself. An entry that opened before the label was set (a
 session resumed under another account) is left alone, since the title made from its first message
-says more than the computer's name. The name is made fresh, with one Haiku call and no retry, only
+says more than the computer's name.
+An account switch also closes every open session's entry, and Claude Code opens the next one only at
+that session's next message. In that gap the mod runs `/remote-control` with the session's name,
+which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
+(#5821), and leaves the name on this Mac as it was. It does this once for each switch, only for a
+session that was connected before it and has a name, and never during a turn, when the command would
+wait and find the session connected. A session whose entry two looks in a row found gone before the
+account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
+`/remote-control` that reaches a connected session. When the command is refused, or no entry is
+open 15 seconds after it answers, or it has not answered in 3 minutes, one line says so and the
+next entry is named as above.
+The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
 Code refuses to set, or to drop, is said once each. A session with no name clears the label it was
@@ -18926,7 +18942,7 @@ text, so the record is also what confirms a new name took. Checks that keep fail
 
 </td><td>
 
-#635, #1067, #1085, #1123, #5752
+#635, #1067, #1085, #1123, #5752, #5821
 
 </td></tr>
 <tr><td>

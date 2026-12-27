@@ -1,21 +1,7 @@
-export type Live = { entry: string | null; name: string; source: string }
+import type { Live } from './mod-kit/liverecord.ts'
+
 export type Seen = { entry: string | null; account: string }
 export type Plan = 'fresh' | 'again' | 'none'
-
-const word = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-
-export const liveOf = (text: string, sessionId: string): Live | null => {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (typeof parsed !== 'object' || parsed === null) return null
-  const record = parsed as Record<string, unknown>
-  if (record.sessionId !== sessionId) return null
-  return { entry: word(record.bridgeSessionId) || null, name: word(record.name), source: word(record.nameSource) }
-}
 
 export const accountKey = (account: { accountUuid?: string; organizationUuid?: string } | null | undefined): string =>
   account?.accountUuid ? `${account.accountUuid}:${account.organizationUuid ?? ''}` : ''
@@ -38,6 +24,15 @@ export const respaced = (name: string): string => {
   if (plain.includes(' ')) return plain.replace(' ', '  ')
   return plain.length > 1 && plain.endsWith('.') ? plain.slice(0, -1) : `${plain}.`
 }
+
+export type Gap = { account: string; looks: number; isSwitched: boolean }
+
+const BY_HAND_LOOKS = 2
+
+export const isByHand = (gap: Gap): boolean => !gap.isSwitched && gap.looks >= BY_HAND_LOOKS
+
+export const gapAfter = (before: Gap, account: string): Gap =>
+  account === before.account ? { ...before, looks: Math.min(before.looks + 1, BY_HAND_LOOKS) } : { account, looks: 0, isSwitched: true }
 
 export type Label = { name: string; during: string | null }
 
