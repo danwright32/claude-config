@@ -161,14 +161,25 @@ struct NameField: NSViewRepresentable {
   final class Coordinator: NSObject, NSTextFieldDelegate {
     var onEdit: (AccountEditEvent) -> Void
 
-    init(onEdit: @escaping (AccountEditEvent) -> Void) {
+    private let limit: Int
+
+    init(startingWith text: String, onEdit: @escaping (AccountEditEvent) -> Void) {
       self.onEdit = onEdit
+      limit = max(NameField.longestName, (text as NSString).length)
     }
 
     func controlTextDidChange(_ notification: Notification) {
       guard let field = notification.object as? NSTextField else { return }
-      if field.stringValue.count > NameField.longestName { field.stringValue = String(field.stringValue.prefix(NameField.longestName)) }
+      if let editor = field.currentEditor() { dropWhatDoesNotFit(in: editor) }
       onEdit(.typed(field.stringValue))
+    }
+
+    private func dropWhatDoesNotFit(in editor: NSText) {
+      let text = editor.string as NSString
+      let caret = editor.selectedRange.location
+      let start = max(0, caret - (text.length - limit))
+      guard text.length > limit, start < caret else { return }
+      editor.replaceCharacters(in: text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: caret - start)), with: "")
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
@@ -181,7 +192,7 @@ struct NameField: NSViewRepresentable {
     }
   }
 
-  func makeCoordinator() -> Coordinator { Coordinator(onEdit: onEdit) }
+  func makeCoordinator() -> Coordinator { Coordinator(startingWith: text, onEdit: onEdit) }
 
   func makeNSView(context: Context) -> Field {
     let field = Field(string: text)

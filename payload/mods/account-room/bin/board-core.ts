@@ -235,6 +235,8 @@ const rename = async (h: Helper, edit: Edit & { kind: 'rename' }, problems: Prob
   if (!name) return notSaved('no name was given')
   const email = nicknameRefusal(name)
   if (email) return { saved: false, refused: 'email', why: email }
+  const carried = signInIn(name)
+  if (carried) return notSaved(`the name holds ${carried}, and the names file is public`)
   try {
     await writeNickname(namesIo(h, problems), h.home, edit.key, name)
     return { saved: true }

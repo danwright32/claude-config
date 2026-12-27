@@ -153,6 +153,17 @@ test('R85: an email address is refused as a name before anything is read or writ
   expect(w.r.state.calls).toEqual([])
 })
 
+test('a key or token pasted as a name is refused before anything is read or written, and never repeated in the reason', async () => {
+  for (const pasted of [`${'sk-'}ant-api03-${'a'.repeat(30)}`, `${'gh'}p_${'a'.repeat(36)}`]) {
+    const w = makeWorld(await macs())
+    const out = await figuresRun(w.helper(), ask({ kind: 'rename', key: keyB, name: pasted }))
+    expect(out.edit).toMatchObject({ saved: false, refused: 'not-saved', why: expect.stringMatching(/^the name holds /) })
+    expect(JSON.stringify(out)).not.toContain(pasted)
+    expect(w.d.files[NICKNAMES]).toBeUndefined()
+    expect(w.r.state.calls).toEqual([])
+  }
+})
+
 test('R86: a rename that cannot be saved says why and changes nothing: a names file that cannot be read, a blank name, a lock another session holds', async () => {
   const w = makeWorld(await macs())
   w.d.files[NICKNAMES] = '{ not json'

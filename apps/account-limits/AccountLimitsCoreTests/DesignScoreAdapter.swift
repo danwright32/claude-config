@@ -293,6 +293,7 @@ extension DesignFixture {
       // from the app's rule, so a check that compares the two is not the rule against itself.
       let hidden = scenario.hidden ?? []
       facts.allAccounts = scenario.accounts?.map(\.name) ?? []
+      facts.inUse = scenario.accounts?.filter(\.inUse).map(\.name) ?? []
       facts.hidden = hidden
       facts.accounts = (scenario.accounts ?? []).filter { $0.inUse || !hidden.contains($0.name) }.map(\.name)
     }

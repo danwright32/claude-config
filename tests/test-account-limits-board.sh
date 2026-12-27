@@ -433,7 +433,7 @@ out="$(node "$TOOL" scan-source "$WORK/planted/mods/account-room/bin/board.ts" 2
 exits "a file the helper loads that is missing is a scan that cannot vouch, never a pass" 2 "$rc" "$out"
 
 # 11. R20: every email and organisation in the committed fixtures and test data is invented.
-data=("$FIXTURES"/*.json "$MOD/tests/board-helper.test.ts" "$MOD/tests/board-fakes.ts" "$MOD/tests/usage-report.test.ts" "$TOOL" "$ROOT/tests/test-account-limits-board.sh")
+data=("$FIXTURES"/*.json "$MOD/tests/board-helper.test.ts" "$MOD/tests/board-fakes.ts" "$MOD/tests/edits.test.ts" "$MOD/tests/delete-note.test.ts" "$MOD/tests/usage-report.test.ts" "$TOOL" "$ROOT/tests/test-account-limits-board.sh")
 out="$(node "$TOOL" invented "$INVENTED" "${data[@]}" 2>&1)"; rc=$?
 exits "R20: the fixtures and test data hold only invented accounts" 0 "$rc" "$out"
 checked="$(printf '%s\n' "$out" | sed -n 's/.* \([0-9]*\) emails and organisations checked.*/\1/p')"

@@ -101,7 +101,7 @@ import Testing
     #expect(seen == [SettingsFocus(row: 0, control: .more), SettingsFocus(row: 0), SettingsFocus(row: 1, control: .more), SettingsFocus(row: 1), SettingsFocus(row: 0, control: .more)])
     for expected in seen.dropLast().reversed() {
       focus = focus.after(.previousControl, rows: 2).focus
-      #expect(focus == expected || expected == seen[3])
+      #expect(focus == expected)
     }
     #expect(SettingsFocus(row: 1, control: .more).after(.next, rows: 2).focus == SettingsFocus(row: 0, control: .more))
     #expect(SettingsFocus(row: 1, control: .more).after(.press, rows: 2).pressed == 1)
@@ -188,13 +188,28 @@ import Testing
   }
 
   @MainActor
-  @Test func aNamePastedLongerThanTheLimitIsCutToItInTheFieldAndInWhatIsSaved() {
-    var said: [AccountEditEvent] = []
-    let field = NSTextField(string: String(repeating: "a", count: 5_000))
-    let typing = NameField.Coordinator { said.append($0) }
-    typing.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
-    #expect(field.stringValue.count == 100)
-    #expect(said == [.typed(String(repeating: "a", count: 100))])
+  @Test func aNameStopsAt100CharactersAndWhatDoesNotFitIsWhatWasTypedWhereverTheCaretIs() throws {
+    let live = LiveWindow()
+    live.send(.renameChosen(account: "key-Studio", name: "Studio"))
+    live.settle(until: { live.fieldEditor != nil }, seconds: 5)
+    let editor = try #require(live.fieldEditor, "the field did not take the keyboard")
+    let full = String(repeating: "a", count: 100)
+    editor.insertText(String(repeating: "a", count: 5_000), replacementRange: editor.selectedRange())
+    live.settle()
+    #expect(editor.string == full)
+    editor.setSelectedRange(NSRange(location: 40, length: 0))
+    editor.insertText("b", replacementRange: editor.selectedRange())
+    live.settle()
+    #expect(editor.string == full)
+    #expect(editor.selectedRange() == NSRange(location: 40, length: 0))
+    editor.setSelectedRange(NSRange(location: 40, length: 2))
+    editor.insertText("bcd", replacementRange: editor.selectedRange())
+    live.settle()
+    #expect(editor.string == String(repeating: "a", count: 40) + "bc" + String(repeating: "a", count: 58))
+    #expect(editor.selectedRange() == NSRange(location: 42, length: 0))
+    editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    live.settle(until: { !live.asked.isEmpty }, seconds: 5)
+    #expect(live.asked == [.rename(account: "key-Studio", to: String(repeating: "a", count: 40) + "bc" + String(repeating: "a", count: 58))])
   }
 
   @MainActor

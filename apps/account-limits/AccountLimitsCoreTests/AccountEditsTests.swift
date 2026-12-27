@@ -97,12 +97,20 @@ import Testing
     #expect(SettingsUnsaved(account: "key-Archive").after(.editStarted).account == nil)
   }
 
-  @Test func choosingRenameOrDeleteStartsAnEditEvenWhileAnotherRowsFieldIsOpenAndNothingElseDoes() {
-    let events: [AccountEditEvent] = [
-      .renameChosen(account: "key-Studio", name: "Studio"), .deleteChosen(account: "key-Studio", name: "Studio"),
-      .typed("a"), .saveChosen, .confirmed, .cancelChosen, .switchPressed, .finished(Self.theRename, .saved), .boardRead([]), .windowClosed,
-    ]
-    #expect(events.map(\.startsAnEdit) == [true, true] + Array(repeating: false, count: 8))
+  @Test func anEditThatStartsSavesOrFailsClearsTheWordsOfASwitchThatCouldNotBeSaved() {
+    func clears(_ event: AccountEditEvent, from editing: AccountEditing) -> Bool {
+      let (after, asked) = editing.after(event, now: Self.now)
+      return after.clearsUnsavedSwitch(after: event, asked: asked)
+    }
+    let open = Self.after(Self.renamingStudio).editing
+    let saving = Self.after(Self.renamingStudio + [.saveChosen]).editing
+    #expect(clears(.renameChosen(account: "key-Archive", name: "Archive"), from: open))
+    #expect(clears(.deleteChosen(account: "key-Archive", name: "Archive"), from: open))
+    #expect(clears(.saveChosen, from: open))
+    #expect(clears(.finished(Self.theRename, .notSaved), from: saving))
+    #expect(!clears(.finished(Self.theRename, .saved), from: saving))
+    #expect(!clears(.typed("a"), from: open))
+    #expect(!clears(.switchPressed, from: Self.after([.finished(Self.theRename, .notSaved)], from: saving).editing))
   }
 
   @Test func deletingAsksFirstByNameAndAsksTheHelperOnlyOnceItIsConfirmed() throws {
@@ -178,14 +186,15 @@ import Testing
 
   @MainActor
   @Test func theMenuIsAMacMenuWhoseItemsSayWhatWasChosenWithDeleteInRed() throws {
-    _ = NSApplication.shared
     var chosen: [AccountMenuItem] = []
     let menu = AccountMenu(canDelete: true) { chosen.append($0) }
     #expect(menu.items.map(\.title) == ["Rename\u{2026}", "Delete\u{2026}"])
     let color = menu.items[1].attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
     #expect(color == .systemRed)
-    menu.performActionForItem(at: 1)
-    menu.performActionForItem(at: 0)
+    for item in menu.items.reversed() {
+      let target = try #require(item.target as? NSObject)
+      target.perform(try #require(item.action), with: item)
+    }
     #expect(chosen == [.delete, .rename])
     #expect(AccountMenu(canDelete: false) { _ in }.items.map(\.title) == ["Rename\u{2026}"])
   }
