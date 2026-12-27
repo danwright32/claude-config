@@ -11,21 +11,7 @@ names it, and merged only by the session that asked `check` first. This file rea
 
 WHOSE. A pull request is Dan's when its author is one of the accounts `gh auth status` names on
 this Mac. `--author @me` names only the active one, and his pull requests are opened under more
-than one, so authors are filtered here. An account not signed in here can be his on the other Mac
-or somebody else's, so an old pull request opened by one is never listed, offered or passed by
-`check`; `list` says how many were left out and by which account (#5811), and the kept list
-holds that count. A list kept before it did still serves `offer`, which says none of them, and
-is read from GitHub again by `list`, never taken for none left out.
-
-CHECKS. A check is one workflow's job of one name, or one commit status, and it is judged by its
-newest run, as the merge gates judge it (mt_check_verdicts in hooks/lib/merge-read.sh, #5656):
-GitHub lists every run of a check on the head, so a failure a later run passed would otherwise
-hold the pull request for good. Newest is by start time. A check with a run not finished has
-not finished, whatever its other runs say; runs that cannot be put in order (one has no start
-time, two share the newest) all count; and a skipped run never answers for one that ran. Checks
-of one name whose details links lead to different sites, and checks with no name, are never read
-as one check, which the gates' reader does not tell apart. test-old-pull-requests-runs.sh holds
-this reading against the gates' own over generated check lists.
+than one, so authors are filtered here.
 
 AGE. From each pull request's own createdAt against --now (the clock by default), so no test
 depends on the calendar day. Older than 2 days means more than exactly 2 days.
@@ -89,9 +75,7 @@ Usage:
   old-pull-requests.py list  [--fresh] [--now T] [--days 2] [--limit 200]
       In the repository it runs in, never another. One `OLD PR #<n> [<age>, <state>] <bucket>:
       <why> | <title>` row per old pull request, oldest first, then an `OLD PRS` line saying how
-      old the reading is. Then, when any open pull request older than that was opened by an
-      account not signed in to gh on this Mac, one `LEFT OUT` line with how many and by which
-      account. Nothing when none is old. --fresh reads GitHub whatever is kept.
+      old the reading is. Nothing when none is old. --fresh reads GitHub whatever is kept.
   old-pull-requests.py offer [--now T] [--days 2] [--limit 200]
       The one old pull request to put to Dan in this picker, as `ASK PR #<n> [<age>, <state>]
       <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` saying what it is stacked on (a
@@ -400,14 +384,14 @@ def run_of(entry, position):
 def runs_that_count(runs):
     if len(runs) == 1:
         return runs
-    unsettled = [r for r in runs if not r["settled"]]
-    if unsettled:
-        return unsettled[:1]
-    if any(r["started"] is None for r in runs):
-        return runs
+    undated = any(r["settled"] and r["started"] is None for r in runs)
     counted = []
     for apart in dict.fromkeys(r["apart"] for r in runs):
         part = [r for r in runs if r["apart"] == apart]
+        unsettled = [r for r in part if not r["settled"]]
+        if unsettled or undated:
+            counted += unsettled[:1] or part
+            continue
         ran = [r for r in part if not r["skipped"]] or part
         newest = max(r["started"] for r in ran)
         counted += [r for r in ran if r["started"] == newest]
@@ -1139,9 +1123,6 @@ def listed(where, fields, limit):
 
 
 def the_list(o, fresh, says_left_out):
-    """(the list of this repository's old pull requests, whether it is the kept one). The kept one
-    is said while it is younger than KEEP_HOURS; otherwise GitHub is read and the list kept. A
-    kept one with no count of the pull requests left out serves only a caller that says none."""
     try:
         got = gh_json(["repo", "view", "--json", "nameWithOwner"], "which repository this is")
     except Unread as e:

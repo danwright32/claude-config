@@ -79,8 +79,8 @@ job(){
     "$1" "$2" "${4-CI}" "${5-$JOB}" "$(started "$3")"
 }
 going(){
-  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":"","workflowName":"CI","detailsUrl":"%s"%s}' \
-    "$1" "$2" "$JOB" "$(started "$3")"
+  printf '{"__typename":"CheckRun","name":"%s","status":"%s","conclusion":"","workflowName":"%s","detailsUrl":"%s"%s}' \
+    "$1" "$2" "${4-CI}" "${5-$JOB}" "$(started "$3")"
 }
 status(){ printf '{"__typename":"StatusContext","context":"%s","state":"%s","targetUrl":"https://ci.example/s","%s":"%s"}' "$1" "$2" "${4:-startedAt}" "$3"; }
 pr(){ local n="$1"; shift; local IFS=,; printf '{"number":%s,"statusCheckRollup":[%s]}' "$n" "$*"; }
@@ -117,7 +117,9 @@ prs prs.json \
   "$(pr 124 "$(job description FAILURE "$EARLY")" "$(job description FAILURE "$LATER")")" \
   "$(pr 125 "$(job description FAILURE "$EARLY" "" https://one.example/build/7)" "$(job description SUCCESS "$LATER" "" https://one.example/build/9)")" \
   "$(pr 126 "$(job description FAILURE "$EARLY")" "$(job description "" "$LATER")" "$(job description SUCCESS "$LATEST")")" \
-  "$(pr 127 "$(going description IN_PROGRESS "$EARLY")" "$(job description SUCCESS "$LATER")")"
+  "$(pr 127 "$(going description IN_PROGRESS "$EARLY")" "$(job description SUCCESS "$LATER")")" \
+  "$(pr 128 "$(job description FAILURE "$EARLY" "" https://one.example/build/7)" "$(going description IN_PROGRESS "$LATER" "" https://two.example/build/9)")" \
+  "$(pr 129 "$(going description IN_PROGRESS "$LATER" "" https://two.example/build/9)" "$(job description SUCCESS "$EARLY" "" https://one.example/build/7)")"
 run list --now "$NOW"
 same "newest run: the listing exits 0" 0 "$code"
 has "newest run: a check that failed and then passed on the same head is green, the newer run listed first" "#101 [7 days, waiting$MERGES" "$(row 101)"
@@ -130,6 +132,8 @@ has "newest run: a failure followed by a run still going has not finished, as th
 has "newest run: a pass in one workflow never answers for a failure of the same name in another" "$RED" "$(row 108)"
 has "newest run: a commit status never answers for a check run of the same name" "$RED" "$(row 109)"
 has "newest run: a check from one app never answers for the same name from another" "$RED" "$(row 110)"
+has "newest run: a run still going at one app never hides the same name's failure at another" "$RED" "$(row 128)"
+has "newest run: a pass at one app never hides the same name still going at another" "$RUNNING" "$(row 129)"
 has "newest run: a run with no start time cannot be put in order, so every run counts" "$RED" "$(row 111)"
 has "newest run: a start time in a form that does not sort as text is no start time" "$RED" "$(row 112)"
 has "newest run: runs that started in the same second both count" "$RED" "$(row 113)"
@@ -147,7 +151,7 @@ has "newest run: a check that failed twice is named once" "$RED" "$(row 124)"
 has "newest run: one app's check that failed and then passed is green" "#125 [7 days, waiting$MERGES" "$(row 125)"
 has "newest run: a run GitHub calls completed with no conclusion is never passed over for a newer pass" "checks red] ask: 1 check did not pass (description)" "$(row 126)"
 has "newest run: a run still going has not finished, even where a run that started after it passed" "$RUNNING" "$(row 127)"
-same "newest run: every pull request of the listing is sorted" 27 "$(printf '%s\n' "$out" | grep -c '^OLD PR #')"
+same "newest run: every pull request of the listing is sorted" 29 "$(printf '%s\n' "$out" | grep -c '^OLD PR #')"
 
 run check 101 --now "$NOW"
 same "newest run: check passes a pull request whose failed check then passed" 0 "$code"
