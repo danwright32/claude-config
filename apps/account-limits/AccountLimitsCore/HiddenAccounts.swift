@@ -171,17 +171,22 @@ public struct SettingsRow: Equatable, Sendable, Identifiable {
   /// Whether the switch is on. It follows the hidden accounts alone, so a hidden account that is
   /// shown because it is in use still has its switch off.
   public let on: Bool
-  /// Whether the window says, under this row, that this account's switch could not be saved.
-  public let notSaved: Bool
+  public let canDelete: Bool
+  public let says: RowProblem?
+  public let renaming: RenameField?
 
-  public init(id: String, name: String, on: Bool, notSaved: Bool = false) {
+  public init(id: String, name: String, on: Bool, notSaved: Bool = false, canDelete: Bool = true, says: RowProblem? = nil, renaming: RenameField? = nil) {
     self.id = id
     self.name = name
     self.on = on
-    self.notSaved = notSaved
+    self.canDelete = canDelete
+    self.says = says ?? (notSaved ? .notSaved : nil)
+    self.renaming = renaming
   }
 
+  public var notSaved: Bool { says == .notSaved }
   public var switchName: String { SettingsWords.switchName(name) }
+  public var moreName: String { SettingsWords.moreName(name, canDelete: canDelete) }
 }
 
 /// What happens to a Show in list switch, as the words about a switch that could not be saved
@@ -189,6 +194,7 @@ public struct SettingsRow: Equatable, Sendable, Identifiable {
 public enum SwitchEvent: Equatable, Sendable {
   /// This account's switch was pressed, and its change was saved or could not be.
   case pressed(account: String, saved: Bool)
+  case editStarted
   case windowClosed
 }
 
@@ -203,12 +209,10 @@ public struct SettingsUnsaved: Equatable, Sendable {
     self.account = account
   }
 
-  /// The words never go by themselves: only a press that saves or the window closing clears them,
-  /// and a press that could not be saved moves them to the row just pressed.
   public func after(_ event: SwitchEvent) -> SettingsUnsaved {
     switch event {
     case .pressed(let account, let saved): SettingsUnsaved(account: saved ? nil : account)
-    case .windowClosed: SettingsUnsaved()
+    case .editStarted, .windowClosed: SettingsUnsaved()
     }
   }
 }
@@ -228,18 +232,30 @@ public func pressSwitch(
 /// The Settings window as its view draws it.
 public struct SettingsModel: Equatable, Sendable {
   public let rows: [SettingsRow]
+  public let sheet: DeleteSheet?
+  public let canEdit: Bool
 
-  public init(rows: [SettingsRow]) {
+  public init(rows: [SettingsRow], sheet: DeleteSheet? = nil, canEdit: Bool = true) {
     self.rows = rows
+    self.sheet = sheet
+    self.canEdit = canEdit
   }
 }
 
 /// Every account this Mac knows, in the list's order, each with its switch. It reads the board the
 /// list has already read, so there is nothing for the window to wait for. The account `unsaved`
 /// names, if it is still on the board, has the words about its switch under its row.
-public func settingsModel(_ state: AppState, now: Int64, hidden: Set<String>, unsaved: SettingsUnsaved) -> SettingsModel {
-  let rows = state.board.flatMap { currentBoard($0, now: now) }?.rows ?? []
-  return SettingsModel(rows: rows.map { SettingsRow(id: $0.key, name: $0.name, on: !hidden.contains($0.key), notSaved: $0.key == unsaved.account) })
+public func settingsModel(_ state: AppState, now: Int64, hidden: Set<String>, unsaved: SettingsUnsaved, editing: AccountEditing = AccountEditing()) -> SettingsModel {
+  let rows = knownAccounts(state, now: now).map { row in
+    SettingsRow(
+      id: row.key, name: row.name, on: !hidden.contains(row.key), notSaved: row.key == unsaved.account, canDelete: !row.inUse,
+      says: editing.problem(for: row.key), renaming: editing.field(for: row.key, now: now))
+  }
+  return SettingsModel(rows: rows, sheet: editing.sheet(now: now), canEdit: !editing.isUnderWay)
+}
+
+public func knownAccounts(_ state: AppState, now: Int64) -> [BoardRow] {
+  state.board.flatMap { currentBoard($0, now: now) }?.rows ?? []
 }
 
 /// A Show in list switch as it is drawn.
@@ -281,6 +297,22 @@ public enum SettingsMetrics {
   /// The cell at a row's end that the switch stands in, at its right.
   static let switchCell: CGFloat = 62
 
+  static let more: CGFloat = 20
+  static let moreDot: CGFloat = 2.4
+  static let moreDotGap: CGFloat = 1.6
+  static let buttonCorner: CGFloat = 5
+  static let held = 0.6
+
+  static let field: CGFloat = 22
+  static let fieldInset: CGFloat = 7
+  static let pairGap: CGFloat = 6
+
+  static let sheetInset: CGFloat = 24
+  static let sheetTop: CGFloat = 68
+  static let sheetCorner: CGFloat = 10
+  static let sheetFontSize: CGFloat = 12
+  static let sheetLineHeight: CGFloat = 17
+
   static let rowHeight: CGFloat = 1 + rowPadding + rowContent + rowPadding
 
   /// The words under a row whose switch could not be saved: the space between the row's line of
@@ -318,27 +350,40 @@ public enum SettingsButtonLook {
 public enum SettingsKey: Equatable, Sendable {
   case next
   case previous
-  /// Space or Return: switch the row the keyboard is on.
+  case nextControl
+  case previousControl
   case press
+  case cancel
 }
 
-/// Which row the keyboard is on in the Settings window; none until a key has been pressed.
 public struct SettingsFocus: Equatable, Sendable {
-  public var row: Int?
-
-  public init(row: Int? = nil) {
-    self.row = row
+  public enum Control: Equatable, Sendable {
+    case more
+    case show
   }
 
-  /// The focus after a key, and the row to switch when the key pressed one. The keys go round
-  /// from the last row to the first. A window with no rows takes no key.
+  public var row: Int?
+  public var control: Control
+
+  public init(row: Int? = nil, control: Control = .show) {
+    self.row = row
+    self.control = control
+  }
+
   public func after(_ key: SettingsKey, rows: Int) -> (focus: SettingsFocus, pressed: Int?) {
     guard rows > 0 else { return (SettingsFocus(), nil) }
     let at = row.map { min($0, rows - 1) }
     switch key {
-    case .next: return (SettingsFocus(row: at.map { ($0 + 1) % rows } ?? 0), nil)
-    case .previous: return (SettingsFocus(row: at.map { ($0 + rows - 1) % rows } ?? rows - 1), nil)
-    case .press: return (SettingsFocus(row: at), at)
+    case .next: return (SettingsFocus(row: at.map { ($0 + 1) % rows } ?? 0, control: control), nil)
+    case .previous: return (SettingsFocus(row: at.map { ($0 + rows - 1) % rows } ?? rows - 1, control: control), nil)
+    case .nextControl:
+      guard let at else { return (SettingsFocus(row: 0, control: .more), nil) }
+      return (control == .more ? SettingsFocus(row: at, control: .show) : SettingsFocus(row: (at + 1) % rows, control: .more), nil)
+    case .previousControl:
+      guard let at else { return (SettingsFocus(row: rows - 1, control: .show), nil) }
+      return (control == .show ? SettingsFocus(row: at, control: .more) : SettingsFocus(row: (at + rows - 1) % rows, control: .show), nil)
+    case .press: return (SettingsFocus(row: at, control: control), at)
+    case .cancel: return (self, nil)
     }
   }
 }
@@ -404,19 +449,26 @@ public final class SettingsWindow: NSWindow, SettingsWindowSurface {
     switch code {
     case 125: .next
     case 126: .previous
-    case 48: shift ? .previous : .next
+    case 48: shift ? .previousControl : .nextControl
+    case 124: .nextControl
+    case 123: .previousControl
     case 49, 36, 76: .press
+    case 53: .cancel
     default: nil
     }
   }
 
-  // The app has no menu bar of its own, so nothing else would close the window from the keyboard.
+  private static let textCommands: [String: Selector] = [
+    "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:)), "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
+  ]
+
   public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    // Caps Lock is a state, not a key held with W, so it does not stop Command W.
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
-      event.charactersIgnoringModifiers?.lowercased() == "w" {
-      performClose(nil)
-      return true
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command, let letter = event.charactersIgnoringModifiers?.lowercased() {
+      if letter == "w" {
+        performClose(nil)
+        return true
+      }
+      if let editor = firstResponder as? NSText, let command = Self.textCommands[letter] { return editor.tryToPerform(command, with: nil) }
     }
     return super.performKeyEquivalent(with: event)
   }

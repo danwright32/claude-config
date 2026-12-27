@@ -17,8 +17,9 @@ enum FrameBuild: Equatable {
   /// The full list under the menu bar item, from this fixture scenario.
   case list(scenario: String, theme: Theme)
   /// The Settings window alone, in dark and in light, from this fixture scenario. `unsaved` names
-  /// the account whose switch was just pressed and could not be saved, on the frame that draws that.
-  case settings(scenario: String, unsaved: String?)
+  /// the account whose switch was just pressed and could not be saved, on the frame that draws that,
+  /// and `edits` is what the person did to rename or delete an account, with the seconds since.
+  case settings(scenario: String, unsaved: String?, edits: [AccountEditEvent] = [], secondsLater: Int64 = 0)
   /// The menu bar alone, the list closed and open, on a light and on a dark menu bar, with the
   /// gauges of this fixture scenario.
   case menuBars(scenario: String)
@@ -54,7 +55,21 @@ let designFrameBuilds: [String: FrameBuild] = {
   all["f27"] = .menuBars(scenario: "normal")
   all["f28"] = .settings(scenario: "hidden", unsaved: "Personal")
   all["f29"] = .markedBars(scenario: "normal")
+  for (id, edits, seconds) in editFrames { all[id] = .settings(scenario: "hidden", unsaved: nil, edits: edits, secondsLater: seconds) }
   return all
+}()
+
+let editFrames: [(id: String, edits: [AccountEditEvent], secondsLater: Int64)] = {
+  let rename = AccountEditEvent.renameChosen(account: "Client", name: "Client")
+  let delete = AccountEditEvent.deleteChosen(account: "Archive", name: "Archive")
+  return [
+    ("f30", [rename, .typed("Agency")], 0),
+    ("f31", [rename, .typed("Agency"), .saveChosen], 3),
+    ("f32", [rename, .typed("me@a.example"), .saveChosen, .finished(.rename(account: "Client", to: "me@a.example"), .emailRefused)], 0),
+    ("f33", [delete], 0),
+    ("f34", [delete, .confirmed], 4),
+    ("f35", [delete, .confirmed, .finished(.delete(account: "Archive"), .notSaved)], 0),
+  ]
 }()
 
 /// The frames that show the list as a window among another app's, each with whether its pin is on.
@@ -256,6 +271,8 @@ extension DesignFixture {
     if let pinned = windowFrames[frame] { shown = (windowFramesScenario, .dark, pinned) }
     var window: String?
     var unsaved: String?
+    var edits: [AccountEditEvent] = []
+    var secondsLater: Int64 = 0
     if let shown {
       let model = try listModel(shown.scenario)
       facts.model = model
@@ -266,14 +283,14 @@ extension DesignFixture {
       // The two frames about a hidden account show the window under the list.
       if scenarios[shown.scenario]?.hidden != nil { window = shown.scenario }
     }
-    if case .settings(let scenario, let pressed)? = designFrameBuilds[frame] { (window, unsaved) = (scenario, pressed) }
+    if case .settings(let scenario, let pressed, let done, let seconds)? = designFrameBuilds[frame] { (window, unsaved, edits, secondsLater) = (scenario, pressed, done, seconds) }
     if case .menuBars(let scenario)? = designFrameBuilds[frame] {
       let fractions = try listModel(scenario).menuBar
       facts.menuBar = fractions
       facts.item = try itemReads(fractions: fractions, bars: [.light, .dark])
     }
     if case .markedBars(let scenario)? = designFrameBuilds[frame] { facts.menuBar = try listModel(scenario).menuBar }
-    if let window { facts.settings = try settingsModel(window, unsaved: unsaved) }
+    if let window { facts.settings = try settingsModel(window, unsaved: unsaved, edits: edits, secondsLater: secondsLater) }
     if let scenario = scenarios[shown?.scenario ?? window ?? ""] {
       // Which accounts the scenario shows is worked out here from the fixture's own words, apart
       // from the app's rule, so a check that compares the two is not the rule against itself.

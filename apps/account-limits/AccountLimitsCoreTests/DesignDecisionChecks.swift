@@ -439,6 +439,7 @@ let decisionChecks: [DecisionCheck] = [
     return .all([
       .same("the accounts the window lists", settings.rows.map(\.name), facts.allAccounts),
       .same("the heading over the switches", SettingsWords.showInList, "Show in list"),
+      .same("the rows whose button of three dots renames or deletes", settings.rows.filter { $0.moreName.hasPrefix("Rename") && $0.moreName.hasSuffix($0.name) }.count, facts.allAccounts.count),
       .same("the accounts whose switch is off", settings.rows.filter { !$0.on }.map(\.name), facts.hidden),
       .same("the fill of a switch that is on, dark and light", fills, ["409cff", "0a62c9"]),
     ])

@@ -552,10 +552,11 @@ final class FakeSettingsWindow: SettingsWindowSurface {
       .filter { $0.contains("settings.unsaved") }.map { $0.trimmingCharacters(in: .whitespaces) }
     #expect(
       touching == [
-        "let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)",
+        "let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved, editing: settings.editing)",
         "settings.unsaved = settings.unsaved.after(.windowClosed)",
+        "if (editing.isOpen && !was.isOpen) || asked != nil { settings.unsaved = settings.unsaved.after(.editStarted) }",
         "settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)",
-      ], "the app's lines that read or change the words are not the redraw, the close and the press alone: \(touching)")
+      ], "the app's lines that read or change the words are not the redraw, the close, an edit and the press alone: \(touching)")
     open.close()
     #expect(open.saysNotSavedUnder.isEmpty, "a window opened again still says a switch could not be saved")
     #expect(open.unsaved == SettingsUnsaved())
@@ -781,7 +782,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
     let source = try String(contentsOf: wiring, encoding: .utf8)
     for needed in [
-      "listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)", "settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)",
+      "listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)", "settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved, editing: settings.editing)",
       "awakeMs: awake.awakeMs(), hidden: hidden)", "HiddenAccountsStore.atLaunch(files: files, paths: paths)", "panel.onSettings",
       "panel?.hasSettingsButton = model.settingsButton", "openSettings(window",
     ] {
@@ -1019,11 +1020,14 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     #expect(SettingsFocus(row: 1).after(.press, rows: 0).pressed == nil)
   }
 
-  @Test func theSettingsWindowAnswersTheArrowsTabSpaceAndReturnAndNoOtherKey() {
+  @Test func theSettingsWindowAnswersTheArrowsTabSpaceReturnAndEscapeAndNoOtherKey() {
     #expect(SettingsWindow.key(code: 125, shift: false) == .next)
     #expect(SettingsWindow.key(code: 126, shift: false) == .previous)
-    #expect(SettingsWindow.key(code: 48, shift: false) == .next)
-    #expect(SettingsWindow.key(code: 48, shift: true) == .previous)
+    #expect(SettingsWindow.key(code: 48, shift: false) == .nextControl)
+    #expect(SettingsWindow.key(code: 48, shift: true) == .previousControl)
+    #expect(SettingsWindow.key(code: 124, shift: false) == .nextControl)
+    #expect(SettingsWindow.key(code: 123, shift: false) == .previousControl)
+    #expect(SettingsWindow.key(code: 53, shift: false) == .cancel)
     #expect(SettingsWindow.key(code: 49, shift: false) == .press)
     #expect(SettingsWindow.key(code: 36, shift: false) == .press)
     #expect(SettingsWindow.key(code: 0, shift: false) == nil)

@@ -18149,7 +18149,23 @@ which is each Mac's own: the sync carries no part of that folder. The app writes
 account room mod only reads it. A file the app cannot use hides nothing and is said on standard
 error, and the app never replaces the only copy of it, as with `list-window.json` above. A switch
 whose change could not be saved stays where it was, and the window says so under that account's
-row until a switch next saves or the window closes; the reason goes to standard error.
+row until a switch next saves, a rename or a delete is started, or the window closes; the reason
+goes to standard error.
+
+An account can be renamed or deleted in the same window, for both Macs (#5849), from the button of
+three dots on its row. The app saves neither itself: it runs the board helper with `--rename <key>
+--name <name>` or `--delete <key>`, after any run already under way. A new name goes into the
+nicknames file `/accounts rename` writes, so it shows on this Mac at once and on the other after its
+next sync, and one that looks like an email address is refused, because that file is public. A
+delete asks first, naming the account, and is refused for the account in use on that Mac. It is
+kept as a time in `readings/.deleted-<Mac>.json` in the private readings repository, one file per
+Mac that only that Mac writes. An account last seen at or before that time is on no surface of
+either Mac, and one signed in to since, on either Mac, is back. No reading is removed. The helper's
+exit code says what became of the change: 0, 3 and 8 mean it was saved (8 with the board not
+written, so the app runs the helper once more), 7 that the name looked like an email address, and
+anything else that nothing was changed, which the window says while keeping what was typed or asked.
+A Mac whose mod is older than #5849 goes on showing a deleted account until it syncs. The rules live in
+`AccountLimitsCore/AccountEdits.swift` and in the mod's `hooks/store.ts` and `bin/board-core.ts`.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
 `isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
@@ -21319,7 +21335,8 @@ none has more room when one has room and no more of it than this account, with t
 every account with no reading yet and every account not read for 8 days ("was last seen" and the
 date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
-`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one.
+`organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and so does the
+account limits app's Settings window, which can also delete an account (#5849).
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
 carries the time it was recorded, so two Macs' answers merge entry by entry (a name beats a skip,
 the later of two names stands), and a copy the sync set aside as `.conflict-<Mac>` is merged back at

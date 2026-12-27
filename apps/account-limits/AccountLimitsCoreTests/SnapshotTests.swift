@@ -272,7 +272,7 @@ struct DesignSettingsWindow: View {
         Text(SettingsWords.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.note.color)
       }
       .frame(height: 28)
-      SettingsView(model: model, theme: theme)
+      SettingsView(model: model, theme: theme).environment(\.fieldsDrawnStill, true)
     }
     // The real window is as wide as what it holds; the bar would otherwise take the whole frame.
     .frame(width: SettingsMetrics.width)
