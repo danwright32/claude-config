@@ -1791,6 +1791,7 @@ export const scriptUnreadable = (script: string, why: string): string => `${scri
 
 /** Why a script file named through a variable the command never sets could not be checked (#3214): where it is cannot be followed, so it was never opened. */
 export const scriptNeverSet = (script: string, v: string): string => scriptUnreadable(script, `the command never sets ${v}, so where the script is could not be followed`)
+export const scriptFolderGone = (script: string): string => scriptUnreadable(script, 'the command goes back to an earlier folder before it runs it (cd -, popd), so where the script is could not be followed')
 
 /**
  * The language a script file a command runs is read in for what its own code writes (#2847): python
@@ -1831,6 +1832,7 @@ export type RunCommand = {
   program?: unknown
   heredocs?: readonly { word: number; body: string; quoted: boolean; fd?: number; replaced?: true }[]
   folder?: string | null
+  second?: true
   /** Why what it runs cannot be read from its words, as mod-kit says it (#3021); absent where it can. */
   unread?: string
   /** The settings written in front of it, as mod-kit gives them: where a git command names its repository by GIT_DIR or GIT_WORK_TREE (#3337). */
@@ -2312,6 +2314,53 @@ export const importedFiles = (lang: 'python' | 'node', text: string, dir: string
   return out
 }
 
+const EARLIER_FOLDER = /^(?:-|~-(?:\/.*)?|\$(?:OLDPWD|\{OLDPWD\})(?:\/.*)?)$/
+const CD_OPTION = /^-[LPe@qs]+$/
+export const goesBack = (words: readonly string[]): boolean => {
+  const at = words[0] === 'builtin' || words[0] === 'command' ? 1 : 0
+  const name = words[at]
+  const args = words.slice(at + 1).filter(w => w !== '--' && !CD_OPTION.test(w))
+  return name === 'popd' || (name === 'cd' && args.length > 0 && EARLIER_FOLDER.test(args[0] as string))
+}
+
+export const LOOP_FILLS_MAX = 64
+export const ADDED_READS_MAX = 256
+export const ADDED_TEXT_MAX = 131_072
+const LOOP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const LITERAL_LOOP_WORD = /^[A-Za-z0-9_./@%+,:=-]+$/
+const usesOf = (name: string): RegExp => new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g')
+export type LoopFill = readonly (readonly [name: string, word: string])[]
+type LoopWords = ReadonlyMap<string, readonly string[]>
+const loopWordsOf = (commands: readonly { words: readonly string[] }[]): LoopWords => {
+  const values = new Map<string, string[]>()
+  for (const { words } of commands) {
+    const [lead, name, into, ...listed] = words
+    if (lead !== 'for' || into !== 'in' || name === undefined || !LOOP_NAME.test(name)) continue
+    values.set(name, [...new Set([...(values.get(name) ?? []), ...listed.filter(v => LITERAL_LOOP_WORD.test(v))])])
+  }
+  return values
+}
+export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => fillsOf(loopWordsOf(commands), c)
+const fillsOf = (values: LoopWords, c: { words: readonly string[]; unexpanded?: readonly boolean[] }): LoopFill[] => {
+  if (!values.size) return []
+  const live = (i: number): boolean => c.unexpanded?.[i] !== true
+  const used = [...values].filter(([name, listed]) => listed.length > 0 && c.words.some((w, i) => live(i) && usesOf(name).test(w)))
+  if (!used.length || used.reduce((count, [, listed]) => count * listed.length, 1) > LOOP_FILLS_MAX) return []
+  let fills: (readonly [string, string])[][] = [[]]
+  for (const [name, listed] of used) fills = fills.flatMap(fill => listed.map(word => [...fill, [name, word] as const]))
+  return fills
+}
+export const filledLine = (line: string, fill: LoopFill): string => fill.reduce((text, [name, word]) => text.replace(usesOf(name), () => word), line)
+
+type TypedLine = { first: readonly RunCommand[]; stays: (c: RunCommand) => boolean }
+const stayedAsTyped = (typed: TypedLine, c: RunCommand): boolean => typed.first.some(was => was.words.length === c.words.length && was.words.every((w, i) => w === c.words[i]) && typed.stays(was))
+const fedScript = (c: RunCommand): { word: string; shell?: true } | undefined => {
+  const word = c.script?.stdin && c.program === undefined ? c.script.files[0] : undefined
+  if (word === undefined) return undefined
+  if (c.language === undefined) return { word, shell: true }
+  return c.language === 'python' || c.language === 'node' ? { word } : undefined
+}
+
 /** How the guard reaches the disk and mod-kit's reading of a command, for scriptsRunIn. */
 export type ScriptIo = {
   /** Each command a line runs, with the folder it runs in (mod-kit's pipeline, given `cwd`). */
@@ -2325,7 +2374,7 @@ export type ScriptIo = {
 }
 
 /** A script file read for what its own code writes, or why one that is there could not be read. */
-export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }
+export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }) & { added?: true }
 
 /**
  * Each script file a command runs whose own text is read for what it writes (#2847, #2855), with its
@@ -2337,18 +2386,48 @@ export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: 
  *   SHELL_DEPTH, its variables read from its own text;
  * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
  * - a script the same command writes first from a heredoc, read as the text it writes.
+ * Two readings are added after those, each script they reach marked `added` so that nothing lets a
+ * line run by it (#5762, #5759, #5755): every command mod-kit gives as a second reading, all of
+ * them, and the whole line read once more for each word a for loop writes out for a variable one
+ * of its commands holds (loopFills), with the word written in place of the variable wherever the
+ * line names it (filledLine). The filled line is read from its start as the same words typed
+ * are, so a cd back, a file written from a heredoc, a pipe and a redirect before or around the
+ * filled command count as they do there, and a file a shell, python or node is fed on its
+ * standard input there is read as the script it is (fedScript). A /bin/bash -n check stays a
+ * check in the filled line only where it stays one as the filled line is typed and the line as
+ * it was typed holds the same words as a check that stayed one (stayedAsTyped), as a loop
+ * mod-kit itself writes out does: a check only the filling spells is read as a run, which
+ * #5709's rows ask for, a check getting the verdict of the same line without its -n. Only the
+ * scripts the filled line runs are read from it: what its commands write themselves, a text a
+ * loop word makes a shell read included, is read by mod-kit's write reader from the line as
+ * typed alone. A command holding two loop variables is read for each pair of their words, up to
+ * LOOP_FILLS_MAX for one command, and a line is read once for one filling however many commands
+ * hold the variable, up to ADDED_READS_MAX readings and ADDED_TEXT_MAX characters of filled
+ * lines in all. The fillings of the command as typed are counted first, in the order its
+ * commands stand, then those of each script it runs, whose line is the script's whole text: each
+ * reading reads the whole line, so the characters bound what a long line or a long script costs
+ * (about 3 microseconds of processor time a character, measured 2026-12-26). Past any of the
+ * three the loop word is not filled in, and the first reading of the line stands alone.
  * A script the command names through a variable it never sets cannot be found, and since #3214 is
  * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
- * script named through a variable set another way (a loop, a command's output, two values), or by a
+ * script named through a variable set another way (a command's output, two values), or by a
  * shell script the command runs through a variable that script's text never sets, a pattern or a
  * command's output, a relative name where the folder is unknown, one not there, one larger than
- * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read.
+ * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read. A
+ * relative name where the folder is unknown because the command went back to an earlier folder
+ * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
  * `word` says which file, and for a module or a script a shell script runs, which script brought it
  * in.
  */
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
+  const seconds: (() => Promise<void>)[] = []
+  type Fill = { text: number; read: () => Promise<void> }
+  const fills: Fill[] = []
+  const deeper: Fill[] = []
+  let adding = false
+  const give = (run: ScriptRun) => out.push(adding ? { ...run, added: true } : run)
   let modules = 0
   const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
   // The text of a file there to read, null for one not there or too large, or why it cannot be read.
@@ -2376,9 +2455,9 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
           if (text === null) continue
           seen.add(file)
           const word = `${relTo(file, dirOf(script.path))}, which ${script.word} imports,`
-          if (typeof text !== 'string') out.push({ word, unread: scriptUnreadable(word, text.unread) })
+          if (typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
           else if (modules++ < MODULES_MAX) {
-            out.push({ word, path: file, lang, folder: script.folder, text })
+            give({ word, path: file, lang, folder: script.folder, text })
             queue.push({ path: file, text })
           }
           break
@@ -2386,16 +2465,35 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       }
   }
   // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine) => {
     // The text each file an earlier command in the line wrote from a heredoc now holds.
     const written = new Map<string, string>()
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
-    const stays = depth === 1 && cmds.some(checksSyntax) ? syntaxChecksStay(cmds, await io.pipeline(line, at, true), line) : () => false
-    for (const c of cmds) {
-      const run = scriptOf(c, stays(c))
+    const first = cmds.filter(c => !c.second)
+    const lineStays = depth === 1 && first.some(checksSyntax) ? syntaxChecksStay(first, (await io.pipeline(line, at, true)).filter(c => !c.second), line) : () => false
+    const firstStays = typed ? (c: RunCommand) => lineStays(c) && stayedAsTyped(typed, c) : lineStays
+    const stays = (c: RunCommand) => !c.second && firstStays(c)
+    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
+    const filledAs = new Set<string>()
+    const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
+    let wentBack = false
+    const read = async (c: RunCommand) => {
+      const run = runOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
       const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
+      if (goesBack(c.words)) wentBack = true
+      const lost = wentBack && via === undefined && folder === undefined ? runOf(c) : undefined
+      if (lost && !/[$`]/.test(lost.word) && scriptPath(lost.word, line, folder, home, self) === undefined && !seen.has(`\n${lost.word}`)) {
+        seen.add(`\n${lost.word}`)
+        give({ word: lost.word, unread: scriptFolderGone(lost.word) })
+      }
+      for (const fill of fillsOf(loops, c)) {
+        const filled = filledLine(line, fill)
+        if (filledAs.has(filled)) continue
+        filledAs.add(filled)
+        ;(depth === 1 ? fills : deeper).push({ text: filled.length, read: () => visit(filled, at, depth, via, self, { first, stays: firstStays }) })
+      }
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
       // be read: given as unread, once for each spelling, for the guard to hold as could not check.
       // Only in the command itself (`via` undefined). One a shell script the command runs names so is
@@ -2405,7 +2503,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
       const unset = run && path === undefined && via === undefined ? neverSetVariable(run.word, line) : undefined
       if (run && unset !== undefined && !seen.has(`${unset}\n${run.word}`)) {
         seen.add(`${unset}\n${run.word}`)
-        out.push({ word: run.word, unread: scriptNeverSet(run.word, unset) })
+        give({ word: run.word, unread: scriptNeverSet(run.word, unset) })
       }
       if (run && path !== undefined && !seen.has(path)) {
         seen.add(path)
@@ -2413,9 +2511,9 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         const made = written.get(path)
         const text = made ?? (await textOf(path))
         const lang: ScriptLang | undefined = run.shell ? 'shell' : (scriptLanguage(path, c.language) ?? (/\.(?:sh|bash|zsh)$/i.test(path) ? 'shell' : undefined))
-        if (text !== null && typeof text !== 'string') out.push({ word, unread: scriptUnreadable(word, text.unread) })
+        if (text !== null && typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
         else if (text !== null && lang) {
-          out.push({ word, path, lang, folder, text })
+          give({ word, path, lang, folder, text })
           if (lang === 'shell') {
             if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path)
           } else await imports(lang, { path, text, word, folder })
@@ -2426,8 +2524,25 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         if (made) written.set(made.path, made.text)
       }
     }
+    for (const c of cmds) {
+      if (c.second && !adding) seconds.push(() => read(c))
+      else await read(c)
+    }
   }
   await visit(command, cwd, 1, undefined, undefined)
+  adding = true
+  for (let n = 0; n < seconds.length; n++) await (seconds[n] as () => Promise<void>)()
+  let filledReads = 0
+  let filledText = 0
+  for (const queue of [fills, deeper]) {
+    for (let n = 0; n < queue.length && filledReads < ADDED_READS_MAX && filledText <= ADDED_TEXT_MAX; n++) {
+      const fill = queue[n] as Fill
+      filledText += fill.text
+      if (filledText > ADDED_TEXT_MAX) break
+      filledReads++
+      await fill.read()
+    }
+  }
   return out
 }
 

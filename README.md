@@ -19800,6 +19800,20 @@ on for the main session and before "stop this change and report it" for a subage
 check as to send it, and decided by judging the respelled command, never by matching text
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
+and since #5762, #5759 and #5755 a script run in a form no reader followed judged as that script
+run plainly: named after a lone `-` handed to a shell (`bash - x.sh`), run by a shell or an
+interpreter behind a word that only runs the next command (zsh's `-`, `noglob`, `nocorrect` and
+`repeat`, `coproc`, `jobs -x`, a shell named `=bash`), fed to a shell named its own standard
+input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a process
+substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
+and run through a loop variable mod-kit leaves as written, where the whole line is read
+once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
+node script, one run by its own path or fed on standard input), while a script named by a relative
+path after `cd -`,
+`cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
+added to the ones made before, and a script read only that way is judged for what it writes and
+never lets a line run, so no command held before runs (docs/mods-design.md under #5762 says how,
+and what is still not read),
 a patch git apply, git am or patch reads from a file judged
 since #3022 by the files it changes (mod-kit's patch reader, placed as the command places them), and
 a look changing file an inline script, or a patch that cannot be read whole or comes on standard
@@ -20147,7 +20161,8 @@ Dan as a change to a message's words.
 
 #978, #1138, #1158, #1191, #1194, #1248, #1275, #1296, #1306, #1322, #1341, #1524, #1576, #1586,
 #1593, #1682, #1773, #1765, #1814, #1815, #1823, #1832, #1841, #1864, #1904, #1911, #1951, #1953,
-#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709
+#1954, #2261, #2830, #2845, #2847, #2855, #2924, #2991, #3144, #3214, #3416, #5709, #5755, #5759,
+#5762
 
 </td></tr>
 <tr><td>
