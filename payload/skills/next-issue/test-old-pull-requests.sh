@@ -917,7 +917,7 @@ has "held: and says it was cut" '..."' "$heldline"
 # A list kept before rows carried these is still read whole.
 reset
 mkdir -p "$LISTS"
-printf '{"repo":"o/r","read":"2026-12-08T11:00:00Z","days":2,"open":1,"rows":[{"number":21,"created":"2026-12-01T12:00:00+00:00","state":"waiting","bucket":"merge","why":"it has no conflict and every check on it is green","title":"Change 21"}],"offered":{}}\n' > "$LISTS/o__r.json"
+printf '{"repo":"o/r","read":"2026-12-08T11:00:00Z","days":2,"open":1,"rows":[{"number":21,"created":"2026-12-01T12:00:00+00:00","state":"waiting","bucket":"merge","why":"it has no conflict and every check on it is green","title":"Change 21"}],"left_out":{},"offered":{}}\n' > "$LISTS/o__r.json"
 prs prs.json '{"number":21}'
 run list --now "$NOW"
 has "stacked: an older kept list is still said" "OLD PR #21 [7 days, waiting] merge: " "$out"

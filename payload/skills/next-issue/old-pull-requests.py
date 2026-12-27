@@ -11,7 +11,21 @@ names it, and merged only by the session that asked `check` first. This file rea
 
 WHOSE. A pull request is Dan's when its author is one of the accounts `gh auth status` names on
 this Mac. `--author @me` names only the active one, and his pull requests are opened under more
-than one, so authors are filtered here.
+than one, so authors are filtered here. An account not signed in here can be his on the other Mac
+or somebody else's, so an old pull request opened by one is never listed, offered or passed by
+`check`; `list` says how many were left out and by which account (#5811), and the kept list
+holds that count. A list kept before it did still serves `offer`, which says none of them, and
+is read from GitHub again by `list`, never taken for none left out.
+
+CHECKS. A check is one workflow's job of one name, or one commit status, and it is judged by its
+newest run, as the merge gates judge it (mt_check_verdicts in hooks/lib/merge-read.sh, #5656):
+GitHub lists every run of a check on the head, so a failure a later run passed would otherwise
+hold the pull request for good. Newest is by start time. A check with a run not finished has
+not finished, whatever its other runs say; runs that cannot be put in order (one has no start
+time, two share the newest) all count; and a skipped run never answers for one that ran. Checks
+of one name whose details links lead to different sites, and checks with no name, are never read
+as one check, which the gates' reader does not tell apart. test-old-pull-requests-runs.sh holds
+this reading against the gates' own over generated check lists.
 
 AGE. From each pull request's own createdAt against --now (the clock by default), so no test
 depends on the calendar day. Older than 2 days means more than exactly 2 days.
@@ -75,7 +89,9 @@ Usage:
   old-pull-requests.py list  [--fresh] [--now T] [--days 2] [--limit 200]
       In the repository it runs in, never another. One `OLD PR #<n> [<age>, <state>] <bucket>:
       <why> | <title>` row per old pull request, oldest first, then an `OLD PRS` line saying how
-      old the reading is. Nothing when none is old. --fresh reads GitHub whatever is kept.
+      old the reading is. Then, when any open pull request older than that was opened by an
+      account not signed in to gh on this Mac, one `LEFT OUT` line with how many and by which
+      account. Nothing when none is old. --fresh reads GitHub whatever is kept.
   old-pull-requests.py offer [--now T] [--days 2] [--limit 200]
       The one old pull request to put to Dan in this picker, as `ASK PR #<n> [<age>, <state>]
       <bucket>: <why> | <title>`, then `ASK STACKED <sentence>` saying what it is stacked on (a
@@ -338,28 +354,83 @@ def repositories(n):
 
 # ---------- state words, as #3614 shows them ----------
 
+RUN_STARTED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def first_given(*values):
+    return next((v for v in values if v is not None and v is not False), None)
+
+
+def site_of(link):
+    if not isinstance(link, str):
+        return ""
+    try:
+        return urllib.parse.urlsplit(link).netloc.lower()
+    except ValueError:
+        return link
+
+
+def run_of(entry, position):
+    if not isinstance(entry, dict):
+        return {"check": ("unreadable", position), "apart": None, "name": "one that could not be read",
+                "done": True, "settled": True, "passed": False, "skipped": False, "started": None}
+    kind = first_given(entry.get("__typename"), "")
+    workflow = first_given(entry.get("workflowName"), "")
+    name = first_given(entry.get("name"), entry.get("context"))
+    if kind == "StatusContext":
+        result = str(entry.get("state") or "").upper()
+        done, passed = result not in ("PENDING", "EXPECTED", ""), result == "SUCCESS"
+        settled = done
+    else:
+        result = str(entry.get("conclusion") or "").upper()
+        done = str(entry.get("status") or "").upper() == "COMPLETED"
+        passed = result in GREEN_CONCLUSIONS
+        settled = done and result != ""
+    started = first_given(entry.get("startedAt"), entry.get("createdAt"))
+    dated = isinstance(started, str) and RUN_STARTED.fullmatch(started) and not started.startswith("0001-")
+    named = isinstance(name, str) and name != ""
+    return {"check": (str(kind), str(workflow), str(first_given(name, "check"))),
+            "apart": (site_of(first_given(entry.get("detailsUrl"), entry.get("targetUrl"))), None if named else position),
+            "name": str(entry.get("name") or entry.get("context") or "unnamed"),
+            "done": done, "settled": settled, "passed": passed,
+            "skipped": kind != "StatusContext" and done and result == "SKIPPED",
+            "started": started if dated else None}
+
+
+def runs_that_count(runs):
+    if len(runs) == 1:
+        return runs
+    unsettled = [r for r in runs if not r["settled"]]
+    if unsettled:
+        return unsettled[:1]
+    if any(r["started"] is None for r in runs):
+        return runs
+    counted = []
+    for apart in dict.fromkeys(r["apart"] for r in runs):
+        part = [r for r in runs if r["apart"] == apart]
+        ran = [r for r in part if not r["skipped"]] or part
+        newest = max(r["started"] for r in ran)
+        counted += [r for r in ran if r["started"] == newest]
+    return counted
+
+
 def checks(pr):
-    """(names of the checks that did not pass, names of those not finished, how many are green).
-    Green is only what GitHub says passed or was skipped: any other ending did not pass."""
     failed, pending, green = [], [], 0
     rollup = pr.get("statusCheckRollup")
-    for c in rollup if isinstance(rollup, list) else []:
-        if not isinstance(c, dict):
-            failed.append("one that could not be read")
-            continue
-        name = str(c.get("name") or c.get("context") or "unnamed")
-        if c.get("__typename") == "StatusContext":
-            state = str(c.get("state") or "").upper()
-            done, passed = state not in ("PENDING", "EXPECTED", ""), state == "SUCCESS"
-        else:
-            done = str(c.get("status") or "").upper() == "COMPLETED"
-            passed = str(c.get("conclusion") or "").upper() in GREEN_CONCLUSIONS
-        if not done:
-            pending.append(name)
-        elif passed:
-            green += 1
-        else:
-            failed.append(name)
+    by_check = {}
+    for position, entry in enumerate(rollup if isinstance(rollup, list) else []):
+        run = run_of(entry, position)
+        by_check.setdefault(run["check"], []).append(run)
+    for runs in by_check.values():
+        counted = runs_that_count(runs)
+        for apart in dict.fromkeys(r["apart"] for r in counted):
+            part = [r for r in counted if r["apart"] == apart]
+            if not all(r["done"] for r in part):
+                pending.append(next(r["name"] for r in part if not r["done"]))
+            elif not all(r["passed"] for r in part):
+                failed.append(next(r["name"] for r in part if not r["passed"]))
+            else:
+                green += 1
     return failed, pending, green
 
 
@@ -920,7 +991,11 @@ def kept(repo, folder=None):
         return None
     if not isinstance(d.get("days"), int) or not isinstance(d.get("open"), int):
         return None
-    offered = d.get("offered") if isinstance(d.get("offered"), dict) else {}
+    left = d.get("left_out")
+    if left is not None and not (isinstance(left, dict) and all(
+            isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in left.values())):
+        return None
+    offered =d.get("offered") if isinstance(d.get("offered"), dict) else {}
     d["offered"] = {k: v for k, v in offered.items() if isinstance(v, str) and parse_time(v) is not None}
     return d
 
@@ -939,7 +1014,15 @@ def write_kept(data, folder=None):
               "so the next run reads GitHub for it again", file=sys.stderr)
 
 
-def keep(repo, old, total, o, where, folder=None):
+def left_out(rows, mine, cutoff):
+    by_account = {}
+    for r in rows:
+        if r["login"] not in mine and r["created"] < cutoff:
+            by_account[r["login"]] = by_account.get(r["login"], 0) + 1
+    return by_account
+
+
+def keep(repo, old, left, total, o, where, folder=None):
     """Sorts a repository's old pull requests and keeps the list, with when each row still on it
     was last offered to Dan."""
     try:
@@ -964,6 +1047,7 @@ def keep(repo, old, total, o, where, folder=None):
     before = kept(repo, folder) or {}
     still = {str(r["number"]) for r in rows}
     data = {"repo": repo.lower(), "read": stamp(o["now"]), "days": o["days"], "open": total, "rows": rows,
+            "left_out": left,
             "offered": {k: v for k, v in (before.get("offered") or {}).items() if k in still}}
     write_kept(data, folder)
     return data
@@ -1054,9 +1138,10 @@ def listed(where, fields, limit):
     return [read_pr(r) for r in rows]
 
 
-def the_list(o, fresh):
+def the_list(o, fresh, says_left_out):
     """(the list of this repository's old pull requests, whether it is the kept one). The kept one
-    is said while it is younger than KEEP_HOURS; otherwise GitHub is read and the list kept."""
+    is said while it is younger than KEEP_HOURS; otherwise GitHub is read and the list kept. A
+    kept one with no count of the pull requests left out serves only a caller that says none."""
     try:
         got = gh_json(["repo", "view", "--json", "nameWithOwner"], "which repository this is")
     except Unread as e:
@@ -1065,7 +1150,7 @@ def the_list(o, fresh):
     if not isinstance(repo, str) or not REPO.fullmatch(repo):
         raise Unread("could not tell which repository this is: gh named none")
     data = None if fresh else kept(repo)
-    if data and data["days"] == o["days"]:
+    if data and data["days"] == o["days"] and not (says_left_out and data.get("left_out") is None):
         age = o["now"] - parse_time(data["read"])
         if timedelta(0) <= age < timedelta(hours=KEEP_HOURS):
             return data, True
@@ -1080,12 +1165,12 @@ def the_list(o, fresh):
     cutoff = o["now"] - timedelta(days=o["days"])
     old = [r for r in rows if r["login"] in mine and r["created"] < cutoff]
     know_open(rows, HERE)
-    return keep(repo, old, len(rows), o, HERE), False
+    return keep(repo, old, left_out(rows, mine, cutoff), len(rows), o, HERE), False
 
 
-def read_list(o, fresh=False):
+def read_list(o, fresh=False, says_left_out=False):
     try:
-        return the_list(o, fresh)
+        return the_list(o, fresh, says_left_out)
     except Unread as e:
         say(2, f"UNLISTED {e}. Say so; this is not the same as having none.")
     except OverflowError as e:
@@ -1097,13 +1182,29 @@ def row_words(r, now):
     return f"#{r['number']} [{plural(days, 'day')}, {r['state']}] {r['bucket']}: {r['why']} | {r['title']}"
 
 
+LEFT_OUT_NAMED = 5
+
+
+def left_out_words(left, total, days, age):
+    n = sum(left.values())
+    most_first = sorted(left.items(), key=lambda account: (-account[1], account[0]))
+    names = [f"{login or 'an account GitHub does not name'} ({k})" for login, k in most_first[:LEFT_OUT_NAMED]]
+    rest = most_first[LEFT_OUT_NAMED:]
+    if rest:
+        names.append(f"and {plural(len(rest), 'more account')} ({sum(k for _, k in rest)})")
+    return (f"LEFT OUT {n} of {total} open pull requests here {'is' if n == 1 else 'are'} older than {days} days and "
+            "opened by an account not signed in to gh on this Mac, so not counted as Dan's and not listed, merged or "
+            f"offered: {', '.join(names)}. An account not signed in here can be Dan's on another Mac or somebody "
+            f"else's; {age}")
+
+
 def cmd_list(argv):
     o = parse(argv)
-    data, from_kept = read_list(o, o["fresh"])
-    rows = data["rows"]
-    if not rows:
+    data, from_kept = read_list(o, o["fresh"], says_left_out=True)
+    rows, left = data["rows"], data["left_out"]
+    if not rows and not left:
         return 0
-    tally = {b: sum(1 for r in rows if r["bucket"] == b) for b in (MERGE, ASK, CLOSING)}
+    tally ={b: sum(1 for r in rows if r["bucket"] == b) for b in (MERGE, ASK, CLOSING)}
     if from_kept:
         hours = int((o["now"] - parse_time(data["read"])).total_seconds() // 3600)
         age = (f"as read {plural(hours, 'hour') if hours else 'less than an hour'} ago "
@@ -1111,9 +1212,12 @@ def cmd_list(argv):
     else:
         age = "read from GitHub just now"
     sys.stdout.reconfigure(errors="replace")
-    print("\n".join("OLD PR " + row_words(r, o["now"]) for r in rows))
-    print(f"OLD PRS {len(rows)} of {data['open']} open pull requests here are Dan's and older than {o['days']} days: "
-          f"{tally[MERGE]} to merge, {tally[ASK]} to ask Dan about, {tally[CLOSING]} to ask him about closing, {age}")
+    if rows:
+        print("\n".join("OLD PR " + row_words(r, o["now"]) for r in rows))
+        print(f"OLD PRS {len(rows)} of {data['open']} open pull requests here are Dan's and older than {o['days']} days: "
+              f"{tally[MERGE]} to merge, {tally[ASK]} to ask Dan about, {tally[CLOSING]} to ask him about closing, {age}")
+    if left:
+        print(left_out_words(left, data["open"], o["days"], age))
     return 0
 
 
@@ -1318,7 +1422,7 @@ def cmd_count(argv):
         print(f"REPO\t{repo}\t{len(old)}\t{'-' if oldest is None else oldest}")
         if o["lists"]:
             know_open(rows, where)
-            keep(repo, old, len(rows), o, where, o["lists"])
+            keep(repo, old, left_out(rows, mine, cutoff), len(rows), o, where, o["lists"])
     if o["alert"]:
         text = alert_text(found, failed, o["days"], cutoff)
         if text is None:
