@@ -21,6 +21,7 @@ struct FrameFacts {
   var accounts: [String] = []
   /// The names of every account in the scenario, in order, and of those hidden in it.
   var allAccounts: [String] = []
+  var inUse: [String] = []
   var hidden: [String] = []
   /// The Settings window on this frame; nil for a frame that does not show it.
   var settings: SettingsModel?
@@ -439,6 +440,8 @@ let decisionChecks: [DecisionCheck] = [
     return .all([
       .same("the accounts the window lists", settings.rows.map(\.name), facts.allAccounts),
       .same("the heading over the switches", SettingsWords.showInList, "Show in list"),
+      .same("the accounts whose menu renames and does not delete", settings.rows.filter { AccountMenuItem.offered(canDelete: $0.canDelete) == [.rename] }.map(\.name), facts.inUse),
+      .same("the accounts whose menu renames and deletes", settings.rows.filter { AccountMenuItem.offered(canDelete: $0.canDelete) == [.rename, .delete] }.map(\.name), facts.allAccounts.filter { !facts.inUse.contains($0) }),
       .same("the accounts whose switch is off", settings.rows.filter { !$0.on }.map(\.name), facts.hidden),
       .same("the fill of a switch that is on, dark and light", fills, ["409cff", "0a62c9"]),
     ])

@@ -52,7 +52,7 @@ HEADER="(^|[^A-Za-z0-9_])(header:|const header = ')"
 read -r -d '' LIST <<'EOF' || true
 OFFER|offer.ts|^return \{ question: oneVersionLines\(offer\)\.map.*header: 'One version'|1|#4364|the picker of no bigger version keeps the wording it had, by Dan's decision of 2026-12-05, and is worded by offer.ts from the offer's own store
 OFFER|offer.ts|^return \{ question: twoVersionsQuestion\(offer\), header: 'Two versions'|1|#4364|the picker of two versions is worded by offer.ts from the offer's own store, and its facts are laid out by mod-kit's questionlayout.ts
-BATCH|batch.ts|header: HEADER,|3|#4561|the night's keep or build bigger questions asked as one picker (tick boxes, a stated answer or its read back), which batch.ts words from the night's rows, since the constructor in hooks/asked.ts asks for one pick and has no tick boxes
+BATCH|batch.ts|header: HEADER,|2|#4561|the night's keep or build bigger questions asked as one picker (tick boxes or a stated answer), which batch.ts words from the night's rows, since the constructor in hooks/asked.ts asks for one pick and has no tick boxes
 PARTS|results.ts|header: 'Result'|3|#4375|the parts of the four result pickers, which hooks/asked.ts builds each question from
 PARTS|owed.ts|^v: ASKED_FORMAT,$|1|#4375|oweAsked keeps a question the constructor built from parts
 PARTS|owed.ts|^return \{ \.\.\.rest, v: ASKED_FORMAT, called, parts: made\.asked \}$|1|#4375|converted rewrites an older question in place as one the constructor built from parts
