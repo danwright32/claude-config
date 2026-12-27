@@ -13230,8 +13230,9 @@ Must always be true:
   `unclaimedPicks` adds one thing: a record of an offer's claimed jobs that does not read counts
   as naming that offer, since a claim was once kept under it, and that record's own hold stands
   ("A record of a job in the merge that cannot be read").
-- **Read once, and only for a merge.** `mergeJudged` reads the store's keys with its standing
-  jobs. With no job, no unread record and no stored offer among them it returns at once. The
+- **Read once, and only for a merge.** `mergeJudged` reads the command first and the store's
+  keys with its standing jobs only for a command that holds a merge or cannot be read (#5436,
+  below). With no job, no unread record and no stored offer among them it returns at once. The
   stored offers are read, through `offersKept` in `hooks/offer.ts` (the one walk of them, which
   the sweep in `hooks/passes.ts` uses too), at the first command mod-kit reads as a merge, once
   for the whole command. About 195 offers were stored in those six days, so about 450 at the 14
@@ -14981,6 +14982,65 @@ bigger version of the fix, and that archived records stay readable for one year.
   it moves. The first clearing out of the live store was estimated, from a copy read on
   2026-12-21, to free about 1.6 million characters and leave the store near half full; that is
   an estimate until the first `swept` line with mode and characters is written there.
+
+### The command is read before the store (#5436), built 2026-12-27
+
+On 2026-12-18 on the work MacBook the guard ran out of its 10 seconds on six ordinary commands
+(a `git merge --ff-only`, a `sed -n`, notes to the issue spool) while seven agents ran, and Claude
+Code refused them. #5436 supposed that the guard reads the stored offers on every call. It does
+not:
+
+- **What every call waits on.** `judgedAhead` asks for the session, its folder and `HOME`, and
+  has mod-kit read the command. A call that writes in no checkout ends there: no store read and
+  no program, 2 to 7 ms on the personal MacBook at a load average of 33 to 82 on 12 cores.
+- **What a command that says merge waited on.** `mergeIn` passes any command whose text holds the
+  word, and `mergeJudged` then read every pass and every claimed job the store keeps, one after
+  another, before it had the command read. With 467 such records (the personal MacBook's count
+  that night) a `git merge --ff-only` or a note that says merge waited 1.1 to 2.1 seconds
+  (the middle ones of four runs at a load average of 33 to 82), 4.8 at the
+  most. Of 24,052 commands read from a random part of that Mac's transcripts, 1,495 said merge.
+- **What spends the 10 seconds.** Claude Code counts only the hook's own running time, never the
+  wait for a store read or a program, so a slow store alone does not refuse a call, a merge
+  included (#5415 took it that it does): 56 reads of the stored offers ahead of a merge took over
+  9 seconds in the log, up to 64.6, and none was refused for time.
+  Every read is also a turn in the one worker all mods share, and the wait for that turn is
+  counted. 467 reads are 467 turns, and at about 21 ms of wait each they come to 10 seconds. That
+  is worked out, not seen: the 467 cost 35 to 60 ms of own time here, in sessions with one agent.
+
+So `mergesRead` reads the command first, with nothing but mod-kit's own readers. A command in
+which it finds no merge is answered there. One that holds a merge, and one that fails to be read,
+is judged with the stored records as before, and the failure is said where it was said before
+(only where the guard keeps something). The merges found are handed on, so a command is still read
+once. The same commands then took 3 to 6 ms, 13 at the most, with 3 ms of own time at the most.
+
+One thing changes besides the time: where the store cannot be read, a command that only says merge
+no longer tells Dan that a merge was not held. There was none.
+
+Decided here, each for a reason:
+
+- **The reading is the judging's own.** Whether a command merges is still `mergeOf`'s answer over
+  mod-kit's pipeline, so the early answer and the hold cannot disagree. No list of harmless
+  commands was added: a list would be a second reading, and one entry too many would let a merge
+  through unheld.
+- **A failed reading is not "no merge".** It goes on to the stored records, which is where a
+  merge is held or the failure said.
+
+Proof that nothing held before now passes: 2,545 commands (281 written by hand for shapes that
+look ordinary and are not, 2,264 from that part of the transcripts, 1,264 of which say merge)
+judged by the guard before and after, with mod-kit's real readers, in four states of the
+store. All 10,180 answers and every line said were the same. The same comparison against a copy
+that misses a merge not spelled `gh` reported 99 differences. `tests/ordinary-calls.test.ts`
+counts store reads and programs, never time, so load cannot fail it.
+
+Not covered, each known:
+
+- **The wait for the shared worker.** Another mod, or another agent's call, that keeps the worker
+  busy is counted against whichever hook waits. This guard now takes about ten turns of it for an
+  ordinary call and cannot take none. The refusals on the work MacBook were not reproduced. Its
+  transcripts were not read here, so of the six only the `git merge --ff-only` is known to have
+  read the store, and a refused command that did not say merge was that wait alone.
+- **A real merge, and a change in a checkout,** still read the store, one record after another.
+  The wait of a merge is #5415's.
 
 ## Not design decisions
 

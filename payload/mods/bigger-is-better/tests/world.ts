@@ -903,7 +903,9 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     delete versions[e.key]
     return { value: { isDeleted: true, version: 0 } }
   }
+  const programs: string[][] = []
   const run = (named: string[], cwd?: string, timeoutMs?: number) => {
+    if (!['__modkit', '__scope', '__live'].includes(named[0] as string)) programs.push(named)
     if (cwd !== undefined && isGone(cwd)) return { deny: `ENOENT: no such file or directory, posix_spawn '${named[0]}'` } as never
     if (named[0] === 'git' || named[0] === 'gh' || named[0] === 'ssh') limits.push({ argv: named, timeoutMs })
     if (tctl.hangs?.(named) === true) {
@@ -1153,7 +1155,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     return r
   }
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads, limits, hung, programs }
 }
 export type TW = ReturnType<typeof treeWorld>
 
