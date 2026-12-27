@@ -1568,7 +1568,6 @@ want = ["mcp__claude_ai_Supabase__execute_sql", "mcp__claude_ai_Supabase__apply_
         "mcp__claude_ai_Supabase__rebase_branch", "mcp__supabase__delete_branch",
         # Since #2660: an edge function deploy, asked about when it turns JWT verification off.
         "mcp__claude_ai_Supabase__deploy_edge_function", "mcp__supabase__deployEdgeFunction",
-        # Since #2643: an Edit or Write of the test project list of a checkout.
         "Edit", "Write", "MultiEdit"]
 never = ["Read", "Monitor", "Agent", "Glob"]
 bad = [t for t in want if not re.fullmatch(m, t)] + ["also " + t for t in never if re.search(m, t)]

@@ -371,11 +371,11 @@ for t in Edit Write MultiEdit; do
     *) check "and the $t question names the picker he answered Trust, not a commit, as what adds to it" "${r:0:400}" ;;
   esac
 done
-held() {  # held <command> [cwd]
+held() {
   local r; r="$(before "$1" "${2:-$WORK}")"
   case "$r" in "ask rc=0|"*"record of the test project lines Dan approved"*3023*) check "asked about, naming the record: ${1//$'\n'/ / } (#5864)" ok ;; *) check "asked about, naming the record: ${1//$'\n'/ / } (#5864)" "${r:0:400}" ;; esac
 }
-passed() {  # passed <command> [cwd]
+passed() {
   local r; r="$(before "$1" "${2:-$WORK}")"
   case "$r" in "none rc=0||") check "not asked about: ${1//$'\n'/ / } (#5864)" ok ;; *) check "not asked about: ${1//$'\n'/ / } (#5864)" "${r:0:400}" ;; esac
 }
@@ -442,6 +442,10 @@ passed 'git add -f .claude/supabase-test-projects && git commit -m "Reset the st
 passed $'git add -f .claude/supabase-test-projects && git commit -F - <<\'EOF\'\nReset the state of the list\nEOF' "$OK_R"
 passed 'echo "=== state"; git add -f .claude/supabase-test-projects' "$OK_R"
 passed 'gh issue list --state open && git add -f .claude/supabase-test-projects' "$OK_R"
+mkdir -p "$WORK/src/hooks"
+passed $'git fetch origin 2>&1 | tail -3; git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF' "$WORK/src/hooks"
+passed $'cat > src/hooks/notes.md <<\'EOF\'\nThe supabase-test-projects record\nEOF\ngit commit -m x'
+held "cat > /tmp/r/.git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
 passed "cp /tmp/refs .claude/supabase-test-projects" "$OK_R"
 passed "cp .claude/supabase-test-projects .claude/supabase-test-projects.bak" "$OK_R"
 passed "grep -rl supabase-test-projects . | xargs wc -l"

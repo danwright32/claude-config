@@ -813,7 +813,7 @@ FIND_ACTING = ("-exec", "-ok", "-delete", "-fprint", "-fls")
 LIST_ENDS = r"[\"'\\]*($|[\s;&|()<>,:.?!`\]])"
 PRINTS_PATHS = {"find", "ls"}
 PRINTS_TEXT = {"echo", "printf"}
-HOOK_FOLDERS = {"hooks", ".husky", ".githooks"}
+GIT_HOOK_FOLDER = re.compile(r"\.git(/.*)?/hooks(/|$)|/(\.husky|\.githooks)(/|$)")
 RUNS_ITS_INPUT = {"xargs", "parallel", "read", "sh", "bash", "zsh"}
 COPIES_TO_LAST = {"mv", "cp", "ln", "rsync", "ditto", "install"}
 ARCHIVES = {"tar", "bsdtar", "zip", "cpio", "pax"}
@@ -898,7 +898,7 @@ def _reaches_state(rest, acting, folders):
 
 
 def _writes_git_hook(folder, redirects):
-    return any(">" in op and not HOOK_FOLDERS.isdisjoint(os.path.join(folder, target.strip("\"'")).split("/"))
+    return any(">" in op and not target.isdigit() and GIT_HOOK_FOLDER.search(os.path.join("/", folder, target.strip("\"'")))
                for op, target in redirects)
 
 

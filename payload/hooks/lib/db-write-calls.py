@@ -1722,7 +1722,8 @@ def asked_reading(sw, read):
     (None, CANNOT_SAY) when the reader cannot be asked. Any other failure of read() is raised.
     This is the one place a caller turns a reading into "sure, and this is it" or "not sure, and
     why" (claude-config#3472): cli_read_approval() approves by it, bash_findings() and
-    dry_push_dir() decide by it, and db-write-ask.sh reads a commit by it. The reader is asked
+    dry_push_dir() decide by it, and db-write-ask.sh reads a command holding the test
+    project list's name by it. The reader is asked
     whatever the command holds: a heredoc it cannot find the end of needs no #, so a caller that
     asked only about a command holding one never heard of those."""
     try:
