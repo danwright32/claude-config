@@ -2058,7 +2058,7 @@ const OPENS_A_LIST = new Set(['while', 'until', 'if', 'then', 'elif', 'else', 'd
 const SHELL_PROGRAM = /^(?:.*\/)?(?:ba|z|da|k)?sh$/
 const SHELL_FILE = /\.(?:sh|bash|zsh|ksh)$/i
 const SHELL_FIRST_LINE = /^#![^\n]*\b(?:ba|z|da|k)?sh\b/
-const STARTUP_SETTING = /^(?:BASH_ENV|ENV|PROMPT_COMMAND)=/
+const STARTUP_SETTING = /^(?:BASH_ENV|PROMPT_COMMAND)=./
 const STARTUP_OPTION = /^--(?:rcfile|init-file)(?:=|$)/
 const OWN_INPUT = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/self\/fd\/\d+)$/
 const REDIRECT_ALONE = /^\d*(?:<<<|<<-?|<>|>>|>\||[<>]&?|&>>?)$/
@@ -2085,7 +2085,7 @@ const runsAShell = (c: RunCommand): boolean => {
     else if (REDIRECT_JOINED.test(word)) at++
     else break
   }
-  return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string)
+  return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string) && !/^--(?:version|help)$/.test(c.words[at + 1] ?? '')
 }
 
 export const runsABareShell = (c: RunCommand): boolean => c.redirectsAlone !== true && c.program === undefined && !(c.script !== undefined && c.script.files.length > 0) && runsAShell(c)
@@ -2105,7 +2105,8 @@ export const setFromAValue = (word: string, command: string): boolean => {
 }
 export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'object' && c.program !== null && 'unreadable' in c.program
 
-export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => STARTUP_SETTING.test(word)) || c.words.some(word => STARTUP_SETTING.test(word))
+const startsFromAFile = (word: string, shellReadsIt: boolean): boolean => STARTUP_SETTING.test(word) || (/^ENV=./.test(word) && (shellReadsIt || /[.\/$`]/.test(word)))
+export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => startsFromAFile(word, runsAShell(c))) || c.words.some(word => startsFromAFile(word, false))
 
 const SHELL_SIGNS = /\$\{[#!]?(?:\w+(?:\[[^\]]*\])?|[@*])?(?::{0,2}[-=+?])?|\$[A-Za-z_]\w*|\$[^\s('"]|[\s'"`<>|&;(){}$]/
 export const namedPieces = (word: string): string[] =>
@@ -2284,25 +2285,6 @@ export const scriptPath = (word: string, command: string, folder: string | undef
   return folder === undefined ? undefined : resolvePath(w, folder, home)
 }
 
-/**
- * The variable a command spells a script file's name through and never sets (#3214), for a script
- * scriptPath could not place: the first `$V`, `${V}` or `${V...}` in `word` whose name `command`
- * spells nowhere as a word of its own, or undefined. Only the environment can hold such a variable,
- * so the guard cannot find the script, and what it cannot find it cannot read: scriptsRunIn gives it
- * as unread, and the guard holds it as could not check. Until #3214 it was left out as a route that
- * cannot be judged precisely (#2855), and `python3 $N/gen.py`, gen.py writing app/page.tsx, ran
- * unasked.
- *
- * A command sets a variable only by spelling its name as a word of its own: at the start, or after
- * a space, `;`, `&`, `|`, `(`, a quote or a `{` no `$` opens, and before the end, a space, one of
- * those, `=`, `+`, `[` or `}` (`V=x`, `V+=x`, `export V`, `for V in`, `read -r V`, `printf -v V`,
- * `((V=1))`, `exec {V}>f`), or by a default it assigns (`${V:=x}`). A name it spells only in uses,
- * in a flag (`-V`), in a longer name or as a value (`x=V`) sets nothing. HOME and PWD are the
- * shell's own. A variable the command does spell so, set some way no reader here follows (a loop, a
- * command's output, two values), is left as before, not read and not held: over the 14 days to
- * 2026-11-18, of this Mac's 63,461 recorded Bash calls, 206 ran a script through one, against 1
- * through a variable the command never sets.
- */
 export const neverSetVariable = (word: string, command: string): string | undefined => {
   for (const m of word.matchAll(/\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))/g)) {
     const v = (m[1] ?? m[2]) as string

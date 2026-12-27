@@ -5071,7 +5071,8 @@ entry below says.
 - Left, and pinned by rows since #5800: two loop variables in different commands are never
   filled into one line together. The twelve nested spellings tried are all held here (ten of them run on main), because a script
   named through a variable the filled line never sets is held as one the guard could not check.
-- Held since #5800: a loop variable used in a setting is still not filled, but
+- Held since #5800: a loop variable used in a setting in front of a command is filled
+  (`BASH_ENV=tools/$f.sh bash -c :`). One used in an assignment that stands alone is not, but
   `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done`, which ran on main, is held as a
   line that names a script through a variable set from another value (the run forms rows).
 - Carried since #5800: the `&` after a command is carried to its added readings, so
@@ -5286,7 +5287,9 @@ machine's.
 
 Still not held: a `find` that hands a shell every script a pattern matches
 (`find tools -name '*.sh' -exec bash {} \;`), since the pattern names no file, which a row pins
-as on main; and what any other filled line writes itself, which is still read from the line as
+as on main; a line the guard cannot tie down that stands inside a script the command runs
+(`{ bash; } < tools/writes.sh` in it), since the scripts a line names are looked up only for the
+line as typed, which a row pins too; and what any other filled line writes itself, which is still read from the line as
 typed. A reading added inside a substitution of a backgrounded command is not marked. The reader
 still places the readings of "Where each reading is placed" as that list says, so a direct
 write after one of them is placed as before.

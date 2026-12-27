@@ -1298,6 +1298,32 @@ test('#5800, lessons review: a shell given its command as text whose output goes
   for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
 })
 
+test('#5800, lessons review: a word that only looks like a startup setting, and a shell that only prints its version, do not make a line one the guard cannot tie down, while each real one is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: RUN_FORM_FILES })
+  const runs = [
+    'grep -n ENV= tools/writes.sh',
+    'grep -n BASH_ENV= tools/writes.sh',
+    'ENV=production cat tools/writes.sh',
+    'export ENV=production; cat tools/writes.sh',
+    'bash --version; cat tools/writes.sh',
+    'zsh --version && cat tools/writes.sh',
+    'bash --help | head -3; cat tools/writes.sh',
+  ]
+  for (const command of runs) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(runs.length)
+  const held = [
+    'BASH_ENV=tools/writes.sh bash -c :',
+    'BASH_ENV=tools/writes.sh make',
+    'export BASH_ENV=tools/writes.sh; bash -c :',
+    'ENV=tools/writes.sh sh -i',
+    'export ENV=tools/writes.sh; sh -i',
+    'export ENV=./tools/writes.sh; sh -i',
+    '{ bash -s --version; } < tools/writes.sh',
+    '{ bash; } < tools/writes.sh',
+  ]
+  for (const command of held) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
 test('#5800, lessons review: a script a line the guard cannot tie down names, which is there and cannot be read, is held as one that could not be checked', withKit, async ($, on) => {
   const w = world($, on, { files: RUN_FORM_FILES })
   w.ctl.unreadable = '/w/slate/tools/writes.sh'
@@ -1314,7 +1340,15 @@ test('#5800, still as on main: a find that hands a shell every script a pattern 
   expect(w.ran.length).toBe(runs.length)
 })
 
-const LOOP_FILES = { ...RUN_FORM_FILES, '/w/slate/tools/gen.py': "open('app/page.tsx', 'w').write('a{}')\n", '/w/slate/tools/count.py': 'print(1)\n' }
+test('#5800, still as on main: a line the guard cannot tie down inside a script the command runs is not looked up by name, so it runs unasked, while the same line typed is held', withKit, async ($, on) => {
+  const inside = ['{ bash; } < tools/writes.sh', 'BASH_ENV=tools/writes.sh bash -c :']
+  const w = world($, on, { files: { ...RUN_FORM_FILES, '/w/slate/tools/one.sh': `${inside[0]}\n`, '/w/slate/tools/two.sh': `${inside[1]}\n` } })
+  for (const command of ['bash tools/one.sh', 'bash tools/two.sh']) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(2)
+  for (const command of inside) expect(await heldOf($, command)).toEqual({ command, held: true })
+})
+
+const LOOP_FILES ={ ...RUN_FORM_FILES, '/w/slate/tools/gen.py': "open('app/page.tsx', 'w').write('a{}')\n", '/w/slate/tools/count.py': 'print(1)\n' }
 const MADE = "cat > /w/slate/tools/made.sh <<'EOF'\nprintf 'a{}' > app/page.tsx\nEOF\n"
 const TYPED_AND_LOOPED: [string, string][] = [
   ['./tools/writes.sh', 'for f in writes.sh; do ./tools/$f; done'],

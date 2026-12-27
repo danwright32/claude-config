@@ -465,6 +465,8 @@ export type ModKitCommand = {
   verdict?: ModKitCodeVerdict
   substitution?: true
   asWritten?: true
+  /** On the command standing for the redirects of a shell whose text was read as commands of their own (`bash -c "..." > f`): it runs nothing. */
+  redirectsAlone?: true
   /**
    * On a command a shell that splits an unquoted value into words runs (bash, sh, dash, ksh; never
    * zsh), for each word the places in it, quotes removed, of each $ outside quotes (#1834).
