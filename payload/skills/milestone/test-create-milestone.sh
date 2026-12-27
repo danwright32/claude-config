@@ -82,6 +82,13 @@ unset GHA_RUN GH_ALLOWANCE_FLOOR 2>/dev/null || true
 printf '{"repos": []}\n' >"$TMP/registry-none.json"
 export CHANGELOG_REGISTRY="$TMP/registry-none.json"
 
+. "$DIR/work-names-fixture.sh" || {
+  echo "FAIL: $(basename "$0"): work-names-fixture.sh is missing beside this suite, so nothing here could answer the work name check's reads."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+wnf_setup "$TMP/wn"
+
 cat >"$TMP/plan.json" <<'JSON'
 {
   "title": "Onboarding revamp",
@@ -99,7 +106,7 @@ run() { # run <fixture> <args...>
   export GH_FIXTURE="$1"
   shift
   : >"$GH_CALLS"
-  PATH="$TMP/bin:$PATH" bash "$SCRIPT" "$@" 2>&1
+  PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$SCRIPT" "$@" 2>&1
 }
 issues_filed() { grep -c '^issue create' "$TMP/calls.log" 2>/dev/null; }
 
@@ -395,7 +402,7 @@ out="$(CLAUDE_CODE_BRIDGE_SESSION_ID=session_01XyZ run "$TMP/none.json" "acme/wi
 # Counted over the whole log: a body is several lines, so the line sits below its create's first.
 n_marked="$(grep -c 'Claude-Session: https://claude.ai/code/session_01XyZ' "$TMP/calls.log")"
 check_eq "every issue filed from a session carries its session line" "3" "$n_marked"
-out="$(env -u CLAUDE_CODE_BRIDGE_SESSION_ID -u CLAUDE_CODE_SESSION_ID PATH="$TMP/bin:$PATH" GH_CALLS="$TMP/calls.log" GH_FIXTURE="$TMP/none.json" bash -c ': > "$GH_CALLS"; bash "$0" "$@"' "$SCRIPT" "acme/widgets" "$TMP/plan.json" 2>&1)"
+out="$(env -u CLAUDE_CODE_BRIDGE_SESSION_ID -u CLAUDE_CODE_SESSION_ID PATH="$WNF_BIN:$TMP/bin:$PATH" GH_CALLS="$TMP/calls.log" GH_FIXTURE="$TMP/none.json" bash -c ': > "$GH_CALLS"; bash "$0" "$@"' "$SCRIPT" "acme/widgets" "$TMP/plan.json" 2>&1)"
 n_marked="$(grep -c 'Claude-Session:' "$TMP/calls.log")"
 check_eq "and outside a session no line is invented" "0" "$n_marked"
 # #1279: every filed issue carries an Open questions section, None when its plan gave it none, since
@@ -804,7 +811,7 @@ plan_with() { # plan_with <name> <jq filter over the three phase plan> ; prints 
 arun() {
   export GH_CALLS="$TMP/calls.log" GH_FIXTURE="$1" GH_DESC="$ANN/desc.txt"
   : >"$GH_CALLS"; printf '%s' "${WAS:-}" >"$GH_DESC"
-  PATH="$ANN/bin:$PATH" CHANGELOG_REGISTRY="${REG:-$ANN/announces.json}" ANNOUNCE_APPROVALS_DIR="${STORE:-$ANN/empty}" bash "$SCRIPT" acme/widgets "$2" 2>&1
+  PATH="$WNF_BIN:$ANN/bin:$PATH" CHANGELOG_REGISTRY="${REG:-$ANN/announces.json}" ANNOUNCE_APPROVALS_DIR="${STORE:-$ANN/empty}" bash "$SCRIPT" acme/widgets "$2" 2>&1
 }
 milestone_touched() { grep -c -- '-f title=\|-X PATCH' "$TMP/calls.log" 2>/dev/null; }
 # desc_line: the milestone's description on ONE line, each line break written as the two characters

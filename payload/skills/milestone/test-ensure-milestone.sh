@@ -85,6 +85,12 @@ JSON
 
 export GH_FIXTURE="$TMP/milestones.json"
 export GH_CREATED="$TMP/created.json"
+. "$DIR/work-names-fixture.sh" || {
+  echo "FAIL: $(basename "$0"): work-names-fixture.sh is missing beside this suite, so nothing here could answer the work name check's reads."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+wnf_setup "$TMP/wn"
 export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
 export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
 unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_FIXTURE2 FAKE_REM 2>/dev/null || true
@@ -93,7 +99,7 @@ unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR GH_FIXTURE2 FAKE_REM 2>/dev/
 ensure() {
   export GH_CALLS="$TMP/calls.log"
   : >"$GH_CALLS"
-  PATH="$TMP/bin:$PATH" bash "$SCRIPT" "$@" 2>&1
+  PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$SCRIPT" "$@" 2>&1
 }
 # grep -c already prints 0 when it matches nothing, so no fallback (a fallback
 # here printed "0\n0" and made every no-create assertion fail).
@@ -610,6 +616,120 @@ else
   fail=$((fail + 1))
   echo "FAIL: a create that is both single issue and badly titled should be refused (got rc=$rc)"
 fi
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+. "$DIR/public-text-check.sh" || {
+  echo "FAIL: $(basename "$0"): public-text-check.sh is missing beside this suite, so the pass create-milestone.sh hands on could not be made here."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+printf '[]\n' >"$TMP/wn-none.json"
+
+wnf_all_private; wnf_public acme/widgets; wnf_list_readable; wnf_forget_reads
+out="$(ensure acme/widgets "Quasar sync" --create-approved --for-issues 2 --description "Keeps the two stores in step.")"; rc=$?
+check_eq "R1 (#5230) no milestone is created in a public repository with a title naming a work repository" "13" "$rc"
+check_eq "R1 (#5230) and no write call of any kind was made" "" "$(write_calls)"
+check "#5230 the refusal came after the milestone list was read, so the empty write log is a measurement" "milestones?state=all" "$(cat "$TMP/calls.log")"
+check "#5230 the refusal has a heading of its own" "WORK-NAME-IN-PUBLIC-TEXT" "$out"
+check "#5230 and says which part to reword, by its line" "the title, line 1" "$out"
+check_not "#5230 and never repeats the name it found" "quasar" "$(lower "$out")"
+
+out="$(ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description $'Ranks results.\n\nBorrowed from globex-hq/search last year.')"; rc=$?
+check_eq "#5230 a description naming a work organization is refused the same way" "13" "$rc"
+check "#5230 naming the description and the line" "the description, line 3" "$out"
+check_not "#5230 without the organization's name" "globex" "$(lower "$out")"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+
+out="$(DRY_RUN=1 ensure acme/widgets "Quasar sync" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a dry run refuses the same title, so its preview never promises a create the real run refuses" "13" "$rc"
+check_not "#5230 and previews no create" "WOULD-CREATE-MILESTONE" "$out"
+
+wnf_forget_reads
+out="$(ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description "Ranks results.")"; rc=$?
+check_eq "#5230 a title and description naming no work name are created in a public repository as before" "0" "$rc"
+check "#5230 reporting the milestone" "MILESTONE-CREATED 9 Search relevance" "$out"
+check_eq "#5230 with its one create call" "1" "$(created_count)"
+check "#5230 and the names it was checked against were read" "work repository list" "$(wnf_reads)"
+
+wnf_forget_reads
+out="$(GH_FIXTURE="$TMP/wn-none.json" ensure acme/widgets "Ungrouped")"; rc=$?
+check_eq "#5230 the holding pen is still created in a public repository" "0" "$rc"
+check "#5230 and its own title and description were checked before the write" "work repository list" "$(wnf_reads)"
+
+wnf_forget_reads
+out="$(ensure acme/widgets "Onboarding revamp")"; rc=$?
+check_eq "#5230 a milestone that is reused writes no text, so it is resolved as before" "0" "$rc"
+check_eq "#5230 and costs none of the check's reads" "" "$(wnf_reads)"
+out="$(GH_FIXTURE="$TMP/closedcatchall.json" GH_CREATED="$TMP/reopened.json" ensure acme/widgets "Ungrouped")"; rc=$?
+check "#5230 reopening the holding pen writes a state and no text, so it goes ahead" "CATCH-ALL-REOPENED" "$out"
+check_eq "#5230 and costs none of the check's reads either" "" "$(wnf_reads)"
+
+wnf_all_private; wnf_forget_reads
+out="$(ensure acme/widgets "Quasar sync" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a private repository is not refused" "0" "$rc"
+check_eq "#5230 and its milestone is created" "1" "$(created_count)"
+check "#5230 after its visibility was asked" "repo view acme/widgets" "$(wnf_reads)"
+check_not "#5230 and without the work repository list being read" "work repository list" "$(wnf_reads)"
+
+wnf_declares_public acme/widgets
+out="$(ensure acme/widgets "Quasar sync" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a private repository that says it is meant to be public is judged as the publish gate judges it" "13" "$rc"
+check_eq "#5230 and nothing is written there" "" "$(write_calls)"
+
+wnf_all_private; wnf_public acme/widgets
+out="$(WNF_VISIBILITY_UNREADABLE=1 ensure acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a visibility that cannot be read creates nothing, under a code of its own" "14" "$rc"
+check_eq "#5230 with no write call" "" "$(write_calls)"
+check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+check_not "#5230 and never that a name was found" "WORK-NAME-IN-PUBLIC-TEXT" "$out"
+
+wnf_list_unreadable
+out="$(ensure acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a work repository list that cannot be read creates nothing" "14" "$rc"
+check_eq "#5230 with no write call" "" "$(write_calls)"
+check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+wnf_list_readable
+
+tree_with_gate() {
+  local tree="$TMP/$1"
+  mkdir -p "$tree/skills/milestone" "$tree/hooks"
+  cp "$DIR/ensure-milestone.sh" "$DIR/catch-all.sh" "$tree/skills/milestone/"
+  cp "$DIR/public-text-check.sh" "$tree/skills/milestone/" 2>/dev/null
+  ln -s "$DIR/../../hooks/lib" "$tree/hooks/lib"
+  if [[ -n "${2:-}" ]]; then cp "$2" "$tree/hooks/work_names_publish_gate.py"; fi
+  printf '%s\n' "$tree/skills/milestone/ensure-milestone.sh"
+}
+ensure_copy() {
+  local copy="$1"; shift
+  export GH_CALLS="$TMP/calls.log"
+  : >"$GH_CALLS"
+  PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$copy" "$@" 2>&1
+}
+out="$(ensure_copy "$(tree_with_gate no-gate)" acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a scanner that is not there creates nothing" "14" "$rc"
+check_eq "#5230 with no write call" "" "$(write_calls)"
+check "#5230 saying the check did not run" "WORK-NAME-CHECK-DID-NOT-RUN" "$out"
+: >"$TMP/silent-gate.py"
+out="$(ensure_copy "$(tree_with_gate silent-gate "$TMP/silent-gate.py")" acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a scanner that exits 0 without saying it checked is not read as clean" "14" "$rc"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+printf 'import sys\nsys.exit(1)\n' >"$TMP/mute-gate.py"
+out="$(ensure_copy "$(tree_with_gate mute-gate "$TMP/mute-gate.py")" acme/widgets "Search relevance" --create-approved --for-issues 2)"; rc=$?
+check_eq "#5230 a scanner that fails and lists no part is not read as a name found" "14" "$rc"
+check_not "#5230 so nobody is told to reword text nothing judged" "WORK-NAME-IN-PUBLIC-TEXT" "$out"
+
+wnf_forget_reads
+checked="$(ptc_digest acme/widgets "Search relevance" "Ranks results.")"
+out="$(MILESTONE_TEXT_CHECKED="$checked" ensure acme/widgets "Search relevance" --create-approved --for-issues 2 --description "Ranks results.")"; rc=$?
+check_eq "#5230 text create-milestone.sh already checked is created" "0" "$rc"
+check_eq "#5230 without the slow reads being made a second time" "" "$(wnf_reads)"
+out="$(MILESTONE_TEXT_CHECKED="$checked" ensure acme/widgets "Quasar sync" --create-approved --for-issues 2 --description "Ranks results.")"; rc=$?
+check_eq "#5230 a pass given for other text does not cover this text" "13" "$rc"
+check_eq "#5230 and nothing is written" "" "$(write_calls)"
+wnf_forget_reads
+out="$(MILESTONE_TEXT_CHECKED="$checked" ensure acme/gadgets "Search relevance" --create-approved --for-issues 2 --description "Ranks results.")"; rc=$?
+check "#5230 nor does it cover the same text in another repository" "repo view acme/gadgets" "$(wnf_reads)"
+wnf_all_private
 
 echo
 echo "passed: $pass, failed: $fail"

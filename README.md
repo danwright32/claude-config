@@ -432,6 +432,16 @@ list through the same reader (#2111). Whatever it cannot tell is refused: the vi
 the list unreadable, a body file it cannot read, a command it cannot parse, the 35 second budget
 spent. There is no override; the remedy is to rewrite the text.
 
+A milestone and a label are not among those writes, so the two milestone helpers ask the gate
+themselves before they create anything (#5230). `skills/milestone/create-milestone.sh` hands it the
+whole plan (the title, the description, every issue's title and body, and the name of each label it
+would create) and `ensure-milestone.sh` a new milestone's title and description, through
+`work_names_publish_gate.py --plan-text <owner/name>`: the gate's own reading of whether the
+repository is judged, and the scanner's own line scan. A plan that names one creates nothing (exit
+13) and is told each part and its line, never the name; a check that could not run creates nothing
+either (exit 14) and says that it did not run. Not covered: text written to a public repository
+through `gh api` calls outside these helpers.
+
 Three readings since claude-config#3020. A posted substitution that lists folders (`$(ls ~/apps)`,
 an unquoted glob) is judged by the names it can print, one level deep, so one that would print a
 work checkout's name is refused from a personal checkout too. A trusted name (git, cat, gh and the
