@@ -112,7 +112,7 @@ describe('judgeNamed: settled only when everything it names is closed or merged'
   test('a lookup that failed never settles it: it is asked, saying the check could not be made', () => {
     expect(judgeNamed([{ item: a, state: { state: 'closed' } }, { item: b, state: { state: 'unchecked', why: 'HTTP 502' } }])).toEqual({
       settled: false,
-      unchecked: 'whether exampleco/ledger#53 is still open could not be checked with GitHub: HTTP 502',
+      unchecked: 'whether exampleco/ledger#53 is still open or answered already could not be checked with GitHub: HTTP 502',
     })
   })
 })

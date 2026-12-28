@@ -480,7 +480,8 @@ export type Opts = {
   /** gh issue view failing for one issue, with its stderr, by number (#2585). */
   issueViewFailsOn?: Record<number, string>
   /** Each issue's comments as gh issue view gives them, oldest first, by number (#1812). */
-  issueComments?: Record<number, (string | { body: string; authorAssociation?: string })[]>
+  issueComments?: Record<number, (string | { body: string; authorAssociation?: string; viewerDidAuthor?: boolean; author?: { login: string } })[]>
+  issueAuthors?: Record<number, string>
   /** gh issue comment failing on an issue, with its stderr (#836). */
   commentFails?: Record<number, string>
   /** ls of a folder failing for a reason other than the folder being absent (#836). */
@@ -1078,10 +1079,10 @@ export const world = (on: On, o: Opts = {}) => {
         return other ? ok(JSON.stringify(other)) : fail(1, 'no pull requests found')
       }
       if (a[0] === 'issue' && a[1] === 'view' && (gh as { garbled?: boolean }).garbled) return ok('<html>rate limited</html>')
-      if (a[0] === 'issue' && a[1] === 'view' && a.includes('state,labels')) w.issueViewTimeouts.push(e.init?.timeoutMs)
+      if (a[0] === 'issue' && a[1] === 'view' && / state,labels\b/.test(argv.join(' '))) w.issueViewTimeouts.push(e.init?.timeoutMs)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFails) return fail(1, o.issueViewFails)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFailsOn?.[Number(a[2])]) return fail(1, o.issueViewFailsOn[Number(a[2])] as string)
-      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
+      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), author: { login: o.issueAuthors?.[Number(a[2])] ?? 'o' }, url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
       // An issue's body written whole (#1279), from standard input.
       if (a[0] === 'issue' && a[1] === 'edit') {
         if (o.editFails) return fail(1, o.editFails)

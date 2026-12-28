@@ -64,6 +64,7 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
       const asked = (Array.isArray(n.questions) ? n.questions.map(flat) : [flat(n.text)]).filter(Boolean)
       if (!asked.length) bad++
       const where = { by: str(n.by), repo: str(n.repo), issue: typeof n.issue === 'number' && Number.isInteger(n.issue) ? n.issue : null, cwd: str(n.cwd) }
+      const notedAt = whenOf(n.at)
       const options = Array.isArray(n.options) ? n.options.map(flat).filter(Boolean) : []
       // A skip at bedtime (#4377): when it was skipped, or for a note written before that was kept,
       // when bedtime began.
@@ -75,7 +76,7 @@ export const proposalsIn = (notes: string): { issues: ProposedIssue[]; lessons: 
         guarded.push({ guard, id: str(n.owed) as string, by: where.by, repo: where.repo, cwd: where.cwd })
         continue
       }
-      for (const text of asked) questions.push({ ...where, text, ...(options.length ? { options } : {}), ...skipped })
+      for (const text of asked) questions.push({ ...where, text, ...(notedAt !== null ? { at: notedAt } : {}), ...(options.length ? { options } : {}), ...skipped })
     }
   }
   // A note that says itself it asks nothing is never offered as a question, and one question noted
@@ -114,6 +115,7 @@ export type NightQuestion = {
   issue: number | null
   cwd: string | null
   text: string
+  at?: number
   /** The answers the note gave to pick from, where it gave any (#3018: a note with none that says it asks nothing is no question). */
   options?: string[]
   /** Why whether what it names is still open could not be checked (#3018), said with its offer. */
@@ -168,7 +170,7 @@ const SUMMARISE = `Summarise for him in a few plain lines what this session did 
 /** A Parked and failed row, with the session, repository and folder of the note it came from. */
 export type NightNeed = { text: string; by: string | null; repo: string | null; cwd: string | null; settled?: string }
 /** What the night's report says needs Dan: whether the wake render wrote it, and the rows of its two sections. */
-export type NightNeeds = { final: boolean; look: string[]; parked: NightNeed[] }
+export type NightNeeds = { final: boolean; look: NightNeed[]; parked: NightNeed[] }
 
 /** The needs file as the report script writes it, or why it cannot be read: never read as nothing needing Dan (L215). */
 export const needsIn = (text: string): NightNeeds | { unread: string } => {
@@ -184,8 +186,7 @@ export const needsIn = (text: string): NightNeeds | { unread: string } => {
   for (const r of rows as Record<string, unknown>[]) {
     const t = r && typeof r === 'object' ? flat(r.text) : ''
     if (!t || (r.section !== 'look' && r.section !== 'parked')) return { unread: 'a row in it has no section or text' }
-    if (r.section === 'look') out.look.push(t)
-    else out.parked.push({ text: t, by: str(r.by), repo: str(r.repo), cwd: str(r.cwd), ...(str(r.settled) !== null ? { settled: str(r.settled) as string } : {}) })
+    out[r.section].push({ text: t, by: str(r.by), repo: str(r.repo), cwd: str(r.cwd), ...(str(r.settled) !== null ? { settled: str(r.settled) as string } : {}) })
   }
   return out
 }
@@ -302,6 +303,7 @@ export const morningPrompt = (o: {
    * no longer reads it (#4613): where it is, or why it cannot be read.
    */
   judge?: { path: string } | { unread: string }
+  leftToOthers?: string
   /** Where the report this session's rows come from is, named wherever a row must be read from it. */
   reportAt?: string
 }): string => {
@@ -394,6 +396,7 @@ export const morningPrompt = (o: {
     )
   else if (o.judge !== undefined)
     out.push(`The night's report could not be read (${o.judge.unread}), so nothing in it beyond the rows in this prompt was judged for Dan: tell him so in one line.`)
+  if (o.leftToOthers !== undefined) out.push(o.leftToOthers)
   if (rowsAsked)
     out.push(
       `This morning's pickers: every row above that needs Dan is asked in AskUserQuestion pickers of one question each, rows of a kind together as tick boxes, one picker after another, and every other row is settled on your recommendation.${o.summaryLater ? '' : ' First tell him the night in a short summary in the chat.'} Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records). Where a row is left to ask, it hands back the exact input of the first picker: send that and nothing else, and each answer of his hands you the next. Ask them all before you start on what he ticked. Only his choice in a dialog acts on a row asked, and one he leaves unticked is left. Nothing else about the night is written for him to read.`,

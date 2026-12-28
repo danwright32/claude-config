@@ -423,28 +423,6 @@ export const decisionIn = (comment: string): Decision | null => {
   return question && answer ? { question, answer, date: head[1] as string } : null
 }
 
-// Who may post a decision of Dan's on an issue: the repository's owner, a member of its organization
-// or a collaborator, as GitHub names a comment's author. Anybody may comment on a public repository
-// in the same words, so any other author, and one GitHub does not name, settles nothing.
-const MAY_DECIDE: readonly string[] = ['OWNER', 'MEMBER', 'COLLABORATOR']
-
-/**
- * The decisions an issue's comments hold (#5177), as gh issue view gives the comments: one for each
- * question, the latest posted, in the order each question was first answered. This is how a line
- * answered in another Mac's round is known here, where no record of the answer was kept.
- */
-export const decisionsIn = (comments: unknown): Decision[] => {
-  const out = new Map<string, Decision>()
-  for (const c of Array.isArray(comments) ? comments : []) {
-    if (!c || typeof c !== 'object') continue
-    const { body, authorAssociation } = c as { body?: unknown; authorAssociation?: unknown }
-    if (typeof body !== 'string' || typeof authorAssociation !== 'string' || !MAY_DECIDE.includes(authorAssociation)) continue
-    const d = decisionIn(body)
-    if (d) out.set(d.question, d)
-  }
-  return [...out.values()]
-}
-
 // ---- What an Open questions line is (#5177) ----
 // A section holds lines that are no questions: one recording a decision already made, one stating
 // something, one saying there are none. Asked as written, each invites an answer to nothing, which
@@ -491,7 +469,7 @@ export const lineKind = (words: string, item: string = words): LineKind => {
  * item's words, which it is checked off and recorded by; `line` is the whole item where that says
  * more, so a decision written after the choices is shown with the line it was checked off for.
  */
-export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered'; answer?: string; date?: string; failed?: string }
+export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered' | 'known'; answer?: string; date?: string; failed?: string }
 /** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
 export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))
 
@@ -500,14 +478,16 @@ export const lineBeyond = (words: string, item: string): string | undefined => (
  * why, the decided ones first, and each that could not be, which is still not asked.
  */
 export const settledSaid = (settled: readonly Settled[]): string[] => {
-  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'answered' ? ` (answered ${s.date}: ${s.answer})` : ''}`
+  const named = (s: Settled) => `${s.repo}#${s.issue}, "${s.line ?? s.text}"${s.how === 'decided' ? '' : ` (answered${s.date ? ` ${s.date}` : ''}: ${s.answer})`}`
   const why = (how: Settled['how'], many: boolean) =>
-    how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
+    how === 'known' ? 'you already answered it' : how === 'decided' ? `${many ? 'each records' : 'it records'} a decision already made` : `your answer${many ? ' to each' : ''} is already on its issue`
   const out: string[] = []
   for (const how of ['decided', 'answered'] as const) {
     const done = settled.filter(s => s.how === how && !s.failed)
     if (done.length) out.push(`Checked off without asking, since ${why(how, done.length > 1)}: ${done.map(named).join('; ')}.`)
   }
+  const known = settled.filter(s => s.how === 'known' && !s.failed)
+  if (known.length) out.push(`Not asked again, since you already answered ${known.length === 1 ? 'it' : 'each'}: ${known.map(named).join('; ')}.`)
   for (const s of settled.filter(x => x.failed))
     out.push(`Not asked, since ${why(s.how, false)}, but it could not be checked off in its Open questions (${s.failed}), so the issue still shows it open: ${named(s)}. /sleep tries again when it next reads that issue.`)
   return out

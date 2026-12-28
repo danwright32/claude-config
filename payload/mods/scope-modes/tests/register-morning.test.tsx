@@ -466,7 +466,7 @@ const NIGHT_NEEDS = [
 ]
 
 test('what the report says needs a look and what failed are rows of the morning of the session that woke it (#1665)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { open: [interactive('s2')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's4'] }), [NEEDS_AT]: needsFixture(NIGHT_NEEDS) } })
+  const { w, clock } = world(on, { open: [{ ...interactive('s2'), repoRoot: '/repo' }], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's4'] }), [NEEDS_AT]: needsFixture(NIGHT_NEEDS) } })
   await start($ as never, clock)
   await command($ as never, 'wake')
   await clock.settle()
@@ -482,7 +482,7 @@ test('what the report says needs a look and what failed are rows of the morning 
   expect(m).not.toMatch(/was not finished at wake/)
 })
 
-test('a session that did not end sleep hands over only its own Parked and failed rows, never Needs a look (#1665)', withDeps, async ($, on) => {
+test('a session that did not end sleep hands over its own rows and those about its repository that no open session noted, never one about no repository (#1665, #4931)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1', 's9'] }), [NEEDS_AT]: needsFixture(NIGHT_NEEDS) } })
   await start($ as never, clock)
   await clock.advance(MIN)
@@ -493,11 +493,11 @@ test('a session that did not end sleep hands over only its own Parked and failed
   expect(m).toContain('8.1 Failed a repo not named: the auto mode classifier refused Bash: it gave no reason')
   expect(m).not.toContain('Milestone touched overnight')
   expect(m).not.toMatch(/was not finished at wake/)
-  // A closed session's row is the session that ended sleep's to hand over, never this one's (lessons review at 53fe8bd).
-  expect(m).not.toContain('Parked o/r#30')
+  expect(m).toContain('8.2 Parked o/r#30 (branch fix-30): two hours with no fix')
+  expect(m).toContain('8.3 Failed o/r#31: the tests would not build')
 })
 
-test("a closed session's Parked and failed row is handed over by the session that ended sleep, whatever its repository, and when the notes cannot be read (lessons review at 53fe8bd)", withDeps, async ($, on) => {
+test("a closed session's Parked and failed row is handed over by the session that ended sleep where no session is open in its repository, and when the notes cannot be read (lessons review at 53fe8bd)", withDeps, async ($, on) => {
   const rows = [
     { section: 'parked', text: 'Parked acme/slate#8 (branch fix-8): the build would not start', by: 's4', repo: 'acme/slate' },
     { section: 'parked', text: 'Failed a repo not named: a note with no session', cwd: '/elsewhere' },
@@ -897,9 +897,10 @@ test("an earlier night's question whose issue or pull request has closed or merg
   const offered = offeredLedger(w)
   expect(offered.length).toBe(1)
   expect(offered[0]).toContain('3.1 exampleco/ledger: Keep the export flag named in #60?')
-  expect(offered[0]).not.toContain('Apply the migration')
-  expect(offered[0]).not.toContain('Merge PR #53')
-  expect(offered[0]).not.toContain('pull/54')
+  for (const gone of ['Apply the migration in PR #52?', 'Merge PR #53, the wording change?', 'Merge https://github.com/exampleco/ledger/pull/54 tonight?']) {
+    expect(offered[0]).toContain(`${gone}: not asked, since everything it names is closed or merged`)
+    expect((offered[0] as string).split('\n').filter(l => /^3\.\d/.test(l) && l.includes(gone))).toEqual([])
+  }
 })
 
 test("an earlier night's question naming a link mod-kit could not read is offered, saying so, though everything else it names has merged (#3018 review)", withDeps, async ($, on) => {
@@ -921,7 +922,7 @@ test("an earlier night's question whose pull request GitHub could not be asked a
   await clock.settle()
   const offered = offeredLedger(w)
   expect(offered.length).toBe(1)
-  expect(offered[0]).toContain('3.1 exampleco/ledger: Apply the migration in PR #52? (whether exampleco/ledger#52 is still open could not be checked with GitHub: HTTP 502)')
+  expect(offered[0]).toContain('3.1 exampleco/ledger: Apply the migration in PR #52? (whether exampleco/ledger#52 is still open or answered already could not be checked with GitHub: HTTP 502)')
 })
 
 test("an earlier night's question with an answer on record is not offered (#3018)", withDeps, async ($, on) => {
@@ -936,7 +937,8 @@ test("an earlier night's question with an answer on record is not offered (#3018
   const offered = offeredLedger(w)
   expect(offered.length).toBe(1)
   expect(offered[0]).toContain('3.1 exampleco/ledger: Round totals up or down?')
-  expect(offered[0]).not.toContain('design exception')
+  expect(offered[0]).not.toContain('3.2 ')
+  expect(offered[0]).toContain('11.1 Record the design exception for the totals page?: not asked, since Dan already answered it: "Record it"')
 })
 
 test("Dan's answer to a question in this session's morning picker is recorded, so no later morning offers it (#3018)", withDeps, async ($, on) => {
@@ -1048,10 +1050,11 @@ test("a morning leaves out this session's own question that was answered or whos
   await clock.settle()
   const m = morningOf(w)[0] as string
   expect(m).toContain('3.1 /repo: Rename the parser?')
-  expect(m).not.toContain('Keep the old export flag?')
+  expect(m).not.toMatch(/\n3\.\d+ [^\n]*Keep the old export flag\?/)
+  expect(m).toMatch(/\n11\.\d Keep the old export flag\?: not asked, since Dan already answered it: "Keep it"\n/)
   // One whose issue closed is said with that fact, never asked (#4561).
   expect(m).not.toMatch(/\n3\.\d+ [^\n]*Which copy\?/)
-  expect(m).toMatch(/\n11\.1 [^\n]*Which copy\?: not asked, since everything it names is closed or merged/)
+  expect(m).toMatch(/\n11\.\d [^\n]*Which copy\?: not asked, since everything it names is closed or merged/)
 })
 
 test("an earlier night's notes with a line that cannot be read say so with what is offered (#1286 lessons review)", withDeps, async ($, on) => {

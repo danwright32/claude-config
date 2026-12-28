@@ -1257,6 +1257,7 @@ test('/wake puts what the overnight check found first, in the reply and the note
   expect(notes[2]?.text).toBe('The overnight check read 2 repositories on GitHub and left nothing out.')
   expect(w.appended.every(a => a.file === `${SLEEP}/ended/${T0}-woke-s1.json`)).toBe(true)
   expect(notes[0]?.text).toBe('Issue created overnight: o/r#9 "Filed overnight" (in a repository no session worked tonight)')
+  expect(notes.map(n => (n as { about?: string }).about ?? 'none')).toEqual(['o/r', 'o/claude-config', 'none', 'none'])
 })
 
 // #3273: an issue the night's own session filed with every field, in the repository it worked, is

@@ -1,0 +1,187 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import type { On } from 'claude-code'
+import { decisionComment } from '../hooks/bedtime.ts'
+import { answerKey } from '../hooks/bedtime.ts'
+import { asleepRecord, closingChecks, command, CURRENT, MIN, type Opts, type Session, SLEEP, start, T0, type $T, withDeps, world } from './engine-harness.tsx'
+import { answeredAt, asked3018, EARLIER, IN_LEDGER, LISTS_PATH, listsFile, morningOf, NIGHT_REPORT, offeredLedger } from './register-shared.ts'
+
+const NOTES = `${SLEEP}/notes/g0.jsonl`
+const NEEDS = `${SLEEP}/notes/g0.needs.json`
+const TOOL = 'mcp__scope-modes__morning_picker'
+const noted = (n: Record<string, unknown>) => JSON.stringify({ v: 1, generation: 'g0', at: T0 - MIN, kind: 'question', by: 's1', ...n })
+const LIMIT = 'Keep the limit at 5?'
+const COLOR = 'Keep the color blue?'
+const about = (text: string, n: Record<string, unknown> = {}) => noted({ repo: 'o/r', issue: 7, text, options: ['Keep it', 'Drop it'], ...n })
+const night = (notes: readonly string[], files: Record<string, string> = {}) => ({ [CURRENT]: asleepRecord({ workers: ['s1'] }), [NOTES]: `${notes.join('\n')}\n`, ...files })
+const saved = (r: Record<string, unknown> = {}) => JSON.stringify({ repo: 'o/r', issue: 7, text: LIMIT, answer: 'Keep it', at: T0 - MIN, by: 's2', ...r })
+const decided = (question: string, by: Record<string, unknown> = { authorAssociation: 'OWNER' }) => ({ body: decisionComment(question, 'Keep it', '1969-12-30', 'morning'), ...by })
+const wakeUp = async ($: unknown, on: On, o: Opts) => {
+  const { w, clock } = world(on, o)
+  await start($ as never, clock)
+  await command($ as never, 'wake')
+  await clock.settle()
+  return { w, clock, m: morningOf(w)[0] as string }
+}
+const rowsOf = (m: string, group: number) => m.split('\n').filter(l => new RegExp(`^${group}\\.\\d+ `).test(l))
+const issueReads = (w: { runs: string[][] }, n: number) => w.runs.filter(r => r[0] === 'gh' && r[1] === 'issue' && r[2] === 'view' && r[3] === String(n) && r.some(x => x.includes('comments'))).length
+type Picker = { questions: { question: string; options: { label: string }[] }[]; metadata: { source: string } }
+const callTool = async ($: unknown, input: Record<string, unknown>, id: string) => (await ($ as $T).tool.call({ tool: TOOL, tool_use_id: id, ...input } as never)) as { deny?: string; result?: string }
+const pickerIn = (text = ''): Picker => {
+  const line = text.split('\n').find(l => l.includes('exactly this input:')) ?? ''
+  return JSON.parse(line.slice(line.indexOf('exactly this input:') + 'exactly this input:'.length))
+}
+const askWith = async ($: unknown, input: unknown, id: string) => (await ($ as $T).tool.call({ tool: 'AskUserQuestion', tool_use_id: id, ...(input as object) } as never)) as { deny?: string; context?: string[] }
+const alone = (n: string, text: string) => ({ questions: [{ question: `${n} ${text}`, header: 'Pick', multiSelect: false, options: ['Keep it', 'Drop it'].map(label => ({ label, description: 'x' })) }] })
+const tick = (n: string, says: string) => ({ n, kind: 'look', says, recommend: true, needs: 'design', yes: 'Keep it', no: 'Drop it' })
+
+test("a question any session has Dan's answer to is named at wake and not asked, while the other question on that issue still is, and GitHub is read once for it (#5399)", withDeps, async ($, on) => {
+  const { w, m } = await wakeUp($, on, { files: night([about('keep the limit at `5`'), about(COLOR)], { [`${SLEEP}/answered/elsewhere.json`]: saved() }) })
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining(COLOR)])
+  expect(rowsOf(m, 11)).toEqual(['11.1 keep the limit at `5`: not asked, since Dan already answered it on 1969-12-31 (ET): "Keep it" (about o/r#7)'])
+  expect(issueReads(w, 7)).toBe(1)
+})
+
+for (const { name, on: where, by } of [
+  { name: "a decision comment by the repository's owner", on: 'posted on', by: { authorAssociation: 'OWNER' } },
+  { name: 'a decision comment by another account signed in on this Mac', on: 'posted on', by: { authorAssociation: 'COLLABORATOR', author: { login: 'dan-two' } } },
+])
+  test(`${name} settles its question at wake, and no other (#5399)`, withDeps, async ($, on) => {
+    const { m } = await wakeUp($, on, { githubRepos: { default: ['o/r'], 'dan-two': ['o/r'] }, issueComments: { 7: [decided(LIMIT, by)] }, files: night([about(LIMIT), about(COLOR)]) })
+    expect(rowsOf(m, 3)).toEqual([expect.stringContaining(COLOR)])
+    expect(rowsOf(m, 11)).toEqual([`11.1 ${LIMIT}: not asked, since Dan already answered it on 1969-12-30 (ET): "Keep it" (${where} o/r#7)`])
+  })
+
+test('a question ticked with his answer in the Open questions of its issue is not asked at wake (#5399)', withDeps, async ($, on) => {
+  const { m } = await wakeUp($, on, { issueBodies: { 7: `The issue.\n\n## Open questions\n\n- [x] ${LIMIT} (answered 1969-12-30 ET: Keep it)\n- [ ] ${COLOR}\n` }, files: night([about(LIMIT), about(COLOR)]) })
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining(COLOR)])
+  expect(rowsOf(m, 11).join()).toContain('(ticked on o/r#7)')
+})
+
+test('a decision comment by anyone else settles nothing: another collaborator, a member or a stranger (#5399)', withDeps, async ($, on) => {
+  const others = ['COLLABORATOR', 'MEMBER', 'NONE'].map(authorAssociation => decided(LIMIT, { authorAssociation, author: { login: 'someone-else' } }))
+  const { m } = await wakeUp($, on, { githubRepos: { default: ['o/r'], 'dan-two': ['o/r'] }, issueComments: { 7: others }, files: night([about(LIMIT)]) })
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining(LIMIT)])
+  expect(rowsOf(m, 11)).toEqual([])
+})
+
+test('a question whose issue GitHub would not answer for is asked at wake, saying the check could not be made (#5399)', withDeps, async ($, on) => {
+  const { m } = await wakeUp($, on, { issueViewFails: 'HTTP 502', files: night([about(LIMIT)]) })
+  expect(rowsOf(m, 3)).toEqual([expect.stringMatching(/Keep the limit at 5\?.*\(whether o\/r#7 is still open or answered already could not be checked with GitHub: HTTP 502\)/)])
+})
+
+test("a picker about to open on a question answered since is stopped, says so on Dan's screen, and closes the row (#5399)", withDeps, async ($, on) => {
+  const { w, m } = await wakeUp($, on, { files: night([about(LIMIT)]) })
+  expect(rowsOf(m, 3)).toHaveLength(1)
+  w.files[`${SLEEP}/answered/elsewhere.json`] = saved({ at: T0 + MIN })
+  const r = await askWith($, alone('3.1', LIMIT), 'q1')
+  expect(r.deny).toContain(`3.1 ("${LIMIT}") is not asked, since Dan already answered it on`)
+  expect(r.deny).toContain('"Keep it"')
+  expect(w.asked).toEqual([])
+  expect(w.drawn.filter(l => l.startsWith('3.1 ('))).toHaveLength(1)
+  expect((await callTool($, { rows: [], alone: ['3.1'] }, 'm1')).deny).toContain('which is no question noted overnight still to ask')
+})
+
+test('a built picker about to open drops the row answered since and hands over a picker of the rest (#5399)', withDeps, async ($, on) => {
+  const { w } = await wakeUp($, on, { pickerAnswers: {}, files: night([about(LIMIT), about(COLOR)]) })
+  const built = pickerIn((await callTool($, { rows: [tick('3.1', 'Whether to keep the limit'), tick('3.2', 'Whether to keep the color')] }, 'm1')).result)
+  w.o.issueComments = { 7: [decided(LIMIT)] }
+  const r = await askWith($, built, 'q1')
+  expect(r.deny).toContain('posted on o/r#7')
+  expect(w.asked).toEqual([])
+  const next = pickerIn(r.deny)
+  expect(JSON.stringify(next.questions)).toContain('3.2 Whether to keep the color')
+  expect(JSON.stringify(next.questions)).not.toContain('3.1')
+  expect((await askWith($, next, 'q2')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+})
+
+test('a picker about to open on a question GitHub cannot be asked about is asked, and says so on screen (#5399)', withDeps, async ($, on) => {
+  const { w } = await wakeUp($, on, { files: night([about(LIMIT)]) })
+  w.o.issueViewFails = 'HTTP 502'
+  expect((await askWith($, alone('3.1', LIMIT), 'q1')).deny).toBeUndefined()
+  expect(w.asked).toHaveLength(1)
+  expect(w.drawn.join('\n')).toContain("3.1 is asked, though you may have answered it already: whether o/r#7 holds Dan's answer already could not be checked with GitHub: HTTP 502.")
+})
+
+test('/sleep names a question he answered under another session and does not ask it, and asks the other on that issue, with one read of the issue (#5399)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, {
+    files: { [LISTS_PATH]: listsFile([{ repo: 'o/r', mergeDeploys: false }]), [`${SLEEP}/answered/elsewhere.json`]: saved({ text: 'keep the limit at **5**' }) },
+    githubRepos: { default: ['o/r'] },
+    issueBodies: { 7: `The issue.\n\n## Open questions\n\n- [ ] ${LIMIT} (choices: Keep it / Drop it)\n- [ ] ${COLOR} (choices: Keep it / Drop it)\n` },
+    issueAnswers: { [`o/r#7: ${COLOR}`]: 'Drop it' },
+  })
+  await start($ as never, clock)
+  const r = (await command($ as never, 'sleep')) as { text: string }
+  expect(w.asked).toEqual([`o/r#7: ${COLOR}`])
+  expect(r.text).toContain(`Not asked again, since you already answered it: o/r#7, "${LIMIT}" (answered 1969-12-31: Keep it).`)
+  expect(JSON.parse(w.files[`${SLEEP}/answered/${answerKey('o/r', 7, LIMIT)}.json`] as string)).toMatchObject({ answer: 'Keep it' })
+  expect(issueReads(w, 7)).toBe(1)
+})
+
+test("an earlier night's question answered since under other words' marks is named, not offered (#5399)", withDeps, async ($, on) => {
+  const notes = [asked3018({ repo: 'exampleco/ledger', issue: 41, text: 'Round totals up?' }), asked3018({ repo: 'exampleco/ledger', issue: 41, text: 'Round taxes up?' })]
+  const { w, clock } = world(on, { ...IN_LEDGER, files: { [EARLIER]: `${notes.join('\n')}\n`, [answeredAt('exampleco/ledger', 41, 'round totals up')]: saved({ repo: 'exampleco/ledger', issue: 41, text: 'round totals up' }) } })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = offeredLedger(w)[0] as string
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining('Round taxes up?')])
+  expect(rowsOf(m, 11)).toEqual([expect.stringContaining('Round totals up?: not asked, since Dan already answered it')])
+})
+
+const inFolder = (sessionId: string, repoRoot: string): Session => ({ sessionId, repoRoot, extra: { 'scope-modes': { isInteractive: true } } })
+const THREE = JSON.stringify({
+  v: 1,
+  generation: 'g0',
+  final: true,
+  rows: [
+    { section: 'parked', text: 'Parked o/r#30: two hours with no fix', by: null, repo: 'o/r' },
+    { section: 'parked', text: 'Failed exampleco/ledger#5: the scheduled run went red', by: null, repo: 'exampleco/ledger' },
+    { section: 'look', text: 'Merged overnight in acme/third', by: null, repo: 'acme/third' },
+    { section: 'look', text: 'The disk filled up overnight', by: null, repo: null },
+  ],
+})
+const QUESTIONS = [noted({ by: 's9', repo: 'exampleco/ledger', text: 'Round totals up?' }), noted({ by: 's9', repo: 'acme/third', text: 'Rename the parser?' }), noted({ by: 's9', repo: 'o/r', text: 'Which copy?' })]
+const LEDGER = 'git@github.com:exampleco/ledger.git'
+
+test('at wake the session that ended the night asks its own repository and the ones no session is open in, never the rows of a repository another session is in, a worktree of it included (#4931)', withDeps, async ($, on) => {
+  const { w, m } = await wakeUp($, on, { open: [inFolder('s2', '/w/ledger/.claude/worktrees/fix-5')], origins: { '/w/ledger': LEDGER }, files: night(QUESTIONS, { [NEEDS]: THREE }) })
+  expect(rowsOf(m, 3).map(l => l.slice(4))).toEqual([expect.stringContaining('Rename the parser?'), expect.stringContaining('Which copy?')])
+  expect(rowsOf(m, 7)).toEqual(['7.1 Merged overnight in acme/third', '7.2 The disk filled up overnight'])
+  expect(rowsOf(m, 8)).toEqual(['8.1 Parked o/r#30: two hours with no fix'])
+  expect(m).toContain("2 of the night's rows are put to Dan by a session open in the repository each is about, not by this one (exampleco/ledger: 2)")
+  expect(m).toContain(NIGHT_REPORT)
+  expect(Object.keys(w.files).filter(f => f.includes('/offered/g0/') && /ledger/.test(f))).toEqual([])
+})
+
+test('the session in another repository asks only the rows of that one, and what the session that ended the night has claimed is asked nowhere else (#4931)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { remote: LEDGER, origins: { '/w/one': 'git@github.com:o/r.git' }, open: [inFolder('s2', '/w/one')], files: night(QUESTIONS, { [NEEDS]: THREE }) })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = morningOf(w)[0] as string
+  expect(rowsOf(m, 3).map(l => l.slice(4))).toEqual([expect.stringContaining('Round totals up?')])
+  expect(rowsOf(m, 7)).toEqual([])
+  expect(rowsOf(m, 8)).toEqual(['8.1 Failed exampleco/ledger#5: the scheduled run went red'])
+  expect(w.prompts.join('\n')).not.toMatch(/Rename the parser|acme\/third|The disk filled up|Which copy/)
+})
+
+test("rows left for a repository whose session closed before asking them are offered once by the next session opened there (#4931)", withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const needs = THREE.replace('"g0"', JSON.stringify(generation))
+  const files = { [`${SLEEP}/notes/${generation}.jsonl`]: `${QUESTIONS.join('\n')}\n`, [`${SLEEP}/notes/${generation}.needs.json`]: needs, [`${SLEEP}/offered/${generation}/_rows`]: 's3' }
+  const { w, clock } = world(on, { remote: LEDGER, files })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = w.prompts.find(p => p.includes('from an earlier night')) as string
+  expect(rowsOf(m, 3).map(l => l.slice(4))).toEqual([expect.stringContaining('Round totals up?')])
+  expect(rowsOf(m, 8)).toEqual(['8.1 Failed exampleco/ledger#5: the scheduled run went red'])
+  expect(m).not.toMatch(/acme\/third|The disk filled up|o\/r#30/)
+  expect((await callTool($, { rows: [] }, 'm1')).deny).toContain('8.1')
+})
+
+closingChecks({ holds: ['bedtime', 'earlier night', 'morning'], ownAsksOver: 0 })

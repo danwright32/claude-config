@@ -69,6 +69,7 @@ export const distinctQuestions = <Q extends NightQuestion>(qs: readonly Q[]): Q[
       repo: o.repo ?? q.repo,
       issue: o.issue ?? q.issue,
       cwd: o.cwd ?? q.cwd,
+      ...(o.at !== undefined && q.at !== undefined && q.at > o.at ? { at: q.at } : {}),
       ...(!o.options?.length && q.options?.length ? { options: q.options } : {}),
     }
   }
@@ -129,27 +130,24 @@ export const judgeNamed = (named: readonly { item: Named; state: ItemState }[]):
   if (!unchecked.length) return { settled: true }
   const items = unchecked.map(n => `${n.item.repo}#${n.item.number}`)
   const whys = [...new Set(unchecked.map(n => (n.state.state === 'unchecked' ? n.state.why : '')))]
-  return { settled: false, unchecked: `whether ${andList(items)} ${items.length === 1 ? 'is' : 'are'} still open could not be checked with GitHub: ${whys.join('; ')}` }
+  return { settled: false, unchecked: `whether ${andList(items)} ${items.length === 1 ? 'is' : 'are'} still open or answered already could not be checked with GitHub: ${whys.join('; ')}` }
 }
 
 export const settledKey = (repo: string | null, q: { issue: number | null; text: string; cwd?: string | null }): string =>
   answerKey(repo === null && q.cwd ? q.cwd : repoKey(repo), q.issue ?? 0, q.text)
 
-/**
- * The questions Dan answered in a morning picker, by the number the offer gave each (3.n): a picker
- * whose question begins with a number this session offered, and that came back with an answer. A
- * picker with no answer answers nothing, and is put to him again (#1285).
- */
-export const answeredIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): { n: string; answer: string }[] => {
+const answeredNumbers = (questions: unknown, answers: unknown): { n: string; answer: string }[] => {
   if (!Array.isArray(questions) || !answers || typeof answers !== 'object') return []
   const out: { n: string; answer: string }[] = []
   for (const q of questions as { question?: unknown }[]) {
     const asked = String(q?.question ?? '')
     const n = /^\s*(3\.\d+)\b/.exec(asked)?.[1]
-    if (!n || !offered.has(n) || out.some(o => o.n === n)) continue
+    if (!n || out.some(o => o.n === n)) continue
     const given = (answers as Record<string, unknown>)[asked]
     const picked = (Array.isArray(given) ? given.map(String) : typeof given === 'string' ? [given] : []).map(s => s.trim()).filter(Boolean)
     if (picked.length) out.push({ n, answer: picked.join(', ') })
   }
   return out
 }
+export const answeredIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): { n: string; answer: string }[] => answeredNumbers(questions, answers).filter(a => offered.has(a.n))
+export const unmatchedIn = (questions: unknown, answers: unknown, offered: ReadonlySet<string>): { n: string; answer: string }[] => answeredNumbers(questions, answers).filter(a => !offered.has(a.n))

@@ -254,9 +254,9 @@ describe("proposalsIn reads the night's questions for Dan too (#1285)", () => {
       ].join('\n'),
     )
     expect(p.questions).toEqual([
-      { by: 's2', repo: null, issue: null, cwd: '/w/slate', text: 'Merge PR #31, the wording change?' },
-      { by: 's2', repo: null, issue: null, cwd: '/w/slate', text: 'Keep the old flag?' },
-      { by: 's3', repo: 'o/r', issue: 7, cwd: null, text: 'Which date format does the export want?' },
+      { by: 's2', repo: null, issue: null, cwd: '/w/slate', text: 'Merge PR #31, the wording change?', at: 1 },
+      { by: 's2', repo: null, issue: null, cwd: '/w/slate', text: 'Keep the old flag?', at: 1 },
+      { by: 's3', repo: 'o/r', issue: 7, cwd: null, text: 'Which date format does the export want?', at: 1 },
     ])
     expect(p.bad).toBe(0)
   })
@@ -448,7 +448,7 @@ describe('morningPrompt: proposals already handled are not offered again (#1389)
 // A fixture in the shape of that night, in words of its own.
 const needsFile = (rows: Record<string, unknown>[], final = true) => JSON.stringify({ v: 1, generation: 'g0', final, at: 1, rows })
 const NIGHT_ROWS = [
-  { section: 'look', text: 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"' },
+  { section: 'look', text: 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"', repo: 'o/r' },
   { section: 'look', text: 'Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET on Sat Oct 3' },
   { section: 'parked', text: 'Failed a repo not named: the auto mode classifier refused Bash: it gave no reason', by: 's1', cwd: '/w/config' },
   { section: 'parked', text: 'Parked o/r#21 (branch fix-21): two hours with no fix', by: 's2', repo: 'o/r' },
@@ -458,7 +458,10 @@ describe("needsIn: the rows the night's report says need Dan, as the report scri
   test('each Needs a look row, and each Parked and failed row with the session, repository and folder it came from', () => {
     expect(needsIn(needsFile(NIGHT_ROWS))).toEqual({
       final: true,
-      look: ['Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"', 'Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET on Sat Oct 3'],
+      look: [
+        { text: 'Done overnight, check it: Milestone touched overnight: o/r "Ungrouped"', by: null, repo: 'o/r', cwd: null },
+        { text: 'Done overnight, check it: The installed LESSONS.md changed overnight, at 3:10 AM ET on Sat Oct 3', by: null, repo: null, cwd: null },
+      ],
       parked: [
         { text: 'Failed a repo not named: the auto mode classifier refused Bash: it gave no reason', by: 's1', repo: null, cwd: '/w/config' },
         { text: 'Parked o/r#21 (branch fix-21): two hours with no fix', by: 's2', repo: 'o/r', cwd: null },

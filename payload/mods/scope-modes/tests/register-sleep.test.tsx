@@ -1076,8 +1076,12 @@ test('a morning answer another session already claimed is posted by that session
   expect(w.files[FLAG_CLAIM]).toBe('s9')
   // A claim proves only that a post began, so with no record of it landing that is what is said.
   expect(String(r)).toContain("Dan's answer to 3.1 was claimed for posting on o/r#7 by another session, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check o/r#7 for the decision.")
-  // Once the other session's post has landed, it is said as posted, and still not posted here.
-  w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+  w.o.issueAnswers = {
+    get '3.1 Keep the old flag?'() {
+      w.files[answeredAt('o/r', 7, 'Keep the old flag?')] = '{"answer":"Drop it"}\n'
+      return 'Drop it'
+    },
+  }
   expect(await flagPicker($)).toContain("Dan's answer to 3.1 is posted on o/r#7 already, by another session, so it is not posted again here.")
   expect(w.comments).toEqual([])
 })

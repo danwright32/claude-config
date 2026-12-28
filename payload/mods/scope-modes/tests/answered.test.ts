@@ -1,0 +1,155 @@
+import { describe, expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { answersIt, answersReader, sameQuestion, tickedAnswers, type Accounts, type Asked } from '../hooks/answered.ts'
+import { decisionComment, settledComment } from '../hooks/bedtime.ts'
+import { asSettled } from '../hooks/mod-kit/openquestions.ts'
+
+const DAY = Date.UTC(2026, 11, 18, 14, 0)
+const asked = (over: Partial<Asked> = {}): Asked => ({ key: 'k', repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', at: DAY, named: [{ repo: 'o/r', number: 3 }], ...over })
+
+type Comment = { body: string; login?: string; association?: string; mine?: boolean }
+const world = (o: { saved?: Record<string, string | { fails: string }>; unlisted?: string; issues?: Record<string, { state?: string; body?: string; author?: string; comments?: Comment[] } | { fails: string }>; accounts?: Accounts } = {}) => {
+  const viewed: string[] = []
+  let accountReads = 0
+  const reader = answersReader({
+    names: async () => {
+      if (o.unlisted) throw new Error(o.unlisted)
+      return Object.keys(o.saved ?? {})
+    },
+    read: async name => {
+      const r = o.saved?.[name]
+      if (typeof r !== 'string') throw new Error(r?.fails ?? 'ENOENT')
+      return r
+    },
+    view: async item => {
+      const on = `${item.repo}#${item.number}`
+      viewed.push(on)
+      const i = o.issues?.[on] ?? {}
+      if ('fails' in i) return { unread: i.fails }
+      return {
+        stdout: JSON.stringify({
+          state: i.state ?? 'OPEN',
+          labels: [],
+          body: i.body ?? '',
+          url: `https://github.com/${item.repo}/issues/${item.number}`,
+          author: { login: i.author ?? 'o' },
+          comments: (i.comments ?? []).map(c => ({ body: c.body, author: { login: c.login ?? 'o' }, authorAssociation: c.association ?? 'NONE', viewerDidAuthor: c.mine ?? false })),
+        }),
+      }
+    },
+    accounts: async () => {
+      accountReads++
+      return o.accounts ?? { logins: ['dan', 'dan-at-work'] }
+    },
+  })
+  return { ...reader, viewed, accountReads: () => accountReads }
+}
+const OPEN = { open: true, unchecked: [], unread: [] }
+const record = (over: object = {}) => JSON.stringify({ repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', answer: 'Yes', at: DAY, ...over })
+const decided = (question: string, answer: string, date = '2026-12-18') => decisionComment(question, answer, date, 'morning')
+
+describe('two wordings are one question only when their words are the same (#5399)', () => {
+  test('case, spacing, markup, quote marks, closing punctuation, the issue in front and the choices after make no difference', () => {
+    for (const other of ['keep the limit at 5', ' Keep  the\nlimit at `5`?', '**Keep the limit at 5?**', '"Keep the limit at 5?"', 'o/r#3: Keep the limit at 5?', 'Keep the limit at 5? (choices: Yes / No)'])
+      expect([other, sameQuestion('Keep the limit at 5?', other)]).toEqual([other, true])
+  })
+  test('one other word, number, sign or name makes it another question', () => {
+    for (const other of ['Keep the limit at 6?', 'Keep the limit at 5%?', 'Keep the limit at -5?', 'Keep no limit at 5?', 'Keep the limit?', 'Keep the limit at 5 and the cap?', 'Keep the limits at 5?', ''])
+      expect([other, sameQuestion('Keep the limit at 5?', other)]).toEqual([other, false])
+    expect(sameQuestion('', '')).toBe(false)
+    expect(sameQuestion('Drop a.b?', 'Drop a.c?')).toBe(false)
+  })
+})
+
+describe('a saved answer is his to a question only where it was about the same place (#5399)', () => {
+  const his = { repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', answer: 'Yes', at: DAY }
+  test('the same issue settles it, and another issue or repository never does', () => {
+    expect(answersIt(his, asked())).toBe(true)
+    expect(answersIt({ ...his, repo: 'O/R' }, asked())).toBe(true)
+    expect(answersIt({ ...his, issue: 4 }, asked())).toBe(false)
+    expect(answersIt({ ...his, repo: 'o/s' }, asked())).toBe(false)
+  })
+  test('where only one of the two names an issue, only an answer given since the question was noted settles it', () => {
+    const noIssue = asked({ issue: null, named: [] })
+    expect(answersIt(his, noIssue)).toBe(true)
+    expect(answersIt({ ...his, at: DAY - 1 }, noIssue)).toBe(false)
+    expect(answersIt({ ...his, issue: null }, asked())).toBe(true)
+    expect(answersIt({ ...his, issue: null, at: DAY - 1 }, asked())).toBe(false)
+    expect(answersIt({ ...his, issue: null }, asked({ at: null }))).toBe(false)
+    expect(answersIt({ ...his, repo: null, issue: null }, asked())).toBe(false)
+  })
+})
+
+describe('whether Dan has answered a question is read in one place (#5399)', () => {
+  test('an answer any session saved is found by its issue and words, and GitHub is not asked', async () => {
+    const w = world({ saved: { 'elsewhere.json': record({ text: 'keep the limit at `5`', by: 'another session' }) } })
+    expect(await w.answered(asked())).toEqual({ his: { answer: 'Yes', date: '2026-12-18', how: 'saved', on: 'o/r#3' } })
+    expect(w.viewed).toEqual([])
+  })
+  test('a decision posted on the issue is found, the latest where he changed his mind', async () => {
+    const w = world({ issues: { 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes', '2026-12-16') }, { body: decided('Keep the limit at 5?', 'No', '2026-12-18') }] } } })
+    expect(await w.answered(asked())).toEqual({ his: { answer: 'No', date: '2026-12-18', how: 'posted', on: 'o/r#3' } })
+  })
+  test('a question ticked with his answer in the Open questions is found', async () => {
+    const w = world({ issues: { 'o/r#3': { body: '## Open questions\n\n- [x] Keep the limit at 5? (answered 2026-12-17 ET: Yes, for now (see #9))\n- [ ] Rename it?\n' } } })
+    expect(await w.answered(asked())).toEqual({ his: { answer: 'Yes, for now (see #9)', date: '2026-12-17', how: 'ticked', on: 'o/r#3' } })
+    expect(await w.answered(asked({ text: 'Rename it?' }))).toEqual(OPEN)
+  })
+  test('a near miss: of two questions on one issue only the one answered is settled, and the issue is read once', async () => {
+    const w = world({
+      saved: { 'a.json': record({ text: 'Keep the limit at 5 for guests?' }) },
+      issues: { 'o/r#3': { body: '## Open questions\n\n- [x] Keep the limit at 50? (answered 2026-12-17 ET: Yes)\n', comments: [{ body: decided('Keep the limit at 5 for members?', 'Yes') }] } },
+    })
+    expect(await w.answered(asked())).toEqual(OPEN)
+    expect(await w.answered(asked({ text: 'Keep the limit at 5 for members?' }))).toMatchObject({ his: { answer: 'Yes', how: 'posted' } })
+    expect(await w.answered(asked({ text: 'Keep the limit at 50?' }))).toMatchObject({ his: { how: 'ticked' } })
+    expect(w.viewed).toEqual(['o/r#3'])
+  })
+  test('only an account of his own counts: the repository owner, one signed in on this Mac, never another collaborator or a stranger', async () => {
+    const by = (c: Omit<Comment, 'body'>) => world({ issues: { 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes'), ...c }] } } }).answered(asked())
+    for (const c of [{ login: 'o' }, { login: 'boss', association: 'OWNER' }, { login: 'Dan-at-work', association: 'COLLABORATOR' }, { login: 'someone', mine: true }]) expect([c, 'his' in (await by(c))]).toEqual([c, true])
+    for (const c of [{ login: 'stranger' }, { login: 'teammate', association: 'MEMBER' }, { login: 'helper', association: 'COLLABORATOR' }, { login: '' }]) expect([c, await by(c)]).toEqual([c, OPEN])
+  })
+  test('a ticked question on an issue somebody else wrote does not count', async () => {
+    const body = '## Open questions\n\n- [x] Keep the limit at 5? (answered 2026-12-17 ET: Yes)\n'
+    expect(await world({ issues: { 'o/r#3': { body, author: 'stranger' } } }).answered(asked())).toEqual(OPEN)
+    expect(await world({ issues: { 'o/r#3': { body, author: 'dan' } } }).answered(asked())).toMatchObject({ his: { how: 'ticked' } })
+  })
+  test('what a session settled for itself is never taken for his answer to the same words elsewhere', async () => {
+    const saved = { 'a.json': record({ how: 'settled' }) }
+    const issues = { 'o/r#3': { body: `## Open questions\n\n- [x] Keep the limit at 5? (answered 2026-12-17 ET: ${asSettled('Yes')})\n`, comments: [{ body: settledComment('Keep the limit at 5?', 'Yes', '2026-12-18') }] } }
+    expect(await world({ saved, issues }).answered(asked())).toEqual(OPEN)
+    expect(await world({ saved: { 'k.json': record({ how: 'settled' }) }, issues }).answered(asked())).toEqual({ bySession: 'settled', answer: 'Yes' })
+  })
+  test('a comment that only mentions a decision, or holds one after other words, is none', async () => {
+    const comments = [{ body: `As he said:\n${decided('Keep the limit at 5?', 'Yes')}` }, { body: 'Dan answered "Keep the limit at 5?" with yes.' }]
+    expect(await world({ issues: { 'o/r#3': { comments } } }).answered(asked())).toEqual(OPEN)
+  })
+})
+
+describe('a check that could not be made leaves the question open and says so (#5399)', () => {
+  test('GitHub, the folder of saved answers, one saved answer and the accounts, each said as itself', async () => {
+    expect(await world({ issues: { 'o/r#3': { fails: 'HTTP 502' } } }).answered(asked())).toEqual({ ...OPEN, unread: [{ on: 'o/r#3', why: 'HTTP 502' }] })
+    expect(await world({ unlisted: 'EACCES' }).answered(asked())).toEqual({ ...OPEN, unchecked: ['whether Dan answered it already could not be checked in the saved answers (EACCES)'] })
+    expect(await world({ saved: { 'a.json': { fails: 'EIO' }, 'b.json': 'not json' } }).answered(asked())).toEqual({ ...OPEN, unchecked: ['whether Dan answered it already could not be checked in 2 saved answers that could not be read'] })
+    const w = world({ accounts: { unread: 'gh is not logged in' }, issues: { 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes'), login: 'helper' }] } } })
+    expect(await w.answered(asked())).toEqual({ ...OPEN, unchecked: ["o/r#3 holds an answer to it by helper, and whether that is one of Dan's accounts could not be checked (gh is not logged in)"] })
+    expect(await w.answered(asked({ text: 'Rename it?' }))).toEqual(OPEN)
+  })
+  test('an answer found settles it whatever else could not be read', async () => {
+    const w = world({ saved: { 'a.json': { fails: 'EIO' } }, issues: { 'o/r#2': { fails: 'HTTP 502' }, 'o/r#3': { comments: [{ body: decided('Keep the limit at 5?', 'Yes') }] } } })
+    expect(await w.answered(asked({ named: [{ repo: 'o/r', number: 2 }, { repo: 'o/r', number: 3 }] }))).toMatchObject({ his: { answer: 'Yes' } })
+  })
+  test('the accounts are read once, and only where an answer by an unknown account is found', async () => {
+    const w = world({ issues: { 'o/r#3': { comments: [{ body: decided('A?', 'Yes'), login: 'dan' }, { body: decided('B?', 'No'), login: 'dan' }] } } })
+    expect(await w.answered(asked({ text: 'A?' }))).toMatchObject({ his: { answer: 'Yes' } })
+    expect(await w.answered(asked({ text: 'B?' }))).toMatchObject({ his: { answer: 'No' } })
+    expect(w.accountReads()).toBe(1)
+    const own = world({ issues: { 'o/r#3': { comments: [{ body: decided('A?', 'Yes') }, { body: 'a remark', login: 'stranger' }] } } })
+    await own.answered(asked({ text: 'A?' }))
+    expect(own.accountReads()).toBe(0)
+  })
+  test('ticked answers are read past code and open items of the same words', () => {
+    expect(tickedAnswers('## Open questions\n\n- [ ] A? (answered 2026-12-01 ET: No)\n- [x] A? (answered 2026-12-02 ET: Yes)\n```\n- [x] B? (answered 2026-12-02 ET: Yes)\n```\n- [x] C, decided without him\n')).toEqual([{ question: 'A?', date: '2026-12-02', answer: 'Yes' }])
+  })
+})
