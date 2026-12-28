@@ -189,7 +189,7 @@ test('a worker that closed overnight is said, what of its night needs Dan is put
   const { w, clock } = world(on, { open: [interactive('s2'), interactive('s3')], files: { [CURRENT]: asleepRecord({ workers: ['s1', 's2', 's3', 's4'] }) } })
   await start($ as never, clock)
   const r = await command($ as never, 'wake')
-  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you\. One session that worked overnight has closed since, so what of its night needs you is put to you here\.$/)
+  expect(r.text).toMatch(/Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you\. One session that worked overnight has closed since, so what of its night needs you is put to you here, or by a session open in the repository it is about\.$/)
   expect(w.sent.filter(x => x.text.startsWith('Dan is up'))).toEqual([])
 })
 

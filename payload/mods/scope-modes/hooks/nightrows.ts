@@ -30,6 +30,11 @@ export const leftToOthersSaid = (rows: readonly RowPlace[], seatsRead = true): s
   return `${rows.length} of the night's rows ${owner}. The night's report lists ${it} too: ask none of ${it} here, and tell him in one line how many went where.`
 }
 
+export const rowsUnreadSaid = (repo: string, nights: readonly { why: string; report: string }[]): string => {
+  const one = nights.length === 1
+  return `Rows of ${nights.length} earlier night${one ? "'s report" : "s' reports"} could not be read (${[...new Set(nights.map(n => n.why))].join('; ')}), so any about ${repo} are not listed here: tell Dan in one line that ${one ? 'that report' : 'those reports'} may hold some (${nights.map(n => n.report).join(', ')}).`
+}
+
 export type NightRow = { by: string | null; repo: string | null; cwd: string | null; skipped?: unknown }
 export type RowIo = {
   claim: (generation: string, key: string) => Promise<'linked' | 'own' | 'taken' | { error: string }>

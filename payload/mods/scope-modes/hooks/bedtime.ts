@@ -435,13 +435,6 @@ export const lineKind = (words: string, item: string = words): LineKind => {
   return QUESTION_END.test(w) ? 'question' : 'statement'
 }
 
-/**
- * An open item settled without asking: one recording a decision (`decided`), or one whose answer a
- * decision comment on its issue holds (`answered`, with that answer and the comment's date). `failed`
- * is why it could not be checked off in its issue's section, when it could not. `text` is the
- * item's words, which it is checked off and recorded by; `line` is the whole item where that says
- * more, so a decision written after the choices is shown with the line it was checked off for.
- */
 export type Settled = { repo: string; issue: number; text: string; line?: string; how: 'decided' | 'answered' | 'known'; answer?: string; date?: string; failed?: string }
 /** A settled item's `line`: the whole item, spacing collapsed, where it says more than its words. */
 export const lineBeyond = (words: string, item: string): string | undefined => (sameText(item) === sameText(words) ? undefined : sameText(item))

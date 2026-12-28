@@ -133,19 +133,11 @@ export const pickerTags = (i: ProposedIssue): string => {
   return `[${priority}, ${labels}, ${i.milestone ?? 'milestone not proposed'}]`
 }
 
-/**
- * What the wake reply says of the other sessions (#1285): each open one puts its own morning to Dan
- * at its next minute, and a worker that has closed since is put to him by this session, which reads
- * the night's report and puts to him only what of it needs him. A registry that
- * cannot be read is said, never read as no other session (L215).
- */
 export const othersSaid = (t: { open: number; closed: number; unknown?: string }): string => {
   const parts: string[] = []
   const what = 'whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you.'
   if (t.open) parts.push(`${t.open === 1 ? 'The other open session puts' : `Each of the ${t.open} other open sessions puts`} to you within a minute ${what}`)
-  // What a closed session left is handed over by the session that ended the night, which reads the
-  // whole report for Dan (#4613).
-  if (t.closed) parts.push(`${t.closed === 1 ? 'One session' : `${t.closed} sessions`} that worked overnight ${t.closed === 1 ? 'has' : 'have'} closed since, so what of ${t.closed === 1 ? 'its' : 'their'} night needs you is put to you here.`)
+  if (t.closed) parts.push(`${t.closed === 1 ? 'One session' : `${t.closed} sessions`} that worked overnight ${t.closed === 1 ? 'has' : 'have'} closed since, so what of ${t.closed === 1 ? 'its' : 'their'} night needs you is put to you here, or by a session open in the repository it is about.`)
   if (t.unknown) parts.push(`Whether other sessions are open could not be read (${t.unknown}); any that are put to you within a minute whatever they have from the night.`)
   return parts.join(' ')
 }
@@ -167,7 +159,6 @@ const SUMMARISE = `Summarise for him in a few plain lines what this session did 
 // hooks/lib/sleep-report.py), from the build that wrote the report, so nothing here derives a row
 // of its own: what is handed over is exactly what the report says.
 
-/** A Parked and failed row, with the session, repository and folder of the note it came from. */
 export type NightNeed = { text: string; by: string | null; repo: string | null; cwd: string | null; settled?: string }
 /** What the night's report says needs Dan: whether the wake render wrote it, and the rows of its two sections. */
 export type NightNeeds = { final: boolean; look: NightNeed[]; parked: NightNeed[] }

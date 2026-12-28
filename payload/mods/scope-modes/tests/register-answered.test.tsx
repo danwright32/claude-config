@@ -115,8 +115,37 @@ test('/sleep names a question he answered under another session and does not ask
   const r = (await command($ as never, 'sleep')) as { text: string }
   expect(w.asked).toEqual([`o/r#7: ${COLOR}`])
   expect(r.text).toContain(`Not asked again, since you already answered it: o/r#7, "${LIMIT}" (answered 1969-12-31: Keep it).`)
-  expect(JSON.parse(w.files[`${SLEEP}/answered/${answerKey('o/r', 7, LIMIT)}.json`] as string)).toMatchObject({ answer: 'Keep it' })
+  expect(JSON.parse(w.files[`${SLEEP}/answered/${answerKey('o/r', 7, LIMIT)}.json`] as string)).toMatchObject({ answer: 'Keep it', at: T0 - MIN, date: '1969-12-31' })
   expect(issueReads(w, 7)).toBe(1)
+})
+
+const LIMIT_RECORD = `${SLEEP}/answered/${answerKey('o/r', 7, LIMIT)}.json`
+const OPEN_LIMIT = `The issue.\n\n## Open questions\n\n- [ ] ${LIMIT} (choices: Keep it / Drop it)\n`
+const GOAL_REPO = { githubRepos: { default: ['o/r'] }, files: { [LISTS_PATH]: listsFile([{ repo: 'o/r', mergeDeploys: false }]) } }
+
+test('the record kept of a decision comment holds the day of the comment, never the time of the copy (#5399)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...GOAL_REPO, issueBodies: { 7: OPEN_LIMIT }, issueComments: { 7: [decided(LIMIT)] } })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(JSON.parse(w.files[LIMIT_RECORD] as string)).toMatchObject({ answer: 'Keep it', at: null, date: '1969-12-30' })
+})
+
+test('a line that records its own decision is kept with no day, since none is known (#5399)', withDeps, async ($, on) => {
+  const line = 'Decided: keep the limit at 5.'
+  const { w, clock } = world(on, { ...GOAL_REPO, issueBodies: { 7: `The issue.\n\n## Open questions\n\n- [ ] ${line}\n` } })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  const kept = Object.entries(w.files).filter(([f]) => f.startsWith(`${SLEEP}/answered/`)).map(([, text]) => JSON.parse(text as string))
+  expect(kept).toEqual([expect.objectContaining({ settled: 'decided in its line', at: null, date: null })])
+})
+
+test('an answer kept with the time of its copy is checked off with no day, never with today (#5399)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...GOAL_REPO, files: { ...GOAL_REPO.files, [LIMIT_RECORD]: saved({ settled: 'answered in a comment' }) }, issueBodies: { 7: OPEN_LIMIT } })
+  await start($ as never, clock)
+  await command($ as never, 'sleep')
+  expect(w.asked).toEqual([])
+  expect(w.o.issueBodies?.[7]).toContain(`- [x] ${LIMIT}`)
+  expect(w.o.issueBodies?.[7]).not.toContain('(answered')
 })
 
 test("an earlier night's question answered since under other words' marks is named, not offered (#5399)", withDeps, async ($, on) => {
@@ -160,6 +189,49 @@ test('a session nobody sits at is no session of its repository: its rows go to t
   expect(rowsOf(m, 3)).toHaveLength(3)
   expect(rowsOf(m, 8)).toEqual(['8.1 Parked o/r#30: two hours with no fix', '8.2 Failed exampleco/ledger#5: the scheduled run went red'])
   expect(m).not.toContain("of the night's rows")
+})
+
+const NOBODY = (sessionId: string): Session => ({ ...inFolder(sessionId, '/w/ledger'), extra: { 'scope-modes': { isInteractive: false } } })
+
+test('a question about no repository that a session nobody sits at noted is asked by the session that ended the night (#4931)', withDeps, async ($, on) => {
+  const { m } = await wakeUp($, on, { open: [NOBODY('s9')], origins: { '/w/ledger': LEDGER }, files: night([noted({ by: 's9', text: 'Which copy?' })]) })
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining('Which copy?')])
+  expect(m).not.toContain("of the night's rows")
+})
+
+test('a day on, a question about no repository that a session nobody sits at noted is offered to the next session opened (#4931)', withDeps, async ($, on) => {
+  const generation = `${T0}-s8`
+  const { w, clock } = world(on, { remote: LEDGER, open: [NOBODY('s9')], files: { [`${SLEEP}/notes/${generation}.jsonl`]: `${noted({ by: 's9', text: 'Which copy?' })}\n`, [`${SLEEP}/offered/${generation}/_rows`]: 's3' } })
+  await clock.advance(25 * 60 * MIN)
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = w.prompts.find(p => p.includes('from an earlier night')) as string
+  expect(rowsOf(m, 3)).toEqual([expect.stringContaining('Which copy?')])
+})
+
+test('a session nobody sits at takes no row of its own at wake, since it can ask nobody (#4931)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: night([noted({ text: 'Which copy?' })]) })
+  await ($ as unknown as $T).session.start({ cwd: '/repo', surface: 'terminal', isInteractive: false } as never)
+  await clock.settle()
+  await clock.advance(MIN)
+  delete w.files[CURRENT]
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(w.prompts.join('\n')).not.toContain('Which copy?')
+  expect(Object.keys(w.files).filter(f => f.includes('/offered/g0/asks_'))).toEqual([])
+})
+
+test("an earlier night's report rows that cannot be read are said with what is offered (#5873)", withDeps, async ($, on) => {
+  const generation = `${T0 - 2 * MIN}-s9`
+  const files = { [`${SLEEP}/notes/${generation}.jsonl`]: `${QUESTIONS.join('\n')}\n`, [`${SLEEP}/offered/${generation}/_rows`]: 's3' }
+  const { w, clock } = world(on, { remote: LEDGER, files })
+  await start($ as never, clock)
+  await clock.advance(MIN)
+  await clock.settle()
+  const m = w.prompts.find(p => p.includes('from an earlier night')) as string
+  expect(rowsOf(m, 3)).toHaveLength(1)
+  expect(m).toContain("Rows of 1 earlier night's report could not be read (the night's report has not written it)")
 })
 
 test('the session in another repository asks only the rows of that one, and what the session that ended the night has claimed is asked nowhere else (#4931)', withDeps, async ($, on) => {

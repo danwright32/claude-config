@@ -8,8 +8,8 @@ import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newest
 import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
-import { SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, type RowIo, type Seat as NightSeat } from './nightrows.ts'
+import { COPIED, answeredSaid, answersReader, questionKey, sessionSaid, unreadSaid, type AnswersReader, type Asked as AnswerAsk, type DansAnswer } from './answered.ts'
+import { SPLIT_BY_REPOSITORY, leftToOthersSaid, mainFolderOf, rowTaker, rowsUnreadSaid, type RowIo, type Seat as NightSeat } from './nightrows.ts'
 import { unreadMorningPicker } from './unread.ts'
 import type {
   ScopeModes,
@@ -1036,6 +1036,7 @@ type IssueRound = {
 const answersRead = ($: EngineInterface, dir: string): AnswersReader =>
   answersReader({
     names: async () => ((await $.fs.exists(`${dir}/answered`)) ? (await $.fs.list(`${dir}/answered`)).map(entry => entry.name) : []),
+    has: name => $.fs.exists(`${dir}/answered/${name}`),
     read: name => $.fs.read(`${dir}/answered/${name}`),
     view: async (item, fields) => {
       const got = await ghAnyAccount($, ['issue', 'view', String(item.number), '--repo', item.repo, '--json', fields], undefined, undefined, STATE_MS)
@@ -1139,12 +1140,13 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   if (unread.length) problems.push(`Earlier notes could not be read (${unread.join('; ')}), so a question in them may not have been asked.`)
   if (bad) problems.push(`${plural(bad, 'line')} of earlier notes could not be read, so a question in ${bad === 1 ? 'it' : 'them'} may not have been asked.`)
   const reader = answersRead($, dir)
-  const keepSettled = async (q: IssueQuestion, answer: string, how: string) => {
+  const keepSettled = async (q: IssueQuestion, answer: string, how: string, given: { at: number | null; date: string | null }) => {
     const path = answeredPath(dir, q.repo, q.issue, q.text)
     if (await $.fs.exists(path).catch(() => false)) return
-    const kept = await writeWhole($, path, `${JSON.stringify({ repo: q.repo, issue: q.issue, text: q.text, answer, at: await $.clock.now(), settled: how })}\n`)
+    const kept = await writeWhole($, path, `${JSON.stringify({ repo: q.repo, issue: q.issue, text: q.text, answer, ...given, settled: how })}\n`)
     if (kept) problems.push(`${q.repo}#${q.issue}'s Open questions line "${q.text}" is settled, but the record that it is could not be kept (${kept}), so a note of it from an earlier night may still be left for the morning.`)
   }
+  const checkOffHis = (q: IssueQuestion, his: DansAnswer) => (his.date === null ? checkOff($, q.repo, q.issue, q.text, null) : checkOff($, q.repo, q.issue, q.text, his.answer, his.date))
   for (const g of goalIssueList) {
     const facts = await reader.issue({ repo: g.repo, number: g.issue })
     if ('unread' in facts) {
@@ -1173,7 +1175,7 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       const off = await checkOff($, g.repo, g.issue, q.text, null)
       const line = lineBeyond(q.text, item)
       settled.push({ repo: g.repo, issue: g.issue, text: q.text, ...(line ? { line } : {}), how: 'decided', ...(off ? { failed: off } : {}) })
-      await keepSettled(q, q.text, 'decided in its line')
+      await keepSettled(q, q.text, 'decided in its line', { at: null, date: null })
     }
   }
   const open: IssueQuestion[] = []
@@ -1200,15 +1202,15 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       if (!inSection && found.some(o => o.inSection?.length && `${o.repo.toLowerCase()}#${o.issue}\n${questionKey(o.text)}` === key)) continue
       if (named.has(key)) continue
       named.add(key)
-      const off = inSection ? await checkOff($, q.repo, q.issue, q.text, v.his.answer, v.his.date ?? undefined) : null
+      const off = inSection ? await checkOffHis(q, v.his) : null
       settled.push({ repo: q.repo, issue: q.issue, text: q.text, how: inSection && v.his.how !== 'saved' ? 'answered' : 'known', answer: v.his.answer, ...(v.his.date ? { date: v.his.date } : {}), ...(off ? { failed: off } : {}) })
-      await keepSettled(q, v.his.answer, 'answered in a comment')
+      await keepSettled(q, v.his.answer, COPIED, { at: v.his.at ?? null, date: v.his.date })
       continue
     }
     if (!inSection) continue
     const bySession = 'bySession' in v
     const answer = bySession ? v.answer : v.his.answer
-    const off = await checkOff($, q.repo, q.issue, q.text, answer, 'his' in v ? (v.his.date ?? undefined) : undefined, bySession)
+    const off = 'his' in v ? await checkOffHis(q, v.his) : await checkOff($, q.repo, q.issue, q.text, answer, undefined, true)
     if (off) problems.push(`${bySession ? 'What a session settled for you on' : 'Your answer on'} ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
   }
   for (const [why, n] of doubts) problems.push(`${n === 1 ? 'One question is' : `${n} questions are`} asked though ${n === 1 ? 'it' : 'each'} may have been answered: ${why}.`)
@@ -1246,8 +1248,7 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   return { questions, rank, problems, settled }
 }
 
-const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion): Promise<{ still: number[]; known: Settled[] }> => {
-  const reader = answersRead($, dir)
+const unansweredIssues = async (reader: AnswersReader, q: OpenQuestion): Promise<{ still: number[]; known: Settled[] }> => {
   const still: number[] = []
   const known: Settled[] = []
   for (const issue of q.issues) {
@@ -1264,6 +1265,7 @@ const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion
 const askIssues = async ($: EngineInterface, dir: string, repos: string[], round: Round, goalIssueList: GoalIssue[] = []): Promise<IssueRound> => {
   const { questions, rank, problems, settled } = await openQuestions($, dir, repos, goalIssueList)
   const ordered = orderQuestions(questions, (repo, n) => rank.get(`${repo.toLowerCase()}#${n}`) ?? 5)
+  const reader = answersRead($, dir)
   const left: Left[] = []
   const notes: Record<string, unknown>[] = []
   // A line checked off without asking changed an issue with nobody watching, so it is said in the
@@ -1302,7 +1304,8 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     // The answered records read again just before asking (#5176): another round or a morning picker
     // may have answered it since the list was read, and an answer on record is never asked again.
     // Only its issues still unanswered are asked about; with none left it is not asked at all.
-    const { still, known } = await unansweredIssues($, dir, q)
+    reader.lookAgain()
+    const { still, known } = await unansweredIssues(reader, q)
     settled.push(...known)
     if (!still.length) continue
     if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
@@ -1312,7 +1315,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
     let last = true
     for (const later of ordered.slice(at + 1)) {
-      if (refused.get(later) || !(await unansweredIssues($, dir, later)).still.length) continue
+      if (refused.get(later) || !(await unansweredIssues(reader, later)).still.length) continue
       last = false
       break
     }
@@ -2387,16 +2390,16 @@ const nightSeats = async ($: EngineInterface, self: string): Promise<NightSeat[]
   try {
     const { open } = await $.sessions.list()
     const parkedWindows = await parkedNow($)
-    const seats: NightSeat[] = [{ id: self, repo: (await repoOf($)).slug }]
+    const seats: NightSeat[] = interactive ? [{ id: self, repo: (await repoOf($)).slug }] : []
     for (const o of open) {
       if (o.sessionId === self || parkedWindows.ids.has(o.sessionId)) continue
       const asksHim = (o.extra?.[MOD] as { isInteractive?: unknown } | undefined)?.isInteractive === true
-      seats.push({ id: o.sessionId, repo: asksHim && o.repoRoot ? await repoOfFolder($, o.repoRoot) : null })
+      if (asksHim) seats.push({ id: o.sessionId, repo: o.repoRoot ? await repoOfFolder($, o.repoRoot) : null })
     }
     return seats
   } catch (err) {
     $.ui.log(`scope-modes: which sessions are open could not be read (${msg(err)}), so the night's rows another session noted are left to it`, { to: 'debug' })
-    return null
+    return interactive ? null : []
   }
 }
 const offeredDir = async ($: EngineInterface, generation: string) => `${(await sleepPaths($)).dir}/offered/${generation.replace(/[^\w.-]/g, '_')}`
@@ -2874,6 +2877,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
   const settled: string[] = []
   const quiet: NightQuestion[] = []
   const quietMine: NightQuestion[] = []
+  const needsUnread: { why: string; report: string }[] = []
   for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
     const at = startOf(name)
@@ -2902,7 +2906,10 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
       const rows = rowTaker(rowIo($), { generation, self, waker: false, seats, later: { repo: mine, rest: now - at > REST_MS } })
       for (const q of asks) if (await rows.takes('asks', q)) questions.push(q)
       const needs = !wasSplit || holdsRows ? null : await needsOfNight($, generation)
-      if (needs !== null && !('unread' in needs))
+      if (needs !== null && 'unread' in needs) {
+        needsUnread.push({ why: needs.unread, report: nightReportOf(p.home, generation) })
+        $.ui.log(`scope-modes: the rows of an earlier night's report could not be read (${needs.unread}), so any about ${mine} wait in it`, { to: 'debug' })
+      } else if (needs !== null)
         for (const r of [...needs.look, ...needs.parked]) {
           if (!(await rows.takes('rows', r))) continue
           const isLook = needs.look.includes(r)
@@ -2932,6 +2939,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
     issues.length || stillAsked.length || rowsHere
       ? `${rowsHere ? "Proposals, questions and rows of the night's report" : 'Proposals and questions'} for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below.`
       : `Proposals for ${mine} from an earlier night, which no session in it was open to take up, turn out to be filed, or left unfiled, already.`
+  const unreadRows = needsUnread.length ? ` ${rowsUnreadSaid(mine, needsUnread)}` : ''
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({
       text: morningPrompt({
@@ -2944,7 +2952,7 @@ const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
         parked,
         ...(settled.length ? { settled } : {}),
         ...(quietMine.length ? { skipped: quietMine } : {}),
-        lead,
+        lead: `${lead}${unreadRows}`,
         forRepo: mine,
         ...(sorted.filed.length ? { filed: sorted.filed } : {}),
         ...(sorted.notFiled.length ? { notFiled: sorted.notFiled } : {}),

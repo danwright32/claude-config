@@ -111,19 +111,24 @@ export const issueFacts = async (repo: string, stdout: string, accounts: () => P
 }
 
 export type SessionAnswer = { bySession: 'settled' | 'decided'; answer: string }
-export type SavedAnswer = { repo: string | null; issue: number | null; text: string; answer: string; at: number | null }
+export type SavedAnswer = { repo: string | null; issue: number | null; text: string; answer: string; at: number | null; date: string | null }
+
+export const COPIED = 'answered in a comment'
 
 export const savedAnswer = (text: string): SavedAnswer | SessionAnswer => {
   const j = JSON.parse(text) as Record<string, unknown> | null
   if (!j || typeof j !== 'object' || typeof j.answer !== 'string') throw new Error('it holds no answer')
   if (j.how === 'settled') return { bySession: 'settled', answer: j.answer }
   if (j.settled === 'decided in its line') return { bySession: 'decided', answer: j.answer }
+  const undated = j.settled === COPIED && j.date === undefined
+  const at = !undated && typeof j.at === 'number' && Number.isFinite(j.at) ? j.at : null
   return {
     repo: typeof j.repo === 'string' && j.repo ? j.repo : null,
     issue: typeof j.issue === 'number' && j.issue > 0 ? j.issue : null,
     text: typeof j.text === 'string' ? j.text : '',
     answer: j.answer,
-    at: typeof j.at === 'number' && Number.isFinite(j.at) ? j.at : null,
+    at,
+    date: typeof j.date === 'string' ? j.date : at === null ? null : etDateOf(at),
   }
 }
 
@@ -133,7 +138,7 @@ const sameRepo = (a: string | null, b: string | null) => a !== null && b !== nul
 
 export const answersIt = (r: SavedAnswer, q: Asked): boolean => {
   if (!sameQuestion(r.text, q.text)) return false
-  const since = r.at !== null && q.at !== null && r.at >= q.at
+  const since = q.at !== null && (r.at !== null ? r.at >= q.at : r.date !== null && r.date > etDateOf(q.at))
   if (r.issue !== null) {
     if (q.named.some(n => n.number === r.issue && sameRepo(n.repo, r.repo))) return true
     return q.named.length === 0 && since && sameRepo(r.repo, q.repo)
@@ -141,11 +146,12 @@ export const answersIt = (r: SavedAnswer, q: Asked): boolean => {
   return sameRepo(r.repo, q.repo) && (q.issue === null || since)
 }
 
-export type DansAnswer = { answer: string; date: string | null; how: 'saved' | 'posted' | 'ticked'; on: string | null; exact?: true }
+export type DansAnswer = { answer: string; date: string | null; at?: number | null; how: 'saved' | 'posted' | 'ticked'; on: string | null; exact?: true }
 export type Verdict = { his: DansAnswer } | SessionAnswer | { open: true; unchecked: string[]; unread: { on: string; why: string }[] }
 
 export type AnswerIo = {
   names: () => Promise<string[]>
+  has: (name: string) => Promise<boolean>
   read: (name: string) => Promise<string>
   view: (item: Named, fields: string) => Promise<{ stdout: string } | { unread: string }>
   accounts: () => Promise<Accounts>
@@ -159,6 +165,7 @@ export type AnswersReader = {
   issue: (item: Named) => Promise<IssueFacts | { unread: string }>
   saved: (q: Asked) => Promise<Verdict>
   answered: (q: Asked) => Promise<Verdict>
+  lookAgain: () => void
 }
 
 export const answersReader = (io: AnswerIo): AnswersReader => {
@@ -176,8 +183,22 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
     issues.set(key, read)
     return read
   }
-  type Kept = { records: Map<string, SavedAnswer | SessionAnswer | { unread: string }>; unlisted?: string }
+  type Read = SavedAnswer | SessionAnswer | { unread: string }
+  type Kept = { records: Map<string, Read>; unlisted?: string }
   let kept: Promise<Kept> | undefined
+  const his = new Map<string, SavedAnswer>()
+  const readOne = async (name: string): Promise<Read> => {
+    const had = his.get(name)
+    if (had) return had
+    try {
+      const r = savedAnswer(await io.read(name))
+      if ('text' in r) his.set(name, r)
+      return r
+    } catch (err) {
+      return { unread: why(err) }
+    }
+  }
+  const hisSaved = (r: SavedAnswer, on: string | null) => ({ answer: r.answer, date: r.date, at: r.at, how: 'saved' as const, on })
   const keptOnce = () =>
     (kept ??= (async (): Promise<Kept> => {
       const records: Kept['records'] = new Map()
@@ -189,22 +210,18 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
       }
       await Promise.all(
         names.map(async name => {
-          const key = name.slice(0, -'.json'.length)
-          try {
-            records.set(key, savedAnswer(await io.read(name)))
-          } catch (err) {
-            records.set(key, { unread: why(err) })
-          }
+          records.set(name, await readOne(name))
         }),
       )
       return { records }
     })())
   const saved = async (q: Asked): Promise<Verdict> => {
+    const own = `${q.key}.json`
+    const exact = (await io.has(own).catch(() => true)) ? await readOne(own) : undefined
+    if (exact && 'text' in exact) return { his: { ...hisSaved(exact, null), exact: true } }
     const { records, unlisted } = await keptOnce()
-    const exact = records.get(q.key)
-    if (exact && 'text' in exact) return { his: { answer: exact.answer, date: exact.at === null ? null : etDateOf(exact.at), how: 'saved', on: null, exact: true } }
-    const his = [...records.values()].filter((r): r is SavedAnswer => 'text' in r && answersIt(r, q)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]
-    if (his) return { his: { answer: his.answer, date: his.at === null ? null : etDateOf(his.at), how: 'saved', on: his.repo && his.issue ? `${his.repo}#${his.issue}` : null } }
+    const match = [...records.values()].filter((r): r is SavedAnswer => 'text' in r && answersIt(r, q)).sort((a, b) => ((a.date ?? '') === (b.date ?? '') ? (b.at ?? 0) - (a.at ?? 0) : (a.date ?? '') < (b.date ?? '') ? 1 : -1))[0]
+    if (match) return { his: hisSaved(match, match.repo && match.issue ? `${match.repo}#${match.issue}` : null) }
     if (exact && 'bySession' in exact) return exact
     const unread = [...records.values()].filter(r => 'unread' in r).length
     return {
@@ -239,7 +256,7 @@ export const answersReader = (io: AnswerIo): AnswersReader => {
     }
     return { open: true, unchecked, unread }
   }
-  return { issue, saved, answered }
+  return { issue, saved, answered, lookAgain: () => void (kept = undefined) }
 }
 
 export const unreadSaid = (u: { on: string; why: string }): string => `whether ${u.on} holds Dan's answer already could not be checked with GitHub: ${u.why}`

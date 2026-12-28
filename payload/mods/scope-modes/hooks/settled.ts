@@ -1,16 +1,3 @@
-// #3018: an overnight question is offered to Dan only while it is still open. On 2026-11-15 a session
-// was told to put four leftover questions to him: two were one build order note, recorded once by
-// repository and once by folder, that said itself it was not a question; two he had answered the
-// morning after in the session that asked them, their pull request merged and the decision recorded
-// by then. The notes held nothing saying any of that, and nothing looked.
-//
-// So a question is left out when it is no question (no choices, and its words say so), when it was
-// noted twice (offered once), when its answer is on record in the sleep state's answered folder, the
-// one the before bed round keeps its answers in (bedtime.ts answerKey), or when every issue and pull
-// request it names is closed or merged. A lookup that fails never leaves one out: it is offered,
-// saying the check could not be made (L11). Only the decisions live here; register.ts reads GitHub
-// and the answered folder.
-
 import { answerKey, sameText } from './bedtime.ts'
 import { repoKey, type NightQuestion } from './wake.ts'
 

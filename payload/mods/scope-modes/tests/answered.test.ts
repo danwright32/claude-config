@@ -8,15 +8,21 @@ const DAY = Date.UTC(2026, 11, 18, 14, 0)
 const asked = (over: Partial<Asked> = {}): Asked => ({ key: 'k', repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', at: DAY, named: [{ repo: 'o/r', number: 3 }], ...over })
 
 type Comment = { body: string; login?: string; association?: string; mine?: boolean }
-const world = (o: { saved?: Record<string, string | { fails: string }>; unlisted?: string; issues?: Record<string, { state?: string; body?: string; author?: string; comments?: Comment[] } | { fails: string }>; accounts?: Accounts } = {}) => {
+const world = (o: { saved?: Record<string, string | { fails: string }>; unlisted?: string; unstatted?: string; issues?: Record<string, { state?: string; body?: string; author?: string; comments?: Comment[] } | { fails: string }>; accounts?: Accounts } = {}) => {
   const viewed: string[] = []
+  const readNames: string[] = []
   let accountReads = 0
   const reader = answersReader({
     names: async () => {
       if (o.unlisted) throw new Error(o.unlisted)
       return Object.keys(o.saved ?? {})
     },
+    has: async name => {
+      if (o.unstatted) throw new Error(o.unstatted)
+      return o.saved?.[name] !== undefined
+    },
     read: async name => {
+      readNames.push(name)
       const r = o.saved?.[name]
       if (typeof r !== 'string') throw new Error(r?.fails ?? 'ENOENT')
       return r
@@ -42,7 +48,7 @@ const world = (o: { saved?: Record<string, string | { fails: string }>; unlisted
       return o.accounts ?? { logins: ['dan', 'dan-at-work'] }
     },
   })
-  return { ...reader, viewed, accountReads: () => accountReads }
+  return { ...reader, readNames, viewed, accountReads: () => accountReads }
 }
 const OPEN = { open: true, unchecked: [], unread: [] }
 const record = (over: object = {}) => JSON.stringify({ repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', answer: 'Yes', at: DAY, ...over })
@@ -62,7 +68,7 @@ describe('two wordings are one question only when their words are the same (#539
 })
 
 describe('a saved answer is his to a question only where it was about the same place (#5399)', () => {
-  const his = { repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', answer: 'Yes', at: DAY }
+  const his = { repo: 'o/r', issue: 3, text: 'Keep the limit at 5?', answer: 'Yes', at: DAY, date: '2026-12-18' }
   test('the same issue settles it, and another issue or repository never does', () => {
     expect(answersIt(his, asked())).toBe(true)
     expect(answersIt({ ...his, repo: 'O/R' }, asked())).toBe(true)
@@ -80,10 +86,56 @@ describe('a saved answer is his to a question only where it was about the same p
   })
 })
 
+describe('a saved answer carries the day he gave it, never the time it was copied (#5399)', () => {
+  const noIssue = asked({ issue: null, named: [] })
+  const settles = async (over: object, q = noIssue) => 'his' in (await world({ saved: { 'a.json': record(over) } }).saved(q))
+  test('one that holds only its day counts as given after a question noted on an earlier day, never one noted that same day', async () => {
+    const dayOnly = { at: null, date: '2026-12-18', settled: 'answered in a comment' }
+    expect(await settles(dayOnly, asked({ issue: null, named: [], at: DAY - 24 * 60 * 60_000 }))).toBe(true)
+    expect(await settles(dayOnly)).toBe(false)
+    expect(await world({ saved: { 'k.json': record(dayOnly) } }).saved(asked())).toMatchObject({ his: { date: '2026-12-18', at: null } })
+  })
+  test('one copied before its day was kept holds the time of the copy, so its day is unknown and it is never taken as given since', async () => {
+    const copied = { at: DAY + 60_000, settled: 'answered in a comment' }
+    expect(await settles(copied)).toBe(false)
+    expect(await world({ saved: { 'k.json': record(copied) } }).saved(asked())).toMatchObject({ his: { answer: 'Yes', date: null, at: null } })
+  })
+})
+
+describe('the record of a question itself is read before the folder of every answer (#5399)', () => {
+  test('one of his is enough, and no other file is read', async () => {
+    const w = world({ saved: { 'k.json': record(), 'a.json': record({ text: 'Rename it?' }), 'b.json': record({ text: 'Drop it?' }) } })
+    expect(await w.saved(asked())).toMatchObject({ his: { answer: 'Yes', exact: true } })
+    expect(w.readNames).toEqual(['k.json'])
+  })
+  test('the folder is listed once until it is asked to look again, and then only what is new is read', async () => {
+    const saved: Record<string, string> = { 'a.json': record({ text: 'Rename it?' }) }
+    const w = world({ saved })
+    expect(await w.saved(asked())).toEqual(OPEN)
+    saved['b.json'] = record({ text: 'keep the limit at 5' })
+    expect(await w.saved(asked())).toEqual(OPEN)
+    w.lookAgain()
+    expect(await w.saved(asked())).toMatchObject({ his: { answer: 'Yes' } })
+    expect(w.readNames).toEqual(['a.json', 'b.json'])
+  })
+  test('a record of a session, or one that could not be read, is read again when it looks again', async () => {
+    const saved: Record<string, string | { fails: string }> = { 'k.json': record({ how: 'settled' }), 'a.json': { fails: 'EIO' } }
+    const w = world({ saved })
+    expect(await w.saved(asked())).toEqual({ bySession: 'settled', answer: 'Yes' })
+    saved['k.json'] = record({ answer: 'No' })
+    w.lookAgain()
+    expect(await w.saved(asked())).toMatchObject({ his: { answer: 'No', exact: true } })
+  })
+  test('where whether it is there cannot be told, the folder is read', async () => {
+    const w = world({ unstatted: 'EACCES', saved: { 'k.json': record() } })
+    expect(await w.saved(asked())).toMatchObject({ his: { answer: 'Yes' } })
+  })
+})
+
 describe('whether Dan has answered a question is read in one place (#5399)', () => {
   test('an answer any session saved is found by its issue and words, and GitHub is not asked', async () => {
     const w = world({ saved: { 'elsewhere.json': record({ text: 'keep the limit at `5`', by: 'another session' }) } })
-    expect(await w.answered(asked())).toEqual({ his: { answer: 'Yes', date: '2026-12-18', how: 'saved', on: 'o/r#3' } })
+    expect(await w.answered(asked())).toEqual({ his: { answer: 'Yes', date: '2026-12-18', at: DAY, how: 'saved', on: 'o/r#3' } })
     expect(w.viewed).toEqual([])
   })
   test('a decision posted on the issue is found, the latest where he changed his mind', async () => {

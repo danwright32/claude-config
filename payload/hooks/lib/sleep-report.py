@@ -1046,14 +1046,11 @@ def limit_order(peak):
 
 
 def need(section, text, repo=None, by=None, cwd=None, **more):
-    """A row the morning hands to a session (#1665, #4931). `repo` is always there, None for a row
-    about no one repository, so a row that left it out is never read as one that has none."""
     said = {k: v for k, v in (("by", by), ("cwd", cwd)) if isinstance(v, str) and v}
     return {"section": section, "text": text, "repo": repo if isinstance(repo, str) and repo else None, **said, **more}
 
 
 def session_repo(notes, by):
-    """The one repository a session's own notes name, or None where they name none or several."""
     named = {n["repo"].lower(): n["repo"] for n in notes
              if n.get("by") == by and n["kind"] not in MAC_WIDE and isinstance(n.get("repo"), str) and n["repo"]}
     return next(iter(named.values())) if len(named) == 1 else None

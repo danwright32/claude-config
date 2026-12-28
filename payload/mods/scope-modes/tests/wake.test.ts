@@ -270,9 +270,9 @@ describe("proposalsIn reads the night's questions for Dan too (#1285)", () => {
 describe('othersSaid: what the wake reply says of the other sessions (#1285)', () => {
   test('the open ones each put their own morning to Dan within a minute; what needs him of one that worked and closed is put to him here (#4613)', () => {
     expect(othersSaid({ open: 2, closed: 1 })).toBe(
-      'Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here.',
+      'Each of the 2 other open sessions puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here, or by a session open in the repository it is about.',
     )
-    expect(othersSaid({ open: 0, closed: 2 })).toBe('2 sessions that worked overnight have closed since, so what of their night needs you is put to you here.')
+    expect(othersSaid({ open: 0, closed: 2 })).toBe('2 sessions that worked overnight have closed since, so what of their night needs you is put to you here, or by a session open in the repository it is about.')
     expect(othersSaid({ open: 1, closed: 0 })).toMatch(/^The other open session puts to you within a minute/)
     expect(othersSaid({ open: 0, closed: 0 })).toBe('')
   })

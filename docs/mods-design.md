@@ -2781,13 +2781,14 @@ filing itself and says which it left (#5715).
   to one session: the one that noted it, where that is open in the row's repository; else a session
   open there; else the session that ended sleep. A row about no repository goes to the session that
   noted it while that is open, else to the one that ended sleep. A session that cannot ask Dan, or a
-  window that only shows another, is no session there. `rowTaker` claims each group (repository and
+  window that only shows another, counts as open for neither and takes no row itself. `rowTaker` claims each group (repository and
   noting session) by a file beside the proposals' claims, so of two sessions one asks it, and `_rows`
   there says the night was shared out this way. The session that ended sleep is told how many rows went
   where (`leftToOthersSaid`), since it reads the whole report. Rows nobody claimed, because the session
   they were left to closed first, are taken by the next session started in that repository; a row about
   no repository only once the night is a day old, so a session at its first minute never takes it from
-  the one that ended sleep. With the open sessions unread, each session asks what it noted.
+  the one that ended sleep. An earlier night's `needs.json` that cannot be read is said with whatever
+  else that session is offered. With the open sessions unread, each session asks what it noted.
 - A question Dan answered is not asked again (#5399). On 2026-12-18 he answered two questions in one
   session's morning picker, and an hour later another session was handed the same two. One reader,
   `answersReader` in `hooks/answered.ts`, says whether he has answered: the before bed round uses it,
@@ -2801,7 +2802,10 @@ filing itself and says which it left (#5715).
     answers: no two questions differed only by what is left out, so nothing looser was needed, and a
     looser match could drop a real question, which is worse than asking twice. An answer saved with no
     issue settles a question that names one, or the other way round, only where it was given after the
-    question was noted.
+    question was noted. An answer copied from a comment, a tick or another record keeps the time or
+    the day Dan gave it, and one whose day is not known holds none, so it never counts as given since.
+    The question's own record is read first, and the folder of every answer only where that holds none
+    of his; the bedtime round looks in the folder again before each question.
   - Only Dan's own answer counts. A comment is text anybody may write on a public repository, so one in
     the decision form counts where GitHub says the viewer wrote it, that its author owns the repository,
     or that its author is an account `gh` is signed in to on this Mac (`isDans`). Being a member or a

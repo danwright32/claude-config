@@ -700,7 +700,7 @@ test('/wake moves the record aside, puts every session back where it was, and a 
   await start($ as never, clock)
   await clock.settle()
   const r = await command($ as never, 'wake')
-  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here.`)
+  expect(r.text).toBe(`Sleep mode is off. It began at 7:11 PM ET on Wed Dec 31. Away is on in this session; the other open session switches to away within a minute. The other open session puts to you within a minute whatever it has from the night: its summary if it worked overnight, and the questions and approvals that need you. One session that worked overnight has closed since, so what of its night needs you is put to you here, or by a session open in the repository it is about.`)
   // The waking session notes its usage on the record it moved aside, then renders the report once more, checked against GitHub (#835).
   const moved = `${SLEEP}/ended/${T0}-woke-s1.json`
   // The overnight check's one line goes first, every night, so the report can tell it ran (#2766).
