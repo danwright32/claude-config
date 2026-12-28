@@ -284,7 +284,7 @@ fi
 says_it_tests() {
   local least="$1" libs="$2" n=0 suite line lib lacks=""; shift 2
   for suite in "$@"; do
-    n=$((n + 1)); line=" $(sed -n 's/^# send-gate: scans //p' "$DIR/$suite" 2>/dev/null | head -1) "
+    n=$((n + 1)); line=" $(sed -n '/^# send-gate: scans /{s///p;q;}' "$DIR/$suite" 2>/dev/null) "
     for lib in $libs; do case "$line" in *" hooks/lib/$lib "*) ;; *) lacks="$lacks $suite:$lib" ;; esac; done
   done
   check "#5663 every piece of a split suite says which library it tests ($libs), so a send that changes one runs them all" \
