@@ -91,7 +91,7 @@ check "every other cost case is divided by the least yardstick sample on each pl
   "$(for c in one-lesson short-budget own-suite own-suite-folder; do [ "$(unit_pair "$c")" = least/least ] || printf '%s divides by %s; ' "$c" "$(unit_pair "$c")"; done | sed 's/; $//' | grep . || echo ok)"
 check "a cost case with no unit of its own is refused rather than given one (#3406)" \
   "$(if got="$(cost_unit no-such-case Linux 2>/dev/null)"; then echo "it was given '$got'"; else echo ok; fi)"
-check "the dearest command that starts a drafts gate suite is held to 10 units on macOS and 12 on Linux (#3255, #5901)" "$(limit_is own-suite 10/12)"
+check "the dearest command that starts test-slack-drafts-only-gate.sh or one of its cost suites is held to 10 units on macOS and 12 on Linux (#3255, #5901)" "$(limit_is own-suite 10/12)"
 check "judged from the repository folder the dearest is read against 63 units on each, failing no run (#4991, #5901)" "$(limit_is own-suite-folder 63/63)"
 check "a cost case's limit, asked for with no platform, is this machine's (#3170)" \
   "$(limit_default one-lesson)"

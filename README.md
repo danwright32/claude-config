@@ -11779,8 +11779,8 @@ Since claude-config#5659 the cost checks are three suites of their own, because
 second suite cost ceiling: `test-slack-drafts-only-gate-cost-lessons.sh` (the limits, the counted
 work of `claude-sync` lines, the lesson cases, the reference gate replays and the slow reader),
 `-cost-sync-suite.sh` (`bash tests/test-claude-sync.sh` cold, live, slowed and warm, the cache and
-speed replays and the short budget cases) and `-cost-startup.sh` (the line that starts the drafts
-gate's suite). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
+speed replays and the short budget cases) and `-cost-startup.sh` (the command that starts each of
+these four suites, judged one at a time). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
 and the reference tree) and `hooks/lib/slack-drafts-gate-cost-notes.sh` (the printed readings and
 their checks). Until #5901 the startup cases judged one line running
 `test-slack-drafts-only-gate.sh` and the three cost suites together, which no session runs, so the
@@ -13405,7 +13405,7 @@ The budget row is judged by the same rule as the others, red past the general li
 yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
 printed it (#5875). own-suite-folder, the dearest of the commands that
-each start one drafts gate suite, judged from the repository folder (where
+each start `test-slack-drafts-only-gate.sh` or one cost suite, judged from the repository folder (where
 the gate follows each suite into what it names: `-cost-sync-suite` read 39.2 to 40.5 units there
 on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main

@@ -98,5 +98,5 @@ cost_folder_case() {
   ceiling="$(cost_limit own-suite-folder)"
   cost_each own-suite-folder "$HOOK" "$ceiling" "${own_commands:-}" SLACK_GATE_COST_UNIT="$(cost_unit own-suite-folder)" SLACK_GATE_COST_CWD="$REPO" SLACK_GATE_COST_ATTEMPTS=1 HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000
   folder_units="$each_units"
-  live_case "each command that starts a drafts gate suite is judged from the repository folder, the dearest read against $ceiling units, and no run fails on its reading (#4991, #5901)" "$cost"
+  live_case "each command that starts test-slack-drafts-only-gate.sh or one of its cost suites is judged from the repository folder, the dearest read against $ceiling units, and no run fails on its reading (#4991, #5901)" "$cost"
 }

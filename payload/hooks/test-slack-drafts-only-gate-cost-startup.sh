@@ -89,7 +89,7 @@ if [ -n "$CS" ] && [ -n "$REPO" ] && [ -f "$REPO/tests/test-claude-sync.sh" ]; t
   cost_each own-suite "$HOOK" "$own_ceiling" "$own_commands" -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING SLACK_GATE_COST_SAMPLES=3
   own_units="$each_units"
   own_dearest="$dearest"
-  check "each command that starts a drafts gate suite is judged within $own_ceiling units of the yardstick on $(uname -s), the dearest recorded (#3255, #5901)" "$cost"
+  check "each command that starts test-slack-drafts-only-gate.sh or one of its cost suites is judged within $own_ceiling units of the yardstick on $(uname -s), the dearest recorded (#3255, #5901)" "$cost"
   cost="$(SLACK_GATE_COST_LABEL=own-suite-warm SLACK_GATE_CACHE_DIR="$dearest_cache" env -u SLACK_GATE_TICK_BUDGET -u HOOK_TESTS_RUNNING python3 -B "$T/cost.py" "$HOOK" "$CS" 6 --line "$own_dearest" 2>&1)"
   cost_case "judged a second time, the dearest of them takes at most 6 units of the yardstick, from the cache (#3255, #5901)" "$cost"
   cost_folder_case
@@ -113,7 +113,7 @@ cost_doctors=""
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 }
-[ -z "${own_units:-}" ] || suite_note "drafts gate suites judged one command at a time on $(uname -s), in units of the yardstick: from /, $own_units; from the repository folder, ${folder_units:-none read} (#5901)"
+[ -z "${own_units:-}" ] || suite_note "test-slack-drafts-only-gate.sh and its cost suites judged one command at a time on $(uname -s), in units of the yardstick: from /, $own_units; from the repository folder, ${folder_units:-none read} (#5901)"
 
 echo
 sdg_harness_result
