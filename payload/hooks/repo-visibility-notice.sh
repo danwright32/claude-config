@@ -22,15 +22,15 @@
 # first line that is not a comment is public, private or internal. A checkout that does not hold it
 # yet, being behind its origin, is judged by the copy on origin's default branch as last fetched. A
 # repository with no such file in either place is never asked about, so this costs every other
-# project no call and no line. The file has one reader too, lib/expected-visibility.py, which the
-# publish gate reads it through as well.
+# project no call and, unless git does not say which checkout this is, no line. The file has one
+# reader too, lib/expected-visibility.py, which the publish gate reads it through as well.
 #
 # WHAT IT SAYS. Nothing when GitHub agrees with the file (an alert posts only when there is
 # something to look into). One notice when it does not, naming the repository, what it is, what
 # that costs, and for a repository meant to be public the command to run before it turns public
 # again (lib/posted-text-scan.py). And one line when it COULD NOT TELL (gh failed, answered
-# something that is no visibility, or outlasted its bound; the file or the origin could not be
-# read), because silence here means checked and as expected, never unchecked (L98, L11).
+# something that is no visibility, or outlasted its bound; git did not say which checkout this is;
+# the file or the origin could not be read), because silence here means checked and as expected, never unchecked (L98, L11).
 #
 # REPO_VISIBILITY_BOUND_SECONDS replaces the bound, for the suite, and is read only under
 # HOOK_TESTS_RUNNING=1, so nothing in a real session's environment can hold the hook past its
@@ -50,7 +50,7 @@ HOOK_SHOWN="$(cd "$HOOK_DIR" 2>/dev/null && pwd)" || HOOK_SHOWN="$HOOK_DIR"
 # (claude-config#1944); without the library the payload is read as it came.
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && input="$(ps_clean_payload "$input")"
 
-cwd="$(printf '%s' "$input" | python3 -c '
+cwd="$(printf '%s' "$input" | python3 -I -c '
 import json, sys
 sys.stdout.reconfigure(errors="replace")
 try:
@@ -67,16 +67,7 @@ cannot_tell() {
 }
 
 as_meant="this repository is as visible as it is meant to be"
-read_out="$(python3 -B -c '
-import runpy, sys
-sys.stdout.reconfigure(errors="replace")
-co = runpy.run_path(sys.argv[1])["checkout"](sys.argv[2])
-if co is None:
-    print("norepo")
-else:
-    state = "unplaced" if co.top is None else co.state
-    print("\n".join((state, co.value or "", co.origin_state, co.slug or "")))
-' "$HOOK_DIR/lib/expected-visibility.py" "$cwd" 2>/dev/null)" \
+read_out="$(python3 -B "$HOOK_DIR/lib/expected-visibility.py" "$cwd" 2>/dev/null)" \
   || cannot_tell "$as_meant" "its reader, lib/expected-visibility.py beside this hook, is missing or failed"
 { IFS= read -r state; IFS= read -r expected; IFS= read -r origin_state; IFS= read -r slug; } <<EOF
 $read_out

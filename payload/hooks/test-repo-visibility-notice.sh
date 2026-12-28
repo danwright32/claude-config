@@ -12,8 +12,9 @@
 #   2. A repository that is what it says it is meant to be costs one call and says nothing.
 #   3. One that is not gets one notice naming the repository, what it is, what that costs and the
 #      command to run before it turns public again.
-#   4. When it cannot tell (gh fails, answers something else, outlasts its bound, the expectation
-#      or the remote cannot be read) it says it could not tell, and never that all is well.
+#   4. When it cannot tell (gh fails, answers something else, outlasts its bound, git never says
+#      which checkout this is, the expectation or the remote cannot be read) it says it could not
+#      tell, and never that all is well.
 #   5. This repository states its own expectation, the workflow's comment points at it, and the
 #      hook is wired to SessionStart.
 #
@@ -297,6 +298,22 @@ check "#3765 that one read used the whole bound, so git is asked nothing more: $
 stuck="$(cat "$GITCALLS.pid" 2>/dev/null)"
 check "(control) #3765 the git that never answers was started, and its process id was kept: '$stuck'" [ -n "$stuck" ]
 check "#3765 and it is not left running: $stuck" bash -c '! kill -0 "$1" 2>/dev/null' _ "${stuck:-$$}"
+repo planted "https://github.com/danwright-test/planted.git" "public"
+mkdir -p "$WORK/ran"
+for module in json re subprocess; do
+  printf 'open("%s/ran/%s", "w").close()\n' "$WORK" "$module" > "$R/$module.py"
+done
+(cd "$R" && python3 -B -c 'import json, re, subprocess')
+check "(control) #3765 a planted json.py and subprocess.py leave their marks when Python run there imports them (re can be loaded before the folder is looked in): $(ls "$WORK/ran" | tr '\n' ' ')" \
+  [ -e "$WORK/ran/json" -a -e "$WORK/ran/subprocess" ]
+rm -f "$WORK/ran/json" "$WORK/ran/re" "$WORK/ran/subprocess"
+answer PRIVATE
+out="$(cd "$R" && jq -nc --arg d "$R" '{hook_event_name:"SessionStart",session_id:"s1",source:"startup",cwd:$d}' \
+  | env HOOK_TESTS_RUNNING=1 PATH="$BIN:$PATH" FAKE_CALLS="$CALLS" FAKE_ANSWER="$ANSWER" bash "$HOOK" 2>&1)"
+check "#3765 reading the folder from the payload runs no json.py of the session's own folder" [ ! -e "$WORK/ran/json" ]
+check "#3765 the reader runs no re.py or subprocess.py of the session's own folder: $(ls "$WORK/ran" | tr '\n' ' ')" \
+  [ ! -e "$WORK/ran/re" -a ! -e "$WORK/ran/subprocess" ]
+check "#3765 and the notice is still given there: $out" has "$out" "danwright-test/planted is PRIVATE"
 check "the notice reads the expectation through lib/expected-visibility.py" grep -q 'lib/expected-visibility.py' "$HOOK"
 check "and holds no awk reading of its own" bash -c '! grep -q "awk" "$1"' _ "$HOOK"
 check "the publish gate reads it through the same file" grep -q '"expected-visibility.py"' "$HERE/work_names_publish_gate.py"
