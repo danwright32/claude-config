@@ -54,7 +54,7 @@ import {
   type Scripts,
 } from './mergedeploy.ts'
 import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
-import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
+import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
@@ -1381,7 +1381,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   return { left, notes, said }
 }
 
-// What a Bash call would merge, deploy or push to a default branch tonight that the night's lists
+// What a command tool's call would merge, deploy or push to a default branch tonight that the night's lists
 // refuse, with the branch and package scripts read only when the call needs them. `raw` is the
 // call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
 // `pinned` is every merge the lists let through where a merge deploys (#4920), read from the same
@@ -3698,7 +3698,7 @@ const hold = async ($: EngineInterface, label: string, prompt: string) => {
   await $.state.set(heldRef, [...held, { id: String(seq), label, prompt }])
 }
 
-// Every simple command a Bash call runs, through mod-kit's one reader (#712): each with what a |
+// Every simple command a command tool's call runs, through mod-kit's one reader (#712): each with what a |
 // feeds it (#724), the program it runs and what that program can do, a shell's script read as the
 // commands it runs (its -c, a heredoc, a here-string, or what echo, printf or cat pipes in), and
 // what a find -exec runs read as a command of its own, so this mod keeps no reader of its own
@@ -3748,7 +3748,7 @@ const readCommands = async ($: EngineInterface, raw: string): Promise<Cmd[]> => 
   return out
 }
 
-// The files a Bash call changes, from mod-kit's one write reader (#712), in the folder the session
+// The files a command tool's call changes, from mod-kit's one write reader (#712), in the folder the session
 // works in and its home.
 const readWrites = async ($: EngineInterface, raw: string) =>
   $.modkit.writes({ command: raw, cwd: await $.session.cwd(), home: (await $.env.get('HOME')) ?? '' })
@@ -5541,7 +5541,7 @@ const addToList = async <T,>(io: ListIo<T>, items: readonly T[], same: (a: T, b:
 }
 const sameText = (a: string, b: string) => a === b
 
-// The branches a Bash call made this session's own (#1074), whatever mode is on, from the session or
+// The branches a command tool's call made this session's own (#1074), whatever mode is on, from the session or
 // any of its agents: one it created or pushed by name, and for a commit or a push naming none, the
 // branch checked out where it ran. That is known only for the session's own call with no `cd` before
 // it (an agent works in a folder of its own), in its folder or the one `git -C` names in full: where
@@ -5658,9 +5658,9 @@ const noteOpened = async ($: EngineInterface, raw: string, result: { text?: stri
 
 // The files a call that ran wrote (#1108), noted whatever mode is on, from the session or any of its
 // agents, so winding down later counts only those as this session's uncommitted work: an editing
-// tool's file, and what mod-kit's one write reader names for a Bash call. A note that cannot be made
+// tool's file, and what mod-kit's one write reader names for a command tool's call. A note that cannot be made
 // is said, since winding down would then let that file go uncommitted: once a session, since it runs
-// after every Bash call, read only ones included, so a reader that stays broken would otherwise toast
+// after every command tool's call, read only ones included, so a reader that stays broken would otherwise toast
 // on each (lessons review); later ones go to the debug log.
 let writeNoteSaid = false
 let patchSaid = false
@@ -6024,7 +6024,7 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
     if (used.length) cleanupsLet = used
   }
   if (away) {
-    // A Bash call by what its commands do on the Mac; another tool by what it opens (#702). Typing
+    // A command tool's call by what its commands do on the Mac; another tool by what it opens (#702). Typing
     // or clicking into a test build runs (#1269), so the app the call types into is looked up first.
     const target = raw ? typedTarget(raw, commands) : undefined
     const testBuild = target !== undefined && (await isTestBuild(target, await testBuildFs($)))
@@ -6835,11 +6835,11 @@ export const register: Register = on => {
     // first look; the reader decides.
     const raw = commandOf(tool, input)
     const mayOpen = /\bgh\b/.test(raw) && /\bpr\b/.test(raw) && /\bcreate\b/.test(raw)
-    const mayBranch = /\bgit\b/.test(raw) && /\b(checkout|switch|branch|worktree|push|commit)\b/.test(raw)
+    const mayBranch = /\bgit\b/.test(raw) && (/\b(checkout|switch|branch|worktree|commit)\b/.test(raw) || namesPush(raw))
     const mayWrite = runsCommand(tool, input) || EDITORS.has(tool)
     // A call that may push to or reopen a PR (#2433): once it ends, no reading from before it is kept
     // as settled by Dan's choice. Counted however it ends, since a call that throws may still have run.
-    const mayMovePr = (/\bgit\b/.test(raw) && /\bpush\b/.test(raw)) || (/\bgh\b/.test(raw) && /\breopen\b/.test(raw))
+    const mayMovePr = (/\bgit\b/.test(raw) && namesPush(raw)) || (/\bgh\b/.test(raw) && /\breopen\b/.test(raw))
     // A picker in this session's own morning turn (#1285), counted answered or not, so one left
     // unanswered is asked again; a refused one never reached Dan and counts neither way.
     const ownMorningPicker = tool === 'AskUserQuestion' && input.agentId === undefined && morningPickers?.turnId !== undefined ? morningPickers : undefined

@@ -1115,6 +1115,16 @@ test("a branch pushed into another branch's PR is finished by that PR: held whil
   expect(w.toasts).toEqual(['Wind down finished: safe to close this session.'])
 })
 
+for (const pusher of ['push', 'send-pack'])
+  test(`a branch pushed into another branch's PR by git ${pusher} is noted as pushed into it (#5481)`, withDeps, async ($, on) => {
+    const { clock } = world(on, { branch: 'fix-local', gh: { pr: prBranchPr('OPEN'), issues: {} }, branchHere: false, branchOnGitHub: false, verdict: { state: 'live', at: T0 } })
+    await start($ as never, clock)
+    expect(await call($ as never, bash('git worktree add ../wt origin/fix-pr -b fix-local', 'w1'))).toBe('ran')
+    expect(await call($ as never, bash(`git ${pusher} origin HEAD:fix-pr`, 'p1'))).toBe('ran')
+    await command($ as never, 'winddown')
+    expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #40 is not merged yet\./)
+  })
+
 test('the local branch pushed into another PR still holds while it exists here, after that PR merged (#2533)', withDeps, async ($, on) => {
   const { clock } = world(on, { branch: 'fix-local', gh: { pr: prBranchPr('MERGED'), issues: {} }, branchOnGitHub: false, verdict: { state: 'live', at: T0 } })
   await start($ as never, clock)
@@ -1785,6 +1795,7 @@ test("the branch's own PR left open on Dan's choice keeps its settled reading pa
 // The branch's own PR has no is it live card yet, so every stop but the last holds for that alone.
 for (const [what, cmd] of [
   ['pushed to', 'git push origin fix-31'],
+  ['pushed to by send-pack', 'git send-pack origin fix-31'],
   ['reopened', 'gh pr reopen 31 --repo o/r'],
 ] as const)
   test(`a PR left open is not taken as settled from a reading older than the session having ${what} a PR: with no look to spare it is said as unreadable, and read it shows the new commits (#2433)`, withDeps, async ($, on) => {

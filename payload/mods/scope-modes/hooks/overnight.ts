@@ -176,6 +176,10 @@ export const tempWords = (raw: string): ((word: string) => string) => {
     return w.replace(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)(?!\w)/g, (all, a?: string, b?: string) => (vars.has((a ?? b) as string) ? `${MARK}/${a ?? b}` : all))
   }
 }
+const plainGlobals = (words: readonly string[], g: NonNullable<Cmd['git']>): boolean => {
+  const globals = gitGlobals(words, g)
+  return globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
+}
 // git told to use another repository's git folder or work tree (a global option such as the git
 // folder's, a config one, a second -C that git would add to the first, or GIT_DIR in the line) may
 // run somewhere other than the folder it names with -C or a cd, so that folder being a temp one
@@ -187,10 +191,6 @@ export const tempWords = (raw: string): ((word: string) => string) => {
 // `raw` is the call's text, asked beside it (gitEnvSpelled) as it has been since #1124: gitEnvNamed
 // reads a commit message or an echo quoting `GIT_DIR=` as naming nothing (the review of #3532), and
 // an allowance that text took away before #3398 is not given back by that reading.
-const plainGlobals = (words: readonly string[], g: NonNullable<Cmd['git']>): boolean => {
-  const globals = gitGlobals(words, g)
-  return globals.length === 0 || (globals.length === 2 && globals[0] === '-C')
-}
 const gitElsewhere = (words: readonly string[], g: NonNullable<Cmd['git']>, envNamed: boolean, raw: string): boolean => !plainGlobals(words, g) || envNamed || gitEnvSpelled(raw)
 // The repositories a push writes to, as git names them: the repository after its flags, and
 // --repo. Each a temp path, as written or relative to the folder git runs in: a remote's name or a
@@ -307,7 +307,7 @@ const reroutingKey = (key: string): boolean => REROUTE_KEY.test(key) || UNSPELLE
 const reroutedBy = (c: Cmd): boolean => {
   const globals = c.git ? gitGlobals(c.words, c.git) : []
   return globals.some((w, i) => {
-    if (globals[i - 1] === '-c') return REROUTES.test(w)
+    if (globals[i - 1] === '-c') return REROUTES.test(w) || reroutingKey(w.includes('=') ? w.slice(0, w.indexOf('=')) : w)
     const named = w.startsWith(`${CONFIG_ENV}=`) ? w.slice(CONFIG_ENV.length + 1) : globals[i - 1] === CONFIG_ENV ? w : undefined
     return named !== undefined && reroutingKey(named.includes('=') ? named.slice(0, named.lastIndexOf('=')) : named)
   })
@@ -531,7 +531,7 @@ const syncRefusal = (words: readonly string[], dir: string | null, call: Overnig
 }
 
 export const readableWay = (what: string): string | undefined =>
-  what === MARK_UNNAMED
+  what === MARK_UNNAMED || what === HOOKS_UNNAMED
     ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
     : undefined
 

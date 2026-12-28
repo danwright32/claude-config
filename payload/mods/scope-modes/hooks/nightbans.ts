@@ -394,15 +394,22 @@ const helperCopies = async (commands: readonly Cmd[], read: (text: string) => Pr
     for (const w of words) if (await runsHelper(settingValue(w))) return settingValue(w)
     return undefined
   }
-  let named: string | undefined
-  for (const c of commands) {
-    named = c.mergeHelper ? undefined : await firstHelper(c.words)
-    if (named !== undefined) break
+  const readByWriterOf = async (word: string): Promise<string | undefined> => {
+    for (const [at, c] of commands.entries()) {
+      if (!c.words.some(w => w === word || settingValue(w) === word)) continue
+      const fed: (readonly string[])[] = []
+      for (let k = at; k >= 0 && commands[k]?.pipedFrom; k--) fed.push(commands[k]?.pipedFrom ?? [])
+      for (const words of [c.words, ...fed]) {
+        const read = await firstHelper(words)
+        if (read !== undefined) return read
+      }
+    }
+    return undefined
   }
-  let helper = named
+  let helper: string | undefined
   const copies = new Set<string>()
   for (const f of writes.files) {
-    const from = f.sources === undefined ? named : await firstHelper(f.sources)
+    const from = f.sources === undefined ? await readByWriterOf(f.word) : await firstHelper(f.sources)
     if (from === undefined) continue
     helper ??= from
     copies.add(flatPath(f.path ?? f.word))

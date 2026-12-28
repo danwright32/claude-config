@@ -297,7 +297,7 @@ const plain = (p: string): string => {
 
 /**
  * The files a call this session let through wrote (#1108), absolute: the file an editing tool names,
- * and for a Bash call what mod-kit's one write reader names (#712), its files, its other changes and
+ * and for a command tool's call what mod-kit's one write reader names (#712), its files, its other changes and
  * a program's named targets, and each file a script is handed as its argument (#1664). A copy onto a name that may be a folder is given as both places it can
  * land: the name, and the source's own name inside it, with everything under that, never the whole
  * folder, which may hold another session's files (lessons review). A removal reaching a whole folder

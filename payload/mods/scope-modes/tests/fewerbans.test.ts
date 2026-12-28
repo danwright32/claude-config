@@ -1469,6 +1469,23 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
     ])
       expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
   })
+  test('a file written with no source named is a copy of the helper only where the command writing it reads the helper, by its words, its input or the pipe feeding it (#5481)', async () => {
+    for (const c of [
+      `cat ${HELPER} > /tmp/m.sh; bash /tmp/m.sh 12`,
+      `tee /tmp/m.sh < ${HELPER}; bash /tmp/m.sh 12`,
+      `cat ${HELPER} | sed s/a/b/ | tee /tmp/m.sh; bash /tmp/m.sh 12`,
+      `dd if=${HELPER} of=/tmp/m.sh; bash /tmp/m.sh 12`,
+      `grep -v x ${HELPER} > /tmp/m.sh; bash /tmp/m.sh 12`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: BY_HELPER })
+    for (const c of [
+      `grep -n gh ${HELPER}; echo true > /tmp/t.sh && bash /tmp/t.sh`,
+      `cat > /tmp/t.sh <<EOF\necho hi\nEOF\nbash /tmp/t.sh; cat ${HELPER}`,
+      `printf x | tee /tmp/t.sh; cat ${HELPER}; bash /tmp/t.sh`,
+      `cat ${HELPER} | wc -l; date > /tmp/t.sh; bash /tmp/t.sh`,
+    ])
+      expect({ c, what: await held(c) }).toEqual({ c, what: undefined })
+  })
   test('git send-pack told its refs on standard input is a push whose refs cannot be read, and one given no ref sends every branch both sides hold (#5481)', async () => {
     const STDIN = 'run git send-pack with refs it reads from its standard input, which this reader does not see'
     await refused([
@@ -1493,6 +1510,8 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       ['git --config-env=remote.origin.fetch=SPEC fetch --prune origin', UNNAMED],
       ['git --config-env remote.origin.mirror=M fetch --prune origin', UNNAMED],
       ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$K" GIT_CONFIG_VALUE_0=x git fetch --prune', UNNAMED],
+      ['git -c "$K=+refs/heads/*:refs/heads/*" fetch --prune', UNNAMED],
+      ['git -c "$SETTING" fetch --prune origin', UNNAMED],
       [`GIT_CONFIG_PARAMETERS="'remote.origin.fetch=+refs/heads/*:refs/heads/*'" git remote update --prune`, UNNAMED],
     ])
     await passes([
