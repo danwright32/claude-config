@@ -14091,7 +14091,14 @@ repositories: it asks GitHub about the run the command names.
   judge or the reader missing, or a payload nothing can parse, a Bash call whose text names gh
   and a rerun is refused the same way, and anything else passes.
 - **What it leaves alone.** A rerun of the newest deploy run, of a run nothing newer superseded,
-  and of any run of a workflow not named for deploying. A deploy started on an old commit, and a
+  and of any run of a workflow not named for deploying. A check run or a check suite asked for
+  again is read first, and passes when another app than GitHub Actions owns it, or when no run
+  belongs to it. A deploy started by a version tag or a release is compared only with runs of the
+  same tag, since GitHub gives the tag where a branch would be: rerunning one tag's deploy after
+  a later tag has deployed is not caught. A `rerequestCheckSuite` mutation written into a `gh api
+  graphql` call is refused as one the gate cannot judge, and one read from a file is not seen. A
+  rerun behind a `cd` to a folder that cannot be read, or is not there, is refused unless it names
+  its repository. A deploy started on an old commit, and a
   deploy command run from a checkout behind its branch, are not looked for. There is no override:
   the fresh deploy the refusal names is the way on.
 

@@ -59,6 +59,10 @@ case "$1 ${2-}" in
     case " $* " in *" -X "*|*" --method"*|*" -f "*|*" -F "*|*" --field"*|*" --raw-field"*|*" --input"*) echo "$*" >> "$D/writes"; exit 99 ;; esac
     id="${2##*/}"
     case "$id" in "runs?check_suite_id="*) id="${id#*=}"; [ -f "$D/suite-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }; cat "$D/suite-$id"; exit 0 ;; esac
+    case "$2" in
+      */check-runs/*) [ -f "$D/check-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }; cat "$D/check-$id"; exit 0 ;;
+      */check-suites/*) [ -f "$D/csuite-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }; cat "$D/csuite-$id"; exit 0 ;;
+    esac
     [ -f "$D/job-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
     cat "$D/job-$id" ;;
   *) echo "unexpected gh call: $*" >&2; exit 98 ;;
@@ -90,6 +94,12 @@ scenario(){
   run_json 100 40 111 "Deploy production" main completed failure > "$FX/run-100.json"
   printf '100\n' > "$FX/job-700"
   printf '100\n' > "$FX/suite-900"
+  printf 'github-actions\n' > "$FX/check-700"
+  printf 'github-actions\n' > "$FX/csuite-900"
+  printf 'some-ci\n' > "$FX/check-701"
+  printf 'some-ci\n' > "$FX/csuite-901"
+  printf 'github-actions\n' > "$FX/csuite-902"
+  printf '\n' > "$FX/suite-902"
   case "$1" in
     shell-branch)
       run_json 100 40 111 "Deploy production" 'feat/a;b$c' completed failure > "$FX/run-100.json"
@@ -303,6 +313,34 @@ refused "TRIED GH_REPO exported with no value" "export GH_REPO; gh run rerun 100
 refused "TRIED a token set on a line of its own" 'GH_TOKEN=SECRETVALUE-lit; gh run rerun 100' "GH_TOKEN" "line of its own"
 no_value "TRIED a token set on a line of its own"
 never_asked "TRIED settings on a line of their own"
+
+echo "the review of aed39bfe6 and of 7dab0118f"
+scenario success
+refused "ROUND 3 a cd to a folder in a variable" 'cd "$DIR" && gh run rerun 100' "cd" "--repo" "cannot be read before the command runs"
+refused "ROUND 3 a cd to a folder that is not there" "cd /nonexistent-5210 && gh run rerun 100" "cd" "--repo"
+refused "ROUND 3 a cd to a folder in a variable, placeholders in the address" 'cd "$DIR" && gh api -X POST repos/{owner}/{repo}/actions/runs/100/rerun' "cd" "--repo"
+never_asked "ROUND 3 a cd that cannot be read"
+refused "ROUND 3 a cd that cannot be read, the repository named" 'cd "$DIR" && gh run rerun 100 -R o/r' ": gh workflow run 111 --ref main -R o/r, or"
+refused "ROUND 3 a cd that cannot be read, GH_REPO named" 'cd "$DIR" && GH_REPO=o/r gh run rerun 100' ": GH_REPO=o/r gh workflow run 111 --ref main, or"
+scenario success
+refused "ROUND 3 a run in a substitution holding a space" 'gh api -X POST repos/o/r/actions/runs/$(cat id)/rerun' "cannot be read before the command runs"
+refused "ROUND 3 a method in a substitution holding a space" 'gh api -X $(echo POST) repos/o/r/actions/runs/100/rerun' "cannot be read before the command runs"
+refused "ROUND 3 a GraphQL rerequest" "gh api graphql -f query='mutation { rerequestCheckSuite(input: {}) { clientMutationId } }'" "GraphQL"
+never_asked "ROUND 3 calls that cannot be read"
+passed "ROUND 3 a GraphQL read" "gh api graphql -f query='query { viewer { login } }'"
+refused "ROUND 3 the fresh deploy names the variable the token was written as" 'GITHUB_TOKEN=SECRETVALUE-lit gh run rerun 100' "with the same GITHUB_TOKEN"
+no_value "ROUND 3 the fresh deploy names the variable the token was written as"
+refused "ROUND 3 an exported account is told where to write it" 'export GH_TOKEN=$(gh auth token -u other-acct); gh run rerun 100' "on the rerun command itself"
+scenario success
+passed "ROUND 3 a check run of another app" "gh api -X POST repos/o/r/check-runs/701/rerequest"
+asked "ROUND 3 a check run of another app" "check-runs/701"
+scenario success
+passed "ROUND 3 a check suite of another app" "gh api -X POST repos/o/r/check-suites/901/rerequest"
+asked "ROUND 3 a check suite of another app" "check-suites/901"
+scenario success
+passed "ROUND 3 an Actions check suite with no run" "gh api -X POST repos/o/r/check-suites/902/rerequest"
+refused "ROUND 3 a check run GitHub does not find" "gh api -X POST repos/o/r/check-runs/702/rerequest" "GitHub could not be read"
+refused "ROUND 3 a check suite GitHub does not find" "gh api -X POST repos/o/r/check-suites/903/rerequest" "GitHub could not be read"
 
 echo "a form the gate cannot settle is refused in words that say so"
 scenario newest

@@ -30,7 +30,9 @@ API_VALUED = {
 API_METHOD = {"-X", "--method"}
 API_BODY = {"-f", "--raw-field", "-F", "--field", "--input"}
 RUN_PATH = re.compile(r"(?:^|/)actions/runs/([^/?#]+)/(?:rerun|rerun-failed-jobs)/?(?:[?#].*)?\Z")
-JOB_PATH = re.compile(r"(?:^|/)(?:actions/jobs/([^/?#]+)/rerun|check-runs/([^/?#]+)/rerequest)/?(?:[?#].*)?\Z")
+JOB_PATH = re.compile(r"(?:^|/)actions/jobs/([^/?#]+)/rerun/?(?:[?#].*)?\Z")
+CHECK_PATH = re.compile(r"(?:^|/)check-runs/([^/?#]+)/rerequest/?(?:[?#].*)?\Z")
+ACTIONS = "github-actions"
 SUITE_PATH = re.compile(r"(?:^|/)check-suites/([^/?#]+)/rerequest/?(?:[?#].*)?\Z")
 REPO_PATH = re.compile(r"(?:^|/)repos/([^/]+)/([^/]+)/(?:actions|check-runs|check-suites)/")
 ADDRESS = re.compile(r"https?://([^/]+)/", re.I)
@@ -102,13 +104,15 @@ class Rerun:
         self.repo = None
         self.account = None
         self.token = None
+        self.token_name = None
         self.runs = []
         self.jobs = []
+        self.checks = []
         self.suites = []
 
     def said(self):
         parts = (["run %s" % r for r in self.runs] + ["job %s" % j for j in self.jobs]
-                 + ["check suite %s" % s for s in self.suites])
+                 + ["check run %s" % c for c in self.checks] + ["check suite %s" % s for s in self.suites])
         return " and ".join(parts)
 
     def key(self):
@@ -188,6 +192,11 @@ def run_rerun(words, rerun):
 
 def api_rerun(words, rerun):
     method, body, endpoint, host = None, False, None, None
+    joined = " ".join(words)
+    if "rerun" in joined or "rerequest" in joined:
+        for word in words:
+            if word.count("$(") > word.count(")") or word.count("`") % 2:
+                unknown(word, "one of its words")
     for flag, value in _flags(words, API_VALUED):
         if flag is None:
             endpoint = value if endpoint is None else endpoint
@@ -199,8 +208,13 @@ def api_rerun(words, rerun):
             host = value
     if endpoint is None:
         return None
+    if endpoint == "graphql" and "rerequestcheck" in joined.lower():
+        raise Unsettled("asks GitHub through GraphQL to run checks again (a rerequest mutation), which this gate "
+                        "cannot judge as the rerun it is. Rerun the run by its id instead, gh run rerun <run "
+                        "id>, which it can judge")
     run, job, suite = RUN_PATH.search(endpoint), JOB_PATH.search(endpoint), SUITE_PATH.search(endpoint)
-    if not run and not job and not suite:
+    check = CHECK_PATH.search(endpoint)
+    if not run and not job and not suite and not check:
         return None
     if method is None:
         method = "POST" if body else "GET"
@@ -211,7 +225,9 @@ def api_rerun(words, rerun):
     if run:
         rerun.runs.append(_number(run.group(1), "the run's id"))
     elif job:
-        rerun.jobs.append(_number(job.group(1) or job.group(2), "the job's id"))
+        rerun.jobs.append(_number(job.group(1), "the job's id"))
+    elif check:
+        rerun.checks.append(_number(check.group(1), "the check run's id"))
     else:
         rerun.suites.append(_number(suite.group(1), "the check suite's id"))
     place = REPO_PATH.search(endpoint)
@@ -259,10 +275,10 @@ def _given(rerun, given):
     elif "$" in value or "`" in value:
         raise Unsettled("sets %s in a form whose value cannot be read before the command runs, so which GitHub "
                         "account the rerun runs as cannot be told. The one form read is %s=$(gh auth token -u "
-                        "<account>): write that, or leave it out to run as the session's own account"
-                        % (name, name))
+                        "<account>) written on the rerun command itself, never on an export line: write that, "
+                        "or leave it out to run as the session's own account" % (name, name))
     else:
-        rerun.token = value
+        rerun.token, rerun.token_name = value, name
 
 
 def reruns(command, cwd):
@@ -307,6 +323,12 @@ def reruns(command, cwd):
                             "gh is given it, and with what value, cannot be told from the command. Write it on "
                             "the rerun itself, as %s=<value> gh run rerun <run id>" % (left[0], left[0]))
         _given(rerun, given)
+        if (rerun.moved and not rerun.repo and "GH_REPO" not in rerun.env
+                and (made_as_it_runs(folder) or not os.path.isdir(folder))):
+            raise Unsettled("comes after a cd to %s, a folder that cannot be read before the command runs or is "
+                            "not there, so which repository gh would find cannot be told. Write the folder out "
+                            "in full, or name the repository on the rerun with --repo <owner>/<repo>"
+                            % shown(folder))
         found.append(rerun)
     return found
 
@@ -396,9 +418,13 @@ def _job_run(github, rerun, job):
 def _suite_runs(github, rerun, suite):
     said = github.ask(rerun, _api_place(rerun, "actions/runs?check_suite_id=%s" % suite)
                       + ["--jq", ".workflow_runs[].id"]).split()
-    if not said or not all(word.isdigit() for word in said):
+    if not all(word.isdigit() for word in said):
         raise Unread("GitHub named no run for check suite %s (it said: %s)" % (suite, shown(" ".join(said))))
     return said
+
+
+def _app(github, rerun, rest):
+    return github.ask(rerun, _api_place(rerun, rest) + ["--jq", ".app.slug"]).strip()
 
 
 def _json(said, what):
@@ -432,7 +458,8 @@ def fresh_deploy(rerun, workflow, branch):
     if rerun.repo:
         parts.append("-R " + shlex.quote(rerun.repo))
     command = " ".join(parts)
-    return "cd %s && %s" % (shlex.quote(rerun.folder), command) if rerun.moved else command
+    there = rerun.moved and os.path.isdir(rerun.folder)
+    return "cd %s && %s" % (shlex.quote(rerun.folder), command) if there else command
 
 
 def superseded(github, rerun, run):
@@ -469,7 +496,7 @@ def superseded(github, rerun, run):
         state = "is in progress (GitHub says %s)" % shown(winner.get("status"))
         harm = "landing after it, it would undo it just the same"
         fix = "Let number %d finish, or start a fresh deploy on %s instead" % (winner["number"], branch)
-    same = " Run it with the same GH_TOKEN the rerun was written with." if rerun.token else ""
+    same = " Run it with the same %s the rerun was written with." % rerun.token_name if rerun.token else ""
     return ("this reruns run %s of the deploy workflow \"%s\" on %s, which is that workflow's run number %d, and a "
             "newer run of it on %s, number %d%s, %s. A rerun deploys the old run's own commit%s, not the "
             "branch's newest, so %s. %s: %s, or the way that repository starts its deploys.%s A workflow counts "
@@ -489,8 +516,12 @@ def _judge(github, found):
     for rerun in found:
         try:
             runs = list(rerun.runs) + [_job_run(github, rerun, job) for job in rerun.jobs]
+            for check in rerun.checks:
+                if _app(github, rerun, "check-runs/%s" % check) == ACTIONS:
+                    runs.append(_job_run(github, rerun, check))
             for suite in rerun.suites:
-                runs += _suite_runs(github, rerun, suite)
+                if _app(github, rerun, "check-suites/%s" % suite) == ACTIONS:
+                    runs += _suite_runs(github, rerun, suite)
             for run in runs:
                 refusal = superseded(github, rerun, run)
                 if refusal:
