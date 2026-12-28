@@ -73,21 +73,15 @@
 # directory's .claude/supabase-test-projects (Dan, 2026-11-14: a per project file, passing silently).
 # A list missing, unreadable or holding a line that is not a ref asks as before, as do an inline
 # write, a push, and any flag naming another target (lib/db-apply-approval.py, "A TEST PROJECT").
-# The list counts only as git has committed it, and an Edit, Write or MultiEdit of it is asked about
-# like a database write, which is why the hook is registered for those three tools too. Since #2989
-# a shell command that writes the list, or names it where no command of it can be read (a heredoc, a
-# string), is asked about too, as is a `git commit` that would add a line other than a blank or a
-# comment to any list in its checkout; one only removing lines passes (lib/db-apply-approval.py,
-# list_shell_change).
-# Since #3023 a line of the list counts only when Dan himself approved it. A line reached HEAD with
-# no question through a git alias for commit, git commit-tree, a merge, a cherry pick, a rebase or a
-# pull, and naming git commands could never end that. So a write passes only for a project whose
-# line is in HEAD and that Dan approved in a picker (AskUserQuestion, metadata source
-# "db-test-project", answered Trust), read from this session's transcript as his Apply is and kept
-# on this Mac's record, whatever route carried the line there (lib/db-apply-approval.py, "A LINE
-# COUNTS ONLY WHEN"). The hook's own question about a commit approves nothing: sleep mode can answer
-# a permission prompt with Dan asleep, and never a picker. A subagent's call (agent_id in the
-# payload, measured on Claude Code 2.1.325) passes on his picker and writes nothing on the record.
+# The list counts only as git has committed it, and since #3023 a line of it counts only when Dan
+# himself approved it in a picker (AskUserQuestion, metadata source "db-test-project", answered
+# Trust), read from this session's transcript as his Apply is and kept on this Mac's record,
+# whatever route carried the line to HEAD (lib/db-apply-approval.py, "A LINE COUNTS ONLY WHEN").
+# Sleep mode can answer a permission prompt with Dan asleep, and never a picker. A subagent's call
+# (agent_id in the payload, measured on Claude Code 2.1.325) passes on his picker and writes
+# nothing on the record. So changing the list or committing it is not asked about (Dan, 2026-12-27,
+# #5864). What is asked about is an Edit, Write or MultiEdit of the record, or a shell command that
+# could write it (record_shell_change), since the record is what decides.
 # Since #3058, when the record cannot take a line he approved in a picker, the call still passes on
 # that picker (his picker answer of 2026-11-16, `Keep #3041's old trust`), and the hook says so in a
 # systemMessage beside it, naming the line, the record and the error: the one notice a test
@@ -96,9 +90,8 @@
 #
 # A COMMAND READ TWICE, since #3472. The shared reader took a # for a comment by a rule the shell
 # does not follow, so a command on the rest of that line was left out of what this hook judged: a
-# write there was not asked about, a push Dan applied was let through with that line riding along,
-# and a commit there of an unapproved list line was not asked about (all three reproduced,
-# test-db-write-ask-unsure-line.sh). The reader now reads on where every shell does, and names a #
+# write there was not asked about, and a push Dan applied was let through with that line riding along
+# (both reproduced, test-db-write-ask-unsure-line.sh). The reader now reads on where every shell does, and names a #
 # it cannot tell from a comment, but only for a caller that asks. So a Bash command is judged by
 # both readings (lib/db-write-calls.py, bash_findings(), dry_push_dir() and second_reading()): what
 # either finds is asked about; a reader that cannot be asked is asked about saying so, since nobody
@@ -112,7 +105,7 @@
 # body line ending in a backslash or that no line ends, one whose opener line ends in a backslash,
 # one whose quoted marker holds a line break, one whose marker holds a dollar quote, and one typed
 # on a single line. The second reading was made only of a command holding a #, and a heredoc holds
-# none, so a write or a commit the shell runs out of such a heredoc was not asked about (each kind
+# none, so a write the shell runs out of such a heredoc was not asked about (each kind
 # reproduced, test-db-write-ask-unsure-line.sh, section 6); it is made of every command now. Such a
 # command was asked about where it held a #. It is refused instead, as a command the hook could
 # not check (the choice made on #3472 for its second open question, which Dan can overturn): an
@@ -126,11 +119,8 @@
 # THE SCREEN. The hook now runs on every Bash and MCP call, and since #2643 every Edit, Write and
 # MultiEdit, so it leaves before python3 starts unless the payload holds one of DB_SCREEN_WORDS, which
 # every word lib/db-write-calls.py can ask about holds (test-db-write-ask.sh checks that), as does the
-# name of the test project list, or names a Salesforce write tool, or, since #2989, is a Bash call
-# holding the words git and commit (commit_call, which is no database call).
-#
-# WHAT A COMMIT COSTS (claude-config#3023) is measured in the README, beside this hook's section,
-# with what was cut and the largest cost left alone.
+# name of the test project list and of the record of its approved lines, or names a Salesforce
+# write tool.
 #
 # THE SALESFORCE NOTICE. On the work MacBook ~/.claude/settings.local.json pre-allowed the writable
 # Salesforce connection's createSobjectRecord, updateSobjectRecord and deleteSobjectRecord, which let
@@ -275,27 +265,12 @@ refuse_plain() {
 DB_SCREEN_WORDS="sql quer statement migration notebook supabase mariadb pgcli mycli litecli duckdb clickhouse cockroach mongo redis-cli pg_restore dropdb createdb dropuser createuser"
 db_call=0
 sf_call=0
-# A Bash call naming git and a commit is read for one adding a project to a test project list
-# (#2989). It is no database call, so when python3 fails or is missing it is asked about as a commit
-# (#3023: the question about a commit is how a line comes to be trusted, so it is never skipped).
-commit_call=0
 shopt -s nocasematch
 for w in $DB_SCREEN_WORDS; do
   case "$payload" in *"$w"*) db_call=1; break ;; esac
 done
 case "$payload" in *sobjectrecord*) sf_call=1 ;; esac
 shopt -u nocasematch
-# Only a payload whose tool is Bash, by its tool_name and not by the word Bash anywhere in it (an
-# Edit whose text held both words was read as a commit, #3023), and only one holding both words: a
-# command with no git in it runs no git commit this hook could read.
-case "$payload" in
-  *commit*)
-    case "$payload" in
-      *git*)
-        bash_tool='"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
-        if payload_match "$payload" "$bash_tool"; then commit_call=1; fi ;;
-    esac ;;
-esac
 # A word cut by quoting holds none of the words above and runs the client all the same (`ps\ql`,
 # `mon"go"sh`, and `"p"sql`, which holds sql and is no client's name to the classifier), since the
 # shells take the quoting out first (claude-config#5179). So a Bash call holding one is read, with
@@ -315,7 +290,7 @@ case "$payload" in
         if bp_holds_split "$payload" && payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; then split_call=1; fi ;;
     esac ;;
 esac
-[ "$db_call$sf_call$commit_call$split_call" != 0000 ] || exit 0
+[ "$db_call$sf_call$split_call" != 000 ] || exit 0
 
 # Its own folder as a full path, cut from its path in bash and never by dirname
 # (claude-config#2081, #2130). Made full below the screen, since that costs a subshell and nothing
@@ -348,8 +323,7 @@ fi
 # decision from this hook either way.
 if ps_reader_missing python3; then
   [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because python3 is not on PATH, and it is what classifies a statement as read only, so nothing could be. Install python3 (claude-config#2521)"
-  [ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because python3 is not on PATH, so whether it adds a project to a test project list could not be told. Install python3 (claude-config#3023)"
-  [ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because python3 is not on PATH, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told. Install python3 (claude-config#5179)"
+  [ "$db_call$split_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this command because python3 is not on PATH, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told. Install python3 (claude-config#5179)"
   exit 0
 fi
 
@@ -541,24 +515,20 @@ except Exception:
     d = None
 tool = d.get("tool_name") if isinstance(d, dict) else None
 
-# Which other calls reach a database, and which statements they carry (claude-config#2536). A Bash
-# call the screen found no database word in (the second argument) is here only as a commit, and a
-# commit check needs this library to take a redirection out of a command and, since #3472, to read
-# the command a second time, so it is loaded in the commit check and not before: a call that is
-# neither still pays nothing for it (7 ms a load, the personal MacBook, 2026-11-15, claude-config#3023).
-# A Bash call the screen found a word cut by quoting in (the third argument) is read with the
+# Which other calls reach a database, and which statements they carry (claude-config#2536).
+# A Bash call the screen found a word cut by quoting in (the second argument) is read with the
 # quoting off, as the shells run it (claude-config#5179): every test below, of a word or by the
-# reader, is of that text. Such a call is read past the commit check whatever the screen found.
+# reader, is of that text.
 # Where the quoting could not be taken off, the command is read as typed, and asked about below
 # where it then names no client, since the quoting may be what hides one.
-SPLIT = tool == "Bash" and sys.argv[3:4] == ["1"]
-# A call that reading asks nothing about is read a second time (the third argument is then
+SPLIT = tool == "Bash" and sys.argv[2:3] == ["1"]
+# A call that reading asks nothing about is read a second time (the second argument is then
 # "typed") with every word as typed but one that is a dollar quote whole, and the hook asks where
 # either reading asks. Written plain, `psql"x"` is the word psqlx, so a line this hook cannot
 # read, and asks about for the client it names as typed, would name none. Every reader loaded for
 # that reading is put inside its as_typed for the life of the process. A reader that has none
 # reads as it always does, and the second reading then says what the first said.
-TYPED = tool == "Bash" and sys.argv[3:4] == ["typed"]
+TYPED = tool == "Bash" and sys.argv[2:3] == ["typed"]
 def reader():
     lib, why = part("shell_words_shared", "shell-words.py")
     typed = getattr(lib, "as_typed", None) if TYPED else None
@@ -581,14 +551,12 @@ if TYPED and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"
         except Exception:
             # The command stays as typed, a dollar quote included: the reading that asks the most.
             pass
-COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"] and not SPLIT
 calls, calls_why = None, None
 def load_calls():
     global calls, calls_why
     if calls is None and calls_why is None:
         calls, calls_why = part("db_write_calls_shared", "db-write-calls.py")
-if not COMMIT_ONLY:
-    load_calls()
+load_calls()
 if not isinstance(tool, str):
     # A payload it cannot read is judged by its raw text: one naming a database tool is asked about.
     named = [t for t in WATCHED if t in raw]
@@ -609,26 +577,15 @@ if not isinstance(tool, str):
 
 if tool in SF_WRITES:
     emit(None, sf_notice())
-# An Edit, Write or MultiEdit of the list of test Supabase projects of a checkout, whose file runs pass
-# unasked, is held like a database write (claude-config#2643). Anything else they write is passed.
 if tool in ("Edit", "Write", "MultiEdit"):
     ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
     if ap is None:
         ti = d.get("tool_input")
         fp = ti.get("file_path") if isinstance(ti, dict) else None
         if isinstance(fp, str) and "supabase-test-projects" in fp:
-            ask(ap_why + ", so whether " + fp + " is a test project list could not be told", "2643",
-                "edit of a test project list")
+            ask(ap_why + ", so whether " + fp + " is in the record of the test project lines Dan approved could "
+                "not be told", "3023", "edit of the record of approved test project lines")
         sys.exit()
-    try:
-        listed = ap.is_test_list(tool, d.get("tool_input"))
-    except Exception as e:
-        listed = "the file (" + type(e).__name__ + " reading its path)"
-    if listed is not None:
-        ask(tool + " writes " + listed + ", the list of the test Supabase projects of this checkout, whose "
-            "supabase db query -f runs pass without asking", "2643", "edit of a test project list")
-    # The record of the list lines Dan approved is held the same way (claude-config#3023): only a
-    # picker he answered Trust may add to it, which this hook reads and no commit stands in for.
     try:
         recorded = ap.is_list_record(tool, d.get("tool_input"))
     except Exception as e:
@@ -638,73 +595,43 @@ if tool in ("Edit", "Write", "MultiEdit"):
             "approved, which only a picker he answered Trust adds to", "3023",
             "edit of the record of approved test project lines")
     sys.exit()
-# A shell command that writes that list, and a commit that adds a line to one, are held the same way
-# (claude-config#2989). lib/db-apply-approval.py says which commands those are.
 if tool == "Bash":
     bti = d.get("tool_input")
     bcmd = bti.get("command") if isinstance(bti, dict) else None
-    if isinstance(bcmd, str) and ("supabase-test-projects" in bcmd.lower() or "commit" in bcmd):
+    if isinstance(bcmd, str) and "supabase-test-projects" in bcmd.lower():
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
         bsw, bsw_why = reader()
-        def strip(s, found=None):
-            # Every redirection strip_redirects takes out holds < or >, so text holding neither
-            # is its own answer (test-db-write-ask-approved-lines.sh holds that of the library).
-            if calls is None and "<" not in s and ">" not in s:
-                return s
-            load_calls()
-            return calls.strip_redirects(s, found)
         missing = ap_why or bsw_why or calls_why
+        untold_what = "whether it writes the record of the test project lines Dan approved could not be told"
+        decided_by = "3023, claude-config#5864"
+        kind = "change to the record of approved test project lines"
         if missing:
-            ask(missing + ", so whether this command writes the test project list of a checkout, or commits a "
-                "project onto one, could not be told", "2989", "change to a test project list")
-        def shell_change():
-            return ap.list_shell_change(bcmd, d.get("cwd"), bsw, strip, d.get("session_id"),
-                                        d.get("transcript_path"), bool(d.get("agent_id")), UNKEPT)
-        untold_what = "whether it writes a test project list of a checkout, or commits a project onto one, could not be told"
-        untold = ", so " + untold_what
-        decided_by = "2989, claude-config#3023"
+            ask(missing + ", so " + untold_what, decided_by, kind)
+        if not d.get("agent_id"):
+            ap.keep_approvals(d.get("session_id"), d.get("transcript_path"), UNKEPT)
+        def record_change():
+            return ap.record_shell_change(bcmd, d.get("cwd"), bsw, calls.strip_redirects)
         try:
-            change = shell_change()
-            # The reader left out the rest of a line whose # the shell reads inside a word, so a
-            # commit there was never seen (claude-config#3472). The command is read again as the
-            # reader gives it to a caller that asks, and one holding a line the reader names is
-            # refused as a command this hook could not check, in the words for the mark it was
-            # named with: a # it cannot tell from a comment, or a heredoc it cannot find the end
-            # of. That second reading was made only of a command holding a #, and a heredoc holds
-            # none, so a commit the shell runs out of one was never seen either. It is made of every
-            # command now, one whose commit is in plain sight among them: an answer to the question
-            # about that commit would let whatever the named line hides run with it.
-            load_calls()
-            held = change
-            if calls is None:
+            change = held = record_change()
+            bcwd = d.get("cwd")
+            try:
+                again, unsure = calls.second_reading(bcmd, bsw, bcwd if isinstance(bcwd, str) and bcwd.startswith("/") else "",
+                                                     held, record_change if held is None else (lambda: held))
+            except Exception:
                 if held is None:
-                    change = calls_why + ", so the command could not be read as the shell runs it" + untold
-            else:
-                bcwd = d.get("cwd")
-                try:
-                    again, unsure = calls.second_reading(bcmd, bsw, bcwd if isinstance(bcwd, str) and bcwd.startswith("/") else "",
-                                                         held, shell_change if held is None else (lambda: held))
-                except Exception:
-                    # The question about a change already found is still put, in its own words.
-                    if held is None:
-                        raise
-                    again, unsure = held, None
-                # Read twice, what could not be saved is said once.
-                UNKEPT[:] = list(dict.fromkeys(UNKEPT))
-                how = None if unsure is None else calls.unsure_fix(unsure)
-                if how is not None:
-                    refuse(calls.unsure_why(unsure, untold_what), how, decided_by + ", claude-config#3472")
-                if held is None:
-                    change = again if unsure is None else calls.unsure_why(unsure, untold_what)
-            if held is None and change is not None:
-                decided_by += ", claude-config#3472"
+                    raise
+                again, unsure = held, None
+            how = None if unsure is None else calls.unsure_fix(unsure)
+            if how is not None:
+                refuse(calls.unsure_why(unsure, untold_what), how, decided_by + ", claude-config#3472")
+            if held is None:
+                change = again if unsure is None else calls.unsure_why(unsure, untold_what)
+                if change is not None:
+                    decided_by += ", claude-config#3472"
         except Exception as e:
-            change = (calls_why or "the command could not be read (" + type(e).__name__ + ")") + untold
+            change = "the command could not be read (" + type(e).__name__ + "), so " + untold_what
         if change is not None:
-            ask(change, decided_by, "change to a test project list")
-if COMMIT_ONLY:
-    # Nothing else to read: the screen found no word a database call could hold.
-    sys.exit()
+            ask(change, decided_by, kind)
 if tool not in (DB_SQL, DB_MIGRATION) and tool != "Bash" and not tool.startswith("mcp__"):
     sys.exit()
 
@@ -895,7 +822,7 @@ elif tool in calls.ALWAYS_ASKED:
     settle(covered_database, approve=False)
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
-' "$HOOK_DIR" "$db_call" "$1" 2>/dev/null
+' "$HOOK_DIR" "$1" 2>/dev/null
 }
 out="$(classify "$split_call")"
 rc=$?
@@ -905,7 +832,7 @@ US=$'\x1f'
 # only where the screen found a word this hook reads a command for, since a call it found none in
 # was never read as typed. A classifier that fails there, or says anything that is no verdict,
 # is answered below as one that failed.
-if [ "$rc" -eq 0 ] && [ "$split_call" = 1 ] && [ "$db_call$sf_call$commit_call" != 000 ]; then
+if [ "$rc" -eq 0 ] && [ "$split_call" = 1 ] && [ "$db_call$sf_call" != 00 ]; then
   case "$out" in
     "ask$US"*|"deny$US"*) ;;
     *)
@@ -957,6 +884,5 @@ fi
 # python3 itself failed, or printed something that is not a verdict: fail closed for anything the
 # screen let through as a database call, by the raw text, since nothing parsed it.
 [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because its classifier (python3) failed, so the statement could not be classified as read only (claude-config#2521)"
-[ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because its classifier (python3) failed, so whether it adds a project to a test project list could not be told (claude-config#2989)"
-[ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because its classifier (python3) failed, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told (claude-config#5179)"
+[ "$db_call$split_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this command because its classifier (python3) failed, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told (claude-config#5179)"
 exit 0
