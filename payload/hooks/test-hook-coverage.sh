@@ -24,6 +24,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASELINE="${HOOK_COVERAGE_BASELINE:-$DIR/uncovered-hooks.txt}"
+. "$DIR/lib/checkout-of.sh" || { echo "FAIL: $DIR/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0
@@ -247,9 +248,14 @@ unread_hooks() {
   local out rc
   out="$(LC_ALL=C awk -v want="$3" 'FILENAME == ARGV[1] { got[$0] = 1; next }
     $0 != "" { n++; if (!($0 in got)) print }
-    END { if (n + 0 != want + 0) print "the list of hooks to look for holds " n + 0 " of " want }' "$1" "$2" 2>&1)"; rc=$?
+    END { if (n + 0 != want + 0) { print "the list of hooks to look for holds " n + 0 " of " want; exit 3 } }' "$1" "$2" 2>&1)"; rc=$?
   [ -z "$out" ] || printf '%s\n' "$out"
-  [ "$rc" -eq 0 ] || echo "the comparison ended with exit $rc, so nothing it did not name is known to have been read"
+  case "$rc" in
+    0) return 0 ;;
+    3) return 1 ;;
+  esac
+  echo "the comparison ended with exit $rc, so nothing it did not name is known to have been read"
+  return 1
 }
 printf 'a.sh\nb.sh\nlib/c.py\n' > "$TMPROOT/three.txt"; cp "$TMPROOT/three.txt" "$TMPROOT/same-three.txt"
 printf 'a.sh\nlib/c.py\n' > "$TMPROOT/two.txt"
@@ -274,7 +280,7 @@ unread_is "#5223 a missing list of hooks to look for is said, never no hook unre
 printf 'naked-lib.py\nnaked.sh\nspool.sh\nsomething-that-left.sh\n' > "$TMPROOT/stale-baseline.txt"
 only_in_first() {
   local d
-  d="$(mktemp -d "$TMPROOT/compare.XXXXXXXX")" || { echo "no folder for the two lists, so they were not compared"; return; }
+  d="$(mktemp -d "$TMPROOT/compare.XXXXXXXX")" || { echo "no folder could be made for the two lists"; return 1; }
   printf '%s\n' "$1" > "$d/first"
   printf '%s\n' "$2" > "$d/second"
   unread_hooks "$d/second" "$d/first" "$(printf '%s\n' "$1" | grep -c . || true)"
@@ -288,43 +294,49 @@ grew="$(only_in_first "$(uncovered_now "$FIX")" "$(read_baseline "$TMPROOT/empty
 [ "$grew" = "$want" ] \
   && check "a hook missing from the baseline is spotted" ok \
   || check "a hook missing from the baseline is spotted" "it spotted: [$grew], wanted: [$want]"
-failed_said="$(awk() { return 2; }; comm() { return 2; }; only_in_first naked.sh "")"
-[ -n "$failed_said" ] \
-  && check "#5223 a comparison for new hooks that fails is said, never no new hook" ok \
-  || check "#5223 a comparison for new hooks that fails is said, never no new hook" "it answered nothing"
-failed_said="$(awk() { return 2; }; comm() { return 2; }; only_in_first "$(read_baseline "$TMPROOT/stale-baseline.txt")" naked.sh)"
-[ -n "$failed_said" ] \
-  && check "#5223 a comparison for a stale baseline that fails is said, never a tight baseline" ok \
-  || check "#5223 a comparison for a stale baseline that fails is said, never a tight baseline" "it answered nothing"
-
-checkout_of() {
-  local rc
-  checkout_said="$(bash "$1" "$2" 2>&1)"; rc=$?
-  case "$rc:$checkout_said" in
-    0:/*) checkout_is=found ;;
-    1:"checkout-root: "*" not "*"claude-config checkout"*) checkout_is=elsewhere ;;
-    *) checkout_is=unknown ;;
+judged() {
+  if [ "$1" -ne 0 ]; then
+    printf 'the two lists were not compared, so what it checks is not known:\n%s' "$(printf '%s\n' "$2" | sed 's/^/    /')"
+    return
+  fi
+  case "$2" in
+    *[![:space:]]*) printf '%s:\n%s%s' "$3" "$(printf '%s\n' "$2" | sed 's/^/    /')" "${4:+
+  $4}" ;;
+    *) echo ok ;;
   esac
-  checkout_rc=$rc
 }
-not_compared() { echo "SUITE-PART-UNMEASURED the hooks read against the repository's own list, because $checkout_said"; }
-printf 'echo "something broke" >&2; exit 1\n' > "$TMPROOT/broken-root.sh"
-checkout_of "$DIR/lib/checkout-root.sh" "$TMPROOT"
-[ "$checkout_is" = elsewhere ] \
-  && check "#5223 a folder in no claude-config checkout is read as elsewhere" ok \
-  || check "#5223 a folder in no claude-config checkout is read as elsewhere" "$checkout_is, exit $checkout_rc: $checkout_said"
-case "$(not_compared)" in
-  "SUITE-PART-UNMEASURED "*"because checkout-root: $TMPROOT is "*) check "#5223 a comparison skipped for want of a checkout is an unmeasured part with its reason" ok ;;
-  *) check "#5223 a comparison skipped for want of a checkout is an unmeasured part with its reason" "it said: $(not_compared)" ;;
+new_hook_says() {
+  judged "$1" "$2" "these are named by no test-*.sh and are not in $(basename "$BASELINE")" \
+    "Write it a suite, or add the name to the baseline and say why in the same change."
+}
+stale_name_says() {
+  judged "$1" "$2" "these are covered now, or gone, and are still listed in $(basename "$BASELINE")" \
+    "Remove them, so the number left keeps meaning something."
+}
+unread_says() { judged "$1" "$2" "it did not read these, so it cannot vouch for them" ""; }
+says_not_compared() {
+  case "$2" in
+    *"Write it a suite"*|*"Remove them"*|*"did not read these"*|ok) check "$1" "it answered: [$2]" ;;
+    *"not compared"*) check "$1" ok ;;
+    *) check "$1" "it answered: [$2]" ;;
+  esac
+}
+failed_said="$(awk() { return 2; }; only_in_first naked.sh "")"; failed_rc=$?
+says_not_compared "#5223 a comparison for new hooks that fails is said as that, never as a new hook or none" "$(new_hook_says "$failed_rc" "$failed_said")"
+failed_said="$(awk() { return 2; }; only_in_first "$(read_baseline "$TMPROOT/stale-baseline.txt")" naked.sh)"; failed_rc=$?
+says_not_compared "#5223 a comparison for a stale baseline that fails is said as that, never as a stale name or none" "$(stale_name_says "$failed_rc" "$failed_said")"
+failed_said="$(mktemp() { return 1; }; only_in_first naked.sh "")"; failed_rc=$?
+says_not_compared "#5223 a comparison with no folder for its lists is said as that" "$(new_hook_says "$failed_rc" "$failed_said")"
+failed_said="$(unread_hooks "$TMPROOT/three.txt" "$TMPROOT/two.txt" 3)"; failed_rc=$?
+says_not_compared "#5223 a list of hooks to look for that is cut short is said as that, never as a hook not read" "$(unread_says "$failed_rc" "$failed_said")"
+case "$(new_hook_says 0 naked.sh)" in
+  *"    naked.sh"*"Write it a suite"*) check "#5223 a new hook a whole comparison found is named, with what to do" ok ;;
+  *) check "#5223 a new hook a whole comparison found is named, with what to do" "it answered: [$(new_hook_says 0 naked.sh)]" ;;
 esac
-checkout_of "$TMPROOT/not-there.sh" "$TMPROOT"
-[ "$checkout_is" = unknown ] \
-  && check "#5223 a missing checkout-root.sh is not read as no checkout" ok \
-  || check "#5223 a missing checkout-root.sh is not read as no checkout" "$checkout_is, exit $checkout_rc: $checkout_said"
-checkout_of "$TMPROOT/broken-root.sh" "$TMPROOT"
-[ "$checkout_is" = unknown ] \
-  && check "#5223 a checkout-root.sh that fails for another reason is not read as no checkout" ok \
-  || check "#5223 a checkout-root.sh that fails for another reason is not read as no checkout" "$checkout_is, exit $checkout_rc: $checkout_said"
+case "$(stale_name_says 0 "$stale")" in
+  *"    something-that-left.sh"*"Remove them"*) check "#5223 a stale name a whole comparison found is named, with what to do" ok ;;
+  *) check "#5223 a stale name a whole comparison found is named, with what to do" "it answered: [$(stale_name_says 0 "$stale")]" ;;
+esac
 
 # ---------------------------------------------------------------------------
 # The real tree.
@@ -348,23 +360,11 @@ if [ "${n_base:-0}" -eq 0 ]; then
   echo "  derivation was still watched finding one, against the fixture above."
 fi
 
-new_gaps="$(only_in_first "$now" "$base")"
-case "$new_gaps" in
-  *[![:space:]]*)
-    check "no hook has arrived without a suite" "these are named by no test-*.sh and are not in $(basename "$BASELINE"):
-$(printf '%s\n' "$new_gaps" | sed 's/^/    /')
-  Write it a suite, or add the name to the baseline and say why in the same change." ;;
-  *) check "no hook has arrived without a suite" ok ;;
-esac
+new_gaps="$(only_in_first "$now" "$base")"; gaps_rc=$?
+check "no hook has arrived without a suite" "$(new_hook_says "$gaps_rc" "$new_gaps")"
 
-closed="$(only_in_first "$base" "$now")"
-case "$closed" in
-  *[![:space:]]*)
-    check "the baseline has been tightened as suites were written" "these are covered now, or gone, and are still listed in $(basename "$BASELINE"):
-$(printf '%s\n' "$closed" | sed 's/^/    /')
-  Remove them, so the number left keeps meaning something." ;;
-  *) check "the baseline has been tightened as suites were written" ok ;;
-esac
+closed="$(only_in_first "$base" "$now")"; closed_rc=$?
+check "the baseline has been tightened as suites were written" "$(stale_name_says "$closed_rc" "$closed")"
 
 # The ratchet read every hook the repository holds. It reads the folder by a glob, and the count
 # above cannot tell one hook missing among hundreds, so in a checkout the repository is asked for
@@ -373,11 +373,11 @@ esac
 # a push: that gate picks a suite by a line of its code listing the repository's files, so taking
 # this section out takes the suite out of the gate, and a hook with no suite is found by CI alone
 # (claude-config#5161, timed then at 5.5 to 7.1 seconds alone, 7 runs at load 10 to 18 on 2026-12-15).
-checkout_of "$DIR/lib/checkout-root.sh" "$DIR/.."
+checkout_of "$DIR/.."
 if [ "$checkout_is" = elsewhere ]; then
-  not_compared
+  checkout_unmeasured "the hooks read against the repository's own list"
 elif [ "$checkout_is" != found ]; then
-  check "the ratchet read every hook the repository lists" "lib/checkout-root.sh did not say whether this is a checkout, exit $checkout_rc: $checkout_said"
+  check "the ratchet read every hook the repository lists" "$(checkout_unread)"
 else
   ROOT="$checkout_said"
   # Where this folder sits in the repository, cut from the two paths with their links resolved.
@@ -391,10 +391,8 @@ else
     n_listed="$(printf '%s\n' "$listed" | grep -c . || true)"
     [ "${n_listed:-0}" -ge 100 ] && check "the repository lists the hooks under $rel" ok \
       || check "the repository lists the hooks under $rel" "it lists only ${n_listed:-no} hooks there, so the comparison with what the ratchet read would mean nothing"
-    unread="$(unread_hooks "$TMPROOT/read-hooks.txt" "$TMPROOT/listed-hooks.txt" "${n_listed:-0}" 2>&1)"
-    [ -z "$unread" ] && check "the ratchet read every hook the repository lists under $rel" ok \
-      || check "the ratchet read every hook the repository lists under $rel" "it did not read these, so it cannot vouch for them:
-$(printf '%s\n' "$unread" | sed 's/^/    /')"
+    unread="$(unread_hooks "$TMPROOT/read-hooks.txt" "$TMPROOT/listed-hooks.txt" "${n_listed:-0}" 2>&1)"; unread_rc=$?
+    check "the ratchet read every hook the repository lists under $rel" "$(unread_says "$unread_rc" "$unread")"
   else
     check "the ratchet read every hook the repository lists" "lib/repo-files.sh could not list $ROOT, so whether it did is not known: $repo_list"
   fi

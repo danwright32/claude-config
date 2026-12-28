@@ -24,9 +24,8 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
-# The checkout, from the one shared test; empty for an installed copy, whose section 1 is then not
-# measured, since it loads each caller from the repository.
-ROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+. "$DIR/lib/checkout-of.sh" || { echo "FAIL: $DIR/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+checkout_of "$DIR/.."
 LIB="$DIR/lib/gh-allowance.sh"
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "$WORKDIR"' EXIT
@@ -187,7 +186,8 @@ elif mode == "twin":
     g.checkpoint_close()
     print("twin done")
 PY
-if [ -n "$ROOT" ]; then
+if [ "$checkout_is" = found ]; then
+ROOT="$checkout_said"
 fresh
 out="$(python3 -B "$WORKDIR/callers.py" "$ROOT" control 2>&1)"
 check_eq "#4977 control: the recording bash counts two helpers started by hand as two" "control done|2" "$out|$(starts)"
@@ -224,8 +224,10 @@ PYFILES
 check_eq "#4977 every Python caller of gh_allowance.run is driven by this suite" \
   "payload/hooks/lib/automode_environment.py payload/hooks/lib/match-open-issues.py payload/hooks/lib/posted-text-scan.py payload/skills/design-rounds/score/score_github.py payload/skills/next-issue/old-pull-requests.py payload/skills/verification-guides/scripts/merge_check.py tools/gate-cost-refit.py " \
   "$callers"
+elif [ "$checkout_is" = elsewhere ]; then
+  checkout_unmeasured "each Python caller's own gh path"
 else
-  echo "SUITE-PART-UNMEASURED $DIR/.. is not the payload of a claude-config checkout, so no Python caller's gh path was driven"
+  bad "#5299 each Python caller's own gh path is driven: $(checkout_unread)"
 fi
 
 # =================================================================================================
@@ -448,12 +450,12 @@ elif mode == "hung-helper-gone":
         g.run(["api", "x"])
         print("answered")
     except g.HelperFailed:
-        print("HelperFailed, kill asked for the helper:", h.proc.pid in asked)
+        print("HelperFailed, kill asked for the helper:", h.proc.pid in asked, end=", ")
     try:
         h.proc.wait(0 if planted else float(os.environ["HANG_LIMIT"]))
-        print("hung helper gone: True")
+        print("hung helper gone: True", end=", ")
     except subprocess.TimeoutExpired:
-        print("hung helper gone: False")
+        print("hung helper gone: False", end=", ")
     finally:
         g._kill = real_kill
         if h.proc.poll() is None:
@@ -711,16 +713,12 @@ leftover "helper-stuck"
 
 fresh
 out="$(SHORT_HELPER_LIMIT=1 HANG_LIMIT="$HANG_S" served hung-helper-gone kill-as-shipped)"
-check "#5299 a helper that hangs is killed by its process group once a call gives up on it, and is gone" "HelperFailed, kill asked for the helper: True
-hung helper gone: True
-left running: False" "$out"
+check "#5299 a helper that hangs is killed by its process group once a call gives up on it, and is gone" "HelperFailed, kill asked for the helper: True, hung helper gone: True, left running: False" "$out"
 leftover "hung-helper-gone"
 
 fresh
 out="$(SHORT_HELPER_LIMIT=1 served hung-helper-gone kill-does-nothing)"
-check "#5299 ... and with a kill that does nothing the same reading finds the hung helper still there" "HelperFailed, kill asked for the helper: True
-hung helper gone: False
-left running: False" "$out"
+check "#5299 ... and with a kill that does nothing the same reading finds the hung helper still there" "HelperFailed, kill asked for the helper: True, hung helper gone: False, left running: False" "$out"
 leftover "hung-helper-gone, with a kill that does nothing"
 
 fresh

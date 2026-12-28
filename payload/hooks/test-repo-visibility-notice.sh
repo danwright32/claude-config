@@ -22,6 +22,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$HERE/lib/checkout-of.sh" || { echo "FAIL: $HERE/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$HERE/repo-visibility-notice.sh"
 . "$HERE/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -283,7 +284,7 @@ never_answers(){
   local word="$1" folder="$2"
   : > "$GITCALLS"; rm -f "$GITCALLS.pid"; : > "$CALLS"
   jq -nc --arg d "$folder" '{hook_event_name:"SessionStart",session_id:"s1",source:"startup",cwd:$d}' > "$WORK/payload"
-  bounded_run 20 env HOOK_TESTS_RUNNING=1 PATH="$BIN:$WORK/gitbin:$PATH" FAKE_CALLS="$CALLS" FAKE_ANSWER="$ANSWER" \
+  bounded_run "$(wall_deadline 20 120 "a git that never answers")" env HOOK_TESTS_RUNNING=1 PATH="$BIN:$WORK/gitbin:$PATH" FAKE_CALLS="$CALLS" FAKE_ANSWER="$ANSWER" \
     FAKE_GIT_SILENT="$word" FAKE_GIT_SECONDS=120 FAKE_REAL_GIT="$REAL_GIT" FAKE_GIT_CALLS="$GITCALLS" \
     EXPECTED_VISIBILITY_GIT_SECONDS=1 bash "$HOOK" < "$WORK/payload"
   out="$BOUNDED_OUT"; rc="$BOUNDED_RC"
@@ -361,16 +362,18 @@ out="$(cd "$WORK/notes" && printf 'not json' | env HOOK_TESTS_RUNNING=1 PATH="$B
 check "a payload that cannot be read still judges the folder the hook runs in: $out" has "$out" "PRIVATE"
 
 # ================================================================ 5. this repository
-# The repository's own files are judged where the repository is, a checkout or CI. Installed under
-# ~/.claude there is no .github folder beside the hooks, and saying so is not a failure.
-if ROOT="$(bash "$HERE/lib/checkout-root.sh" "$HERE/.." 2>/dev/null)" && [ -n "$ROOT" ]; then
+checkout_of "$HERE/.."
+if [ "$checkout_is" = found ]; then
+  ROOT="$checkout_said"
   EXPECT="$ROOT/.github/expected-visibility"
   check "this repository states what it is meant to be" [ -f "$EXPECT" ]
   check "and it is meant to be public, by the one reader" [ "$(python3 -B "$HERE/lib/expected-visibility.py" "$ROOT" 2>/dev/null | sed -n '1,2p' | tr '\n' ' ')" = "stated public " ]
   check "the workflow's comment about free runners points at that file, the assumption's one home" \
     grep -q "expected-visibility" "$ROOT/.github/workflows/tests.yml"
+elif [ "$checkout_is" = elsewhere ]; then
+  checkout_unmeasured "the repository's own expectation file and workflow comment"
 else
-  echo "note: this copy of the suite is not in a checkout, so the repository's own expectation file and workflow comment were not judged here; the checkout's run and CI judge them."
+  check "this repository's own expectation file and workflow comment are judged: $(checkout_unread)" false
 fi
 # The hooks block, by the one lookup: settings.hooks.json in the checkout, settings.json installed.
 . "$HERE/lib/settings-file.sh" 2>/dev/null || hook_settings_file() { return 1; }

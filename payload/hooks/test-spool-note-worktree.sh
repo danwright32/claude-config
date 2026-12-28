@@ -37,6 +37,7 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAYLOAD="$(cd "$DIR/.." && pwd)"
 SPOOL_LIB="$DIR/lib/issue-spool.sh"
+. "$DIR/lib/checkout-of.sh" || { echo "FAIL: $DIR/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 
 pass=0
 fail=0
@@ -185,39 +186,15 @@ misses="$(grep -cE "$NOTE_EXPANSION_PAT" "$clean" 2>/dev/null || true)"
   && check "the expansion pattern matches every planted old form and none of the safe ones" ok \
   || check "the expansion pattern matches every planted old form and none of the safe ones" "matched $hits of 4 planted and $misses of 3 safe"
 
-checkout_of() {
-  local rc
-  checkout_said="$(bash "$1" "$2" 2>&1)"; rc=$?
-  case "$rc:$checkout_said" in
-    0:/*) checkout_is=found ;;
-    1:"checkout-root: "*" not "*"claude-config checkout"*) checkout_is=elsewhere ;;
-    *) checkout_is=unknown ;;
-  esac
-  checkout_rc=$rc
-}
-printf 'echo "something broke" >&2; exit 1\n' > "$TMPROOT/broken-root.sh"
-checkout_of "$DIR/lib/checkout-root.sh" "$TMPROOT"
-[ "$checkout_is" = elsewhere ] \
-  && check "#4850 a folder in no claude-config checkout is read as elsewhere" ok \
-  || check "#4850 a folder in no claude-config checkout is read as elsewhere" "$checkout_is, exit $checkout_rc: $checkout_said"
-checkout_of "$TMPROOT/not-there.sh" "$TMPROOT"
-[ "$checkout_is" = unknown ] \
-  && check "#4850 a missing checkout-root.sh is not read as no checkout" ok \
-  || check "#4850 a missing checkout-root.sh is not read as no checkout" "$checkout_is, exit $checkout_rc: $checkout_said"
-checkout_of "$TMPROOT/broken-root.sh" "$TMPROOT"
-[ "$checkout_is" = unknown ] \
-  && check "#4850 a checkout-root.sh that fails for another reason is not read as no checkout" ok \
-  || check "#4850 a checkout-root.sh that fails for another reason is not read as no checkout" "$checkout_is, exit $checkout_rc: $checkout_said"
-
 scan_files=()
 for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/hooks/review/"*.md "$SPOOL_LIB"; do
   [ -f "$f" ] && scan_files+=("$f")
 done
-checkout_of "$DIR/lib/checkout-root.sh" "$PAYLOAD"
+checkout_of "$PAYLOAD"
 if [ "$checkout_is" = elsewhere ]; then
-  echo "SUITE-PART-UNMEASURED the note calls in the repository's README.md and DESIGN.md, because $checkout_said"
+  checkout_unmeasured "the note calls in the repository's README.md and DESIGN.md"
 elif [ "$checkout_is" != found ]; then
-  check "the repository's README.md and DESIGN.md are read for note calls" "lib/checkout-root.sh did not say whether this is a checkout, exit $checkout_rc: $checkout_said"
+  check "the repository's README.md and DESIGN.md are read for note calls" "$(checkout_unread)"
 else
   for f in "$checkout_said/README.md" "$checkout_said/DESIGN.md"; do
     if [ -r "$f" ] && [ -s "$f" ]; then
