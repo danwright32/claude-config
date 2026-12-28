@@ -143,7 +143,7 @@ cp "$DIR"/lib/*.py "$MISSING/lib/"
 printf 'not a hook payload: gh pr create --fill' | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
 check_eq "a payload that is not a call and names gh then pr is refused" "2" "$rc"
 check "in the shared reader's words" "could not read its hook payload as a call" "$(cat "$ERR")"
-check "naming gh as the word it found" "the payload names gh, so whether this command is an opening of a pull request could not be checked" "$(cat "$ERR")"
+check "naming gh as the word it found" "the payload names gh, so whether this command is an opening of a pull request or a marking of one ready for review could not be checked" "$(cat "$ERR")"
 check_not "never as two words run together" "ghpr" "$(cat "$ERR")"
 check "and saying what to do next" "What to do next: run the command again as it is." "$(cat "$ERR")"
 printf 'not a hook payload: GH pr create --fill' | bash "$GATE" > "$OUT" 2> "$ERR"; rc=$?
