@@ -12,8 +12,6 @@
 #   SKILL_PY_PIECES_FILE  the list, lib/skill-python-tests-pieces.tsv
 #   SKILL_PY_SKILLS       left unset: the repository's payload/skills, found from DIR. Only
 #                         test-skill-python-tests.sh sets it, to run fixture pieces.
-# Then `skill_py_run_piece <piece>` runs the piece and prints its FILE lines, the totals and the
-# SUITE-RESULT line, returning 1 on any failure.
 
 if [ -z "${SKILL_PY_RUNNER:-}" ] || [ -z "${SKILL_PY_PIECES_FILE:-}" ]; then
   echo "FAIL: $(basename "$0"): SKILL_PY_RUNNER and SKILL_PY_PIECES_FILE must be set before lib/skill-python-tests-harness.sh is sourced."

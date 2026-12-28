@@ -251,9 +251,21 @@ out="$(SKILL_PY_TESTS_TIMEOUT=soon python3 "$RUNNER" "$TMP/good" 2>&1)"; rc=$?
 
 mkdir -p "$TMP/slow"
 printf 'import time\ndef test_never_ends():\n    time.sleep(600)\n' > "$TMP/slow/test_slow.py"
+FILE_LIMIT=600
+mkdir -p "$TMP/early-stop"
+cat > "$TMP/early-stop/sitecustomize.py" <<PY
+import subprocess
+run_for_real = subprocess.run
+def run(command, **options):
+    if str(command[-1]).endswith("/slow/test_slow.py") and options.get("timeout") == $FILE_LIMIT:
+        options["timeout"] = 0.1
+    return run_for_real(command, **options)
+subprocess.run = run
+PY
+EARLY_STOP=(PYTHONPATH="$TMP/early-stop${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 SKILL_PY_TESTS_TIMEOUT="$FILE_LIMIT")
 run_at_load() {
   local load="$1" cores="$2"; shift 2
-  out="$(SKILL_PY_TESTS_TIMEOUT=1 LOAD_AVERAGE_CMD="$load" LOAD_AVERAGE_CORES="$cores" HOOK_TESTS_SLOTS=4 python3 "$RUNNER" "$@" 2>&1)"; rc=$?
+  out="$(env "${EARLY_STOP[@]}" LOAD_AVERAGE_CMD="$load" LOAD_AVERAGE_CORES="$cores" HOOK_TESTS_SLOTS=4 python3 "$RUNNER" "$@" 2>&1)"; rc=$?
 }
 run_at_load "echo 12.5" 12 "$TMP/slow/test_slow.py"
 [ "$rc" -eq 3 ] && ! grep -q '^FAIL' <<< "$out" \
@@ -263,7 +275,7 @@ run_at_load "echo 12.5" 12 "$TMP/slow/test_slow.py"
   || bad "#5378 a file ended at its limit at a load above the core count is stopped and unmeasured, naming the load and the cores, and never a pass or a failure (rc=$rc)" "$out"
 run_at_load "echo 12" 12 "$TMP/slow/test_slow.py"
 [ "$rc" -eq 1 ] && [ "$(result_of)" = "0 1" ] && ! grep -q 'UNMEASURED' <<< "$out" \
-  && grep -q '^FAIL: .*/slow/test_slow.py was still running after 1s' <<< "$out" \
+  && grep -q '^FAIL: .*/slow/test_slow.py was still running after '"$FILE_LIMIT"'s' <<< "$out" \
   && grep -q 'load average was 12 on 12 cores' <<< "$out" && ok \
   || bad "#5378 a file ended at its limit at a load equal to the core count is a failure, saying the load it was judged at (rc=$rc)" "$out"
 run_at_load "false" 12 "$TMP/slow/test_slow.py"
@@ -273,7 +285,7 @@ run_at_load "echo 90" none "$TMP/slow/test_slow.py"
 [ "$rc" -eq 1 ] && [ "$(result_of)" = "0 1" ] && grep -q 'core count could not be read' <<< "$out" && ok \
   || bad "#5378 a file ended at its limit when the core count cannot be read is a failure, saying so (rc=$rc)" "$out"
 mkdir -p "$TMP/alone"; ln -s "$RUNNER" "$TMP/alone/"
-out="$(SKILL_PY_TESTS_TIMEOUT=1 LOAD_AVERAGE_CMD="echo 90" LOAD_AVERAGE_CORES=12 python3 "$TMP/alone/${RUNNER##*/}" "$TMP/slow/test_slow.py" 2>&1)"; rc=$?
+out="$(env "${EARLY_STOP[@]}" LOAD_AVERAGE_CMD="echo 90" LOAD_AVERAGE_CORES=12 python3 "$TMP/alone/${RUNNER##*/}" "$TMP/slow/test_slow.py" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && [ "$(result_of)" = "0 1" ] && grep -q 'alone/load-average.sh' <<< "$out" && ok \
   || bad "#5378 a file ended at its limit with no load reader beside the runner is a failure, naming the reader (rc=$rc)" "$out"
 run_at_load "echo 90" 12 "$TMP/slow/test_slow.py" "$TMP/red/test_red.py"
@@ -437,8 +449,9 @@ fi
 # --- the harness each piece suite runs through ---------------------------------------------------
 H="$TMP/harness"
 mkdir -p "$H"
-run_piece() { # <list> <piece> [<runner>]: runs one piece through the harness; sets out and rc
-  out="$(DIR="$DIR" SKILL_PY_RUNNER="${3:-$RUNNER}" SKILL_PY_PIECES_FILE="$1" SKILL_PY_SKILLS="$TMP" \
+piece_env=()
+run_piece() {
+  out="$(env ${piece_env[@]+"${piece_env[@]}"} DIR="$DIR" SKILL_PY_RUNNER="${3:-$RUNNER}" SKILL_PY_PIECES_FILE="$1" SKILL_PY_SKILLS="$TMP" \
     bash -c '. "$DIR/lib/skill-python-tests-harness.sh" && skill_py_run_piece "$1"' _ "$2" 2>&1)"; rc=$?
 }
 printf 'g\t1\tgood/tests/test_unit.py\ng\t1\tgood/scripts/test_bare.py\nr\t1\tred/test_red.py\n' > "$H/pieces.tsv"
@@ -452,7 +465,7 @@ run_piece "$H/pieces.tsv" nothing
 [ "$rc" -eq 1 ] && grep -q 'nothing' <<< "$out" && grep -q '^SUITE-RESULT passed=0 failed=1$' <<< "$out" && ok \
   || bad "a piece the list does not name fails, never an empty pass (rc=$rc)" "$out"
 printf 's\t1\tslow/test_slow.py\nm\t1\tslow/test_slow.py\nm\t1\tgood/tests/test_unit.py\nx\t1\tslow/test_slow.py\nx\t1\tred/test_red.py\n' > "$H/slow.tsv"
-export SKILL_PY_TESTS_TIMEOUT=1 LOAD_AVERAGE_CMD="echo 90" LOAD_AVERAGE_CORES=12
+piece_env=("${EARLY_STOP[@]}" LOAD_AVERAGE_CMD="echo 90" LOAD_AVERAGE_CORES=12)
 for piece in s m; do
   run_piece "$H/slow.tsv" "$piece"
   [ "$rc" -ne 0 ] && ! grep -q '^ *FAIL\|^SUITE-RESULT' <<< "$out" \
@@ -463,11 +476,11 @@ done
 run_piece "$H/slow.tsv" x
 [ "$rc" -eq 1 ] && ! grep -q '^SUITE-DEADLINE-UNMEASURED' <<< "$out" && grep -q '^SUITE-RESULT passed=2 failed=1$' <<< "$out" && ok \
   || bad "#5378 a piece holding a failure beside an unmeasured file is a failure (rc=$rc)" "$out"
-LOAD_AVERAGE_CMD="echo 3"
+piece_env+=(LOAD_AVERAGE_CMD="echo 3")
 run_piece "$H/slow.tsv" s
 [ "$rc" -eq 1 ] && ! grep -q 'UNMEASURED' <<< "$out" && grep -q '^SUITE-RESULT passed=1 failed=1$' <<< "$out" && ok \
   || bad "#5378 a piece whose file is stopped on a Mac that is not overloaded is a failure (rc=$rc)" "$out"
-unset SKILL_PY_TESTS_TIMEOUT LOAD_AVERAGE_CMD LOAD_AVERAGE_CORES
+piece_env=()
 cat > "$H/unsaid-runner.py" <<'PY'
 import sys
 for f in sys.argv[1:]:
