@@ -256,8 +256,123 @@ def match_issues(gh, repo, number, design):
     return [i for i in milestone_issues(gh, repo, number) if is_match_issue(i)[1] == design]
 
 
+class Unpostable(Exception):
+    pass
+
+
+DISK_ROOTS = frozenset(("Users", "private", "var", "tmp", "Volumes", "Library", "System", "Applications", "opt", "usr",
+                        "etc", "mnt", "nix", "__w"))
+ROUTE_OR_DISK_ROOTS = {"home": frozenset(("runner",)), "root": frozenset(),
+                       "github": frozenset(("workspace", "home", "workflow", "file_commands"))}
+ROOTED = "a path that starts at the root of a disk"
+ROUTE_OR_FILE = ("a path under /home, /root or /github that cannot be told from a file on a disk, since it holds a dot or "
+                 "a folder a build machine keeps there (write a route of the app as its whole web address)")
+HOME_PATH = "a path in a home folder (~/)"
+FILE_ADDRESS = "a file: address"
+DRIVE_PATH = "a path that starts at a drive letter"
+OWN_HOME = "this Mac's home folder"
+_NOT_A_START = r"(?<![\w.~@*%$})\]\-/\\])"
+_WEB_ADDRESS = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'`<>]*")
+_FILE_ADDRESS = re.compile(r"(?<![A-Za-z0-9+.-])file:/", re.I)
+_HOME_PATH = re.compile(_NOT_A_START + r"~[/\\]")
+_DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+_ROOTED = re.compile(_NOT_A_START + r"/[^\s\"'`<>|]+")
+_PATH_END = ".,;:!?)]}"
+NO_REPOSITORY = ("the settled design it scores is in no git repository, so the comment has no path inside one to name it "
+                 "by, and a score comment is public: it may not say where the design is on this Mac. Put the design in "
+                 "the app's repository and commit it, capture and score again from that checkout, then post that score")
+NO_DESIGN_READ = ("the score read no design, so the comment has no path inside the repository to name one by, and a score "
+                  "comment is public: it may not say where the design file is on this Mac. Fix what the score says kept "
+                  "the design from being read, capture and score again, then post that score")
+SCORE_AGAIN = ("A score comment is public, so nothing in it may say where files are on the Mac that made it. Capture and "
+               "score again so that each of those names a file by its path inside the repository, or a page by its web "
+               "address, then post that score. Where a named field comes from the design's own words, change them in "
+               "the design and commit it first, or every new score will hold the same path")
+
+
+def _own_homes():
+    homes = set()
+    home = os.path.expanduser("~")
+    for folder in (home, os.path.realpath(home)):
+        if folder.startswith("/") and len(folder.strip("/")) > 1:
+            homes.add(folder.rstrip("/"))
+    return homes
+
+
+def path_on_a_machine(text, home=None, exists=None):
+    exists = exists or os.path.lexists
+    for folder in ([home.rstrip("/")] if home else _own_homes()):
+        if folder and folder in text:
+            return OWN_HOME
+    if _FILE_ADDRESS.search(text):
+        return FILE_ADDRESS
+    text = _WEB_ADDRESS.sub(" ", text)
+    if _HOME_PATH.search(text):
+        return HOME_PATH
+    if _DRIVE_PATH.search(text):
+        return DRIVE_PATH
+    for found in _ROOTED.finditer(text):
+        path = found.group(0).rstrip(_PATH_END)
+        parts = path.split("/")
+        if len(parts) < 3 or not parts[1] or not parts[2]:
+            continue
+        if parts[1] in DISK_ROOTS or exists(path):
+            return ROOTED
+        if parts[1] in ROUTE_OR_DISK_ROOTS:
+            if exists("/".join(parts[:3])):
+                return ROOTED
+            if parts[2] in ROUTE_OR_DISK_ROOTS[parts[1]] or any("." in part for part in parts[2:]):
+                return ROUTE_OR_FILE
+    return None
+
+
+def _places_in(value, where, home, exists):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            kind = path_on_a_machine(key, home, exists) if isinstance(key, str) else None
+            if kind:
+                yield "a key of %s" % (where or "the score"), kind
+            else:
+                yield from _places_in(inner, "%s.%s" % (where, key) if where else str(key), home, exists)
+    elif isinstance(value, list):
+        for n, inner in enumerate(value):
+            yield from _places_in(inner, "%s[%d]" % (where, n), home, exists)
+    elif isinstance(value, str):
+        kind = path_on_a_machine(value, home, exists)
+        if kind:
+            yield where, kind
+
+
+def _refuse_places(found):
+    found = list(found)
+    if found:
+        shown = "; ".join("%s holds %s" % place for place in found[:8])
+        more = "" if len(found) <= 8 else "; and %d more" % (len(found) - 8)
+        raise Unpostable("%s%s. %s" % (shown, more, SCORE_AGAIN))
+
+
+def _inside_a_repository(design):
+    return (isinstance(design, str) and bool(design) and not design.startswith(("/", "~"))
+            and "\\" not in design and not any(part in ("", ".", "..") for part in design.split("/")))
+
+
+def posted_score(score, home=None, exists=None):
+    posted = dict(score)
+    if not isinstance(posted.get("design"), str) or not posted["design"]:
+        raise Unpostable(NO_DESIGN_READ)
+    if not _inside_a_repository(posted["design"]):
+        raise Unpostable(NO_REPOSITORY)
+    if isinstance(posted.get("designFile"), str):
+        posted["designFile"] = posted["design"]
+    _refuse_places(_places_in(posted, "", home, exists))
+    return posted
+
+
 def score_comment(score, lines, note=""):
-    """The body of a score comment: the score as printed, then the score file itself."""
+    score = posted_score(score)
+    _refuse_places([("line %d of the score as printed" % n, kind) for n, kind in
+                    enumerate((path_on_a_machine(line) for line in lines), 1) if kind]
+                   + [("the note", kind) for kind in [path_on_a_machine(note or "")] if kind])
     verdict = {"matched": "matched, both halves 100%", "not-matched": "not matched yet",
                "unmeasured": "could not score"}.get(score.get("verdict"), "could not score")
     commit = score.get("commit") or "no commit"

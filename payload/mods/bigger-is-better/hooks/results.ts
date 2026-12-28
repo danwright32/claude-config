@@ -50,7 +50,7 @@ import {
   type Pass,
 } from './passes.ts'
 import { FolderGone } from './programs.ts'
-import { DECISIONS, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
+import { DECISIONS, SHAPE_KEPT_FIRST, TooOld, errorKept, event, headlessOf, logged } from './records.ts'
 import { fault, ran, step } from './step.ts'
 import { namedBy, offeredAgain, pickListed, pickNamed, picksBy, unclaimedPicks, type Unclaimed } from './unclaimed.ts'
 import { reads } from './settled.ts'
@@ -1194,12 +1194,10 @@ async function takeResult($: EngineInterface, input: Record<string, unknown>, ca
   const asks = r.verdict === 'short' || r.verdict === 'unjudged'
   let asked: Owed | undefined
   let kept: Result = r
-  // What the store held and could not be read goes to the errors file before this result is
-  // written over it, and where it cannot be kept there nothing is written.
   let over = ''
   if (lost !== undefined) {
-    const aside = await step($, `keep what the store held as the result of offer ${offer} before a new result is written over it`, 'nothing was recorded', () =>
-      errorKept($, `read what the store held as the result of offer ${offer}, kept here before a new result is written over it`, lost.unread, lost.value),
+    const aside = await step($, `keep the shape of what the store held as the result of offer ${offer} before a new result is written over it`, 'nothing was recorded', () =>
+      errorKept($, `read what the store held as the result of offer ${offer}, its shape kept here before a new result is written over it`, lost.unread, lost.value),
     )
     if ('said' in aside) return unkept(aside, AGAIN)
     over = ` What the store held as its result before did not read as one (${lost.unread}) and was written over: ${aside.value}.`
@@ -1617,7 +1615,7 @@ async function resultForMerge($: EngineInterface, offer: string): Promise<{ held
   if (!('unread' in read)) return { held: read }
   const err = new Error(read.unread)
   if (read.newer) return { err, route: NEWER_GUARD, safe: NEWER_SAFE }
-  return { err, route: `Record the result again with ${RESULT_TOOL}: it is written over what the store holds, which is kept in the errors file first.`, safe: 'The session records the result again, then sends the same merge again.' }
+  return { err, route: `Record the result again with ${RESULT_TOOL}: it is written over what the store holds, ${SHAPE_KEPT_FIRST}.`, safe: 'The session records the result again, then sends the same merge again.' }
 }
 
 // One job under a bigger pick, judged for the merge of its pull request: every reason to hold it.
@@ -1837,7 +1835,7 @@ async function unreadHold($: EngineInterface, record: Broken, subject: string, m
     : `That record names ${shown}, so a result may be owed for a bigger pick it was claimed under before.`
   // A claim under Dan's pick sets aside each pass kept for its subject that does not read (keepPass).
   const again = subject.startsWith('issue:') ? `Name the issue again with ${COVER_TOOL}` : `Claim it again with ${CLAIM_TOOL}`
-  const route = record.newer ? NEWER_GUARD : `${again} under an offer Dan picked: the new pass is written over this one, which is kept in the errors file first.`
+  const route = record.newer ? NEWER_GUARD : `${again} under an offer Dan picked: the new pass is written over this one, ${SHAPE_KEPT_FIRST}.`
   return {
     offer: '',
     pr: pull.number,

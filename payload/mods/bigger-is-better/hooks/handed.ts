@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { isTime, isWords as words } from './kept-values.ts'
+import { isTime, isWords as words, otherFormat } from './kept-values.ts'
 import { isFields } from './offer-format-4.ts'
 import { sha256 } from './passes.ts'
 import { reads } from './settled.ts'
@@ -26,7 +26,7 @@ export const handedKey = async (subject: string): Promise<string> => `${HANDED_P
 /** A stored record read for `subject`, or why it does not read as one. */
 export const readHanded = (subject: string, kept: unknown): { handed: Handed } | { unread: string } => {
   if (!isFields(kept)) return { unread: 'it is not a record' }
-  if (kept.v !== HANDED_FORMAT) return { unread: `it was written under format ${String(kept.v)}, and this version of the guard reads only format ${HANDED_FORMAT}` }
+  if (kept.v !== HANDED_FORMAT) return { unread: otherFormat(kept.v, HANDED_FORMAT) }
   if (kept.subject !== subject) return { unread: 'it is the record of another subject' }
   if (typeof kept.main !== 'string' || !kept.main.startsWith('/') || (kept.branch !== null && !words(kept.branch)) || typeof kept.lasting !== 'boolean' || !words(kept.session) || !isTime(kept.at))
     return { unread: 'it does not say whose branch it is or when it was kept' }

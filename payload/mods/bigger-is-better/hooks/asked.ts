@@ -156,8 +156,8 @@ const shownOr = (line: string, instead: string): string => (showable(line) ? lin
 
 // ---- Reading the parts ----
 
-type Fault = { fault: string }
-const fault = (s: string): Fault => ({ fault: cutFault(s) })
+type Fault = { fault: string; unquoted: string }
+const fault = (s: string, unquoted: string = s): Fault => ({ fault: cutFault(s), unquoted: cutFault(unquoted) })
 
 // A text the session words: one line, shown as written, with no question mark.
 const sessionText = (what: string, v: unknown, mayAsk = false): string | Fault => {
@@ -165,7 +165,7 @@ const sessionText = (what: string, v: unknown, mayAsk = false): string | Fault =
   if (v.includes('\n')) return fault(`its ${what} is more than one line`)
   if (!mayAsk && v.includes('?')) return fault(`its ${what} holds a question mark, and a question asks one question, in its question line`)
   const why = shownFault(v)
-  if (why !== undefined) return fault(`its ${what} would not reach Dan as written: ${why}`)
+  if (why !== undefined) return fault(`its ${what} would not reach Dan as written: ${why}`, `its ${what} would not reach Dan as written`)
   return v
 }
 
@@ -198,7 +198,7 @@ const answersIn = (v: unknown): Answer[] | Fault => {
     const { chose } = p
     if (out.some(q => q.chose === chose || q.label === label)) return fault('two of its answers read alike')
     const line = `${label}: ${does}`
-    if (rowsAt(line) > 1) return fault(`its ${n}'s line ${quote(line)} takes ${rowsAt(line)} rows, and an answer's line is one row`)
+    if (rowsAt(line) > 1) return fault(`its ${n}'s line ${quote(line)} takes ${rowsAt(line)} rows, and an answer's line is one row`, `its ${n}'s line takes ${rowsAt(line)} rows, and an answer's line is one row`)
     out.push({ chose, label, does, tells: p.tells })
   }
   return out
@@ -246,7 +246,8 @@ const partsIn = (p: unknown): Asked | Fault => {
   if (!isFields(p)) return fault('it is handed no parts of a question, which come as fields')
   const header = sessionText('header', p.header)
   if (typeof header !== 'string') return header
-  if (Array.from(header).length > HEADER_MAX) return fault(`its header ${quote(header)} is longer than the ${HEADER_MAX} characters the dialog's chip holds`)
+  if (Array.from(header).length > HEADER_MAX)
+    return fault(`its header ${quote(header)} is longer than the ${HEADER_MAX} characters the dialog's chip holds`, `its header, of ${Array.from(header).length} characters, is longer than the ${HEADER_MAX} characters the dialog's chip holds`)
   const about = aboutIn(p.about)
   if ('fault' in about) return about
   if (!Array.isArray(p.facts) || p.facts.length > FACTS_MAX || !p.facts.every(f => typeof f === 'string')) return fault(`its facts are no list of at most ${FACTS_MAX} lines of text`)
@@ -254,7 +255,7 @@ const partsIn = (p: unknown): Asked | Fault => {
   if (about.kind === 'happened' && !String(p.facts[0] ?? '').includes(about.day)) return fault(`its first fact does not name the day (${about.day}) of what it is about`)
   const question = sessionText('question', p.question, true)
   if (typeof question !== 'string') return question
-  if (question.indexOf('?') !== question.length - 1 || question.trim() !== question) return fault(`its question ${quote(question)} is not one question ending in its only question mark`)
+  if (question.indexOf('?') !== question.length - 1 || question.trim() !== question) return fault(`its question ${quote(question)} is not one question ending in its only question mark`, 'its question is not one question ending in its only question mark')
   if (rowsAt(question) > ASKED_ROWS.question) return fault(`its question takes ${rowsAt(question)} rows, and a question is one row`)
   const answers = answersIn(p.answers)
   if ('fault' in answers) return answers
@@ -485,18 +486,19 @@ const pickerFrom = (header: string, question: string, order: readonly Answer[], 
  * The one constructor of a guard question: the parts read and copied, or why they cannot be a
  * question Dan can answer from the dialog alone. Never throws.
  */
-export const asked = (p: Parts): { asked: Asked } | { fault: string } => {
+export const asked = (p: Parts): { asked: Asked } | Fault => {
+  const unworded = (why: string, unquoted: string = why): Fault => fault(`The question cannot be worded: ${why}.`, `The question cannot be worded: ${unquoted}.`)
   try {
     const a = partsIn(p)
-    if ('fault' in a) return { fault: cutFault(`The question cannot be worded: ${a.fault}.`) }
+    if ('fault' in a) return unworded(a.fault, a.unquoted)
     const { text, fits } = laid(a)
-    if (text.length > MAX_QUESTION) return { fault: cutFault(`The question cannot be worded: it is ${text.length} UTF-16 code units, past the ${MAX_QUESTION} the dialog shows whole.`) }
-    if (!fits) return { fault: cutFault(`The question cannot be worded: in a window ${WINDOW_ROWS} rows tall its first rows would be above the top edge, with its facts cut to a row each.`) }
+    if (text.length > MAX_QUESTION) return unworded(`it is ${text.length} UTF-16 code units, past the ${MAX_QUESTION} the dialog shows whole`)
+    if (!fits) return unworded(`in a window ${WINDOW_ROWS} rows tall its first rows would be above the top edge, with its facts cut to a row each`)
     const unread = askFault({ questions: [askedPicker(a)] })
-    if (unread !== undefined) return { fault: cutFault(`The question cannot be worded: ${unread.what} would not reach Dan as written: ${unread.fault}.`) }
+    if (unread !== undefined) return unworded(`${unread.what} would not reach Dan as written: ${unread.fault}`, `${unread.what} would not reach Dan as written`)
     return { asked: a }
   } catch (err) {
-    return { fault: cutFault(`The question cannot be worded: reading its parts failed (${err instanceof Error ? err.message : String(err)}).`) }
+    return unworded(`reading its parts failed (${err instanceof Error ? err.message : String(err)})`, 'reading its parts failed')
   }
 }
 
