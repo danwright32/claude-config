@@ -568,13 +568,33 @@ const sessionProcess = async ($: EngineInterface): Promise<SessionProcess | unde
 }
 const isSessionGroup = async ($: EngineInterface, pgid: number): Promise<boolean> => (await sessionProcess($))?.group === pgid
 
-const isShell = (m: Member) => /^-?(?:sh|bash|zsh|dash|ksh|fish)$/.test(m.name.split('/').pop() ?? '')
-const holdsOnlySession = (members: Member[], session: SessionProcess): boolean => {
+const elapsedMs = (etime: string): number | undefined => {
+  const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(etime)
+  return m ? (((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])) * 1000 : undefined
+}
+type SessionMember = { pid: number; parent: number; startedBy: number | undefined }
+const SESSION_MEMBERS_SCRIPT = 'echo $$; exec /bin/ps -g "$1" -o pid=,ppid=,etime='
+const sessionMembers = async ($: EngineInterface, group: number): Promise<SessionMember[] | undefined> => {
+  const listed = await run($, ['/bin/sh', '-c', SESSION_MEMBERS_SCRIPT, MOD, String(group)])
+  const now = await $.clock.now()
+  const [listing, ...rows] = (listed ?? '').split('\n').filter(line => line.trim())
+  if (!/^\d+$/.test(listing ?? '')) return undefined
+  const members: SessionMember[] = []
+  for (const row of rows) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(row)
+    if (!m) return undefined
+    const elapsed = elapsedMs(m[3] ?? '')
+    if (m[1] !== listing) members.push({ pid: Number(m[1]), parent: Number(m[2]), startedBy: elapsed === undefined ? undefined : now - elapsed })
+  }
+  return members
+}
+const holdsOnlySession = (members: SessionMember[], session: SessionProcess, calledAt: number | undefined): boolean => {
   const known = new Set([session.pid])
+  const olderThanJob = (m: SessionMember) => calledAt !== undefined && m.startedBy !== undefined && m.startedBy < calledAt
   for (let grew = true; grew; ) {
     grew = false
     for (const m of members) {
-      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && isShell(m))) continue
+      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && !olderThanJob(m))) continue
       known.add(m.pid)
       grew = true
     }
@@ -582,17 +602,19 @@ const holdsOnlySession = (members: Member[], session: SessionProcess): boolean =
   return members.some(m => m.pid === session.pid) && members.every(m => known.has(m.pid))
 }
 
-const runsInSessionGroup = async ($: EngineInterface, session: SessionProcess, outputPath: string): Promise<boolean | undefined> => {
-  const groups = await groupsHolding($, outputPath)
-  if (groups === 'unknown') return undefined
-  if (groups !== 'nobody') return groups.includes(session.group) ? true : undefined
-  const members = await groupMembers($, session.group)
-  return Array.isArray(members) && holdsOnlySession(members, session) ? false : undefined
+const runsInSessionGroup = async ($: EngineInterface, session: SessionProcess, job: Job, w: Watch): Promise<boolean | undefined> => {
+  for (const path of [job.outputPath, ...(job.logs ?? [])]) {
+    const groups = await groupsHolding($, path)
+    if (groups === 'unknown') return undefined
+    if (groups !== 'nobody') return groups.includes(session.group) ? true : undefined
+  }
+  const members = await sessionMembers($, session.group)
+  return members && holdsOnlySession(members, session, w.calledAt) ? false : undefined
 }
 
-const jobRunsNow = async ($: EngineInterface, job: Pick<Job, 'pgid' | 'outputPath'>): Promise<boolean | undefined> => {
+const jobRunsNow = async ($: EngineInterface, job: Job, w: Watch): Promise<boolean | undefined> => {
   const session = job.pgid === null ? undefined : await sessionProcess($)
-  return session && session.group === job.pgid ? runsInSessionGroup($, session, job.outputPath) : runsNow($, job.pgid)
+  return session && session.group === job.pgid ? runsInSessionGroup($, session, job, w) : runsNow($, job.pgid)
 }
 
 // Whether a file is not there: the engine's stat rejects naming ENOENT (measured of the real engine
@@ -905,11 +927,6 @@ const lookAll = async ($: EngineInterface, live: Live) => {
   }
 }
 
-// Whether a job has ended. A traced job by its process group; an untraced one is traced again, and
-// is ended once nothing holds its output file open. Unknown is never ended: Claude is told once
-// that whether it has ended is unknown, never left silent (lessons review of #634). A look given up
-// meanwhile writes and says nothing (#706). quiet: a check before a job is named (#1387) leaves that
-// telling to the look, so a job just started is never said to be untraceable before a look has tried.
 const ended = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet = false): Promise<boolean> => {
   const found = await measure($, job, w, live, quiet)
   // #1517: what was found of a job still on the record, for the reminder to say which it is.
@@ -918,7 +935,7 @@ const ended = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet =
 }
 const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet: boolean): Promise<'ended' | 'runs' | 'unknown'> => {
   if (job.pgid !== null) {
-    const runs = await jobRunsNow($, job)
+    const runs = await jobRunsNow($, job, w)
     if (runs || (runs === undefined && (await isSessionGroup($, job.pgid)))) await readStoppable($, w, job.pgid, live)
     else if (live()) delete w.stoppable
     return runs === false ? 'ended' : runs ? 'runs' : 'unknown'
@@ -967,8 +984,10 @@ const finishedByHarness = (w: Watch | undefined): boolean => w?.harness !== unde
 const readStoppable = async ($: EngineInterface, w: Watch, group: number, live: Live) => {
   if (!finishedByHarness(w)) return
   const members = await groupMembers($, group)
-  if (live()) w.stoppable = Array.isArray(members) ? stoppableOf(group, members) : { group, unread: true }
+  const shared = (await isSessionGroup($, group)) ? { session: true as const } : {}
+  if (live()) w.stoppable = { ...(Array.isArray(members) ? stoppableOf(group, members) : { group, unread: true as const }), ...shared }
 }
+const sharesSessionGroup = (job: Job, w: Watch | undefined): boolean => w?.stoppable?.group === job.pgid && w.stoppable.session === true
 // What was read of this group, or undefined when nothing usable was: read of another group, never
 // read, ps could not list it, or a stored copy of the wrong shape.
 const stoppableIn = (group: number, w: Watch | undefined) => {
@@ -983,6 +1002,7 @@ const remedyFor = (job: Job, w: Watch | undefined): string => {
   if (group === undefined) return 'TaskStop has no task to stop'
   const s = stoppableIn(group, w)
   if (!s) return `TaskStop has no task to stop, and which processes are in process group ${group} could not be read, so never kill the group`
+  if (sharesSessionGroup(job, w)) return `TaskStop has no task to stop, and process group ${group} is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group`
   if (s.whole) return `TaskStop has no task to stop: end it with kill -TERM -${group}`
   if (s.own.length) {
     return `TaskStop has no task to stop, and process group ${group} also holds processes the job did not start${
@@ -1002,7 +1022,13 @@ const finishedSentence = (job: Job, name: string, w: Watch | undefined): string 
       }. ${remedyFor(job, w)}, or keep it with ${KEEP_CALL} and a reason, before you finish.`
     : `Claude Code has finished background job ${name}, but whether anything it started still runs could not be read: ${
         job.pgid === null ? 'it could not be traced to a process group' : `ps could not read its process group ${job.pgid}`
-      }. ${remedyFor(job, w)}: keep it with ${KEEP_CALL} and a reason if it is still needed; it is dropped once ${job.pgid === null ? 'nothing holds its output file' : 'its process group has ended'}.`
+      }. ${remedyFor(job, w)}: keep it with ${KEEP_CALL} and a reason if it is still needed; it is dropped once ${
+        job.pgid === null
+          ? 'nothing holds its output file'
+          : sharesSessionGroup(job, w)
+            ? "nothing holds its output open and every process left in that group is known to be the session's"
+            : 'its process group has ended'
+      }.`
 
 // A job measured as ended leaves the record (#1517). One an agent left running after it ended is said
 // once to this conversation, with what Claude Code last said of it, since that agent will never read
@@ -1049,7 +1075,7 @@ const notStoppedNotice = (job: Job, said: string, why: string, runs: boolean | u
         : 'Whether it is still running could not be measured, and the watcher is still watching it. Stop it with TaskStop if it is.'
   }`
 const notStopped = async ($: EngineInterface, job: Job, w: Watch, said: string, why: string, once: boolean, live: Live) => {
-  const runs = await jobRunsNow($, (await readJobs($)).get(job.id) ?? job)
+  const runs = await jobRunsNow($, (await readJobs($)).get(job.id) ?? job, w)
   // A look given up while ps answered acts on nothing it read (#706).
   if (!live()) return
   if (runs === false) {
@@ -1208,16 +1234,6 @@ const unkeptReminder = (jobs: JobList, loop: string | undefined, live: ReadonlyS
   for (const j of unkept) if (finishedByHarness(watch.get(j.id))) parts.push(finishedSentence(j, labelOf(j), watch.get(j.id)))
   return parts.length ? parts.join(' ') : undefined
 }
-// #1387: a job is measured before it is named or held, never taken as running on the record alone.
-// The record learns of an end only from the minute's look or from Claude Code's end notice reaching
-// a prompt this conversation submits; a subagent's notice reaches it inside its own turn instead,
-// and a TaskStop answered "not running" is an error result, so on 2026-10-20 a merge job that had
-// exited 0 was named as running, and could not be stopped, until the next look. Each job is read by
-// the process group it traced (L1011), the same `ended` the look uses: one ps a job, and only for the
-// jobs about to be named. Only an end measured is dropped; a ps that cannot answer keeps the job.
-// Claude Code reports the end itself, so the watcher says nothing of it. A job the watcher's own stop
-// is under way on, or has been answered for after its look was given up, is the look's to say and
-// drop (#706), so it is left to it.
 const stillRunning = async ($: EngineInterface, job: Job): Promise<boolean> => {
   if (stopping.has(job.id) || lateStops.has(job.id)) return true
   try {
@@ -1819,6 +1835,7 @@ export const register: Register = on => {
     // A background agent's call is a sign it is alive, as it starts and as it finishes (#759).
     const agentId = e.agentId
     if (agentId !== undefined) await stamp($, agentId, callName(e))
+    const calledAt = e.tool === 'Bash' ? await $.clock.now().catch(() => undefined) : undefined
     let result: Awaited<ReturnType<typeof next>>
     try {
       result = await next(e)
@@ -1854,6 +1871,10 @@ export const register: Register = on => {
             list.set(started.id, record)
             return true
           })
+          if (calledAt !== undefined) {
+            watchOf(record).calledAt = calledAt
+            await saveWatch($, record.id)
+          }
         } catch (err) {
           await say($, e.agentId, `The background job watcher could not record background job ${started.id} (${shortCommand(String(input.command ?? ''))}): ${message(err)}. It is not watched, so stop it with TaskStop when it is no longer needed.`)
         }

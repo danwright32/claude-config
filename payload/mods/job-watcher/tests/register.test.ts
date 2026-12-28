@@ -177,6 +177,7 @@ type Job = {
   /** ps can say whether its group runs only until the watcher's stop is answered (#1491). */
   psFailsAfterStop?: boolean
   holderGroup?: number
+  startedAtMs?: Record<number, number | 'unreadable'> | 'error'
 }
 /** One agent of the session as $.agent.list() names it (#759). */
 type Agent = { id: string; description: string; type: string; status: string }
@@ -220,7 +221,8 @@ type World = {
    * #1976: the files a job sends its output to, by path: their size and when each last changed
    * (seconds), or unreadable; the test may change them as it goes.
    */
-  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean }>
+  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean; heldBy?: number }>
+  slowCallMs?: number
   /** #2132: mod-kit refuses the hold on job-watcher's reload with this, as an older or missing mod-kit would. */
   holdFails?: string
   session?: { pid: number; group: number }
@@ -331,6 +333,8 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       return failing ? res(1, '', 'registry write failed') : ok('')
     }
     if (cmd === 'lsof') {
+      const log = o.logs?.[args[args.length - 1] ?? '']
+      if (log) return log.heldBy === undefined ? res(1, '') : ok(`${log.heldBy}\n`)
       const i = byPath(args[args.length - 1])
       const j = list[i]
       if (j?.missing) return res(1, '', `lsof: status error on ${args[args.length - 1]}: No such file or directory`)
@@ -371,6 +375,22 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       if (!j || !groupLives(j, groupOf(i))) return res(1, '')
       if (j.owner === 'error') return res(1, '', 'ps: Operation not permitted')
       return ok(j.members ?? `${groupOf(i)} ${j.owner ?? 1} /bin/zsh\n${groupOf(i) + 1000} ${groupOf(i)} node\n`)
+    }
+    if (cmd === '/bin/sh' && args[1]?.includes('/bin/ps -g') && o.session) {
+      const j = list[byGroup(Number(args[args.length - 1]))]
+      const starts = j?.startedAtMs
+      if (!j || starts === 'error' || j.owner === 'error') return res(1, '9999\n', 'ps: Operation not permitted')
+      const age = (start: number | 'unreadable' | undefined) => {
+        if (start === undefined) return '02-10:00:00'
+        if (start === 'unreadable') return '-'
+        const seconds = Math.floor(((o.clock?.now?.() ?? NaN) - start) / 1000)
+        return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+      }
+      const rows = (j.members ?? '').split('\n').flatMap(row => {
+        const [pid, parent] = row.trim().split(/\s+/)
+        return pid ? [`${pid} ${parent} ${age(starts?.[Number(pid)])}\n`] : []
+      })
+      return ok(`9999\n${rows.join('')}9999 ${o.session.pid} 00:00\n`)
     }
     if (cmd === 'ps' && args.includes('pgid=')) return ok(`${args[args.length - 1]}\n`)
     if (cmd === 'ps' && args.includes('-g')) {
@@ -525,6 +545,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       started += 1
       const id = `job${started}`
       const text = `Command did not complete within its 120s timeout and was moved to the background (ID: ${id}). Output is being written to: ${outOf(id)}. You will be notified when it completes. To check interim output, use Read on that file path.`
+      if (o.slowCallMs && o.clock) return o.clock.sleep(o.slowCallMs).then(() => ({ result: text, text })) as never
       return { result: text, text } as never
     }
     if (e.tool === 'Bash' && input.command === 'false') return { result: 'exit 1', text: 'Exit code 1', isError: true } as never
@@ -2367,9 +2388,9 @@ test('a finished job whose process group ps cannot list is never advised a group
 const SESSION = { pid: 9100, group: 9100 }
 const SESSION_ONLY = '9100 977 claude\n9101 9100 npm exec @playwright/mcp@latest\n9102 9101 node\n9103 9101 sh\n9104 9100 caffeinate\n'
 const keepJob = { tool: 'mcp__job-watcher__keep_job', task_id: 'job1', name: 'test run', reason: 'it shares the session group' } as never
-const startSessionJob = async ($: Parameters<typeof start>[0] & Parameters<typeof jobsOf>[0], kept: boolean) => {
+const startSessionJob = async ($: Parameters<typeof start>[0] & Parameters<typeof jobsOf>[0], kept: boolean, command = 'npm test') => {
   await start($)
-  await $.tool.call({ tool: 'Bash', command: 'npm test', run_in_background: true } as never)
+  await $.tool.call({ tool: 'Bash', command, run_in_background: true } as never)
   if (kept) await $.tool.call(keepJob)
 }
 
@@ -2391,24 +2412,28 @@ for (const kept of [true, false]) {
   })
 }
 
-const STAYS: Record<string, { job: Partial<Job>; session?: { pid: number; group: number } }> = {
+type Stays = { job: Partial<Job>; session?: { pid: number; group: number } }
+const STAYS: Record<string, Stays> = {
+  'a program its shell became writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 0 } } },
+  'a process the session started since could be the job': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 30_000 } } },
+  'ps cannot say when its processes started': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: 'error' } },
+  'ps gives an age it cannot read': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 'unreadable' } } },
   'its own shell still holds its output': { job: { members: `${SESSION_ONLY}9110 9100 /bin/zsh\n` } },
   'a child holds its output after its shell has ended': { job: { members: `${SESSION_ONLY}9111 1 node\n` } },
   'a child that writes elsewhere is left after its shell has ended': { job: { holder: 'none', members: `${SESSION_ONLY}9111 1 node\n` } },
-  'its shell writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 -zsh\n9111 9110 node\n` } },
+  'its shell writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 -zsh\n9111 9110 node\n`, startedAtMs: { 9110: 0, 9111: 1_000 } } },
   'its output is held from another group': { job: { holderGroup: 9200, members: SESSION_ONLY } },
   'lsof cannot say who holds its output': { job: { holder: 'error', members: SESSION_ONLY } },
   'ps cannot list the group': { job: { holder: 'none', owner: 'error' } },
   'ps lists the group in a row it cannot read': { job: { holder: 'none', members: `${SESSION_ONLY}?? 1 node\n` } },
   'ps does not list the session in its own group': { job: { holder: 'none', members: '9104 9100 caffeinate\n' } },
   'the session process could not be read': { job: { holder: 'none', members: SESSION_ONLY }, session: { pid: NaN, group: NaN } },
-  'the group is its own and holds a claude it started': { job: { holder: 'none', pgid: 600, members: '600 9100 claude\n601 600 node\n' } },
 }
-for (const [why, { job, session }] of Object.entries(STAYS)) {
-  test(`a job in the session's own process group is never finished while ${why} (#5003)`, withDeps, async ($, on) => {
+const staysListed = (title: string, { job, session }: Stays) =>
+  test(title, withDeps, async ($, on) => {
     const clock = mock.clock(on, { now: 0 })
     const now: Job = { tail: 'running\n', size: 8, pgid: job.pgid ?? 9100 }
-    const w = world(on, now, { session: session ?? SESSION })
+    const w = world(on, now, { session: session ?? SESSION, clock })
     await startSessionJob($, true)
     Object.assign(now, job)
     await clock.advance(2 * MIN)
@@ -2416,7 +2441,37 @@ for (const [why, { job, session }] of Object.entries(STAYS)) {
     expect(w.kills).toEqual([])
     expect(w.reached.filter(r => r.tool === 'TaskStop')).toEqual([])
   })
-}
+for (const [why, stays] of Object.entries(STAYS)) staysListed(`a job in the session's own process group is never finished while ${why} (#5003)`, stays)
+staysListed("a job in a group of its own that holds a claude it started is judged by that group, never as the session's (#5003)", {
+  job: { holder: 'none', pgid: 600, members: '600 9100 claude\n601 600 node\n' },
+})
+
+test("a job in the session's own process group is finished only once nothing holds the log it writes to (#5003)", withDeps, async ($, on) => {
+  mock.clock(on, { now: 0 })
+  const log: { size: number; heldBy?: number } = { size: 40, heldBy: 9100 }
+  const job: Job = { tail: '', size: 0, pgid: 9100, members: SESSION_ONLY }
+  world(on, job, { session: SESSION, logs: { [MLOG]: log } })
+  await startSessionJob($, false, LOGGED)
+  job.holder = 'none'
+  await $.tool.call(STATUS)
+  expect((await jobsOf($)).length).toBe(1)
+  delete log.heldBy
+  await $.tool.call(STATUS)
+  expect(await jobsOf($)).toEqual([])
+})
+
+test("a command moved to the background is not taken for the session's own because its shell is older than the move (#5003)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 1_000 } }
+  world(on, job, { session: SESSION, clock, slowCallMs: 2 * MIN })
+  await start($)
+  const call = $.tool.call({ tool: 'Bash', command: 'slow build' } as never)
+  await clock.advance(2 * MIN)
+  await call
+  job.holder = 'none'
+  await clock.advance(2 * MIN)
+  expect((await jobsOf($)).map(j => j.id)).toEqual(['job1'])
+})
 
 test('a finished job that cannot be told from the session group it is in is said to share it, never that ps failed (#5003)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
@@ -2428,11 +2483,13 @@ test('a finished job that cannot be told from the session group it is in is said
   const said = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
   expect(said).not.toContain('kill -TERM')
   expect(said).toBe(
-    'Claude Code has finished background job job1 (npm test), but its process group 9100 still has processes in it. TaskStop has no task to stop, and nothing in process group 9100 is safe to stop: none of its processes was started by the job, and it holds the Claude Code process, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.',
+    "Claude Code has finished background job job1 (npm test), but its process group 9100 still has processes in it. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group, or keep it with mcp__job-watcher__keep_job and a reason, before you finish.",
   )
   job.owner = 'error'
   const unread = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
-  expect(unread).toContain('ps could not read its process group 9100')
+  expect(unread).toBe(
+    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output open and every process left in that group is known to be the session's.",
+  )
 })
 
 test('a refused stop of a job in the session group that ended as it was asked says it has ended (#5003)', withDeps, async ($, on) => {

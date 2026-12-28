@@ -21441,9 +21441,10 @@ process group before the reminder names it or it is counted as holding a subagen
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
 answer keeps the job. A job traced to the session's own process group, which lasts as long as the
-session, is measured by its own processes instead: it has ended once nothing holds its output file
-open and every process in the group is known to be the session's, and a process there that could be
-the job's (one left to launchd, or a shell the session started) keeps it (#5003). The turn end is never refused. Leftovers are judged at session start only once
+session, is measured by its own processes instead: it has ended once nothing holds its output file or
+a log it writes to open and every process in the group is known to be the session's. A process there
+that could be the job's keeps it: one left to launchd, or one the session started that is not known
+to be older than the job, its `caffeinate` included (#5003). The turn end is never refused. Leftovers are judged at session start only once
 the Claude Code process that started them has gone (read from the job's process group, never from
 the registry), by one session at a time (a claim folder in `~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
@@ -21456,10 +21457,10 @@ from the in flight list sent with a subagent's stop and, for this conversation's
 status in its task notification (#1579): a job it lists or reports as completed, failed, killed or
 stopped, or one the stopping agent started that its own list leaves out, is one Claude Code has
 finished; a notification with no status (a Monitor event) says nothing of it. That word never ends a
-job, only the measure of its process group does; it changes how the job is named: one whose group
+job, only the measure of its processes does; it changes how the job is named: one whose group
 still runs is named as finished with a signal as the remedy, since TaskStop then answers "not
 running" or "No task found", and one whose group cannot be read is named as unreadable, never as
-running. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
+running. One in the session's own group is given no signal, only the warning never to kill it. The remedy is `kill -TERM -<group>` only when ps lists every process in the group as the
 job's own: one its exited shell left to launchd, or a child of one inside the group (#4791). The
 job's shell leads its group, so a group whose leader still runs, or that holds the Claude Code
 process, is someone else's and nothing in it is named. A group holding a process whose parent runs

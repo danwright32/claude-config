@@ -51,10 +51,10 @@ import Testing
     #expect(ContinuousClock.now - started < Self.slowRunnerCeiling)
     let grandchild = try #require(Int32(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
     var gone = false
-    while !gone && ContinuousClock.now - started < Self.slowRunnerCeiling {
+    repeat {
       gone = kill(grandchild, 0) != 0 && errno == ESRCH
       if !gone { try await Task.sleep(for: .milliseconds(50)) }
-    }
+    } while !gone && ContinuousClock.now - started < Self.slowRunnerCeiling
     #expect(gone, "the grandchild \(grandchild) outlived the time limit")
   }
 
