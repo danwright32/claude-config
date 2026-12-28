@@ -609,5 +609,21 @@ check "a title that could not be checked stops the draft, never passes unchecked
 check "and the message quotes the last line the check wrote, and only that line" \
   "$(grep -qF -- "$trouble_last" "$T/err" && ! grep -qF -- "$trouble_first" "$T/err" && echo ok || echo "stderr: $(cat "$T/err")")"
 
+pinned_step="$(tr '\n' ' ' < "$DIR/SKILL.md" | sed -n 's/.*one step titled "\([^"]*\)".*location "\([^"]*\)".*/\1|\2/p')"
+step_title="${pinned_step%%|*}"
+step_place="${pinned_step#*|}"
+same_step() { # same_step <session name> <session name>   whether the card reads the two sessions' goal steps as one
+  STEPOWNER="$DIR/../../mods/manual-steps/hooks/mod-kit/stepowner.ts" PLACE="$step_place" \
+    node --no-warnings --input-type=module -e '
+      const { sameStep } = await import("file://" + process.env.STEPOWNER)
+      const [a, b] = process.argv.slice(1).map(title => ({ title, location: process.env.PLACE }))
+      console.log(sameStep(a, b))
+    ' "${step_title//<session name>/$1}" "${step_title//<session name>/$2}" 2>&1
+}
+got="$(same_step 'Rail work' 'Rail work')"
+check "one session's goal step pinned again is the same step on the card" "$([[ -n "$step_title" && "$got" == true ]] && echo ok || echo "title: $step_title, got: $got")"
+got="$(same_step 'Rail work' 'Booking fixes')"
+check "two sessions' goal steps are two steps on the card, so each can pin its own" "$([[ -n "$step_title" && "$got" == false ]] && echo ok || echo "title: $step_title, got: $got")"
+
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

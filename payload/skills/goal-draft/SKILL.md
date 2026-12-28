@@ -106,9 +106,16 @@ Its exit code says what happened, and only 0 means a line was copied:
 ### 4. Pin it and say it
 
 Pin the line on the steps card with `mcp__manual-steps__steps`: one step titled "Set tonight's goal
-for this session", `checked: not-done`, location "paste it where you type your messages to me",
+for <session name>", `checked: not-done`, location "paste it where you type your messages to me",
 clicks `["Paste the line and press Return"]`, and the whole `/goal ...` line as its value. Pinning
 replaces the session's card, so carry over every step still open on it.
+
+`<session name>` is this session's own name, on the first line `ListAgents` prints ("This session is
+<name> [aad18f]"), written without the brackets and what is in them. The card reads the same title
+at the same place as one step, so with one title for every session a second session could not pin its
+goal on the same night (claude-config#5743). Where `ListAgents` cannot be called, gives no name, or
+lists another session under the same name, write "session " and the first 8 characters of this
+session's id instead, which is the name of its notes folder.
 
 Then reply with the line in one code block, say it is on the clipboard and the steps card, and list
 any item the script left out with why.
