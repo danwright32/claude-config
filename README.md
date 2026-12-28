@@ -14118,9 +14118,13 @@ it when it would have asked:
 | `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
-A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
-no safety control, the job is neither a visual design nor a message to other people, and nothing in it
-says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+A version can be undone where it takes away nothing the other version keeps (with no second version,
+nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
+job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
+both versions take away. A Slack alert has been settled since 2026-12-27 (#5884), because Dan sees its
+wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
@@ -17648,7 +17652,16 @@ everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for
 runner counts and prints under the suite's line in its report (#1444). The SwiftUI one also says UNMEASURED, not FAIL, on a Mac
 whose toolchain is the command line tools alone, which have no XCTest: `score/swift-xctest.sh` reads
 that from the `swift test` attempt itself and still fails on any other compile error
-(claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
+(claude-config#1400, tested by `test-swift-xctest.sh`). The capture refuses a picture whose size is
+no whole multiple of the window's points, so no score is ever recorded from one. It then pictures a
+plain window of its own, one flat color with no view in it. Where that is no whole multiple either,
+the display is the reason: this suite and `tests/test-account-limits-design-score.sh` say so on that
+same `SUITE-PART-UNMEASURED` line and pass the rest. Where the plain window's picture is a whole
+multiple the fault is the capture's, and the suites fail (claude-config#5893). Both messages give
+the two windows' sizes in points and pixels and every display's size and scale; the scale a display
+reports decides nothing. `PROOF_PLAIN_WINDOW=broken` before the first suite, or
+`DESIGN_SCORE_PROOF_PLAIN_WINDOW=broken` before the second, shows what each says there, without
+touching the display. It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
 chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
 on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
@@ -21993,7 +22006,23 @@ is on the commit he chose at (#4197): the box reads scope modes' record of that 
 mod-kit's one rule for it (`hooks/leftasis.ts`, copied byte for byte into both mods, the rule
 winding down counts the pull request settled by; `tests/test-goal-box-left-open-record.sh` holds the
 box's reading to scope modes' own record). The refusal for any other open pull request names that
-tool as a way through, and the close this session card still waits on every open one. A merge the
+tool as a way through, and the close this session card still waits on every open one. A repository
+GitHub cannot find as every account gh lists, each of them asked, holds neither the box nor the card
+(#5882): GitHub gives that one answer for a repository that does not exist and for a private one no
+signed in account can see, and nothing a session does changes either, so its pull requests are not
+counted as open. The box says which ones in one line when it shows, to Dan and to the session,
+without claiming which of the two it is, and the card keeps the same line as a note in its reasons
+file. Any other failure still holds both, saying why: no network, a time out, the GitHub allowance
+floor's stop, or one account that cannot find the repository while another fails another way. So
+does an account that could not be asked, because gh could not read its token or gave none, and a
+list of accounts that could not be read or names none: mod-kit's `askAnyAccount` says which
+accounts it listed and which it asked, and the hold names the one left out. Such a record need not
+be the session's own work: Claude Code writes a `pr-link` record when a command whose text names a
+`gh pr` command prints a pull request's link, a subagent's command included, so a search through the
+tests for `gh pr ready` that printed a made up link (`other/x#5`) put one in the transcript
+(measured 2026-12-28 in one session's subagent records: of 71 results that printed one of two made
+up links, a record followed each of the 3 whose command named a `gh pr` command and none of the
+other 68). A merge the
 helper made in the background, which is it live's record calls waiting until a turn end asks GitHub
 again, is asked again by the box itself with `gh pr view <pr> --json number,state,mergedAt,url`,
 through mod-kit's one check of whether a pull request merged, the one is it live's turn end asks

@@ -164,11 +164,16 @@ row("R1 the flattened form: its body's command is a record of its own",
 records, _ = sw._records("cd /opt/x && bash <<'EOF'\n%s\nEOF" % W, "", 0)
 dirs = [d for d, t, _, _, _, _, _ in records if t.strip() == W]
 row("R1 the body's commands run where the shell does", "" if dirs == ["/opt/x"] else "their directories were %r" % (dirs,))
-# The read mode, which every hook written in bash asks, prints the same records.
 p = subprocess.run([sys.executable, "-B", sw_path, "read"], input=("bash <<'EOF'\n%s\nEOF" % W).encode(),
                    stdout=subprocess.PIPE, timeout=30)
 texts = [rec.split("\x1c")[1].strip() for rec in p.stdout.decode().split("\x1e") if rec]
 row("R1 the read mode prints the body's command", "" if texts == ["bash <<'EOF'", W] and p.returncode == 0
+    else "it printed %r and exited %d" % (texts, p.returncode))
+p = subprocess.run([sys.executable, "-B", sw_path, "read-lists", "0", "0", "bytes"],
+                   input=("bash <<'EOF'\n%s\nEOF" % W).encode(), stdout=subprocess.PIPE, timeout=30)
+blocks = [block.split("\x1e") for block in p.stdout.decode().split("\x1c")]
+texts = [t.strip() for t in blocks[2][:int(blocks[0][1])]] if blocks[0][0] == "lists" else blocks[0]
+row("R1 the read-lists mode prints the body's command", "" if texts == ["bash <<'EOF'", W] and p.returncode == 0
     else "it printed %r and exited %d" % (texts, p.returncode))
 
 # ---- R3: a heredoc no shell reads as commands ----

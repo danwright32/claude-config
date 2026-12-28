@@ -7,7 +7,7 @@ import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown
 import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { writtenLater } from './kept-values.ts'
 import { errorText } from './mod-kit/skew.ts'
-import { byStanding, settledPick, standingFor, standingSince, whoChose, type ByStanding } from './standing-answers.ts'
+import { SENT_TO, byStanding, settledPick, standingFor, standingSince, whoChose, type ByStanding, type SentTo } from './standing-answers.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { readStored1, type Stored1 } from './offer-format-1.ts'
 import { readStored2, type Stored2 } from './offer-format-2.ts'
@@ -97,6 +97,11 @@ export const OFFER_SCHEMA = {
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work this job is.' },
     whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
+    sentTo: {
+      type: 'string',
+      enum: [...SENT_TO],
+      description: 'Where messages the job sends go, needed with whatItIsFor alert or automated message and left out where the job sends none: "our own Slack" where every message either version sends is posted in our own Slack and nowhere else, and "anywhere else" where any of it goes to a customer or by email, text, letter, push, page, phone call or another app. It is kept beside the offer, never in it.',
+    },
     replaces: words(
       'Only where this is a job offered again: the id of the earlier offer of this session whose bigger version Dan picked and under which nothing was claimed or dispatched. It is kept beside the offer, never in it, and an id that names no such pick is refused.',
     ),
@@ -154,7 +159,7 @@ export const OFFER_DESCRIPTION =
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, takes nothing away, touches no safety control and is neither a visual design nor a message to people), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
+  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor a job that sends a message anywhere but our own Slack), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
   'Everywhere else only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again. ' +
   'Where the job was offered before in this session, Dan picked its bigger version and nothing was built under that pick, say so with replaces: once he answers this offer, that earlier pick no longer counts as one still to be built. Where he wants the version his standing answer did not take, send the offer again with replaces naming it, whichever version was taken.'
 
@@ -183,6 +188,11 @@ const refusal = (problems: readonly string[]): string =>
 export const offerProblem = (input: unknown): string | undefined => {
   const { offer, problems } = read(input)
   return offer !== undefined ? undefined : refusal(problems)
+}
+
+export const refusalWith = (problem: string, input: unknown): string => {
+  const { offer, problems } = read(input)
+  return refusal(offer === undefined ? [problem, ...problems] : [problem])
 }
 
 /** The offer an input holds, its texts trimmed. Throws, in offerProblem's words, where the input is none. */
@@ -948,17 +958,21 @@ export async function offerId($: EngineInterface, callId: unknown): Promise<stri
  */
 export type Taken = { deny: string } | { stored: string; ask: string; unkept?: string }
 
+const goneEitherWay = (s: Stored): string[] => ('bigger' in s.offer ? s.offer[s.picked?.picked === 'bigger' ? 'bigger' : 'asked'].removes : [])
+
 const settledLine = (s: Stored): string => {
   const offer = s.offer
   const end = `Offer ${s.id}.`
   const of = 'subject' in offer ? ` of ${bare(offer.subject)}` : ''
   if (!('bigger' in offer)) return `Decided for you under your standing answer: no bigger version is worth offering, so the version you asked for is built. ${bare(offer.asked.what)}. Say so to have a bigger version looked for. ${end}`
   const [name, what, other] = s.picked?.picked === 'bigger' ? ['the bigger version', offer.bigger.what, 'the version you asked for'] : ['the version you asked for', offer.asked.what, 'the bigger version']
-  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}. Say so to have ${other} instead. ${end}`
+  const gone = goneEitherWay(s)
+  const lost = gone.length === 0 ? '' : ` Both versions take away: ${gone.map(bare).join('; ')}.`
+  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}.${lost} Say so to have ${other} instead. ${end}`
 }
 
-async function settledFor($: EngineInterface, id: string, offer: Offer, agent: string | null): Promise<Taken | undefined> {
-  const picked = settledPick(offer)
+async function settledFor($: EngineInterface, id: string, offer: Offer, agent: string | null, sentTo?: SentTo): Promise<Taken | undefined> {
+  const picked = settledPick(offer, sentTo)
   const standing = picked === undefined ? undefined : await standingFor($, 'versions')
   if (picked === undefined || standing === undefined) return undefined
   const held = await step($, `record what Dan's standing answer chose on offer ${id}`, 'he is asked instead', () => answerHeld($, id, offer, picked, 'while his standing answer was being recorded', undefined, byStanding(standing)))
@@ -966,7 +980,7 @@ async function settledFor($: EngineInterface, id: string, offer: Offer, agent: s
   const { kept, stood } = held.value
   if (!stood) await decisionLine($, kept)
   await step($, `show Dan what was decided for him on offer ${id}`, 'the pick stands, and he was not shown the line', async () => $.ui.log(settledLine(kept)))
-  const listed = `List it under "Decided for you" in your reply, with the version not taken. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
+  const listed = `List it under "Decided for you" in your reply, with the version not taken${goneEitherWay(kept).length === 0 ? '' : ' and what both versions take away'}. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
   return {
     stored: `Offer ${id} is stored, and Dan is not asked.`,
     ask:
@@ -981,7 +995,7 @@ async function settledFor($: EngineInterface, id: string, offer: Offer, agent: s
  * pick this one is made in place of, already checked by the caller: its record is kept once the
  * offer is stored, and the decisions line lists the pick only where that record was kept.
  */
-export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string): Promise<Taken> {
+export async function takeOffer($: EngineInterface, input: Record<string, unknown>, id: string, agent: string | null, replaces?: string, sentTo?: SentTo): Promise<Taken> {
   // Refused at the first step that can answer, before anything is stored.
   const problem = offerProblem(input)
   const unreadable = problem === undefined ? pickerFault(readOffer(input)) : undefined
@@ -1051,12 +1065,12 @@ export async function takeOffer($: EngineInterface, input: Record<string, unknow
     $,
     DECISIONS,
     'offered',
-    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
+    { offer: id, agent, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(sentTo === undefined ? {} : { sentTo }), recommended: recommendedOf(offer), shown: SHOWN_PICKER, fields: offer, rows: pickerRows(picker), ...replacedSaid(replaced) },
     `write the decisions line for offer ${id}`,
     `the offer stands in the guard's store and is missing from ${DECISIONS}`,
   )
   if (replaces === undefined && !openElsewhere) {
-    const settled = await settledFor($, id, offer, agent)
+    const settled = await settledFor($, id, offer, agent, sentTo)
     if (settled !== undefined) return settled
   }
   const call = JSON.stringify(askInput(id, picker))
