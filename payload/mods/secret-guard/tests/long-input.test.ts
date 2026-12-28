@@ -51,4 +51,19 @@ describe('a long command is read once, so this file ends (lessons review, L1047)
     expect(blockedCommand(asked, typed)).toBeUndefined()
     expect(blockedCommand([...asked, { words: ['2>&1'], behind: ['env'] }], `${typed}env 2>&1`)).toBe('every environment variable')
   })
+  test('a node text of placeholders inside placeholders', () => {
+    const deep = '`' + '${'.repeat(100_000) + 'process.env' + '}'.repeat(100_000) + '`'
+    expect(blockedCommand([node(`console.log(${deep})`)], '')).toBe('every environment variable')
+    expect(blockedCommand([node('console.log(`' + '${'.repeat(200_000) + '`)')], '')).toBeUndefined()
+  })
+  test('a grep handed many patterns inside a block fed the file', () => {
+    const patterns = Array.from({ length: 100_000 }, () => ['-e', 'KEY']).flat()
+    expect(blockedCommand([['grep', ...patterns], ['}', '<', '.env']], '')).toBe('the secrets in .env')
+    expect(blockedCommand([['grep', ...patterns, 'notes.txt'], ['}', '<', '.env']], '')).toBeUndefined()
+  })
+  test('python code of many copies of the environment, none walked', () => {
+    const code = 'import os\n' + 'e = dict(os.environ, A="1"\n'.repeat(60_000) + 'print("done")'
+    expect(blockedCommand([python(code)], '')).toBeUndefined()
+    expect(blockedCommand([python(code + '\nfor k, v in dict(os.environ).items(): print(k, v)')], '')).toBe('every environment variable')
+  })
 })

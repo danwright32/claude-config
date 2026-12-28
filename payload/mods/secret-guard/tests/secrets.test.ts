@@ -956,6 +956,166 @@ describe('a quoted pattern that names no file, and code that only counts the fil
   }
 })
 
+describe('a reader in a block fed the file whose options take a value (claude-config#5412)', () => {
+  const fed = (...inside: (string[] | Read)[]): (string[] | Read)[] => [...inside, ['}', '<', '.env']]
+  const printed: [string, (string[] | Read)[], string][] = [
+    ['a grep handed its pattern by -e', fed(['grep', '-e', 'KEY']), '{ grep -e KEY; } < .env'],
+    ['a grep told how many lines to stop after', fed(['grep', '-m', '1', 'KEY']), '{ grep -m 1 KEY; } < .env'],
+    ['a sed handed its program by -e', fed(['sed', '-n', '-e', 'p']), '{ sed -n -e p; } < .env'],
+    ['an awk told its field separator', fed(['awk', '-F', '=', '{print $2}']), "{ awk -F = '{print $2}'; } < .env"],
+    ['a grep told how many lines to show after a match', fed(['grep', '-A', '2', 'KEY']), '{ grep -A 2 KEY; } < .env'],
+    ['a grep told how many lines to show around a match', fed(['grep', '-B', '2', '-C', '1', 'KEY']), '{ grep -B 2 -C 1 KEY; } < .env'],
+    ['a grep told where to stop by a long option', fed(['grep', '--max-count', '1', 'KEY']), '{ grep --max-count 1 KEY; } < .env'],
+    ['a grep whose -e ends a cluster', fed(['grep', '-ie', 'KEY']), '{ grep -ie KEY; } < .env'],
+    ['an rg handed its pattern by -e', fed(['rg', '-e', 'KEY']), '{ rg -e KEY; } < .env'],
+    ['an rg told how many lines to stop after', fed(['rg', '-m', '1', 'KEY']), '{ rg -m 1 KEY; } < .env'],
+    ['an awk handed a variable by -v', fed(['awk', '-v', 'n=2', '{print $n}']), "{ awk -v n=2 '{print $n}'; } < .env"],
+    ['an awk handed a variable after its program', fed(['awk', '{print $n}', 'n=2']), "{ awk '{print $n}' n=2; } < .env"],
+    ['a sed handed two programs by -e', fed(['sed', '-n', '-e', '1p', '-e', '2p']), '{ sed -n -e 1p -e 2p; } < .env'],
+    ['a jq handed a named value', fed({ words: ['jq', '--arg', 'a', 'b', '-R', '.'], literal: [false, false, false, false, false, true] }), "{ jq --arg a b -R '.'; } < .env"],
+    ['a jq told to set its exit code', fed({ words: ['jq', '-e', '-R', '.'], literal: [false, false, false, true] }), "{ jq -e -R '.'; } < .env"],
+    ['a cut whose delimiter is a letter', fed(['cut', '-d', 'a', '-f', '1']), '{ cut -d a -f 1; } < .env'],
+    ['a sort whose key holds a letter', fed(['sort', '-k', '1n']), '{ sort -k 1n; } < .env'],
+    ['an nl told which lines to number', fed(['nl', '-b', 'a']), '{ nl -b a; } < .env'],
+    ['an od told its formats', fed(['od', '-A', 'x', '-t', 'x1']), '{ od -A x -t x1; } < .env'],
+    ['a perl that reads each line and prints it', fed(['perl', '-ne', 'print']), '{ perl -ne print; } < .env'],
+    ['a ruby that reads each line and prints it', fed(['ruby', '-ne', 'puts $_']), "{ ruby -ne 'puts $_'; } < .env"],
+    ['a perl whose program reads its input', fed(['perl', '-e', 'print <STDIN>']), "{ perl -e 'print <STDIN>'; } < .env"],
+    ['a cat handed its input by name', fed(['cat', '/dev/stdin']), '{ cat /dev/stdin; } < .env'],
+    ['a cat handed its input as a dash beside another file', fed(['cat', '-', 'notes.txt']), '{ cat - notes.txt; } < .env'],
+    ['a grep handed its input by name', fed(['grep', 'KEY', '/dev/stdin']), '{ grep KEY /dev/stdin; } < .env'],
+    ['a tee', fed(['tee']), '{ tee; } < .env'],
+    ['a tee that also keeps a copy', fed(['tee', 'copy.txt']), '{ tee copy.txt; } < .env'],
+    ['a dd', fed(['dd']), '{ dd; } < .env'],
+    ['a dd told its block size', fed(['dd', 'bs=1k']), '{ dd bs=1k; } < .env'],
+    ['a grep told where to stop inside a loop fed the file', [['true'], ['grep', '-m', '1', 'KEY'], ['break'], ['done', '<', '.env']], 'while true; do grep -m 1 KEY; break; done < .env'],
+    ['a sed handed its program by -e inside an if fed the file', [['true'], ['sed', '-n', '-e', 'p'], ['fi', '<', '.env']], 'if true; then sed -n -e p; fi < .env'],
+    ['a counting grep handed its pattern by -e, as when it names the file', fed(['grep', '-c', '-e', 'KEY']), '{ grep -c -e KEY; } < .env'],
+    ['a cat whose errors alone are sent to nowhere', fed(['cat', '2>', '/dev/null']), '{ cat 2> /dev/null; } < .env'],
+    ['a cat sent to nowhere and then to the terminal', fed(['cat', '>', '/dev/null', '>', '/dev/tty']), '{ cat > /dev/null > /dev/tty; } < .env'],
+    ['a tee fed the file', [['tee', '<', '.env']], 'tee < .env'],
+    ['a tee fed the file that names the terminal', [['tee', '/dev/tty', '<', '.env']], 'tee /dev/tty < .env'],
+    ['a dd fed the file', [['dd', '<', '.env']], 'dd < .env'],
+  ]
+  for (const [name, cmds, raw] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBe(ENV_FILE)
+    })
+  }
+
+  const allowed: [string, (string[] | Read)[], string][] = [
+    ['a grep handed its pattern by -e and a file of its own', fed(['grep', '-e', 'KEY', 'notes.txt']), '{ grep -e KEY notes.txt; } < .env'],
+    ['a grep told where to stop and a file of its own', fed(['grep', '-m', '1', 'KEY', 'notes.txt']), '{ grep -m 1 KEY notes.txt; } < .env'],
+    ['a sed handed its program by -e and a file of its own', fed(['sed', '-n', '-e', 'p', 'notes.txt']), '{ sed -n -e p notes.txt; } < .env'],
+    ['an awk told its field separator and a file of its own', fed(['awk', '-F', '=', '{print $2}', 'notes.txt']), "{ awk -F = '{print $2}' notes.txt; } < .env"],
+    ['a cat whose output is sent to nowhere', fed(['cat', '>', '/dev/null']), '{ cat > /dev/null; } < .env'],
+    ['a grep handed its pattern by -e whose output is sent to a file', fed(['grep', '-e', 'KEY', '>', 'out.txt']), '{ grep -e KEY > out.txt; } < .env'],
+    ['a loop that looks each name up in another file', [['read', '-r', 'k'], ['grep', '-n', '-e', '$k', 'README.md'], ['done', '<', '.env']], 'while read -r k; do grep -n -e "$k" README.md; done < .env'],
+    ['a loop that looks each name up in a folder of one kind of file', [['read', '-r', 'k'], ['grep', '-rn', '--include', '*.ts', '$k', 'src'], ['done', '<', '.env']], 'while read -r k; do grep -rn --include \'*.ts\' "$k" src; done < .env'],
+    ['a loop that reads the names in another file with awk', [['read', '-r', 'l'], ['awk', '-F', '=', '{print $1}', 'names.txt'], ['done', '<', '.env']], "while read -r l; do awk -F = '{print $1}' names.txt; done < .env"],
+    ['a head of another file', fed(['head', '-n', '3', 'notes.txt']), '{ head -n 3 notes.txt; } < .env'],
+    ['a cut of another file', fed(['cut', '-d', '=', '-f', '1', 'names.txt']), '{ cut -d = -f 1 names.txt; } < .env'],
+    ['a jq handed a named value and a file of its own', fed({ words: ['jq', '-r', '--arg', 'k', 'v', '.name', 'package.json'], literal: [false, false, false, false, false, true, false] }), "{ jq -r --arg k v '.name' package.json; } < .env"],
+    ['a sort told to write a file', fed(['sort', '-o', 'sorted.txt']), '{ sort -o sorted.txt; } < .env'],
+    ['a dd told to write a file', fed(['dd', 'of=copy.env']), '{ dd of=copy.env; } < .env'],
+    ['a dd told to read another file', fed(['dd', 'if=notes.txt']), '{ dd if=notes.txt; } < .env'],
+    ['a base64 told to read another file', fed(['base64', '-i', 'notes.txt']), '{ base64 -i notes.txt; } < .env'],
+    ['a tee whose own output is sent to nowhere', fed(['tee', 'copy.txt', '>', '/dev/null']), '{ tee copy.txt > /dev/null; } < .env'],
+    ['a perl that prints a fixed word', fed(['perl', '-e', 'print "x"']), "{ perl -e 'print \"x\"'; } < .env"],
+    ['a perl handed a script of its own', fed(['perl', 'script.pl']), '{ perl script.pl; } < .env'],
+    ['a tee fed the file whose own output is sent to nowhere', [['tee', 'copy.env', '<', '.env', '>', '/dev/null']], 'tee copy.env < .env > /dev/null'],
+    ['a dd fed the file and told to write a file', [['dd', 'of=copy.env', '<', '.env']], 'dd of=copy.env < .env'],
+    ['a dd fed the file whose output is sent to a file', [['dd', '<', '.env', '>', 'copy.txt']], 'dd < .env > copy.txt'],
+    ['a grep handed its pattern by -e in a block fed another file', [['grep', '-e', 'KEY'], ['}', '<', 'notes.txt']], '{ grep -e KEY; } < notes.txt'],
+  ]
+  for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+})
+
+describe('a walk over a copy of the environment (claude-config#4762)', () => {
+  const printed: [string, Read][] = [
+    ['python walking the pairs of a dict made of it', python('import os\nfor k, v in dict(os.environ).items(): print(k, v)')],
+    ['python walking the pairs of its copy', python('import os\nfor k, v in os.environ.copy().items(): print(k, v)')],
+    ['python walking the values of a dict made of it', python('import os\nfor v in dict(os.environ).values(): print(v)')],
+    ['python walking the pairs of it spread into a dict', python('import os\nfor k, v in {**os.environ}.items(): print(k, v)')],
+    ['python walking the sorted pairs of a dict made of it', python('import os\nfor k, v in sorted(dict(os.environ).items()): print(k, v)')],
+    ['python walking the pairs of a dict made of it and one more name', python('import os\nfor k, v in dict(os.environ, CI="1").items(): print(k, v)')],
+    ['python walking the pairs of an ordered dict made of it', python('import os, collections\nfor k, v in collections.OrderedDict(os.environ).items(): print(k, v)')],
+    ['python walking the pairs of a dict made of its copy', python('import os\nfor k, v in dict(os.environ.copy()).items(): print(k + "=" + v)')],
+    ['node walking the pairs of it spread into an object', node('Object.entries({ ...process.env }).forEach(([k, v]) => console.log(k, v))')],
+    ['node walking the values of it spread into an object', node('Object.values({ ...process.env }).forEach(v => console.log(v))')],
+    ['node walking the pairs of it spread beside one more name', node('Object.entries({...process.env, CI: "1"}).forEach(([k, v]) => console.log(k, v))')],
+    ['node walking the pairs of it assigned onto an empty object', node('Object.entries(Object.assign({}, process.env)).forEach(([k, v]) => console.log(k, v))')],
+    ['node walking the pairs of its structured clone', node('Object.entries(structuredClone(process.env)).forEach(([k, v]) => console.log(k, v))')],
+    ['node walking the pairs of it written out and read back', node('Object.entries(JSON.parse(JSON.stringify(process.env))).forEach(([k, v]) => console.log(k, v))')],
+    ['node looping over the pairs of it spread into an object', node('for (const [k, v] of Object.entries({ ...process.env })) console.log(k, v)')],
+  ]
+  for (const [name, cmd] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand([cmd], '')).toBe(EVERY)
+    })
+  }
+
+  const allowed: [string, Read][] = [
+    ['python handing a dict made of it to a child and printing a fixed word', python('import os, subprocess\nsubprocess.run(["make"], env=dict(os.environ))\nprint("done")')],
+    ['python handing its copy to a child and printing the exit code', python('import os, subprocess\ne = os.environ.copy()\ne["CI"] = "1"\nr = subprocess.run(["make"], env=e)\nprint(r.returncode)')],
+    ['python printing the names of a dict made of it', python('import os\nfor k in dict(os.environ): print(k)')],
+    ['python printing the names of its copy', python('import os\nfor k in os.environ.copy().keys(): print(k)')],
+    ['python walking the pairs of one variable read as JSON', python('import os, json\nfor k, v in json.loads(os.environ["APP_CONFIG"]).items(): print(k)')],
+    ['node printing the names of it spread into an object', node('Object.keys({ ...process.env }).forEach(k => console.log(k))')],
+    ['node handing it spread into an object to a child and printing the exit code', node('const r = require("child_process").spawnSync("make", [], { env: { ...process.env, CI: "1" } }); console.log(r.status)')],
+    ['node walking the pairs of one variable read as JSON', node('Object.entries(JSON.parse(process.env.APP_CONFIG)).forEach(([k]) => console.log(k))')],
+  ]
+  for (const [name, cmd] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand([cmd], '')).toBeUndefined()
+    })
+  }
+})
+
+describe('what the last lessons review found (claude-config#5412, #4762)', () => {
+  const printed: [string, Read, string][] = [
+    ['python writing the file to the bytes of standard output', python('import sys; sys.stdout.buffer.write(open(".env","rb").read())'), ENV_FILE],
+    ['python writing the lines of the file to the bytes of standard output', python('import sys; sys.stdout.buffer.writelines(open(".env","rb"))'), ENV_FILE],
+    ['python copying the file onto the bytes of standard output', python('import shutil, sys; shutil.copyfileobj(open(".env","rb"), sys.stdout.buffer)'), ENV_FILE],
+    ['python writing the environment to the bytes of standard output', python('import sys, os; sys.stdout.buffer.write(repr(os.environ).encode())'), EVERY],
+    ['jq giving a default for a secret read through a pipe', jq('env | .DEMO_TOKEN // "none"'), 'DEMO_TOKEN'],
+    ['jq giving another reading of env as the default', jq('env | .HOME // .'), EVERY],
+    ['node printing a secret read through an optional chain', node('console.log(process.env?.DEMO_TOKEN)'), 'DEMO_TOKEN'],
+    ['node printing a secret read by its quoted name through an optional chain', node('console.log(process.env?.["DEMO_TOKEN"])'), 'DEMO_TOKEN'],
+    ['python printing the count of the file and then the file in one text', python('s = open(".env").read()\nprint(f"{len(s)} {s}")'), ENV_FILE],
+    ['python printing the count of the file and then the file by a format', python('s = open(".env").read()\nprint("%d %s" % (len(s), s))'), ENV_FILE],
+    ['node printing the length of the file and then the file in one text', node('const s = require("fs").readFileSync(".env", "utf8"); console.log(`${s.length} ${s}`)'), ENV_FILE],
+    ['node -p giving the file after its length', node('const s = require("fs").readFileSync(".env", "utf8"); s.length; s', '-p'), ENV_FILE],
+    ['node printing the environment from code that holds braces inside a text', node('console.log(`${JSON.stringify(process.env, (k, v) => { return v })}`)'), EVERY],
+    ['python printing the environment from code that holds braces inside a text', python('import os, json\nprint(f"{json.dumps({**os.environ})}")'), EVERY],
+  ]
+  for (const [name, cmd, what] of printed) {
+    test(`refuses ${name}`, () => {
+      expect(blockedCommand([cmd], '')).toBe(what)
+    })
+  }
+
+  const allowed: [string, Read][] = [
+    ['python writing a fixed word to the bytes of standard output after reading the file', python('import sys\ns = open(".env").read()\nsys.stdout.buffer.write(b"done")')],
+    ['jq giving a default for an ordinary variable read through a pipe', jq('env | .HOME // "none"')],
+    ['node printing an ordinary variable read through an optional chain', node('console.log(process.env?.HOME)')],
+    ['node printing the length of a secret read through an optional chain', node('console.log(process.env?.DEMO_TOKEN?.length)')],
+    ['python printing the count of the file inside a text', python('s = open(".env").read()\nprint(f"{len(s)} characters")')],
+    ['python printing the count of the file by a format', python('s = open(".env").read()\nprint("%d lines" % len(s))')],
+    ['node printing the length of the file inside a text', node('const s = require("fs").readFileSync(".env", "utf8"); console.log(`${s.length} chars`)')],
+    ['node -p giving how many lines the file has', node('require("fs").readFileSync(".env","utf8").split("\\n").length', '-p')],
+  ]
+  for (const [name, cmd] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand([cmd], '')).toBeUndefined()
+    })
+  }
+})
+
 describe('what to run instead', () => {
   test('a refusal of the whole environment names the names only forms', () => {
     expect(commandRefusal(EVERY)).toBe(

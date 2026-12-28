@@ -128,13 +128,6 @@ export const findKnownSecret = (text: string, values: readonly string[]): boolea
   return hasShape(text) || hasShape(safeDecode(text))
 }
 
-// ---- commands that print a secret ----
-//
-// The command is read by mod-kit's one shared reader ($.modkit.pipeline): each simple command as
-// its words, quotes removed, sudo and env looked past, a shell's -c read as what it runs (L613).
-// This judges what it hands back. The gh token check alone reads the command as written, because
-// whether the token was captured into a variable is a property of how the command is spelled.
-
 /** One simple command as mod-kit's reader gives it: its words, and the marks this guard reads. */
 export type Read = { words: string[]; pipedFrom?: string[]; substitution?: true; behind?: string[]; env?: string[]; unread?: string; literal?: boolean[]; unexpanded?: boolean[]; language?: string; program?: { text: string; stdin?: true } | { unreadable: string }; heredocs?: unknown[] }
 
@@ -474,14 +467,115 @@ const JQ_GIVEN_NO_INPUT = /^(?:--null-input|-[A-Za-z]*n[A-Za-z]*)$/
 const JQ_READS_INPUT_ITSELF = /\binputs?\b/
 const jqLeavesItsInput = (words: string[]): boolean =>
   words.some(word => JQ_GIVEN_NO_INPUT.test(word)) && !JQ_READS_INPUT_ITSELF.test(jqFilter(words.slice(1)) ?? 'input')
+type ValueOptions = { short: string; long: string[]; program?: string[]; two?: string[]; restOfWord?: string }
+const GREP_VALUES: ValueOptions = {
+  short: 'efmABCdD',
+  long: ['regexp', 'file', 'max-count', 'after-context', 'before-context', 'context', 'include', 'exclude', 'exclude-dir', 'exclude-from', 'label', 'devices', 'directories', 'binary-files'],
+  program: ['e', 'f', 'regexp', 'file'],
+}
+const TAB_VALUES: ValueOptions = { short: 't', long: ['tabs'] }
+const SCRIPT_VALUES: ValueOptions = { short: 'eEIrC', long: [], program: ['e', 'E'], restOfWord: 'MmFxi' }
+const VALUE_OPTIONS: Record<string, ValueOptions> = {
+  grep: GREP_VALUES,
+  egrep: GREP_VALUES,
+  fgrep: GREP_VALUES,
+  rg: {
+    short: 'efmABCgtTjMErd',
+    long: [
+      'regexp', 'file', 'max-count', 'after-context', 'before-context', 'context', 'glob', 'iglob', 'type', 'type-not', 'type-add', 'type-clear',
+      'threads', 'max-columns', 'encoding', 'replace', 'max-depth', 'sort', 'sortr', 'color', 'colors', 'engine', 'pre', 'pre-glob', 'max-filesize',
+      'ignore-file', 'path-separator', 'context-separator', 'field-match-separator', 'field-context-separator', 'dfa-size-limit', 'regex-size-limit',
+    ],
+    program: ['e', 'f', 'regexp', 'file'],
+  },
+  sed: { short: 'efl', long: ['expression', 'file', 'line-length'], program: ['e', 'f', 'expression', 'file'] },
+  awk: { short: 'Fvfeil', long: ['field-separator', 'assign', 'file', 'source', 'include', 'load'], program: ['f', 'e', 'file', 'source'] },
+  jq: { short: 'fL', long: ['from-file', 'indent', 'library-path', 'arg', 'argjson', 'slurpfile', 'rawfile'], program: ['f', 'from-file'], two: ['arg', 'argjson', 'slurpfile', 'rawfile'] },
+  head: { short: 'nc', long: ['lines', 'bytes'] },
+  tail: { short: 'nc', long: ['lines', 'bytes'] },
+  cut: { short: 'dfbc', long: ['delimiter', 'fields', 'bytes', 'characters', 'output-delimiter'] },
+  sort: { short: 'tkST', long: ['field-separator', 'key', 'buffer-size', 'temporary-directory', 'parallel', 'batch-size', 'compress-program'] },
+  uniq: { short: 'fsw', long: ['skip-fields', 'skip-chars', 'check-chars'] },
+  column: { short: 'sco', long: ['separator', 'output-separator', 'output-width'] },
+  paste: { short: 'd', long: ['delimiters'] },
+  nl: {
+    short: 'bdfhilnsvw',
+    long: ['body-numbering', 'section-delimiter', 'footer-numbering', 'header-numbering', 'line-increment', 'join-blank-lines', 'number-format', 'number-separator', 'starting-line-number', 'number-width'],
+  },
+  od: { short: 'AjNt', long: ['address-radix', 'skip-bytes', 'read-bytes', 'format', 'endian'] },
+  fold: { short: 'w', long: ['width'] },
+  fmt: { short: 'wpg', long: ['width', 'prefix', 'goal'] },
+  expand: TAB_VALUES,
+  unexpand: TAB_VALUES,
+  base64: { short: 'wb', long: ['wrap', 'break'] },
+  base32: { short: 'w', long: ['wrap'] },
+  perl: SCRIPT_VALUES,
+  ruby: SCRIPT_VALUES,
+}
+const RUNS_A_SCRIPT = new Set(['perl', 'ruby'])
+const READS_EVERY_LINE = /^-[A-Za-z0-9]*[np]/
+const SCRIPT_READS_ITS_INPUT = /STDIN|<>|ARGF|\$<|\bgets\b|\breadlines?\b/i
+const NAMES_ITS_STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/
+const AWK_SETS_A_VARIABLE = /^[A-Za-z_]\w*=/
+type Operands = { operands: string[]; programs: string[]; options: string[] }
+const valueLetterOf = (cluster: string, takes: ValueOptions): string | undefined => {
+  for (const letter of cluster) {
+    if (takes.restOfWord?.includes(letter)) return undefined
+    if (takes.short.includes(letter)) return letter
+  }
+  return undefined
+}
+const operandsOf = (head: string, words: string[]): Operands => {
+  const takes = VALUE_OPTIONS[head]
+  const operands: string[] = []
+  const programs: string[] = []
+  const options: string[] = []
+  for (let at = 1; at < words.length; at++) {
+    const word = words[at] ?? ''
+    if (word === '--') {
+      operands.push(...words.slice(at + 1))
+      break
+    }
+    if (word === '-' || !word.startsWith('-')) {
+      operands.push(word)
+      continue
+    }
+    options.push(word)
+    const long = /^--([^=]+)(=?)/.exec(word)
+    const name = !takes ? undefined : long ? long[1] : valueLetterOf(word.slice(1), takes)
+    if (!takes || name === undefined || (long && !takes.long.includes(name))) continue
+    const joined = long ? long[2] === '=' : word.indexOf(name) < word.length - 1
+    const values = joined ? [word.slice(word.indexOf(name) + name.length + (long ? 1 : 0))] : words.slice(at + 1, at + 1 + (takes.two?.includes(name) ? 2 : 1))
+    if (takes.program?.includes(name)) programs.push(values[0] ?? '')
+    if (!joined) at += values.length
+  }
+  return { operands, programs, options }
+}
+const readsWhatItIsFed = (head: string, words: string[]): boolean => {
+  const { operands: all, programs, options } = operandsOf(head, words)
+  const operands = PROGRAM_FIRST.has(head) && programs.length === 0 ? all.slice(1) : all
+  if (operands.some(word => NAMES_ITS_STDIN.test(word))) return true
+  if (operands.some(word => MAY_NAME_A_FILE.test(word) && !(head === 'awk' && AWK_SETS_A_VARIABLE.test(word)))) return false
+  return !RUNS_A_SCRIPT.has(head) || programs.length === 0 || options.some(option => READS_EVERY_LINE.test(option)) || programs.some(program => SCRIPT_READS_ITS_INPUT.test(program))
+}
+const ddKeeps = (word: string): boolean => word.startsWith('of=') && !SHOWN_ON_SCREEN.test(word.slice('of='.length))
+const copiesItsStdin = (head: string, words: string[]): boolean => head === 'tee' || (head === 'dd' && !words.some(word => word.startsWith('if=') || ddKeeps(word)))
 const readsOnlyItsStdin = (c: Read): boolean => {
   const words = pastPrefixes(c.words)
   const head = (words[0] ?? '').split('/').pop() ?? ''
-  if (onlySetsValues(words) || !READERS.has(head) || c.pipedFrom || c.heredocs?.length || words.some(word => /^\d*<<?</.test(word) || /^\d*<$/.test(word))) return false
-  if (head === 'jq' && jqLeavesItsInput(words)) return false
-  return stdinFile(words) === undefined && (head === 'tr' || !fileWords(head, withoutRedirects(words)).some(word => MAY_NAME_A_FILE.test(word.text)))
+  if (onlySetsValues(words) || c.pipedFrom || c.heredocs?.length || words.some(word => /^\d*<<?</.test(word) || /^\d*<$/.test(word)) || stdinFile(words) !== undefined) return false
+  if (copiesItsStdin(head, words)) return true
+  if (!READERS.has(head) || (head === 'jq' && jqLeavesItsInput(words))) return false
+  return head === 'tr' || readsWhatItIsFed(head, withoutRedirects(words))
 }
 const sentToAFile = (words: string[]): boolean => sendsOutputAway(words) && !words.some(word => SHOWN_ON_SCREEN.test(word))
+const STDOUT_SENT = /^(?:1|&)?>/
+const STDOUT_SENT_TO_THE_NEXT_WORD = /^(?:1|&)?>>?$/
+const sentNowhere = (words: string[]): boolean => {
+  const targets = words.flatMap((word, at) => (!STDOUT_SENT.test(word) ? [] : [STDOUT_SENT_TO_THE_NEXT_WORD.test(word) ? (words[at + 1] ?? '') : word.replace(/^(?:1|&)?>>?/, '')]))
+  return targets.length > 0 && targets.every(target => target === '/dev/null')
+}
+const keptOffTheScreen = (words: string[]): boolean => sentToAFile(words) || sentNowhere(words)
 const storesWhatItPrints = (c: Read): boolean => {
   const [head = '', ...args] = pastPrefixes(c.words)
   const firstWord = args.findIndex(a => !a.startsWith('-') || a === '--')
@@ -509,13 +603,15 @@ const OUTPUT_OF_ITS_OWN = /^(?:(?!2>)\d*>|&>)/
 const sendsItsOwnOutput = (o: Read): boolean => !!o.pipedFrom || o.words.some(word => OUTPUT_OF_ITS_OWN.test(word))
 const envFileFedToPrinter = (read: Read[], values: Values, raw: string): string | undefined => {
   const beforeEveryBlock = typedBeforeEveryBlock(raw, read)
-  const showsItsStdin = (o: Read): boolean => readsOnlyItsStdin(o) && !sentToAFile(o.words) && !printsNoLine(o, read, raw) && !beforeEveryBlock(o)
+  const showsItsStdin = (o: Read): boolean => readsOnlyItsStdin(o) && !keptOffTheScreen(o.words) && !printsNoLine(o, read, raw) && !beforeEveryBlock(o)
   for (const [at, c] of read.entries()) {
     const words = pastPrefixes(c.words)
     const source = stdinFile(words)
     const file = source === undefined ? undefined : envFileNamedBy(source, false, values)
     const block = BLOCK_ENDS.has(words[0] ?? '')
-    if (!file || (!block && !FILLS_FROM_STDIN.has(words[0] ?? ''))) continue
+    if (!file) continue
+    if (!block && copiesItsStdin((words[0] ?? '').split('/').pop() ?? '', words) && !keptOffTheScreen(words)) return file
+    if (!block && !FILLS_FROM_STDIN.has(words[0] ?? '')) continue
     if (block && sentToAFile(words) && !read.slice(0, at).some(o => sendsItsOwnOutput(o) && !beforeEveryBlock(o))) continue
     if (block && read.slice(0, at).some(showsItsStdin)) return file
     const fillers = block ? read.filter(o => FILLS_FROM_STDIN.has(headOf(o))) : [c]
@@ -579,17 +675,9 @@ const dumpsEveryVariable = (words: string[]): boolean => {
   return (head === 'declare' || head === 'typeset') && flags.every(f => /^-[^fF]*$/.test(f))
 }
 
-const JQ_TAKES_TWO = new Set(['--arg', '--argjson', '--slurpfile', '--rawfile'])
-const JQ_TAKES_ONE = new Set(['--indent', '-L', '--library-path'])
 const jqFilter = (args: string[]): string | undefined => {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? ''
-    if (JQ_TAKES_TWO.has(arg)) i += 2
-    else if (JQ_TAKES_ONE.has(arg)) i += 1
-    else if (arg === '--from-file' || /^-[A-Za-z]*f/.test(arg)) return undefined
-    else if (!arg.startsWith('-')) return arg
-  }
-  return undefined
+  const { operands, programs } = operandsOf('jq', ['jq', ...args])
+  return programs.length ? undefined : operands.find(word => word !== '-')
 }
 const ghJqFilter = (args: string[]): string | undefined => {
   const at = args.findIndex(a => a === '--jq' || a === '-q')
@@ -636,6 +724,7 @@ const JQ_OBJECT_KEY = /^\s*:/
 const JQ_PIPE = /^\s*\|(?!=)/
 const JQ_LENGTH_OR_PRESENCE = /^\s*(?:\|\s*length(?![\w(])|[!=]=\s*null(?!\w))/
 const JQ_PRESENCE = /^\s*[!=]=\s*null\s*$/
+const JQ_FIXED_DEFAULT = /^\s*\/\/\s*(?:"_*"|null|true|false|empty|-?\d+(?:\.\d+)?)\s*$/
 const JQ_KEY_ENDS = /^\s*[,}]/
 const JQ_WORD_ENDS_A_STAGE = /^(?:then|elif|else|end)(?!\w)/
 const JQ_SAYS_NO_VALUE = /(?<![\w$.@])(?:keys_unsorted|keys|length|has|not|and|or|true|false|null)(?!\w)/g
@@ -688,7 +777,7 @@ const printedByJq = (filter: string): string | undefined => {
     const nameAt = from + (key[1] ?? key[3] ?? '').length
     const name = filter.slice(nameAt, nameAt + (key[2] ?? key[4] ?? '').length)
     const restOfStage = stage?.slice(key[0].length) ?? ''
-    if (restOfStage.trim() !== '' && !JQ_PRESENCE.test(restOfStage)) return EVERY_VARIABLE
+    if (restOfStage.trim() !== '' && !JQ_PRESENCE.test(restOfStage) && !JQ_FIXED_DEFAULT.test(restOfStage)) return EVERY_VARIABLE
     if (SECRET_NAME.test(name) && !JQ_LENGTH_OR_PRESENCE.test(masked.slice(from + key[0].length))) return name
   }
   return undefined
@@ -696,11 +785,25 @@ const printedByJq = (filter: string): string | undefined => {
 
 type Span = { from: number; to: number }
 type CodeRead = { masked: string; texts: Span[] }
-const PART_OF_A_TEXT = /\{[^{}]*\}|[^{]+|\{/g
-const isCodeInsideAText = (part: string): boolean =>
-  part.length > 2 && part.startsWith('{') && part.split('(').length === part.split(')').length
-const withItsCodeKept = (text: string): string =>
-  text.replace(PART_OF_A_TEXT, part => (isCodeInsideAText(part) ? part : '_'.repeat(part.length)))
+const withItsCodeKept = (text: string): string => {
+  const closes = new Map<number, number>()
+  const open: number[] = []
+  const unclosed = new Int32Array(text.length + 1)
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    unclosed[i + 1] = (unclosed[i] ?? 0) + (ch === '(' ? 1 : ch === ')' ? -1 : 0)
+    if (ch === '{') open.push(i)
+    else if (ch === '}' && open.length) closes.set(open.pop() ?? 0, i)
+  }
+  const kept: string[] = []
+  for (let at = 0; at < text.length; ) {
+    const close = closes.get(at) ?? -1
+    const isCode = close - at > 1 && unclosed[at] === unclosed[close + 1]
+    kept.push(isCode ? text.slice(at, close + 1) : '_')
+    at = isCode ? close + 1 : at + 1
+  }
+  return kept.join('')
+}
 const pythonRead = (code: string): CodeRead => {
   const texts: Span[] = []
   let masked = ''
@@ -768,15 +871,24 @@ type CodeRules = {
   asACondition?: { before: RegExp; after: RegExp }
   namesOnly: { before?: RegExp; after?: RegExp; notAfter?: RegExp }[]
   onlyCounts: RegExp
+  countInAText: RegExp
   walksEveryValue: RegExp
   readsAFile: RegExp
 }
 const PYTHON_ENVIRONMENT = String.raw`(?:\bos\.|(?<![.\w]))environb?\b`
+const PYTHON_ENVIRONMENT_OR_ITS_COPY = String.raw`${PYTHON_ENVIRONMENT}(?:\s*\.\s*copy\s*\(\s*\))?`
+const PYTHON_WALKED = [
+  PYTHON_ENVIRONMENT_OR_ITS_COPY,
+  String.raw`\b\w+\s*\(\s*(?:\*\*\s*)?${PYTHON_ENVIRONMENT_OR_ITS_COPY}\s*(?:,[^()]*)?\)`,
+  String.raw`\{\s*\*\*\s*${PYTHON_ENVIRONMENT_OR_ITS_COPY}\s*(?:,[^{}]*)?\}`,
+].join('|')
+const NODE_COPY_OPENS = String.raw`(?:\{\s*\.\.\.\s*|[\w$.]+\(\s*(?:\{\s*\}\s*,\s*)?)`
+const NODE_NAMES_ONE = String.raw`\s*\??\.\s*[A-Za-z_$]|\s*(?:\?\.\s*)?\[`
 const CODE: Record<string, CodeRules> = {
   python: {
     read: pythonRead,
-    outputCall: /\b(?:print|pprint|pp|sys\.std(?:out|err)\.(?:write|writelines))\s*\(/g,
-    handedOutput: /\bsys\.std(?:out|err)\b(?!\s*\.)/g,
+    outputCall: /\b(?:print|pprint|pp|sys\.std(?:out|err)(?:\.buffer)?\.(?:write|writelines))\s*\(/g,
+    handedOutput: /\bsys\.std(?:out|err)(?:\.buffer)?\b(?!\s*\.)/g,
     aChildsOwnStream: /\bstd(?:out|err)\s*=\s*$/,
     saysHowToPrint: /\b(?:end|sep|flush|file)\s*=\s*(?:True|False|None|sys\.std(?:out|err)\b)?|\b[A-Za-z]{1,2}(?=['"])/g,
     environment: new RegExp(PYTHON_ENVIRONMENT, 'g'),
@@ -792,8 +904,9 @@ const CODE: Record<string, CodeRules> = {
       { before: /\bin\s+$/, notAfter: /^\s*\.\s*(?:items|values)\s*\(/ },
       { before: /\b(?:len|sorted|list|set|tuple|bool|iter)\(\s*$/, after: /^\s*\)/ },
     ],
-    onlyCounts: /^\s*len\u0001\s*$/,
-    walksEveryValue: new RegExp(String.raw`${PYTHON_ENVIRONMENT}\s*\.\s*(?:items|values)\s*\(`),
+    onlyCounts: /^\s*(?:%\s*)?len\u0001\s*$/,
+    countInAText: /\{\s*len\([^(){}]*\)\s*\}/g,
+    walksEveryValue: new RegExp(String.raw`(?:${PYTHON_WALKED})\s*\.\s*(?:items|values)\s*\(`),
     readsAFile: /\b(open|dotenv_values|Path|PurePath|PosixPath)\s*\(/g,
   },
   node: {
@@ -805,12 +918,13 @@ const CODE: Record<string, CodeRules> = {
     environment: /\bprocess\.env\b/g,
     givenToAChild: /\benv\s*:\s*(?:\{\s*\.\.\.\s*|Object\.assign\s*\(\s*\{\s*\}\s*,\s*)?$/,
     runsAChild: /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*$/,
-    named: [/^(\s*\.\s*)([A-Za-z_$][\w$]*)()/, /^(\s*\[\s*['"`])([^'"`]*)(['"`]\s*\])/],
+    named: [/^(\s*\??\.\s*)([A-Za-z_$][\w$]*)()/, /^(\s*(?:\?\.\s*)?\[\s*['"`])([^'"`]*)(['"`]\s*\])/],
     checkedAfter: /^\s*(?:(?:\?\s*)?\.\s*length\b(?!\s*\()|[!=]==?|\?(?![?.]))/,
     checkedBefore: /(?:!|\btypeof\s)\s*$/,
     namesOnly: [{ before: /\bin\s+$/ }, { before: /\bObject\.(?:keys|hasOwn)\(\s*$/ }],
     onlyCounts: /^\s*[\w$]+(?:\s*\??\.\s*[\w$]+|[\u0001\u0002])*\s*\??\.\s*length\s*$/,
-    walksEveryValue: /\bObject\.(?:entries|values)\(\s*process\.env\b/,
+    countInAText: /\{\s*[\w$]+(?:\s*\??\.\s*[\w$]+)*\s*\??\.\s*length\s*\}/g,
+    walksEveryValue: new RegExp(String.raw`\bObject\.(?:entries|values)\(\s*(?:process\.env\b|${NODE_COPY_OPENS}{1,4}process\.env\b(?!${NODE_NAMES_ONE}))`),
     readsAFile: /\b(readFileSync|readFile|createReadStream)\s*\(/g,
   },
 }
@@ -936,10 +1050,19 @@ const printedByCode = (c: Read, words: string[]): string | undefined => {
     return EVERY_VARIABLE
   }
   const showsMoreThanFixedText = (open: number): boolean => {
-    const shown = masked.slice(open + 1, closeOf(open)).replace(rules.saysHowToPrint, '').replace(FIXED_TEXT, '')
+    const shown = masked
+      .slice(open + 1, closeOf(open))
+      .replace(rules.countInAText, count => '_'.repeat(count.length))
+      .replace(rules.saysHowToPrint, '')
+      .replace(FIXED_TEXT, '')
     return NAMES_SOMETHING.test(shown) && !withBracketsEmptied(shown).split(',').every(part => rules.onlyCounts.test(part) || !HOLDS_A_NAME_OR_A_BRACKET.test(part))
   }
-  const outputs = resultIsPrinted || [...printers].some(showsMoreThanFixedText)
+  const lastStatement = (): string =>
+    withBracketsEmptied(masked.replace(FIXED_TEXT, ''))
+      .split(';')
+      .filter(piece => piece.trim() !== '')
+      .pop() ?? ''
+  const outputs = (resultIsPrinted && !rules.onlyCounts.test(lastStatement())) || [...printers].some(showsMoreThanFixedText)
   if (outputs && rules.walksEveryValue.test(masked)) return EVERY_VARIABLE
   const file = outputs ? envFileReadByCode(code, codeRead, closeOf, rules) : undefined
   return file === undefined ? undefined : `the secrets in ${file}`
@@ -998,8 +1121,7 @@ export const blockedCommand = (cmds: readonly (string[] | Read)[], raw: string, 
         .find(Boolean)
       if (file) return `the secrets in ${file}`
     }
-    const kept = (a: string): boolean => a.startsWith('of=') && !SHOWN_ON_SCREEN.test(a.slice('of='.length))
-    const copied = head === 'dd' && !args.some(kept) ? args.find(a => a.startsWith('if=')) : undefined
+    const copied = head === 'dd' && !args.some(ddKeeps) ? args.find(a => a.startsWith('if=')) : undefined
     const input = copied === undefined ? undefined : envFileNamedBy(copied.slice('if='.length), false, values)
     if (input) return `the secrets in ${input}`
     const byCode = printedByCode(c, words)

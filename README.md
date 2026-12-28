@@ -18929,8 +18929,12 @@ then echoed anywhere but into a file; a redirect from the file with no command, 
 `$( )`, or written before its command (`< .env cat`); `cat` behind `noglob`, `nocorrect`,
 `builtin`, `coproc` or a dash; the text `emulate -c` or `eval` runs, read again as a command with
 the variables set outside it; inline python or node that reads the file and prints more than
-fixed text or a count of it (`len(...)`, `.length`); a block fed the file (`{ cat; } < .env`)
-unless what it holds prints no line of it or its output goes to a file; and an env
+fixed text or a count of it (`len(...)`, `.length`, also inside an f-string or a template); a
+block fed the file (`{ cat; } < .env`) that holds a reader the guard knows, `tee`, or `dd` with no
+`if=`, naming no file of its own, where the value of an option is no such file
+(`{ grep -e KEY; } < .env`, `{ awk -F = '{print $2}'; } < .env`) and a dash or `/dev/stdin` is
+the file it is fed, unless that reader prints no line of it or its output goes to a file or to
+`/dev/null`; `tee` or `dd` fed the file with no block around it; and an env
 file standing where a command's name should be, which is how mod-kit's reader hands over
 `grep -c KEY (--format=x|y) .env` and `cat (.env|x)` (so `./.env.sh` run as a script is refused
 too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an array
@@ -18942,7 +18946,10 @@ the later lines of a value that spans lines in), `jq` or
 so do its names, their count, whether it has one, and the field `env` read by its name,
 `{name, env}`), python printing `os.environ` and node printing `process.env` (handed as `env` to
 a call that starts a child, `subprocess.run` or `spawn` say, it passes, and as the `env` of
-anything else it is refused), and either printing one variable whose name is a secret's as the print
+anything else it is refused), either walking its pairs or its values, or those of a copy made
+where it is walked (`dict(os.environ).items()`, `os.environ.copy().items()`,
+`Object.entries({ ...process.env })`), beside a print of more than fixed text or a count, and
+either printing one variable whose name is a secret's as the print
 call's own argument (its length passes, and so does a check of whether it is set: a comparison,
 `is`, `in`, `not`, `!`, `typeof`, a `?` choice or python's `"set" if ... else`). Python, node and
 jq code is read with its strings and comments masked, and node's regular expressions too, so the
@@ -18956,11 +18963,19 @@ the files, a count or a yes or no from grep (#5329), also through a variable the
 file's plain name, `diff -q`, an edit (`echo ... >> .env`, `cp`, `perl -i`, and `base64 -d`,
 `perl` or another reader #5412 added writing into the file), a program run with it loaded
 (`source`, `--env-file`), a command that only sets a variable, and one ordinary variable by name.
-What it cannot see: a value carried through a variable inside python or node, a script file's own
-code, and an env file whose name does not start with `.env` (`prod.env`). What it refuses wrongly:
+What it cannot see: a value carried through a variable inside python or node (a copy of the
+environment kept in one and walked later, say), a script file's own code, an env file whose name
+does not start with `.env` (`prod.env`), and, in a block fed the file, a command it does not know
+as a reader (`xargs`) or an option's value it does not know of, which it takes for the reader's
+own file (it knows the options of grep, rg, sed, awk, jq, head, tail, cut, sort, uniq, column,
+paste, nl, od, fold, fmt, expand, base64, perl and ruby). What it refuses wrongly:
 python or node that reads the file and prints something worked out from it other than a count
 (the names in it, say), and a loop fed the file that echoes only the name on each line, neither of
-which it can tell from printing the text; a secret's variable printed through `&&`, which gives
+which it can tell from printing the text; python or node that walks the environment's pairs
+into a copy and prints anything but fixed text or a count (a filtered copy handed to a child
+beside its printed exit code); a counting or yes or no grep handed its pattern by `-e` in a block
+fed the file, as `grep -c -e KEY .env` was before #5412; a secret's variable printed through
+`&&`, which gives
 the value when it is empty; a quoted word that holds both a pattern character and a variable
 (`cat "$d/.*$x"`), which it reads as a pattern the shell fills in; and, as before #5412,
 `env --version` or `env --help` typed with no redirect (with one they pass, where every other
