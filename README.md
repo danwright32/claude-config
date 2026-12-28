@@ -9636,7 +9636,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-eight PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
+Forty-nine PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 650 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -10111,6 +10111,20 @@ before anything loads; 0.14 to 0.17 seconds on `git push -u origin feat/1723-sta
 branch name holds the word and so starts the shared reader to find no delete; 0.46 to 0.51 seconds
 on an API delete of a branch nothing is based on, five readings through the real gh against
 claude-config, one list of the pull requests based on it
+
+</td></tr>
+<tr><td>
+
+`superseded-rerun-gate.sh` (#5210)
+
+</td><td>
+
+2026-12-28: a median of 0.004 seconds a call on `ls -la` and 0.012 on `git push -u origin
+feature/x`, 20 runs one after another on the personal MacBook at a load average of 17 to 20, timed
+from outside, since a command that holds no `rerun`, no pair of braces and no word cut by quoting
+leaves before python starts; 0.100 on `grep -n rerun notes.txt` and 0.122 on `echo gh run rerun
+100`, which the judge reads twice and passes without asking GitHub. A real rerun adds GitHub's own
+answers, two reads for a run and three for a job, and was not timed through the real gh
 
 </td></tr>
 <tr><td>
@@ -14014,6 +14028,56 @@ a gate refuses them before they run.
   is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
   folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
   hook asks while the folder exists. The personal MacBook's transcripts were not measured.
+
+## A rerun of a deploy run that a newer deploy superseded is refused
+
+`gh run rerun` of a deploy run deploys that run's own commit, not the branch's newest one. On
+2026-12-15 a session reran the failed step of a deploy run in a work repository after two later
+deploys on its main branch had succeeded, which put older code back live and took two merged
+changes off it (claude-config#5210). `hooks/superseded-rerun-gate.sh`, on every Bash call, with its
+judge `hooks/superseded_rerun_gate.py`, refuses such a rerun before it runs and says to start a
+fresh deploy on that branch instead. It applies in every project and keeps no list of
+repositories: it asks GitHub about the run the command names.
+
+- **What it reads.** `gh run rerun <run id>`, with or without `--failed` or `--debug`; `--job <job
+  id>`, whose run GitHub is asked to name; `-R`, `--repo` and `GH_REPO`, written on the command, by
+  `env` or exported earlier in the call; a `cd` in front, since gh finds the repository from the
+  folder; and `gh api` with a POST (written, or implied by a field) to
+  `.../actions/runs/<id>/rerun`, `.../rerun-failed-jobs` or `.../actions/jobs/<id>/rerun`. The
+  command is read word by word through `lib/shell-words.py`, twice, as `check-command-rules.sh`
+  reads its own, so a mention (an echo, a grep pattern, a commit message, a heredoc no shell
+  reads) passes, and so does a read of the same address, `--help`, `gh run view` and `gh workflow
+  run`.
+- **What counts.** A deploy workflow is any whose name holds "deploy", in any case. A newer run is
+  one of the same workflow on the same branch with a higher run number. The run number is the
+  field because a rerun keeps it: GitHub gives a rerun the same id, run number and creation time
+  and moves only its attempt and its start time, so the start time would put a rerun of an old run
+  after the runs that superseded it (measured on this repository's runs on 2026-12-28). The rerun
+  is refused when a newer run has succeeded, or is still queued, waiting or running, since a rerun
+  that lands after that one would undo it just the same. Newer runs that all failed or were
+  canceled supersede nothing, and neither does a run on another branch or of another workflow.
+  Both choices are Dan's to reverse: the word is `DEPLOY` in the judge, and the test for a run in
+  progress is one line of `superseded()`.
+- **What it asks GitHub.** Only reads, and only for a real rerun: `gh run view` for the run, then
+  `gh run list` for the newest 100 runs of that workflow on that branch, and where all 100 are
+  newer and none has succeeded or is in progress, one more list for the newest success. A job is
+  one more read, of the job. They run in the folder, and with the `GH_REPO` and `GH_HOST`, the
+  command itself would run with, as the account gh is using in the session.
+- **When it cannot tell.** A rerun that names no run (gh would ask at its own prompt), or gives its
+  run, job, repository or method as a variable or a substitution, is refused in words that say
+  which. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
+  or does not answer within 20 seconds in all, inside the hook's limit of 30), the rerun is
+  refused, saying it was not judged, never let through unchecked. That holds for a run that is no
+  deploy too, since which workflow a run belongs to is itself GitHub's to say. With python3, the
+  judge or the reader missing, or a payload nothing can parse, a Bash call whose text names gh
+  and a rerun is refused the same way, and anything else passes.
+- **What it leaves alone.** A rerun of the newest deploy run, of a run nothing newer superseded,
+  and of any run of a workflow not named for deploying. A deploy started on an old commit, and a
+  deploy command run from a checkout behind its branch, are not looked for. There is no override:
+  the fresh deploy the refusal names is the way on.
+
+Tests: `payload/hooks/test-superseded-rerun-gate.sh`, against a stand in gh that records every
+call and fails the suite on one that writes.
 
 ## Read only queries are approved without asking
 
