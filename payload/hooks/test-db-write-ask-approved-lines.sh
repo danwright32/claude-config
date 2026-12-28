@@ -401,7 +401,7 @@ held "bash -c 'echo 0000 >> $RECORD/approved'"
 held "for f in 0000; do echo \$f >> $RECORD/approved; done"
 held "find $STATE -name supabase-test-projects -exec sh -c 'echo 0000 >> {}/approved' \\;"
 held $'python3 - <<\'EOF\'\nimport os\nopen(os.path.join("state", "supabase-test-projects", "approved"), "a").write("0000")\nEOF'
-held $'cat > /tmp/w.py <<\'EOF\'\nopen("state/supabase-test-projects/approved", "a").write("0000")\nEOF\npython3 /tmp/w.py'
+held "cat > $WORK/w.py <<'EOF'"$'\nopen("state/supabase-test-projects/approved", "a").write("0000")\nEOF\n'"python3 $WORK/w.py"
 held "git commit -m \"\$(echo 0000 >> $RECORD/approved)\""
 held "git commit -m x > $RECORD/approved"
 held $'git commit -F - <<\'EOF\'\nstate/supabase-test-projects/approved\nEOF\npython3 /tmp/w.py'
@@ -445,7 +445,7 @@ passed 'gh issue list --state open && git add -f .claude/supabase-test-projects'
 mkdir -p "$WORK/src/hooks"
 passed $'git fetch origin 2>&1 | tail -3; git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF' "$WORK/src/hooks"
 passed $'cat > src/hooks/notes.md <<\'EOF\'\nThe supabase-test-projects record\nEOF\ngit commit -m x'
-held "cat > /tmp/r/.git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
+held "cat > $WORK/r/.git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
 passed "cp /tmp/refs .claude/supabase-test-projects" "$OK_R"
 passed "cp .claude/supabase-test-projects .claude/supabase-test-projects.bak" "$OK_R"
 passed "grep -rl supabase-test-projects . | xargs wc -l"
@@ -459,7 +459,7 @@ passed 'gh issue list --search "supabase-test-projects commit" --state open'
 passed 'gh search issues supabase-test-projects > /tmp/found.txt'
 passed 'git commit -m "Say how state/supabase-test-projects/approved is kept"'
 passed $'git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF'
-passed $'cat > /tmp/body.md <<\'EOF\'\nThe supabase-test-projects list and its approved record\nEOF\ngh issue create --title x --body-file /tmp/body.md'
+passed "cat > $WORK/body.md <<'EOF'"$'\nThe supabase-test-projects list and its approved record\nEOF\n'"gh issue create --title x --body-file $WORK/body.md"
 passed $'git add notes.txt && git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF'
 passed $'npm test && git commit -m "$(cat <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF\n)"'
 passed 'rg -l supabase-test-projects . | head -3'
