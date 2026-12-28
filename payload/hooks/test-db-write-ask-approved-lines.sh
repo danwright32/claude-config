@@ -646,7 +646,7 @@ PY
 )"
 [ "$lazy" = none ] && check "the approval library loads without hashlib or datetime, which only some of its answers need" ok || check "the approval library loads without hashlib or datetime, which only some of its answers need" "loaded: $lazy"
 
-swept="$(python3 -B - "$DIR/lib" <<'PY'
+IFS= read -r -d '' sweep_program <<'PY' || true
 import importlib.util, sys
 def load(name, file):
     spec = importlib.util.spec_from_file_location(name, sys.argv[1] + "/" + file)
@@ -654,7 +654,7 @@ def load(name, file):
     spec.loader.exec_module(module)
     return module
 sw, ap, calls = load("sw", "shell-words.py"), load("ap", "db-apply-approval.py"), load("calls", "db-write-calls.py")
-state, name = "/Users/someone/.claude/state", "supabase-test-projects"
+state, name = sys.argv[2], "supabase-test-projects"
 key = state + "/" + name + "/approved"
 programs = ["cat /tmp/keys", "grep . /tmp/keys", "wc -l /tmp/keys", "git commit -m x", "git log -1", "git diff", "gh issue list",
             "rg x /tmp/keys", "find /tmp/keys", "echo 0", "printf 0", "A=1 cat /tmp/keys", ":", "python3 x.py"]
@@ -669,7 +669,7 @@ wraps = ["%s", "env %s", "command %s", "{ %s; }", "( %s )", "if true; then %s; f
 unasked = [w % s for s in shapes for w in wraps if not ap.record_shell_change(w % s, "/tmp", sw, calls.strip_redirects)]
 print("%d of %d unasked%s" % (len(unasked), len(shapes) * len(wraps), ", such as: " + " ;; ".join(unasked[::max(1, len(unasked) // 5)][:5]) if unasked else ""))
 PY
-)"
+swept="$(python3 -B -c "$sweep_program" "$DIR/lib" "$HOME_A/.claude/state" </dev/null)"
 case "$swept" in
   "0 of 20160 unasked") check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" ok ;;
   *) check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" "${swept:0:900}" ;;
