@@ -302,17 +302,28 @@ const readWithin = async (after: (ms: number, fn: () => void) => { cancel: () =>
 
 const listedOrAgain = async (
   after: (ms: number, fn: () => void) => { cancel: () => void },
+  clockNow: () => Promise<number>,
+  askedAt: number,
   list: () => Promise<Listing[]>,
-): Promise<{ entries: Listing[] | null; failed: string[] }> => {
+): Promise<{ entries: Listing[] | null; failed: string[]; leftMs: number }> => {
   const failed: string[] = []
   try {
-    return { entries: await list(), failed }
+    return { entries: await list(), failed, leftMs: LIST_MS }
   } catch (err) {
     failed.push(whyOf(err))
   }
+  const secondTimedOut = () =>
+    new Error(
+      `session-registry listed the sessions folder again after a first listing failed (${failed[0]}), and the second did not answer before the list's ${LIST_MS / 1000} seconds were up, so it cannot say which sessions are open`,
+    )
+  const leftAfterFirst = LIST_MS - ((await clockNow()) - askedAt)
+  if (leftAfterFirst <= 0)
+    throw new Error(
+      `session-registry's first listing of the sessions folder failed (${failed[0]}) and left none of the list's ${LIST_MS / 1000} seconds to list it again, so it cannot say which sessions are open`,
+    )
   let timer: { cancel: () => void } | undefined
   const timeUp = new Promise<'expired'>(resolve => {
-    timer = after(LIST_MS, () => resolve('expired'))
+    timer = after(leftAfterFirst, () => resolve('expired'))
   })
   const second = list().then(
     (entries): Listing[] | null => entries,
@@ -322,11 +333,11 @@ const listedOrAgain = async (
     },
   )
   const entries = await Promise.race([second, timeUp]).finally(() => timer?.cancel())
-  if (entries === 'expired')
-    throw new Error(
-      `session-registry listed the sessions folder again after a first listing failed (${failed[0]}), and the second did not answer within ${LIST_MS / 1000} seconds, so it cannot say which sessions are open`,
-    )
-  return { entries, failed }
+  if (entries === 'expired') throw secondTimedOut()
+  if (!entries) return { entries, failed, leftMs: 0 }
+  const leftMs = LIST_MS - ((await clockNow()) - askedAt)
+  if (leftMs <= 0) throw secondTimedOut()
+  return { entries, failed, leftMs }
 }
 
 // Clears out what has ended, once per session start so no edit pays for it (#633, #911). A record
@@ -640,6 +651,8 @@ export const register: Register = on => {
         const dir = dirOf(h)
         const listing = await listedOrAgain(
           (ms, fn) => built.clock.after(ms, fn),
+          () => built.clock.now(),
+          now,
           () => built.fs.list(dir),
         )
         if (!listing.entries) {
@@ -696,14 +709,11 @@ export const register: Register = on => {
         const listed = new Set(files.map(e => e.name))
         for (const name of seen.keys()) if (!listed.has(name)) seen.delete(name)
 
-        // Bounded short of the engine's 10 seconds (#911): a list that cannot finish refuses by
-        // throwing, which every reader already treats as a list it could not get (the collision
-        // guard refuses the call), never answering without the records it did not reach.
         let stopped = false
         let read = 0
         let timer: { cancel: () => void } | undefined
         const expired = new Promise<'expired'>(resolve => {
-          timer = built.clock.after(LIST_MS, () => {
+          timer = built.clock.after(listing.leftMs, () => {
             stopped = true
             resolve('expired')
           })
