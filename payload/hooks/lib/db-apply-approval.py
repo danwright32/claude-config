@@ -928,8 +928,8 @@ def _reaches_state(rest, acting, folders):
     state = RECORD_PARTS[-2]
     word = r"(^|[/\s\"'=])" + state + r"($|[/\s\"';&|)])"
     path = r"/" + state + r"($|[^\w.-])|(^|[^\w.-])" + state + r"/|[\"']" + state + r"[\"']"
-    return (any(state in folder.split("/") for folder in folders)
-            or any(re.search(word, text) for text in acting) or re.search(path, rest) is not None)
+    return (any(state in folder.lower().split("/") for folder in folders)
+            or any(re.search(word, text, re.I) for text in acting) or re.search(path, rest, re.I) is not None)
 
 
 def _writes_git_hook(folder, redirects):
@@ -984,7 +984,8 @@ def record_shell_change(command, cwd, sw, strip):
     for folder, text, _, unread, _ in sw.every_command(command, here):
         redirects, folder = [], folder or here
         body, assigns = sw.command_rest(text)
-        words = sw.command_words(strip(body, redirects))
+        words = sw.command_words(strip(body))
+        strip(text, redirects)
         program = os.path.basename(words[0]) if words else ""
         if _writes_git_hook(folder, redirects):
             runs_no_text = False

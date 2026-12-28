@@ -435,6 +435,9 @@ held "cd $HOME_A/.claude && rg --files | rg supabase-test-projects | xargs rm"
 held "grep -l . $RECORD/approved | xargs sed -i '' 's/$/x/'"
 held "git grep -l . $RECORD | xargs rm"
 held "stat $RECORD/approved | xargs rm"
+held ">> $RECORD/approved cat /tmp/keys"
+held "> $RECORD/approved git commit -m x" "$OK_R"
+held "cd $HOME_A/.claude/State && python3 -c 'import shutil; shutil.move(\"$OK_R/.claude/supabase-test-projects\", \".\")'"
 held "find $STATE -name supabase-test-projects | /usr/bin/xargs rm -r"
 held "rg -l . $RECORD | /usr/bin/xargs sed -i '' 's/$/x/'"
 held "grep -rl 0 $RECORD | /usr/bin/xargs rm"
@@ -642,6 +645,35 @@ print(",".join(m for m in ("hashlib", "datetime") if m in sys.modules) or "none"
 PY
 )"
 [ "$lazy" = none ] && check "the approval library loads without hashlib or datetime, which only some of its answers need" ok || check "the approval library loads without hashlib or datetime, which only some of its answers need" "loaded: $lazy"
+
+swept="$(python3 -B - "$DIR/lib" <<'PY'
+import importlib.util, sys
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, sys.argv[1] + "/" + file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+sw, ap, calls = load("sw", "shell-words.py"), load("ap", "db-apply-approval.py"), load("calls", "db-write-calls.py")
+state, name = "/Users/someone/.claude/state", "supabase-test-projects"
+key = state + "/" + name + "/approved"
+programs = ["cat /tmp/keys", "grep . /tmp/keys", "wc -l /tmp/keys", "git commit -m x", "git log -1", "git diff", "gh issue list",
+            "rg x /tmp/keys", "find /tmp/keys", "echo 0", "printf 0", "A=1 cat /tmp/keys", ":", "python3 x.py"]
+targets = [key, '"' + key + '"', key.replace("/state/", "/State/"), key.replace(name, name.title())]
+shapes = []
+for op in (">>", ">", ">|", "&>", "&>>", "1>", "3>", "<>"):
+    for target in targets:
+        for program in programs:
+            shapes += [op + " " + target + " " + program, program + " " + op + " " + target, op + target + " " + program]
+wraps = ["%s", "env %s", "command %s", "{ %s; }", "( %s )", "if true; then %s; fi", "for i in 1; do %s; done", "git status && %s",
+         "%s; git status", "false || %s", "! %s", "time %s", "true\n%s", "cat $(%s)", "f() { %s; }; f"]
+unasked = [w % s for s in shapes for w in wraps if not ap.record_shell_change(w % s, "/tmp", sw, calls.strip_redirects)]
+print("%d of %d unasked%s" % (len(unasked), len(shapes) * len(wraps), ", such as: " + " ;; ".join(unasked[::max(1, len(unasked) // 5)][:5]) if unasked else ""))
+PY
+)"
+case "$swept" in
+  "0 of 20160 unasked") check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" ok ;;
+  *) check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" "${swept:0:900}" ;;
+esac
 
 # --- a byte that is not UTF-8 hides no Bash tool_name (claude-config#1885) ------------------------
 # Under a UTF-8 locale bash's =~ stops at such a byte, so a Bash call whose payload held one before its

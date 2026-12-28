@@ -14315,8 +14315,9 @@ command holding that name, in any case, is asked about unless every place it sta
 The list can itself become the record, moved into the state folder or linked to, so a command naming
 the list is asked about when it copies it somewhere else, or when the call names a `state` folder or
 runs in one, unless it only reads. So is a command that can print the record's path beside one that
-runs what it is handed (`xargs`, a `while read`): any `find`, `ls` or `rg` naming the record, and a
-`grep`, `git`, `stat`, `file` or `wc` given its path. `xargs wc -l`, which only reads, is not.
+runs what it is handed (`xargs`, a `while read`): any `find`, `ls` or `rg` naming the record, and any
+other reader but `cat` (`grep`, `git`, `stat`, `shasum` and the like) given its path. `xargs wc -l`,
+which only reads, is not.
 
 - Why the hook's own question approves nothing: the first build of #3023 took a commit that ran
   after the question as Dan's yes. Measured on Claude Code 2.1.325 on 2026-11-15, with nobody there
