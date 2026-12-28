@@ -17480,8 +17480,10 @@ whose first folder is `home`, `root` or `github` reads the same as a folder on a
 it is posted only where it holds no dot, does not start with a folder a build machine keeps there
 (`runner` under `home`; `workspace`, `home`, `workflow` and `file_commands` under `github`) and its
 first two folders are not on this Mac's disk. One that fails any of those is refused, and the
-refusal says to write the route as its whole web address. What the check cannot see is another
-machine's folder under those three names with no dot in it: that is posted, as a route would be.
+refusal says to write the route as its whole web address. What the check cannot see is a path
+from another machine that reads as a route: one under those three names with no dot in it, or one
+whose first folder is not in `DISK_ROOTS` and that is not on this Mac (`/srv/app/page.tsx`). Those
+are posted, as a route would be.
 The gate and the reopen check never read `designFile`, so a comment posted before this and one
 posted after are judged alike.
 

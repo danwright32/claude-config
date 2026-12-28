@@ -971,8 +971,9 @@ reads the same as a folder on a Linux machine. It is posted where it holds no do
 with a folder a build machine keeps there (`runner` under `home`; `workspace`, `home`, `workflow`
 and `file_commands` under `github`) and its first two folders are not on this Mac's disk. Otherwise
 the post refuses it. Write a refused route as its whole web address in the design or the check, then
-capture and score again. Another machine's folder under those three names with no dot in it is not
-caught: the post reads it as a route.
+capture and score again. A path from another machine is not caught where it reads as a route: one
+under those three names with no dot in it, or one whose first folder is not on that list and that is
+not on this Mac.
 
 `design-score-gate.sh` refuses to close that issue, or the milestone, unless the newest score
 posted on it for the code being closed on (the default branch's head, or the head of a pull request
