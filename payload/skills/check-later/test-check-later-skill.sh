@@ -71,11 +71,6 @@ check "what runs long moves into a comment on the issue" \
   "$(grep -qi 'moves into a comment on the issue' "$SKILL" && echo ok || echo "no rule for where the rest goes")"
 check "the read back measures the length too" \
   "$(grep -qi 'and at most 600 characters' "$SKILL" && echo ok || echo "no length check on read back")"
-# #1609, Dan 2026-10-23: the Description a cold session runs must tell it to close the loop on its
-# own row, naming the row by its record id (never a text match, which can find nothing or the wrong
-# row), moving Status to In progress when it reports and to Done only once every approved follow on
-# is finished. Read from inside step 4 and step 7, so a phrase elsewhere in the file cannot pass it,
-# and each joined into one line, so where the markdown happens to wrap cannot fail it.
 step4="$(awk '/^### 4\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 step7="$(awk '/^### 7\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 list_section="$(awk '/^## The list/{on=1; next} /^## /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
@@ -89,8 +84,36 @@ check "the closing part moves Status to In progress on reporting" \
   "$(grep -qF 'Status to `In progress`' <<< "$step4" && echo ok || echo "no In progress step")"
 check "the closing part moves Status to Done" \
   "$(grep -qF 'to `Done`' <<< "$step4" && echo ok || echo "no Done step")"
-check "Done waits for every follow on Dan approved" \
-  "$(grep -qi 'once every follow on I approved is finished' <<< "$step4" && echo ok || echo "no rule holding Done for approved follow ons")"
+row_text="$(grep -oE 'Then with slack_update_list_record set row <record id>[^`]*' <<< "$step4" | head -1)"
+in_step4() {
+  check "$1" "$(grep -qF -- "$2" <<< "$step4" && echo ok || echo "no '$2' in step 4")"
+}
+in_row() {
+  check "$1" "$(grep -qF -- "$2" <<< "$row_text" && echo ok || echo "no '$2' in the sentence written into the row: ${row_text:-none found}")"
+}
+in_step4 "a finished row with no follow on goes to Done with no question" \
+  'With no follow on proposed, it sets Status to `Done` right after the report, with no picker'
+in_step4 "a follow on Dan approved holds the row out of Done until it is finished" \
+  'to `Done` only once every follow on Dan approved in it is finished'
+in_step4 "a picker is asked only for a change Dan must approve" \
+  'A picker is asked only when the answer proposes a change Dan must approve'
+in_step4 "a row that needs another look keeps its record id and gets a new date" \
+  'keeps its record id and gets a new Start Date, Status `Waiting` and Reminder Saved unticked'
+in_step4 "a check whose data was too thin to call counts as needing another look" \
+  'data too thin to call'
+in_row "the row itself says Done needs no question" 'Done, without asking me,'
+in_row "the row itself holds Done while a follow on is open" \
+  'once no follow on awaits my approval or your work'
+in_row "the row itself says another look moves its date" \
+  'to look again later, Waiting with a new Start Date and Reminder Saved unticked'
+kept_whole="Check #2220 in Bidspoke: read the issue and its comment headed Check later, 2026-10-23. Tell me in plain words whether the gate passed, and post it on #2220 as a comment. Ask me with a picker before closing, deleting, rolling back or changing a setting, and propose a short numbered plan for my approval before building. $row_text"
+check "the parts a long draft keeps whole fit in 600 characters with the closing sentence" \
+  "$([ -n "$row_text" ] && [ "${#kept_whole}" -le 600 ] && echo ok || echo "${#kept_whole} characters, closing sentence: ${row_text:-none found}")"
+check "the row no longer leaves a check with no call at In progress" \
+  "$(grep -qi 'no call means it stays In progress' <<< "$step4" && echo "step 4 still says it" || echo ok)"
+mistakes="$(awk '/^## Common mistakes/{on=1; next} /^## /{on=0} on' "$SKILL" 2>/dev/null)"
+check "the mistakes table names asking which finished rows to mark Done" \
+  "$(grep -qF 'Asking Dan which finished rows to mark Done' <<< "$mistakes" && echo ok || echo "no such row in the table")"
 check "the closing part names the row by its record id" \
   "$(grep -qi 'names the row by its record id and the list id, never by its Task' <<< "$step4" && grep -qF 'set row <record id> on list F0CB5JMEM2P' <<< "$step4" && echo ok || echo "the closing part does not name the row by its record id")"
 check "a long draft keeps the closing part whole" \

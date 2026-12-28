@@ -59,7 +59,7 @@ ran /check-later, the session already started this skill, or a row was already w
 | Column | Key | What goes in it |
 |---|---|---|
 | Task | `name` | Short imperative naming the issues: `Check the first Salesforce canary (#2173)` |
-| Status | `people` | `Waiting` when written; the cold session moves it to `In progress`, then `Done` (step 4, part 7) |
+| Status | `people` | `Waiting` when written; the cold session moves it to `In progress`, then `Done`, or back to `Waiting` with a new Start Date when it needs another look (step 4, part 7) |
 | Description | `Col07QBFU85SB` | The one line prompt (step 4) |
 | Start Date | `Col0CAWEL5RFH` | `YYYY-MM-DD` |
 | Project | `Col0CBFHLQX44` | A select: read its options, never assume them |
@@ -138,15 +138,26 @@ drafts of about 300 words (some 1,800 characters) overflowed the list. Its parts
 6. The gate: `ask me with a picker before` closing, deleting, rolling back or changing a setting,
    and `propose a short numbered plan for my approval before building.` Any follow on from step 1
    comes here, as what to plan once Dan approves.
-7. Close the row, so a finished check never sits at `Waiting` reading like one nobody ran: the cold
-   session sets this row's Status to `In progress` with `slack_update_list_record` when it reports
-   the check and starts work, and to `Done` only once every follow on Dan approved in it is finished
-   (Dan, 2026-10-23). It names the row by its record id and the list id, never by its Task, because
-   a text match can find no row or the wrong one: `Then with slack_update_list_record set row
-   <record id> on list F0CB5JMEM2P, column people, to In progress as you report, and to Done once
-   every follow on I approved is finished (no call means it stays In progress).` The record id does
-   not exist until the row is added, so the draft carries `<record id>` and step 7 fills it in; an
-   update to an existing row (step 5) uses that row's id from the start.
+7. Close the row, so a finished check never sits at `Waiting` reading like one nobody ran. The cold
+   session moves the row itself with `slack_update_list_record`, and never asks Dan which rows are
+   done (Dan, 2026-12-21: "if it's done, mark it as done. if you need to look again tomorrow or
+   later, update the date"):
+   - It sets this row's Status to `In progress` when it reports the check.
+   - With no follow on proposed, it sets Status to `Done` right after the report, with no picker.
+   - A picker is asked only when the answer proposes a change Dan must approve, and it is about that
+     change. The row stays at `In progress` while his answer is open, and goes to `Done` only once
+     every follow on Dan approved in it is finished (Dan, 2026-10-23).
+   - A row that needs another look, as when it found data too thin to call, keeps its record id and
+     gets a new Start Date, Status `Waiting` and Reminder Saved unticked. It is never replaced by a
+     second row.
+
+   The sentence names the row by its record id and the list id, never by its Task, because a text
+   match can find no row or the wrong one: `Then with slack_update_list_record set row <record id>
+   on list F0CB5JMEM2P, column people: In progress as you report; Done, without asking me, once no
+   follow on awaits my approval or your work; to look again later, Waiting with a new Start Date
+   and Reminder Saved unticked.` The record id does not exist until the row is added, so the draft
+   carries `<record id>` and step 7 fills it in; an update to an existing row (step 5) uses that
+   row's id from the start.
 
 When the draft runs past 600 characters, the detail moves into a comment on the issue, never into a
 longer Description: the facts of part 3 (times, ids, tables, numbers, the source to read instead of
@@ -220,5 +231,6 @@ them changed or taken off the list.
 | A 300 word Description | At most 600 characters; the facts go in a comment on the issue it names |
 | Moving a Sunday evening end to Monday 9:00 AM | Keep the exact ET time the wait ends |
 | A prompt that leans on this session ("as discussed") | Name every fact, id and time the cold session needs |
-| A Description that ends at the report, so the row stays `Waiting` after the work is done | Part 7: the cold session sets `In progress` as it reports, `Done` once every approved follow on is finished |
+| A Description that ends at the report, so the row stays `Waiting` after the work is done | Part 7: the cold session sets `In progress` as it reports, then `Done` at once when it proposed no follow on, or once every approved one is finished |
+| Asking Dan which finished rows to mark Done | Part 7: set it with no picker; a row that needs another look gets a new Start Date instead |
 | Naming the row for the cold session by its Task | Its record id, written in after the add and read back |
