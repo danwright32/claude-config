@@ -161,6 +161,26 @@ mkdir -p "$C"
 count "$C"
 says "with refusing on, a call that was not held is not counted as held" "Refusing was on for 2 of these records, and the guard held 1 of those calls."
 
+echo "a commit the checker never judged is not counted as judged"
+D="$WORK/unchecked"
+mkdir -p "$D"
+{
+  row 2026-12-28T04:00:00Z mac-two commit u1 '{"repo": "quay", "outcome": "judged", "hold": false, "reasons": [], "messages": [{"key": "a", "outcome": "checker-not-run", "rules": [], "changed": true}, {"key": "b", "outcome": "checker-not-run", "rules": [], "changed": true}]}'
+  row 2026-12-28T04:01:00Z mac-two commit u2 '{"repo": "quay", "outcome": "judged", "hold": false, "reasons": [], "messages": [{"key": "a", "outcome": "passes", "rules": [], "changed": true}, {"key": "b", "outcome": "checker-not-run", "rules": [], "changed": true}]}'
+  row 2026-12-28T04:02:00Z mac-two commit u3 '{"repo": "quay", "outcome": "judged", "hold": false, "reasons": [], "messages": [{"key": "a", "outcome": "passes", "rules": [], "changed": true}]}'
+  row 2026-12-28T04:03:00Z mac-two commit u4 '{"repo": "quay", "outcome": "judged", "hold": true, "reasons": ["fails-checker"], "messages": [{"key": "a", "outcome": "fails-checker", "rules": ["link-missing"], "changed": true}, {"key": "b", "outcome": "checker-not-run", "rules": [], "changed": true}]}'
+} > "$D/log.jsonl"
+count "$D"
+says "every commit is still seen" "  Commits seen: 4"
+says "only the commit whose every changed message was judged is judged and not held" "  Commits judged and not held: 1"
+says "the commits with a message the checker never judged are not judged" "  Commits not judged: 2"
+says "one where it judged none is counted under that" "    checker-not-run: 1"
+says "one where it judged some is counted apart from it" "    checker-not-run-for-some: 1"
+says "a commit held for another message is still one that would have been held" "  Commits that would have been held: 1"
+says "the messages of all four are counted" "  Messages whose words changed: 7"
+says "and so are the ones the checker never judged" "    checker-not-run: 4"
+says "the repository's count of judged leaves the two out" "  Repositories (would have been held of judged): quay 1 of 2"
+
 echo "the tool only reads"
 before="$(cd "$A" && ls -la && cksum ./*)"
 count "$A"

@@ -15,6 +15,7 @@ WAYS = ("tool", "typed", "read")
 FAILURES = ("crashed", "timed-out", "no-python")
 EDITS_JUDGED = ("skill-loaded", "skill-not-loaded")
 COMMITS_JUDGED = ("judged", "no-message-changed", "sender-changed-no-declaration")
+NOT_RUN = "checker-not-run"
 NOTHING_TO_JUDGE = ("nothing-to-check", "no-listed-file-changed")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DESCRIPTION = ("Counts what the Slack message guard recorded (claude-config#5091): the edits and commits it would "
@@ -107,6 +108,17 @@ class Counts:
             judged = outcome in EDITS_JUDGED and row.get("why") in ("listed", "sender")
         else:
             judged = held or outcome in COMMITS_JUDGED
+        changed = []
+        for message in row.get("messages") or []:
+            if isinstance(message, dict):
+                if message.get("changed") is False:
+                    self.marks += 1
+                    continue
+                changed.append(str(message.get("outcome")))
+                self.rules.update(rule for rule in message.get("rules") or [] if isinstance(rule, str))
+        self.messages.update(changed)
+        if NOT_RUN in changed and not held:
+            judged, outcome = False, NOT_RUN if set(changed) == {NOT_RUN} else NOT_RUN + "-for-some"
         if not judged:
             if event == "commit" and outcome in NOTHING_TO_JUDGE:
                 self.nothing[outcome] += 1
@@ -126,13 +138,6 @@ class Counts:
             self.passed[event][outcome] += 1
             if event == "edit" and outcome == "skill-loaded":
                 self.ways[str(row.get("skill"))] += 1
-        for message in row.get("messages") or []:
-            if isinstance(message, dict):
-                if message.get("changed") is False:
-                    self.marks += 1
-                    continue
-                self.messages[str(message.get("outcome"))] += 1
-                self.rules.update(rule for rule in message.get("rules") or [] if isinstance(rule, str))
 
     def add(self, other):
         self.logs += other.logs

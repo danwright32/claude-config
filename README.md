@@ -13747,9 +13747,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   message whose payload, kind or urgency changed. It judges through the reading the round tool
   uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
   message sent as blocks or attachments with no text is judged on those words. One that gives the
-  checker nothing to judge (a kind it does not know, `"mrkdwn": false`, no words at all) is
-  recorded as `cannot-be-judged`, which would have been held: until 2026-12-27 such a message was
-  left out of the count. A message that did not change is never judged.
+  checker nothing it can judge is recorded as `cannot-be-judged`, which would have been held, with
+  why: a kind it does not know, `"mrkdwn": false`, a part of its blocks or attachments the reading
+  does not know (`part-unread`, whatever words the rest holds), blocks that hold no words beside a
+  text that does (`blocks-no-words`), or no words at all (`no-words`). A message that did not change is never judged.
   `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
   the last commit's printed file, never for the commit that first adds that file or for a mark
   added with the words unchanged. A message marked `"waiting"` in the printed file failed
@@ -13818,7 +13819,9 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   held by reason, the repositories, and the guard's own failures. It counts as judged only what
   was judged, and says apart the commits with nothing to judge, the edits and commits that could
   not be judged (by outcome), the commits whose changed files were not all read, and the waiting
-  marks added with the words unchanged. It only reads. Where there is no
+  marks added with the words unchanged. A commit that held nothing and changed a message the checker
+  could not run on is not judged either: `checker-not-run` where that was every changed message,
+  `checker-not-run-for-some` where it was not. It only reads. Where there is no
   log it says so and exits 1, never a count of zero. For both MacBooks, copy the other Mac's
   folder over and name both.
 - **The switch** for the last phase is one line, `REFUSES = False` in `hooks/lib/slack-messages.py`.
@@ -13840,6 +13843,9 @@ files here name a posting method and word no alert (the drafts gate's two files,
 **Not covered**: a commit is judged from the working tree, not from what is staged, since a print
 command reads files. A commit whose folder cannot be told (a variable, a substitution) is recorded
 as `folder-untold` and not judged. A commit spelled with quotes inside the word leaves no record.
+In a repository that declares nothing, a file that posts and was moved is one that changed only
+where git already sees the move (`git mv`, or both halves staged). One moved without git and not
+staged yet, like any untracked file that posts, is recorded as `sender-added-no-declaration`.
 Tests: `hooks/test-slack-message-gate.sh` and `tools/test-count-slack-edits.sh`.
 
 ## Slack drafts are compared with what Dan sent

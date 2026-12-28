@@ -106,7 +106,7 @@ class Log:
         opened = os.open(os.path.join(self.folder, LOG_NAME),
                          os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
-            os.write(opened, (json.dumps(row, sort_keys=True) + "\n").encode("ascii"))
+            os.write(opened, (json.dumps(row, sort_keys=True) + "\n").encode("ascii", errors="strict"))
         finally:
             os.close(opened)
 
@@ -119,7 +119,7 @@ def load(name):
 
 
 def sender_pattern():
-    with open(os.path.join(HOOKS, "slack_drafts_only_gate.py"), encoding="utf-8") as gate:
+    with open(os.path.join(HOOKS, "slack_drafts_only_gate.py"), encoding="utf-8", errors="replace") as gate:
         source = gate.read()
     lines = source[source.index("\nMARKER = re.compile(") + 1:].split("\n", 12)[:12]
     for taken in range(1, len(lines) + 1):
@@ -180,7 +180,7 @@ def repo_name(root):
 
 def read_declaration(root):
     try:
-        with open(os.path.join(root, DECLARATION), encoding="utf-8") as held:
+        with open(os.path.join(root, DECLARATION), encoding="utf-8", errors="strict") as held:
             given = json.load(held)
     except (OSError, ValueError) as error:
         raise Unreadable(type(error).__name__)
@@ -248,7 +248,7 @@ def typed(content):
 def skill_loaded(transcript):
     if not os.path.isabs(transcript):
         raise OSError("no transcript")
-    named = SKILL.encode("ascii")
+    named = SKILL.encode("ascii", errors="strict")
     asked = {}
     with open(transcript, "rb") as held:
         for line in held:
@@ -273,11 +273,11 @@ def skill_loaded(transcript):
                 given = block.get("input")
                 if block.get("type") == "tool_use" and isinstance(given, dict) and isinstance(block.get("id"), str):
                     if block.get("name") == "Skill" and str(given.get("skill", "")).split(":")[-1] == SKILL:
-                        asked[block["id"].encode("utf-8")] = "tool"
+                        asked[block["id"].encode("utf-8", errors="surrogatepass")] = "tool"
                     elif block.get("name") == "Read" and str(given.get("file_path", "")).endswith(SKILL_FILE):
-                        asked[block["id"].encode("utf-8")] = "read"
+                        asked[block["id"].encode("utf-8", errors="surrogatepass")] = "read"
                 elif block.get("type") == "tool_result" and not block.get("is_error"):
-                    how = asked.get(str(block.get("tool_use_id", "")).encode("utf-8"))
+                    how = asked.get(str(block.get("tool_use_id", "")).encode("utf-8", errors="surrogatepass"))
                     if how:
                         return how
     return None
@@ -368,6 +368,13 @@ def changed_files(root):
 def at_head(root, name):
     code, out = git(root, "cat-file", "blob", "HEAD:" + name)
     return None if code else out.decode("utf-8", "replace")
+
+
+def moved_from(root):
+    code, out = git(root, "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--find-renames",
+                    "--diff-filter=R", "--name-status", "-z", "HEAD", "--")
+    said = [] if code else [os.fsdecode(one) for one in out.split(b"\0")]
+    return {new: old for old, new in zip(said[1::3], said[2::3]) if not NOT_CODE.search(old)}
 
 
 def changed_senders(root, changed, senders):
@@ -480,6 +487,18 @@ def recorded_app(frame, root):
     return None
 
 
+def why_no_wording(frame, sent, worded):
+    said = [sent["text"] if worded else ""]
+    try:
+        if sent.get("attachments") is not None:
+            said.append(frame._slack_attachments_text(sent["attachments"]))
+        if sent.get("blocks") is not None:
+            said.append(frame._slack_blocks_text(sent["blocks"], "its message"))
+    except frame._Unread:
+        return "part-unread"
+    return "blocks-no-words" if any(one.strip() for one in said) else "no-words"
+
+
 def verdict(frame, key, entry, app, record, keys):
     if frame is None:
         return "checker-not-run", [], None
@@ -499,7 +518,7 @@ def verdict(frame, key, entry, app, record, keys):
     except frame._Unread:
         wordings = []
     if not wordings:
-        return "cannot-be-judged", [], "no-words"
+        return "cannot-be-judged", [], why_no_wording(frame, sent, worded)
     rules = set()
     try:
         for _, wording, labels in wordings:
@@ -566,7 +585,9 @@ def commit(folder, log):
     if unread:
         said["unread"] = unread
     if not os.path.isfile(os.path.join(root, DECLARATION)):
-        added = [name for name in sending if not has_head or not senders.named_in(at_head(root, name) or "")]
+        moved = moved_from(root) if has_head and sending else {}
+        added = [name for name in sending
+                 if not has_head or not senders.named_in(at_head(root, moved.get(name, name)) or "")]
         if added:
             reasons = ["sender-added-no-declaration"]
             log.write("commit", outcome=reasons[0], hold=True, reasons=reasons, **said)
@@ -754,6 +775,7 @@ def judge():
 
 
 def main(argv):
+    sys.stdout.reconfigure(errors="replace")
     if len(argv) == 5 and argv[1] == "fence-proof":
         return fence_proof(*argv[2:])
     mode = argv[1] if len(argv) == 2 else ""
