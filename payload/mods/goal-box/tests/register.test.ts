@@ -249,6 +249,10 @@ type World = {
   links: string[]
   /** What `gh pr list --state open` answers per repository; absent answers an empty list. */
   open: Record<string, Gh>
+  /** #5882: what `gh pr list --state open` answers for a repository on its nth ask, counted from 0 across the accounts asked as. */
+  openAs?: Record<string, (nth: number) => Gh>
+  /** #5882: the accounts gh lists as logged in; absent lists one. */
+  accounts?: string[]
   /** #4886: every read through the GitHub allowance floor is refused, as a stopped run's are. */
   floorStops?: boolean
   /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
@@ -395,7 +399,8 @@ const world = (on: On, init: Partial<World> = {}) => {
   const workTestOut = new Promise<void>(open => (w.releaseWorkTest = open))
   const runs: string[][] = []
   const reviewAsks: string[][] = []
-  const views: { pr: string; repo?: string; cwd?: string; token?: string; fields?: string }[] = []
+  const listAsks = new Map<string, number>()
+  const views:{ pr: string; repo?: string; cwd?: string; token?: string; fields?: string }[] = []
   const submitted: { text: string; origin: unknown }[] = []
   const tools: { name: string; isDeferred?: unknown; description: string }[] = []
   const logs: string[] = []
@@ -504,7 +509,9 @@ const world = (on: On, init: Partial<World> = {}) => {
     const a = argv.join(' ')
     if (a.startsWith('gh pr list')) {
       const repo = argv[argv.indexOf('--repo') + 1] as string
-      const g = w.open[repo] ?? { exitCode: 0, stdout: '[]' }
+      const nth = listAsks.get(repo) ?? 0
+      listAsks.set(repo, nth + 1)
+      const g = w.openAs?.[repo]?.(nth) ?? w.open[repo] ?? { exitCode: 0, stdout: '[]' }
       return ok(g.stdout, g.exitCode, g.stderr ?? '')
     }
     if (a.startsWith('gh pr view')) {
@@ -517,7 +524,7 @@ const world = (on: On, init: Partial<World> = {}) => {
       const g = w.view(q)
       return ok(g.stdout, g.exitCode, g.stderr ?? '')
     }
-    if (a.startsWith('gh auth status')) return ok('', 0, '  Logged in to github.com account danwright32 (keyring)\n')
+    if (a.startsWith('gh auth status')) return ok('', 0, (w.accounts ?? ['danwright32']).map(n => `  Logged in to github.com account ${n} (keyring)\n`).join(''))
     if (a.startsWith('gh auth token')) return ok('gho_test_not_a_token\n')
     return ok('', 1, 'unexpected')
   })
@@ -957,6 +964,97 @@ test('a pull request GitHub cannot be asked about holds the box, saying it could
   const r = await box($, ASKED)
   expect(r.deny).toMatch(/could not ask GitHub whether danwright32\/claude-config's pull requests .*are still open \(error connecting to api.github.com\)/)
   expect(await cards()).toEqual([])
+})
+
+const NOT_FOUND: Gh = { exitCode: 1, stdout: '', stderr: "GraphQL: Could not resolve to a Repository with the name 'other/x'. (repository)" }
+const NO_NETWORK: Gh = { exitCode: 1, stdout: '', stderr: 'error connecting to api.github.com' }
+const TWO_ACCOUNTS = ['dan-personal', 'dan-work']
+const ASKS_A_READING = 1 + TWO_ACCOUNTS.length
+const lastAccount = (other: Gh) => (nth: number) => (nth % ASKS_A_READING === ASKS_A_READING - 1 ? other : NOT_FOUND)
+const NOT_COUNTED = 'other/x#5 is not counted as still open: GitHub cannot find the repository other/x as any account it was asked as, so either it does not exist or no signed in account can see it.'
+const listsOf = (runs: string[][], repo: string) => runs.map(asGh).filter(a => a[0] === 'gh' && a[1] === 'pr' && a[2] === 'list' && a[a.indexOf('--repo') + 1] === repo)
+
+test('a repository every account says cannot be found holds the box no longer, and the box says which pull request it did not count (#5882)', withKit, async ($, on) => {
+  const { runs, cards, seen } = world(on, { links: [link('other/x', 5, '2026-12-21T18:58:30.640Z')], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND } })
+  await start($)
+  await says($, 'Add the goal box')
+  const r = await box($, ASKED)
+  expect(r.deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['b1'])
+  expect(listsOf(runs(), 'other/x')).toHaveLength(ASKS_A_READING)
+  expect(seen.filter(l => l === NOT_COUNTED)).toHaveLength(1)
+  expect(r.context ?? []).toContain(NOT_COUNTED)
+})
+
+test('one account says the repository cannot be found and another fails another way: the box is held as before, in the words of the other failure (#5882)', withKit, async ($, on) => {
+  const { runs, cards, seen } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': lastAccount(NO_NETWORK) } })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBe("No box yet: could not ask GitHub whether other/x's pull requests #5 are still open (error connecting to api.github.com).")
+  expect(await cards()).toEqual([])
+  expect(listsOf(runs(), 'other/x')).toHaveLength(ASKS_A_READING)
+  expect(seen.filter(l => l.includes('not counted'))).toEqual([])
+})
+
+test('one account says the repository cannot be found and another lists the pull request open: the box is held by the open pull request (#5882)', withKit, async ($, on) => {
+  const { cards, seen } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': lastAccount({ exitCode: 0, stdout: JSON.stringify([{ number: 5, headRefOid: HEAD }]) }) } })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBe(STILL_OPEN.replace('danwright32/overture#4694', 'other/x#5'))
+  expect(await cards()).toEqual([])
+  expect(seen.filter(l => l.includes('not counted'))).toEqual([])
+})
+
+test('a repository no account can find beside one with a pull request still open: the open one holds the box, and nothing is said of the other until the box shows (#5882)', withKit, async ($, on) => {
+  const { w, cards, seen } = world(on, { ...waitsOpen(), links: [link('other/x', 5), link('DanWright32/Overture', 4694)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND } })
+  await start($)
+  await says($, 'Prepare the change for tomorrow')
+  expect((await box($, ASKED)).deny).toBe(STILL_OPEN)
+  expect(await cards()).toEqual([])
+  expect(seen.filter(l => l.includes('not counted'))).toEqual([])
+  w.open = {}
+  const r = await box($, ASKED, 'b2')
+  expect(r.deny).toBeUndefined()
+  expect(seen.filter(l => l === NOT_COUNTED)).toHaveLength(1)
+})
+
+test('a run the floor stopped holds the box for a repository no account could find, since GitHub was not asked (#5882)', withKit, async ($, on) => {
+  const { cards, seen } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND }, floorStops: true })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBe(`No box yet: could not ask GitHub whether other/x's pull requests #5 are still open (${FLOOR_STOP}).`)
+  expect(await cards()).toEqual([])
+  expect(seen.filter(l => l.includes('not counted'))).toEqual([])
+})
+
+test('the line that says a pull request was not counted cannot be written: the box is drawn all the same, and the session is still told (#5882)', withKit, async ($, on) => {
+  const { cards } = world(on, { links: [link('other/x', 5)], openAs: { 'other/x': () => NOT_FOUND }, logFails: /not counted/ })
+  await start($)
+  await says($, 'Add the goal box')
+  const r = await box($, ASKED)
+  expect(r.deny).toBeUndefined()
+  expect(await cards()).toHaveLength(1)
+  expect(r.context ?? []).toContain(NOT_COUNTED)
+})
+
+test('the close this session card is not held by a repository no account can find, and its record keeps the line as a note (#5882)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND } })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.pinned).toHaveLength(1)
+  expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [], notes: [NOT_COUNTED] })
+})
+
+test('the close this session card still waits when one account cannot find the repository and another fails another way (#5882)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { links: [link('other/x', 5)], accounts: TWO_ACCOUNTS, openAs: { 'other/x': () => NOT_FOUND } })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.openAs = { 'other/x': lastAccount(NO_NETWORK) }
+  await workedAndQuiet($, clock, { box: false })
+  expect(w.pinned).toHaveLength(0)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ["could not ask GitHub whether other/x's pull requests #5 are still open (error connecting to api.github.com)"], notes: [] })
 })
 
 // #4886: the open pull requests of every repository the session touched are read through the

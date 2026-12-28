@@ -21931,7 +21931,20 @@ is on the commit he chose at (#4197): the box reads scope modes' record of that 
 mod-kit's one rule for it (`hooks/leftasis.ts`, copied byte for byte into both mods, the rule
 winding down counts the pull request settled by; `tests/test-goal-box-left-open-record.sh` holds the
 box's reading to scope modes' own record). The refusal for any other open pull request names that
-tool as a way through, and the close this session card still waits on every open one. A merge the
+tool as a way through, and the close this session card still waits on every open one. A repository
+GitHub cannot find as any account it was asked as holds neither the box nor the card (#5882): GitHub
+gives that one answer for a repository that does not exist and for a private one no signed in
+account can see, and nothing a session does changes either, so its pull requests are not counted as
+open. The box says which ones in one line when it shows, to Dan and to the session, without claiming
+which of the two it is, and the card keeps the same line as a note in its reasons file. Any other
+failure still holds both, saying why: no network, a time out, the GitHub allowance floor's stop, or
+one account that cannot find the repository while another fails another way. Such a record need not
+be the session's own work: Claude Code writes a `pr-link` record when a command whose text names a
+`gh pr` command prints a pull request's link, a subagent's command included, so a search through the
+tests for `gh pr ready` that printed a made up link (`other/x#5`) put one in the transcript
+(measured 2026-12-28 in one session's subagent records: of 71 results that printed one of two made
+up links, a record followed each of the 3 whose command named a `gh pr` command and none of the
+other 68). A merge the
 helper made in the background, which is it live's record calls waiting until a turn end asks GitHub
 again, is asked again by the box itself with `gh pr view <pr> --json number,state,mergedAt,url`,
 through mod-kit's one check of whether a pull request merged, the one is it live's turn end asks

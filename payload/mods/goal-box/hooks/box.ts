@@ -220,6 +220,16 @@ export const openPrSays = (repo: string, pr: OpenPr, left: readonly LeftAsIs[]):
   return { hold: `${name} is still open: merge it, close it if it is not part of this work, or, if it has to stay open after this session, call ${LEAVE_TOOL} so Dan can choose to leave it open, then call this again` }
 }
 
+export const repoNotFound = (r: { stderr: string }): boolean => /Could not resolve to a Repository/i.test(r.stderr)
+
+export const unseenByAll = (failures: readonly { stderr: string }[]): boolean => failures.length > 0 && failures.every(repoNotFound)
+
+export const notCountedSays = (repo: string, prs: readonly number[]): string => {
+  const names = prs.map(n => `${repo}#${n}`)
+  const named = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} are` : `${names[0]} is`
+  return `${named} not counted as still open: GitHub cannot find the repository ${repo} as any account it was asked as, so either it does not exist or no signed in account can see it.`
+}
+
 /** is it live's record of this session's merges, as its state holds it (it may not be loaded). */
 export type MergeFacts = {
   owed: { pr: number; repo?: string; how: string; at: number; cwd?: string }[]
