@@ -11,6 +11,9 @@ export const isCount = (v: unknown): v is number => typeof v === 'number' && Num
 export const isWords = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 export const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 
+export const otherFormat = (v: unknown, readsOnly: number): string =>
+  typeof v === 'number' && Number.isInteger(v) ? `it was written under format ${v}, and this version of the guard reads only format ${readsOnly}` : 'it names no format it was written under'
+
 /**
  * Whether a stored value names a format later than `latest`, the latest this version of the guard
  * reads for that kind of record. A newer guard wrote such a value, so a session running that guard

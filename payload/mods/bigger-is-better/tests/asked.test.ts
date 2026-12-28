@@ -293,6 +293,30 @@ test('R6: the newest typed entry and its reply open the question, each on one ro
   expect(faultOf({ ...SHORT, typed: [{ at: AT, day: '2026-12-03', words: 'huh', reply: { at: AT, text: prose(300) } }] })).toContain('rows')
 })
 
+test('#5579: every fault is said a second way that quotes nothing of the parts, for a reader of a stored question, and still names what is wrong', () => {
+  const both = (p: unknown): { fault: string; unquoted: string } => {
+    const r = asked(p as Parts)
+    return 'fault' in r ? r : { fault: '', unquoted: '' }
+  }
+  const quoting: readonly (readonly [object, string])[] = [
+    [{ ...SHORT, header: 'quokka ledger tuesday' }, "The question cannot be worded: its header, of 21 characters, is longer than the 12 characters the dialog's chip holds."],
+    [{ ...SHORT, question: 'Does the quokka ledger still run each tuesday' }, 'The question cannot be worded: its question is not one question ending in its only question mark.'],
+    [{ ...SHORT, answers: [MET, { ...NOT_MET, does: prose(80, 'the quokka ledger ') }] }, "The question cannot be worded: its answer 2's line takes 2 rows, and an answer's line is one row."],
+    [{ ...SHORT, question: 'Did the quokka\u200b ledger run?' }, 'The question cannot be worded: its question would not reach Dan as written.'],
+    [{ ...SHORT, answers: [{ ...MET, label: 'quokka\u200b ledger' }, NOT_MET] }, "The question cannot be worded: its answer 1's label would not reach Dan as written."],
+    [{ ...SHORT, typed: [{ at: AT, day: '2026-12-03', words: 'huh', reply: { at: AT, text: 'the quokka\u200b ledger' } }] }, 'The question cannot be worded: its reply to what Dan typed would not reach Dan as written.'],
+  ]
+  for (const [parts, unquoted] of quoting) {
+    const r = both(parts)
+    expect(r.fault).toContain('quokka')
+    expect(r.unquoted).toBe(unquoted)
+  }
+  const plain = both({ ...SHORT, answers: [MET] })
+  expect(plain.fault).toContain('two to four')
+  expect(plain.unquoted).toBe(plain.fault)
+  expect(both({ ...SHORT, typed: [{ at: AT, day: '2026-12-03', words: 7 }] }).unquoted).toBe('The question cannot be worded: one of its typed entries holds words that are not text.')
+})
+
 test('R7: the record text holds the opening, the facts whole, and a line an answer, and never typed words, a reply or the why', () => {
   const plain = recordText(made(SHORT))
   expect(plain).toBe(['The bigger version of export retries is live: did it meet what it promised?', DAY_LINE, 'Promised: 100 files.', 'Measured: 40 files.', `${MET.label}: ${MET.does}`, `${NOT_MET.label}: ${NOT_MET.does}`].join('\n'))
