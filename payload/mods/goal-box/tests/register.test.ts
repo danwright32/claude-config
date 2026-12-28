@@ -4548,11 +4548,6 @@ test("the review's last step is one command whatever the transcript's path holds
   expect('unread' in odd ? odd.unread : 'read as a state').toMatch(/names no state/)
 })
 
-// ---- What a turn end finds of the review is kept until Dan types (#3843) ----
-// The record ends with its turn, and a prompt about the box can fall due in a later turn nobody
-// typed to start: a card made there, a call refused there. So every turn end of the main
-// conversation reads the record, and a review found unanswered holds every prompt for a request's
-// box until a message Dan types. `sentKinds` is each prompt this mod sent, by which one it is.
 const sentKinds = (submitted: { text: string; origin: unknown }[]) =>
   fromMod(submitted).map(s => (s.text.startsWith(ASKS_OWED) ? 'OWED' : s.text.startsWith(ASKS_AGAIN) ? 'AGAIN' : s.text.startsWith(ASKS_DONE) ? 'DONE' : s.text.startsWith(GOAL_PROMPT) ? 'MET' : 'OTHER'))
 

@@ -22,8 +22,7 @@ WHO CALLS WHAT.
             turn the issue review is). With no --transcript it finds the session's transcript by
             CLAUDE_CODE_SESSION_ID, which a Bash call carries, under CLAUDE_TRANSCRIPT_ROOT
             (default ~/.claude/projects).
-  state     the goal box mod, before it shows a box. One JSON line on stdout:
-            {"state": "none" | "handed" | "answered", "turn": ..., "handed_at": ..., "label": ...}.
+  state     the goal box mod, before it shows a box. One JSON line on stdout.
 
 WHERE. Two files beside the session's transcript, as the kill switch (`.skip-stop-hooks`) is:
   <transcript>.review-handed.json     {"v": 1, "turn": <key or null>, "id": <fresh>, "at": <epoch s>, "label": ...}

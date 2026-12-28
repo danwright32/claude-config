@@ -21853,7 +21853,7 @@ given in `review/session-reflection.md`, which is handed over in every turn a re
 `hooks/lib/review-record.py` is the record's one owner: two files beside the session's transcript
 (`<transcript>.review-handed.json` and `<transcript>.review-answered.json`), each written whole and
 moved into place, an answer naming the hand over it answers. A record belongs to one turn, told by
-the `promptId` of the transcript's last user line, so the next prompt of any origin ends it: the
+the `promptId` of the transcript's last user line, so a later prompt of any origin ends only what it says of "this turn": the
 record alone holds no later turn, and what holds one is what the mod keeps of each turn's end,
 told below. Until Dan types, the hand over on file can still be answered from a later turn
 (#5039): `answered` marks the newest review handed over since his last typed message and says it
@@ -21894,8 +21894,8 @@ a showing that it lists, and fails on one outside that function; a spelling it d
 it, its header says which are known, and what a site inside the function does is held by the mod's
 own tests, never by the scan. The review is weighed first because of what a prompt does: no prompt
 for a box is sent over a review that was handed over and that Dan has not answered,
-since each starts a new turn, where the record reads
-none and the box would show behind the unanswered review. The record ends with its turn, and a
+since each starts a new turn, where the record's own state reads
+none and the box would show behind the unanswered review. That state ends with its turn, and a
 prompt can fall due in a later turn nobody typed to start (a card made there, a call refused
 there), so the mod reads the record once at every turn end of the main conversation, whatever is
 waiting and however the turn ended (a turn Dan interrupted, a refusal, an error), and keeps a
