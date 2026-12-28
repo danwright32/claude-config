@@ -850,7 +850,7 @@ ps__crude_unread() {   # $1 = a command, or a script's text
 
 # ---- the one reading of a command (claude-config#1017, #1040) ----
 # Every question this file and lib/merge-target.sh ask of a command (does it push, commit, add,
-# merge, where does each run) is answered from ONE reading by lib/shell-words.py's read mode, kept
+# merge, where does each run) is answered from ONE reading by lib/shell-words.py, kept
 # in THIS shell for the command it was made from. A hook asks several questions of one command,
 # and each used to read it again, and to ask python for the words of each of its commands one at a
 # time: 48 python starts for a heredoc commit then a push, in every push hook (measured 2026-10-12).
@@ -1030,11 +1030,11 @@ ps__key2() {   # $1 = text
   PS__K2=$h; PS__K2_FOR="$1"
 }
 
-# Appends a place to the list that stands at $1 among the lists by number, twice a number for a
-# reading's list and one more for a record's, PS__M_FINER more for a list by the finer number.
+# Appends one or more places to the list that stands at $1 among the lists by number, twice a number
+# for a reading's list and one more for a record's, PS__M_FINER more for a list by the finer number.
 # The array is picked by a case in a case with each name written out, never by a name worked
 # out as the shell runs (the lists by number, above, say why).
-ps__lists_add() {   # $1 = the list's place  $2 = the place to append
+ps__lists_add() {
   case $(($1 >> 1 & 7)) in
     0) case $(($1 >> 4 & 7)) in
       0) PS__M_AT_00[$1]+=" $2" ;; 1) PS__M_AT_01[$1]+=" $2" ;; 2) PS__M_AT_02[$1]+=" $2" ;; 3) PS__M_AT_03[$1]+=" $2" ;;
@@ -1233,20 +1233,156 @@ ps__held() {   # $1 = text
 # subshell.
 PS__READ_NONE=""; PS__READ_FAILED=""
 ps__read() {   # $1 = command
-  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k out rc
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" out rc first=0 reading=0 unit=characters two_bytes=$'\xc3\xa9'
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
   if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
   command -v python3 >/dev/null 2>&1 || { PS__READ_NONE=python3; return 1; }
   [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
-  # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
-  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
+  if [ "$PS__M_ASKED" -lt "$PS__M_MAX" ]; then first=${#PS__R_TEXT[@]}; reading=${#PS__M_KEY[@]}; fi
+  [ "${#two_bytes}" = 1 ] || unit=bytes
+  out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read-lists "$first" "$reading" "$unit" 2>/dev/null)"; rc=$?
   case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
-  # A reader that printed nothing for a command holding words has not read it: answering "it runs
-  # nothing" would stand every gate down on a reader's crash (L42, L490).
-  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) PS__READ_NONE=empty; return 1 ;; esac; fi
+  PS__GOT=()
+  case "$out" in
+    'lists'$'\x1e'*)
+      ps__lists_whole "$out" || { PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1; }
+      case "$out" in 'lists'$'\x1e0\x1e'*) out="" ;; esac ;;
+    'records'$'\x1e'*end) out="${out:8}"; out="${out%end}"
+      case "$out" in ''|*$'\x1e') ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac ;;
+    '') ;;
+    *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;;
+  esac
+  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) PS__GOT=(); PS__READ_NONE=empty; return 1 ;; esac; fi
   [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
   PS__M_ASKED=$((PS__M_ASKED + 1))
-  ps__keep "$1" "$rc" "$out"
+  if [ "${#PS__GOT[@]}" -gt 0 ]; then ps__keep_lists "$1" "$rc"; else ps__keep "$1" "$rc" "$out"; fi
+}
+
+PS__GOT=()
+PS__M_MANY=300
+ps__lists_whole() {
+  local globs=1 rc
+  case "$-" in *f*) globs=0 ;; esac
+  set -f; ps__lists_cut "$1"; rc=$?; [ "$globs" = 0 ] || set +f
+  [ "$rc" = 0 ] || PS__GOT=()
+  return "$rc"
+}
+
+ps__lists_cut() {
+  local IFS=$'\x1c' records alone filed k n numbers
+  local -a cut
+  PS__GOT=($1)
+  [ "${#PS__GOT[@]}" = 13 ] && [ "${PS__GOT[12]}" = end ] || return 1
+  IFS=$'\x1e'
+  cut=(${PS__GOT[0]})
+  [ "${#cut[@]}" = 4 ] || return 1
+  records="${cut[1]}"; alone="${cut[2]}"; filed="${cut[3]}"
+  for n in "$records" "$alone" "$filed"; do
+    case "$n" in 0|[1-9]|[1-9]*[0-9]) ;; *) return 1 ;; esac
+    case "$n" in *[!0-9]*|??????????*) return 1 ;; esac
+  done
+  n=$((records + alone))
+  for k in 1 2 3 4 5 6 7 8 9 10; do
+    cut=(${PS__GOT[$k]})
+    [ "${#cut[@]}" = "$((n + 1))" ] && [ "${cut[$n]}" = end ] || return 1
+  done
+  cut=(${PS__GOT[11]}); n=$((alone * 3 + filed))
+  [ "${#cut[@]}" = "$((n + 1))" ] && [ "${cut[$n]}" = end ] || return 1
+  for k in 9 11; do
+    numbers=$'\x1e'"${PS__GOT[$k]%end}"
+    case "$numbers" in *[!0-9$' \x1e']*|*[$' \x1e']0[0-9]*) return 1 ;; esac
+  done
+  return 0
+}
+
+ps__file_each() {
+  local IFS=$' \t\n' k
+  if [ "$1" = 1 ]; then
+    for k in $2; do ps__file "${PS__R_TEXT[$k]}" "$k" 1; done
+  else
+    for k in $2; do ps__file "${PS__M_KEY[$k]}" "$k"; done
+  fi
+}
+
+ps__keep_lists() {
+  local IFS=$'\x1e' all="$1" rc="$2" records alone n=${#PS__M_KEY[@]} first=${#PS__R_TEXT[@]} globs=1 rows len="" places had number
+  local -a cut
+  set --
+  case "$-" in *f*) globs=0 ;; esac
+  set -f
+  cut=(${PS__GOT[0]}); records="${cut[1]}"; alone="${cut[2]}"; rows=$((records + alone))
+  if [ "$rows" -gt "$PS__M_MANY" ]; then
+    IFS=$'\x1e'; cut=(${PS__GOT[1]}); IFS=$' \t\n'
+    PS__R_DIR=(${PS__R_DIR[@]+"${PS__R_DIR[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[2]}); IFS=$' \t\n'
+    PS__R_TEXT=(${PS__R_TEXT[@]+"${PS__R_TEXT[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[3]}); IFS=$' \t\n'
+    PS__R_WORDS=(${PS__R_WORDS[@]+"${PS__R_WORDS[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[4]}); IFS=$' \t\n'
+    PS__R_GITDIR=(${PS__R_GITDIR[@]+"${PS__R_GITDIR[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[5]}); IFS=$' \t\n'
+    PS__R_CMD=(${PS__R_CMD[@]+"${PS__R_CMD[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[6]}); IFS=$' \t\n'
+    PS__R_ASSIGNS=(${PS__R_ASSIGNS[@]+"${PS__R_ASSIGNS[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[7]}); IFS=$' \t\n'
+    PS__R_TOOL=(${PS__R_TOOL[@]+"${PS__R_TOOL[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[8]}); IFS=$' \t\n'
+    PS__R_WRAP=(${PS__R_WRAP[@]+"${PS__R_WRAP[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[9]}); IFS=$' \t\n'
+    PS__R_AT=(${PS__R_AT[@]+"${PS__R_AT[@]}"} "${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[10]}); IFS=$' \t\n'
+    PS__R_MOVE=(${PS__R_MOVE[@]+"${PS__R_MOVE[@]}"} "${cut[@]:0:$rows}")
+  elif [ "$rows" -gt 0 ]; then
+    IFS=$'\x1e'; cut=(${PS__GOT[1]}); IFS=$' \t\n'; PS__R_DIR+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[2]}); IFS=$' \t\n'; PS__R_TEXT+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[3]}); IFS=$' \t\n'; PS__R_WORDS+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[4]}); IFS=$' \t\n'; PS__R_GITDIR+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[5]}); IFS=$' \t\n'; PS__R_CMD+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[6]}); IFS=$' \t\n'; PS__R_ASSIGNS+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[7]}); IFS=$' \t\n'; PS__R_TOOL+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[8]}); IFS=$' \t\n'; PS__R_WRAP+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[9]}); IFS=$' \t\n'; PS__R_AT+=("${cut[@]:0:$rows}")
+    IFS=$'\x1e'; cut=(${PS__GOT[10]}); IFS=$' \t\n'; PS__R_MOVE+=("${cut[@]:0:$rows}")
+  fi
+  IFS=$'\x1e'; cut=(${PS__GOT[11]})
+  [ "$globs" = 0 ] || set +f
+  IFS=$' \t\n'; PS__GOT=()
+  PS__M_KEY[$n]="$all"; PS__M_RC[$n]="$rc"; PS__M_FIRST[$n]="$first"; PS__M_COUNT[$n]="$records"
+  if [ "$alone" -gt "$PS__M_MANY" ]; then
+    PS__M_KEY=("${PS__M_KEY[@]}" "${PS__R_TEXT[@]:$((first + records)):$alone}")
+    PS__M_FIRST=("${PS__M_FIRST[@]}" "${cut[@]:0:$alone}")
+    PS__M_RC=("${PS__M_RC[@]}" "${cut[@]:$alone:$alone}")
+    PS__M_COUNT=("${PS__M_COUNT[@]}" "${cut[@]:$((alone * 2)):$alone}")
+  elif [ "$alone" -gt 0 ]; then
+    PS__M_KEY+=("${PS__R_TEXT[@]:$((first + records)):$alone}")
+    PS__M_FIRST+=("${cut[@]:0:$alone}")
+    PS__M_RC+=("${cut[@]:$alone:$alone}")
+    PS__M_COUNT+=("${cut[@]:$((alone * 2)):$alone}")
+  fi
+  ps__file "$all" "$n"
+  for places in "${cut[@]:$((alone * 3))}"; do
+    [ "$places" != end ] || break
+    if [ -z "$len" ]; then len="${places%% *}"; number="${places#"$len"}"
+      case "$number" in ' '*' '*) len="" ;; esac
+      continue
+    fi
+    had="${PS__M_LEN[$len]-}"
+    case "${PS__M_KEYED[$len]-}$number" in
+      '')
+        if [ "$(( ${#had} + ${#places} ))" -le "$PS__M_LIST" ]; then PS__M_LEN[$len]="$had$places"
+        else ps__file_each "$((len & 1))" "$places"; fi ;;
+      ' '*|'1 '*)
+        if [ -z "${PS__M_KEYED[$len]-}" ]; then
+          PS__M_LEN[$len]=""; PS__M_KEYED[$len]=1
+          ps__file_each "$((len & 1))" "$had"
+        fi
+        ps__lists_add "$((number * 2 + (len & 1)))" "${places# }" ;;
+      *) ps__file_each "$((len & 1))" "$places" ;;
+    esac
+    len=""
+  done
+  PS__HIT=$n
+  return "$rc"
 }
 
 # Asked right after ps__read answered 1 for $1: is the command one the crude cut cannot read
@@ -1273,10 +1409,8 @@ ps__no_read_why() {
   esac
 }
 
-# Keeps one reading: the command, the exit code the reader gave it and what the reader printed for
-# it. The one place a reading is put in the store, for a command read alone (ps__read) and for
-# commands read several to a start (ps__read_each), so the two keep the same reading for the same
-# text. Points PS__HIT at it and returns the exit code.
+# Keeps one reading a record at a time: the command, the exit code the reader gave it and what the
+# reader printed for it. Points PS__HIT at it and returns the exit code.
 ps__keep() {   # $1 = command  $2 = the reader's exit code for it  $3 = what the reader printed for it
   local IFS=$' \t\n' whole=${#1} rc="$2" out="$3" k n rec dir text words gitdir alone first count cmd assigns tool wrap at move r j v
   # Every element kept here is set by its place, the next one past the end, and never appended
@@ -1412,7 +1546,7 @@ LOOP_INPUT
 
 # ps__keep for one command of ps__read_each, unless a reading of it is held already (a command
 # handed in twice), or the reader printed nothing for a command holding words, which is no reading
-# of it (ps__read says why).
+# of it.
 ps__keep_unheld() {   # the arguments of ps__keep
   local IFS=$' \t\n' k
   if [ -z "$3" ]; then case "$1" in *[![:space:]]*) return 0 ;; esac; fi
@@ -1480,7 +1614,7 @@ ps_unreadable() {   # $1 = command
 #
 # The record with the lowest index answers, as when every record kept was walked for each command
 # asked about, which cost a script the square of its pushes. Each record's text is filed as it is
-# kept (ps__keep, ps__file), lowest index first, so only the few filed beside it are compared.
+# kept, lowest index first, so only the few filed beside it are compared.
 ps__record_of() {   # $1 = one command's text
   local IFS=$' \t\n' k
   [ "${PS__M_ENV}" = "$PATH"$'\x1f'"$PS_SHELL_WORDS" ] || return 1

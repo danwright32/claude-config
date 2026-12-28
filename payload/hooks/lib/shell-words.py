@@ -42,6 +42,21 @@ hook that slow is killed and the command goes unscreened.
       commands, and for such a text only the crude cut can read or one made as the line runs (a
       filter's output); see read(), read_crudely(), command_rest(), gh_path(), git_path(),
       rtk_field() and wrapped().
+  shell-words.py read-lists <first record> <reading> bytes|characters   stdin: a whole command
+      the read reading a list to a field in place of a record to a command, so the shell keeps it
+      with one step for each field (claude-config#5714). It is blocks joined by 0x1c, each its
+      pieces joined by 0x1e, and every block but the first ends with the piece `end`:
+      `lists`, how many records, how many of them stand alone and are not the whole command, and
+      how many pieces the two indexes hold; then ten blocks, one for each field of read but the
+      fifth, each the field of every record and after them of those alone commands; then a block
+      of those alone commands' places, a 0 for each, a 1 for each, and the indexes; then `end`.
+      The indexes are records and readings by twice a text's length (one more for a record), a
+      piece of that and a piece of the places of the texts that long, where a list too long for
+      one length is given by the length and the number lib/push-scope.sh ps__key works out, lowest
+      number first. The first record's place and the reading's own are what the caller gives, and
+      a length is counted as it says. A reading a list cannot hold (a field with a 0x00, 0x01,
+      0x1c, 0x1e or 0x7f, or an input that is not the text it decodes to) is `records` 0x1e,
+      then what read prints, then `end`. Exits as read, and 64 for a number it cannot read.
   shell-words.py read-each <how many>   stdin: that many whole commands, each ended by 0x1e
       each command's read reading, in one python start. Printed first, ended by 0x1e, is one word
       for each command, a space between: x where its reading raised, else "<exit code>:<pieces>",
@@ -6156,6 +6171,11 @@ def read(s):
     its own it is more than one command; a script run by its path or sourced (`direct`, `source`,
     claude-config#1623) holds none, so it can be alone as any plain command can.
     """
+    rows, rc = _read_rows(s)
+    return "".join("\x1c".join(row if row[-1] else row[:-1]) + "\x1e" for row in rows), rc
+
+
+def _read_rows(s):
     _SUB_BODIED[0] = []
     try:
         records, crude = _records(s, "", 0)
@@ -6193,15 +6213,80 @@ def read(s):
         place = name_place(words, rest)
         fields = (d, t, "\x1f".join(words), git_dir(rest), "1" if not container and alone(t) else "0",
                   rest, assigns, field, wrap, place)
-        # The last field is written only for a command that has one, so a record of any other
-        # command is the record it always was for a copy of lib/push-scope.sh that reads ten.
         moves = folder_moves(t, words, rest, wrap, place)
         if moves and commented(t):
             moves = ""
         if bodied and not out:
             moves = "\x1d".join(([moves] if moves else []) + ["F:" + name for name in bodied])
-        out.append("\x1c".join(fields + ((moves,) if moves else ())) + "\x1e")
-    return "".join(out), 3 if crude else 0
+        out.append(fields + (moves,))
+    return out, 3 if crude else 0
+
+
+CUTS_A_LIST = re.compile("[\x00\x01\x1c\x1e\x7f]")
+LIST_FIELDS = (0, 1, 2, 3, 5, 6, 7, 8, 9, 10)
+LOSES_A_BREAK = frozenset((6, 7, 8))
+
+
+LONGEST_FILED = 600
+NO_DIGIT_OF_64 = re.compile(b"[^0-9a-zA-Z@_]")
+DIGITS_OF_64 = {digit: k for k, digit in enumerate(b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_")}
+
+
+def filed_number(text):
+    held = text.encode("utf-8", "replace")
+    number = len(held)
+    if number > 240:
+        held = held[:120] + held[-120:]
+    for i in range(0, len(held) + -len(held) % 60, 30):
+        digits = NO_DIGIT_OF_64.sub(b"", held[i:i + 30]).ljust(30, b"0")
+        for j in (0, 10, 20):
+            ten = 0
+            for digit in digits[j:j + 10]:
+                ten = ten * 64 + DIGITS_OF_64[digit]
+            number = (number * 1000003 + ten) % 2147483647
+    return number
+
+
+def _filed_by_length(kinds, size):
+    places = {}
+    for texts, start, odd in kinds:
+        for k, text in enumerate(texts, start):
+            places.setdefault(size(text) * 2 + odd, []).append((" %d" % k, text))
+    out = []
+    long_ones = []
+    for at, held in places.items():
+        whole = "".join(place for place, _ in held)
+        if len(whole) <= LONGEST_FILED:
+            out += [str(at), whole]
+            continue
+        numbered = {}
+        for place, text in held:
+            numbered.setdefault(filed_number(text), []).append(place)
+        long_ones += [(number, at & 1, "%d %d" % (at, number), "".join(some)) for number, some in numbered.items()]
+    for _, _, where, some in sorted(long_ones):
+        out += [where, some]
+    return out
+
+
+def read_lists(raw, first, reading, in_bytes):
+    data = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace").read()
+    rows, rc = _read_rows(data)
+    if b"\r" in raw or data.encode("utf-8", "replace") != raw or any(CUTS_A_LIST.search(field) for row in rows for field in row):
+        return "records\x1e" + "".join("\x1c".join(row if row[-1] else row[:-1]) + "\x1e" for row in rows) + "end", rc
+    alone = [row for row in rows if row[4] == "1" and row[1] != data]
+    size = (lambda text: len(text.encode("utf-8", "replace"))) if in_bytes else len
+    columns = []
+    for field in LIST_FIELDS:
+        column = [row[field] for row in rows]
+        column += [""] * len(alone) if field == 0 else [row[field] for row in alone]
+        if field in LOSES_A_BREAK:
+            column = [one[:-1] if one.endswith("\n") else one for one in column]
+        columns.append(column + ["end"])
+    filed = _filed_by_length((([row[1] for row in rows], first, 1), ([row[1] for row in alone], reading + 1, 0)), size)
+    blocks = [["lists", str(len(rows)), str(len(alone)), str(len(filed))]]
+    places = [str(first + len(rows) + k) for k in range(len(alone))]
+    columns.append(places + ["0"] * len(alone) + ["1"] * len(alone) + filed + ["end"])
+    return "\x1c".join(["\x1e".join(block) for block in blocks + columns] + ["end"]), rc
 
 
 # ---- a folder change the commands reading does not follow (claude-config#5300) -------------------
@@ -7039,6 +7124,16 @@ def data_call_spans(s, declared, home, guarded):
 
 def main(argv):
     mode = argv[1] if len(argv) > 1 else ""
+    if mode == "read-lists":
+        try:
+            first, reading, unit = int(argv[2]), int(argv[3]), argv[4]
+        except (IndexError, ValueError):
+            return 64
+        if unit not in ("bytes", "characters"):
+            return 64
+        text, rc = read_lists(sys.stdin.buffer.read(), first, reading, unit == "bytes")
+        sys.stdout.write(text)
+        return rc
     data = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
     if mode == "words":
         sys.stdout.write("\x1f".join(command_words(data)))
@@ -7185,7 +7280,7 @@ def main(argv):
         assigns, rest = split(data)
         sys.stdout.write("".join(a + "\n" for a in assigns) + "\x1f\n" + rest)
     else:
-        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, ways-untried ['<folder>'] < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
+        sys.stderr.write("usage: shell-words.py read|commands|split|words|gitdir|bare|plain|tool|heredoc-markers < text, ways-untried ['<folder>'] < text, read-lists <first record> <reading> bytes|characters < text, read-each|bare-each <how many> < texts each ended by 0x1e, flatten|second < payload, dollar-word '<word>' ['<the word in front of it>'] < one command, or data-set-aside '<path>[ <subcommand>]'... < text\n")
         return 64
     return 0
 
