@@ -3561,7 +3561,13 @@ reader names is refused as one it could not tell about.
 `test-pr-review.sh` reads every function of `lib/ai-review-common.sh` that reaches the secret or a
 read keys file and fails on one the gate does not refuse when called, and
 `test-pr-review-gate-records.sh` holds the two real commands refused on 2026-11-01 and every write
-shape. To read or edit that code, use the Read, Grep or Edit tool or a grep of a pipe; a builder that
+shape. Since claude-config#5663 the lessons review of a whole branch is tested by seven suites on one
+harness, `lib/pr-review-harness.sh`: `test-pr-review.sh` (the merge gate and the nudge),
+`-start-and-check` (the hook on a new pull request and every outcome of a check), `-base-and-left-out`
+(pushes, generated files, the base, files left out, and a start handed to a process of its own),
+`-groups` (a branch read in groups), `-history` (earlier reviews and the pull request's comments),
+`-answers` (reviews carried to a new head and findings already answered) and `-rounds` (minor
+findings, rebased heads and later rounds). To read or edit that code, use the Read, Grep or Edit tool or a grep of a pipe; a builder that
 goes round a refusal another way says so in its hand back. What is left, since the gate and the session are one user: a command that hides the name
 from the gate (a glob such as `*.secret`, an escape, a name built from pieces, a script file written
 first and then run) can still read the secret, compute a MAC and write a record, a line or an
@@ -6060,18 +6066,22 @@ A word cut by quoting is read the same way (claude-config#5179). bash and zsh ta
 backslash out of a word before they run it, so `g\it push --force origin main`, `"g"it push
 --force origin main`, `git 'pu'sh --force origin main`, `gh pr me\rge 7` and a name cut by a
 backslash and a line break each run the plain command, and a gate that left on a text test for
-a word the payload does not hold passed them. `hooks/test-quoted-words.sh` asks every hook
+a word the payload does not hold passed them. The `hooks/test-quoted-words*.sh` suites ask every hook
 registered before a Bash call a plain command it reads and then each spelling of its program
-and its subcommand: on main at bf0db2f98, 380 of the 1,017 such rows got another answer than the
-plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
+and its subcommand, from the one table in `hooks/lib/quoted-words-harness.sh`, dealt between
+`test-quoted-words.sh` and the three `-rows` suites (claude-config#5663); `-flags` and `-text` hold
+the checks that are not rows of that table. A send runs a suite that names a hook it changes, and the
+table is in none of them, so each of the four names `lib/brace-pair.sh` and the hooks it asks on its
+`# send-gate:` line and fails when that line is not exactly those. On main at bf0db2f98, 380 of the 1,017 such rows got
+another answer than the plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
 that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
 a word in a dollar quote where the plain command is answered another way. In a repository main's
 merge gates answered a push by which word was cut, not by what it pushed: one whose `git` is
 cut was refused where the plain push passes (`g\it push --force origin main`), and one whose
 `push` is cut passed where the plain push is refused (`git pu\sh origin feature:main`). Each
 now gets the plain push's answer, a pass where that passes and a refusal where that is refused,
-which the suite holds in a repository of its own (on main's hooks 24 and 32 of those rows fail,
-2026-12-17).
+which `test-quoted-words-text.sh` holds in a repository of its own (on main's hooks 24 and 32 of
+those rows fail, 2026-12-17).
 `bp_holds_split` in `lib/brace-pair.sh` says which texts hold such a word: a quoted piece
 standing against a letter, a digit or a dash of the same word or against a quote that opens its
 next piece (`"g"'it'`), a backslash in front of a letter or a digit inside a word (`sqlite\3`),
@@ -6084,8 +6094,8 @@ for a word finds it. The library reads a text that opens as a payload does (a br
 and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
 JSON's own, so a gate that asks about a command it has already cut out of the payload says it
 is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
-passed with nothing said at 27 of the suite's hooks (2026-12-16), and the suite asks every hook
-such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
+passed with nothing said at 27 of the hooks in the table (2026-12-16), and the four suites that deal
+the table ask every hook in it such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
 written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
 list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
@@ -8164,12 +8174,13 @@ the background, does this, in order:
    Naming a file does not see a suite that reads a whole folder without naming the file, so such
    a suite says so on a line that begins with `OPENING_CHECK_WHEN_CHANGED=` and the folder, from
    the root of the repository, one line for each folder, and it runs whenever the branch changes
-   or deletes a file under one of them (#5482). The 15 suites that check every mod under
+   or deletes a file under one of them (#5482). The suites that check every mod under
    `payload/mods` carry it, `tests/test-mods-shared-parts.sh` among them, which CI failed on a
    head whose opening check had passed 69 of 69 suites; `tests/test-own-call-wait.sh` carries it
    for `payload/hooks` and `payload/mods`. Together they were recorded at about 1,070 seconds on
-   this Mac, one after another, so a branch that changes a mod waits a few minutes longer at the
-   opening.
+   this Mac on 2026-12-20, one after another, before the real tree run (`tests/test-mods.sh` and
+   the `tests/test-mods-real-tree-*.sh` suites) had its present seven parts, so a branch that
+   changes a mod waits a few minutes longer at the opening.
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
@@ -11746,7 +11757,7 @@ claude-config#3575 cut the gate's own checks from one suite into six: on 2026-11
 `hooks/test-slack-drafts-only-gate.sh`, 2,633 checks, ran past the runner's 1,200 second wall limit
 on GitHub's runners, so its sections were cut, in their order and by their measured cost, into
 `test-slack-drafts-only-gate-scripts.sh` (tools, commands, scripts and the Python imports they
-reach), `-written-files` (data files, program options, files copied or written and run),
+reach), `-written-files` (program options, files copied or written and run),
 `-file-arguments` (a file handed to code, redirects, code read on input),
 `test-slack-drafts-only-gate.sh` itself (`/nudge`, an unreadable payload, the time budget, a crash,
 the wiring and the merge helper's line), `-runners` (module runners, builds, git writes, package specs) and
@@ -11756,6 +11767,12 @@ folder and its cache, the result line and the fixtures one suite reads from anot
 Each keeps its own copy of the helper functions a case is driven through, because the gate knows
 a shell function only where the text calling it defines it: from a sourced file, `run_bash "<a
 command that posts>"` reads as an unknown program running that command, and the suite is refused.
+
+Since claude-config#5663 what `-written-files` held is four suites, because it took up to 661
+seconds in the timing records read on 2026-12-22: `test-slack-drafts-only-gate-data-files.sh` (files handed to a script as data),
+`-sourced-paths` (files sourced by a path built from variables, and scripts run by their own path),
+`-written-files` itself, and `-program-writes` (writes to a path that cannot be worked out, and files
+a program writes by name). The fixtures they share are in the same harness.
 
 Since claude-config#5659 the cost checks are three suites of their own, because
 `test-slack-drafts-only-gate.sh` took 686 seconds at a load of 124 on 2026-12-22, past the 600
@@ -12999,7 +13016,14 @@ readings, mean 2.32) and 2.25 to 2.47 s after (nine readings, mean 2.36), ranges
 and 24.5 units of the yardstick both before and after.
 As of 2026-11-22 the count of past commands it newly refuses had been made on neither MacBook:
 the area check held the command that runs it on the personal MacBook.
-Suite: `test-slack-drafts-python-file-runs.sh`.
+Suites: since claude-config#5833 five on `hooks/lib/slack-drafts-gate-harness.sh`, because the single
+`test-slack-drafts-python-file-runs.sh`, 1,502 checks, took 704 seconds in a full check on 2026-12-27,
+past the 600 second suite cost ceiling: `test-slack-drafts-python-file-runs.sh` itself (files and
+modules that code given to `python3` names), `-command-line` (a folder or an archive `python3` is
+handed, and its own options), `-input` (what `python3`, node and perl run from their input after `-i`
+or `-d`), `-variables` (`PYTHONSTARTUP` and `PYTHONWARNINGS`) and `-dash-names` (scripts named with a
+leading dash, and the patterns that name them). The harness makes the files more than one of them
+reads (`sdg_python_runs_files`).
 
 Two refusals of a file left unread now read the file where what it holds is certain
 (claude-config#3395). Counted for #3218 over one Mac's records of 2026-11-08 to 11-21, a sourced
@@ -13302,7 +13326,8 @@ limit, with room for one run's scatter, so a steady rise smaller than that room 
 until one change crosses the limit and fails a pull request that did little to cause it. The rows
 are every one the drafts suites print: the cost suites' cold row and every other case of their cost
 logs, suite-live included (below), the scripts suite's budget row (how much of the gate's 11 seconds, a budget it sets and not a measurement, judging
-`bash payload/hooks/test-pr-review.sh` would take on the personal MacBook, #4328) and the runners suite's two long lines rows
+`bash payload/hooks/test-pr-opening-check.sh` would take on the personal MacBook, #4328, the costliest
+suite to judge since the lessons review suite was split, #5663) and the runners suite's two long lines rows
 (#4427). Each part keeps the cost lines `python3 tools/gate-cost-rows.py keep` picks out of its log
 and hands them on as `part-cost-rows-<part>`, kept 7 days; the part that ran
 `test-slack-drafts-only-gate-cost-sync-suite.sh` still hands on the cold line alone as `part-cold-cost-<part>`, which is all a run from before #4370 has.
@@ -13331,7 +13356,8 @@ row's own middles on a healthy main pass 0.800 more often than once in 2,000 win
 rows have lines of their own, measured on 2026-12-10 over 93 runs that proved main's trees
 (three-lessons 0.928, one-lesson 0.826, short-budget 0.841, long-lines-binds 0.944), and
 long-lines-outside 0.867, refit in #5428 when its limit became 1.25 of the cut timed beside it with
-no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.900 and is not fitted. The budget row is
+no fixed seconds added, which had made a fast runner read a lower share of the same work. The budget row's line is 0.800
+and is not fitted yet. The budget row is
 read against a yardstick (#4991): the scripts suite times the yardstick the cost cases use
 (`payload/hooks/lib/gate-yardstick.py`) by the wall clock, 4 samples before the judgement and 4
 after, and prints them with the seconds a sample takes on the personal MacBook. The row is the
@@ -13368,10 +13394,10 @@ from main's 20 runs that read this same judgement as the cold row, so their midd
 of it, and the line is fitted from those runs the way the cold row's was. A suite-live red says to
 cut what judging the suite costs, in the suite or in the gate, and never that a pull request will
 fail on it.
-The budget row is judged by the same rule as the others, red past its fitted line of 0.583 of its
-yardstick (`ROW_LINES` in `tools/gate-cost-rows.py`), refit on 2026-12-17 by that rule from the nine
-runs of main at its 77,731 steps, f4bf52f59 back to f2eae0bd6 (#5379; first fitted at 0.540 from the
-nine runs that first carried the yardstick, #4991, Dan's choice of 2026-12-14). own-suite-folder, the line that
+The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
+yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
+before too small to measure anything. It gets a fitted line of its own once nine runs of main have
+printed it (#5875). own-suite-folder, the line that
 starts the drafts gate's suite and its three cost suites, judged from the repository folder (where
 the gate follows each suite into what it names; when the line started one suite, it read 62.8 to
 66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
@@ -13434,8 +13460,9 @@ way the readings can stop is counted alike:
   tree without it, and once it is in none of the 12 the rows each push judged, kept beside the
   count, still name it: a row kept from an earlier push and judged nothing of now holds the answer
   unmeasured, never green, until it is read again. So the alarm is red 23 pushes after it stops. A row
-  taken out of the suites on purpose is let go by deleting the Actions caches named
-  `claude-config-cold-drift-main-*`, which the answer says.
+  taken out of the suites on purpose, or renamed, goes on `RETIRED` in `tools/gate-cost-rows.py` in
+  the same change, which the answer says, and is then let go once main's newest trees no longer
+  print it (#5663). A list that cannot be read lets nothing go.
 - A runner with no python3, or main's history not being readable: red on the 20th push.
 - A walk that exits non zero or runs past the time limit the workflow's step sets for it.
   `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
@@ -13873,8 +13900,8 @@ before it runs.
   table, one row a command: `wc -c $F`, `ls -t $F` and `grep -c $O` are refused, since those options
   take none. A command's name is read as the shell runs it, with a quote or a backslash inside it or
   quotes round the whole of it (`w\c -c $F` and `"wc" -c $F` are refused as `wc -c $F` is, and
-  `"echo" $F` passes as `echo $F` does); `hooks/test-quoted-words.sh` holds a row for each kind of
-  name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
+  `"echo" $F` passes as `echo $F` does); the table in `hooks/lib/quoted-words-harness.sh` holds a row
+  for each kind of name the judge decides by. A loop word in quotes is no loop, as in zsh. After `--` no word is
   read as flags, and file names there are still refused
   (`git log -- $F`). What a variable was set to is kept only as far as zsh keeps it: a function's
   `local` ends with the function, a subshell's and a substitution's assignments end with them, and

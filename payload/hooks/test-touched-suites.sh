@@ -281,6 +281,20 @@ else
   echo "SUITE-PART-UNMEASURED #5690: these hooks sit in no checkout that holds claude-sync, so which suites a change to it chooses was not asked"
 fi
 
+says_it_tests() {
+  local least="$1" libs="$2" n=0 suite line lib lacks=""; shift 2
+  for suite in "$@"; do
+    n=$((n + 1)); line=" $(sed -n '/^# send-gate: scans /{s///p;q;}' "$DIR/$suite" 2>/dev/null) "
+    for lib in $libs; do case "$line" in *" hooks/lib/$lib "*) ;; *) lacks="$lacks $suite:$lib" ;; esac; done
+  done
+  check "#5663 every piece of a split suite says which library it tests ($libs), so a send that changes one runs them all" \
+    "[ $n -ge $least ] && [ -z '$lacks' ]" "$n suites read, $least wanted; not said:$lacks"
+}
+pieces_of() { (cd "$DIR" && grep -lF "$1" test-*.sh | grep -v '^test-touched-suites\.sh$'); }
+says_it_tests 7 "ai-review-run.py ar-review-diff.sh review-answered.py" $(pieces_of '. "$DIR/lib/pr-review-harness.sh"')
+says_it_tests 5 "py-file-runs.py" $(cd "$DIR" && ls test-slack-drafts-python-file-runs*.sh)
+says_it_tests 4 "program-writes.py written-paths.py" test-slack-drafts-only-gate-{data-files,sourced-paths,written-files,program-writes}.sh
+
 # 7. the merge helper reads its picking from this library, never a copy of its own
 check "lib/merge-when-ready.sh sources this library" \
   "grep -q 'touched-suites.sh' '$DIR/lib/merge-when-ready.sh'"
