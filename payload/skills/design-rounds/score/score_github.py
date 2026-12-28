@@ -286,7 +286,8 @@ NO_DESIGN_READ = ("the score read no design, so the comment has no path inside t
                   "the design from being read, capture and score again, then post that score")
 SCORE_AGAIN = ("A score comment is public, so nothing in it may say where files are on the Mac that made it. Capture and "
                "score again so that each of those names a file by its path inside the repository, or a page by its web "
-               "address, then post that score")
+               "address, then post that score. Where a named field comes from the design's own words, change them in "
+               "the design and commit it first, or every new score will hold the same path")
 
 
 def _own_homes():
@@ -368,7 +369,6 @@ def posted_score(score, home=None, exists=None):
 
 
 def score_comment(score, lines, note=""):
-    """The body of a score comment: the score as printed, then the score file itself."""
     score = posted_score(score)
     _refuse_places([("line %d of the score as printed" % n, kind) for n, kind in
                     enumerate((path_on_a_machine(line) for line in lines), 1) if kind]

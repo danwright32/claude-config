@@ -831,11 +831,21 @@ check("path_on_a_machine: and is none where it is not there, as a route of the a
       sg.path_on_a_machine("(drawn from /weird/place/x.html).", **NOWHERE) is None)
 import time  # noqa: E402
 
-began = time.monotonic()
-got = sg.path_on_a_machine("a" * 120000, **NOWHERE)
-took = time.monotonic() - began
-check("path_on_a_machine: a run of 120,000 letters with no address in it is read in under 3 seconds, never a letter at a time "
-      "from every letter", got is None and took < 3, "took %.2f seconds" % took)
+def quickest(length, reads):
+    best = None
+    for _ in range(reads):
+        began = time.perf_counter()
+        found = sg.path_on_a_machine("a" * length, **NOWHERE)
+        took = time.perf_counter() - began
+        if found is not None:
+            return None
+        best = took if best is None else min(best, took)
+    return best
+
+
+short, long = quickest(6000, 9), quickest(120000, 3)
+check("path_on_a_machine: a run of letters 20 times as long takes under 100 times as long to read, never 400 times",
+      short is not None and long is not None and long < short * 100, (short, long))
 check("path_on_a_machine: a web address after a long run of letters is still left alone, and a path after one still refused",
       sg.path_on_a_machine("%s http://127.0.0.1:3000%s/list" % ("a" * 50000, USERS_ROOT), **NOWHERE) is None
       and sg.path_on_a_machine("%s %s/list" % ("a.b-c+1" * 8000, USERS_ROOT), **NOWHERE) is not None)

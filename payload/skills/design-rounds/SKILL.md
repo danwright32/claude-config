@@ -956,17 +956,21 @@ The comment is public, so it names the settled design by its path inside the rep
 nothing of where files are on the Mac that made the score (claude-config#5734). The post writes
 nothing, and names the field, where any value in the score holds a path that starts at the root of
 a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a `file:` address
-or this Mac's home folder, or where the design is in no git repository: commit the design to the
-app's repository, capture and score again, then post that score. A score that read no design is
+or this Mac's home folder, or where the design is in no git repository. For a path, change whatever
+wrote the named field so that it names a file by its path inside the repository or a page by its
+web address. For a design in no repository, commit it to the app's repository. Either way, capture
+and score again, then post that score. A score that read no design is
 not posted either: fix what it says kept the design from being read, then score again. A web
 address, a route of the app such as `/reports` and a path inside the repository are posted as they
 are. The score file on disk is left as it was.
 
-One kind of route is not always posted. A route whose first folder is `home`, `root` or `github`
+Two kinds of route are not always posted. A route of two folders or more is refused where its first
+folder is one a disk has (`private`, `var`, `tmp`, `opt`, `Users` and the like) or where that path
+exists on this Mac. And a route whose first folder is `home`, `root` or `github`
 reads the same as a folder on a Linux machine. It is posted where it holds no dot, does not start
 with a folder a build machine keeps there (`runner` under `home`; `workspace`, `home`, `workflow`
 and `file_commands` under `github`) and its first two folders are not on this Mac's disk. Otherwise
-the post refuses it: write that route as its whole web address in the design or the check, then
+the post refuses it. Write a refused route as its whole web address in the design or the check, then
 capture and score again. Another machine's folder under those three names with no dot in it is not
 caught: the post reads it as a route.
 
