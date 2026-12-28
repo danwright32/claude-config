@@ -16767,6 +16767,119 @@ check "#391 and says nothing at all once there is no record" \
 check "#2460 every commit A published reached the shared main, as many as the cases asked for" \
   "[ \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" -gt 0 ] && [ \"\$(grep -c '^landed ' '$WORK/ci-publish.log')\" -eq \"\$(grep -c '^asked ' '$WORK/ci-publish.log')\" ] && ! grep -q '^MISSING ' '$WORK/ci-publish.log'"
 
+section "== a stuck receive ends only once a shared commit is applied (#5746) =="
+# needs: only a commit CI has passed is applied automatically
+rs_red(){ printf '%s/.ci-red-since' "$(ci_repo "$1")"; }
+rs_applied(){ printf '%s/.shared-applied' "$(ci_repo "$1")"; }
+rs_ask(){
+  CLAUDE_HOME="$(ci_home "$1")" SYNC_REPO="$(ci_repo "$1")" SYNC_REPO_SLUG="$CI_SLUG" SYNC_NO_NOTIFY=1 \
+    bash "$SCRIPT" "${@:2}" 2>&1
+}
+rs_said(){ rs_ask "$1" stuck | grep '^receiving	' || true; }
+rs_proof(){ local rc=0; rs_ask "$1" received-since "$2" >/dev/null || rc=$?; printf '%s' "$rc"; }
+RSBIN="$WORK/rs-bin"; mkdir -p "$RSBIN"
+cat > "$RSBIN/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in *"$RS_PENDING/check-runs"*) export CI_STATE=in_progress ;; esac
+exec "$RS_GH" "$@"
+STUB
+chmod +x "$RSBIN/gh"
+
+ci_case rs failure >/dev/null 2>&1
+check "#5746 the fixture: a failed head opened a stretch with one failed read" \
+  "[ \"\$(awk 'NR==1{print \$2}' \"\$(rs_red rs)\")\" = 1 ] && ! ci_applied rs"
+printf '111 3 222\n' > "$(rs_red rs)"
+rs_s="$(rs_said rs)"
+dbg "#5746 a record of the older format: $rs_s"
+check "#5746 a record written by the older claude-sync still reads as that many failed tests" \
+  "line_has \"\$rs_s\" 'receiving is stuck' 'failed its tests 3 time'"
+
+out_rs="$(ci_tick rs "")"
+dbg "#5746 failed then unreadable: $out_rs"
+rs_s="$(rs_said rs)"
+dbg "#5746 stuck, unreadable: $rs_s"
+check "#5746 failed then unreadable: nothing was applied, and the stretch stays open" \
+  "! ci_applied rs && [ -n \"\$rs_s\" ]"
+check "#5746 with its start, its count and the time it was notified kept" \
+  "[ \"\$(awk 'NR==1' \"\$(rs_red rs)\")\" = '111 3 222' ]"
+check "#5746 and it says the newest result could not be read" \
+  "line_has \"\$rs_s\" 'receiving is stuck' 'could not be read'"
+check "#5746 and never that the newest commit failed that many times in a row" \
+  "[ -n \"\$rs_s\" ] && ! grep -q 'in a row' <<< \"\$rs_s\""
+check "#5746 and nothing proves that anything was received" "[ \"\$(rs_proof rs 111)\" = 1 ]"
+check "#5746 and the unreadable clock is started as before" "[ -s \"\$(ci_repo rs)/.ci-unreadable-since\" ]"
+
+ci_tick rs in_progress >/dev/null 2>&1
+rs_s="$(rs_said rs)"
+dbg "#5746 stuck, still being tested: $rs_s"
+check "#5746 failed then still being tested: the stretch stays open and says so" \
+  "! ci_applied rs && line_has \"\$rs_s\" 'receiving is stuck' 'still being tested' && ! grep -q 'in a row' <<< \"\$rs_s\""
+ci_tick rs none >/dev/null 2>&1
+rs_s="$(rs_said rs)"
+check "#5746 a newest commit with no test run yet is said as one still being tested" \
+  "line_has \"\$rs_s\" 'receiving is stuck' 'still being tested'"
+ci_tick rs cancelled >/dev/null 2>&1
+rs_s="$(rs_said rs)"
+dbg "#5746 stuck, canceled: $rs_s"
+check "#5746 failed then canceled: the stretch stays open and says no result is coming" \
+  "! ci_applied rs && line_has \"\$rs_s\" 'receiving is stuck' 'were canceled' 'no result is coming' && ! grep -q 'in a row' <<< \"\$rs_s\""
+
+ci_tick rs failure >/dev/null 2>&1
+rs_s="$(rs_said rs)"
+check "#5746 failed again: one more failed read on the same start, in the words for a failure" \
+  "[ \"\$(awk 'NR==1' \"\$(rs_red rs)\")\" = '111 4 222' ] && line_has \"\$rs_s\" 'receiving is stuck' 'failed its tests 4 time'"
+
+rm -f "$(rs_applied rs)"
+out_rs="$(ci_tick rs success)"
+dbg "#5746 applied: $out_rs"
+check "#5746 failed then applied: the shared commit is here and the stretch is over" \
+  "ci_applied rs && [ ! -e \"\$(rs_red rs)\" ] && [ -z \"\$(rs_said rs)\" ]"
+check "#5746 and a record names a shared commit that holds what was applied" \
+  "git -C \"\$(ci_repo rs)\" merge-base --is-ancestor \"\$(git -C '$CIA' rev-parse origin/main)\" \"\$(awk 'NR==1{print \$2}' \"\$(rs_applied rs)\")\""
+check "#5746 which proves that receiving is moving again" "[ \"\$(rs_proof rs 111)\" = 0 ]"
+
+printf '111 3 222\nunreadable\n' > "$(rs_red rs)"; rm -f "$(rs_applied rs)"
+ci_tick rs failure >/dev/null 2>&1
+check "#5746 a clone that holds everything the shared repo has ends the stretch, with its proof" \
+  "[ ! -e \"\$(rs_red rs)\" ] && [ -s \"\$(rs_applied rs)\" ] && [ \"\$(rs_proof rs '?')\" = 0 ]"
+
+ci_case rsgone failure >/dev/null 2>&1
+rs_first="$(awk 'NR==1{print $1}' "$(rs_red rsgone)" 2>/dev/null)"
+rm -f "$(rs_red rsgone)"
+check "#5746 a record that went away with nothing applied proves nothing" \
+  "[ -n '$rs_first' ] && [ \"\$(rs_proof rsgone '$rs_first')\" = 1 ] && [ \"\$(rs_proof rsgone '?')\" = 1 ]"
+
+ci_case rsnew "" >/dev/null 2>&1
+check "#5746 an unreadable result with no failure before it opens no stretch of failures" \
+  "[ -s \"\$(ci_repo rsnew)/.ci-unreadable-since\" ] && [ ! -e \"\$(rs_red rsnew)\" ]"
+printf '111 3 222\n' > "$(rs_red rsnew)"
+SYNC_CI_UNREADABLE_AFTER=0 ci_tick rsnew "" >/dev/null 2>&1
+check "#5746 a commit applied once its result was unreadable for too long ends the stretch as well" \
+  "ci_applied rsnew && [ ! -e \"\$(rs_red rsnew)\" ] && [ \"\$(rs_proof rsnew 111)\" = 0 ]"
+
+ci_case rsstop failure >/dev/null 2>&1
+mkdir -p "$(ci_repo rsstop)/payload/hooks"
+printf 'a clash\n' > "$(ci_repo rsstop)/payload/hooks/from-A.sh"
+git -C "$(ci_repo rsstop)" add payload/hooks/from-A.sh
+git -C "$(ci_repo rsstop)" -c user.name=t -c user.email=t@example.com commit -q -m clash -- payload/hooks/from-A.sh
+out_rs="$(ci_tick rsstop success)"
+dbg "#5746 let through and not applied: $out_rs"
+rs_s="$(rs_said rsstop)"
+dbg "#5746 stuck, let through: $rs_s"
+check "#5746 a commit that passed and could not be applied leaves the stretch open, in words of its own" \
+  "! ci_applied rsstop && line_has \"\$rs_s\" 'receiving is stuck' 'has not finished' && ! grep -q 'in a row' <<< \"\$rs_s\""
+
+ci_case rspart failure >/dev/null 2>&1
+rs_tested="$(git -C "$CIA" rev-parse origin/main)"
+ci_publish_a 'newer still, being tested'
+rs_head="$(git -C "$CIA" rev-parse origin/main)"
+out_rs="$(CI_STATE=success RS_PENDING="$rs_head" RS_GH="$CIBIN/gh" SYNC_GH="$RSBIN/gh" SYNC_IN_WATCH=1 \
+  SYNC_REPO_SLUG="$CI_SLUG" CLAUDE_HOME="$(ci_home rspart)" SYNC_REPO="$(ci_repo rspart)" \
+  SYNC_NO_NOTIFY=1 SYNC_NO_HOOK_TESTS=1 SYNC_NO_SEND_TESTS=1 bash "$SCRIPT" sync 2>&1)"
+dbg "#5746 an older tested commit: $out_rs"
+check "#5746 an older commit that passed, applied below a head still being tested, ends the stretch" \
+  "grep -q 'SEND-OUTCOME ci-tested-ancestor' <<< \"\$out_rs\" && ci_applied rspart && [ ! -e \"\$(rs_red rspart)\" ] && [ \"\$(awk 'NR==1{print \$2}' \"\$(rs_applied rspart)\")\" = '$rs_tested' ]"
+
 section "== the Mac that SENT a commit learns when its tests failed (#340) =="
 # needs: only a commit CI has passed is applied automatically
 # #336 tells the RECEIVING end that config has stopped arriving, after a while. It says nothing at

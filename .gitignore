@@ -55,6 +55,9 @@ state/
 .resurrected-reported
 .unloadable-notified*
 .ci-red-since
+.ci-red-since.new.*
+.shared-applied
+.shared-applied.new.*
 .trend-alarm
 .trend-alarm.new.*
 .trend-alarm-asked
