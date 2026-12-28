@@ -109,6 +109,7 @@ else:
     if re.search(r"[\\\"\x27]", cmd):
         try:
             import importlib.util
+            sys.dont_write_bytecode = True
             spec = importlib.util.spec_from_file_location("shell_words", os.path.join(sys.argv[1], "lib", "shell-words.py"))
             sw = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(sw)

@@ -154,6 +154,14 @@ out="$(payload Bash "echo hi > $SP/a1b2/plain.md" a1b2 | bash "$BARE/scratchpad-
 [ "$rc" -eq 0 ] && [ -z "$out" ] && check "#5319 with no shared reader beside it, a command with no quoting says nothing" ok \
   || check "#5319 with no shared reader beside it, a command with no quoting says nothing" "rc=$rc out=$out"
 rm -rf "$BARE"
+READER="$(mktemp -d "${TMPDIR:-/tmp}/sp-gate-reader.XXXXXXXX")"
+mkdir -p "$READER/lib"
+cp "$G" "$READER/scratchpad-subagent-gate.sh"
+cp "$DIR/lib/hook-notice.sh" "$DIR/lib/shell-words.py" "$READER/lib/"
+out="$(payload Bash "echo hi > \$'$SP/d.md'" a1b2 | env -u PYTHONDONTWRITEBYTECODE bash "$READER/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && [ ! -e "$READER/lib/__pycache__" ] && check "#5319 the shared reader is loaded and leaves no bytecode beside it" ok \
+  || check "#5319 the shared reader is loaded and leaves no bytecode beside it" "rc=$rc lib holds: $(ls "$READER/lib" | tr '\n' ' ')"
+rm -rf "$READER"
 out="$(payload Read "$SP/x" a1b2 | bash "$G" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$out" ] && check "another tool is none of its business" ok \
   || check "another tool is none of its business" "rc=$rc out=$out"

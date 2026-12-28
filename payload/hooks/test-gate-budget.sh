@@ -190,10 +190,6 @@ out="$(STAND_IN_STOP_WHEN="$W/hold" D_MODE=first-step bash "$WORK/drive.sh" 2>&1
 check_eq "#5441 control: without the test marker the same file stops nothing, and the run answers" "0" "$rc"
 [ -e "$W/ran" ] && ok || bad "#5441 control: and its first step is taken"
 
-# 3. The stop by the clock. First two real seconds in, which runs the timer's own wait to the
-#    moment it was given. Then with the shell's clock already at the stop when the run starts:
-#    the stop is counted from the shell's start, so it is due at once, however long the gate took
-#    to reach its run. Neither case says what the run had reached, which is this Mac's speed.
 fresh 4
 out="$(D_MODE=held D_STOP=2 bash "$WORK/drive.sh" 2>&1)"; rc=$?
 gave_up=no; [ -e "$W/gave-up" ] && gave_up=yes
