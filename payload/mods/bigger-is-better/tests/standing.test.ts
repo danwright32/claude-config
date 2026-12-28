@@ -89,6 +89,13 @@ for (const [what, sentTo, says] of [
     expect(w.events().filter(l => l.kind === 'refused')).toHaveLength(1)
   })
 
+test('an offer of an alert with other faults too is told of every one at once', KIT, async ($, on) => {
+  await opened($, on)
+  const r = await offer($, { ...withPath(ALERT, 'bigger.ceilingBasis', undefined), sentTo: undefined })
+  expect(r.deny).toContain('missing "sentTo"')
+  expect(r.deny).toContain('missing "bigger.ceilingBasis"')
+})
+
 test('where a message is sent is on the decisions line and never in the stored offer', KIT, async ($, on) => {
   const w = await opened($, on)
   await offer($, ALERT)
@@ -214,6 +221,7 @@ test('the weekly review counts a pick his standing answer made apart from the on
 })
 
 for (const [what, input] of [
+  ['is labeled a background job and says it sends messages anywhere but our own Slack', { ...PLAIN, whatItIsFor: 'background job', sentTo: 'anywhere else' }],
   ['is an alert sent anywhere but our own Slack', { ...ALERT, sentTo: 'anywhere else' }],
   ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
   ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],

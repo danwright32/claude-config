@@ -44,14 +44,14 @@ export const SENT_TO = ['our own Slack', 'anywhere else'] as const
 export type SentTo = (typeof SENT_TO)[number]
 
 export const readSentTo = (offer: Record<string, unknown>, sentTo: unknown): { sentTo?: SentTo } | { problem: string } => {
-  if (offer.whatItIsFor !== MESSAGE) return {}
+  if (sentTo === undefined && offer.whatItIsFor !== MESSAGE) return {}
   const known = SENT_TO.find(place => place === sentTo)
   if (known !== undefined) return { sentTo: known }
-  return { problem: `${sentTo === undefined ? 'missing "sentTo"' : '"sentTo" is outside its list'}, which says where an ${MESSAGE} is sent, one of: ${SENT_TO.join('; ')}` }
+  return { problem: `${sentTo === undefined ? 'missing "sentTo"' : '"sentTo" is outside its list'}, which says where a message the job sends goes, one of: ${SENT_TO.join('; ')}` }
 }
 
 export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
-  if (offer.kindOfWork === 'visual design' || (offer.whatItIsFor === MESSAGE && sentTo !== 'our own Slack')) return undefined
+  if (offer.kindOfWork === 'visual design' || sentTo === 'anywhere else' || (offer.whatItIsFor === MESSAGE && sentTo === undefined)) return undefined
   const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
   const other = 'bigger' in offer ? offer[offer.recommended === 'bigger' ? 'asked' : 'bigger'] : undefined
   const goneEitherWay = new Set(other?.removes.map(plainly))

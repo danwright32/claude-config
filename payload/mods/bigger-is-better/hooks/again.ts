@@ -24,7 +24,7 @@ import { GUARD, GUARD_SAID, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID } from './offer-format-4.ts'
-import { OFFER_TOOL, OfferUnread, offerId, storedOffer, takeOffer, type Stored } from './offer.ts'
+import { OFFER_TOOL, OfferUnread, offerId, offerProblem, storedOffer, takeOffer, type Stored } from './offer.ts'
 import { replacedTold, toolParts, unkept } from './passes.ts'
 import { event } from './records.ts'
 import { picksUnnamed } from './results.ts'
@@ -96,7 +96,8 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
   const id = await offerId($, callId)
   const read = readSentTo(offer, place)
   if ('problem' in read) {
-    const deny = `${GUARD_SAID} refused this offer: ${read.problem}. Nothing was stored. Put it right and send the whole offer again.`
+    const others = offerProblem(offer)
+    const deny = `${GUARD_SAID} refused this offer: ${read.problem}. Nothing was stored. Put it right and send the whole offer again.${others === undefined ? '' : ` ${others}`}`
     await event($, 'refused', { offer: id, agent, problem: deny, why: 'sent-to' })
     return { deny }
   }

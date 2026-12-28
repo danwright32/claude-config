@@ -14091,10 +14091,11 @@ it when it would have asked:
 A version can be undone where it takes away nothing the other version keeps (with no second version,
 nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
 a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
-has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. The line Dan
-is shown names what both versions take away. A Slack alert has been settled since 2026-12-27 (#5884),
-because Dan sees its wording before it merges. Where Dan wants the other version, the offer sent again
-with `replaces` is asked of him.
+has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
+job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
+both versions take away. A Slack alert has been settled since 2026-12-27 (#5884), because Dan sees its
+wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
+asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
 the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in

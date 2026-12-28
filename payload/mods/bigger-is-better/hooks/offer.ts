@@ -100,7 +100,7 @@ export const OFFER_SCHEMA = {
     sentTo: {
       type: 'string',
       enum: [...SENT_TO],
-      description: 'With whatItIsFor alert or automated message only, and needed there: "our own Slack" where every message either version sends is posted in our own Slack and nowhere else, and "anywhere else" where any of it goes to a customer or by email, text, letter, push, page, phone call or another app. It is kept beside the offer, never in it.',
+      description: 'Where messages the job sends go, needed with whatItIsFor alert or automated message and left out where the job sends none: "our own Slack" where every message either version sends is posted in our own Slack and nowhere else, and "anywhere else" where any of it goes to a customer or by email, text, letter, push, page, phone call or another app. It is kept beside the offer, never in it.',
     },
     replaces: words(
       'Only where this is a job offered again: the id of the earlier offer of this session whose bigger version Dan picked and under which nothing was claimed or dispatched. It is kept beside the offer, never in it, and an id that names no such pick is refused.',

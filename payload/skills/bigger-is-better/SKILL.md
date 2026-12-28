@@ -199,7 +199,8 @@ so what you recommend is written after what it rests on.
      - config and tooling
      - integration or data
 
-   An alert or automated message also says `sentTo`, where every message either version sends goes:
+   An alert or automated message, and any other job that sends one, also says `sentTo`, where every
+   message either version sends goes:
      - our own Slack
      - anywhere else (any of it goes to a customer, or by email, text, letter, push, page, phone
        call or another app)
@@ -289,14 +290,14 @@ Dan gave a standing answer for choices that can be undone (2026-12-22, kept with
 standing answers). Where the version you recommend takes away nothing the other version keeps (with
 no second version, nothing at all), deletes no file, adds no recurring cost and touches no safety
 control, and the job is not a visual design, the guard records it as chosen by that answer and
-shows him a line, which names anything both versions take away. An alert or automated message is
-settled only where its `sentTo` is our own Slack (Dan, 2026-12-27, #5884), since he sees a Slack
-message's wording in a design round before it merges. The tool's answer then says which version to
-build and hands you no picker: claim it, build it, and list it under "Decided for you" in the reply
-with the version not taken. Where he wants the other one, send the whole offer again with
-`replaces` set to that offer's id: he is then asked, and his answer is the one built, even after a
-claim. State those facts as they are: a cost or a control left out of the offer to skip his picker
-takes a decision that is his.
+shows him a line, which names anything both versions take away. An alert or automated message, and
+any other job that says where it sends one, is settled only where its `sentTo` is our own Slack
+(Dan, 2026-12-27, #5884), since he sees a Slack message's wording in a design round before it
+merges. The tool's answer then says which version to build and hands you no picker: claim it, build
+it, and list it under "Decided for you" in the reply with the version not taken. Where he wants the
+other one, send the whole offer again with `replaces` set to that offer's id: he is then asked, and
+his answer is the one built, even after a claim. State those facts as they are: a cost or a control
+left out of the offer to skip his picker takes a decision that is his.
 
 ### Asking
 
