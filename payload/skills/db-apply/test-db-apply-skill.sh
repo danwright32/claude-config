@@ -76,14 +76,11 @@ WORK="$TMP/project"; mkdir -p "$WORK"
 printf 'NEXT_PUBLIC_X=1\nDATABASE_URL="postgresql://user:%s@db.example.invalid:5432/postgres"\n' "$SECRET" > "$WORK/.env.local"
 printf 'select 1;\n' > "$WORK/change.sql"
 
-# The tools the line needs, and nothing else, so psql present and absent are both decided here
-# rather than by whatever this machine or the CI runner has installed (L411).
-mkbin(){   # mkbin <dir> <tool...>
+mkbin(){
   local d="$1" t p; shift; mkdir -p "$d"
   for t in "$@"; do p="$(command -v "$t")" && ln -s "$p" "$d/$t"; done
 }
-mkbin "$TMP/bin-with" sed head tr cat
-mkbin "$TMP/bin-without" sed head tr cat
+mkdir -p "$TMP/bin-with" "$TMP/bin-without"
 cat > "$TMP/bin-with/psql" <<STUB
 #!/bin/bash
 printf '%s\n' "\$@" > "$TMP/psql-args"

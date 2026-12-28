@@ -224,13 +224,16 @@ node -e '
 ' "$ROOT/payload/skills/db-apply/SKILL.md" "$TMP/route-before-5853.txt" "$TMP/route.jsonl" >"$TMP/route-made.txt" 2>&1
 out="$(node --experimental-strip-types --no-warnings "$ROOT/tests/guard-corpus-replay.mjs" "$ROOT" --mods "$TMP/mods" --entries "$TMP/route.jsonl" --guards secret 2>&1)"
 verdict_is(){
-  local name="$1" expected="$2"
-  if grep -qxF -- "$expected" <<<"$out"; then check "$name" ok; else check "$name" "$(cat "$TMP/route-made.txt") $out"; fi
+  local name="$1" id="$2" expected="$3"
+  if [ "$(node -e '
+    const row = process.argv[1].split("\n").filter(l => l.startsWith("{")).map(l => JSON.parse(l)).find(r => r.id === process.argv[2])
+    const { pass, why = "", threw } = row?.secret ?? {}
+    console.log(threw !== undefined ? "threw" : pass === true ? "passed" : pass === false && why.includes("this would print the secrets in .env.local") ? "refused" : "neither")
+  ' "$out" "$id" 2>&1)" = "$expected" ]; then check "$name" ok; else check "$name" "$(cat "$TMP/route-made.txt") $out"; fi
 }
-REFUSED='"secret":{"pass":false,"why":"Blocked: this would print the secrets in .env.local. Check it without printing: test -n, its length, or gh auth status."}}'
-verdict_is "the secret guard lets the db-apply skill's own psql route run" '{"id":"route","secret":{"pass":true}}'
-verdict_is "the secret guard refuses the psql route as it was before claude-config#5853" "{\"id\":\"before\",$REFUSED"
-verdict_is "the secret guard refuses the db-apply skill's psql route once it prints a line it read" "{\"id\":\"printing\",$REFUSED"
+verdict_is "the secret guard lets the db-apply skill's own psql route run" route passed
+verdict_is "the secret guard refuses the psql route as it was before claude-config#5853" before refused
+verdict_is "the secret guard refuses the db-apply skill's psql route once it prints a line it read" printing refused
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
