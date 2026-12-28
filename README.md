@@ -11782,12 +11782,19 @@ work of `claude-sync` lines, the lesson cases, the reference gate replays and th
 speed replays and the short budget cases) and `-cost-startup.sh` (the line that starts the drafts
 gate's suite). They share `hooks/lib/slack-drafts-gate-cost-harness.sh` (the cost helpers, `cost.py`
 and the reference tree) and `hooks/lib/slack-drafts-gate-cost-notes.sh` (the printed readings and
-their checks). The startup cases judge one line running `test-slack-drafts-only-gate.sh` and the
-three cost suites, the same text the one suite held, so the limit of 17 units and its control, the
-gate as it was before #3255, measure what they did before the split: on 2026-12-22 at loads of 52
-to 82 the line read 13.3 units and the control 28.6, against 8.0 and 22.2 for
-`test-slack-drafts-only-gate.sh` alone, and the folder reading 70.0 against 8.2. The one suite had
-read 12.8, 27.2 and 78.2 that evening at a load of 110 to 150.
+their checks). Until #5901 the startup cases judged one line running
+`test-slack-drafts-only-gate.sh` and the three cost suites together, which no session runs, so the
+split itself raised the row: on GitHub's runners its first reading had a median of 12.4 units over
+56 runs of main before #5843 and 14.2 over the 32 after it. Now each suite's own command is judged
+alone, from an empty cache of its own, and the row own-suite is the dearest one's record; a cost
+suite added under the same names is judged with no list to edit. On 2026-12-28 the dearest read 6.9
+to 7.5 units on the personal MacBook over 7 rounds and the control, the gate as it was before
+#3255, 20.5 to 21.9 on the same command, at loads of 5 to 85. Its limit is 10 units on macOS, from
+those readings, and 12 on Linux, worked out: the Mac's readings of the joined line and of the one
+suite before the split, set against main's runs of the same two, put a GitHub runner 15 to 24
+percent above the Mac, so the dearest at about 8.3 to 8.9 there and the control's least near 19. A
+passing run prints every suite's reading in a note of its own, which is where to read the Linux
+figure from.
 `test-slack-drafts-gate-helper-copies.sh` holds those copies equal, naming the suite and the helper
 when two differ.
 
@@ -13397,15 +13404,19 @@ fail on it.
 The budget row is judged by the same rule as the others, red past the general line of 0.800 of its
 yardstick. It has judged `test-pr-opening-check.sh` since #5663, whose split left the suite it judged
 before too small to measure anything. It gets a fitted line of its own once nine runs of main have
-printed it (#5875). own-suite-folder, the line that
-starts the drafts gate's suite and its three cost suites, judged from the repository folder (where
-the gate follows each suite into what it names; when the line started one suite, it read 62.8 to
-66.2 units on the personal MacBook on 2026-12-13, about six times its 10.4 to 10.9 from
+printed it (#5875). own-suite-folder, the dearest of the commands that
+each start one drafts gate suite, judged from the repository folder (where
+the gate follows each suite into what it names: `-cost-sync-suite` read 39.2 to 40.5 units there
+on the personal MacBook on 2026-12-28, against 4.6 to 6.1 from
 `/`), is judged in no run alone, and red past its line of 1.328, fitted from the nine runs of main
 that ended its warn only as the cold row's was (their middle plus 3.29 times 1.25 of one run's
-standard deviation over three, since nine runs make a single window). Those nine runs judged the
-line that started the one suite, before its cost cases were split into three more, and none of them
-judged the line of four (#4953 refits it). A row with no line yet can be
+standard deviation over three, since nine runs make a single window). Those nine runs judged one
+suite, before its cost cases were split into three more. When #5901 judged each suite alone in
+place of the joined line, its limit came down from 75 units to 63 in the proportion the Mac's
+readings of the two gave (39.6 against 47), so the share the line is held to stays where it was
+(#4953 refits it). own-suite kept its name and its line of 0.800 through that change: each run's
+share is of the limit that run printed, so the older readings in the window are never held to the
+new limit. A row with no line yet can be
 put on warn only (`WARN_ONLY` there, empty now): it is named in every answer of the second check, its
 reading printed, and once nine runs carry what it waits for it is red until its line is fitted and
 set in `ROW_LINES`, so it does not stay warn only for good. A walk whose only rows are on warn only
