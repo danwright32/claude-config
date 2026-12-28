@@ -612,9 +612,9 @@ check "and the message quotes the last line the check wrote, and only that line"
 pinned_step="$(tr '\n' ' ' < "$DIR/SKILL.md" | sed -n 's/.*one step titled "\([^"]*\)".*location "\([^"]*\)".*/\1|\2/p')"
 step_title="${pinned_step%%|*}"
 step_place="${pinned_step#*|}"
-same_step() { # same_step <session name> <session name>   whether the card reads the two sessions' goal steps as one
+same_step() {
   STEPOWNER="$DIR/../../mods/manual-steps/hooks/mod-kit/stepowner.ts" PLACE="$step_place" \
-    node --no-warnings --input-type=module -e '
+    node --experimental-strip-types --no-warnings --input-type=module -e '
       const { sameStep } = await import("file://" + process.env.STEPOWNER)
       const [a, b] = process.argv.slice(1).map(title => ({ title, location: process.env.PLACE }))
       console.log(sameStep(a, b))

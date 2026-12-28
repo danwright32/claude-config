@@ -705,6 +705,14 @@ guarded('updating an app', function appsSetUpdatesInPlace() {
   const auditor = lines.filter(function (l) { return /^9\. /.test(l); }).join('\n');
   check(/read the article in full the way step 6 does/.test(auditor),
     'the audit agent, which quotes the article, is told to read it the same way', auditor.slice(0, 700));
+  const asking = lines.slice(lines.findIndex(function (l) { return /^11\. /.test(l); }), lines.findIndex(function (l) { return /^12\. /.test(l); }));
+  const carried = [['step 9', auditor]].concat(asking.filter(function (l) { return /issue[^.]*holding the passage/.test(l); })
+    .map(function (l, i) { return ['step 11, issue ' + (i + 1), l]; }));
+  check(carried.length === 3, 'the finding and both issues that carry a passage are found', carried.length);
+  carried.forEach(function (one) {
+    check(/no plain text copy[^.;]*heading[^.;]*fetch tool said[^.;]*labeled as its account and never in quotation marks/.test(one[1]),
+      one[0] + ' says what is carried in place of the passage where there is no plain text copy', one[1].slice(-700));
+  });
 })();
 
 fs.rmSync(SCRATCH, { recursive: true, force: true });

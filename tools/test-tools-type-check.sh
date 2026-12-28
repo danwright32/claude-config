@@ -24,12 +24,12 @@ else
   no_compiler="tools/lib/pinned-compiler.sh, which installs it, is missing"
 fi
 
-typescript_in(){ # typescript_in <folder> [<name to leave out>]
+typescript_in(){
   find "$1" \( -name node_modules -o -name .git -o -name .claude \) -prune -o -type f \
     \( -name '*.ts' -o -name '*.tsx' -o -name '*.mts' -o -name '*.cts' \) ! -name "${2:-}" -print
 }
 
-lay_copy(){ # lay_copy <repository> <copy>
+lay_copy(){
   mkdir -p "$2" || return 1
   (cd "$1" && { typescript_in . && find payload/mods -path '*/.claude-plugin/plugin.json' && echo tools/typescript/claude-code-types/tsconfig.json; } | tar -cf - -T -) | (cd "$2" && tar -xf -) || return 1
   perl -MJSON::PP -MFile::Copy -MFile::Path=make_path -e '
@@ -52,7 +52,7 @@ lay_copy(){ # lay_copy <repository> <copy>
   ' "$2/payload/mods"
 }
 
-check_tools(){ # check_tools <copy> <compiler>
+check_tools(){
   local copy="$1" compiler="$2" list out rc file missed=""
   list="$(typescript_in "$copy/tools" '*.d.ts')" || { echo "the TypeScript files under tools/ could not be listed"; return 1; }
   [ -n "$list" ] || { echo "no TypeScript file was found under tools/, so nothing was checked"; return 1; }
@@ -76,7 +76,7 @@ check_tools(){ # check_tools <copy> <compiler>
   out="$("$compiler" -p "$copy" --noEmit --listFiles 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     if grep -q 'error TS' <<<"$out"; then
-      grep 'error TS' <<<"$out" | sed "s#^.*$copy/##; s#^\(\.\./\)*##"
+      grep 'error TS' <<<"$out" | sed "s#^[^(]*$copy/##; s#^\(\.\./\)*##"
     else
       echo "the compiler exited $rc without naming a type error: $out"
     fi
@@ -106,6 +106,11 @@ printf 'export const planted = (value) => value\n' > "$W/copy/tools/added-later/
 got="$(check_tools "$W/copy" "$TSC")"; rc=$?
 check "and so is what only strict mode refuses" \
   "$([ "$rc" -ne 0 ] && [[ "$got" == *"tools/added-later/new-tool.ts(1,25): error TS7006"* ]] && echo ok || echo "rc $rc, got: ${got:0:400}")"
+for side in one other; do printf 'export class Same { private kept = 1 }\n' > "$W/copy/tools/added-later/$side.ts"; done
+printf '%s\n' 'import { Same } from "./one.ts"' 'import { Same as Other } from "./other.ts"' 'export const planted: Same = new Other()' > "$W/copy/tools/added-later/new-tool.ts"
+got="$(check_tools "$W/copy" "$TSC")"; rc=$?
+check "an error whose words name a file still says where it is" \
+  "$([ "$rc" -ne 0 ] && [[ "$got" == "tools/added-later/new-tool.ts(3,14): error TS2322"*"import("* ]] && echo ok || echo "rc $rc, got: ${got:0:400}")"
 rm -rf "$W/copy/tools/added-later"
 
 turn="$W/copy/payload/mods/manual-steps/hooks/turn.ts"
