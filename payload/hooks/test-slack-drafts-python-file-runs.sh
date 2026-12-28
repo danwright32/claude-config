@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# send-gate: scans hooks/lib/py-file-runs.py
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

@@ -74,6 +74,7 @@ a control writes ("held past this ceiling, a control") is held to read past its 
     python3 tools/gate-cost-rows.py runs
     python3 tools/gate-cost-rows.py window
     python3 tools/gate-cost-rows.py line <case> <within|past>
+    python3 tools/gate-cost-rows.py retired
 
 keep prints the lines of a part's log that hold cost records, as they stand, and exits 3 on a log
 holding none, a code of its own so that a crash, which Python exits 1 on, is never read as that; CI hands them on so the walk over main's runs reads back what this reads. shares

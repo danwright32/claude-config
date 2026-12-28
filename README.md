@@ -6053,8 +6053,8 @@ registered before a Bash call a plain command it reads and then each spelling of
 and its subcommand, from the one table in `hooks/lib/quoted-words-harness.sh`, dealt between
 `test-quoted-words.sh` and the three `-rows` suites (claude-config#5663); `-flags` and `-text` hold
 the checks that are not rows of that table. A send runs a suite that names a hook it changes, and the
-table is in none of them, so each of the four names the hooks it asks on its `# send-gate:` line and
-fails when the line is not what it asked. On main at bf0db2f98, 380 of the 1,017 such rows got
+table is in none of them, so each of the four names `lib/brace-pair.sh` and the hooks it asks on its
+`# send-gate:` line and fails when that line is not exactly those. On main at bf0db2f98, 380 of the 1,017 such rows got
 another answer than the plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
 that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
 a word in a dollar quote where the plain command is answered another way. In a repository main's

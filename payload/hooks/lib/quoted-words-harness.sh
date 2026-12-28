@@ -164,7 +164,7 @@ join_words() {
 
 QW_SHARES=4
 qw_ask_rows() {
-  local share="$1" n=0 asked=0 as_payload=0 whole due floor hook who front program sub rest plain base idle how cmd wrapped part word esc hooks="" says
+  local share="$1" n=0 asked=0 as_payload=0 whole due floor hook who front program sub rest plain base idle how cmd wrapped part word esc hooks="hooks/lib/brace-pair.sh" says
   whole="$(printf '%s' "$ROWS" | grep -c '|')"
   due=$(( (whole - share) / QW_SHARES + 1 ))
   floor=$(( 40 / QW_SHARES ))
@@ -174,7 +174,7 @@ qw_ask_rows() {
     n=$((n + 1))
     [ $(( (n - 1) % QW_SHARES + 1 )) -eq "$share" ] || continue
     asked=$((asked + 1))
-    case " $hooks " in *" hooks/$hook "*) ;; *) hooks="$hooks${hooks:+ }hooks/$hook" ;; esac
+    case " $hooks " in *" hooks/$hook "*) ;; *) hooks="$hooks hooks/$hook" ;; esac
     if [ ! -f "$DIR/$hook" ]; then check "$hook is beside this suite" "it is missing"; continue; fi
     plain="$front$(join_words "$program" "$sub" "$rest")"
     base="$(answer "$hook" "$who" "$plain")"
@@ -213,7 +213,7 @@ qw_ask_rows() {
     done
   done <<< "$ROWS"
   says="$(sed -n 's/^# send-gate: scans //p' "${BASH_SOURCE[1]}")"
-  if [ -n "$hooks" ] && [ "$says" = "$hooks" ]; then check "this suite says which hooks it asks, so a send that changes one runs it" ok
+  if [ "$asked" -gt 0 ] && [ "$says" = "$hooks" ]; then check "this suite says which hooks it asks, so a send that changes one runs it" ok
   else check "this suite says which hooks it asks, so a send that changes one runs it" "its send-gate line names [$says]. It has to be: # send-gate: scans $hooks"; fi
   check_eq "control: every row dealt to share $share of the $whole was asked" "$due" "$asked"
   check_eq "control: rows were asked inside a command that opens as a payload does" "asked" "$([ "$as_payload" -ge "$floor" ] && echo asked || echo "only $as_payload")"
