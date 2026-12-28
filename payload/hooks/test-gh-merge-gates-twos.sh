@@ -26,6 +26,7 @@ echo "gh-merge-gates: a pair of braces beside a document in a file, and two merg
 
 printf 'import sys\nsys.exit(3 if "--merge" in sys.argv else 0)\n' > "$WORK/judge-refuses-merges.py"
 export DESIGN_SCORE_GATE_PY="$WORK/judge-refuses-merges.py"
+gmg_gates_listed
 twos5178=0
 for g in $merge_gates; do
   out="$(gate "$g" "$FEAT" 'gh api graphql -F query=@land.graphql -Hx:{a,b}')"

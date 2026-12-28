@@ -101,7 +101,8 @@ is how far its middle is under its line, for a control how far over, printed cut
 decimal so it never reads as ROOM_PERCENT (#5075). A row past its line is named as past it; a row judge could not give a middle is left to judge. It is a report, so it prints
 nothing when every row has room and exits 0 either way, and 2 on lines it cannot read.
 margins is the same rule over saved logs, one per run, for a person reading CI's logs (#4619).
-runs prints RUNS, window WINDOW, and line a row's line.
+runs prints RUNS, window WINDOW, line a row's line, and retired the rows on RETIRED, one to a line:
+those a change took out of the suites or renamed, which ci-cold-cost-streak.sh settle lets go of.
 
 Reads only the files named; opens no connection.
 """
@@ -154,21 +155,6 @@ ROOM_PERCENT = 5
 # main's cold row was red over a rise in every reference row that was then cut. On those 93 the
 # middles of nine reached three-lessons 0.906, one-lesson 0.808 and short-budget 0.806; in the
 # rise, 0.940, 0.857 and 0.838. suite-cold's and suite-live's lines are explained below.
-# THE BUDGET ROW'S LINE (#4991) is fitted from the nine runs of main whose notes carried a yardstick
-# timed beside the judgement, 49374032100 to 49455094805, the row's share being the judgement's
-# time in yardstick samples over the budget's. Their shares, newest first: 0.448, 0.484, 0.556, 0.474, 0.506, 0.497,
-# 0.523, 0.475, 0.502; their middle 0.497 and one run's sd 0.0313. The line is that middle plus 3.29
-# times 1.25 of that sd over three, 0.540, the cold row's form, since nine runs make one window and
-# no spread between windows. Dan chose it on 2026-12-14. Refit it from main's runs when the budget,
-# the case it judges or the yardstick changes (L316).
-# REFIT ON 2026-12-17 (#5379): the case grew. The gate's own step count for this judgement, which
-# runner speed does not move, rose from 74,082 to 77,731 (4.9 percent) over 2026-12-15 to 17, and
-# the yardstick's median sample did not move (0.1058 s in the window fitted above, 0.1054 s after).
-# Refitted from the nine readings main's walk held at 77,731 steps, trees f4bf52f59 back to
-# f2eae0bd6, newest first: 0.509, 0.566, 0.508, 0.540, 0.593, 0.547, 0.547, 0.549, 0.542; their
-# middle 0.547 and one run's sd 0.0261, so 0.547 plus 3.29 times 1.25 of 0.0261 over three, 0.583.
-# The session chose this refit for Dan while he slept, as the issue's recommended answer. Main's
-# walk held 77,833 steps by #5359, 0.13% more, too little to move a share of the yardstick.
 # long-lines-binds' line rests on 18 runs that printed a limit (from #4370, the limit the runners
 # suite holds it to) and the scatter a middle of nine has under a normal curve, 1.25 of one run's
 # standard deviation over three: middles 0.906 to 0.923, one run's sd 0.021. Measure it again when
@@ -194,14 +180,10 @@ ROW_LINES = {
     "three-lessons": 0.928,
     "one-lesson": 0.826,
     "short-budget": 0.841,
-    "budget-test-pr-review": 0.583,
     "long-lines-binds": 0.944,
     "long-lines-outside": 0.867,
     "own-suite-folder": 1.328,
 }
-# OWN-SUITE-FOLDER (#4991), the line that starts the drafts gate's suite and its cost suites, judged
-# from the repository folder. It is over
-# 1 because the folder reading follows the suite into what it names, which the limit was not set on.
 # suite-cold's first line, 0.930 (#3863), set before every row was watched; refit below. Measured
 # over the 173 pull request run attempts recorded from 2026-11-25 to 2026-11-27, in the order they ran: one run's
 # first reading took 0.606 to 1.124 of its limit, and the middle one of nine in a row 0.762 to
@@ -246,6 +228,7 @@ ROW_LINES = {
 # make more than one window, which RUNS runs do not. No row is on it now.
 YARDSTICK = "yardstick"
 WARN_ONLY = {}
+RETIRED = ("budget-test-pr-review",)
 COLUMNS = ("run", "case", "limit", "least", "readings in units", "readings in seconds", "yardstick used",
            "yardstick per reading", "yardstick samples", "yardstick least", "yardstick median",
            "yardstick greatest", "step clock", "cache never filled")
@@ -780,6 +763,9 @@ def main(argv):
     if argv == ["runs"]:
         print(RUNS)
         return 0
+    if argv == ["retired"]:
+        print("\n".join(RETIRED))
+        return 0
     if argv == ["window"]:
         print(WINDOW)
         return 0
@@ -790,7 +776,7 @@ def main(argv):
         return verdicts(argv[1:])
     if len(argv) == 2 and argv[0] == "check":
         return check(argv[1])
-    print("usage: gate-cost-rows.py rows|check|verdicts|keep|shares|judge|room|margins|runs|window|line ...; see the docstring", file=sys.stderr)
+    print("usage: gate-cost-rows.py rows|check|verdicts|keep|shares|judge|room|margins|runs|window|retired|line ...; see the docstring", file=sys.stderr)
     return 2
 
 
