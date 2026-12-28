@@ -17467,6 +17467,28 @@ read is no fault; where the preview does read one, the comment says to reopen th
 the code again, since a score posted while it stays closed changes nothing. `design_score.py post` leaves the list out
 of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
 
+A score comment is public, so `score_github.score_comment` names the settled design by its path
+inside the repository, in `designFile` as in `design`, and refuses to build a comment from a score
+that still says where files are on the Mac that made it (claude-config#5734): a path that starts at
+the root of a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a
+`file:` address or this Mac's own home folder, in any key or value at any depth, or a design that
+is in no git repository. It refuses a score that read no design at all, too, whatever else the
+score holds. `design_score.py post` then posts nothing, names the field and never prints the
+value. A web address and a route of the app are left alone, with two limits. A route of two folders
+or more is refused where its first folder is one a disk has (`private`, `var`, `tmp`, `opt`,
+`Users` and the others in `DISK_ROOTS`) or where that path exists on this Mac, and is written as
+its whole web address instead. A route
+whose first folder is `home`, `root` or `github` reads the same as a folder on a Linux machine, so
+it is posted only where it holds no dot, does not start with a folder a build machine keeps there
+(`runner` under `home`; `workspace`, `home`, `workflow` and `file_commands` under `github`) and its
+first two folders are not on this Mac's disk. One that fails any of those is refused, and the
+refusal says to write the route as its whole web address. What the check cannot see is a path
+from another machine that reads as a route: one under those three names with no dot in it, or one
+whose first folder is not in `DISK_ROOTS` and that is not on this Mac (`/srv/app/page.tsx`). Those
+are posted, as a route would be.
+The gate and the reopen check never read `designFile`, so a comment posted before this and one
+posted after are judged alike.
+
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced
 block or an indented block is not one, because GitHub shows a quoted mark as text. The one reader is
@@ -21867,9 +21889,34 @@ given in `review/session-reflection.md`, which is handed over in every turn a re
 `hooks/lib/review-record.py` is the record's one owner: two files beside the session's transcript
 (`<transcript>.review-handed.json` and `<transcript>.review-answered.json`), each written whole and
 moved into place, an answer naming the hand over it answers. A record belongs to one turn, told by
-the `promptId` of the transcript's last user line, so the next prompt of any origin ends it: the
-record alone holds no later turn, and what holds one is what the mod keeps of each turn's end,
-told below. The mod runs its `state` command before it shows a box:
+the `promptId` of the transcript's last user line, so a later prompt of any origin ends only
+what it says of "this turn": the record alone holds no later turn, and what holds one is what
+the mod keeps of each turn's end,
+told below. Until Dan types, the hand over on file can still be answered from a later turn
+(#5039): `answered` marks the newest review handed over since his last typed message and says it
+marked one of an earlier turn, and `state` reports it beside none as `earlier` (handed or
+answered) with `earlier_at`, its time. A message he typed is a transcript line whose
+`origin.kind` is `human` (measured on 2026-12-26 over 3,077 prompts of 1,500 transcripts: 70
+such, every other prompt `task-notification`, `peer`, `plugin`, `auto-continuation` or no origin
+at all), the transcript's side of what the mod asks `$.modkit.isDans`; `composer` and `bridge`,
+the engine's names for the same at `prompt.submit`, are taken as his too, though no transcript
+measured holds either. A message he types while a turn is running is kept only as an attachment
+line (`type` `attachment`, `attachment.type` `queued_command`, `attachment.origin.kind` `human`,
+no `promptId`), and that line counts as him typing too. Measured on 2026-12-27 over the 1,500
+newest transcripts: 1,530 such attachment lines in 7 files, 18 of them his, the rest
+`task-notification`, `peer` or `auto-continuation`; for none of the 18 did a user line hold the
+same message, and after 10 of them the next turn began with a line not marked as his. Where
+the two sides differ over a message, the mod's own note decides
+what holds the box, as before. A hand over from before his last message is not reached back to.
+That holds inside the hand over's own turn too, where a later line of the same turn follows his
+message: the walk goes back through that whole turn, and a line of his there counts by its
+`timestamp` against the hand over's time, typed after it or not. A line of his that names no
+time counts as typed after it. Measured on 2026-12-27 over the 400 newest transcripts: every one
+of 24,570 user lines and 1,625 queued command attachment lines carries a `timestamp` in the one
+form read, and an attachment line's is the time the message was queued (within a second of the
+attachment's own on all 1,625), so it can be earlier than the line before it in the file.
+One record holds one hand over, so a later hand over replaces it and the record says nothing
+more of the one replaced. The mod runs its `state` command before it shows a box:
 handed over and not answered refuses the box and names the command; nothing handed over refuses it
 only in a turn that has had a main conversation call the review's test counts, whatever became of
 the call, since that turn's review is still to come; answered shows it. That test runs beside the
@@ -21884,19 +21931,38 @@ a showing that it lists, and fails on one outside that function; a spelling it d
 it, its header says which are known, and what a site inside the function does is held by the mod's
 own tests, never by the scan. The review is weighed first because of what a prompt does: no prompt
 for a box is sent over a review that was handed over and that Dan has not answered,
-since each starts a new turn, where the record reads
-none and the box would show behind the unanswered review. The record ends with its turn, and a
+since each starts a new turn, where the record's own state reads
+none and the box would show behind the unanswered review. That state ends with its turn, and a
 prompt can fall due in a later turn nobody typed to start (a card made there, a call refused
 there), so the mod reads the record once at every turn end of the main conversation, whatever is
 waiting and however the turn ended (a turn Dan interrupted, a refusal, an error), and keeps a
-review found unanswered until he next types. While it is kept, a prompt for the box of the
+review found unanswered until he next types or that review is marked answered (#5039). While it
+is kept, a prompt for the box of the
 request under way is given up for that request where it falls due, whether or not that turn end
 could have sent it, a refusal promises no message, and Dan is told in one line he sees, once per
 request, that the box is waiting on the review (his choice of 2026-11-27: "One line, then one
-later ask"). A review found answered at a later end of the same
-turn ends what that turn end kept; one answered in a later turn does not. The prompt for a
-met /goal is held the same way until he types (his answer of 2026-11-28: "Hold it until I
-type"): it is not spent, says so in a line of its own, and after his next typed message is
+later ask"). The line says only that the box is asked for after his next message. Where the
+prompt held was the later ask, which is kept and not given up, that review marked answered sends
+it sooner (#5039); the line does not promise that, because for a met /goal's own prompt and for
+a prompt already given up nothing comes sooner, and telling the cases apart takes more than the
+line can know when it is said. A review found answered at a later end of the same
+turn ends what that turn end kept. One answered in a later turn ends it too (#5039), where the
+record still holds that very review, matched by the time it was handed over: the mod reads the
+record again as a main conversation command naming the record's file comes back, at a call for
+the box and at every turn's end. A review of a turn that has passed, replaced on record by a
+later hand over while it stood unanswered, is never counted answered, whatever becomes of the
+later one. Within one turn the hand over on record at that turn's latest end is the turn's
+review, so a newer one there takes the older one's place and its answer ends what was kept, as
+it did before #5039. The prompt for a
+met /goal is held the same way, and until he types (his answer of 2026-11-28: "Hold it until I
+type"): once it has been held over a review of an earlier turn, or its own turn has passed with
+that review still unanswered, that review marked answered does not send it (`metHeld` in the
+mod's state, kept for that goal alone); held at one end of a turn, it is sent at a later end of
+that same turn that finds the review answered, as before. Only the goal's own prompt is kept so:
+a call the session makes for that goal's box, once the earlier review is on record as answered,
+is weighed like any other call and can show the box before he types, and a /goal met only after
+that review was marked answered was never held over it. The prompt is not spent, says so in a
+line of its own, and after his next typed message is
 sent once, at the first turn end that ended with an answer, where the /goal reads as not set,
 with no review found unanswered since that message, and at which neither the later ask, the
 request's one message nor an older met goal's prompt goes out in its place. A new /goal set by
@@ -21917,10 +21983,15 @@ in a later turn while a review found unanswered is kept, which no prompt of the 
 is refused until he types, whatever that later turn's own review comes to: still to come,
 handed over, or on record as answered, which the record also reads where that review asked him
 nothing (his answers of 2026-11-28: "Refuse it until I type", and, of a later turn whose own
-review was answered or asked him nothing, "Refuse until I type"). The refusal says the box is
+review was answered or asked him nothing, "Refuse until I type"). Where the record still holds
+the earlier review, the refusal names the command that answers it (#5039), and once it is on
+record as answered the call is weighed by that turn's own review alone: shown in a turn that
+has changed nothing, held for its own review in one that has, and the last step's command is
+itself such a change. Where the record no longer holds it, the refusal says so, names no
+command, says the box is
 asked for after his next message and tells the session not to call again as that review's last
-step, Dan is told in the same one line as it is refused, and the box is owed like any other
-held one. Only a message he types ends it. A
+step. Either way Dan is told in the same one line as it is refused, and the box is owed like any
+other held one. Only a message he types, or that earlier review marked answered, ends it. A
 record that cannot be read shows the box there as everywhere, and nothing is held for such a
 call where the reviews are switched off, or while Dan is asleep unless a review was handed over
 in that same turn, which holds in its own words and shows the box once it is on record as
@@ -21970,7 +22041,9 @@ forgotten: it is asked for once, in words for an earlier
 request, at the end of the first turn after his message that has no unanswered review, nothing
 in flight and no /goal still set, in place of the mod's other prompts there. A review found
 unanswered at any turn's end of the main conversation in between, however that turn ended, stops
-that ask until he types again, so a turn somebody else starts does not send it. Its box is recorded
+that ask until he types again or that review is marked answered (#5039; no answer of his holds
+the later ask until he types), so a turn somebody else starts does not send it while the review
+stands. Its box is recorded
 under the request it is shown in, so a second box for that request is refused as already shown.
 What is waiting is kept in the session's `$.state`, which is not known to outlive the process: a
 session quit and resumed between the line and the later ask may never be asked. A subagent's
@@ -21987,7 +22060,9 @@ records this file wrote for transcripts that are no longer there (told by the fi
 and by a record's own fields), and its own temp files more than an hour old, and leaves
 everything else. While Dan is asleep the reviews stand down and nothing is held for a review still
 to come; one handed over before he fell asleep and not answered holds the box as it does while he
-is awake. Nothing is held in a conversation the reviews are switched off for (the
+is awake. A review of an earlier turn that the record says is answered ends what the mod kept
+of it while he is asleep too, so its prompts are not held past it (#5039), and that reading
+holds no call. Nothing is held in a conversation the reviews are switched off for (the
 Stop hooks' own `<transcript>.skip-stop-hooks` file), where the box shows as it did.
 `payload/hooks/test-review-record.sh` holds the record and its writers, and
 `tests/test-goal-box-review-record.sh` holds the mod's two commands, and that switch's name, to
@@ -22059,10 +22134,13 @@ turn; each failed try is said in the log as well. The prompt leaves through the 
 out (`leave`, #3843) like every other, so while an end of turn review stands unanswered it is
 not sent and not spent: the close step is taken back, the reason says the session was not asked
 and why, and the line about a waiting box is not said (the box has been shown). The session can
-then be asked once that review is on record as answered, but only before another turn begins.
-After another turn has begun nothing on record ends the hold: the session can be asked only
-after Dan's next message, once that request has its own box. The reason written says which of
-the two it is. A pin
+then be asked once that review is on record as answered: before another turn begins, or from a
+later turn while the record still holds it (#5039), or after Dan's next message, once that
+request has its own box. The reason written says which review held the prompt, one handed over
+this turn or one of an earlier turn, and since #5039 both name the same ways out: "it can be
+asked once that review is on record as answered, or after Dan's next message once that request
+has its own Goal accomplished box". No answer of Dan's holds this prompt until he types:
+the case was not put to him (docs/mods-design.md, the goal box's close card). A pin
 that threw may still have left its step
 on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
 What is expected then, and has not yet been seen in a real session: the session pins the

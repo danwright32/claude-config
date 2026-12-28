@@ -397,6 +397,17 @@ def _git(directory, *args):
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def _by_name(folder, name, err):
+    return str(err).replace(os.path.join(folder, name), name)
+
+
+def _read_picture(folder, name):
+    try:
+        return pngio.read_png(os.path.join(folder, name))
+    except pngio.PngError as err:
+        raise pngio.PngError(_by_name(folder, name, err))
+
+
 def score_capture(folder):
     """The score of the capture in `folder`, as the dict written to score.json."""
     s = {"format": SCORE_FORMAT, "version": VERSION, "verdict": "unmeasured", "unmeasured": [],
@@ -407,10 +418,13 @@ def score_capture(folder):
          "exceptions": [], "notes": []}
     no = s["unmeasured"]
     try:
-        cap = _load_json(os.path.join(folder, "capture.json"), "the capture")
+        try:
+            cap = _load_json(os.path.join(folder, "capture.json"), "the capture")
+        except Unreadable as err:
+            raise Unreadable(_by_name(folder, "capture.json", err))
         if not isinstance(cap, dict) or cap.get("format") != CAPTURE_FORMAT:
-            raise Unreadable("%s is not a design capture (its \"format\" is not %s)"
-                             % (os.path.join(folder, "capture.json"), CAPTURE_FORMAT))
+            raise Unreadable("the capture's capture.json is not a design capture (its \"format\" is not %s)"
+                             % CAPTURE_FORMAT)
         if cap.get("version") != VERSION:
             raise Unreadable("the capture is version %r, and this score reads version %d"
                              % (cap.get("version"), VERSION))
@@ -633,8 +647,8 @@ def score_capture(folder):
                 if not isinstance(name, str) or not name:
                     raise Unreadable("frame %s names no %s" % (fid, key))
                 names.append(name)
-            dimg = pngio.read_png(os.path.join(folder, names[0]))
-            bimg = pngio.read_png(os.path.join(folder, names[1]))
+            dimg = _read_picture(folder, names[0])
+            bimg = _read_picture(folder, names[1])
         except (Unreadable, pngio.PngError) as err:
             no.append("frame %s: %s" % (fid, err))
             continue
@@ -657,7 +671,8 @@ def score_capture(folder):
         try:
             pngio.write_png(os.path.join(folder, diff_name), *diff)
         except (OSError, pngio.PngError) as err:
-            s["notes"].append("frame %s: the diff picture could not be written (%s)" % (fid, err))
+            why = (err.strerror or type(err).__name__) if isinstance(err, OSError) else _by_name(folder, diff_name, err)
+            s["notes"].append("frame %s: the diff picture %s could not be written (%s)" % (fid, diff_name, why))
             diff_name = None
         pf.update({"status": "measured", "compared": compared, "matched": matched,
                    "score": matched / compared, "diff": diff_name,
@@ -838,6 +853,11 @@ def post(score_path, repo, pr):
     if problems:
         print("design-score post: nothing posted: %s %s" % (score_path, "; ".join(problems)))
         return 2
+    try:
+        s = sg.posted_score(s)
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     gh = sg.GitHub()
     try:
         view = json.loads(gh.call(["pr", "view", str(pr), "--repo", repo, "--json",
@@ -856,16 +876,18 @@ def post(score_path, repo, pr):
                 % ((score.get("commit") or "no commit")[:7], head[:7], counts))
 
     notes = [elsewhere(s)]
-    body = sg.score_comment(s, render(s), notes[0])
-    # GitHub refuses a comment past its limit, and the list is the one part of a score that grows with
-    # the app. Without it the score still posts, and counts as a score with no list does.
-    if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
-        left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
-                    "longer than GitHub takes, so this score counts only on the code it was measured on."
-                    % len(s["reads"]))
-        s = dict(s, reads=None)
-        notes = [elsewhere(s), left_out]
-        body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    try:
+        body = sg.score_comment(s, render(s), notes[0])
+        if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
+            left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
+                        "longer than GitHub takes, so this score counts only on the code it was measured on."
+                        % len(s["reads"]))
+            s = dict(s, reads=None)
+            notes = [elsewhere(s), left_out]
+            body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     fd, body_file = tempfile.mkstemp(suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
         fh.write(body)
