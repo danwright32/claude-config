@@ -133,6 +133,24 @@ with tempfile.TemporaryDirectory() as d:
         fh.write(line('p2', 'and now something else'))
     check('the next prompt: the real file says none again', None if word(t) == (0, 'none') else 'it answered %r' % (word(t),))
 
+    def earlier(transcript):
+        code, out, err = state(transcript)
+        try:
+            o = json.loads(out)
+            at = o.get('earlier_at')
+            return (code, o.get('state'), o.get('earlier'), isinstance(at, (int, float)) and not isinstance(at, bool))
+        except Exception:
+            return (code, 'not JSON: %r %r' % (out, err[-200:]), None, False)
+
+    check('a later turn Dan did not type to start (#5039): the real file says the earlier review is answered, with its time, beside none', None if earlier(t) == (0, 'none', 'answered', True) else 'it answered %r' % (earlier(t),))
+    r = subprocess.run([sys.executable, '-I', '-B', REAL, 'handed', '--transcript', t, '--label', 'SESSION REFLECTION'], capture_output=True, text=True, timeout=30)
+    with open(t, 'a') as fh:
+        fh.write(line('p3', '<task-notification><summary>the watch ended</summary></task-notification>'))
+    check('a review handed over and left for a later turn: the real file says the earlier review is handed', None if r.returncode == 0 and earlier(t) == (0, 'none', 'handed', True) else 'handed exited %d (%s), state %r' % (r.returncode, r.stderr.strip(), earlier(t)))
+    r = subprocess.run(['bash', '-c', command], capture_output=True, text=True, timeout=30, env=env)
+    check("the last step's command, run as the mod writes it in that later turn, records the answer for the earlier review", None if r.returncode == 0 and earlier(t) == (0, 'none', 'answered', True) else 'it exited %d, said %r %r, and the state is then %r' % (r.returncode, r.stdout.strip(), r.stderr.strip()[-200:], earlier(t)))
+    check("the two keys the real file prints for an earlier review are the two the mod's reader reads", None if 'record?.earlier_at' in source and re.search(r"record\?\.earlier\b(?!_)", source) else 'review.ts no longer reads earlier and earlier_at from the record as this suite reads it')
+
     # Unreadable is never a state.
     with open(t + '.review-handed.json', 'w') as fh:
         fh.write('{"turn": "p2", "id": ')
@@ -190,5 +208,7 @@ with tempfile.TemporaryDirectory() as d:
 suite = text_of('payload/mods/goal-box/tests/register.test.ts') or ''
 stand = re.search(r"^const reviewSays = \(state: 'none' \| 'handed' \| 'answered'\): Gh => \(\{ exitCode: 0, stdout: `\$\{JSON\.stringify\(state === 'none' \? \{ state, turn: 'p1' \} : \{ state, turn: 'p1', handed_at: [0-9_]+, label: '[A-Z ]+' \}\)\}\\n` \}\)$", suite, re.M)
 check('the stand in for the record in the goal box suite answers as the real file does: exit 0, one JSON object, its state under "state"', None if stand else 'reviewSays in register.test.ts is not written as this suite reads it, so its shape is no longer held to the real file')
+stand_earlier = re.search(r"^const reviewEarlier = \(earlier: 'handed' \| 'answered', at = FIRST_AT\): Gh => \(\{ exitCode: 0, stdout: `\$\{JSON\.stringify\(\{ state: 'none', turn: 'p2', earlier, earlier_at: at \}\)\}\\n` \}\)$", suite, re.M)
+check('the stand in for an earlier review in the goal box suite answers as the real file does: none, with the earlier review under "earlier" and its time under "earlier_at"', None if stand_earlier else 'reviewEarlier in register.test.ts is not written as this suite reads it, so its shape is no longer held to the real file')
 done()
 PY
