@@ -21444,7 +21444,7 @@ answer keeps the job. A job traced to the session's own process group, which las
 session, is measured by its own processes instead: it has ended once nothing holds its output file or
 a log it writes to open and every process in the group is known to be the session's. A process there
 that could be the job's keeps it: one left to launchd, or one the session started that is not known
-to be older than the job, its `caffeinate` included (#5003). The turn end is never refused. Leftovers are judged at session start only once
+to have started before the job's call or after the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start only once
 the Claude Code process that started them has gone (read from the job's process group, never from
 the registry), by one session at a time (a claim folder in `~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that

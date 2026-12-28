@@ -568,33 +568,38 @@ const sessionProcess = async ($: EngineInterface): Promise<SessionProcess | unde
 }
 const isSessionGroup = async ($: EngineInterface, pgid: number): Promise<boolean> => (await sessionProcess($))?.group === pgid
 
-const elapsedMs = (etime: string): number | undefined => {
-  const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(etime)
-  return m ? (((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])) * 1000 : undefined
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const startSecondOf = (lstart: string): number | undefined => {
+  const m = /^\w{3} (\w{3}) +(\d+) (\d+):(\d+):(\d+) (\d{4})$/.exec(lstart)
+  const month = MONTHS.indexOf(m?.[1] ?? '')
+  return m && month >= 0 ? Date.UTC(Number(m[6]), month, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) / 1000 : undefined
 }
-type SessionMember = { pid: number; parent: number; startedBy: number | undefined }
-const SESSION_MEMBERS_SCRIPT = 'echo $$; exec /bin/ps -g "$1" -o pid=,ppid=,etime='
+type SessionMember = { pid: number; parent: number; startSecond: number | undefined }
+const SESSION_MEMBERS_SCRIPT = 'echo $$; LC_ALL=C TZ=UTC exec /bin/ps -g "$1" -o pid=,ppid=,lstart='
 const sessionMembers = async ($: EngineInterface, group: number): Promise<SessionMember[] | undefined> => {
   const listed = await run($, ['/bin/sh', '-c', SESSION_MEMBERS_SCRIPT, MOD, String(group)])
-  const now = await $.clock.now()
   const [listing, ...rows] = (listed ?? '').split('\n').filter(line => line.trim())
   if (!/^\d+$/.test(listing ?? '')) return undefined
   const members: SessionMember[] = []
   for (const row of rows) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(row)
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(row)
     if (!m) return undefined
-    const elapsed = elapsedMs(m[3] ?? '')
-    if (m[1] !== listing) members.push({ pid: Number(m[1]), parent: Number(m[2]), startedBy: elapsed === undefined ? undefined : now - elapsed })
+    if (m[1] !== listing) members.push({ pid: Number(m[1]), parent: Number(m[2]), startSecond: startSecondOf(m[3] ?? '') })
   }
   return members
 }
-const holdsOnlySession = (members: SessionMember[], session: SessionProcess, calledAt: number | undefined): boolean => {
+const holdsOnlySession = (members: SessionMember[], session: SessionProcess, calledAt: number | undefined, recordedAt: number): boolean => {
   const known = new Set([session.pid])
-  const olderThanJob = (m: SessionMember) => calledAt !== undefined && m.startedBy !== undefined && m.startedBy < calledAt
+  const couldBeJobShell = ({ startSecond }: SessionMember) => {
+    if (startSecond === undefined) return true
+    const beforeCall = calledAt !== undefined && startSecond < Math.floor(calledAt / 1000)
+    const afterRecord = startSecond > Math.floor(recordedAt / 1000)
+    return !beforeCall && !afterRecord
+  }
   for (let grew = true; grew; ) {
     grew = false
     for (const m of members) {
-      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && !olderThanJob(m))) continue
+      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && couldBeJobShell(m))) continue
       known.add(m.pid)
       grew = true
     }
@@ -609,7 +614,7 @@ const runsInSessionGroup = async ($: EngineInterface, session: SessionProcess, j
     if (groups !== 'nobody') return groups.includes(session.group) ? true : undefined
   }
   const members = await sessionMembers($, session.group)
-  return members && holdsOnlySession(members, session, w.calledAt) ? false : undefined
+  return members && holdsOnlySession(members, session, w.calledAt, job.startedAt) ? false : undefined
 }
 
 const jobRunsNow = async ($: EngineInterface, job: Job, w: Watch): Promise<boolean | undefined> => {

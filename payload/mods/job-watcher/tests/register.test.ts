@@ -380,17 +380,16 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
       const j = list[byGroup(Number(args[args.length - 1]))]
       const starts = j?.startedAtMs
       if (!j || starts === 'error' || j.owner === 'error') return res(1, '9999\n', 'ps: Operation not permitted')
-      const age = (start: number | 'unreadable' | undefined) => {
-        if (start === undefined) return '02-10:00:00'
+      const lstart = (start: number | 'unreadable' | undefined) => {
         if (start === 'unreadable') return '-'
-        const seconds = Math.floor(((o.clock?.now?.() ?? NaN) - start) / 1000)
-        return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+        const [, day, month, year, time] = new Date(start ?? -200_000_000).toUTCString().split(/,? /)
+        return `Thu ${month} ${String(Number(day)).padStart(2, ' ')} ${time} ${year}    `
       }
       const rows = (j.members ?? '').split('\n').flatMap(row => {
         const [pid, parent] = row.trim().split(/\s+/)
-        return pid ? [`${pid} ${parent} ${age(starts?.[Number(pid)])}\n`] : []
+        return pid ? [`${pid} ${parent} ${lstart(starts?.[Number(pid)])}\n`] : []
       })
-      return ok(`9999\n${rows.join('')}9999 ${o.session.pid} 00:00\n`)
+      return ok(`9999\n${rows.join('')}9999 ${o.session.pid} ${lstart(0)}\n`)
     }
     if (cmd === 'ps' && args.includes('pgid=')) return ok(`${args[args.length - 1]}\n`)
     if (cmd === 'ps' && args.includes('-g')) {
@@ -2415,9 +2414,10 @@ for (const kept of [true, false]) {
 type Stays = { job: Partial<Job>; session?: { pid: number; group: number } }
 const STAYS: Record<string, Stays> = {
   'a program its shell became writes elsewhere': { job: { holder: 'none', members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 0 } } },
-  'a process the session started since could be the job': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 30_000 } } },
+  'a process the session started in the same second as its record could be the job': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 900 } } },
+  'a process left to launchd started after it': { job: { holder: 'none', members: `${SESSION_ONLY}9111 1 node\n`, startedAtMs: { 9111: 30_000 } } },
   'ps cannot say when its processes started': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: 'error' } },
-  'ps gives an age it cannot read': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 'unreadable' } } },
+  'ps gives a start time it cannot read': { job: { holder: 'none', members: SESSION_ONLY, startedAtMs: { 9104: 'unreadable' } } },
   'its own shell still holds its output': { job: { members: `${SESSION_ONLY}9110 9100 /bin/zsh\n` } },
   'a child holds its output after its shell has ended': { job: { members: `${SESSION_ONLY}9111 1 node\n` } },
   'a child that writes elsewhere is left after its shell has ended': { job: { holder: 'none', members: `${SESSION_ONLY}9111 1 node\n` } },
@@ -2444,6 +2444,20 @@ const staysListed = (title: string, { job, session }: Stays) =>
 for (const [why, stays] of Object.entries(STAYS)) staysListed(`a job in the session's own process group is never finished while ${why} (#5003)`, stays)
 staysListed("a job in a group of its own that holds a claude it started is judged by that group, never as the session's (#5003)", {
   job: { holder: 'none', pgid: 600, members: '600 9100 claude\n601 600 node\n' },
+})
+
+test("a caffeinate the session started after the job no longer keeps a finished job in the session's own process group (#5003)", withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: SESSION_ONLY, startedAtMs: { 9104: 30_000 } }
+  const w = world(on, job, { session: SESSION, clock })
+  await startSessionJob($, true)
+  await clock.advance(MIN + 1)
+  expect((await jobsOf($)).length).toBe(1)
+  job.gone = true
+  await clock.advance(MIN)
+  expect(await jobsOf($)).toEqual([])
+  expect(w.kills).toEqual([])
+  expect(w.reached.filter(r => r.tool === 'TaskStop')).toEqual([])
 })
 
 test("a job in the session's own process group is finished only once nothing holds the log it writes to (#5003)", withDeps, async ($, on) => {
