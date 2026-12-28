@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# send-gate: scans hooks/check-style-guide.sh hooks/check-deferrals.sh hooks/linux-sections-before-push.sh hooks/amend-force-push-gate.sh hooks/env-print-gate.sh hooks/require-changelog-tag.sh hooks/lessons-merge-gate.sh hooks/pr-review-gate.sh hooks/design-score-gate.sh hooks/monitor-action-gate.sh hooks/no-session-link-in-comments.sh hooks/check-rtk-init.sh hooks/temp-worktree-gate.sh hooks/check-zsh-builtins.sh hooks/check-zsh-words.sh hooks/check-command-rules.sh
 export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 

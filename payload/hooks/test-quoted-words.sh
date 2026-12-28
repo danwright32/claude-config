@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# send-gate: scans hooks/push-scope-notice.sh hooks/check-grep-quiet-invert.sh hooks/check-doc-issue-refs.sh hooks/scanners-before-push.sh hooks/no-verify-gate.sh hooks/block-red-merge.sh hooks/check-closing-merge.sh hooks/monitor-action-gate.sh hooks/require-changelog-tag.sh hooks/require-verification-run.sh hooks/check-closing-keyword.sh hooks/check-add-scope.sh hooks/check-screenshot-window.sh hooks/db-write-ask.sh hooks/check-zsh-words.sh hooks/check-command-rules.sh
 export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 

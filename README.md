@@ -6052,7 +6052,9 @@ a word the payload does not hold passed them. The `hooks/test-quoted-words*.sh` 
 registered before a Bash call a plain command it reads and then each spelling of its program
 and its subcommand, from the one table in `hooks/lib/quoted-words-harness.sh`, dealt between
 `test-quoted-words.sh` and the three `-rows` suites (claude-config#5663); `-flags` and `-text` hold
-the checks that are not rows of that table. On main at bf0db2f98, 380 of the 1,017 such rows got
+the checks that are not rows of that table. A send runs a suite that names a hook it changes, and the
+table is in none of them, so each of the four names the hooks it asks on its `# send-gate:` line and
+fails when the line is not what it asked. On main at bf0db2f98, 380 of the 1,017 such rows got
 another answer than the plain command's at 39 of the 41 hooks the table holds (2026-12-17). Those rows run in a folder
 that is no repository, and there 374 were a pass with nothing said and 6 were main's refusal of
 a word in a dollar quote where the plain command is answered another way. In a repository main's
@@ -6074,8 +6076,8 @@ for a word finds it. The library reads a text that opens as a payload does (a br
 and a key beginning `"tool_`) as a payload, where a backslash in front of `n`, `r`, `t` or `u` is
 JSON's own, so a gate that asks about a command it has already cut out of the payload says it
 is a command (`bp_holds_pair TEXT command`): asked bare, `{ "tool_x"; git p\ush origin main; }`
-passed with nothing said at 27 of the suite's hooks (2026-12-16), and the suite asks every hook
-such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
+passed with nothing said at 27 of the hooks in the table (2026-12-16), and the four suites that deal
+the table ask every hook in it such a command. A word that reads as an assignment is left as typed, since `NAME="1"`
 written plain would be the `NAME=1` a gate takes for its override, and so is an element of a
 list an assignment holds (`NAME=(-c a="b")`), which is its value. The text tests stay, and a
 command whose text holds none of those shapes starts no reader; one that holds a shape inside a
