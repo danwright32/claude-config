@@ -2,8 +2,9 @@
 # Tests for context-size-notice.sh (claude-config#1960, #1940): the context line and the long
 # session nudge, both read from the transcript a PostToolUse payload names.
 #
-# - A builder (any subagent) or an orchestrator (a main session that has dispatched an agent or set
-#   a /goal) whose last request carried more than the line (CONTEXT_LINE_TOKENS, 330,000) ABOVE its
+# - A builder (any subagent), an orchestrator (a main session that has dispatched an agent or set
+#   a /goal), or any other main session at a terminal (claude-config#4414; a headless run stays
+#   silent) whose last request carried more than the line (CONTEXT_LINE_TOKENS, 330,000) ABOVE its
 #   floor is told, once per band of the line, to write down what it has decided and then restart or
 #   compact. The floor is the first request of the session, or of the stretch since its latest
 #   compaction (claude-config#2283), so the fixed load every request carries is never counted as
@@ -48,11 +49,14 @@ export CONTEXT_SIZE_STATE_DIR="$WORK/state"
 unset CONTEXT_LINE_TOKENS CONTEXT_COMPACTIONS_NUDGE
 
 # ---- transcript lines, written the way Claude Code writes them (compact JSON, one line each) ----
-usage(){ # usage <file> <message id> <context tokens>: one request whose input totals <context>
-  printf '{"type":"assistant","isSidechain":false,"message":{"id":"%s","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":10,"cache_read_input_tokens":%d,"cache_creation_input_tokens":100}}}\n' "$2" "$(( $3 - 110 ))" >> "$1"
+usage(){ # usage <file> <message id> <context tokens> [entrypoint]: one request whose input totals <context>
+  # Claude Code writes the entrypoint on every assistant line: cli at a terminal, sdk-cli for claude -p.
+  local ep=""
+  [ -n "${4:-}" ] && ep="$(printf '"entrypoint":"%s",' "$4")"
+  printf '{"type":"assistant","isSidechain":false,%s"message":{"id":"%s","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":10,"cache_read_input_tokens":%d,"cache_creation_input_tokens":100}}}\n' "$ep" "$2" "$(( $3 - 110 ))" >> "$1"
 }
-start(){ # start <file>: a first request of 10,000, so the fixture's floor is small (#2283)
-  usage "$1" msg_start 10000
+start(){ # start <file> [entrypoint]: a first request of 10,000, so the fixture's floor is small (#2283)
+  usage "$1" msg_start 10000 "${2:-}"
 }
 agent_call(){ # agent_call <file>: the session dispatches an agent
   printf '{"type":"assistant","message":{"id":"msg_agent%s","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"toolu_%s","name":"Agent","input":{"prompt":"go"}}]}}\n' "$RANDOM" "$RANDOM" >> "$1"
@@ -140,11 +144,12 @@ printf '{"type":"assistant","message":{"id":"msg_syn","model":"<synthetic>","con
 printf 'not json at all\n{"type":"assistant","message":{"usage":"broken"}}\n' >> "$A4"
 check_eq "1 synthetic and malformed lines are not requests" "" "$(agent_fire s1 "$P" a4 "$A4")"
 
-# ---- 2. A main session: only an orchestrator is held to the line ----
+# ---- 2. A main session that dispatched an agent or set a goal: an orchestrator ----
+# (Every other main session at a terminal is told too since claude-config#4414: section 14.)
 M="$WORK/proj/m1.jsonl"; : > "$M"
 start "$M"
 usage "$M" msg_1 360000
-check_eq "2 a main session that dispatched nothing is not held to the line" "" "$(main_fire m1 "$M")"
+check_eq "2 a main session whose transcript names no entrypoint is not told: it may be a headless run" "" "$(main_fire m1 "$M")"
 agent_call "$M"
 usage "$M" msg_2 370000
 out="$(main_fire m1 "$M")"
@@ -470,6 +475,74 @@ usage "$V" msg_3 470000
 ctx="$(field "$(agent_fire v1 "$WORK/proj/v1.jsonl" w1 "$V")" additionalContext)"
 check "13 a state from before #2283 is read again, so the floor is the first request" "130,000" "$ctx"
 check "13 and the work above it is said" "340,000" "$ctx"
+
+# ---- 14. Every main session at a terminal is told, not only an orchestrator (claude-config#4414,
+# Dan 2026-12-04, "Tell every main session"). One that sent no agent and set no goal is told to
+# write down what it decided and leave compacting to Dan: it never queues a compact itself (R9) ----
+N="$WORK/proj/n1.jsonl"; : > "$N"
+start "$N" cli
+usage "$N" msg_1 150000 cli
+check_eq "14 a main session with no agent and no goal under the line hears nothing" "" "$(main_fire n1 "$N")"
+usage "$N" msg_2 360000 cli
+out="$(main_fire n1 "$N")"
+check_eq "14 its notice is a JSON hook answer" "ok" "$(json_ok "$out")"
+ctx="$(field "$out" additionalContext)"
+check "14 a main session with no agent and no goal past the line is told its size" "360,000" "$ctx"
+check "14 as this session" "this session's" "$ctx"
+check "14 to write down what it decided in its notes folder" "$CLAUDE_HOME/state/session-notes/proj/n1/handoff.md" "$ctx"
+check "14 and to tell Dan he can compact" "/compact" "$ctx"
+check "14 or start a fresh session" "fresh session" "$ctx"
+check_not "14 it is never sent to the tool that queues a compact (R9)" "queue_compact" "$ctx"
+check "14 and is told not to compact itself" "Do not compact" "$ctx"
+check_not "14 nor told about agents it never sent" "Agents you dispatched" "$ctx"
+sys="$(field "$out" system)"
+check "14 Dan sees it too" "360,000" "$sys"
+check "14 and that compacting is his to choose" "/compact" "$sys"
+check_not "14 and is not told the session will compact itself, as an orchestrator's is" "decided, then compact" "$sys"
+check "14 but that nothing compacts it unless he does" "nothing compacts it unless you do" "$sys"
+check_eq "14 said once per band" "" "$(main_fire n1 "$N")"
+usage "$N" msg_3 380000 cli
+check_eq "14 still the same band, still quiet" "" "$(main_fire n1 "$N")"
+usage "$N" msg_4 690000 cli
+check "14 told again at the next band" "690,000" "$(field "$(main_fire n1 "$N")" additionalContext)"
+compacted "$N" 690000
+usage "$N" msg_5 40000 cli
+check_eq "14 back under the line after a compaction, quiet" "" "$(main_fire n1 "$N")"
+usage "$N" msg_6 380000 cli
+check "14 re-armed by the compaction: crossing again is said again" "380,000" "$(field "$(main_fire n1 "$N")" additionalContext)"
+# A headless run (claude -p, entrypoint sdk-cli) that sent no agent stays as silent as it was.
+H="$WORK/proj/h1.jsonl"; : > "$H"
+start "$H" sdk-cli
+usage "$H" msg_1 360000 sdk-cli
+check_eq "14 a headless main session that sent no agent is not told" "" "$(main_fire h1 "$H")"
+usage "$H" msg_2 700000 sdk-cli
+check_eq "14 nor at its next band" "" "$(main_fire h1 "$H")"
+# A headless orchestrator was told before #4414 and still is, the same way.
+HO="$WORK/proj/h2.jsonl"; : > "$HO"
+start "$HO" sdk-cli
+agent_call "$HO"
+usage "$HO" msg_1 360000 sdk-cli
+ctx="$(field "$(main_fire h2 "$HO")" additionalContext)"
+check "14 a headless orchestrator is still told" "360,000" "$ctx"
+check "14 with the orchestrator's compact tool, as before" "mcp__status-bar__queue_compact" "$ctx"
+# A state kept before #4414 has no entrypoint; the next assistant line read names it.
+Q="$WORK/proj/q1.jsonl"; : > "$Q"
+start "$Q" cli
+usage "$Q" msg_1 150000 cli
+main_fire q1 "$Q" >/dev/null
+python3 -c '
+import json, sys
+s = json.load(open(sys.argv[1])); s.pop("entrypoint", None); json.dump(s, open(sys.argv[1], "w"))
+' "$CONTEXT_SIZE_STATE_DIR/q1.main.json"
+usage "$Q" msg_2 360000 cli
+check "14 a state kept before the entrypoint was recorded learns it from the next line" "360,000" "$(field "$(main_fire q1 "$Q")" additionalContext)"
+# Every context line notice opens with one mark, the words a reader of the conversation finds it by.
+LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+mark="$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import context_size as c; print(c.NOTICE_MARK)' "$LIBDIR" 2>&1)"
+check_eq "14 an orchestrator's notice opens with the mark" "$mark" "${ctx:0:${#mark}}"
+usage "$N" msg_7 720000 cli
+ctx="$(field "$(main_fire n1 "$N")" additionalContext)"
+check_eq "14 and so does the notice to a main session with no agents" "$mark" "${ctx:0:${#mark}}"
 
 echo
 echo "passed: $pass, failed: $fail"

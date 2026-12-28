@@ -18,6 +18,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/linux-sections-before-push.sh"
 
 pass=0; fail=0
@@ -89,6 +90,27 @@ case "$o1" in *'LISTED alpha'*) check "and carries what the audit reported" ok ;
               *) check "and carries what the audit reported" "out=$o1" ;; esac
 case "$o1" in *'AUDIT_ON_LINUX=1'*) check "and it really asked for the Linux run" ok ;;
               *) check "and it really asked for the Linux run" "out=$o1" ;; esac
+# The same push typed from a subfolder is judged too (claude-config#4050): the runner and the audit
+# are looked for at the top of the repository, not in the folder the command runs in.
+run "$R1/tests" 'git push'
+[ "$RC" -eq 2 ] && check "#4050 a section failing on Linux blocks a push typed from a subfolder" ok \
+                || check "#4050 a section failing on Linux blocks a push typed from a subfolder" "rc=$RC out=$OUT"
+case "$OUT" in *'LISTED alpha'*) check "#4050 and carries what the audit reported" ok ;;
+               *) check "#4050 and carries what the audit reported" "out=$OUT" ;; esac
+# A work tree whose top git cannot name: whether it has Linux sections cannot be told, so the push is
+# let through and that is said. It read as a repository with none, and nothing was said. The push
+# names a branch that is not the default one: a push that may reach the default branch from a
+# repository the hook cannot place is refused before this, and stays refused.
+. "$DIR/lib/test_push_hook_git.sh" || check "#4050 lib/test_push_hook_git.sh loads" "it is missing"
+topless_git "$TMPROOT/topless-git" || check "#4050 the stand in for git is written" "it could not be"
+PATH="$TMPROOT/topless-git:$PATH" run "$R1" 'git push'
+[ "$RC" -eq 2 ] && check "#4050 a push that may reach the default branch from a work tree whose top git cannot name is still refused" ok \
+                || check "#4050 a push that may reach the default branch from a work tree whose top git cannot name is still refused" "rc=$RC out=$OUT"
+PATH="$TMPROOT/topless-git:$PATH" run "$R1" 'git push origin topic'
+[ "$RC" -eq 0 ] && check "#4050 a push in a work tree whose top git cannot name is let through" ok \
+                || check "#4050 a push in a work tree whose top git cannot name is let through" "rc=$RC out=$OUT"
+case "$OUT" in *'git could not name the top of the repository'*) check "#4050 and says nothing was judged on Linux, and why" ok ;;
+               *) check "#4050 and says nothing was judged on Linux, and why" "out=$OUT" ;; esac
 # The push is read by the one reading of git (claude-config#1188), so env or sudo in front of git is
 # the same push; before, only rtk was looked past and these walked past every push gate.
 for pc in 'env GIT_TRACE=0 git push' 'sudo -E git push' 'env -u X git -c a.b=c push'; do
@@ -161,6 +183,25 @@ case "$o9b" in *"judged 1 of the 2"*) check "and a push it did judge counts as j
 [ "$(find "$STATE" -name '*.txt' -type f 2>/dev/null | grep -c . || true)" -ge 2 ] \
   && check "and each repository has its own record" ok \
   || check "and each repository has its own record" "records: $(ls "$STATE" 2>/dev/null | tr '\n' ' ')"
+
+R9P="$(mkrepo countedpart 0)"
+cat > "$R9P/tests/audit-changed-sections.sh" <<'AUDIT'
+#!/usr/bin/env bash
+echo "SUITE-PART-UNMEASURED the locked folder: this runs as root"
+echo "  ok: a run that could not start is UNMEASURED rather than a pass"
+echo "audit-changed-sections: audited 1 section(s) changed against ${1:-}, on Linux, and each one ran on its own and passed."
+exit 0
+AUDIT
+chmod +x "$R9P/tests/audit-changed-sections.sh"
+runrec "$R9P" 'git push'; o9p="$OUT"
+case "$o9p" in *"nothing in this push was judged"*) check "#5724 a section that passed with one part unmeasured is not said to be unjudged" "it said: [$o9p]" ;;
+  *) check "#5724 a section that passed with one part unmeasured is not said to be unjudged" ok ;; esac
+case "$o9p" in *"passed on Linux"*"the locked folder: this runs as root"*) check "#5724 and the part Linux could not measure is named" ok ;;
+  *) check "#5724 and the part Linux could not measure is named" "it said: [$o9p]" ;; esac
+cp "$R9/tests/audit-changed-sections.sh" "$R9P/tests/audit-changed-sections.sh"
+runrec "$R9P" 'git push'; o9q="$OUT"
+case "$o9q" in *"judged 1 of the 2"*) check "#5724 and that push counts as judged" ok ;;
+  *) check "#5724 and that push counts as judged" "it said: [$o9q]" ;; esac
 
 # A push with nothing to judge (no section changed) is NOT a stand down, or the count would say
 # the gate is failing on every push that touches no test.
@@ -486,14 +527,14 @@ chmod +x "$R20/tests/audit-changed-sections.sh"
 git -C "$R20" add -A 2>/dev/null; git -C "$R20" -c user.email=p@l -c user.name=p commit -qm slow 2>/dev/null
 export LINUX_SECTIONS_BUDGET_SECONDS=2 SYNC_DOCKER="$TMPROOT/docker-stub"
 _old_state="$LINUX_SECTIONS_STATE_DIR"; export LINUX_SECTIONS_STATE_DIR="$TMPROOT/linux-state-budget"
-_t0=$SECONDS
+wall_begin linux-past-budget
 run "$R20" 'git push'; o20="$OUT"; rc20=$RC
-_took=$(( SECONDS - _t0 ))
+wall_within 8 60; _took_rc=$?
 unset LINUX_SECTIONS_BUDGET_SECONDS SYNC_DOCKER; export LINUX_SECTIONS_STATE_DIR="$_old_state"
 [ "$rc20" -eq 0 ] && check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" ok \
                   || check "#1899 a Linux run past the budget lets the push through rather than being killed into a refusal" "rc=$rc20 out=$o20"
-[ "$_took" -lt 20 ] && check "#1899 and it stops at the budget, not when the run would have ended" ok \
-                    || check "#1899 and it stops at the budget, not when the run would have ended" "took ${_took}s"
+[ "$_took_rc" = 0 ] && check "#1899 and it stops at the budget, not when the run would have ended" ok \
+                    || check "#1899 and it stops at the budget, not when the run would have ended" "$WALL_SAID"
 case "$o20" in *UNMEASURED*'did not finish in 2 seconds'*|*'did not finish in 2 seconds'*UNMEASURED*) check "#1899 and it says the push was not judged, and why" ok ;;
                *) check "#1899 and it says the push was not judged, and why" "out=$o20" ;; esac
 _sm="$(printf '%s\n' "$o20" | awk '/^\{/' | python3 -c 'import json, sys

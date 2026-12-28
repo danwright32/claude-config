@@ -152,7 +152,7 @@ read). A 2 is never a clean result.
 value gets a button, a node with no name or an unknown reference is refused, and no dash reaches the
 page.
 
-`tests/test_jdiff.py` runs with every skill's Python tests (`hooks/test-skill-python-tests.sh`). It
+`tests/test_jdiff.py` runs with every skill's Python tests (the piece `hooks/lib/skill-python-tests-pieces.tsv` deals it to). It
 checks `jdiff.py` against `tests/journey_v1.json`, shaped on a real fetch-journey result with every
 id and name invented, and runs `read_lines.js` under node against `tests/canvas.html`, React Flow's
 markup for the same journey: a line removed, a line added, a line moved between exits, a changed

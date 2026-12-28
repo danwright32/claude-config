@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # linux-sections-before-push.sh
 # Claude Code PreToolUse(Bash) hook.
@@ -79,6 +80,16 @@ ps_is_git_push "$cmd" || exit 0
 # the push's.
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+# The runner, the audit and the record's key are all read relative to the top of the repository,
+# which the folder the push runs in need not be (claude-config#4050). A top that cannot be found is
+# a target that cannot be seen, as above.
+_ls_top_lost=""   # the folder the push runs in, when it was entered and its top could not be found
+if [ -n "$repo_dir" ]; then
+  _ls_top_lost="$PWD"
+  repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+  if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+  [ -n "$repo_dir" ] && _ls_top_lost=""
+fi
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote
@@ -301,8 +312,26 @@ DESTS
   fi
 fi
 
-# Nowhere to run the Linux sections from, or not this repository: nothing to run and nothing to say.
-[ -n "$repo_dir" ] || exit 0
+# A notice a person sees on a push the gate lets through: Claude Code discards a PreToolUse hook's
+# stderr on exit 0, so the text also goes out as a JSON systemMessage, the channel shown to the user.
+# Every caller lets the push through right after its notice, so the shared helper, which says it
+# on stderr and as a systemMessage and then exits 0, serves each one (lib/hook-notice.sh, #1906).
+# shellcheck source=lib/hook-notice.sh
+. "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
+  printf '%s\n' "$1" >&2
+  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+_ls_say(){   # $1 = the notice; lets the push through
+  hook_allow_notice "$1"
+}
+# Nowhere to run the Linux sections from: nothing to run. A folder that was entered and whose top
+# could not be found is a push nothing here could place: whether it has Linux sections to run was
+# never asked, which is said, since silence reads as a repository that has none (claude-config#4050).
+# With no folder to enter at all there is nothing to say.
+if [ -z "$repo_dir" ]; then
+  [ -z "$_ls_top_lost" ] || _ls_say "linux-sections-before-push: nothing in this push was judged on Linux, UNMEASURED: git could not name the top of the repository holding $_ls_top_lost, or that top could not be entered, so whether it has Linux sections to run could not be told."
+  exit 0
+fi
+# Not this repository: nothing to run and nothing to say.
 [ -x tests/run-on-linux.sh ] || exit 0
 [ -x tests/audit-changed-sections.sh ] || exit 0
 
@@ -311,16 +340,6 @@ ps_has_override "$cmd" SKIP_LINUX_CHECK && exit 0
 base="$(ps_base_ref)" || exit 0
 git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || exit 0
 
-# 0 is a pass or an honest nothing-to-do, and 2 is the audit refusing to answer, which is its own
-# problem and not evidence about this push. Only 1 means a section ran on Linux and failed, and 4
-# that the prelude before it failed while no check of its own failed.
-#
-# An exit 0 that says UNMEASURED is neither: the runner could not run, so nothing about this push
-# was judged on Linux. That must be SAID. Measured on 2026-09-21 while timing what a push waits on
-# (claude-config#523): docker is installed on this Mac and its daemon is not running, so this gate
-# returned in 1.5 seconds, silently, on every push, and a push nobody had checked on Linux read
-# exactly like one that passed (L98, L557). The push is still not blocked on a question this
-# machine cannot ask.
 # THE RECORD of how often Linux actually judged a push here (claude-config#529). A gate that stands
 # down on most pushes is close to not being there, and nothing knew: this one judged nothing at all
 # on this Mac between 2026-09-07 and 2026-09-21, because docker was installed and its daemon was
@@ -373,17 +392,6 @@ _ls_budget="${LINUX_SECTIONS_BUDGET_SECONDS:-$_ls_budget_default}"
 _ls_budget="$(whole_above_zero "$_ls_budget")" || _ls_budget=$_ls_budget_default
 _ls_docker="${SYNC_DOCKER:-docker}"
 _ls_container="claude-linux-sections-$$-$(date +%s)"
-# A notice a person sees on a push the gate lets through: Claude Code discards a PreToolUse hook's
-# stderr on exit 0, so the text also goes out as a JSON systemMessage, the channel shown to the user.
-# Every caller lets the push through right after its notice, so the shared helper, which says it
-# on stderr and as a systemMessage and then exits 0, serves all three (lib/hook-notice.sh, #1906).
-# shellcheck source=lib/hook-notice.sh
-. "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
-  printf '%s\n' "$1" >&2
-  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
-_ls_say(){   # $1 = the notice; lets the push through
-  hook_allow_notice "$1"
-}
 if ! . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null; then
   _ls_record stood-down >/dev/null 2>&1 || true
   _ls_say "linux-sections-before-push: nothing in this push was judged on Linux, UNMEASURED: lib/bounded-run.sh is missing beside the hook, so the Linux run could not be bounded and was not started. Reinstall the hooks with claude-sync pull."
@@ -450,8 +458,9 @@ case "$rc" in
     exit 0 ;;
 esac
 if [ "$rc" -ne 1 ]; then
+  _ls_parts="$(printf '%s\n' "$out" | sed -n 's/^SUITE-PART-UNMEASURED /  /p')"
   case "$out" in
-    *UNMEASURED*)
+    *"That is UNMEASURED, not a pass."*)
       _ls_seen="$(_ls_record stood-down || true)"
       _ls_say "$({
         echo "linux-sections-before-push: nothing in this push was judged on Linux, and that is not a pass."
@@ -464,7 +473,9 @@ if [ "$rc" -ne 1 ]; then
         echo "CI will still ask the question. To ask it here, start Docker Desktop and push again."
       })" ;;
     *"ran on their own and passed"*|*"ran on its own and passed"*)
-      _ls_record judged >/dev/null || true ;;
+      _ls_record judged >/dev/null || true
+      [ -z "$_ls_parts" ] || _ls_say "linux-sections-before-push: the changed sections passed on Linux, except for what they could not measure there:
+$_ls_parts" ;;
   esac
   exit 0
 fi

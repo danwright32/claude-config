@@ -271,9 +271,10 @@ ghp_rate_pause(){
   return 0
 }
 
-# RUN AS A COMMAND, for a loop written in TypeScript (a mod), which cannot source this file, so it
-# follows this policy rather than a copy of it (L370). The mods reach it through mod-kit's
-# hooks/ghpoll.ts. One line out, tab separated; exit 64 only when called wrongly.
+# RUN AS A COMMAND, for a loop written in TypeScript (a mod) or Python, which cannot source this
+# file, so it follows this policy rather than a copy of it (L370). The mods reach it through
+# mod-kit's hooks/ghpoll.ts, Python through lib/gh_poll.py. One line out, tab separated; exit 64
+# only when called wrongly.
 #   take NOW               ok | wait<TAB>pause|cap<TAB>SECONDS<TAB>WHY
 #   failed NOW TEXT        paused<TAB>SECONDS<TAB>WHY when TEXT is a rate limit answer, else other
 #   answered               ok

@@ -31,7 +31,7 @@ SLEEPDIR="$HOME/.claude/state/sleep"
 mkdir -p "$SLEEPDIR" "$HOME/.claude/state/sessions" "$WORK/bin"
 # GitHub, standing in: issue 21 closed tonight, and nothing else.
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 if [ "\$1 \$2" = "issue list" ]; then cat "$WORK/closed.json"; else echo '[]'; fi
 EOF
@@ -67,8 +67,9 @@ if ! . "$LIB"; then
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
+# The report is written in the night's own folder under the name the record gives (#4613).
 notes(){ cat "$SLEEPDIR/notes/g1.jsonl" 2>/dev/null; }
-final(){ python3 "$PY" render --record "$SLEEPDIR/current.json" --final >/dev/null 2>&1; cat "$WORK/report.md" 2>/dev/null; }
+final(){ python3 "$PY" render --record "$SLEEPDIR/current.json" --final >/dev/null 2>&1; cat "$SLEEPDIR/reports/g1/report.md" 2>/dev/null; }
 
 # ---- a claim writes a claim note, naming the repo, issue and attempt ----
 out="$(sleep_claim "$ROOT" 21 s1 2>&1)"
@@ -165,7 +166,7 @@ lacks "and never as a note that could not be built" "could not be built" "$out"
 
 # ---- a stop ends every claim the session holds (#3342): each reads as failed with the stop's own
 # reason, never as ended unexpectedly (a claim never ended, #25 above, is still flagged) ----
-BREAKER='circuit breaker: 3 blocks in a row with no new commit, claim or note'
+BREAKER='circuit breaker: 3 blocks in a row with no new commit, merge, claim or note'
 sleep_claim "$ROOT" 40 s1 >/dev/null 2>&1
 sleep_claim "$ROOT" 41 s1 >/dev/null 2>&1
 sleep_claim "$ROOT" 42 s1 >/dev/null 2>&1

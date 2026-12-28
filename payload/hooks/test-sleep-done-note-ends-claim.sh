@@ -28,7 +28,7 @@ export HOME="$WORK/home"
 SLEEPDIR="$HOME/.claude/state/sleep"
 mkdir -p "$SLEEPDIR" "$HOME/.claude/state/sessions" "$WORK/bin"
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 echo '[]'
 EOF

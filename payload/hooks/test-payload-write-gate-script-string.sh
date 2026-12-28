@@ -52,7 +52,10 @@ git init -q "$FIX/src" 2>/dev/null
 [ -e "$FIX/dev/.git" ] && [ -e "$FIX/src/.git" ] || not_run "the fixture checkouts could not be made git checkouts"
 
 ln -s "$FIX/dev/payload/hooks/x.sh" "$FIX/links/sym.sh"
-ln "$FIX/elsewhere/twice.txt" "$FIX/links/twice-again.txt"
+# Both names of twice.txt are in one folder, as the names of a system program are: a symbolic link
+# a typed command makes to a file is let off the count of its names only where every one of them
+# is read there (claude-config#5433).
+ln "$FIX/elsewhere/twice.txt" "$FIX/elsewhere/twice-again.txt"
 
 HOLD="$FIX/hold"
 PIDF="$FIX/watch.pid"
@@ -1043,7 +1046,7 @@ refused "#3775 a closed test whose quotes nest leaves the line after it read"
 # LET THROUGH UNTIL DECIDED (claude-config#3775). 3808's head refused each of these inside a
 # payload folder, only for the redirection word of the link command beside it; main lets each
 # through, and so does this gate with no link command in the script. What a program writes by its
-# own arguments is not read from a script file, and a link whose name is a value is not judged
+# own arguments is not read from a shell script file, and a link whose name is a value is not judged
 # (the pull request of #3689): both are named after the call. Refusing them before it is Dan's
 # choice (the pull request that added these lines).
 mkscript u1.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null" "touch out.txt"
@@ -1055,13 +1058,20 @@ allowed "#3775 let through until decided: a link command whose output is piped t
 mklarge u3.sh "echo hi > out.txt"
 runbash "bash $FIX/scripts/u3.sh" "$HOOKS_DIR"
 allowed "#3775 let through until decided: a large script, read as text for its links alone, whose line writes a file there"
-# shellcheck disable=SC2016
-printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nopen("out.txt", "w").write("x")\n' > "$FIX/scripts/u4.py"
-runbash "python3 $FIX/scripts/u4.py" "$HOOKS_DIR"
-allowed "#3775 let through until decided: a python script file with such a link command that also opens a file there for writing"
 mkscript u5.sh "ln -s $FIX/elsewhere/a.txt \"\$N\" 2>/dev/null"
 runbash "bash $FIX/scripts/u5.sh" "$HOOKS_DIR"
 allowed "#3775 let through until decided: a link whose name is a value, with a redirection, run inside a payload folder"
+# A file a python script file opens for writing is read from the file (claude-config#5331), so
+# this one is refused for its own write, whatever link command stands beside it.
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nopen("out.txt", "w").write("x")\n' > "$FIX/scripts/u4.py"
+runbash "python3 $FIX/scripts/u4.py" "$HOOKS_DIR"
+refused "#5331 a python script file with such a link command that also opens a file there for writing"
+says "#5331 naming the file it opens" "a write to $HOOKS_DIR/out.txt."
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nprint(open("out.txt").read())\n' > "$FIX/scripts/u4r.py"
+runbash "python3 $FIX/scripts/u4r.py" "$HOOKS_DIR"
+allowed "#5331 control: the same python script file opening the file there only to read it"
 mkscript u6.sh "ln -s $FIX/elsewhere/a.txt \"\$N\""
 runbash "bash $FIX/scripts/u6.sh" "$HOOKS_DIR"
 allowed "#3775 control: the same link with no redirection is let through, as it was"
@@ -1258,7 +1268,10 @@ printf 'require "fileutils"\nFileUtils.ln("%s", ENV["T"] + "/h")\n' "$TW" > "$FI
 runbash "ruby $FIX/scripts/u12.rb" "$FIX/dev"
 refused "#3775 kept as it was: a ruby script file that makes such a hard link"
 runbash "ln -s $TW $FIX/elsewhere/typed-link" "$FIX/dev"
-refused "#3775 kept as it was: the same symbolic link typed directly, which the reading of a typed command refuses"
+allowed "#5433 the same symbolic link typed directly is let through, as it is in a script file"
+runbash "ln $TW $FIX/elsewhere/typed-hard" "$FIX/dev"
+refused "#5433 the same hard link typed directly is refused"
+says "#5433 in the words of the rule for such a file" "a file with more than one name"
 
 # A hard link in a quoted string is judged whatever the string is handed to. The gate cannot tell
 # a function that only prints its words from one that runs them, nor name every program that runs

@@ -23,11 +23,16 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+export DB_STANDING_OFF=1
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/db-write-ask.sh"
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
+# The cases that let a write through wait for the picker check's verdict, never on how fast a
+# loaded machine starts node, as test-db-write-ask.sh says (claude-config#5043).
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 
 pass=0
 fail=0
@@ -464,7 +469,7 @@ else
   # Without lib/hook-notice.sh beside the hook the write is still let through, and the failed save
   # still said, in the hook's own plain JSON.
   NONOTE="$WORK/nonote"; mkdir -p "$NONOTE/hooks"
-  cp "$HOOK" "$NONOTE/hooks/"; cp -R "$DIR/lib" "$NONOTE/hooks/lib"; rm -f "$NONOTE/hooks/lib/hook-notice.sh"
+  cp "$HOOK" "$NONOTE/hooks/"; cp -RL "$DIR/lib" "$NONOTE/hooks/lib"; rm -f "$NONOTE/hooks/lib/hook-notice.sh"
   # The shared check of a picker's text sits where an install puts it, beside the hooks folder
   # (#3321): lib/picker-check.mjs reads it from mods/mod-kit, and without it no picker is taken.
   mkdir -p "$NONOTE/mods/mod-kit/hooks"; cp "$DIR/../mods/mod-kit/hooks/shown.ts" "$NONOTE/mods/mod-kit/hooks/"
@@ -480,12 +485,35 @@ else
   HOME_USED="$HOME_B" TRANSCRIPT="$NONE_T" unasked "and a later session's write is asked about" "$R" nowriteref00000001
   # A commit adding one line with a picker and one without is asked about for the one without
   # only, and the notice beside the question says the save of the other failed.
+  #
+  # The hook gives one call 6 seconds (its COMMIT_SECONDS, a setting, not measured), shared by its
+  # git runs and the picker check, and on a loaded Mac they can be spent before the check answers (claude-config#5465). The hook then says so and
+  # takes no answer from his picker, so it asks about both lines: its own answer for a deadline
+  # spent, which leaves these two rows nothing to see. Such a run prints a SUITE-PART-UNMEASURED
+  # line, never a pass. The check's own limit is set to the suite's hang ceiling above, so a wait
+  # shorter than that was cut by the hook's deadline. Any other outcome is judged and fails.
   R2="$WORK/nowritemix"; new_repo "$R2" nowritemixref00001
   stage_line "$R2" nowritemixref00001; stage_line "$R2" nowritemixref00002
   trust "$R2" nowritemixref00001
-  r="$(HOME_USED="$HOME_B" before 'git commit -q -m list' "$R2")"
-  mix_reason="${r#*|}"; mix_notice="${mix_reason#*|}"; mix_reason="${mix_reason%%|*}"
-  case "$r" in
+  # deadline_spent <said's output>: the hook said its own deadline ran out before the picker check answered
+  deadline_spent() {
+    local re='could not be checked \(the check did not answer in ([0-9]+)\.[0-9] seconds\)'
+    case "$1" in *"could not be checked (no time was left in the hook to run it)"*) return 0 ;; esac
+    [[ "$1" =~ $re ]] && [ "${BASH_REMATCH[1]}" -lt "$DB_APPLY_PICKER_CHECK_SECONDS" ]
+  }
+  # judge_mix <said's output>: the two rows on that commit, or the line saying they were not measured
+  judge_mix() {
+    local r="$1" mix_reason mix_notice
+    mix_reason="${r#*|}"; mix_notice="${mix_reason#*|}"; mix_reason="${mix_reason%%|*}"
+    if deadline_spent "$r"; then
+      echo "SUITE-PART-UNMEASURED a commit adding a line with a picker and one without, whose record cannot be written, asked about the one without only beside a notice of the failed save, because under load the hook's deadline was spent before the picker check answered, which the hook said (#5465)"
+      case "$r" in
+        "ask rc=0|"*nowritemixref00002*) check "with its deadline spent before the picker check answered, that commit is still asked about, naming the line with no picker" ok ;;
+        *) check "with its deadline spent before the picker check answered, that commit is still asked about, naming the line with no picker" "${r:0:900}" ;;
+      esac
+      return
+    fi
+    case "$r" in
     "ask rc=0|"*) case "$mix_reason" in
         *nowritemixref00001*) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" "the question names the line his picker covers: ${mix_reason:0:700}" ;;
         *nowritemixref00002*"in no picker"*AskUserQuestion*) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" ok ;;
@@ -498,6 +526,20 @@ else
         *) check "and the notice beside that question says the save of the line his picker covers failed" "${mix_notice:0:700}" ;;
       esac ;;
     *) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" "${r:0:900}" ;;
+    esac
+  }
+  judge_mix "$(HOME_USED="$HOME_B" before 'git commit -q -m list' "$R2")"
+  # The branch those rows take under load, forced: a node that never answers holds the picker check
+  # until the hook's deadline cuts it, as a loaded Mac does. The rows then print the
+  # SUITE-PART-UNMEASURED line with no failure, so they cannot go red on load or read as measured.
+  SLOWNODE="$WORK/slow-node"; mkdir -p "$SLOWNODE"
+  printf '#!/bin/sh\nexec sleep %s\n' "$HANG_S" > "$SLOWNODE/node"; chmod +x "$SLOWNODE/node"
+  r="$(PATH="$SLOWNODE:$PATH" HOME_USED="$HOME_B" before 'git commit -q -m list' "$R2")"
+  judged="$(judge_mix "$r" 2>&1)"
+  case "$judged" in
+    "SUITE-PART-UNMEASURED "*"deadline was spent before the picker check answered"*)
+      case "$judged" in *FAIL*) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" "$judged" ;; *) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" ok ;; esac ;;
+    *) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" "they did not: ${judged:0:700} (the hook said: ${r:0:900})" ;;
   esac
   chmod 700 "$REC_B"
   r="$(HOME_USED="$HOME_B" write "$R")"
@@ -621,7 +663,7 @@ fi
 # which only a command holding < or > can have. Without the library beside the hook a plain commit
 # is still read, and one with a redirection is asked about, naming the library.
 PART="$WORK/part"; mkdir -p "$PART/hooks"
-cp "$HOOK" "$PART/hooks/"; cp -R "$DIR/lib" "$PART/hooks/lib"; rm -f "$PART/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$PART/hooks/"; cp -RL "$DIR/lib" "$PART/hooks/lib"; rm -f "$PART/hooks/lib/db-write-calls.py"
 R="$WORK/nolib"; new_repo "$R" nolibref0000000001
 stage_line "$R" nolibref0000000001
 partial() { local body rc; body="$(cd "$WORK" && bash_payload PreToolUse "$1" "$R" | env -u CLAUDE_HOME HOME="$HOME_A" bash "$PART/hooks/db-write-ask.sh" 2>/dev/null)"; rc=$?; said "$body" "$rc"; }

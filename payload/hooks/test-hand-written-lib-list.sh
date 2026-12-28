@@ -89,12 +89,25 @@ printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/no-such-2204.sh"\n' > "$TM
 said="$(python3 "$INSTALL" "$TMPROOT/shbad" "$TMPROOT/shbaddest2" needs-gone.sh 2>&1)"; rc=$?
 check_eq "#2204 the install refuses a helper sourcing a file its folder does not have, naming it" \
   "1 yes" "$rc $(says "needs-gone.sh line 2 sources no-such-2204.sh, which $TMPROOT/shbad does not have" "$said")"
-# The real helpers: merge-target.sh sources six others, directly or through them, and every one arrives with it.
-# this-mac.sh joined them with claude-config#2561, when the ledger's Mac name moved to that one helper.
+# The real helpers: merge-target.sh sources others, directly or through them, and every one arrives with it.
+# this-mac.sh holds the Mac name the ledger records, merge-read.sh is the half of the reading that
+# asks GitHub, script-run-words.sh says whether a payload the reader cannot read as a call may
+# run a script file, merge-first-words.sh says which addresses may be GraphQL's, and
+# brace-pair.sh says which texts hold a pair of braces the shells expand.
 said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/mt" merge-target.sh 2>&1)"; rc=$?
-check_eq "#2204 #2561 installing merge-target.sh brings the six helpers it sources" \
-  "0 ai-review-common.sh gh-poll.sh hook-notice.sh merge-target.sh push-scope.sh this-mac.sh whole-number.sh " \
+check_eq "#2204 #2561 #3772 #4599 #5178 #5536 installing merge-target.sh brings every helper it sources" \
+  "0 ai-review-common.sh brace-pair.sh gh-poll.sh hook-notice.sh merge-first-words.sh merge-read.sh merge-target.sh push-scope.sh script-run-words.sh this-mac.sh whole-number.sh " \
   "$rc $(ls "$TMPROOT/mt" | tr '\n' ' ')${said:+ said: $said}"
+# The review start code reads a process's start time through merge-turn.sh, so that helper arrives
+# with the start library, which since #5536 is the one that sources it.
+said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/rs" ar-review-start.sh 2>&1)"; rc=$?
+check_eq "#5410 #5536 installing ar-review-start.sh brings merge-turn.sh, which it sources" \
+  "0 yes" "$rc $([ -f "$TMPROOT/rs/merge-turn.sh" ] && echo yes || echo no)${said:+ said: $said}"
+# The pull request review loads the common library, the start library and, since #5550, the library
+# that builds a review's diff, so all three arrive with it.
+said="$(python3 "$INSTALL" "$DIR/lib" "$TMPROOT/prr" pr-review.sh 2>&1)"; rc=$?
+check_eq "#5536 #5550 installing pr-review.sh brings ai-review-common.sh, ar-review-start.sh and ar-review-diff.sh" \
+  "0 yes yes yes" "$rc $(for f in ai-review-common.sh ar-review-start.sh ar-review-diff.sh; do [ -f "$TMPROOT/prr/$f" ] && printf 'yes ' || printf 'no '; done | sed 's/ $//')${said:+ said: $said}"
 # Every shell helper in lib/ installs on its own: each source line in every one resolves.
 every_sh="$(cd "$DIR/lib" && ls -- *.sh)"
 said="$(cd "$DIR/lib" && python3 "$INSTALL" "$DIR/lib" "$TMPROOT/allsh" $every_sh 2>&1)"; rc=$?

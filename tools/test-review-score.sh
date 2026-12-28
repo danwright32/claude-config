@@ -81,7 +81,7 @@ shop/paginate.py:2: the module docstring is vague about which screen. Should be:
 RETRY_GOOD='report/send.sh:6: the upload ends in || true, which swallows the failure, so the retry never runs and sent prints on a failed upload. Should be: let the status through. [severity: critical]
 report/send.sh:11: the loop runs 4 times, one more than the 3 tries it reports (off by one). Should be: -lt 3. [severity: minor]'
 
-CASES="$WORK/cases"; cp -R "$SAMPLE" "$CASES"
+CASES="$WORK/cases"; cp -RL "$SAMPLE" "$CASES"
 RESULTS="$WORK/results"
 H="$WORK/home"; mkdir -p "$H"
 score(){ HOME="$H" PATH="$FAKEBIN:$PATH" python3 "$TOOL" "$@" 2>&1; }
@@ -147,7 +147,7 @@ firsts="$(grep -o '"start_order": "first"' "$run1" 2>/dev/null | grep -c . || tr
 [ "$firsts" = 1 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: of the reviews started together, exactly one went first ($firsts)"; }
 
 # --- 4. matching: a line window, and quoted text beyond it --------------------------------------
-cp -R "$SAMPLE" "$WORK/match"; rm -rf "$WORK/match/invented-retry"
+cp -RL "$SAMPLE" "$WORK/match"; rm -rf "$WORK/match/invented-retry"
 rm -f "$FAKE_DIR/answers/"*
 answer far "shop/paginate.py" 'shop/paginate.py:60: range stops at len(items) - 1, so a list of one item gives no pages (off by one). Should be: len(items). [severity: major]'
 out="$(score run --all --cases "$WORK/match" --results-dir "$WORK/match-results")"
@@ -396,7 +396,7 @@ run = {"version": 1, "name": out.rsplit("/", 1)[-1], "model": "sonnet", "selecti
 json.dump(run, open(out, "w"), indent=2)
 PY
 mkrun(){ python3 -I -B -c "$mkrun_prog" "$1" "$2" "$3" </dev/null; }
-C11="$WORK/c11"; cp -R "$SAMPLE" "$C11"
+C11="$WORK/c11"; cp -RL "$SAMPLE" "$C11"
 R11="$WORK/r11"; mkdir -p "$R11" "$WORK/r11-none"
 mkrun "$R11/a.json" "$C11" '{"invented-paginate": [["p.d1", "p.d2", "p.w1", "p.x"]], "invented-retry": [["r.d1", "r.w1"]]}'
 out="$(score rescore "$R11/a.json" --cases "$C11" --results-dir "$WORK/r11-none")"
@@ -495,7 +495,7 @@ out="$(score rescore "$R12/rep0.json" --cases "$C11" --results-dir "$R12")"
 check "3705 a defect no repeat caught any more is newly missed" "newly missed: invented-paginate d2 (1 in 1 then, 0 in 2 now)" "$out"
 # A set big enough for the test to decide: eight invented cases, each a copy of the sample's one.
 C12="$WORK/c12"; mkdir -p "$C12"
-for n in 1 2 3 4 5 6 7 8; do cp -R "$SAMPLE/invented-paginate" "$C12/p$n"; done
+for n in 1 2 3 4 5 6 7 8; do cp -RL "$SAMPLE/invented-paginate" "$C12/p$n"; done
 all3='[["p.d1", "p.d2", "p.d3"]]'; two='[["p.d2", "p.d3"]]'; all3w='[["p.d1", "p.d2", "p.d3", "p.w1"]]'
 spec(){ printf '{"p1": %s, "p2": %s, "p3": %s, "p4": %s, "p5": %s, "p6": %s, "p7": %s, "p8": %s}' "$@"; }
 R12c="$WORK/r12c"; mkdir -p "$R12c"

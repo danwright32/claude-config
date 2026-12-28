@@ -32,7 +32,7 @@ If the script cannot be run (no Bash, or it is missing), read the whole list bel
 
 The rendered page is about 250,000 characters and one WebFetch reads at most 100,000, so one call is never the whole list. Measured on 2026-11-16: the first call ended with a note that 151,549 characters were unread, and the unread part held the promotional vocabulary, the summary endings and the em dash section (claude-config#3060).
 
-Read by offset, the page still fails. Measured on 2026-11-20: through the `web-fetch` agent the page (252,524 characters) was read at offsets 0, 39932 and 139932, no further offset came, and "See also" was never reached; through a direct WebFetch it took three calls, and each answer summarised 100,000 characters at once (claude-config#3344). Measured the same day, every section of the page's source came back from a direct WebFetch in one call with no note that part was unread; the largest, "Content", is 38,913 characters.
+Read by offset, the page still fails. Measured on 2026-11-20: through the `web-fetch` agent the page (252,524 characters) was read at offsets 0, 39932 and 139932, no further offset came, and "See also" was never reached; through a direct WebFetch it took three calls, and each answer summarized 100,000 characters at once (claude-config#3344). Measured the same day, every section of the page's source came back from a direct WebFetch in one call with no note that part was unread; the largest, "Content", is 38,913 characters.
 
 1. Fetch the section index, asking for the page's "revid" and for every entry whose "toclevel" is 1, in order, with its "index", "number" and "line" values exactly as given:
 
@@ -170,7 +170,7 @@ After:
 
 "2. Could you check a row that is moved twice? `moveRow` copies the flag on the first move only."
 
-Steps 1 and 4 are adapted from the blader/humanizer skill (MIT licence): its section on re-explaining what the reader knows, and its check that a rewrite dropped no fact. Step 2 follows the Slack plugin's messaging skill and "Writing for Busy Readers" (Rogers and Lasky-Fink), whose last principle is to make responding easy.
+Steps 1 and 4 are adapted from the blader/humanizer skill (MIT license): its section on re-explaining what the reader knows, and its check that a rewrite dropped no fact. Step 2 follows the Slack plugin's messaging skill and "Writing for Busy Readers" (Rogers and Lasky-Fink), whose last principle is to make responding easy.
 
 ---
 

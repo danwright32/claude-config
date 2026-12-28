@@ -49,7 +49,10 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_CALLS"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 if [ -n "${GH_FAIL:-}" ]; then echo "gh: simulated API failure" >&2; exit 1; fi
+[ -z "${GH_NOTICE:-}" ] || printf '%s\n' "$GH_NOTICE" >&2
 case "$*" in
   *"issue list"*)
     case "$*" in
@@ -62,6 +65,9 @@ STUB
 chmod +x "$TMP/bin/gh"
 export GH_CALLS="$TMP/gh-calls"
 : >"$GH_CALLS"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 mkrepo() { # mkrepo <dir>: a git repo with a decision record naming one rejected route
   mkdir -p "$1/docs"
@@ -105,12 +111,33 @@ out="$(GH_FAIL=1 run --dir "$REPO" --repo acme/widgets "carrier pigeons")"; rc=$
 check_eq "a failed issue search exits 2" "2" "$rc"
 check "a failed issue search says COULD NOT SEARCH" "COULD NOT SEARCH" "$out"
 check_not "a failed issue search never claims nothing was found" "NONE FOUND" "$out"
+check "a failed issue search gives gh's own reason" "COULD NOT SEARCH issues in acme/widgets: gh: simulated API failure" "$out"
+
+# 3b. What a search that worked says beside its answer (a notice from gh, the allowance helper's
+#     own line) is not an issue: it is never a row, and never stands for a hit.
+out="$(GH_NOTICE="A new release of gh is available" run --dir "$REPO" --repo acme/widgets "carrier pigeons")"; rc=$?
+check "an empty search with a notice beside it still says NONE FOUND" "NONE FOUND" "$out"
+check_not "the notice is not listed as an issue" "#A new release" "$out"
+out="$(GH_NOTICE="A new release of gh is available" run --dir "$REPO" --repo acme/widgets "path scoped")"
+check "a search with a hit and a notice beside it lists the issue" "#541 CLOSED 2026-09-23" "$out"
+check_not "and not the notice" "#A new release" "$out"
 
 # 4. Several terms are each searched, and a hit on any one counts.
 : >"$GH_CALLS"
 out="$(run --dir "$REPO" --repo acme/widgets "carrier pigeons" "path scoped")"
 check "a second term's hit is reported" "DESIGN.md:7" "$out"
 check_eq "each term is its own issue search" "2" "$(grep -c 'issue list' "$GH_CALLS")"
+
+# 4b. Under the allowance floor kept for merges (gh-allowance.sh, #4841) the search stops: the
+#     answer that showed it is kept, no later term is searched, and the exit says so, never NONE FOUND.
+: >"$GH_CALLS"
+out="$(GHA_FAKE_ALLOWANCE="search 2 30" run --dir "$REPO" --repo acme/widgets "path scoped" "carrier pigeons")"; rc=$?
+check_eq "a search stopped at the floor exits 75" "75" "$rc"
+check "the answer that showed the floor is still reported" "#541" "$out"
+check_eq "no later term is searched" "1" "$(grep -c 'issue list' "$GH_CALLS")"
+check "the term left is named as not searched" "COULD NOT SEARCH issues in acme/widgets" "$out"
+check "and says it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+check_not "never claims nothing was found" "NONE FOUND" "$out"
 
 # 5. Refusals: no terms, or a directory that is not a git repo.
 out="$(run --dir "$REPO" --repo acme/widgets)"; rc=$?

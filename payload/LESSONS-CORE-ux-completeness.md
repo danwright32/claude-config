@@ -5,7 +5,7 @@ the library (~/.claude/LESSONS-INDEX-*.md), and every PR lessons review reads th
 the whole entry before a rule decides anything: `~/claude-config-sync/claude-sync lesson L174`.
 
 - L341. A curve assembled from piecewise segments must be checked for continuity of its RATE OF CHANGE, not only its value; the step in the rate is what shows.
-- L149. A colour token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
+- L149. A color token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
 - L21. Read every new user-facing sentence cold, rendered, in the state that produces it.
 - L118. One word must name one unit across the product, and a qualifier is not enough to separate two: each sentence reads right and only the pair is wrong.
 - L22. Walk the whole flow as the user before calling it done.
@@ -23,12 +23,12 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L207. A constraint imposed by the surface your output is DISPLAYED on leaves no trace in the artifact or any check, so it is only found on a real device.
 - L221. A limit calibrated against the DEVICE somebody owns is looser than the same device turned down, so calibrate against its most constrained SETTING.
 - L569. A surface token is one half of a pair with the surface BEHIND it, so checking only what sits ON it says nothing about whether the surface is visible.
-- L213. A colour token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
+- L213. A color token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
 - L232. A minimum reserved for one part of a shared space is SUBTRACTED from whatever shares it, so check it for being too LARGE as much as too small.
 - L269. A finding the system cannot verify was acted on must carry its own resolve and dismiss controls, or it stands after the work and teaches people to skim.
 - L526. A store collecting items for a PERSON to act on is only as useful as the rate they can be taken out of it, so size the drain against the rate it fills.
 - L279. A record's usefulness depending on a COMBINATION of optional inputs is stated nowhere, so name it on the form and label the partly filled state.
-- L330. An acknowledgement a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
+- L330. An acknowledgment a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
 - L546. A screen no navigation links to works perfectly for whoever built it, and is invisible to every test, review and build until somebody needs it.
 - L558. A mark drawn BESIDE a caption of the same fact is decoration, so a spec asking for BOTH ships the duplication as a requirement.
 - L587. A key and the THING it describes are two consumers of one style record, so a field only ONE reads makes the key describe a treatment the thing lacks.
@@ -43,5 +43,5 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L678. A warning is read by its PRESENCE, so a surface that never got one is indistinguishable from a surface with nothing to warn about.
 - L449. Automating a task changes what every counter of it MEANS, from work waiting to a fact about the data, and nothing re-examines the counter.
 - L717. A screen that refreshes only when an action SUCCEEDS contradicts its message on outcomes where the record may have changed, so decide per outcome.
-- L1007. An action word derived from a STATE must name something the rules PERMIT in that state, or honouring it later means building the forbidden action.
+- L1007. An action word derived from a STATE must name something the rules PERMIT in that state, or honoring it later means building the forbidden action.
 - L1008. A control that records a value is gated on its absence, so unless some surface shows and edits the recorded value, a wrong answer is permanent.

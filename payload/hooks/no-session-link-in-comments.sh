@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # Block a GitHub comment, review or reply, or a Slack message, that carries the Claude session link.
 # The link stays on commits, pull request descriptions and issue bodies (Dan, 2026-10-27).
 #
@@ -31,7 +32,13 @@ may_post() {
   case "$1" in *'"command"'*) text="${1#*\"command\"}" ;; esac
   [[ "$text" =~ $GH_WORD ]]
 }
-may_post "$payload" || exit 0
+# A pair of braces the shells expand makes the word gh in a payload that holds it nowhere (`env -u
+# {X,g}h issue comment 5`, claude-config#5178), so a payload holding one is read. Which payload
+# holds one is lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+may_post "$payload" || bp_holds_pair "$payload" || exit 0
 
 # The folder is cut from the path in bash itself, never by dirname: with dirname missing from PATH,
 # `cd ""` stayed in the working directory, so the gate loaded whatever lib/ sat there, or none

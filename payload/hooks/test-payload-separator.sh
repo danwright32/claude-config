@@ -21,6 +21,9 @@
 # command as its control and an ordinary harmless command holding the byte that must still pass.
 # The issue field gate reads its payload with its own python3 and only asks the reader whether the
 # payload parses, so it is here as the family that was never cut, to keep it so.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).

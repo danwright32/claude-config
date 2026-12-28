@@ -38,6 +38,7 @@ counting here are the same for all of them:
      "build": "what was drawn: a URL, a test name",
      "commit": "<the build's git commit>", "dirty": false,      (uncommitted changes when drawn)
      "capturedAt": "<ISO time>",
+     "reads": ["src/app/capacity/page.tsx", "src/styles/tokens.css"],   (only when the adapter made it)
      "frames": [{"id": "f1",
                  "designImage": "f1-design.png", "builtImage": "f1-built.png",
                  "builtError": "<why the build could not be drawn>",      (only when it could not)
@@ -46,6 +47,16 @@ counting here are the same for all of them:
                                 own words from designFrameTrouble, claude-config#1539; no score)
                  "checks": [{"id": "D1", "ok": true, "detail": "", "threw": false}],
                  "designChecks": [...the same checks run on the design's frame...]}]}
+
+"reads" is every file the build's preview pulls in (its components, styles and tokens, and whatever
+else decides what it draws) with the capture's own inputs, each a path from the root of the
+repository as git names it (claude-config#4474). It is kept on the score, and the close gate carries
+the score to other code only where none of those files differs. So it is worked out by the app's own
+tooling, never guessed, and by a command the adapter itself runs on the commit it draws, never read
+from a file made earlier: a capture with none makes a score that counts only on the code it was
+measured on, and one whose "reads" is not such a list is no score. "capturedAt", whole seconds in
+UTC as the adapters write it, is what the gate orders scores by, and a score without it is never
+carried.
 
 "designChecks" is the positive control: a check the design itself fails is wrong, so the score
 refuses to read it as the build's fault. An adapter that cannot run its checks on the design (a
@@ -60,7 +71,7 @@ THE DESIGN FILE carries three JSON blocks (<script type="application/json" id=".
                      "chrome"?: "edit", on every frame or none, for a design whose frames were captured
                      from different pages (claude-config#1474): the page that frame is drawn in, kept on
                      its row and said beside it; designFrameDocument(<id>) draws each in its own already
-                     "kind"?: "email" | "document" | "new-product", for a design drawn with no product
+                     "kind"?: "email" | "document" | "new-product" | "slack", for a design drawn with no product
                      page around it (claude-config#1393); recorded in the score and said in its report
                      | "terminal", for a Claude Code mod's screen drawn in the shared terminal
                      (claude-config#1413): its decisions are scored like any others, and its pictures
@@ -361,6 +372,23 @@ def compare(design, built, regions):
     return matched, compared, (w, h, bytes(out))
 
 
+def reads_problem(reads):
+    """What keeps a list of the files a build's preview reads from being used, or None for a list of
+    paths from the repository's root. The score and the close gate both ask this one question, so
+    the gate never carries a score on a list the score would have refused."""
+    if not isinstance(reads, list):
+        return "it is not a list"
+    if not reads:
+        return "it names no file"
+    for path in reads:
+        if not isinstance(path, str) or not path:
+            return "it holds %s, which is not a path" % json.dumps(path)[:80]
+        if path.startswith("/") or any(part in ("", ".", "..") for part in path.split("/")):
+            return ("it holds %s, which is not a path from the root of the repository as git names it"
+                    % json.dumps(path)[:160])
+    return None
+
+
 def _git(directory, *args):
     try:
         proc = subprocess.run(["git", "-C", directory] + list(args), capture_output=True, text=True, timeout=20, errors="replace")
@@ -369,25 +397,45 @@ def _git(directory, *args):
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
+def _by_name(folder, name, err):
+    return str(err).replace(os.path.join(folder, name), name)
+
+
+def _read_picture(folder, name):
+    try:
+        return pngio.read_png(os.path.join(folder, name))
+    except pngio.PngError as err:
+        raise pngio.PngError(_by_name(folder, name, err))
+
+
 def score_capture(folder):
     """The score of the capture in `folder`, as the dict written to score.json."""
     s = {"format": SCORE_FORMAT, "version": VERSION, "verdict": "unmeasured", "unmeasured": [],
          "scoredAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "tolerance": TOLERANCE,
          "platform": None, "build": None, "commit": None, "dirty": None, "capturedAt": None,
-         "design": None, "designFile": None, "designSha256": None, "kind": None,
+         "design": None, "designFile": None, "designSha256": None, "kind": None, "reads": None,
          "decisions": {"met": 0, "of": 0, "rows": []}, "pictures": {"score": 0, "frames": []},
          "exceptions": [], "notes": []}
     no = s["unmeasured"]
     try:
-        cap = _load_json(os.path.join(folder, "capture.json"), "the capture")
+        try:
+            cap = _load_json(os.path.join(folder, "capture.json"), "the capture")
+        except Unreadable as err:
+            raise Unreadable(_by_name(folder, "capture.json", err))
         if not isinstance(cap, dict) or cap.get("format") != CAPTURE_FORMAT:
-            raise Unreadable("%s is not a design capture (its \"format\" is not %s)"
-                             % (os.path.join(folder, "capture.json"), CAPTURE_FORMAT))
+            raise Unreadable("the capture's capture.json is not a design capture (its \"format\" is not %s)"
+                             % CAPTURE_FORMAT)
         if cap.get("version") != VERSION:
             raise Unreadable("the capture is version %r, and this score reads version %d"
                              % (cap.get("version"), VERSION))
         for key in ("platform", "build", "commit", "dirty", "capturedAt"):
             s[key] = cap.get(key)
+        if cap.get("reads") is not None:
+            problem = reads_problem(cap["reads"])
+            if problem:
+                raise Unreadable("the capture's \"reads\", the files the build's preview reads, cannot be used: %s"
+                                 % problem)
+            s["reads"] = cap["reads"]
         design_file = cap.get("designFile")
         if not isinstance(design_file, str) or not design_file:
             raise Unreadable("the capture names no \"designFile\"")
@@ -599,8 +647,8 @@ def score_capture(folder):
                 if not isinstance(name, str) or not name:
                     raise Unreadable("frame %s names no %s" % (fid, key))
                 names.append(name)
-            dimg = pngio.read_png(os.path.join(folder, names[0]))
-            bimg = pngio.read_png(os.path.join(folder, names[1]))
+            dimg = _read_picture(folder, names[0])
+            bimg = _read_picture(folder, names[1])
         except (Unreadable, pngio.PngError) as err:
             no.append("frame %s: %s" % (fid, err))
             continue
@@ -623,7 +671,8 @@ def score_capture(folder):
         try:
             pngio.write_png(os.path.join(folder, diff_name), *diff)
         except (OSError, pngio.PngError) as err:
-            s["notes"].append("frame %s: the diff picture could not be written (%s)" % (fid, err))
+            why = (err.strerror or type(err).__name__) if isinstance(err, OSError) else _by_name(folder, diff_name, err)
+            s["notes"].append("frame %s: the diff picture %s could not be written (%s)" % (fid, diff_name, why))
             diff_name = None
         pf.update({"status": "measured", "compared": compared, "matched": matched,
                    "score": matched / compared, "diff": diff_name,
@@ -709,6 +758,16 @@ def render(s):
     if s.get("kind") in FRAME_KINDS:
         line = FRAME_KINDS[s["kind"]]
         lines.append("  kind       %s" % (line[0].lower() + line[1:]))
+    # Said either way, so a score that will not be carried reads differently from one that will.
+    if not s["unmeasured"]:
+        reads = s.get("reads")
+        if isinstance(reads, list) and reads:
+            lines.append("  reads      %d file%s the build's preview reads %s recorded, so this score carries to a later "
+                         "commit that changes none of them" % (len(reads), "" if len(reads) == 1 else "s",
+                                                                "is" if len(reads) == 1 else "are"))
+        else:
+            lines.append("  reads      no list of the files the build's preview reads was recorded, so this score counts "
+                         "only on the code it was measured on")
     dec = s["decisions"]
     rows = dec["rows"]
     if rows:
@@ -794,6 +853,11 @@ def post(score_path, repo, pr):
     if problems:
         print("design-score post: nothing posted: %s %s" % (score_path, "; ".join(problems)))
         return 2
+    try:
+        s = sg.posted_score(s)
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     gh = sg.GitHub()
     try:
         view = json.loads(gh.call(["pr", "view", str(pr), "--repo", repo, "--json",
@@ -802,18 +866,37 @@ def post(score_path, repo, pr):
         print("design-score post: nothing posted: pull request %s in %s could not be read (%s)" % (pr, repo, err))
         return 2
     head = view.get("headRefOid") or ""
-    note = ""
-    if s.get("commit") != head:
-        note = ("Measured at `%s`, which is not this pull request's head `%s`, so it does not count for "
-                "closing on this head." % ((s.get("commit") or "no commit")[:7], head[:7]))
+
+    def elsewhere(score):
+        if score.get("commit") == head:
+            return ""
+        counts = ("it counts for closing on this head only if none of the %d files its preview reads differs there"
+                  % len(score["reads"]) if score.get("reads") else "it does not count for closing on this head")
+        return ("Measured at `%s`, which is not this pull request's head `%s`, so %s."
+                % ((score.get("commit") or "no commit")[:7], head[:7], counts))
+
+    notes = [elsewhere(s)]
+    try:
+        body = sg.score_comment(s, render(s), notes[0])
+        if s.get("reads") and len(body.encode("utf-8", errors="replace")) > sg.COMMENT_MAX_BYTES:
+            left_out = ("The list of the %d files the build's preview reads is left out: with it this comment would be "
+                        "longer than GitHub takes, so this score counts only on the code it was measured on."
+                        % len(s["reads"]))
+            s = dict(s, reads=None)
+            notes = [elsewhere(s), left_out]
+            body = sg.score_comment(s, render(s), "\n\n".join(n for n in notes if n))
+    except sg.Unpostable as err:
+        print("design-score post: nothing posted: %s" % err)
+        return 2
     fd, body_file = tempfile.mkstemp(suffix=".md")
     with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
-        fh.write(sg.score_comment(s, render(s), note))
+        fh.write(body)
     try:
         gh.call(["pr", "comment", str(pr), "--repo", repo, "--body-file", body_file], repo)
         print("design-score post: posted on %s" % view.get("url"))
-        if note:
-            print("design-score post: " + note)
+        for note in notes:
+            if note:
+                print("design-score post: " + note)
         milestone = view.get("milestone") or {}
         if not milestone.get("number"):
             print("design-score post: NO MATCH ISSUE: pull request %s is in no milestone, so the score is on the "

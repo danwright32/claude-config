@@ -24,6 +24,10 @@
 #   nothing in it was changed or opened in 30 days (the floor every kind keeps, #2134)
 # A gitdir whose nearest folder that exists cannot be looked inside is unmeasured, never gone (L11).
 # A folder holding a file whose name says it holds secrets is flagged. git is never run here.
+#
+# Its size call (#3235) sizes every folder it lists, offered or not. Those left alone are not sized:
+# they are most often another Mac's, seen through a synced folder.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
@@ -109,21 +113,28 @@ fw_rules() { # <dir>
   dcs_floor "$t" .git
 }
 
-do_scan() {
-  dcs_walk_ready
-  read_map
-  local g alone=0
+# This Mac's forgotten worktrees into fw.paths, the scan and the size call alike. Sets ALONE to how
+# many were left alone.
+fw_paths() {
+  local g
+  ALONE=0
   : > "$DCS_WORK/fw.paths"
   while IFS= read -r g; do
     case "$g" in */.git) ;; *) continue ;; esac
     [ -f "$g" ] || continue
     fw_class "${g%/.git}"
     case "$FW" in
-      alone) alone=$((alone + 1)) ;;
+      alone) ALONE=$((ALONE + 1)) ;;
       mine) printf '%s\n' "${g%/.git}" >> "$DCS_WORK/fw.paths" ;;
     esac
   done < "$DCS_WALK"
-  [ "$alone" -eq 0 ] || dcs_note "$alone worktree folder(s) were left alone without being judged: each is in a synced folder, or its repository is recorded outside this Mac's home folder or in a synced folder, so from this Mac it can look gone when it is not, and moving it to the Trash could remove it on another Mac too."
+}
+
+do_scan() {
+  dcs_walk_ready
+  read_map
+  fw_paths
+  [ "$ALONE" -eq 0 ] || dcs_note "$ALONE worktree folder(s) were left alone without being judged: each is in a synced folder, or its repository is recorded outside this Mac's home folder or in a synced folder, so from this Mac it can look gone when it is not, and moving it to the Trash could remove it on another Mac too."
   dcs_measure "$DCS_WORK/fw.paths" > "$DCS_WORK/fw.sized"
   local p kib size ident flags cred
   while IFS="$S" read -r p kib size ident; do
@@ -137,5 +148,7 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) read_map; fw_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: forgotten-worktrees.sh scan | forgotten-worktrees.sh judge <target>" >&2; exit 2 ;;
+  size) dcs_walk_ready; fw_paths
+        dcs_size_walked "$DCS_WORK/fw.paths" "every worktree folder in the home folder whose repository is gone, besides those left alone" ;;
+  *) echo "usage: forgotten-worktrees.sh scan | forgotten-worktrees.sh judge <target> | forgotten-worktrees.sh size" >&2; exit 2 ;;
 esac

@@ -11,6 +11,9 @@
 #   - There is at least one such file, so a payload with none cannot pass as nothing to check (L98).
 #   - A line naming how a mod draws (a colour) outside any element is not logic only, read from the
 #     real manual steps file, and a change to a comment line in each real file is logic only.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

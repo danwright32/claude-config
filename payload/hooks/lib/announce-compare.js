@@ -186,8 +186,9 @@ function judgeDraft(input) {
 // of that pull request's claim. This is the one place that decides it, for the is it live mod's
 // card and for the dev update's "Draft it now"; both ask before any draft is asked for.
 //
-// `input.listed` is what `announce-approval.py list` printed, which only reads: this file never
-// writes that record and never names where it is. Three answers, told apart (L11):
+// `input.listed` is what `announce-approval.py list --repo --pr` printed, which only reads: this
+// file never writes that record and names where it is only when it could not be listed. Three
+// answers, told apart (L11):
 //   approved  the wording's hash is the hash of the pull request's latest claim.
 //   changed   the pull request has a claim and the wording's hash is another: `why`.
 //   unread    no claim by that pull request could be read, because the record names none or could
@@ -224,19 +225,35 @@ function claimedWording(input) {
   return { state: 'approved' };
 }
 
-// The record, as lib/announce-approval.py's `list` prints it: the one command line of that library
-// that only reads, whatever it finds. A listing that could not be made is handed on as one that
-// could not be read, with why, so claimedWording answers unread. The listing gets LIST_MS to answer,
-// or the shorter time a caller says it has: a caller that is itself cut off sooner (a press of a
-// button, at 10 seconds) passes less, so this wait ends first and the answer is this one, with its
-// reason, in place of a command that was killed part way (L842).
+// One pull request's lines of the record, as lib/announce-approval.py's `list --repo --pr` prints
+// them, whatever it finds. The whole record grows with every picker answered and has no bound, so
+// its listing can pass what a child's output is read into; only that pull request's lines are
+// asked for. A listing that could not be made is handed on as one that could
+// not be read, with why and with where the record is, so claimedWording answers unread and the
+// caller can say where Dan's approval is kept though nothing was drafted. The listing gets LIST_MS
+// to answer, or the shorter time a caller says it has: a caller that is itself cut off sooner (a
+// press of a button, at 10 seconds) passes less, so this wait ends first and the answer is this
+// one, with its reason, in place of a command that was killed part way (L842).
 const LIST_MS = 15000;
 const LIST_MS_LEAST = 100;
-function listApprovals(withinMs) {
+// Well past what one pull request's lines can come to, so the 1 MB a child's output gets by default
+// is never the limit; an answer past it is said as too large rather than read in part.
+const LIST_MAX_BYTES = 8 * 1024 * 1024;
+// Where lib/announce-approval.py keeps the record (record_path there): its tests' folder when
+// named, else the state folder of this Claude home. Only named in what is said, never opened here.
+function recordPath() {
+  const path = require('path');
+  const home = process.env.CLAUDE_HOME || path.join(require('os').homedir(), '.claude');
+  return path.join(process.env.ANNOUNCE_APPROVALS_DIR || path.join(home, 'state', 'announce-approvals'), 'record.jsonl');
+}
+function listApprovals(repo, pr, withinMs) {
   const within = withinMs === undefined ? LIST_MS : withinMs;
-  const r = require('child_process').spawnSync('python3', ['-B', require('path').join(__dirname, 'announce-approval.py'), 'list'], { encoding: 'utf8', timeout: within });
-  const failed = function (why) { return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + ')' }; };
+  const r = require('child_process').spawnSync('python3', ['-B', require('path').join(__dirname, 'announce-approval.py'), 'list', '--repo', repo, '--pr', String(pr)], { encoding: 'utf8', timeout: within, maxBuffer: LIST_MAX_BYTES });
+  const failed = function (why) {
+    return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + '); this Mac keeps his approvals, and the name of the file holding the wording he approved, in ' + recordPath() };
+  };
   if (r.error && r.error.code === 'ETIMEDOUT') return failed('announce-approval.py list did not answer within ' + within + ' ms');
+  if (r.error && r.error.code === 'ENOBUFS') return failed('its answer was larger than ' + LIST_MAX_BYTES.toLocaleString('en-US') + ' bytes, more than is read');
   if (r.error) return failed(r.error.code === 'ENOENT' ? 'python3 is not on PATH' : String(r.error.message || r.error));
   if (r.status !== 0) return failed('announce-approval.py list exited ' + r.status);
   try {
@@ -250,7 +267,10 @@ function listApprovals(withinMs) {
 // claimedWording against the record as it reads now: what both callers ask. `withinMs` is how long
 // the listing may take, for a caller with less time than LIST_MS.
 function claimedNow(repo, pr, text, withinMs) {
-  return claimedWording({ repo: repo, pr: pr, text: text, listed: listApprovals(withinMs) });
+  // A repository or pull request that cannot be listed is refused by claimedWording before the
+  // listing is read, so none is made for it.
+  const listable = typeof repo === 'string' && SLUG.test(repo.trim()) && Number.isInteger(pr) && pr > 0;
+  return claimedWording({ repo: repo, pr: pr, text: text, listed: listable ? listApprovals(repo.trim(), pr, withinMs) : null });
 }
 
 module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, claimedWording: claimedWording, claimedNow: claimedNow };

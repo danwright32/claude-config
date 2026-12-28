@@ -98,6 +98,15 @@ for cmd in "gh issue new --title t --body-file body.md $FIELDS" "gh -R danwright
   out="$(run "$cmd" "$URL")"
   [ "$(edits)" = 1 ] && check "#2411 $cmd: the missing line is added on GitHub" ok || check "#2411 $cmd: the missing line is added on GitHub" "$(cat "$TMP/gh.log")"
 done
+
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as the second, and the issue it files is
+# read back the same way.
+for cmd in "gh {-R=o/x,iss}ue create --title t --body-file body.md $FIELDS" "gh -R=o/xue issue create --title t --body-file body.md $FIELDS"; do
+  body $'What broke.\n'
+  out="$(run "$cmd" "$URL")"
+  [ "$(edits)" = 1 ] && check "#5178 $cmd: the missing line is added on GitHub" ok || check "#5178 $cmd: the missing line is added on GitHub" "$(cat "$TMP/gh.log")"
+done
 body $'What broke.\n'
 out="$(run "echo gh issue new is only named here" "$URL")"
 [ "$(calls)" = 0 ] && check "#2411 (control) a command only naming gh issue new reads nothing" ok || check "#2411 (control) a command only naming gh issue new reads nothing" "$(cat "$TMP/gh.log")"

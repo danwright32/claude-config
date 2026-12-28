@@ -54,6 +54,11 @@ cat > "$BIN/rtk" <<'STUB'
 case "${1:-}" in
   --version) cat "$RTK_STUB_DIR/version" 2>/dev/null || echo "rtk 0.31.0" ;;
   --help|help) cat "$RTK_STUB_DIR/help" 2>/dev/null || true ;;
+  # rtk's effective config, as `rtk config` prints it. With no fixture it answers as an rtk with no
+  # config file does: an empty excluded list (claude-config#3639).
+  config)
+    if [ -f "$RTK_STUB_DIR/config" ]; then cat "$RTK_STUB_DIR/config"
+    else printf 'Config: /stub/config.toml\n\n(default config, file not created)\n\n[hooks]\nexclude_commands = []\n'; fi ;;
   rewrite)
     if [ -s "$RTK_STUB_DIR/rewrite" ]; then cat "$RTK_STUB_DIR/rewrite"; exit 0; fi
     exit 1 ;;
@@ -160,6 +165,95 @@ printf 'not json' > "$TMPROOT/payload.json"
 [ -z "$(PATH="$BIN:$PATH" bash "$H" < "$TMPROOT/payload.json" 2>/dev/null)" ] \
   && check "a payload that does not parse passes through silently" ok \
   || check "a payload that does not parse passes through silently" "it emitted something"
+
+# ---------------------------------------------------------------------------
+# A subagent's call is left as typed (claude-config#3548). A rewritten call can be refused by auto
+# mode's check with no verdict, and those refusals fall almost only on subagents. Who is calling is
+# read as every subagent gate here reads it: the PRESENCE of agent_id in the payload, which only a
+# subagent's carries, so an empty or null one is still a subagent (playwright-subagent-gate.sh).
+# A session started with --agent carries agent_type on its main thread with no agent_id, and that
+# is a main session. The shape is the one measured there on Claude Code 2.1.274.
+# ---------------------------------------------------------------------------
+# agent_payload <command> <agent_id JSON or -> [agent_type]: '-' leaves agent_id out altogether.
+agent_payload() {
+  python3 -c 'import json,sys
+d={"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[1],"description":"d"}}
+if sys.argv[2] != "-": d["agent_id"]=json.loads(sys.argv[2])
+if len(sys.argv) > 3: d["agent_type"]=sys.argv[3]
+print(json.dumps(d))' "$@" > "$TMPROOT/payload.json"
+}
+run_payload() { PATH="$BIN:$PATH" bash "$H" < "$TMPROOT/payload.json" 2>/dev/null; }
+printf 'rtk git status\n' > "$TMPROOT/rewrite"
+agent_payload 'git status' '"a3211051898ed98b1"' general-purpose
+out3548="$(run_payload)"; code3548=$?
+[ -z "$out3548" ] && [ "$code3548" -eq 0 ] \
+  && check "#3548 a subagent's git status is left as typed, with nothing said and a clean exit" ok \
+  || check "#3548 a subagent's git status is left as typed, with nothing said and a clean exit" "exit=$code3548 out=$out3548"
+agent_payload 'git status' '-'
+[ "$(run_payload | rewritten_to)" = "rtk git status" ] \
+  && check "#3548 the control: the same payload with no agent_id is a main session's and is rewritten" ok \
+  || check "#3548 the control: the same payload with no agent_id is a main session's and is rewritten" "got [$(run_payload)]"
+agent_payload 'git status' '-' general-purpose
+[ "$(run_payload | rewritten_to)" = "rtk git status" ] \
+  && check "#3548 a main thread started with --agent (agent_type, no agent_id) is still rewritten" ok \
+  || check "#3548 a main thread started with --agent (agent_type, no agent_id) is still rewritten" "got [$(run_payload)]"
+agent_payload 'git status' '""' general-purpose
+[ -z "$(run_payload)" ] \
+  && check "#3548 an agent_id that is present but empty is still a subagent's call, left as typed" ok \
+  || check "#3548 an agent_id that is present but empty is still a subagent's call, left as typed" "got [$(run_payload)]"
+agent_payload 'git status' 'null'
+[ -z "$(run_payload)" ] \
+  && check "#3548 an agent_id that is present but null is still a subagent's call, left as typed" ok \
+  || check "#3548 an agent_id that is present but null is still a subagent's call, left as typed" "got [$(run_payload)]"
+# The field is read as a key of the payload, never as text in it: a main session's command that
+# merely names agent_id is rewritten like any other.
+printf 'rtk grep agent_id x.json\n' > "$TMPROOT/rewrite"
+agent_payload 'grep "\"agent_id\"" x.json' '-'
+[ "$(run_payload | rewritten_to)" = "rtk grep agent_id x.json" ] \
+  && check "#3548 a main session's command that names agent_id in its text is still rewritten" ok \
+  || check "#3548 a main session's command that names agent_id in its text is still rewritten" "got [$(run_payload)]"
+# The text above reaches the payload with its quotes escaped, so only a key elsewhere puts a quoted
+# "agent_id" in the raw payload: a reader matching the payload's text skips this one.
+printf 'rtk git status\n' > "$TMPROOT/rewrite"
+printf '%s\n' '{"tool_input":{"command":"git status","agent_id":"x"}}' > "$TMPROOT/payload.json"
+[ "$(run_payload | rewritten_to)" = "rtk git status" ] \
+  && check "#3548 a main session's payload with agent_id only inside tool_input is still rewritten" ok \
+  || check "#3548 a main session's payload with agent_id only inside tool_input is still rewritten" "got [$(run_payload)]"
+# Only the rewrite stops. Every warning the hook gives still reaches a subagent's caller: an rtk too
+# old to rewrite, and a missing shared reader that leaves a gh or git log rewrite unjudged.
+printf 'rtk 0.22.0\n' > "$TMPROOT/version"; printf 'rtk git status\n' > "$TMPROOT/rewrite"
+agent_payload 'git status' '"a3211051898ed98b1"' general-purpose
+out3548="$(run_payload)"
+case "$out3548" in *'"systemMessage"'*'too old'*) check "#3548 a subagent's call still gets the warning that rtk is too old" ok ;;
+  *) check "#3548 a subagent's call still gets the warning that rtk is too old" "it said: [$out3548]" ;; esac
+printf 'rtk 0.31.0\n' > "$TMPROOT/version"
+# Only lib/push-scope.sh is taken away: the reader of rtk's own list stays, so this measures the one
+# missing library it names.
+NOLIB3548="$TMPROOT/nolib3548"; mkdir -p "$NOLIB3548/lib"; cp "$H" "$NOLIB3548/rtk-rewrite.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB3548/lib" rtk-excluded.sh >/dev/null 2>&1 \
+  || check "#3548 the fixture installs lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
+printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"
+agent_payload 'gh api repos/o/r' '"a3211051898ed98b1"' general-purpose
+out3548="$(PATH="$BIN:$PATH" bash "$NOLIB3548/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
+case "$out3548" in *updatedInput*) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" "it rewrote: [$out3548]" ;;
+  *'"systemMessage"'*"DID NOT RUN"*"lib/push-scope.sh"*) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" ok ;;
+  *) check "#3548 with no shared reader a subagent's call still says rtk did not run, and rewrites nothing" "it said: [$out3548]" ;; esac
+printf 'rtk git status\n' > "$TMPROOT/rewrite"
+
+# #4827: without lib/rtk-excluded.sh the hook cannot read rtk's own list, so it rewrites nothing and
+# says so, rather than letting a prefixed grep reach rtk grep as if the list were empty.
+NOLIB4827="$TMPROOT/nolib4827"; mkdir -p "$NOLIB4827/lib"; cp "$H" "$NOLIB4827/rtk-rewrite.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB4827/lib" hook-notice.sh push-scope.sh shell-words.py >/dev/null 2>&1 \
+  || check "#4827 the fixture installs every library but lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
+printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = ["grep"]\n' > "$TMPROOT/config"
+printf 'FOO=1 rtk grep x f\n' > "$TMPROOT/rewrite"
+payload 'FOO=1 grep x f'
+out4827="$(PATH="$BIN:$PATH" bash "$NOLIB4827/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
+case "$out4827" in *updatedInput*) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" "it rewrote: [$out4827]" ;;
+  *"DID NOT RUN"*"lib/rtk-excluded.sh"*) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" ok ;;
+  *) check "#4827 with no reader of rtk's list the hook rewrites nothing and says why" "it said: [$out4827]" ;; esac
+rm -f "$TMPROOT/config"
+printf 'rtk git status\n' > "$TMPROOT/rewrite"
 
 # ---------------------------------------------------------------------------
 # A version of rtk too old to have `rewrite` at all. It must WARN and pass through, never rewrite
@@ -592,7 +686,10 @@ check "#1478 an rtk gh api in bash -c keeps its rewrite" "$(kept_as "bash -c 'rt
 check "#1478 control: an rtk gh issue list only echoed keeps the rewrite beside it" "$(kept_as "echo \"bash -c 'rtk gh issue list'\" && rtk git status")"
 # Fail closed: with the shared reader gone, nothing can tell gh api from the rest, so an rtk gh is
 # not rewritten at all, while a rewrite with no gh in it still is (L42).
-NOLIB="$TMPROOT/nolib"; mkdir -p "$NOLIB"; cp "$H" "$NOLIB/rtk-rewrite.sh"
+# Only lib/push-scope.sh is taken away; the reader of rtk's own list stays (#4827).
+NOLIB="$TMPROOT/nolib"; mkdir -p "$NOLIB/lib"; cp "$H" "$NOLIB/rtk-rewrite.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB/lib" rtk-excluded.sh >/dev/null 2>&1 \
+  || check "#1428 the fixture installs lib/rtk-excluded.sh beside the hook" "lib/install-hook-libs.py failed"
 printf 'rtk gh api repos/o/r\n' > "$TMPROOT/rewrite"; payload 'gh api repos/o/r'
 out1428nl="$(PATH="$BIN:$PATH" bash "$NOLIB/rtk-rewrite.sh" < "$TMPROOT/payload.json" 2>/dev/null)"
 [ -z "$(printf '%s' "$out1428nl" | rewritten_to)" ] \
@@ -819,6 +916,203 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# #4827: where this suite reads the shared excluded list. Its one home is the repository's
+# payload/rtk-exclude-commands.txt, and a pull never installs that file: it writes the list into
+# rtk's own config. So run in a checkout the suite reads the file, and run installed it asks rtk,
+# as the hook does, with the hook's own reading of what `rtk config` prints.
+# ---------------------------------------------------------------------------
+# rtk's list is read by lib/rtk-excluded.sh, the one reader the hook also loads, so the suite cannot
+# read the list one way while the hook reads it another.
+# shellcheck source=lib/rtk-excluded.sh
+if . "$DIR/lib/rtk-excluded.sh" 2>/dev/null && type rtk_excluded_commands >/dev/null 2>&1; then
+  check "#4827 the shared reader of rtk's list, lib/rtk-excluded.sh, loads" ok
+else
+  check "#4827 the shared reader of rtk's list, lib/rtk-excluded.sh, loads" "it is missing or defines no rtk_excluded_commands"
+  rtk_excluded_commands() { return 0; }
+fi
+# shared_rtk_list <a checkout's payload folder, empty when installed> <rtk program>
+#   The shared list, one name per line, exit 0. Exit 1 with the reason when a checkout's file cannot
+#   be read or names no command, which is a failure. Exit 3 with the reason when, installed, this Mac has no list to read
+#   (no rtk, or a config that lists nothing), which is unmeasured, never a pass or a fail.
+shared_rtk_list() {
+  local payload="$1" rtk_bin="$2" names
+  if [ -n "$payload" ]; then
+    # grep exits 1 when it selects nothing and 2 when it cannot read the file, so a list of only
+    # comments and blank lines is told apart from one that is missing or unreadable.
+    names="$(grep -vE '^[[:space:]]*(#|$)' "$payload/rtk-exclude-commands.txt" 2>&1)"
+    case $? in
+      0) ;;
+      1) echo "the checkout's list, $payload/rtk-exclude-commands.txt, names no command: it holds only comments and blank lines"; return 1 ;;
+      *) echo "the checkout's list, $payload/rtk-exclude-commands.txt, could not be read: $names"; return 1 ;;
+    esac
+    printf '%s\n' "$names"
+    return 0
+  fi
+  if ! command -v "$rtk_bin" >/dev/null 2>&1; then
+    echo "rtk is not installed on this Mac, so there is no rtk config to read the shared excluded list from"
+    return 3
+  fi
+  names="$(rtk_excluded_commands "$rtk_bin" | tr -s ' ' '\n' | sed '/^$/d')"
+  if [ -z "$names" ]; then
+    echo "rtk's config on this Mac holds no [hooks] exclude_commands list, so no pull has written the shared list into it"
+    return 3
+  fi
+  printf '%s\n' "$names"
+}
+FX4827="$TMPROOT/fx4827"; mkdir -p "$FX4827/payload" "$FX4827/empty-payload"
+printf '# the shared list\ngrep\n\nrg\n' > "$FX4827/payload/rtk-exclude-commands.txt"
+list4827="$(shared_rtk_list "$FX4827/payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 0 ] && [ "$list4827" = "$(printf 'grep\nrg')" ] \
+  && check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" ok \
+  || check "#4827 in a checkout the list is the repository's file, comments and blank lines left out" "exit $rc4827: [$list4827]"
+list4827="$(shared_rtk_list "$FX4827/empty-payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 1 ] && [[ "$list4827" == *"could not be read"* ]] \
+  && check "#4827 a checkout missing the file is a failure, not an unmeasured part" ok \
+  || check "#4827 a checkout missing the file is a failure, not an unmeasured part" "exit $rc4827: [$list4827]"
+mkdir -p "$FX4827/comments-payload"
+printf '# the shared list\n\n   \n# nothing listed\n' > "$FX4827/comments-payload/rtk-exclude-commands.txt"
+list4827="$(shared_rtk_list "$FX4827/comments-payload" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 1 ] && [[ "$list4827" == *"names no command"* ]] && [[ "$list4827" != *"could not be read"* ]] \
+  && check "#4827 a checkout's list holding only comments and blank lines fails as empty, not as unreadable" ok \
+  || check "#4827 a checkout's list holding only comments and blank lines fails as empty, not as unreadable" "exit $rc4827: [$list4827]"
+# Installed: rtk's config as `rtk config` printed it on the work MacBook on 2026-12-10, after a pull.
+printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = [\n    "grep",\n    "rg",\n    "egrep",\n    "fgrep",\n    "cat",\n    "head",\n    "tail",\n]\n\n[limits]\ngrep_max_results = 200\n' > "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 0 ] && [ "$list4827" = "$(printf 'grep\nrg\negrep\nfgrep\ncat\nhead\ntail')" ] \
+  && check "#4827 installed, the list is read from rtk's own config" ok \
+  || check "#4827 installed, the list is read from rtk's own config" "exit $rc4827: [$list4827]"
+list4827="$(shared_rtk_list "" "$TMPROOT/no-such-rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] && [[ "$list4827" == *"rtk is not installed"* ]] \
+  && check "#4827 installed with no rtk, the list is unmeasured and says why" ok \
+  || check "#4827 installed with no rtk, the list is unmeasured and says why" "exit $rc4827: [$list4827]"
+rm -f "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] && [[ "$list4827" == *"holds no [hooks] exclude_commands"* ]] \
+  && check "#4827 installed with rtk's config holding no list, the list is unmeasured and says why" ok \
+  || check "#4827 installed with rtk's config holding no list, the list is unmeasured and says why" "exit $rc4827: [$list4827]"
+printf 'Config: /stub/config.toml\n\n[filters]\nexclude_commands = ["grep"]\n' > "$TMPROOT/config"
+list4827="$(shared_rtk_list "" "$BIN/rtk")"; rc4827=$?
+[ "$rc4827" -eq 3 ] \
+  && check "#4827 and a list under another table is not rtk's list, as the hook reads it" ok \
+  || check "#4827 and a list under another table is not rtk's list, as the hook reads it" "exit $rc4827: [$list4827]"
+rm -f "$TMPROOT/config"
+
+# ---------------------------------------------------------------------------
+# #3639: a rewrite landing on an rtk subcommand that rtk's OWN excluded list names is refused.
+#
+# Every pull writes payload/rtk-exclude-commands.txt into rtk's config, yet rtk 0.31.0 still answers
+# `rtk grep` when something stands in front of the grep. Measured 2026-11-25 on the personal MacBook,
+# three argument sets each: `FOO=1 grep`, `VAR=1 OTHER=2 grep`, `env grep`, `env FOO=1 grep` and
+# `sudo grep` all came back as the same prefix before `rtk grep`, and so did every one of them with
+# rg. `rtk grep -h` is rtk's help, printed with exit 0 (3 runs), so the matches were lost with a
+# success exit. The rewrites below are those measured, byte for byte.
+# ---------------------------------------------------------------------------
+# The shared list for this copy of the suite: the checkout's file, found by lib/checkout-root.sh,
+# or, installed, rtk's own config (#4827 above).
+LIST_REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
+SHARED_LIST="$(shared_rtk_list "${LIST_REPO:+$LIST_REPO/payload}" rtk)"; shared_list_rc=$?
+case "$shared_list_rc" in
+  0) ;;
+  3) echo "SUITE-PART-UNMEASURED the #3639 checks against the shared excluded list: $SHARED_LIST" ;;
+  *) check "#4827 the shared excluded list can be read" "$SHARED_LIST" ;;
+esac
+installed_list_config() { # the config rtk prints once a pull has written the shared list into it
+  { printf 'Config: /stub/config.toml\n\n[filters]\nignore_files = [\n    "*.lock",\n]\n\n[hooks]\nexclude_commands = [\n'
+    printf '%s\n' "$SHARED_LIST" | sed 's/.*/    "&",/'
+    printf ']\n\n[limits]\ngrep_max_results = 200\n'; } > "$TMPROOT/config"
+}
+if [ "$shared_list_rc" -eq 0 ]; then
+  installed_list_config
+  grep -q '"grep",' "$TMPROOT/config" \
+    && check "#3639 the fixture config carries the shared list, grep included" ok \
+    || check "#3639 the fixture config carries the shared list, grep included" "config was: $(cat "$TMPROOT/config")"
+  check "#3639 an assignment in front of grep does not reach rtk grep" \
+    "$(runner_refused 'FOO=1 grep -h result a.txt b.txt c.txt' 'FOO=1 rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor two assignments" \
+    "$(runner_refused 'VAR=1 OTHER=2 grep -n pattern src/file.sh' 'VAR=1 OTHER=2 rtk grep -n pattern src/file.sh')"
+  check "#3639 nor env" "$(runner_refused 'env grep -h result a.txt b.txt c.txt' 'env rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor env with an assignment" "$(runner_refused 'env FOO=1 grep -c x README.md' 'env FOO=1 rtk grep -c x README.md')"
+  check "#3639 nor sudo" "$(runner_refused 'sudo grep -h result a.txt b.txt c.txt' 'sudo rtk grep -h result a.txt b.txt c.txt')"
+  check "#3639 nor rg behind an assignment, which rtk also sends to rtk grep" \
+    "$(runner_refused 'FOO=1 rg -n pattern src/file.sh' 'FOO=1 rtk grep -n pattern src/file.sh')"
+  check "#3639 nor sudo rg" "$(runner_refused 'sudo rg -c x README.md' 'sudo rtk grep -c x README.md')"
+  check "#3639 nor a prefixed grep after cd &&" "$(runner_refused 'cd /repo && FOO=1 grep x f' 'cd /repo && FOO=1 rtk grep x f')"
+  check "#3639 nor after a rewritten git part" \
+    "$(runner_refused 'git status; env grep x f' 'rtk git status; env rtk grep x f')"
+  # cat, head and tail land on rtk read behind the same prefixes, refused there already.
+  check "#3639 a prefixed cat lands on rtk read, refused" "$(runner_refused 'FOO=1 cat c.txt' 'FOO=1 rtk read c.txt')"
+  check "#3639 and a prefixed tail" "$(runner_refused 'sudo tail README.md' 'sudo rtk read README.md')"
+fi
+# rtk can print the list on one line too.
+printf 'Config: /stub/config.toml\n\n[hooks]\nexclude_commands = ["rg", "grep"]\n' > "$TMPROOT/config"
+check "#3639 a list printed on one line is read too" \
+  "$(runner_refused 'FOO=1 grep x f' 'FOO=1 rtk grep x f')"
+# The controls (L159). The list, not the word grep, is what refuses: with the installed list a
+# rewrite to any other subcommand keeps its saving, and grep as an ARGUMENT is not a subcommand.
+if [ "$shared_list_rc" -eq 0 ]; then
+  installed_list_config
+  check "#3639 the control: with the list installed, git status keeps its rewrite" "$(kept_as 'rtk git status')"
+  # Not `rtk git log --grep`: the hook refuses `rtk git log` for #3469, so that control failed before
+  # this fix for a reason of its own (seen in the red run of e853170). `ls` is refused by nothing.
+  check "#3639 nor does grep as an argument of another subcommand refuse" "$(kept_as 'rtk ls grep')"
+  check "#3639 nor a prefixed command rtk was not told to leave alone" "$(kept_as 'FOO=1 rtk ls -la')"
+fi
+# With rtk's list empty, as on an rtk with no config file, rtk grep stays the rewrite rtk chose,
+# Dan's #1419 decision for a grep standing alone. So the refusal follows the one list, and taking
+# grep off it gives the rewrite back.
+rm -f "$TMPROOT/config"
+check "#3639 the control: with rtk's list empty, the same rewrite is kept" \
+  "$(kept_as 'FOO=1 rtk grep -h result a.txt b.txt c.txt')"
+printf 'Config: /stub/config.toml\n\n[filters]\nexclude_commands = ["grep"]\n\n[hooks]\nexclude_commands = []\n' > "$TMPROOT/config"
+check "#3639 and the same name under another table does not count as rtk's list" \
+  "$(kept_as 'FOO=1 rtk grep x f')"
+rm -f "$TMPROOT/config"
+
+# End to end against the REAL rtk: a config holding the shared list, the measured shapes, through
+# the real hook. The control proves this rtk still produces the shape, or the green measures nothing.
+if ! command -v rtk >/dev/null 2>&1; then
+  echo "note: rtk is not installed on this Mac, so the #3639 end to end check did not run."
+elif [ "$shared_list_rc" -ne 0 ]; then
+  : # said above, as an unmeasured part or a failure
+else
+  FX3639="$TMPROOT/fx3639"; mkdir -p "$FX3639/home"
+  printf 'result: 1\n' > "$FX3639/a.txt"; printf 'result: 2\n' > "$FX3639/b.txt"; printf 'other\n' > "$FX3639/c.txt"
+  # Where rtk reads its config is asked of rtk itself, as the sync does (L620).
+  cfg3639="$(HOME="$FX3639/home" rtk config 2>/dev/null | awk 'NR == 1 && sub(/^Config: /, "") { print }')"
+  if [ -z "$cfg3639" ]; then
+    check "#3639 rtk says where its config lives" "rtk config printed no Config: line"
+  else
+    mkdir -p "$(dirname "$cfg3639")"
+    { printf '[hooks]\nexclude_commands = ['
+      printf '%s\n' "$SHARED_LIST" | sed 's/.*/"&"/' | paste -s -d, -
+      printf ']\n'; } > "$cfg3639"
+    ctl3639="$(HOME="$FX3639/home" rtk rewrite 'grep -h result a.txt b.txt c.txt' 2>/dev/null)"
+    [ -z "$ctl3639" ] \
+      && check "#3639 the control: the real rtk leaves a bare grep alone under the shared list" ok \
+      || check "#3639 the control: the real rtk leaves a bare grep alone under the shared list" "it rewrote to [$ctl3639]"
+    for cmd3639 in 'FOO=1 grep -h result a.txt b.txt c.txt' 'VAR=1 OTHER=2 grep -h result a.txt b.txt c.txt' \
+                   'env grep -h result a.txt b.txt c.txt' 'env FOO=1 rg -h result a.txt b.txt c.txt' \
+                   'sudo grep -h result a.txt b.txt c.txt'; do
+      shape3639="$(HOME="$FX3639/home" rtk rewrite "$cmd3639" 2>/dev/null)"
+      case "$shape3639" in
+        *"rtk grep"*) ;;
+        *) echo "note: this rtk ($(rtk --version 2>/dev/null)) no longer rewrites [$cmd3639] to rtk grep (got [$shape3639]), so its check below proves less than it did." ;;
+      esac
+      payload "$cmd3639"
+      sub3639="$(HOME="$FX3639/home" bash "$H" < "$TMPROOT/payload.json" 2>/dev/null | rewritten_to)"
+      [ -z "$sub3639" ] \
+        && check "#3639 the real hook runs [$cmd3639] as written" ok \
+        || check "#3639 the real hook runs [$cmd3639] as written" "it rewrote to [$sub3639]"
+    done
+    # And what runs then hands back the matches with grep's own exit code. sudo is never run here.
+    out3639="$(cd "$FX3639" && HOME="$FX3639/home" bash -c 'FOO=1 grep -h result a.txt b.txt c.txt' 2>&1)"; rc3639=$?
+    [ "$rc3639" -eq 0 ] && [ "$out3639" = "$(printf 'result: 1\nresult: 2')" ] \
+      && check "#3639 the prefixed grep, run as written, prints the matches" ok \
+      || check "#3639 the prefixed grep, run as written, prints the matches" "exit $rc3639: $out3639"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
 # End to end against the REAL rtk for #1419: the issue's reproduction, through the real hook and
 # the real rtk, RUN, with the downstream command required to see the raw matching lines.
 #
@@ -940,7 +1234,7 @@ json.dump({"number": 1, "title": "T", "body": body, "state": "OPEN", "author": {
            "labels": [{"name": "priority-p1"}], "milestone": {"title": "Fixture milestone 1428"},
            "url": "https://example.invalid/1"}, open(w + "/issue.json", "w"))
 PY
-  printf '#!/bin/sh\ncase "$1" in api) cat "%s/arr.json" ;; issue) cat "%s/issue.json" ;; *) exit 1 ;; esac\n' \
+  printf '#!/bin/bash\ncase "$1" in api) cat "%s/arr.json" ;; issue) cat "%s/issue.json" ;; *) exit 1 ;; esac\n' \
     "$FX1428" "$FX1428" > "$FX1428/bin/gh"
   chmod +x "$FX1428/bin/gh"
   run1428() { # run1428 <command>  -> runs it in the fixture with the stub gh first and HOME emptied

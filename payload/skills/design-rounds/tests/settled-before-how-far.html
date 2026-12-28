@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Team capacity, the settled design</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --dr-bg: #F4F1ED; --dr-text: #1B1613; --dr-muted: #665A51; --dr-border: #DDD5CD;
+    --dr-frame: #FFFFFF; --dr-link: #1D5A96; --dr-target: #F7E3BE; --dr-warn: #A3260F;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --dr-bg: #171412; --dr-text: #EDE6DF; --dr-muted: #ADA197; --dr-border: #3F3731;
+      --dr-frame: #FFFFFF; --dr-link: #8FBDEB; --dr-target: #3D3122; --dr-warn: #F29A80;
+    }
+  }
+  body { margin: 0; background: var(--dr-bg); color: var(--dr-text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .dr-doc { max-width: 1400px; margin: 0 auto; padding: 32px 24px 64px; }
+  .dr-doc h1 { font-size: 28px; margin: 0 0 6px; }
+  .dr-doc h2 { font-size: 18px; margin: 36px 0 10px; }
+  .dr-doc h3 { font-size: 15px; margin: 24px 0 8px; }
+  .dr-meta { color: var(--dr-muted); font-size: 13px; margin: 0; }
+  .dr-decisions li { margin: 0 0 10px; }
+  .dr-how { color: var(--dr-muted); font-size: 13px; }
+  .dr-frame { border: 1px solid var(--dr-border); background: var(--dr-frame); display: block; }
+  .dr-trouble { color: var(--dr-warn); font-weight: 600; max-width: 72ch; margin: 0 0 8px; }
+</style></head>
+<body><div class="dr-doc">
+<h1>Team capacity</h1>
+<p class="dr-meta">The settled design. Every frame is drawn inside the product's real chrome, captured from http://localhost:3000/admin/team-capacity, an admin, 2026-10-19, from the committed fixture the built page renders too. The build is done when it scores 100% against this file on both halves.</p>
+<h2>Decisions</h2>
+<ol class="dr-decisions"><li id="D1"><strong>D1</strong> The page is called Team capacity. Sam&#x27;s word for it. <span class="dr-how">Requirement 1. Checked on f1, f2: main h1 reads Team capacity.</span></li><li id="D2"><strong>D2</strong> Open calls are sky. <span class="dr-how">Requirement 2. Held by the picture half.</span></li><li id="D3"><strong>D3</strong> History kept for good. <span class="dr-how">No code: already built. Proven by scripts/test-history.ts.</span></li></ol>
+<h2>Exceptions Dan approved</h2>
+<p>None. A deliberate difference from this design is a new design round, or an exception Dan approves in his own words, recorded here.</p>
+<h2>Frames</h2>
+<h3>Tuesday <span class="dr-meta">f1, 1280 wide</span></h3><iframe class="dr-frame" data-frame="f1" title="Tuesday" style="width:1280px;height:400px"></iframe><h3>Wednesday, phone <span class="dr-meta">f2, 390 wide</span></h3><iframe class="dr-frame" data-frame="f2" title="Wednesday, phone" style="width:390px;height:844px"></iframe>
+<h2>Idioms of the medium, to translate rather than copy</h2><ul><li>the hover state, which a picture cannot hold</li></ul>
+</div>
+<script type="application/json" id="decision-map">
+{
+ "decisions": [
+  {
+   "id": "D1",
+   "decision": "The page is called Team capacity",
+   "why": "Sam's word for it",
+   "requirement": "1",
+   "frames": [
+    "f1",
+    "f2"
+   ],
+   "check": "main h1 reads Team capacity"
+  },
+  {
+   "id": "D2",
+   "decision": "Open calls are sky",
+   "requirement": "2",
+   "verify": "picture",
+   "frames": [
+    "f1"
+   ]
+  },
+  {
+   "id": "D3",
+   "decision": "History kept for good",
+   "noCode": "already built",
+   "verify": "elsewhere",
+   "provenBy": "scripts/test-history.ts"
+  }
+ ]
+}
+</script>
+<script type="application/json" id="design-frames">
+{
+ "frames": [
+  {
+   "id": "f1",
+   "title": "Tuesday",
+   "width": 1280
+  },
+  {
+   "id": "f2",
+   "title": "Wednesday, phone",
+   "width": 390,
+   "height": 844
+  }
+ ]
+}
+</script>
+<script type="application/json" id="design-exceptions">
+{
+ "exceptions": []
+}
+</script>
+<script>
+var DR_TEMPLATE = "<!doctype html>\n<html lang=\"en\" class=\"app\"><head><meta charset=\"utf-8\"><title>Slate<\/title>\n<style>header { height: 48px; background: #14213d; color: #fff; } main { padding: 16px; }<\/style>\n<style>\n.day { color: #3c98da; }\n\n<\/style>\n<\/head><body class=\"shell\"><header>Slate<\/header><nav>Bucket availability<\/nav><main id=\"main\"><p>the old page<\/p><\/main><script>window.DESIGN_FIXTURE = {\"open\": {\"Tue\": 42, \"Wed\": 17}};<\/script>\n<script>\nfunction buildScreen(variant) {\n  var h = document.createElement(\"h1\");\n  h.textContent = \"Team capacity\";\n  var p = document.createElement(\"p\");\n  p.className = \"day\";\n  p.textContent = variant.day + \": \" + window.DESIGN_FIXTURE.open[variant.day] + \" calls open <\\/script> stays text\";\n  var box = document.createElement(\"div\");\n  box.append(h, p);\n  return box;\n}\n\n<\/script>\n<script>\n(function () {\n  \"use strict\";\n  var V = \"__DR_VARIANT__\";\n  var slot = document.getElementById(\"main\");\n  var report = { built: false, why: \"\" };\n  /* A slot the captured page's text names but its document does not hold (an id inside a comment)\n     is said as that, never as the builder throwing (lessons review of #1364). */\n  if (!slot) {\n    window.DR_FRAME = { built: false, noSlot: true, why: \"the captured page holds no element \" + \"main\" };\n    return;\n  }\n  try {\n    var node = buildScreen(V);\n    if (!node || !node.nodeType) throw new Error(\"buildScreen returned no element\");\n    slot.replaceChildren(node);\n    report.built = true;\n  } catch (err) {\n    report.why = String(err && err.message ? err.message : err);\n  }\n  window.DR_FRAME = report;\n  if (report.built) report.tell = function () {\n    if (typeof screenShown === \"function\") screenShown(V, slot.firstElementChild);\n  };\n  if (report.tell) {\n    try { report.tell(); } catch (err) { report.shownWhy = String(err && err.message ? err.message : err); }\n  }\n  /* A key pressed while this frame has the focus goes to the page around it, unless the design took\n     it or it was typed into a field, as the switcher's own keys yield (claude-config#356). */\n  document.addEventListener(\"keydown\", function (event) {\n    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;\n    var t = event.target;\n    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(t.tagName || \"\"))) return;\n    if (window.parent && window.parent !== window) window.parent.postMessage({ drKey: event.key }, \"*\");\n  });\n})();\n<\/script>\n<\/body><\/html>\n";
+var DR_VARIANTS = {"f1": "{\"day\": \"Tue\"}", "f2": "{\"day\": \"Wed\"}"};
+/* A frame's whole document: the captured chrome with the round drawn in it from the fixture. The web
+   adapter of the design match score draws it as a page of its own at the frame's width. The template
+   holds the variant as the quoted token make-settled.py wrote, replaced here by the frame's own. */
+function designFrameDocument(id) {
+  if (!Object.prototype.hasOwnProperty.call(DR_VARIANTS, id)) throw new Error("this design has no frame " + id);
+  return DR_TEMPLATE.split("\"__DR_VARIANT__\"").join(DR_VARIANTS[id]);
+}
+/* What kept a frame of this design from being drawn whole, from the report its document leaves as
+   window.DR_FRAME, or "" when nothing did (claude-config#1539). This page says it beside the frame, and the
+   design match score asks this file for it, so the two never word a frame differently. */
+function designFrameTrouble(report) {
+  if (!report) return "its builder never ran, so nothing of the round is drawn in it";
+  if (report.noSlot) return String(report.why) + ", so there is nowhere in it to draw the round";
+  if (!report.built) return "its builder threw (" + String(report.why) + "), so nothing of the round is drawn in it";
+  if (report.shownWhy) return "its builder's screenShown threw (" + String(report.shownWhy) + "), so whatever that draws once the frame is shown is missing from it";
+  return "";
+}
+/* A frame still loading its page has no root yet, and is left alone: its own load sizes it and tells
+   its builder. Reading the root anyway threw, and the page said the builder's screenShown had, whenever
+   an option was chosen before its frame loaded (claude-config#1467). */
+function drReady(frame) {
+  var doc = frame.contentDocument;
+  return !!(doc && doc.documentElement && !frame.hidden);
+}
+/* The frame is as tall as its page, and follows it (claude-config#1795): sized when the option is shown,
+   and again whenever the page changes height, a step revealing or a list opening after a click, read by
+   a ResizeObserver on the page's root. Before, it was sized only on show, so a page that grew after a
+   click stayed clipped inside its frame and scrolled.
+   The height read is the root's own, not its scroll height, which never reads less than the frame it
+   sits in, so a short screen would keep whatever height its frame started at. A root or body of h-full
+   height (Slate's) is as tall as the frame and never grows with its content, so both are given an
+   automatic height and a minimum of none, and report their content instead.
+   A page can still hold an area as tall as its frame (a min-height: 100vh under a header), which grows
+   each time the frame does, so sizing the frame to it again on every resize grew it for ever. So the
+   page is read again at once at the height just set, and a resize it then reports is that same
+   picture, already answered, and is left alone; only a page that changed since is sized again. Such a
+   page keeps the part its own frame height added scrolled inside the frame, as it would in a window. */
+function drSize(frame) {
+  if (DR_FIXED[frame.dataset.frame] || !drReady(frame)) return;
+  drWatch(frame);
+  var root = frame.contentDocument.documentElement;
+  var tall = Math.ceil(root.getBoundingClientRect().height);
+  var last = frame.drSettled;
+  if (last && last.frame === frame.style.height && last.page === tall) return;
+  frame.style.height = tall + "px";
+  frame.drSettled = { frame: frame.style.height, page: Math.ceil(root.getBoundingClientRect().height) };
+}
+/* Once per loaded page, shown or hidden, before its picture is read: every option's root and body are
+   changed alike, so two options drawing the same thing still read as the same picture (#1512). The
+   observer is the frame's own window's, which is told of its own document's layout, and is kept on the
+   frame so it lives as long as the frame does. */
+function drWatch(frame) {
+  var doc = frame.contentDocument;
+  if (DR_FIXED[frame.dataset.frame] || !doc || !doc.documentElement || frame.drWatching === doc) return;
+  frame.drWatching = doc;
+  [doc.documentElement, doc.body].forEach(function (node) {
+    if (!node) return;
+    node.style.setProperty("height", "auto", "important");
+    node.style.setProperty("min-height", "0", "important");
+  });
+  var Watch = frame.contentWindow && frame.contentWindow.ResizeObserver;
+  if (Watch) { frame.drWatcher = new Watch(function () { drSize(frame); }); frame.drWatcher.observe(doc.documentElement); }
+}
+var DR_FIXED = {"f1": false, "f2": true};
+Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), function (frame) {
+  frame.addEventListener("load", function () {
+    drSize(frame);
+    var trouble = designFrameTrouble(frame.contentWindow && frame.contentWindow.DR_FRAME);
+    var said = frame.previousElementSibling;
+    if (said && said.classList.contains("dr-trouble")) said.remove();
+    if (!trouble) return;
+    var note = document.createElement("p");
+    note.className = "dr-trouble";
+    note.textContent = "This frame is not the design: " + trouble + ".";
+    frame.before(note);
+  });
+  frame.srcdoc = designFrameDocument(frame.dataset.frame);
+});
+</script>
+</body></html>
+<!-- design-settled sha256:3e02941a3dde83cd535f8736bc3839be5fd85543e0930850eaadb23ded5f9808 -->

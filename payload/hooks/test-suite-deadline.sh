@@ -151,6 +151,48 @@ case "$ov_wd" in
 esac
 
 # ---------------------------------------------------------------------------
+# A suite the watchdog may not signal-test is still watched to its deadline (claude-config#4163).
+# ---------------------------------------------------------------------------
+# kill -0 exits 1 for a process the shell may not signal (under a sandbox that refuses signals) as
+# for one that has gone. A watchdog that read the refusal as gone stopped watching at once, and the
+# suite ran on past its deadline. The suite exports a kill that refuses kill -0 of the suite's own
+# pid while it lives, in bash's words, and passes every other signal to the real kill, so the
+# watchdog it starts can still stop it, and a suite that has gone still reads as gone.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/refused.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/refused.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/refused.child"
+  printf 'echo finished\n'
+} > "$TMPROOT/refused.sh"
+LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 \
+SUITE_WALL_STARTED=$(( now - 1000 )) SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/refused.wd" \
+  bash "$TMPROOT/refused.sh" > "$TMPROOT/refused.out" 2>&1 &
+rf=$!
+ALL_PIDS="$ALL_PIDS $rf"
+wait_file "$TMPROOT/refused.child" && rf_child="$(cat "$TMPROOT/refused.child")" || rf_child=""
+ALL_PIDS="$ALL_PIDS $rf_child"
+if wait_gone "$rf"; then wait "$rf"; rf_rc=$?; else rf_rc="still running after ${HANG_S}s"; fi
+[ "$rf_rc" = 124 ] \
+  && check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" ok \
+  || check "#4163 a suite whose kill -0 is refused is still stopped at its deadline, exit 124" "exit=$rf_rc out=$(cat "$TMPROOT/refused.out")"
+case "$(cat "$TMPROOT/refused.out")" in
+  *"FAIL: refused.sh ran past its own wall clock of 60s"*) check "#4163 and it says why it was stopped" ok ;;
+  *) check "#4163 and it says why it was stopped" "out=$(cat "$TMPROOT/refused.out")" ;;
+esac
+rf_wd="$(cat "$TMPROOT/refused.wd" 2>/dev/null || true)"
+case "$rf_wd" in
+  ''|*[!0-9]*) check "#4163 control: the watchdog ends once the suite has really gone" "pidfile held '$rf_wd'" ;;
+  *) ALL_PIDS="$ALL_PIDS $rf_wd"
+     wait_gone "$rf_wd" \
+       && check "#4163 control: the watchdog ends once the suite has really gone" ok \
+       || check "#4163 control: the watchdog ends once the suite has really gone" "pid $rf_wd is still running" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # A deadline missed on a machine busier than its cores is UNMEASURED, not a failure (#1330).
 # ---------------------------------------------------------------------------
 # On 2026-10-18 seven suites ran past their deadlines in one full run at a load average of about 30
@@ -435,6 +477,35 @@ stop_and_check between TERM \
 # KILL while blocked on the child, which no handler of the suite's own could ever answer.
 stop_and_check blocked KILL "out=\"\$(bash '$HOLDER' '$TMPROOT/blocked.child')\"" 137
 
+# The same TERM, with the watchdog's kill -0 of the suite refused while it lives (claude-config#4163):
+# the watchdog still remembers what the suite started, and takes it once the suite has gone. The
+# suite exports a stand in like the deadline case's, refusing kill -0 of its own pid.
+{
+  printf '#!/usr/bin/env bash\n'
+  printf 'echo "$$" > %q\n' "$TMPROOT/rterm.pid"
+  printf 'kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat %q 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n' "$TMPROOT/rterm.pid"
+  printf 'export -f kill\n'
+  printf '. %q\n' "$LIB"
+  printf 'suite_deadline_arm 60 || exit $?\n'
+  printf 'bash %q %q & while :; do sleep 0.2; done\n' "$HOLDER" "$TMPROOT/rterm.child"
+} > "$TMPROOT/rterm.sh"
+SUITE_WALL_TIMEOUT="$HANG_S" SUITE_WALL_POLL=0.05 SUITE_WALL_PIDFILE="$TMPROOT/rterm.wd" \
+  bash "$TMPROOT/rterm.sh" > "$TMPROOT/rterm.out" 2>&1 &
+rt=$!
+ALL_PIDS="$ALL_PIDS $rt"
+wait_file "$TMPROOT/rterm.child" && rt_child="$(cat "$TMPROOT/rterm.child")" || rt_child=""
+ALL_PIDS="$ALL_PIDS $rt_child"
+hang_wait 'seen_by_watchdog "$rt_child" "$TMPROOT/rterm.wd.seen"' \
+  && check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" ok \
+  || check "#4163 the watchdog remembers the children of a suite whose kill -0 is refused" "child '$rt_child' never recorded in $(cat "$TMPROOT/rterm.wd.seen" 2>/dev/null)"
+kill -TERM "$rt" 2>/dev/null
+wait_gone "$rt" && wait "$rt" 2>/dev/null
+if [ -n "$rt_child" ] && wait_gone "$rt_child"; then
+  check "#4163 and takes them once that suite has really gone" ok
+else
+  check "#4163 and takes them once that suite has really gone" "child pid '${rt_child:-never started}' is still running"
+fi
+
 # A child the watchdog saw in the instant it was becoming what it runs (claude-config#1909). On
 # Linux a process inside execve shows an EMPTY command line for that instant, and on both systems a
 # child between fork and exec shows its parent's. The watchdog remembers each child's command line
@@ -549,6 +620,87 @@ case "$df_rc:$(cat "$TMPROOT/default.out")" in
 esac
 
 # ---------------------------------------------------------------------------
+# SUITE_WALL_SCALE multiplies the limit a suite arms, whichever it is, for one run (#4987).
+# ---------------------------------------------------------------------------
+# The nightly run at a shifted clock sets it to the measured slowdown, so every suite keeps its own
+# limit, doubled: the default, a number a suite arms itself, and none for a suite that arms none.
+# Each case starts the clock just past the doubled limit, so the limit the watchdog names is read
+# rather than waited for, and a factor not applied names the undoubled one.
+mk_scaled(){ # mk_scaled <name> <arm argument, or empty for the default> <hold: 1 waits to be stopped>
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf '. "%s"\n' "$LIB"
+    printf 'suite_deadline_arm %s || exit $?\n' "$2"
+    printf 'echo "after arming the factor is ${SUITE_WALL_SCALE-unset}"\n'
+    [ "$3" = 1 ] && printf 'out="$(bash %q %q)"\n' "$HOLDER" "$TMPROOT/$1.child"
+    printf 'echo finished\n'
+  } > "$TMPROOT/$1.sh"
+}
+run_scaled(){ # run_scaled <name> <seconds already past> <env words...> -> sc_rc and the output in <name>.out
+  local name="$1" past="$2" p
+  shift 2
+  env LOAD_AVERAGE_CMD="$QUIET_LOAD" LOAD_AVERAGE_CORES=12 SUITE_WALL_STARTED=$(( $(date +%s) - past )) \
+    SUITE_WALL_POLL=0.05 "$@" bash "$TMPROOT/$name.sh" > "$TMPROOT/$name.out" 2>&1 &
+  p=$!
+  ALL_PIDS="$ALL_PIDS $p"
+  if wait_gone "$p"; then wait "$p"; sc_rc=$?; else sc_rc="still running"; fi
+  [ ! -s "$TMPROOT/$name.child" ] || ALL_PIDS="$ALL_PIDS $(cat "$TMPROOT/$name.child")"
+}
+mk_scaled scaled-own 60 1
+run_scaled scaled-own 125 SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-own.out")" in
+  "124:"*"wall clock of 120s"*) check "#4987 a factor of 2 doubles the number a suite arms itself, exactly" ok ;;
+  *) check "#4987 a factor of 2 doubles the number a suite arms itself, exactly" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-own.out")" ;;
+esac
+case "$(cat "$TMPROOT/scaled-own.out")" in
+  *"after arming the factor is unset"*) check "#4987 the factor is this run's alone, so a suite this one starts does not double again" ok ;;
+  *) check "#4987 the factor is this run's alone, so a suite this one starts does not double again" "out=$(cat "$TMPROOT/scaled-own.out")" ;;
+esac
+mk_scaled scaled-default "" 1
+run_scaled scaled-default $(( 2 * ${SHARED_DEFAULT:-0} + 5 )) SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-default.out")" in
+  "124:"*"wall clock of $(( 2 * ${SHARED_DEFAULT:-0} ))s"*) check "#4987 a factor of 2 doubles the shared default, exactly" ok ;;
+  *) check "#4987 a factor of 2 doubles the shared default, exactly" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-default.out")" ;;
+esac
+mk_scaled scaled-override "" 1
+run_scaled scaled-override 25 SUITE_WALL_SCALE=2 SUITE_WALL_TIMEOUT=10
+case "$sc_rc:$(cat "$TMPROOT/scaled-override.out")" in
+  "124:"*"wall clock of 20s"*) check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets" ok ;;
+  *) check "#4987 ... and a limit SUITE_WALL_TIMEOUT sets" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-override.out")" ;;
+esac
+mk_scaled scaled-none 0 0
+run_scaled scaled-none 100000 SUITE_WALL_SCALE=2
+case "$sc_rc:$(cat "$TMPROOT/scaled-none.out")" in
+  "0:"*finished*) check "#4987 a suite that arms no limit still has none under a factor" ok ;;
+  *) check "#4987 a suite that arms no limit still has none under a factor" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-none.out")" ;;
+esac
+# The factor is read by lib/whole-number.sh; with that file missing, the refusal names it, never the
+# factor, which may be a whole number for all that was read. The library is installed with every
+# helper it needs and then whole-number.sh alone is taken away.
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/lone" suite-deadline.sh >/dev/null \
+  || check "#4987 suite-deadline.sh and its helpers were installed for the missing library case" "lib/install-hook-libs.py failed"
+rm -f "$TMPROOT/lone/whole-number.sh"
+check "#4987 the missing library case really has no whole-number.sh beside suite-deadline.sh" \
+  "$([ -f "$TMPROOT/lone/suite-deadline.sh" ] && [ ! -e "$TMPROOT/lone/whole-number.sh" ] && echo ok || echo "lone folder holds: $(ls "$TMPROOT/lone" 2>&1 | tr '\n' ' ')")"
+printf '#!/usr/bin/env bash\n. "%s" || exit 3\nsuite_deadline_scale\n' "$TMPROOT/lone/suite-deadline.sh" > "$TMPROOT/lone.sh"
+lone_out="$(SUITE_WALL_SCALE=2 bash "$TMPROOT/lone.sh" 2>&1)"; lone_rc=$?
+case "$lone_rc:$lone_out" in
+  "2:"*"lib/whole-number.sh, which reads it, could not be loaded"*) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" ok ;;
+  *) check "#4987 a factor the missing whole-number.sh cannot read is refused naming the missing file" "exit=$lone_rc out=$lone_out" ;;
+esac
+case "$lone_out" in
+  *"is not a whole number"*) check "#4987 ... and never as a factor that is not a whole number" "out=$lone_out" ;;
+  *) check "#4987 ... and never as a factor that is not a whole number" ok ;;
+esac
+for bad in two 0 00 1.5 -2 ''; do
+  run_scaled scaled-own 125 SUITE_WALL_SCALE="$bad"
+  case "$sc_rc:$(cat "$TMPROOT/scaled-own.out")" in
+    "2:"*"SUITE_WALL_SCALE='$bad' is not a whole number above zero"*) check "#4987 a factor of '$bad' is refused, loudly, before the suite runs" ok ;;
+    *) check "#4987 a factor of '$bad' is refused, loudly, before the suite runs" "exit=$sc_rc out=$(cat "$TMPROOT/scaled-own.out")" ;;
+  esac
+done
+
+# ---------------------------------------------------------------------------
 # Every suite arms it, and one that does not fails here (claude-config#465).
 # ---------------------------------------------------------------------------
 # #444 armed only the suite it reproduced, so the other suites went on having no wall clock when
@@ -563,6 +715,14 @@ if . "$DIR/lib/suite-arms-check.sh" 2>/dev/null && declare -F suite_arms_deadlin
 else
   check "#2330 lib/suite-arms-check.sh loads, the one answer to whether a suite arms" "it is missing or holds no suite_arms_deadline"
   arms_deadline(){ return 2; }
+fi
+# Whether a suite runs git before it arms, the same library's answer (claude-config#5058). Missing,
+# every suite reads as unread below, never as one that runs git only once armed.
+if declare -F suite_git_before_arm >/dev/null; then
+  git_before_arm(){ suite_git_before_arm "$1"; }
+else
+  check "#5058 lib/suite-arms-check.sh holds suite_git_before_arm, the one answer to whether a suite runs git before it arms" "it holds no suite_git_before_arm"
+  git_before_arm(){ return 2; }
 fi
 # A file it cannot read is said to be unread (2), never judged unarmed or armed.
 arms_deadline "$TMPROOT/probe-not-there.sh"; ad_rc=$?
@@ -587,12 +747,218 @@ arms_deadline "$TMPROOT/probe-armed.sh" \
   && check "#465 and accepts one that sources the helper and arms it" ok \
   || check "#465 and accepts one that sources the helper and arms it" "it refused the armed probe"
 
+# ---------------------------------------------------------------------------
+# Arming takes git's own repository settings out of the suite (claude-config#5058).
+# ---------------------------------------------------------------------------
+# Git hands GIT_DIR and the rest to every hook it runs, and a GIT_DIR outranks every git -C, so a
+# suite started from a hook made its fixture checkouts' commits, branches and worktrees in the hook's
+# repository. Arming clears them, the runner clears them too, and every suite arms (above), so the
+# one way left to reach them is git run before the arm, which the scan below refuses as far as a
+# plain reading of the suite's own lines can see (lib/suite-arms-check.sh says what it reads). The
+# names are written out here rather than read from lib/suite-isolation.sh, so one dropped there
+# fails here. GIT_ALLOW_PROTOCOL is kept: it narrows what git may fetch.
+GE_NAMES="GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE"
+ge_git(){ ( for n in $GE_NAMES; do unset "$n"; done; git "$@" ); }
+mk_armed "$TMPROOT/git-env.sh" "for n in $GE_NAMES GIT_ALLOW_PROTOCOL; do printf '%s=%s\n' \"\$n\" \"\${!n-<unset>}\"; done"
+ge_out="$(GIT_DIR="$TMPROOT/nowhere/.git" GIT_WORK_TREE="$TMPROOT/nowhere" GIT_INDEX_FILE="$TMPROOT/nowhere/index" \
+  GIT_PREFIX=sub/ GIT_COMMON_DIR="$TMPROOT/nowhere/.git" GIT_OBJECT_DIRECTORY="$TMPROOT/nowhere/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$TMPROOT/nowhere/objects" GIT_QUARANTINE_PATH="$TMPROOT/nowhere/objects" \
+  GIT_NAMESPACE=decoy GIT_CONFIG_PARAMETERS="'user.name'='decoy'" GIT_CONFIG_COUNT=1 GIT_ALLOW_PROTOCOL=file \
+  GIT_CONFIG="$TMPROOT/nowhere/config" GIT_SHALLOW_FILE="$TMPROOT/nowhere/shallow" \
+  GIT_GRAFT_FILE="$TMPROOT/nowhere/grafts" GIT_IMPLICIT_WORK_TREE=0 GIT_NO_REPLACE_OBJECTS=1 \
+  GIT_REPLACE_REF_BASE=refs/decoy/ SUITE_WALL_POLL=1 bash "$TMPROOT/git-env.sh" 2>&1)"
+ge_left=""
+for n in $GE_NAMES; do grep -qx "$n=<unset>" <<< "$ge_out" || ge_left="$ge_left $n"; done
+grep -q '^finished$' <<< "$ge_out" && [ -z "$ge_left" ] \
+  && check "#5058 a suite that arms is left none of git's repository settings it inherited" ok \
+  || check "#5058 a suite that arms is left none of git's repository settings it inherited" "still set:${ge_left:- none, but it did not finish} out=$ge_out"
+grep -qx 'GIT_ALLOW_PROTOCOL=file' <<< "$ge_out" \
+  && check "#5058 and keeps GIT_ALLOW_PROTOCOL" ok \
+  || check "#5058 and keeps GIT_ALLOW_PROTOCOL" "out=$ge_out"
+# The library writes the names out twice, once to clear and once to list for a check that plants
+# them (tools/test-shifted-clock.sh), so the two are held to the same names here.
+ge_listed="$( . "$DIR/lib/suite-isolation.sh" && suite_isolation_git_repo_vars | tr '\n' ' ')"
+[ "$ge_listed" = "$GE_NAMES " ] \
+  && check "#5058 suite_isolation_git_repo_vars lists exactly the names cleared" ok \
+  || check "#5058 suite_isolation_git_repo_vars lists exactly the names cleared" "it listed '$ge_listed'"
+ge_kept="$( . "$DIR/lib/suite-isolation.sh" || exit 1
+  for n in $ge_listed; do export "$n=planted"; done
+  suite_isolation_no_git_repo
+  for n in $ge_listed; do [ -z "${!n+set}" ] || printf '%s ' "$n"; done )"
+[ -n "$ge_listed" ] && [ -z "$ge_kept" ] \
+  && check "#5058 and suite_isolation_no_git_repo clears every name it lists" ok \
+  || check "#5058 and suite_isolation_no_git_repo clears every name it lists" "left set: ${ge_kept:-(nothing was listed)}"
+# Git's own list of the settings that belong to one repository, from the git on the machine running
+# this, so a name a later git adds fails here rather than passing through to every suite.
+ge_local="$(git rev-parse --local-env-vars 2>/dev/null)"
+ge_missing=""
+for n in $ge_local; do
+  case " $ge_listed " in *" $n "*) ;; *) ge_missing="$ge_missing $n" ;; esac
+done
+[ -n "$ge_local" ] && [ -z "$ge_missing" ] \
+  && check "#5058 the list covers every name git rev-parse --local-env-vars prints" ok \
+  || check "#5058 the list covers every name git rev-parse --local-env-vars prints" "missing:${ge_missing:- nothing, but git printed no names}"
+
+# End to end, against a decoy named by GIT_DIR as a git hook names its own repository: a fixture
+# checkout's init, commit, branch and worktree, made first by a script that does not arm (the
+# control, which must land in the decoy, or an untouched decoy proves nothing, L1) and then by one
+# that does.
+GE_DECOY="$TMPROOT/git-env-decoy"
+ge_git init -q "$GE_DECOY"
+ge_git -C "$GE_DECOY" -c user.name=d -c user.email=d@d.invalid commit -q --allow-empty -m decoy
+ge_state(){ ge_git -C "$GE_DECOY" for-each-ref --format='%(refname) %(objectname)'; ge_git -C "$GE_DECOY" worktree list --porcelain | grep -c '^worktree '; }
+GE_FIXTURE='fx="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.git-env-fx.XXXXXXXX")"
+git -C "$fx" init -q
+git -C "$fx" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m fixture
+git -C "$fx" branch fixture-branch
+git -C "$fx" worktree add -q "$fx.wt" fixture-branch
+rm -rf "$fx" "$fx.wt"'
+printf '#!/usr/bin/env bash\n%s\necho finished\n' "$GE_FIXTURE" > "$TMPROOT/git-env-unarmed.sh"
+mk_armed "$TMPROOT/git-env-armed.sh" "$GE_FIXTURE"
+ge_before="$(ge_state)"
+GIT_DIR="$GE_DECOY/.git" bash "$TMPROOT/git-env-unarmed.sh" > /dev/null 2>&1
+ge_control="$(ge_state)"
+[ "$ge_control" != "$ge_before" ] \
+  && check "#5058 control: a fixture checkout made with GIT_DIR inherited lands in the decoy" ok \
+  || check "#5058 control: a fixture checkout made with GIT_DIR inherited lands in the decoy" "the decoy stayed at $ge_before"
+ge_out="$(GIT_DIR="$GE_DECOY/.git" SUITE_WALL_POLL=1 bash "$TMPROOT/git-env-armed.sh" 2>&1)"
+ge_after="$(ge_state)"
+grep -q '^finished$' <<< "$ge_out" && [ "$ge_after" = "$ge_control" ] \
+  && check "#5058 the same fixture checkout made by a suite that arms leaves the decoy untouched" ok \
+  || check "#5058 the same fixture checkout made by a suite that arms leaves the decoy untouched" "before=$ge_control after=$ge_after out=$ge_out"
+
+# The scan, seen to fail before it is trusted (L1): git before the arm is refused however it is
+# spelled, and a mention of git in a comment, or git after the arm, is not.
+ARM_LINES='. "$DIR/lib/suite-deadline.sh" || exit 1
+suite_deadline_arm || exit $?'
+printf '#!/usr/bin/env bash\ngit init -q "$1"\n%s\n' "$ARM_LINES" > "$TMPROOT/probe-git-first.sh"
+printf '#!/usr/bin/env bash\nroot="$(git rev-parse --show-toplevel)"\n%s\n' "$ARM_LINES" > "$TMPROOT/probe-git-subst.sh"
+printf '#!/usr/bin/env bash\ncd /tmp && command git -C x status\n%s\n' "$ARM_LINES" > "$TMPROOT/probe-git-command.sh"
+printf '#!/usr/bin/env bash\ngit init -q "$1"\necho no deadline here\n' > "$TMPROOT/probe-git-unarmed.sh"
+printf '#!/usr/bin/env bash\n# git init is what the fixture does below\n%s\ngit init -q "$1"\n' "$ARM_LINES" > "$TMPROOT/probe-git-after.sh"
+probe_bad=""
+for p in git-first git-subst git-command git-unarmed; do
+  git_before_arm "$TMPROOT/probe-$p.sh" > /dev/null || probe_bad="$probe_bad $p"
+done
+[ -z "$probe_bad" ] \
+  && check "#5058 the scan refuses a suite that runs git before it arms, or never arms" ok \
+  || check "#5058 the scan refuses a suite that runs git before it arms, or never arms" "it accepted:$probe_bad"
+ge_line="$(git_before_arm "$TMPROOT/probe-git-first.sh")"
+[ "$ge_line" = 2 ] \
+  && check "#5058 and names the line of that git command" ok \
+  || check "#5058 and names the line of that git command" "it named '$ge_line'"
+git_before_arm "$TMPROOT/probe-git-after.sh" > /dev/null; ge_rc=$?
+[ "$ge_rc" -eq 1 ] \
+  && check "#5058 and accepts one that arms first, whatever its comments say" ok \
+  || check "#5058 and accepts one that arms first, whatever its comments say" "returned $ge_rc"
+git_before_arm "$TMPROOT/probe-not-there.sh" > /dev/null; ge_rc=$?
+[ "$ge_rc" -eq 2 ] \
+  && check "#5058 a suite it cannot read is reported unread, not judged" ok \
+  || check "#5058 a suite it cannot read is reported unread, not judged" "returned $ge_rc"
+
+# One row per shape (claude-config#5058, review 1). Each probe is a whole suite text; the arm is the
+# real two lines. refused_shape and accepted_shape say what the scan must answer for it.
+mk_shape(){ { printf '#!/usr/bin/env bash\n'; cat; } > "$TMPROOT/shape-$1.sh"; }
+refused_shape(){   # refused_shape <shape> <description>
+  local rc; git_before_arm "$TMPROOT/shape-$1.sh" > /dev/null; rc=$?
+  [ "$rc" -eq 0 ] && check "#5058 the scan refuses $2" ok || check "#5058 the scan refuses $2" "returned $rc"
+}
+accepted_shape(){   # accepted_shape <shape> <description>
+  local rc; git_before_arm "$TMPROOT/shape-$1.sh" > /dev/null; rc=$?
+  [ "$rc" -eq 1 ] && check "#5058 the scan accepts $2" ok || check "#5058 the scan accepts $2" "returned $rc"
+}
+mk_shape args <<EOF
+git "\$@"
+$ARM_LINES
+EOF
+refused_shape args 'git "$@" before the arm'
+mk_shape abs <<EOF
+/usr/bin/git init -q fx
+$ARM_LINES
+EOF
+refused_shape abs 'git by an absolute path before the arm'
+mk_shape quoted <<EOF
+"git" init -q fx
+$ARM_LINES
+EOF
+refused_shape quoted 'a quoted git before the arm'
+mk_shape var <<EOF
+G=git
+\$G init -q fx
+$ARM_LINES
+EOF
+refused_shape var 'git through a variable set to git, before the arm'
+mk_shape array <<EOF
+G=(/usr/bin/git -C fx)
+"\${G[@]}" init -q
+$ARM_LINES
+EOF
+refused_shape array 'git through an array set to git, before the arm'
+mk_shape notgit <<EOF
+G=gitk
+\$G --version
+$ARM_LINES
+EOF
+accepted_shape notgit 'a variable set to something other than git'
+mk_shape fn-after <<EOF
+mkfx() {
+  git init -q "\$1"
+}
+$ARM_LINES
+mkfx fx
+EOF
+accepted_shape fn-after 'git inside a function defined before the arm and called after it'
+mk_shape fn-before <<EOF
+mkfx() {
+  git init -q "\$1"
+}
+mkfx fx
+$ARM_LINES
+EOF
+refused_shape fn-before 'a call before the arm to a function of the suite that runs git'
+mk_shape fn-oneline <<EOF
+mkfx(){ git init -q "\$1"; }
+mkfx fx
+$ARM_LINES
+EOF
+refused_shape fn-oneline 'a call before the arm to a one line function that runs git'
+mk_shape arm-in-fn-late <<EOF
+setup() {
+  . "\$DIR/lib/suite-deadline.sh" || exit 1
+  suite_deadline_arm || exit \$?
+}
+git init -q fx
+setup
+EOF
+refused_shape arm-in-fn-late 'git before the call to a function that arms'
+mk_shape arm-in-fn-early <<EOF
+setup() {
+  . "\$DIR/lib/suite-deadline.sh" || exit 1
+  suite_deadline_arm || exit \$?
+}
+setup
+git init -q fx
+EOF
+accepted_shape arm-in-fn-early 'git after the call to a function that arms'
+# A file the suite sources is not read, and the message says so rather than claiming it (the limit
+# is pinned here so a change to it is a decision, not a drift).
+mk_shape sourced <<EOF
+. "\$DIR/lib/makes-a-fixture.sh"
+$ARM_LINES
+EOF
+accepted_shape sourced 'a helper sourced before the arm, which it does not read'
+case "$SUITE_GIT_BEFORE_ARM_WHY" in
+  *"Not read: git run by a file the suite sources before it arms"*) check "#5058 and its message says it does not read a sourced file" ok ;;
+  *) check "#5058 and its message says it does not read a sourced file" "message: $SUITE_GIT_BEFORE_ARM_WHY" ;;
+esac
+
 # The suites are the ones the RUNNER runs, asked of the runner itself, so the scan and the runner
 # cannot disagree about what a suite is (L41, L247).
 scan_dirs="$(HOOK_TESTS_LIST_ONLY=1 bash "$DIR/run-all-tests.sh" 2>/dev/null)"
 scanned=0
 unarmed=""
 unread=""
+git_early=""
 while IFS= read -r d; do
   [ -n "$d" ] || continue
   for s in "$d"/test-*.sh; do
@@ -603,6 +969,14 @@ while IFS= read -r d; do
       0) ;;
       1) unarmed="$unarmed  $s
 " ;;
+      *) unread="$unread  $s
+" ;;
+    esac
+    gb_line="$(git_before_arm "$s")"
+    case $? in
+      0) git_early="$git_early  $s line $gb_line
+" ;;
+      1) ;;
       *) unread="$unread  $s
 " ;;
     esac
@@ -622,6 +996,10 @@ else
   check "#465 every suite arms its own deadline" "these $SUITE_ARMS_WHY:
 $unarmed"
 fi
+[ -z "$git_early" ] \
+  && check "#5058 no suite runs git before it arms" ok \
+  || check "#5058 no suite runs git before it arms" "these $SUITE_GIT_BEFORE_ARM_WHY:
+$git_early"
 # A suite that could not be read, or a check that could not load, is said in those words: neither
 # armed nor unarmed, and never a pass (#2330, L10).
 [ -z "$unread" ] \

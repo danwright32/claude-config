@@ -27,6 +27,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
+# machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
+# deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
+. "$HOOK_DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$HOOK_DIR/require-changelog-tag.sh"
 MERGE="gh pr me""rge"
 passed=0
@@ -716,7 +721,7 @@ if [ "$NOREAD_RC" -eq 0 ] && [ -z "$NOREAD_OUT" ]; then pass; else
 # the sentence. Each now says it.
 NOLIB="$(mktemp -d)"
 cp "$HOOK" "$NOLIB/"
-cp -R "$HOOK_DIR/lib" "$NOLIB/lib"
+cp -RL "$HOOK_DIR/lib" "$NOLIB/lib"
 rm -f "$NOLIB/lib/merge-target.sh"
 out=$(HOOK="$NOLIB/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --repo acme/widget --squash" 2>&1); rc=$?
 if [ "$rc" -eq 2 ] && says "$out" "could not load"; then pass; else
@@ -807,6 +812,53 @@ if denied "$out"; then pass; else
   fail "a second merge naming a gated repository with --repo was not refused: $out"
 fi
 rm -rf "$dir" "$dir2"
+
+# A merge or a push whose folder cannot be read is in no repository this gate can ask the registry
+# about, and cannot tell is never "not gated" (claude-config#5151). The session stands in a
+# repository the registry does not gate, where several such merges must be refused as one is.
+dir=$(make_repo acme/ungated-one "$TAGGED" "$REGISTRY")
+UNREAD_ONE='git -C "$d/A" push -q origin main'
+out=$(run_hook "$dir" "$UNREAD_ONE")
+if denied "$out" && says "$out" "cannot be read before the command runs"; then pass; else
+  fail "#5151 control: one push whose folder cannot be read was not refused: $out"
+fi
+for unread in "$UNREAD_ONE; $UNREAD_ONE" \
+  "$UNREAD_ONE; git -C \"\$d/B\" push -q origin main; git -C \"\$d/A\" push -q -f origin main" \
+  "git -C \"\$HOME/no-such-5151-a\" push origin feature; git -C \"\$HOME/no-such-5151-b\" push origin feature" \
+  "$UNREAD_ONE; git -C \"\$d/B\" push -q origin main; $MERGE 8 --repo acme/ungated-two --squash" \
+  "cd \"\$X\" && $MERGE --squash; cd \"\$Y\" && $MERGE --squash" \
+  "cd \"\$X\" && $MERGE 7 --squash; $MERGE 8 --repo acme/ungated-two --squash"; do
+  out=$(run_hook "$dir" "$unread")
+  if denied "$out" && says "$out" "cannot be read before the command runs"; then pass; else
+    fail "#5151 a command whose merges or pushes include one in a folder nothing can read went through from a repository the registry does not gate: [$unread]: $out"
+  fi
+done
+out=$(run_hook "$dir" "cd \"\$X\" && $MERGE 7 --squash")
+if denied "$out" && says "$out" "behind a cd that cannot be read before the command runs"; then pass; else
+  fail "#5151 one merge behind a cd to a variable was judged as the session's pull request: $out"
+fi
+out=$(run_hook "$dir" "cd \"\$X\" && ALLOW_UNTAGGED_MERGE=1 $MERGE 7 --squash" 2>/dev/null)
+if denied "$out" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not clear this"; then pass; else
+  fail "#5151 with the override typed, a merge behind a cd to a variable was let through: $out"
+fi
+# The same for any merge nothing can name among several: one is refused, so two are.
+CURL_MERGE='curl -X PUT https://api.github.com/repos/acme/ungated-one/pulls'
+out=$(run_hook "$dir" "$CURL_MERGE/7/merge")
+if denied "$out"; then pass; else fail "#5151 control: one merge sent with curl was not refused: $out"; fi
+out=$(run_hook "$dir" "$CURL_MERGE/7/merge; $CURL_MERGE/8/merge")
+if denied "$out"; then pass; else
+  fail "#5151 two merges sent with curl went through where one is refused: $out"
+fi
+# A merge that names its repository is asked about by that name, behind any cd.
+out=$(run_hook "$dir" "cd $dir/no-such-folder && $MERGE 7 --repo acme/ungated-two --squash")
+if [ -z "$out" ]; then pass; else
+  fail "#5151 control: a merge naming a repository the registry does not gate, behind a cd to a folder that is not there, was refused: $out"
+fi
+out=$(run_hook "$dir" "cd \"\$X\" && $MERGE 7 --repo acme/ungated-one --squash; cd \"\$Y\" && $MERGE 8 --repo acme/ungated-two --squash")
+if [ -z "$out" ]; then pass; else
+  fail "#5151 control: two merges naming repositories the registry does not gate, behind cds to variables, were refused: $out"
+fi
+rm -rf "$dir"
 
 # THE OVERRIDE DOES NOT CLEAR IT (Dan, 2026-11-25, claude-config#3666: "Refuse it"). Phase 1 let a
 # command merging several pull requests through when ALLOW_UNTAGGED_MERGE=1 was typed, with a
@@ -1276,7 +1328,7 @@ rm -rf "$dir"
 # of the hooks whose judge throws, and whose every other answer is the real library's.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 mv "$BROKEN/lib/changelog-entry.js" "$BROKEN/lib/changelog-entry.real.js"
 cat > "$BROKEN/lib/changelog-entry.js" <<'JS'
 const real = require('./changelog-entry.real.js');
@@ -1415,7 +1467,7 @@ done
 # is refused like any other the judge could not read (L98), never let through as before.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 mv "$BROKEN/lib/changelog-entry.js" "$BROKEN/lib/changelog-entry.real.js"
 cat > "$BROKEN/lib/changelog-entry.js" <<'JS'
 const real = require('./changelog-entry.real.js');
@@ -1612,7 +1664,7 @@ rm -rf "$dir"
 # library throws, and whose every other answer is the real one.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 # With the reader of the call's writes, which the gate asks before the approval (#3742, item 4).
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
 printf 'raise RuntimeError("the approval reader broke")\n' > "$BROKEN/lib/announce-approval.py"
@@ -1670,7 +1722,7 @@ else fail "#3742 item 4, still possible: an approved announce merge through Grap
 # lacks the reader of the call's writes, and then the same copy with it.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 out=$(HOOK="$BROKEN/require-changelog-tag.sh" run_hook "$dir" "$MERGE 7 --squash" 2>/dev/null)
 if denied "$out" && says "$out" "could not be read" && says "$out" "gh_issue_scan.py" && says "$out" "ALLOW_UNTAGGED_MERGE=1 does not cover"; then pass
 else fail "#3742 item 4: an announce pull request merged, or was refused in other words, when the call's GitHub writes could not be counted: $out"; fi
@@ -1944,7 +1996,7 @@ rm -rf "$dir"
 # before and the library is not needed for it.
 BROKEN="$(mktemp -d)"
 cp "$HOOK" "$BROKEN/"
-cp -R "$HOOK_DIR/lib" "$BROKEN/lib"
+cp -RL "$HOOK_DIR/lib" "$BROKEN/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$BROKEN/"
 printf 'raise RuntimeError("the approval reader broke")\n' > "$BROKEN/lib/announce-approval.py"
 dir=$(make_repo acme/widget "$VISIBLE_OK" "$REGISTRY_ANNOUNCES")
@@ -1977,7 +2029,7 @@ rm -rf "$dir" "$BROKEN"
 # what it was asked: the first answer says what it spent, and the second question is handed that.
 SPY="$(mktemp -d)"
 cp "$HOOK" "$SPY/"
-cp -R "$HOOK_DIR/lib" "$SPY/lib"
+cp -RL "$HOOK_DIR/lib" "$SPY/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$SPY/"
 cat > "$SPY/lib/announce-approval.py" <<'PY'
 import os, sys
@@ -2013,7 +2065,7 @@ rm -rf "$dir" "$SPY"
 # 4, then, asked again with 5 not merged, SPY_SECOND (6 and 4 unless a case says otherwise).
 SPY="$(mktemp -d)"
 cp "$HOOK" "$SPY/"
-cp -R "$HOOK_DIR/lib" "$SPY/lib"
+cp -RL "$HOOK_DIR/lib" "$SPY/lib"
 cp "$HOOK_DIR/gh_issue_scan.py" "$SPY/"
 cat > "$SPY/lib/announce-approval.py" <<'PY'
 import os, sys

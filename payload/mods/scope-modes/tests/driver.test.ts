@@ -5,6 +5,7 @@ import {
   type ClaimReading, type DriverReading, type DriverRecord, type StopInput,
 } from '../hooks/driver.ts'
 import { parkedWith, parkedWithUnsaved } from '../hooks/driver.ts'
+import { questionFaults } from '../hooks/bedtime.ts'
 
 // The overnight driver's decisions (#844), on recorded state only. Every limit is read from LIMITS,
 // never written here as a literal at its edge (L401), so moving one moves its tests with it.
@@ -68,19 +69,32 @@ describe('the block', () => {
     expect(RULES).toMatch(/never from what you say/)
   })
   test('a question for Dan is noted with its repository, issue and text, the fields the before bed questions read (#836)', () => {
-    expect(RULES).toContain('a question about an issue (kind question, with repo as owner/name, issue as its number, text, and options')
+    expect(RULES).toContain('a question about an issue (kind question, with repo as owner/name, issue as its number, text as the question itself')
     expect(RULES).toMatch(/asked before bed next time/)
   })
   test('a question is noted with the answer choices Dan picks from, shown by an example that carries them (#1771)', () => {
-    expect(RULES).toContain('options as two or three answers Dan can pick, likeliest first (Yes and No for a yes or no question)')
+    expect(RULES).toContain('options as two or three answers Dan can pick that each say what picking it does')
     const example = /sleep_note '(\{"kind":"question"[^']*\})'/.exec(RULES)?.[1] ?? ''
     const note = JSON.parse(example.replace('<its number>', '12')) as { options?: unknown }
     expect(Array.isArray(note.options) && note.options.length).toBe(2)
   })
-  test('a proposed issue and lesson are noted with the fields the morning pickers read (#837)', () => {
+  test('a question is noted with the answer recommended and why, or as his preference, and its example filled in is one the picker asks (#4734)', () => {
+    expect(RULES).toContain('recommended as the one you think best, word for word, and reason as one line of why')
+    expect(RULES).toContain("where the choice is only Dan's preference, preference as true in place of recommended and reason")
+    expect(RULES).toContain('information that asks nothing is a finding, never a question')
+    const example = /sleep_note '(\{"kind":"question"[^']*\})'/.exec(RULES)?.[1] ?? ''
+    const filled = example
+      .replace('<its number>', '12')
+      .replace('<the question>', 'Which copy goes on the card?')
+      .replaceAll('<the answer you recommend>', 'Keep the short copy')
+      .replace('<another answer>', 'Use the long copy')
+      .replace('<why, in one line>', 'It fits on one line.')
+    expect(questionFaults(JSON.parse(filled) as Record<string, unknown>)).toEqual([])
+  })
+  test('a proposed issue and lesson are noted with the fields the morning session reads (#837)', () => {
     expect(RULES).toContain('a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text)')
     expect(RULES).toContain('a lesson (kind lesson, with the rule word for word as its text)')
-    expect(RULES).toMatch(/offered to Dan in the morning; never file issues, add lessons or ask him/i)
+    expect(RULES).toMatch(/the morning session files the proposed issues worth filing and offers Dan the lessons; never file issues, add lessons or ask him/i)
   })
   test('says which issue is held, and writes a heartbeat naming it', () => {
     const r = decideStop(input({ claim: held() }))
@@ -170,7 +184,7 @@ describe('the circuit breaker (H3)', () => {
       d = ok(r.record as DriverRecord)
     }
     const r = decideStop(input({ driver: d, now: T0 + LIMITS.breakerBlocks * MIN }))
-    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, claim or note`)
+    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note`)
     expect(r.notes.map(n => n.kind)).toEqual(['failed', 'stopped'])
   })
   test('with a claim held, the breaker ends the claim as failed through the queue, which writes that note', () => {
@@ -182,6 +196,50 @@ describe('the circuit breaker (H3)', () => {
     const r = decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks - 1 })), fingerprint: 'notes=1;refs=abc' }))
     expect(r.kind).toBe('block')
     expect(r.record?.idleBlocks).toBe(0)
+  })
+  const nearlyIdle = (o: Partial<DriverRecord> = {}) => ok(after({ idleBlocks: LIMITS.breakerBlocks, progressAt: T0, ...o }))
+  test('a commit or merge of its own since the last progress keeps a session with no claim working (#5787)', () => {
+    const now = T0 + LIMITS.breakerMs
+    const r = decideStop(input({ driver: nearlyIdle(), now, workAt: T0 + MIN }))
+    expect(r.kind).toBe('block')
+    expect(r.record?.idleBlocks).toBe(0)
+    expect(r.record?.progressAt).toBe(now)
+  })
+  test('work it had already done by the last progress is counted once, so the breaker still trips (#5787)', () => {
+    for (const workAt of [T0, T0 - MIN, null, undefined]) expect(decideStop(input({ driver: nearlyIdle({ workSeen: T0 }), now: T0 + MIN, workAt })).kind).toBe('stop')
+    const first = decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + MIN + 5_000 }))
+    expect(first.kind).toBe('block')
+    const again = decideStop(input({ driver: ok({ ...(first.record as DriverRecord), idleBlocks: LIMITS.breakerBlocks }), now: T0 + 2 * MIN, workAt: T0 + MIN + 5_000 }))
+    expect(again.kind).toBe('stop')
+  })
+  test('a commit made later in the same second as the last progress counts, and counts once (#5836)', () => {
+    const second = Math.floor(T0 / 1000) * 1000
+    for (const part of [10, 500, 990]) {
+      const progressAt = second + part
+      const first = decideStop(input({ driver: nearlyIdle({ progressAt }), now: progressAt + 5, workAt: second }))
+      expect(first.kind).toBe('block')
+      const again = decideStop(input({ driver: ok({ ...(first.record as DriverRecord), idleBlocks: LIMITS.breakerBlocks }), now: progressAt + 8, workAt: second }))
+      expect(again.kind).toBe('stop')
+    }
+    expect(decideStop(input({ driver: nearlyIdle({ progressAt: second + 10 }), now: T0 + MIN, workAt: second - 1000 })).kind).toBe('stop')
+  })
+  test("a counter's last counted work is a time, null or absent, and anything else is unreadable (#5836)", () => {
+    const stored = (workSeen: unknown) => readDriver(JSON.stringify({ ...freshDriver('g', 's', T0), workSeen }), 'g', 's').state
+    for (const sound of [T0, null, undefined]) expect(stored(sound)).toBe('ok')
+    for (const damaged of ['soon', {}, true]) expect(stored(damaged)).toBe('unreadable')
+  })
+  test('work dated past now, as a clock that is wrong would give, never keeps a session working (#5787)', () => {
+    expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: T0 + 60 * MIN })).kind).toBe('stop')
+    expect(decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, workAt: Number.NaN })).kind).toBe('stop')
+  })
+  test('its own commit counts even while the notes or the claim cannot be read, and the last reading is kept (#5787)', () => {
+    const r = decideStop(input({ driver: nearlyIdle(), now: T0 + MIN, fingerprint: null, workAt: T0 + 1 }))
+    expect(r.kind).toBe('block')
+    expect(r.record?.fingerprint).toBe('notes=0;refs=')
+  })
+  test('the breaker says which work it could not read, never that there was none (#5787)', () => {
+    const r = decideStop(input({ driver: nearlyIdle(), workUnread: 'the commits in /repo/w could not be read' }))
+    expect(r.kind === 'stop' && r.why).toBe(`circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note (the commits in /repo/w could not be read)`)
   })
   test('a progress reading that cannot be taken is no progress, so the breaker still trips', () => {
     expect(decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks })), fingerprint: null })).kind).toBe('stop')
@@ -212,7 +270,7 @@ describe('the circuit breaker (H3)', () => {
     // Stopped, or hung past the job watcher's quiet time: either way register.ts counts no work.
     for (const busy of [null, undefined]) {
       const r = decideStop(input({ driver: ok(after({ idleBlocks: LIMITS.breakerBlocks })), claim: held(), busy }))
-      expect(r.kind === 'stop' && r.releases).toEqual([{ issue: 7, state: 'failed', why: `circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, claim or note` }])
+      expect(r.kind === 'stop' && r.releases).toEqual([{ issue: 7, state: 'failed', why: `circuit breaker: ${LIMITS.breakerBlocks} blocks in a row with no new commit, merge, claim or note` }])
     }
   })
   test('once the background work is over, the breaker counts afresh from the rest, and trips as before (#2511)', () => {

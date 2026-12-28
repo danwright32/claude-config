@@ -44,7 +44,7 @@ eq "#1620 a condition that never holds gives up at the ceiling with 1" 1 "$(SUIT
 eq "#1679 a window whose condition holds is met with 0" 0 "$(bash -c ". '$LIB'; window_wait 1 true; echo \$?")"
 eq "#1679 a window run out without its condition ends with 1" 1 "$(bash -c ". '$LIB'; window_wait 1 false 0.05; echo \$?")"
 eq "#1679 and it runs out at the caller's length, not the hang ceiling" "1 early" \
-  "$(SUITE_HANG_SECONDS=600 bash -c ". '$LIB'; t0=\$SECONDS; window_wait 1 false 0.05; r=\$?; [ \$((SECONDS - t0)) -lt 60 ] && echo \"\$r early\" || echo \"\$r late\"")"
+  "$(SUITE_HANG_SECONDS=600 bash -c ". '$LIB'; . '${LIB%/*}/wall-yardstick.sh'; wall_begin window-run-out; window_wait 1 false 0.05; r=\$?; wall_within 60 600 && echo \"\$r early\" || echo \"\$r late, \$WALL_SAID\"")"
 eq "#1679 a window that is not a whole number of seconds is refused with 2" 2 "$(bash -c ". '$LIB'; window_wait soon true 2>/dev/null; echo \$?")"
 
 echo

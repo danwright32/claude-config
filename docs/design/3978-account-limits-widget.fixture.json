@@ -1,0 +1,957 @@
+{
+ "now": "2026-11-30T15:12",
+ "scenarios": {
+  "normal": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": false,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "loading": {
+   "loading": 3,
+   "foot": "reading your accounts, 8 s"
+  },
+  "empty": {
+   "empty": true,
+   "accounts": []
+  },
+  "opening": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "reading…",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    }
+   ]
+  },
+  "openfailed": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "not read, as of 9:14 AM",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    }
+   ]
+  },
+  "gaps": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": null
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": "none"
+    },
+    {
+     "name": "Pilot",
+     "words": "not read yet",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "signin": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "sign in again",
+     "flag": "problem",
+     "live": true,
+     "action": "signin",
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    }
+   ]
+  },
+  "stopped": {
+   "banner": [
+    "Lookups stopped at 2:10 PM.",
+    "One read could not be shown to have sent no message, so none run now. Accounts are read only while in use. Ask a Claude Code session to check the lookups."
+   ],
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "as of 1:12 PM",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "as of 1:14 PM",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "as of 1:15 PM",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "as of 1:16 PM",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    }
+   ]
+  },
+  "noreader": {
+   "banner": [
+    "Cannot read limits since 1:20 PM.",
+    "The reader did not start: node was not found. Ask a Claude Code session to run the account limits install again."
+   ],
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "as of 1:19 PM",
+     "live": true,
+     "five": 82,
+     "week": 15,
+     "fable": 27
+    },
+    {
+     "name": "Side",
+     "words": "as of 1:12 PM",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "as of 1:14 PM",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "as of 1:15 PM",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "as of 1:16 PM",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    }
+   ]
+  },
+  "behind": {
+   "footNote": "This app is older than its code. Ask a Claude Code session to rebuild it.",
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": false,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "notupdating": {
+   "tileHeader": "Not updating since 3:40 PM",
+   "tileFoot": "Click to start it again",
+   "dim": true,
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "",
+     "live": false,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "words": "",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "many": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "Lab",
+     "words": "",
+     "live": true,
+     "five": 20,
+     "week": 31,
+     "fable": 96
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Agency",
+     "words": "",
+     "live": true,
+     "five": 40,
+     "week": 52,
+     "fable": 38
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Night",
+     "words": "as of 11:02 AM",
+     "live": false,
+     "five": 70,
+     "week": 76,
+     "fable": 60
+    },
+    {
+     "name": "Demo",
+     "words": "",
+     "live": true,
+     "five": 22,
+     "week": 88,
+     "fable": 91
+    },
+    {
+     "name": "Pilot",
+     "words": "not read yet",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "golive": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Personal",
+     "words": "waiting for sign in, 0:42",
+     "live": false,
+     "action": "cancel",
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "Pilot",
+     "words": "sign in timed out",
+     "flag": "problem",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    },
+    {
+     "name": "Night",
+     "words": "wrong account, signed out",
+     "flag": "problem",
+     "live": false,
+     "five": 70,
+     "week": 76,
+     "fable": 60
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    }
+   ]
+  },
+  "notices": {
+   "notices": [
+    {
+     "when": "A live account's sign in has run out",
+     "title": "Sign in again for Side",
+     "body": "Its sign in ran out, so its limits are no longer read. Open the list and press Sign in."
+    },
+    {
+     "when": "An account appeared after the app was installed and is not live",
+     "title": "Client is not live yet",
+     "body": "It is read only while you are using it. Open the list and press Go live to have it read every hour."
+    },
+    {
+     "when": "This Mac's reader has failed for over an hour while the Mac was awake",
+     "title": "Limits have not updated since 1:20 PM",
+     "body": "The reader did not start: node was not found. Ask a Claude Code session to run the account limits install again."
+    },
+    {
+     "when": "Lookups have stopped themselves",
+     "title": "Lookups stopped at 2:10 PM",
+     "body": "One read could not be shown to have sent no message, so none run now. Ask a Claude Code session to check the lookups."
+    }
+   ]
+  },
+  "otherday": {
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 100,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55",
+      "week": "2026-12-02T10:40"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": false,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 100,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10",
+      "week": "2026-12-03T14:15"
+     }
+    }
+   ]
+  },
+  "hidden": {
+   "hidden": [
+    "Personal"
+   ],
+   "accounts": [
+    {
+     "name": "Work",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "words": "as of 9:14 AM",
+     "live": false,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  },
+  "hiddeninuse": {
+   "hidden": [
+    "Personal"
+   ],
+   "accounts": [
+    {
+     "name": "Work",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 17,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T17:55"
+     }
+    },
+    {
+     "name": "Side",
+     "words": "use by 8:40 PM",
+     "flag": "usefirst",
+     "live": true,
+     "five": 12,
+     "week": 35,
+     "fable": 20
+    },
+    {
+     "name": "Personal",
+     "inUse": true,
+     "words": "current",
+     "live": true,
+     "five": 8,
+     "week": 22,
+     "fable": 41
+    },
+    {
+     "name": "user4@example.com",
+     "words": "",
+     "live": true,
+     "five": 31,
+     "week": 48,
+     "fable": 55
+    },
+    {
+     "name": "Studio",
+     "words": "",
+     "live": true,
+     "five": 64,
+     "week": 71,
+     "fable": 12
+    },
+    {
+     "name": "Client",
+     "words": "",
+     "live": true,
+     "five": 100,
+     "week": 57,
+     "fable": 30,
+     "resets": {
+      "five": "2026-11-30T16:10"
+     }
+    },
+    {
+     "name": "Archive",
+     "stale": true,
+     "words": "last seen Nov 20",
+     "live": false,
+     "five": null,
+     "week": null,
+     "fable": null
+    }
+   ]
+  }
+ }
+}

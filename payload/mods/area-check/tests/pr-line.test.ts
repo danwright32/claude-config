@@ -4,11 +4,6 @@ import { AREA_DIR_ENV, READ_SCRIPT, ROTATE_BYTES, ROTATE_SCRIPT, SETTLE_MINUTES,
 import { SWEEP_MS } from '../hooks/rules.ts'
 import { APP, DIR, ERRORS, KIT, LOG, REASON, SLACK, T0, bash, decide, decidedLine, edit, ghLists, refusal, said, world, type R } from './world.ts'
 
-// The area check line a pull request description carries (#1510): every file decided on the branch
-// (and merge base) the pull request is made from has one line, `Area check: <file>: <decision>,
-// <reason>`, checked on gh pr create, gh pr edit and gh pr merge. The decisions come from this Mac's
-// log and the decision files its rotation keeps (#2143); a log that cannot be read is said, never read as none.
-
 const A = 'Area check: src/a.ts: proceed, it only renames one local variable inside a function'
 const B = 'Area check: src/b.ts: fold, Refs #41'
 const seedAB = (w: ReturnType<typeof world>) => {
@@ -362,7 +357,7 @@ test("the check's own failure on a command that holds no pull request command le
   expect(ranBash(w, pr)).toBe(false)
 })
 
-test('the hook failing before its check holds a pull request command through its catch, and passes any other', KIT, async ($, on) => {
+test('the hook failing before its check holds a pull request command through its catch, and leaves any other to the judging of what it writes', KIT, async ($, on) => {
   const w = world($, on)
   seedAB(w)
   w.ctl.cwdThrows = true
@@ -377,9 +372,11 @@ test('the hook failing before its check holds a pull request command through its
   expect(why).not.toContain('errors.jsonl')
   expect(w.written()).toEqual([])
   expect(ranBash(w, pr)).toBe(false)
+  // The pull request catch answers nothing for any other command. With the session's folder
+  // unreadable what the command writes cannot be read either, so it is held as not judged (#4469).
   const other = 'gh issue list'
-  expect(refusal(await bash($ as never, w, other, {}, 'b2'))).toBe('')
-  expect(ranBash(w, other)).toBe(true)
+  expect(refusal(await bash($ as never, w, other, {}, 'b2'))).toContain('The area check could not judge this Bash command (')
+  expect(ranBash(w, other)).toBe(false)
 })
 
 // #3655: the mod's tool.call hooks fail as one, and the catch of the first, which judges a subagent's
@@ -389,8 +386,13 @@ test('the hook failing before its check holds a pull request command through its
 test("a subagent's command the hooks could not check is refused, never run unjudged (#3655)", KIT, async ($, on) => {
   const w = world($, on)
   seedAB(w)
-  w.ctl.cwdThrows = true
+  // The session's folder is read by the judging of what the command writes, which must answer
+  // (unanswered, it holds the command itself, #4469), and last by the pull request hook, before its
+  // own catch. A first run counts the reads, so the second fails that last one alone.
   const other = 'gh issue list'
+  expect((await bash($ as never, w, other, { agentId: 'a1' }, 'b0')).result).toBe('done')
+  w.passed.length = 0
+  w.ctl.cwdThrowsOn = w.ctl.cwdAsked * 2
   expect(refusal(await bash($ as never, w, other, { agentId: 'a1' }, 'b3'))).toBe(
     'Blocked: the area check could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.',
   )
@@ -581,11 +583,11 @@ test('CLAUDE_AREA_CHECK_DIR set: a log that cannot be read is refused naming the
 test("CLAUDE_AREA_CHECK_DIR set: the check's own failure is kept in that folder's error file, and the line saying so names it", KIT, async ($, on) => {
   const w = world($, on, { areaDir: AREA })
   w.ctl.branchThrows = true
-  expect((await edit($ as never, w, SLACK)).result).toBe('done')
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('The area check could not judge this Edit to src/lib/slack.ts (git could not be asked)')
   expect(w.written()).toEqual([`${AREA}/errors.jsonl`])
   expect(w.records(`${AREA}/errors.jsonl`)[0]).toMatchObject({ kind: 'error', path: SLACK, error: 'git could not be asked' })
   expect(w.records(ERRORS)).toEqual([])
-  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not look at src/lib/slack.ts (git could not be asked), so the edit went ahead unchecked; the error is kept in ${AREA}/errors.jsonl.`])
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge src/lib/slack.ts (git could not be asked), so it held the edit; the error is kept in ${AREA}/errors.jsonl.`])
 })
 
 test("CLAUDE_AREA_CHECK_DIR set: the check's own failure on a pull request command is kept in that folder, and the refusal names it", KIT, async ($, on) => {

@@ -1,38 +1,23 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
+import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
+import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, mayTry, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
-
-// Auto session name (claude-config#635), behaviour agreed with Dan on 2026-10-04: ten minutes after
-// an interactive session starts (or after its first exchange, when nothing was asked by then) it is
-// named once, by one Haiku call, unless it already has a name. Silent on success; a failure is one
-// dim line and exactly one retry at the next idle point.
-//
-// Every fact lives in $.state, never in a module variable, because a hot reload of this mod fires
-// session.start again in a fresh module and must neither name twice nor restart the ten minutes.
 
 const MOD = 'auto-session-name'
 const WAIT_MS = 10 * 60_000
 const HAIKU_MS = 30_000
-// An attempt holds a claim so a second caller (a reload's timer, a turn ending) stands down. A claim
-// older than this belongs to an attempt a reload cut off, and is taken over.
 const CLAIM_MS = 3 * 60_000
-// While an attempt waits on /rename it renews its claim this often, well inside CLAIM_MS (#701).
-// /rename is asked only while the session is idle (#2461), so it normally answers at once; a
-// message Dan sends in that instant starts a turn the /rename then waits behind.
 const RENEW_MS = CLAIM_MS / 3
 const WHO = 'Auto session name'
+const LOOK_MS = 15_000
+const SWITCH_MS = 45_000
+const REMEMBERED_MAX = 2_000
 
-// mod-kit's errorText says an engine refusal in words without the '<plugin>: $.noun.verb: ' it
-// arrives led by (#2150), and a skew (a member an older loaded mod lacks) as the two mods out of
-// step, never as the raw TypeError (#1299, mod-kit's hooks/skew.ts).
 const errText = (err: unknown) => errorText(err, MOD)
 
-// Whether a main turn is running, by mod-kit's one reader (#2461). A mod's /rename waits until the
-// session is idle and a running turn never takes it in (measured on Claude Code 2.1.319), so under a
-// long /goal turn it waited for hours. So /rename is asked only when no turn runs; while one does,
-// the name waits for Dan's next message (sessionTitle) or the turn's end.
 const turn = turnNow(MOD)
 const turnRef = { plugin: 'auto-session-name', key: 'runningTurn' } as const
 const turnStore = ($: EngineInterface) => ({
@@ -41,20 +26,20 @@ const turnStore = ($: EngineInterface) => ({
   log: (line: string) => $.ui.log(line, { to: 'debug' }),
 })
 
-// The one reader and the one writer of the record. A record about another session id (a /clear
-// started a new one) reads as none. Writes are compare and set on the version, retried, so two
-// hooks changing the record at once cannot lose either change (assume it runs twice).
-const read = async ($: EngineInterface): Promise<{ rec: Rec | null; version: number }> => {
+type Held = { rec: Rec | null; version: number; id: string; isFollowing: boolean }
+const read = async ($: EngineInterface): Promise<Held> => {
   const [held, id] = await Promise.all([$.state.get({ plugin: 'auto-session-name', key: 'record' }), $.session.id()])
   const rec = held.value ?? null
-  return { rec: rec && rec.sessionId === id ? rec : null, version: held.version }
+  const isMine = rec?.sessionId === id
+  return { rec: isMine ? rec : null, version: held.version, id, isFollowing: !isMine && rec?.isInteractive === true }
 }
 
 const update = async ($: EngineInterface, change: (cur: Rec | null) => Rec | undefined): Promise<Rec | null> => {
   for (let i = 0; i < 5; i++) {
-    const { rec, version } = await read($)
-    const next = change(rec ? { ...rec } : null)
-    if (next === undefined) return rec
+    const { rec, version, id, isFollowing } = await read($)
+    const cur: Rec | null = isFollowing ? { ...fresh(id, await $.clock.now(), true), outcome: 'left' } : rec
+    const next = change(cur ? { ...cur } : null)
+    if (next === undefined) return cur
     const r = await $.state.set({ plugin: 'auto-session-name', key: 'record' }, next, { ifVersion: version })
     if (r.isSet) return next
   }
@@ -76,27 +61,42 @@ const fresh = (sessionId: string, now: number, isInteractive: boolean | null, kn
   dans: { words: [], imageTurns: 0 },
 })
 
-// A failed attempt: one dim line saying why, then either one retry at the next idle point or none.
+type Remembered = { account?: string }
+const KEPT = 'session:'
+const debug = ($: EngineInterface, line: string) => $.ui.log(`${MOD}: ${line}`, { to: 'debug' })
+
+const remembered = async ($: EngineInterface, id: string): Promise<Remembered> => {
+  const held = await $.store.get(`${KEPT}${id}`)
+  return typeof held === 'object' && held !== null ? (held as Remembered) : {}
+}
+
+const remember = async ($: EngineInterface, id: string, more: Remembered) => {
+  try {
+    const held = await remembered($, id)
+    await $.store.set(`${KEPT}${id}`, { ...held, ...more })
+    if (Object.keys(held).length > 0) return
+    const kept = (await $.store.keys()).filter(k => k.startsWith(KEPT))
+    for (const old of kept.slice(0, Math.max(0, kept.length - REMEMBERED_MAX))) await $.store.delete(old)
+  } catch (err) {
+    debug($, `could not remember this session's account (${errText(err)})`)
+  }
+}
+
+const withoutReplaced = (cur: Rec, title: string) => (title && title === cur.replaces ? '' : title)
+
 const fail = async ($: EngineInterface, why: string, mine: (cur: Rec | null) => boolean) => {
   let owned = false
   const rec = await update($, cur => {
-    // Only the attempt still holding the claim records a failure: one whose claim went stale and
-    // was taken over leaves the record to the attempt that took it.
     owned = mine(cur)
     if (!cur || !owned) return undefined
     const failures = cur.failures + 1
     return { ...cur, failures, claim: null, outcome: failures >= 2 ? 'gave-up' : 'waiting' }
   })
   if (!owned) return
-  // Only a recorded failure books the retry, so with no record (a /clear gave the session a new id)
-  // the line promises none.
   if (rec?.outcome === 'waiting') $.ui.log(`${WHO} couldn't name this session: ${why}. It will try once more when the session is next idle.`)
   else $.ui.log(`${WHO} couldn't name this session: ${why}. It won't try again, so /rename names it.`)
 }
 
-// Work started off a hook (the ten minute timer, a turn's end) has nobody awaiting it, so a throw
-// there would vanish as an unhandled rejection. The record is left waiting, so the next idle point
-// does try again, and the line says so; a store that stays broken is said once, not every turn.
 let toldBackground = false
 const inBackground = ($: EngineInterface, work: () => Promise<unknown>) =>
   work().catch(err => {
@@ -112,18 +112,24 @@ const haikuWhy = (r: { reason?: string; status?: number }) => {
   return `Haiku did not answer (${r.reason ?? 'no reason given'})`
 }
 
-// Each attempt's own claim id: two attempts started at the same instant (a reload's timer and the
-// first one both due) must still tell their claims apart, which a time alone cannot.
 let attempts = 0
 
+const isTurnRunning = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await turn.running(turnStore($))) !== null
+  } catch (err) {
+    debug($, `could not read whether a turn is running (${errText(err)}), so this waits as if one were`)
+    return true
+  }
+}
+
 const attempt = async ($: EngineInterface): Promise<void> => {
+  await noteNameNow($)
   const now = await $.clock.now()
   const id = `${now}.${++attempts}.${Math.random().toString(36).slice(2, 8)}`
   const mine = (cur: Rec | null) => cur?.claim?.id === id
   const claimed = await update($, cur => {
     if (!cur || cur.isInteractive !== true || cur.outcome !== 'waiting') return undefined
-    // Due by the record's own start as well as by the timer's mark, so a write that failed at the
-    // ten minute mark still leaves every later idle point able to name it, as its line promised (#701).
     if (!cur.isDue && now - cur.startedAt < WAIT_MS) return undefined
     if (cur.claim && now - cur.claim.at < CLAIM_MS) return undefined
     if (cur.isRenamedByHand || cur.knownTitle) return { ...cur, isDue: true, outcome: 'left', claim: null }
@@ -132,8 +138,6 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   if (!claimed || claimed.outcome !== 'waiting' || !mine(claimed)) return
   const release = () => update($, cur => (cur && mine(cur) ? { ...cur, claim: null } : undefined))
 
-  // A name an earlier attempt made and recorded, before a reload cut it off, is used as it is:
-  // Haiku is asked at most once for a session (#635 spec item 5, #701).
   let name = claimed.madeName ?? ''
   if (!name) {
     let messages
@@ -142,7 +146,6 @@ const attempt = async ($: EngineInterface): Promise<void> => {
     } catch (err) {
       return fail($, `the conversation could not be read (${errText(err)})`, mine)
     }
-    // Nothing asked and answered yet: the first exchange's end tries again, and this is no failure.
     const dans = claimed.dans ?? NO_DANS
     if (!hasExchange(messages, dans)) {
       await release()
@@ -162,56 +165,36 @@ const attempt = async ($: EngineInterface): Promise<void> => {
     name = cleaned.name
   }
 
-  // Checked again at naming time: a rename Dan made while Haiku was answering wins. The name is kept
-  // on the record, so an attempt that takes over from this one uses it rather than asking again.
   const made = name
+  await noteNameNow($)
   const still = await update($, cur => {
     if (!cur || !mine(cur)) return undefined
     if (cur.isRenamedByHand || cur.knownTitle) return { ...cur, outcome: 'left', claim: null }
-    // Unchanged: no write, so a busy record cannot fail a check that changes nothing.
     return cur.madeName === made ? undefined : { ...cur, madeName: made }
   })
   if (!still || still.outcome !== 'waiting' || !mine(still)) return
 
-  // The repository goes in front, read now rather than at the start, so a session that moved is
-  // named for where it is (#945). One that cannot be read still gets its name, without the prefix,
-  // and a line says so once the name is set.
   let unread = ''
   let label: string | null = null
-  try {
-    const repo = await $.session.repo()
-    label = repo ? repoLabel((await $.modkit.repo({ root: repo.root, remote: repo.remote })).name) : null
-  } catch (err) {
-    unread = errText(err)
+  if (!claimed.isVerbatim) {
+    try {
+      const repo = await $.session.repo()
+      label = repo ? repoLabel((await $.modkit.repo({ root: repo.root, remote: repo.remote })).name) : null
+    } catch (err) {
+      unread = errText(err)
+    }
+    name = withRepo(label, name)
   }
-  name = withRepo(label, name)
 
-  // The fallback is armed as soon as the name is made (#2461): Dan's next message carries it as
-  // sessionTitle unless that message shows a name already, a message typed mid turn included (it is
-  // taken in at the turn's next tool call, and its sessionTitle took, measured on 2.1.319).
   const armed = await update($, cur => (cur && mine(cur) && cur.outcome === 'waiting' && cur.pendingTitle !== name ? { ...cur, pendingTitle: name } : undefined))
   if (!armed || armed.outcome !== 'waiting' || !mine(armed)) return
 
-  // /rename only while no main turn runs: queued behind one, it waits out the whole turn, which
-  // under /goal is hours, and a running turn never takes it in (#2461). A turn that cannot be read
-  // is read as running, the side that queues nothing; the name still lands on the next message.
-  let busy = true
-  try {
-    busy = (await turn.running(turnStore($))) !== null
-  } catch (err) {
-    $.ui.log(`${MOD}: could not read whether a turn is running (${errText(err)}), so /rename waits for the turn's end`, { to: 'debug' })
-  }
-  if (busy) {
+  if (await isTurnRunning($)) {
     await release()
     $.ui.log(`${MOD}: a turn is running, so the name waits for the next message or the turn's end`, { to: 'debug' })
     return
   }
 
-  // The built-in /rename, asked only while the session is idle, so it runs at once. Its answer is
-  // read by the shape of its success text. A refusal, or an answer that says nothing, leaves the
-  // fallback armed, which first checks whether the name took. The claim is kept fresh while it
-  // waits, so a turn's end starts no second attempt (#701). A reload drops this timer with the
-  // attempt, and only then does the claim go stale and get taken over.
   const renew = $.clock.every(RENEW_MS, () => {
     void $.clock
       .now()
@@ -230,19 +213,268 @@ const attempt = async ($: EngineInterface): Promise<void> => {
   } finally {
     renew.cancel()
   }
-  // Said as soon as /rename has answered, before the record's last write, so a failure there does
-  // not take this line with it (#948 review).
   if (unread) $.ui.log(`${WHO} named this session without its repository in front: the repository could not be read (${unread}).`)
-  // Only while this attempt still holds the claim: /rename waits for the session to go idle, and a
-  // newer attempt may have taken over in the meantime.
-  await update($, cur => (cur && mine(cur) ? { ...cur, outcome: 'named', claim: null, pendingTitle: outcome === 'set' ? null : name } : undefined))
+  await update($, cur =>
+    cur && mine(cur) ? { ...cur, outcome: 'named', claim: null, pendingTitle: outcome === 'set' ? null : name, replaces: outcome === 'set' ? null : cur.replaces, knownTitle: outcome === 'set' ? name : cur.knownTitle } : undefined,
+  )
   $.ui.log(`${MOD}: /rename answered ${outcome} (${detail}); ${outcome === 'set' ? 'named' : 'will set sessionTitle on the next message'}`, { to: 'debug' })
 }
 
-// Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer
-// (a mod-kit loaded before it had the reader, which a reload can leave, standing rule 5) reads the
-// prompt as not his, the side that changes nothing here, said once in the transcript; the prompt
-// itself always goes on (L73).
+const readLive = ($: EngineInterface): Promise<Live | null> =>
+  liveRecord({ home: () => $.env.get('HOME'), id: () => $.session.id(), list: dir => $.fs.list(dir), read: path => $.fs.read(path) })
+
+const knownOf = (rec: Rec) => rec.knownTitle || rec.pendingTitle || rec.replaces || ''
+const plainName = (rec: Rec, live: Live | null) => labelText(titleOf(live, knownOf(rec)) || automaticTitle(live))
+
+const take = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live | null, now: Seen, isForMessage = false): Promise<boolean> => {
+  const known = knownOf(rec)
+  const shown = titleOf(live, known) || automaticTitle(live)
+  const isNameOnItsWay = rec.outcome === 'waiting' && !!rec.pendingTitle
+  const isConnectedByName = rec.byName?.account === now.account && rec.byName.outcome !== 'failed'
+  let plan = isNameOnItsWay || isConnectedByName
+    ? 'none'
+    : planFor({ live, seen: rec.seen, account: now.account, known, isLabeled: isInPlace(rec.label, now.entry), isWaiting: rec.outcome === 'waiting', isByHand: rec.isRenamedByHand })
+  const at = await $.clock.now()
+  if (plan === 'fresh') {
+    const messages = await $.session.messages().catch(err => {
+      debug($, `the conversation could not be read (${errText(err)}), and there is no current name to set again`)
+      return []
+    })
+    if (!hasExchange(messages, rec.dans ?? NO_DANS)) plan = 'none'
+  }
+  const isLost = live?.source === 'derived' && now.account === rec.seen.account
+  const again = plan === 'again' ? (isLost ? shown : respaced(shown)) : null
+  let isTaken = false
+  await update($, cur => {
+    isTaken = false
+    if (!cur?.seen || cur.seen.entry !== rec.seen.entry || cur.seen.account !== rec.seen.account) return undefined
+    if (cur.claim && at - cur.claim.at < CLAIM_MS) return undefined
+    if (cur.outcome !== rec.outcome || cur.pendingTitle !== rec.pendingTitle || cur.knownTitle !== rec.knownTitle || cur.isRenamedByHand !== rec.isRenamedByHand) return undefined
+    isTaken = true
+    if (plan === 'none') return { ...cur, seen: now, byName: null, gap: null }
+    return {
+      ...cur,
+      seen: now,
+      byName: null,
+      gap: null,
+      outcome: 'waiting',
+      failures: 1,
+      isDue: true,
+      claim: null,
+      pendingTitle: again,
+      knownTitle: '',
+      isRenamedByHand: false,
+      madeName: again,
+      isVerbatim: again !== null,
+      replaces: shown || null,
+    }
+  })
+  if (!isTaken) return false
+  await remember($, rec.sessionId, { account: now.account })
+  if (plan !== 'none' && !isForMessage) await inBackground($, () => attempt($))
+  return true
+}
+
+const hasSeen = (rec: Rec | null): rec is Rec & { seen: Seen } => rec?.isInteractive === true && !!rec.seen
+
+const noteName = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<Rec | null> => {
+  const name = titleOf(live, '')
+  const isNews = (r: Rec) => !!name && name !== r.knownTitle && name !== r.pendingTitle && name !== r.replaces
+  if (!isNews(rec)) return rec
+  return update($, cur =>
+    cur && isNews(cur) ? { ...cur, knownTitle: name, pendingTitle: null, replaces: null, madeName: null, claim: null, outcome: cur.outcome === 'waiting' ? 'left' : cur.outcome } : undefined,
+  )
+}
+
+const noteNameNow = async ($: EngineInterface) => {
+  const { rec } = await read($)
+  if (rec?.isInteractive === true && rec.outcome === 'waiting') await noteName($, rec, await readLive($))
+}
+
+const noteAccount = async ($: EngineInterface, rec: Rec) => {
+  const account = accountKey(await $.modkit.account())
+  if (!account) return
+  const held = await remembered($, rec.sessionId)
+  if (!held.account) await remember($, rec.sessionId, { account })
+  await update($, cur => (cur && !cur.seen ? { ...cur, seen: { entry: null, account: held.account ?? account } } : undefined))
+}
+
+const confirm = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<boolean> => {
+  const name = rec.pendingTitle
+  if (!name || name === rec.replaces || rec.outcome !== 'named' || !live || titleOf(live, '') !== name) return false
+  await update($, cur => (cur?.pendingTitle === name && cur.outcome === 'named' ? { ...cur, pendingTitle: null, replaces: null, knownTitle: name } : undefined))
+  return true
+}
+
+const toldNoLabel = new Set<'set' | 'drop'>()
+const setLabel = async ($: EngineInterface, name: string): Promise<boolean> => {
+  const wanted = name || undefined
+  let why: string | undefined
+  try {
+    if (((await $.env.get('CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX')) || undefined) === wanted) return true
+    why = (await $.env.set('CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX', wanted)).deny
+  } catch (err) {
+    why = errText(err)
+  }
+  if (why === undefined) return true
+  const step = name ? 'set' : 'drop'
+  if (!toldNoLabel.has(step)) {
+    toldNoLabel.add(step)
+    $.ui.log(
+      name
+        ? `${WHO} could not give Claude Code this session's name for its next Remote Control entry (${why}), so after an account switch the app may show "Chat on" and the computer's name.`
+        : `${WHO} could not drop the name of the session this one was started from, or its own earlier one (${why}), so the app may show that name for this session until it has its own.`,
+    )
+  }
+  return false
+}
+
+const noteLabel = async ($: EngineInterface, rec: Rec, live: Live | null): Promise<Rec | null> => {
+  const name = plainName(rec, live)
+  const isSet = await setLabel($, name)
+  return update($, cur => {
+    if (!cur) return undefined
+    const next = labelAfter(cur.label, isSet ? name : '', live?.entry ?? null)
+    return cur.label?.name === next.name && cur.label.during === next.during ? undefined : { ...cur, label: next }
+  })
+}
+
+const notConnected = ($: EngineInterface, why: string) =>
+  $.ui.log(`${WHO} could not connect this session to the Claude app under its exact name (${why}), so the app may show "Chat on" and the name.`)
+
+const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' | 'failed', why: string) => {
+  const at = await $.clock.now()
+  let isNews = false
+  await update($, cur => {
+    isNews = false
+    const held = cur?.byName
+    if (!cur || !takesAnswer(held, tried, outcome)) return undefined
+    isNews = outcome === 'failed' && !held.isSaid
+    return { ...cur, byName: { ...held, outcome, at, isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
+  })
+  if (!isNews) return
+  debug($, `try ${triesOf(tried)} to connect by name failed (${why || 'canceled'})`)
+  if (why && isLastTry(tried)) notConnected($, why)
+}
+const noteOpened = async ($: EngineInterface) => {
+  const account = accountKey(await $.modkit.account())
+  const noted = await update($, cur =>
+    cur?.seen && cur.byName?.account === account
+      ? { ...cur, seen: { ...cur.seen, account }, gap: null, byName: { ...cur.byName, outcome: cur.byName.outcome === 'failed' ? 'failed' : 'opened' } }
+      : undefined,
+  )
+  if (noted?.seen?.account === account) await remember($, noted.sessionId, { account })
+}
+const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
+
+const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
+  const account = accountKey(await $.modkit.account())
+  if (!account) return
+  const now = await $.clock.now()
+  const before = { since: now, ...(rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }) }
+  if (isByHand(before)) return
+  const gap = gapAfter(before, account, now)
+  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account && cur.byName?.outcome !== 'opened' ? cur.byName : null } : undefined)))?.byName
+  if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
+  const name = plainName(rec, live)
+  if (!gap.isSwitched || !name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || (await isTurnRunning($))) return
+  const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
+  let isMine = false
+  await update($, cur => {
+    isMine = cur?.seen?.entry === rec.seen.entry && mayTry(cur?.byName, now) && triesOf(cur?.byName) === triesOf(tried)
+    return cur && isMine ? { ...cur, byName: mine } : undefined
+  })
+  if (!isMine) return
+  let why: string | undefined
+  try {
+    why = (await $.command.run({ command: 'remote-control', args: name })).text
+  } catch (err) {
+    why = errText(err)
+  }
+  await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
+}
+
+let opening: string | null = null
+const look = async ($: EngineInterface) => {
+  const here = (await read($)).rec ?? (await update($, cur => cur ?? undefined))
+  if (here?.isInteractive !== true) return
+  const live = await readLive($)
+  if (!hasSeen(here)) {
+    await noteLabel($, here, live)
+    return noteAccount($, here)
+  }
+  if (await confirm($, here, live)) return
+  const noted = await noteName($, here, live)
+  const rec = noted && (await noteLabel($, noted, live))
+  if (!hasSeen(rec)) return
+  if (!live?.entry || live.entry === rec.seen.entry) {
+    opening = null
+    if (live?.entry) await update($, cur => (cur?.gap ? { ...cur, gap: null } : undefined))
+    else if (live && rec.seen.entry) await connectByName($, rec, live)
+    return
+  }
+  if (opening !== live.entry) {
+    opening = live.entry
+    if (rec.byName) await noteOpened($)
+    return
+  }
+  const account = accountKey(await $.modkit.account())
+  if (account) await take($, rec, live, { entry: live.entry, account })
+}
+
+const takeForMessage = async ($: EngineInterface) => {
+  try {
+    const { rec } = await read($)
+    if (!hasSeen(rec)) return
+    const live = await readLive($)
+    if (!live?.entry || live.entry === rec.seen.entry) return
+    const account = accountKey(await $.modkit.account())
+    if (account) await take($, rec, live, { entry: live.entry, account }, true)
+  } catch (err) {
+    debug($, `could not check for a new Remote Control entry before this message (${errText(err)})`)
+  }
+}
+
+let toldNoEntry = false
+const nameAtSwitch = async ($: EngineInterface): Promise<boolean> => {
+  const [{ rec }, current] = await Promise.all([read($), $.modkit.account()])
+  const account = accountKey(current)
+  if (!account) return false
+  if (!hasSeen(rec) || rec.seen.account === account) return true
+  const live = await readLive($)
+  if (live && (live.entry || rec.seen.entry)) return true
+  if (!toldNoEntry) {
+    toldNoEntry = true
+    $.ui.log(`${WHO} could not see this session's Remote Control entry, so it cannot check the name there. If the new account's list shows "Chat on" and the computer's name, that is the title Claude Code gives a session from another account, and /rename does not change it there.`)
+  }
+  return take($, rec, live, { entry: rec.seen.entry, account })
+}
+
+const switched = async ($: EngineInterface): Promise<void> => {
+  let isDone = false
+  try {
+    isDone = await nameAtSwitch($)
+  } finally {
+    if (!isDone) $.clock.after(LOOK_MS, () => quietly($, 'switch', () => switched($)))
+  }
+}
+
+let looking: { cancel: () => void } | undefined
+const failedInARow = { look: 0, switch: 0 }
+let toldNoLook = false
+const quietly = ($: EngineInterface, check: keyof typeof failedInARow, work: () => Promise<unknown>) =>
+  void work().then(
+    () => {
+      failedInARow[check] = 0
+    },
+    err => {
+      failedInARow[check] += 1
+      if (failedInARow[check] < 2 || toldNoLook) return
+      toldNoLook = true
+      $.ui.log(`${WHO} could not check whether this session needs its name set again (${errText(err)}). It keeps checking. /rename sets the name on this Mac, and in the list of the account this session belongs to.`)
+    },
+  )
+
 let toldNoReader = false
 const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } | undefined): Promise<boolean> => {
   try {
@@ -259,55 +491,65 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     toldBackground = false
-    // A fresh start (or a reload) reads the running turn from $.state, as a fresh module does. A turn
-    // left recorded by one that never ended (a crash mid turn) reads as running until the next turn
-    // ends: /rename then waits, and the name still lands on Dan's next message.
     turn.forget()
     const result = await next(e)
     const [id, now] = await Promise.all([$.session.id(), $.clock.now()])
     const rec = await update($, cur => (cur ? { ...cur, isInteractive: e.isInteractive } : fresh(id, now, e.isInteractive)))
-    // Interactive sessions only: a claude -p run or an SDK host is never named.
     if (rec?.isInteractive === true && rec.outcome === 'waiting') {
       const left = Math.max(0, rec.startedAt + WAIT_MS - now)
       $.clock.after(left, () => {
         void inBackground($, () => update($, cur => (cur && !cur.isDue ? { ...cur, isDue: true } : undefined)).then(() => attempt($)))
       })
     }
+    looking?.cancel()
+    looking = undefined
+    if (rec?.isInteractive === true) {
+      quietly($, 'look', () => look($))
+      looking = $.clock.every(LOOK_MS, () => quietly($, 'look', () => look($)))
+    }
     return result
   })
 
-  // A resumed session can arrive with a name already; recorded whichever start hook runs first.
+  on('session.end', async ($, e, next) => {
+    if (e.reason !== 'clear' && e.reason !== 'resume') {
+      looking?.cancel()
+      looking = undefined
+    }
+    return next(e)
+  })
+
+  on('modkit.login', async ($, e, next) => {
+    if (accountKey(e.account)) $.clock.after(SWITCH_MS, () => quietly($, 'switch', () => switched($)))
+    return next(e)
+  })
+
   on('classic.SessionStart', async ($, e, next) => {
     const result = await next(e)
     const title = (e.session_title ?? '').trim()
     if (title) {
       const [id, now] = await Promise.all([$.session.id(), $.clock.now()])
-      await update($, cur => (cur ? { ...cur, knownTitle: title } : fresh(id, now, null, title)))
+      await update($, cur => (cur ? { ...cur, knownTitle: withoutReplaced(cur, title) } : fresh(id, now, null, title)))
     }
     return result
   })
 
-  // Each message Dan sends carries the session's current name: the only way a mod can read it. It
-  // also delivers the fallback route's name when /rename did not confirm it took.
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const result = await next(e)
     if (e.source === 'sdk') return result
-    const title = (e.session_title ?? '').trim()
+    const shown = (e.session_title ?? '').trim()
+    await takeForMessage($)
     let apply: string | null = null
     await update($, cur => {
       apply = null
       if (!cur) return undefined
-      const n: Rec = { ...cur, knownTitle: title }
+      const title = withoutReplaced(cur, shown)
+      const n: Rec = { ...cur, knownTitle: title || (cur.outcome === 'waiting' ? '' : cur.knownTitle) }
       if (cur.pendingTitle) {
         n.pendingTitle = null
-        // A name made while a turn ran, waiting for this message or the turn's end (#2461): set
-        // here it is named, so the turn's end asks no /rename. A name already on the message is
-        // someone else's unless it is this one.
+        n.replaces = null
         if (!title) apply = cur.pendingTitle
-        if (cur.outcome === 'waiting') {
-          n.outcome = !title || title === cur.pendingTitle ? 'named' : 'left'
-          if (apply) n.knownTitle = apply
-        }
+        if (apply) n.knownTitle = apply
+        if (cur.outcome === 'waiting') n.outcome = !title || title === cur.pendingTitle ? 'named' : 'left'
       } else if (title && cur.outcome === 'waiting' && cur.claim === null) {
         n.outcome = 'left'
       }
@@ -320,19 +562,13 @@ export const register: Register = on => {
     return result
   })
 
-  // What Dan sends, read where the engine marks each message's origin (#1123): a transcript message
-  // carries no such mark, so a task's notice or another plugin's message read from it looked like
-  // his words and named a session he had opened with only an image (#1085). Whose words they are is
-  // mod-kit's one reader (#1135): what he types, at the Mac or from his phone, never a handoff's
-  // opening prompt (Dan, 2026-10-13). Recorded once the message has entered (a dropped one never
-  // did), and never in the way of the message itself.
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)
     if (result.drop !== undefined || !(await dansWords($, e.origin))) return result
     const hasImages = (e.attachments ?? []).some(a => a.type === 'image')
     try {
       await update($, cur => {
-        if (!cur || cur.outcome !== 'waiting') return undefined
+        if (!cur) return undefined
         const before = cur.dans ?? NO_DANS
         const after = withDans(before, result.text, hasImages)
         return after === before ? undefined : { ...cur, dans: { words: [...after.words], imageTurns: after.imageTurns } }
@@ -343,21 +579,13 @@ export const register: Register = on => {
     return result
   })
 
-  // A slash command Dan types with arguments is his words for naming too (Dan, 2026-10-13, #1135).
-  // Measured on Claude Code 2.1.296 that day, a typed slash command never reaches prompt.submit: it
-  // arrives here with his origin (composer, or bridge from his phone) and its arguments, so whose it
-  // is is mod-kit's same reader and only the arguments rule is this mod's. One with no arguments
-  // says nothing to name a session by; a plugin's command is never his (and a plugin's
-  // $.command.run did not reach other plugins' command.run hooks at all, measured the same day).
-  // /rename is Dan naming the session himself, below. Recorded once the command has run (one that
-  // threw is not recorded), and never in the way of the command itself.
   on('command.run', async ($, e, next) => {
     const result = await next(e)
     const args = e.args.trim()
     if (!args || e.command === 'rename' || !(await dansWords($, e.origin))) return result
     try {
       await update($, cur => {
-        if (!cur || cur.outcome !== 'waiting') return undefined
+        if (!cur) return undefined
         const before = cur.dans ?? NO_DANS
         const after = withDans(before, `/${e.command} ${args}`, false)
         return after === before ? undefined : { ...cur, dans: { words: [...after.words], imageTurns: after.imageTurns } }
@@ -368,12 +596,7 @@ export const register: Register = on => {
     return result
   })
 
-  // A rename Dan runs himself always wins, and stops any name this mod has waiting. This mod's own
-  // $.command.run never reaches this hook (the engine skips the calling one); the origin check is
-  // there in case that ever changes.
   on('command.run', { command: 'rename' }, async ($, e, next) => {
-    // Only a rename that took is Dan naming the session: one refused (an empty name, a teammate
-    // session) or one that threw leaves it to this mod.
     let took = false
     try {
       const result = await next(e)
@@ -382,9 +605,9 @@ export const register: Register = on => {
     } finally {
       const origin = e.origin as { kind: string; name?: string } | undefined
       if (took && !(origin?.kind === 'plugin' && origin.name === MOD)) {
-        // Bookkeeping only: a failed write must never change what Dan's own /rename answers.
         try {
-          await update($, cur => (cur ? { ...cur, isRenamedByHand: true, pendingTitle: null, outcome: cur.outcome === 'waiting' ? 'left' : cur.outcome } : undefined))
+          const typed = (e.args ?? '').trim()
+          await update($, cur => (cur ? { ...cur, isRenamedByHand: true, knownTitle: typed, pendingTitle: null, replaces: null, outcome: cur.outcome === 'waiting' ? 'left' : cur.outcome } : undefined))
         } catch (err) {
           $.ui.log(`${MOD}: could not record Dan's /rename (${errText(err)})`, { to: 'debug' })
         }
@@ -392,9 +615,6 @@ export const register: Register = on => {
     }
   })
 
-  // The end of a main turn is the idle point: the first exchange when the ten minutes found nothing
-  // asked, and the one retry after a failure. Run off the hook, so /rename is never asked from
-  // inside a hook the turn is waiting on. A subagent's turn is not the session's.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId) return result
@@ -403,7 +623,6 @@ export const register: Register = on => {
     return result
   })
 
-  // A main turn running: /rename is not asked until it ends (#2461). Only the main loop raises it.
   on('turn.start', async ($, e, next) => {
     const result = await next(e)
     if (!e.agentId) await turn.started(turnStore($), e.turnId)

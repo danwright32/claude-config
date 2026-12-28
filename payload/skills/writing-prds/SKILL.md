@@ -47,7 +47,7 @@ The finished PRD has these parts, in this order, and these properties:
 
 The process lives in the `design-rounds` skill, which owns the six rules, the
 switcher tool and the deliverable spec. Invoke it rather than restating it here. In
-short: render before asking, one variable per round, one window in a switcher, colour
+short: render before asking, one variable per round, one window in a switcher, color
 last, and the settled design ships as one self contained committed file with its
 decision record inside it. Every decision with code consequences comes back here as
 numbered requirements, so the PRD stays the single alignment document, and the settled
@@ -64,7 +64,7 @@ file issues until it does (claude-config#1290).
 | "I'll fill in a reasonable metric target" | An invented number reads as a commitment forever. TBD plus an owner is the honest version. |
 | "This decision is obviously right" | Then the named owner will approve it in one click. Attribute it anyway. |
 | "I'll describe the design options and let him pick" | Nobody picks a design from prose. Renderings first, question second. |
-| "Colour and layout can be settled in one round" | Colour absorbs the attention layout needed. Black and white until the structure is settled. |
+| "Color and layout can be settled in one round" | Color absorbs the attention layout needed. Black and white until the structure is settled. |
 
 ## Common mistakes
 

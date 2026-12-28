@@ -17,22 +17,64 @@ GitHub is read through `gh`, as whichever logged in account can see the reposito
 one first, then each other, its token scoped to the one call and never switched (Dan runs sessions
 under several accounts at once). That walk is lib/merge-target.sh's mt_pr_view, written again here
 because this is python; its cases are the same and so are its reasons (claude-config#463, #1173).
+
+The close gate and `design_score.py post` are what a merge waits on, which the GitHub allowance floor
+keeps room for (#4841), so their calls are plain gh and the floor never holds them. Only a reader
+that asks, GitHub(floor=True), as the daily reopen check does for its sweep of every listed
+repository, has its reads go through the allowance helper (gh_allowance.py), which stops the run
+under the floor; a read it holds is a GitHubError naming the allowance. A write is never held. The
+helper is beside this file in a vendored copy (vendor-score.py copies it), and in hooks/lib in
+claude-config.
 """
 import json
 import os
 import re
 import subprocess
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+# Beside this file first (a vendored copy), then claude-config's hooks/lib. No bytecode cache by
+# either: a vendored folder must match its manifest, and hooks/lib is carried by the sync (#2919).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(_HERE, "..", "..", "..", "hooks", "lib"))
+sys.path.insert(0, _HERE)
+import gh_allowance  # noqa: E402
 
 ISSUE_MARK = "design-score-issue"
 MILESTONE_MARK = "design-score-milestone"
 SCORE_MARK = "<!-- design-score v1 -->"
 MATCH_TITLE = "Match the settled design"
+# The longest comment GitHub takes is 65536 characters. Counted here in bytes, which are never fewer
+# than the characters, so a comment this allows is one GitHub takes.
+COMMENT_MAX_BYTES = 65536
 _MARK = re.compile(r"<!--\s*(design-score-issue|design-score-milestone)\s+(\{.*?\})\s*-->", re.S)
 _SCORE_JSON = re.compile(r"<summary>Score file</summary>\s*```json\n(.*?)\n```", re.S)
 
 
+# How `gh api` ends the line it prints for a call GitHub refused: GitHub's message and then the
+# status, or the status alone where the answer carried no message (gh 2.89).
+_GH_STATUS = re.compile(r"\(HTTP (\d{3})\)$|^gh: HTTP (\d{3})$")
+
+
 class GitHubError(Exception):
-    """GitHub could not be read or written, or answered with something that could not be used."""
+    """GitHub could not be read or written, or answered with something that could not be used.
+    `status` is the HTTP status gh reported GitHub refusing the call with. It is None where gh
+    reported none, so GitHub is not known to have answered the question asked: gh reached nothing or
+    could not be run, the call was held for the allowance, or an answer taken was then unusable."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+def gh_status(stderr):
+    """The HTTP status in what `gh api` printed on standard error for a failed call, or None where it
+    printed none. Read from the end of gh's own line, since the words before it are GitHub's."""
+    for line in reversed(stderr.splitlines()):
+        m = _GH_STATUS.search(line.rstrip())
+        if m:
+            return int(m.group(1) or m.group(2))
+    return None
 
 
 def mark(kind, design):
@@ -214,8 +256,123 @@ def match_issues(gh, repo, number, design):
     return [i for i in milestone_issues(gh, repo, number) if is_match_issue(i)[1] == design]
 
 
+class Unpostable(Exception):
+    pass
+
+
+DISK_ROOTS = frozenset(("Users", "private", "var", "tmp", "Volumes", "Library", "System", "Applications", "opt", "usr",
+                        "etc", "mnt", "nix", "__w"))
+ROUTE_OR_DISK_ROOTS = {"home": frozenset(("runner",)), "root": frozenset(),
+                       "github": frozenset(("workspace", "home", "workflow", "file_commands"))}
+ROOTED = "a path that starts at the root of a disk"
+ROUTE_OR_FILE = ("a path under /home, /root or /github that cannot be told from a file on a disk, since it holds a dot or "
+                 "a folder a build machine keeps there (write a route of the app as its whole web address)")
+HOME_PATH = "a path in a home folder (~/)"
+FILE_ADDRESS = "a file: address"
+DRIVE_PATH = "a path that starts at a drive letter"
+OWN_HOME = "this Mac's home folder"
+_NOT_A_START = r"(?<![\w.~@*%$})\]\-/\\])"
+_WEB_ADDRESS = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[^\s\"'`<>]*")
+_FILE_ADDRESS = re.compile(r"(?<![A-Za-z0-9+.-])file:/", re.I)
+_HOME_PATH = re.compile(_NOT_A_START + r"~[/\\]")
+_DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+_ROOTED = re.compile(_NOT_A_START + r"/[^\s\"'`<>|]+")
+_PATH_END = ".,;:!?)]}"
+NO_REPOSITORY = ("the settled design it scores is in no git repository, so the comment has no path inside one to name it "
+                 "by, and a score comment is public: it may not say where the design is on this Mac. Put the design in "
+                 "the app's repository and commit it, capture and score again from that checkout, then post that score")
+NO_DESIGN_READ = ("the score read no design, so the comment has no path inside the repository to name one by, and a score "
+                  "comment is public: it may not say where the design file is on this Mac. Fix what the score says kept "
+                  "the design from being read, capture and score again, then post that score")
+SCORE_AGAIN = ("A score comment is public, so nothing in it may say where files are on the Mac that made it. Capture and "
+               "score again so that each of those names a file by its path inside the repository, or a page by its web "
+               "address, then post that score. Where a named field comes from the design's own words, change them in "
+               "the design and commit it first, or every new score will hold the same path")
+
+
+def _own_homes():
+    homes = set()
+    home = os.path.expanduser("~")
+    for folder in (home, os.path.realpath(home)):
+        if folder.startswith("/") and len(folder.strip("/")) > 1:
+            homes.add(folder.rstrip("/"))
+    return homes
+
+
+def path_on_a_machine(text, home=None, exists=None):
+    exists = exists or os.path.lexists
+    for folder in ([home.rstrip("/")] if home else _own_homes()):
+        if folder and folder in text:
+            return OWN_HOME
+    if _FILE_ADDRESS.search(text):
+        return FILE_ADDRESS
+    text = _WEB_ADDRESS.sub(" ", text)
+    if _HOME_PATH.search(text):
+        return HOME_PATH
+    if _DRIVE_PATH.search(text):
+        return DRIVE_PATH
+    for found in _ROOTED.finditer(text):
+        path = found.group(0).rstrip(_PATH_END)
+        parts = path.split("/")
+        if len(parts) < 3 or not parts[1] or not parts[2]:
+            continue
+        if parts[1] in DISK_ROOTS or exists(path):
+            return ROOTED
+        if parts[1] in ROUTE_OR_DISK_ROOTS:
+            if exists("/".join(parts[:3])):
+                return ROOTED
+            if parts[2] in ROUTE_OR_DISK_ROOTS[parts[1]] or any("." in part for part in parts[2:]):
+                return ROUTE_OR_FILE
+    return None
+
+
+def _places_in(value, where, home, exists):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            kind = path_on_a_machine(key, home, exists) if isinstance(key, str) else None
+            if kind:
+                yield "a key of %s" % (where or "the score"), kind
+            else:
+                yield from _places_in(inner, "%s.%s" % (where, key) if where else str(key), home, exists)
+    elif isinstance(value, list):
+        for n, inner in enumerate(value):
+            yield from _places_in(inner, "%s[%d]" % (where, n), home, exists)
+    elif isinstance(value, str):
+        kind = path_on_a_machine(value, home, exists)
+        if kind:
+            yield where, kind
+
+
+def _refuse_places(found):
+    found = list(found)
+    if found:
+        shown = "; ".join("%s holds %s" % place for place in found[:8])
+        more = "" if len(found) <= 8 else "; and %d more" % (len(found) - 8)
+        raise Unpostable("%s%s. %s" % (shown, more, SCORE_AGAIN))
+
+
+def _inside_a_repository(design):
+    return (isinstance(design, str) and bool(design) and not design.startswith(("/", "~"))
+            and "\\" not in design and not any(part in ("", ".", "..") for part in design.split("/")))
+
+
+def posted_score(score, home=None, exists=None):
+    posted = dict(score)
+    if not isinstance(posted.get("design"), str) or not posted["design"]:
+        raise Unpostable(NO_DESIGN_READ)
+    if not _inside_a_repository(posted["design"]):
+        raise Unpostable(NO_REPOSITORY)
+    if isinstance(posted.get("designFile"), str):
+        posted["designFile"] = posted["design"]
+    _refuse_places(_places_in(posted, "", home, exists))
+    return posted
+
+
 def score_comment(score, lines, note=""):
-    """The body of a score comment: the score as printed, then the score file itself."""
+    score = posted_score(score)
+    _refuse_places([("line %d of the score as printed" % n, kind) for n, kind in
+                    enumerate((path_on_a_machine(line) for line in lines), 1) if kind]
+                   + [("the note", kind) for kind in [path_on_a_machine(note or "")] if kind])
     verdict = {"matched": "matched, both halves 100%", "not-matched": "not matched yet",
                "unmeasured": "could not score"}.get(score.get("verdict"), "could not score")
     commit = score.get("commit") or "no commit"
@@ -244,11 +401,15 @@ def read_score_comment(body):
 
 
 class GitHub:
-    """`gh` as whichever logged in account can see each repository."""
+    """`gh` as whichever logged in account can see each repository. With floor=True, which only a
+    bulk reader asks for, its reads keep the GitHub allowance floor; without it nothing here can be
+    held, so what a merge waits on cannot come under the floor by default."""
 
-    def __init__(self, gh="gh", runner=subprocess.run):
+    def __init__(self, gh="gh", runner=None, floor=False):
         self.gh = gh
-        self.run = runner
+        self.run = runner or subprocess.run
+        # A test that stands in for gh as a function is not GitHub, so has no allowance to keep.
+        self.floor = floor and runner is None
         self.accounts = {}   # repo -> the account that could see it ("" for the active one)
         self._others = None
 
@@ -258,11 +419,12 @@ class GitHub:
             self._others = sorted(set(re.findall(r"account ([A-Za-z0-9_.-]+)", proc.stdout + proc.stderr)))
         return self._others
 
-    def call(self, args, repo, cwd=None, binary=False):
+    def call(self, args, repo, cwd=None, binary=False, read=False):
         """Runs gh with `args` about `repo`, as the first account that can see it, and gives its output:
-        text, or the bytes exactly as gh printed them when `binary`."""
+        text, or the bytes exactly as gh printed them when `binary`. `read` marks a call that only
+        reads, the one kind the allowance floor holds, and only for a reader that asked for it."""
         order = [self.accounts[repo]] if repo in self.accounts else [""]
-        tried, last = set(), ""
+        tried, last, status = set(), "", None
         i = 0
         while i < len(order):
             account = order[i]
@@ -277,7 +439,12 @@ class GitHub:
                     continue
                 env["GH_TOKEN"] = tok.stdout.strip()
             try:
-                proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+                if self.floor and read:
+                    proc = gh_allowance.run(args, exe=self.gh, env=env, cwd=cwd, text=False)
+                else:
+                    proc = self.run([self.gh] + args, capture_output=True, env=env, cwd=cwd)
+            except gh_allowance.Stopped as err:
+                raise GitHubError("%s %s" % (gh_allowance.MARK, err.said))
             except OSError as err:
                 raise GitHubError("gh could not be run (%s)" % err)
             if proc.returncode == 0:
@@ -285,6 +452,7 @@ class GitHub:
                 return proc.stdout if binary else proc.stdout.decode("utf-8", errors="replace")
             said = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace").strip()
             last = said.splitlines()[0] if said else "gh printed nothing (exit %d)" % proc.returncode
+            status = gh_status((proc.stderr or b"").decode("utf-8", errors="replace"))
             # Only what a repository another account can see looks like sends the walk on; anything
             # else is GitHub's answer, believed the first time (mt_pr_view, claude-config#1173).
             if "Could not resolve to a Repository" in last or "HTTP 404" in last:
@@ -292,11 +460,12 @@ class GitHub:
                     order += [a for a in self._other_accounts() if a not in tried]
                 continue
             break
-        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo))
+        raise GitHubError("gh %s: %s" % (" ".join(args[:3]), last or "no logged in account could see %s" % repo),
+                          status=status)
 
     def api(self, endpoint, repo, paginate=False):
         args = ["api", endpoint] + (["--paginate", "--slurp"] if paginate else [])
-        out = self.call(args, repo)
+        out = self.call(args, repo, read=True)
         try:
             data = json.loads(out)
         except ValueError as err:
@@ -308,7 +477,7 @@ class GitHub:
     def raw(self, path, repo, ref=None):
         """A file's bytes as GitHub holds it at `ref`, or on the default branch when none is named."""
         where = "repos/%s/contents/%s" % (repo, path) + ("?ref=%s" % ref if ref else "")
-        return self.call(["api", "-H", "Accept: application/vnd.github.raw", where], repo, binary=True)
+        return self.call(["api", "-H", "Accept: application/vnd.github.raw", where], repo, binary=True, read=True)
 
     def write(self, method, endpoint, repo, **fields):
         """Sends `fields` to `endpoint` with `method` (POST a comment, PATCH a state), as the account

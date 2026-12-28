@@ -11,7 +11,7 @@ understand it. Do not jump to a plan or to code. Interview first.
 ## How to run it
 
 Conduct the interview by invoking the **`grilling`** skill. That skill owns the
-cadence: one question at a time, recommend an answer for each, explore the codebase
+cadence: one question at a time, recommend an answer for each, let Dan choose every one when he asked for the interview, explore the codebase
 to answer a question yourself rather than asking when you can.
 
 The list below is the **starting agenda**, not a script. It is a general checklist
@@ -77,6 +77,8 @@ yes to cannot merge under another label unless he declines in a picker.
 
 Once you and the user share a clear picture of the feature, continue down the normal
 pipeline rather than building ad hoc. First, where it applies, offer a picture of the parts.
+Then, before the hand off, offer the two versions as the `bigger-is-better` skill says, so the design
+and the plan are written for the version Dan picked.
 
 ### Offer a picture of the parts
 
@@ -87,7 +89,7 @@ Dan says yes. Skip the offer when the feature has one moving part.
 
 Show it as a published artifact with the Artifact tool, loading the artifact-diagramming skill first,
 never only as a file or a file card in the chat, which Dan cannot see. Keep it small: one box per
-part and one labelled arrow per flow of data, named in Dan's words rather than the code's. If
+part and one labeled arrow per flow of data, named in Dan's words rather than the code's. If
 drawing it shows a part or a flow the interview never covered, ask about it before moving on.
 
 ### Write down what must always be true

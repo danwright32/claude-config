@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "testAhead": true,
+  "depth": 2,
+  "brake": "off",
+  "workflows": ["tests.yml"],
+  "accounts": ["danwright32", "dwright-pennie"],
+  "reuse_inputs": [
+    ".github/workflows/*",
+    "tools/ci-reuse-green-tree.sh",
+    ".claude/merge-ahead.json",
+    "payload/hooks/lib/reuse-outcome.sh"
+  ]
+}

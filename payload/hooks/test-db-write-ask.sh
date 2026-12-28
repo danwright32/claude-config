@@ -23,12 +23,21 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+export DB_STANDING_OFF=1
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/db-write-ask.sh"
 READ_HOOK="$DIR/read-only-query-allow.sh"
 . "$DIR/lib/settings-file.sh" 2>/dev/null || { echo "FAIL: lib/settings-file.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
+# The check of a picker Dan answered may take as long as DB_APPLY_PICKER_CHECK_SECONDS says
+# (PICKER_CHECK_SECONDS when it is not set), and one that has not answered by then is a call asked
+# about. Every case here that lets a call through waits for that check's verdict, so this suite
+# exports DB_APPLY_PICKER_CHECK_SECONDS as the one ceiling only a hang reaches, never a judgement
+# of how fast a loaded machine starts node (claude-config#5043). The cases that hold the hook's
+# own limit unset it.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 
 pass=0
 fail=0
@@ -263,7 +272,7 @@ fi
 NOLIB="$WORK/nolib"
 mkdir -p "$NOLIB"
 cp "$HOOK" "$NOLIB/db-write-ask.sh"
-cp -R "$DIR/lib" "$NOLIB/lib"
+cp -RL "$DIR/lib" "$NOLIB/lib"
 rm -f "$NOLIB/lib/hook-notice.sh"
 r="$(run "$NOLIB/db-write-ask.sh" "$EMPTY_HOME" "$(payload "$SQL_TOOL" "update t set a = 'x' where \"b\" = 1")")"
 case "$(decision "$r")|$(field "$r" reason)" in
@@ -300,6 +309,22 @@ expect_bash "a psql -c update is asked about" ask "$PSQL_UPDATE"
 reason="$(reason_of "$(bash_payload "$PSQL_UPDATE")")"
 case "$reason" in *"update workflows set note = note where false"*) check "the question about a psql update names the statement" ok ;; *) check "the question about a psql update names the statement" "reason: ${reason:0:300}" ;; esac
 expect_bash "a psql -c select is not" none 'psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+# zsh runs the command behind coproc, behind repeat and its count, and behind the head of a short
+# loop or test, so none of those is the command's name (claude-config#4597). The count is not read.
+for front in "coproc" "repeat 1" "repeat 0" "for x (1)" "if [[ -n x ]]"; do
+  expect_bash "#4597 a psql -c update behind $front is asked about" ask "$front $PSQL_UPDATE"
+done
+expect_bash "#4597 a psql -c update in braces behind repeat is asked about" ask "repeat 2 { $PSQL_UPDATE }"
+expect_bash "#4597 a psql -c update in braces behind the head of a short for is asked about" ask "for x (1) { $PSQL_UPDATE }"
+# claude-config#5128: bash expands braces in a command's own name before it runs anything, and zsh
+# does behind a runner or a modifier, so {psql,-q} is psql with -q.
+NAMED_UPDATE='{psql,-q} "$DATABASE_URL" -c "update workflows set note = note where false"'
+expect_bash "#5128 a psql -c update behind a name in braces is asked about" ask "$NAMED_UPDATE"
+expect_bash "#5128 so is one behind a runner" ask "command $NAMED_UPDATE"
+expect_bash "#5128 and one in a string a shell is handed" ask "bash -c '$NAMED_UPDATE'"
+expect_bash "#5128 control: a psql -c select behind a name in braces is not" none '{psql,-q} "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+expect_bash "#4597 control: a psql -c select behind repeat is not" none 'repeat 2 psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
+expect_bash "#4597 control: a psql -c select behind the head of a short for is not" none 'for x (1) psql "$DATABASE_URL" -c "select id, name from workflows where active = true"'
 UNKNOWN_WRITE="$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "update orders set total = 0"}')"
 expect "an unknown database tool's write is asked about" ask "$UNKNOWN_WRITE"
 expect "an unknown database tool's read is not" none "$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "select id from orders"}')"
@@ -327,6 +352,14 @@ expect_bash "--command= with a select, its output redirected and piped" none 'ps
 expect_bash "two -c, the second a write" ask 'psql -c "select 1" -c "truncate runs"'
 expect_bash "an assignment, cd and sudo in front" ask 'cd /srv && PGPASSWORD=x sudo -u postgres psql -c "drop table runs"'
 expect_bash "inside bash -c" ask "bash -c 'psql -c \"delete from runs\"'"
+# A heredoc a shell reads its commands from runs each line of its body (claude-config#4497).
+expect_bash "inside a quoted heredoc to bash" ask "bash <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to bash" ask 'bash <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to sh" ask "sh <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside an unquoted heredoc to zsh" ask 'zsh <<EOF'$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a quoted heredoc to cat piped to bash" ask "cat <<'EOF' | bash"$'\npsql -c "delete from runs"\nEOF'
+expect_bash "inside a heredoc to bash, a select" none "bash <<'EOF'"$'\npsql -c "select 1"\nEOF'
+expect_bash "inside a heredoc to cat alone, which runs nothing" none "cat <<'EOF'"$'\npsql -c "delete from runs"\nEOF'
 expect_bash "inside a substitution" ask 'n="$(psql -Atc "delete from runs returning 1")"'
 expect_bash "after then, in an if" ask 'if true; then psql -c "alter table runs add column x int"; fi'
 expect_bash "through docker exec, a write" ask 'docker exec -i supabase_db psql -U postgres -c "update runs set note = 1"'
@@ -671,7 +704,7 @@ mcp__claude_ai_Supabase__list_edge_functions	{"project_id": "p"}
 mcp__acme_hosting__deploy_edge_function	{"name": "hello", "verify_jwt": false, "note": "moved from supabase"}
 TOOLS
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(deploy_payload "$DEPLOY" '"project_id": "p", "name": "hello", "verify_jwt": false')")"
 [ "$(decision "$r")" = "ask rc=0" ] && check "with lib/db-write-calls.py missing, an open deploy is asked about" ok || check "with lib/db-write-calls.py missing, an open deploy is asked about" "$(decision "$r")"
 rm -rf "$WORK/part"
@@ -711,7 +744,7 @@ r="$(cd "$WORK" && printf '{"tool_name": "mcp__acme_warehouse__run_sql", "tool_i
 [ "$(decision "$r")" = "ask rc=0" ] && check "a cut short payload naming an unknown SQL tool is asked about" ok || check "a cut short payload naming an unknown SQL tool is asked about" "$(decision "$r")"
 for missing in db-write-calls.py shell-words.py sql-read-only.py; do
   rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-  cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/$missing"
+  cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/$missing"
   r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload 'psql -c "select 1"')")"
   case "$(decision "$r")|$(field "$r" reason)" in
     "ask rc=0|"*"$missing"*) check "with lib/$missing missing, even a psql select is asked about, naming the file" ok ;;
@@ -719,7 +752,7 @@ for missing in db-write-calls.py shell-words.py sql-read-only.py; do
   esac
 done
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-write-calls.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(tool_payload mcp__acme_warehouse__run_sql '{"sql": "select 1"}')")"
 [ "$(decision "$r")" = "ask rc=0" ] && check "with lib/db-write-calls.py missing, an unknown SQL tool's select is asked about" ok || check "with lib/db-write-calls.py missing, an unknown SQL tool's select is asked about" "$(decision "$r")"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload 'ls -la')")"
@@ -752,6 +785,80 @@ print(" ".join(sorted(w for w in m.asked_words() if not any(s in w.lower() for s
 PY
 )"
 [ -z "$unscreened" ] && check "every client, tool and key the classifier knows holds a screen word" ok || check "every client, tool and key the classifier knows holds a screen word" "not screened: $unscreened"
+
+# --- what a call naming no database tool costs (claude-config#4362) ------------------------------
+# described_payload <command> <description>: a Bash call as Claude Code sends it. @S@ in the
+# command becomes a lone surrogate, which the payload then holds as an escape.
+described_payload() {
+  python3 -c 'import json, sys; print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": sys.argv[1].replace("@S@", "\ud800"), "description": sys.argv[2]}}))' "$1" "$2"
+}
+GH_READ='gh api "repos/o/r/milestones?state=open&per_page=100"'
+# A payload holding no screen word leaves having started nothing but the read of its input. The
+# trace shows a command run inside a substitution two levels deep. BASH_ENV is unset because a
+# recorded run points it at lib/gh-call-record.sh, whose own trap lines would show in the trace.
+nested="$(cd "$WORK" && printf '%s' "$(described_payload "$GH_READ" "Find the open milestone")" | env -u BASH_ENV -u CLAUDE_HOME HOME="$EMPTY_HOME" bash -x "$HOOK" 2>&1 >/dev/null | grep '^++' | tr '\n' ';')"
+[ "$nested" = "++ cat;" ] && check "a gh call holding no screen word leaves having started only the read of its input" ok || check "a gh call holding no screen word leaves having started only the read of its input" "started: ${nested:0:300}"
+
+# lib/push-scope.sh takes one thing out of a payload, a lone surrogate escape, and hands any other
+# payload back as it came, so the hook loads it only for a payload holding that escape. The stand
+# in records each load and then loads the real library, so a decision made beside it is the real one.
+rm -rf "$WORK/lazy"; mkdir -p "$WORK/lazy/hooks"
+cp "$HOOK" "$WORK/lazy/hooks/"; cp -RL "$DIR/lib" "$WORK/lazy/hooks/lib"
+READER_LOADS="$WORK/lazy/reader-loads"
+printf 'printf "loaded\\n" >> %q\n. %q\n' "$READER_LOADS" "$DIR/lib/push-scope.sh" > "$WORK/lazy/hooks/lib/push-scope.sh"
+expect_beside() {  # expect_beside <label> <want decision> <want loads of the reader, or any> <payload>
+  local got loads=0
+  rm -f "$READER_LOADS"
+  got="$(decision "$(run "$WORK/lazy/hooks/db-write-ask.sh" "$EMPTY_HOME" "$4")")"
+  [ -f "$READER_LOADS" ] && loads="$(grep -c loaded "$READER_LOADS")"
+  [ "$3" = any ] && loads=any
+  [ "$got|$loads" = "$2 rc=0|$3" ] && check "$1" ok || check "$1" "wanted $2 rc=0 and $3 loads of the shared reader, got $got and $loads"
+}
+expect_beside "a read only gh call with a screen word only in its description is passed without loading the shared reader" none 0 "$(described_payload "$GH_READ" "Query the open milestones")"
+expect_beside "a git log whose description holds the word commits is passed without loading the shared reader" none 0 "$(described_payload "git log --oneline -2" "Show the last two commits")"
+# The stand in does record a load, and a payload holding the escape still goes through the reader.
+expect_beside "the same gh call holding a lone surrogate escape loads the shared reader" none 1 "$(described_payload "$GH_READ @S@" "Query the open milestones")"
+SURROGATE_WRITE="$(described_payload "psql -c \"delete from runs where note = '@S@'\"" "d")"
+expect_beside "a database write holding a lone surrogate escape loads the shared reader and is asked about" ask 1 "$SURROGATE_WRITE"
+case "$(field "$(run "$WORK/lazy/hooks/db-write-ask.sh" "$EMPTY_HOME" "$SURROGATE_WRITE")" reason)" in
+  *"note = '"$'\xef\xbf\xbd'"'"*) check "and its question shows the escape as the shared reader cleaned it" ok ;;
+  *) check "and its question shows the escape as the shared reader cleaned it" "no replacement character in the statement shown" ;;
+esac
+# What was asked about before is asked about still, wherever the database tool stands.
+expect_beside "a database write is still asked about" ask any "$(described_payload 'psql -c "delete from runs"' "d")"
+expect_beside "a database write in a script handed to a shell is still asked about" ask any "$(described_payload "bash -c 'psql -c \"delete from runs\"'" "d")"
+expect_beside "a database write in a heredoc is still asked about" ask any "$(described_payload "psql <<'EOF'"$'\n'"delete from runs;"$'\n'"EOF" "d")"
+expect_beside "a database write held in a variable is still asked about" ask any "$(described_payload 'Q="delete from runs"; psql -c "$Q"' "d")"
+expect_beside "a database write read from a substitution is still asked about" ask any "$(described_payload 'psql -c "$(cat change.sql)"' "d")"
+expect_beside "a database write run inside a substitution is still asked about" ask any "$(described_payload 'echo "$(psql -c "delete from runs")"' "d")"
+# The escape the hook looks for is the reader's own, read from the reader: its cleaning must begin
+# by handing back, unchanged, a payload that does not hold it.
+clean_line() { sed -n "${1}p" <<< "$(sed -n '/^ps_clean_payload() {/,/^}/p' "$DIR/lib/push-scope.sh")"; }
+reader_escape="$(clean_line 4 | sed -n 's/^    \(.*\)) ;;$/\1/p')"
+if [ -n "$reader_escape" ] && [ "$(clean_line 3)" = '  case "$p" in' ] && [ "$(clean_line 5)" = "    *) printf '%s' \"\$p\"; return 0 ;;" ] && [ "$(clean_line 6)" = "  esac" ]; then
+  check "the shared reader begins by handing back a payload that holds no lone surrogate escape" ok
+  grep -qxF -- "  ${reader_escape})" "$HOOK" && check "the hook loads the shared reader on the escape the reader itself looks for" ok || check "the hook loads the shared reader on the escape the reader itself looks for" "no line of the hook is the case arm ${reader_escape})"
+else
+  check "the shared reader begins by handing back a payload that holds no lone surrogate escape" "ps_clean_payload no longer begins with that case, so the hook may skip a cleaning: $(clean_line 3) / $(clean_line 4) / $(clean_line 5)"
+fi
+
+# A reader whose read_crudely() fails has not read every command, so the call is taken as one it
+# may have left a command out of (claude-config#4507), as lib/agent-overrides.py takes it.
+IFS= read -r -d '' failed_read_prog <<'PY' || true
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("db_write_calls_shared", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+class Failing:
+    def read_crudely(self, s, cwd=""):
+        raise RuntimeError("stand in")
+try:
+    print(m.read_crudely("psql -c 'select 1'", Failing(), ""))
+except Exception as e:
+    print("raised " + type(e).__name__)
+PY
+failed_read="$(python3 -I -B -c "$failed_read_prog" "$DIR/lib/db-write-calls.py" </dev/null)"
+[ "$failed_read" = True ] && check "a reader whose read_crudely() fails counts as one that may leave a command out" ok || check "a reader whose read_crudely() fails counts as one that may leave a command out" "got $failed_read"
 
 # --- one Apply covers one migration (claude-config#2763) -----------------------------------------
 # Applying one migration through /db-apply was a dry run, a push and a read back, each asked about
@@ -841,10 +948,11 @@ printf '{"type": "user", "sessionId": "s1", "message": {"role": "user", "content
 GOOD_T="$APPLY/apply.jsonl"
 transcript "$GOOD_T" s1 "$MIG" "$(sha_of "$MIG")" exampleprojectref000 Apply
 both() {  # both <label> <want read hook> <want this hook> <payload>
-  local a b
+  local a b out
   a="$(decision "$(run "$READ_HOOK" "$EMPTY_HOME" "$4")")"
-  b="$(decision "$(run "$HOOK" "$EMPTY_HOME" "$4")")"
-  [ "$a|$b" = "$2 rc=0|$3 rc=0" ] && check "$1" ok || check "$1" "wanted read hook $2, this hook $3; got read hook $a, this hook $b"
+  out="$(run "$HOOK" "$EMPTY_HOME" "$4")"
+  b="$(decision "$out")"
+  [ "$a|$b" = "$2 rc=0|$3 rc=0" ] && check "$1" ok || check "$1" "wanted read hook $2, this hook $3; got read hook $a, this hook $b, saying: $(field "$out" reason | cut -c1-400)"
 }
 PUSH='supabase db push --linked --yes'
 
@@ -903,6 +1011,51 @@ else
   [ "$(decision "$out")" = "ask rc=0" ] && check "with no node, a push after a readable Apply is asked about, not refused" ok || check "with no node, a push after a readable Apply is asked about, not refused" "got: $(decision "$out")"
   case "$(field "$out" reason)" in *"could not be checked"*"node is not on PATH"*) check "and the question says the check could not run for want of node" ok ;; *) check "and the question says the check could not run for want of node" "reason: $(field "$out" reason | cut -c1-500)" ;; esac
 fi
+# The picker check's limit. The slow node below is made, by this test, to answer only after the
+# hook's own limit (PICKER_CHECK_SECONDS, which the code sets). For the run without the setting, a
+# node that never answers stands in for the slow one, so that case costs the limit and no more.
+REAL_NODE="$(command -v node)"
+if [ -z "$REAL_NODE" ]; then
+  echo "NOT MEASURED: no node on PATH, so the picker check's limit cannot be held here"
+else
+  SLOWNODE="$APPLY/slow-node"; HANGNODE="$APPLY/hang-node"; mkdir -p "$SLOWNODE" "$HANGNODE"
+  printf '#!/bin/sh\nsleep 4\nexec %s "$@"\n' "$(printf '%q' "$REAL_NODE")" > "$SLOWNODE/node"
+  printf '#!/bin/sh\nexec sleep 60\n' > "$HANGNODE/node"
+  chmod +x "$SLOWNODE/node" "$HANGNODE/node"
+  out="$(PATH="$SLOWNODE:$PATH" run "$HOOK" "$EMPTY_HOME" "$(apply_payload "$PUSH" "$PROJ" s1 "$GOOD_T")")"
+  [ "$(decision "$out")" = "allow rc=0" ] && check "#5043 a picker check slower than the hook's 3 seconds is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it" ok \
+    || check "#5043 a picker check slower than the hook's 3 seconds is waited for when DB_APPLY_PICKER_CHECK_SECONDS allows it" "got: $(decision "$out"), saying: $(field "$out" reason | cut -c1-400)"
+  out="$(unset DB_APPLY_PICKER_CHECK_SECONDS; PATH="$HANGNODE:$PATH" run "$HOOK" "$EMPTY_HOME" "$(apply_payload "$PUSH" "$PROJ" s1 "$GOOD_T")")"
+  case "$(decision "$out")|$(field "$out" reason)" in
+    "ask rc=0|"*"could not be checked"*"did not answer in 3.0 seconds"*) check "#5043 without the setting, a picker check that does not answer is stopped at 3 seconds and the push asked about" ok ;;
+    *) check "#5043 without the setting, a picker check that does not answer is stopped at 3 seconds and the push asked about" "got: $(decision "$out"), saying: $(field "$out" reason | cut -c1-400)" ;;
+  esac
+fi
+# What the hook makes of each value of the setting: a positive number is the limit, and anything
+# else, an empty value, a word, zero, a negative, a value that is not finite, is the hook's own 3.
+limits="$(python3 -I -B - "$DIR/lib/db-apply-approval.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("db_apply_approval_limit", sys.argv[1])
+ap = importlib.util.module_from_spec(spec)
+try:
+    spec.loader.exec_module(ap)
+except Exception as e:
+    print("lib/db-apply-approval.py did not load: " + type(e).__name__); sys.exit()
+out = []
+for v in (None, "", "abc", "0", "-2", "nan", "inf", "-inf", "1e999", "7.5", " 9 "):
+    os.environ.pop("DB_APPLY_PICKER_CHECK_SECONDS", None)
+    if v is not None:
+        os.environ["DB_APPLY_PICKER_CHECK_SECONDS"] = v
+    try:
+        out.append("[%s]=%g" % (v, ap.picker_check_seconds()))
+    except Exception as e:
+        out.append("[%s]=raised %s" % (v, type(e).__name__))
+print(" ".join(out))
+PY
+)"
+check_limits_want="[None]=3 []=3 [abc]=3 [0]=3 [-2]=3 [nan]=3 [inf]=3 [-inf]=3 [1e999]=3 [7.5]=7.5 [ 9 ]=9"
+[ "$limits" = "$check_limits_want" ] && check "#5043 only a positive finite DB_APPLY_PICKER_CHECK_SECONDS changes the picker check's limit" ok \
+  || check "#5043 only a positive finite DB_APPLY_PICKER_CHECK_SECONDS changes the picker check's limit" "got: ${limits:0:500}"
 both "a push with --include-seed is asked about" none ask "$(apply_payload "supabase db push --linked --yes --include-seed" "$PROJ" s1 "$GOOD_T")"
 both "a push with --db-url is asked about" none ask "$(apply_payload 'supabase db push --yes --db-url postgresql://x' "$PROJ" s1 "$GOOD_T")"
 both "a push chained to another command is asked about" none ask "$(apply_payload "$PUSH && rm -f note.txt" "$PROJ" s1 "$GOOD_T")"
@@ -1196,6 +1349,25 @@ shell_list "a commit that could add a new list in a subfolder is asked about" as
 rm -rf "$TESTP/app"
 shell_list "a commit naming a checkout held in a variable is asked about" ask 'git -C "$REPO" commit -m x'
 shell_list "a commit outside any checkout passes" none 'git commit -m x' "$APPLY"
+# A git folder or work tree the command sets, or adds to with +=, points git at a checkout this hook
+# does not read, so the commit is asked about wherever it is typed (claude-config#4873).
+shell_list "a commit with GIT_DIR set before git is asked about" ask "GIT_DIR=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_DIR added to with += before git is asked about" ask "GIT_DIR+=$TESTP/.git git commit -m x" "$APPLY"
+shell_list "a commit with GIT_WORK_TREE added to with += behind another setting is asked about" ask "X4873=1 GIT_WORK_TREE+=$TESTP git commit -m x" "$APPLY"
+# A brace behind the setting starts no command in any shell, so the setting is still read on the
+# commit it was typed in front of (claude-config#4597).
+shell_list "a commit with GIT_DIR set before a { glued to git is asked about (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x}" "$APPLY"
+shell_list "and one whose { is never closed (#4597)" ask "GIT_DIR=$TESTP/.git {git commit -m x" "$APPLY"
+shell_list "and one in a string bash runs (#4597)" ask "bash -c 'GIT_DIR=$TESTP/.git {git commit -m x}'" "$APPLY"
+shell_list "and one whose { stands alone (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x }" "$APPLY"
+shell_list "and one whose { stands alone with a ; before the } (#4597)" ask "GIT_DIR=$TESTP/.git { git commit -m x; }" "$APPLY"
+shell_list "control: a commit behind a { with no setting, outside any checkout, passes (#4597)" none "{git commit -m x}" "$APPLY"
+# Behind a setting that is the test of a loop, zsh opens the body at the brace and runs what is in
+# it, so a command in that body is asked about as a command of its own.
+expect_bash "#4597 a psql -c update in a body zsh opens behind a setting is asked about" ask "while A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a setting that ends the loop's test" ask "while true; A=1 { { true } always { $PSQL_UPDATE } ; break }"
+expect_bash "#4597 and one behind a later brace of a command with a brace behind its setting" ask "A=1 { true } always { $PSQL_UPDATE }"
+shell_list "control: a commit with GIT_DIR set in the test of a loop is still asked about (#4597)" ask "while GIT_DIR=$TESTP/.git {git commit -m x}; do break; done" "$APPLY"
 FRESH="$APPLY/fresh"; mkdir -p "$FRESH/.claude"; git -C "$FRESH" init -q
 printf 'liveprojectref000009\n' > "$FRESH/.claude/supabase-test-projects"; git -C "$FRESH" add -f .claude/supabase-test-projects
 shell_list "a first commit of a list holding a ref is asked about" ask 'git commit -m first' "$FRESH"
@@ -1251,7 +1423,7 @@ PY
 case "$limits" in *"git could not be run (TimeoutExpired)"*) check "a git outlasting its limit is asked about, saying it timed out (#2989)" ok ;; *) check "a git outlasting its limit is asked about, saying it timed out (#2989)" "got: $limits" ;; esac
 case "$limits" in *"git took longer than 0 seconds"*) check "a check past its whole budget is asked about, saying so (#2989)" ok ;; *) check "a check past its whole budget is asked about, saying so (#2989)" "got: $limits" ;; esac
 rm -rf "$WORK/part"; mkdir -p "$WORK/part/hooks"
-cp "$HOOK" "$WORK/part/hooks/"; cp -R "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-apply-approval.py"
+cp "$HOOK" "$WORK/part/hooks/"; cp -RL "$DIR/lib" "$WORK/part/hooks/lib"; rm -f "$WORK/part/hooks/lib/db-apply-approval.py"
 r="$(run "$WORK/part/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(apply_payload 'git commit -m x' "$TESTP" s1 "$NONE_T")")"
 case "$(decision "$r")|$(field "$r" reason)" in
   "ask rc=0|"*db-apply-approval.py*2989*) check "with lib/db-apply-approval.py missing, a commit is asked about, naming the file (#2989)" ok ;;
@@ -1280,6 +1452,61 @@ if ! npp_reaches_python3 "$NOPY"; then
   case "$(decision "$r")|$(field "$r" reason)" in
     "ask rc=0|"*"before this commit"*"python3 is not on PATH"*) check "with no python3, a commit is asked about, naming python3 (#3023)" ok ;;
     *) check "with no python3, a commit is asked about, naming python3 (#3023)" "$(decision "$r") $(field "$r" reason)" ;;
+  esac
+fi
+
+# A client's name cut by a quote or a backslash (claude-config#5179). The shells take the quoting
+# out and run the client, and the name so written holds none of the screen's words whole
+# (`ps\ql`), or holds one and is no client's name to the classifier (`"p"sql`). It is asked about
+# as the plain name is, and a command that cuts a word and names no client is passed.
+cut_asked() {  # cut_asked <name> <command> <words the question holds>
+  r="$(run "$HOOK" "$EMPTY_HOME" "$(bash_payload "$2")")"
+  case "$(decision "$r")|$(field "$r" reason)" in
+    "ask rc=0|"*"$3"*) check "#5179 $1 is asked about" ok ;;
+    *) check "#5179 $1 is asked about" "$(decision "$r") $(field "$r" reason)" ;;
+  esac
+}
+cut_passed() {  # cut_passed <name> <command>
+  r="$(run "$HOOK" "$EMPTY_HOME" "$(bash_payload "$2")")"
+  [ "$(decision "$r")" = "none rc=0" ] && check "#5179 $1 is passed" ok || check "#5179 $1 is passed" "$(decision "$r") $(field "$r" reason)"
+}
+cut_asked "a delete by psql written with a backslash in front of its s" "p\\sql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with a backslash that leaves no screen word" "ps\\ql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with a quoted letter" "\"p\"sql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a delete by psql written with an empty pair of quotes" "ps''ql -c 'delete from t'" "psql is not provably read only"
+cut_asked "a client this hook does not read, written with a quoted piece" "mon'go'sh --eval x" "mongosh is a database client"
+cut_passed "a select by psql written with a quoted letter" "\"p\"sql -c 'select 1'"
+cut_passed "a command that cuts a word and names no client" "echo 'a'b && ls -la"
+cut_passed "control: a command holding quotes that cut no word" "echo 'go' sh"
+# With python3 failing or missing nothing can take the quoting out, so a Bash call that cuts a
+# word is asked about, saying so, and one that cuts none is passed as before.
+r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$(bash_payload "ps\\ql -c 'delete from t'")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"before this command"*"classifier (python3) failed"*"a quote or a backslash inside it"*5179*) check "#5179 with python3 failing, a command that cuts a word is asked about, saying why" ok ;;
+  *) check "#5179 with python3 failing, a command that cuts a word is asked about, saying why" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+r="$(PATH="$PYFAIL:$PATH" run "$HOOK" "$EMPTY_HOME" "$(bash_payload "echo 'go' sh")")"
+[ "$(decision "$r")" = "none rc=0" ] && check "#5179 control: with python3 failing, a command that cuts no word is passed" ok || check "#5179 control: with python3 failing, a command that cuts no word is passed" "$(decision "$r") $(field "$r" reason)"
+# With a reader that will not load the quoting stays on: a client named as typed is asked about
+# in the words it always was, and a command that names none as typed, where the quoting may be
+# what hides one, is asked about saying so.
+rm -rf "$WORK/cutpart"; mkdir -p "$WORK/cutpart/hooks"
+cp "$HOOK" "$WORK/cutpart/hooks/"; cp -RL "$DIR/lib" "$WORK/cutpart/hooks/lib"; printf 'def broken(:\n' > "$WORK/cutpart/hooks/lib/shell-words.py"
+r="$(run "$WORK/cutpart/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload "ps\\ql -c 'delete from t'")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"before this command"*"shell-words.py could not be loaded"*"a quote or a backslash inside it"*5179*) check "#5179 with a reader that will not load, a command that cuts a word and names no client as typed is asked about, saying why" ok ;;
+  *) check "#5179 with a reader that will not load, a command that cuts a word and names no client as typed is asked about, saying why" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+r="$(run "$WORK/cutpart/hooks/db-write-ask.sh" "$EMPTY_HOME" "$(bash_payload "psql -c 'delete from t' && echo 'a'b")")"
+case "$(decision "$r")|$(field "$r" reason)" in
+  "ask rc=0|"*"shell-words.py could not be loaded"*"names a database client, could not be read"*) check "#5179 and one naming a client as typed is asked about in the words it was before" ok ;;
+  *) check "#5179 and one naming a client as typed is asked about in the words it was before" "$(decision "$r") $(field "$r" reason)" ;;
+esac
+if ! npp_reaches_python3 "$NOPY"; then
+  r="$(run_nopy "$(bash_payload "ps\\ql -c 'delete from t'")")"
+  case "$(decision "$r")|$(field "$r" reason)" in
+    "ask rc=0|"*"before this command"*"python3 is not on PATH"*"a quote or a backslash inside it"*5179*) check "#5179 with no python3, a command that cuts a word is asked about, naming python3" ok ;;
+    *) check "#5179 with no python3, a command that cuts a word is asked about, naming python3" "$(decision "$r") $(field "$r" reason)" ;;
   esac
 fi
 
@@ -1355,6 +1582,14 @@ both "a heredoc query piped into python that opens a file is asked about" none a
 both "a query of a file no heredoc in the command wrote is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eight.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f '"$APPLY"$'/readback.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc query sent to the background is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/nine.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/nine.sql &')" "$PROJ" s1 "$NONE_T")"
 both "a folder held in a substitution is asked about" none ask "$(apply_payload "$(scripted $'D=$(mktemp -d); cat > "$D/ten.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$D/ten.sql"')" "$PROJ" s1 "$NONE_T")"
+# A name added to with += holds another value than the one this reading keeps for it, so the file
+# the run reads is not the one the heredoc wrote (claude-config#4873).
+printf 'delete from runs;\n' > "$NOTES/thirtyx.sql"
+both "control: a file named through a variable the command sets is approved" allow none "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
+both "#4873 a file named through a variable added to with += is asked about" none ask "$(apply_payload "$(scripted $'d=@NOTES@/thirty; cat > "$d.sql" <<EOF\nselect 1;\nEOF\nd+=x\nsupabase db query --linked -f "$d.sql"')" "$PROJ" s1 "$NONE_T")"
+both "#5861 a heredoc query after zsh's own path is set is asked about" none ask "$(apply_payload "$(scripted $'path=/tmp/x; cat > @NOTES@/thirtyone.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/thirtyone.sql')" "$PROJ" s1 "$NONE_T")"
+both "#5861 a heredoc query in a loop over zsh's own path is asked about" none ask "$(apply_payload "$(scripted $'for path in /tmp/x; do cat > @NOTES@/thirtytwo.sql <<EOF\nselect 1;\nEOF\ndone\nsupabase db query --linked -f @NOTES@/thirtytwo.sql')" "$PROJ" s1 "$NONE_T")"
+both "control: the same loop over a plain name is approved" allow none "$(apply_payload "$(scripted $'for part in x; do cat > @NOTES@/thirtytwo.sql <<EOF\nselect 1;\nEOF\ndone\nsupabase db query --linked -f @NOTES@/thirtytwo.sql')" "$PROJ" s1 "$NONE_T")"
 printf 'delete from runs;\n' > "$NOTES/eleven.sql"
 both "a file already holding a write, which a failed heredoc would leave, is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/eleven.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/eleven.sql')" "$PROJ" s1 "$NONE_T")"
 both "a heredoc write to a file no query reads is asked about" none ask "$(apply_payload "$(scripted $'cat > @NOTES@/never-read.sql <<EOF\nselect 2;\nEOF\ncat > @NOTES@/thirteen.sql <<EOF\nselect 1;\nEOF\nsupabase db query --linked -f @NOTES@/thirteen.sql')" "$PROJ" s1 "$NONE_T")"

@@ -23,6 +23,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$DIR/pr-merge-quiz.sh"
 
 pass=0
@@ -70,6 +71,13 @@ export FAKE_PR_JSON="$FIXTURE/pr.json"
 # other Mac within seconds and a counter that ticks on every merge is not config.
 export CLAUDE_QUIZ_VERDICT_DIR="$FIXTURE/verdicts"
 
+# The label gate's deadline runs on a clock the suite fixes, so a row that is not about that deadline
+# decides on what gh answered, never on how busy the Mac is (claude-config#5293). The hook honours
+# the clock only with HOOK_TESTS_RUNNING=1, which run-all-tests.sh exports and a run of this file on
+# its own needs as well. The rows about the deadline itself drop it and run on the real clock.
+export HOOK_TESTS_RUNNING=1
+export QUIZ_LABEL_NOW=0
+
 verdicts() { cat "$CLAUDE_QUIZ_VERDICT_DIR/counts" 2>/dev/null; }
 forget_verdicts() { rm -rf "$CLAUDE_QUIZ_VERDICT_DIR"; }
 count_of() {  # $1 = verdict name
@@ -86,6 +94,15 @@ saw() {  # $1 = verdict name, $2 = expected count, $3 = what
 # pipeline reports a failure that never happened (L183).
 holds() {  # $1 = the text, $2 = a LITERAL needle
   case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
+# Appended to a row's failure: the verdicts the gate recorded during that row, so a fire nobody
+# wanted names its cause (label-timeout, no-answer, unreadable and the rest) where a bare "got fire"
+# cannot tell a slow Mac from a wrong decision.
+gate_said() {  # $1 = the verdict store's counts before the row ran
+  verdicts | BEFORE="$1" awk '
+    BEGIN { n = split(ENVIRON["BEFORE"], l, "\n"); for (i = 1; i <= n; i++) { split(l[i], f, " "); was[f[1]] = f[2] } }
+    $1 != "started" && $1 != "fired_since_quiet" && $1 != "warned" && $2 != was[$1] { s = s (s == "" ? "" : ", ") $1 }
+    END { if (s != "") printf "; the gate recorded %s", s }'
 }
 
 reason_of() {  # $1 = command ; prints the emitted reason
@@ -107,7 +124,8 @@ no_record
 # Builds a PostToolUse payload, pipes it to the hook, and checks stdout for a decision:block.
 run() {
   local desc="$1" want="$2" command="$3" envassign="${4:-}"
-  local payload out fired
+  local payload out fired before
+  before="$(verdicts)"
   payload="$(python3 -c '
 import json, sys
 print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
@@ -128,7 +146,7 @@ print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
     pass=$((pass+1))
   else
     fail=$((fail+1))
-    echo "FAIL: $desc (wanted $want, got $fired)"
+    echo "FAIL: $desc (wanted $want, got $fired$(gate_said "$before"))"
   fi
 }
 
@@ -481,6 +499,15 @@ out="$(opted_out_line "cd $FIXTURE/other && $MERGE_CMD 42" "$FIXTURE/repo")"
 if holds "$out" '"block"'; then pass=$((pass+1)); else
   fail=$((fail+1)); echo "FAIL: a cd into a repo without the marker was treated as opted out"; fi
 
+# A merge behind a cd nothing can read ran in no repository this hook can name, so the marker of
+# the session's repository does not speak for it (claude-config#5151).
+out="$(opted_out_line "cd \"\$GONE_5151\" && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a variable was treated as opted out by the session's repository"; fi
+out="$(opted_out_line "cd $FIXTURE/no-such-folder && $MERGE_CMD 42" "$FIXTURE/repo")"
+if holds "$out" '"block"'; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 a merge behind a cd to a folder that is not there was treated as opted out by the session's repository"; fi
+
 # The control: the same record with the marker gone quizzes, so the skips above are the
 # marker and not a fixture that never fires.
 rm -f "$FIXTURE/repo/.no-pr-quiz"
@@ -663,6 +690,8 @@ case "$*" in
   *"auth status"*) printf 'Logged in to github.com account danwright32 (keyring)\n' ;;
   *"auth token -u "*) printf 'tok\n' ;;
   *"pr view"*)
+    # A gh answering late, as it does on a Mac at load 30 and more, set by a row that wants one.
+    [ -n "${GH_PR_VIEW_DELAY:-}" ] && sleep "$GH_PR_VIEW_DELAY"
     f="$GH_FIXTURE/prs/$(printf '%s' "$repo" | tr / _)"
     if [ -f "$f" ]; then cat "$f"; exit 0; fi
     echo "GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)" >&2
@@ -678,7 +707,8 @@ pair_record() {  # $1 = owner/name, $2 = a JSON labels array
     > "$PAIR/prs/$(printf '%s' "$1" | tr / _)"
 }
 pair_run() {  # $1 = description, $2 = fire | skip, $3 = command
-  local out fired
+  local out fired before
+  before="$(verdicts)"
   : > "$GH_CALL_LOG"
   out="$(python3 -c '
 import json, sys
@@ -692,7 +722,7 @@ print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
     fired="skip"
   fi
   if [ "$fired" = "$2" ]; then pass=$((pass+1)); else
-    fail=$((fail+1)); echo "FAIL: $1 (wanted $2, got $fired)"; fi
+    fail=$((fail+1)); echo "FAIL: $1 (wanted $2, got $fired$(gate_said "$before"))"; fi
 }
 pair_asked_about() {  # $1 = a literal the gh call log must hold
   case "$(cat "$GH_CALL_LOG")" in *"$1"*) return 0 ;; *) return 1 ;; esac
@@ -751,6 +781,18 @@ if holds "$two_out" "#7 in other/repo" && holds "$two_out" "#7 in acme/widget"; 
 # Both quiet: nothing user facing in either, so the quiz is silenced as for one merge.
 pair_record acme/widget '[{"name":"changelog/none"}]'
 pair_run "two quiet merges are silenced together" skip "$TWO"
+# The same row with both answers arriving after the gate's deadline, as they do on a busy Mac: on
+# the suite's fixed clock the gate waits for them, so the row decides on the labels and never on
+# how loaded the Mac is (claude-config#5293).
+forget_verdicts
+GH_PR_VIEW_DELAY=2 QUIZ_LABEL_DEADLINE_SECONDS=1 pair_run "two quiet merges answered after the deadline are still silenced on the suite's clock" skip "$TWO"
+saw label-timeout 0 "two quiet merges answered after the deadline on the suite's clock"
+# Outside a test run the fixed clock is ignored, so a stray QUIZ_LABEL_NOW can never take the
+# deadline away from a real merge: the late answers are cut and the quiz fires.
+forget_verdicts
+HOOK_TESTS_RUNNING= GH_PR_VIEW_DELAY=2 QUIZ_LABEL_DEADLINE_SECONDS=1 pair_run "outside a test run the fixed clock is ignored and late answers still fire" fire "$TWO"
+saw label-timeout 1 "late answers outside a test run"
+forget_verdicts
 # One merge in a repository that opted out does not opt the other one out.
 mkdir -p "$PAIR/quiet"
 ( cd "$PAIR/quiet" && git init -q && git remote add origin "https://github.com/other/repo.git" )
@@ -763,6 +805,18 @@ printf 'no quiz here\n' > "$PAIR/repo/.no-pr-quiz"
 pair_run "both merges in opted out repositories skip" skip \
   "cd $PAIR/quiet && SKIP_PR_REVIEW=1 $MERGE_CMD 7 --squash; cd $PAIR/repo && $MERGE_CMD 7 --squash"
 rm -f "$PAIR/repo/.no-pr-quiz"
+# A merge behind a cd nothing could read is listed as that beside the others, never as a pull
+# request of the session's repository, which is acme/widget here (claude-config#5151).
+forget_verdicts
+unplaced_two="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))
+' "SKIP_PR_REVIEW=1 cd \"\$GONE_5151\" && $MERGE_CMD 7 --squash; $MERGE_CMD 7 --repo other/repo --squash" "$PAIR/repo" \
+  | ( cd "$PAIR/repo" && env "PATH=$PAIR/bin:$PATH" "$HOOK" ) 2>/dev/null)"
+if holds "$unplaced_two" "#7 in a folder that could not be read before the command ran" && holds "$unplaced_two" "#7 in other/repo"; then pass=$((pass+1)); else
+  fail=$((fail+1)); echo "FAIL: #5151 the list of merges does not name the one behind a cd to a variable as in a folder that could not be read: $unplaced_two"; fi
+if holds "$unplaced_two" "#7 in acme/widget"; then
+  fail=$((fail+1)); echo "FAIL: #5151 the list of merges names the one behind a cd to a variable as the session's repository's: $unplaced_two"; else pass=$((pass+1)); fi
 forget_verdicts
 rm -rf "$PAIR"
 unset GH_FIXTURE GH_CALL_LOG
@@ -785,14 +839,38 @@ esac
 SH
 chmod +x "$SLOW/gh"
 slow_payload="$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":"gh pr merge 42 --squash"},"cwd":sys.argv[1]}))' "$FIXTURE/repo")"
-t0=$SECONDS
-slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
-took=$((SECONDS - t0))
+wall_begin quiz-label-deadline
+# On the real clock, without the suite's fixed one, since the deadline is what this row is about.
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
+wall_within 4 15; took_rc=$?
 if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: a label read past its deadline still fires the quiz (got: ${slow_out:0:200})"; fi
-if [ "$took" -lt 10 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout (took ${took}s)"; fi
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the hook answered inside the harness's 15 second timeout ($WALL_SAID)"; fi
 if holds "$slow_out" 'could not be read in time'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the quiz says the label could not be read in time"; fi
 saw label-timeout 1 "a label read past its deadline"
 saw started 1 "a hook run that reached the label gate"
+forget_verdicts
+NO_GROUP="$FIXTURE/hook-no-own-group"; mkdir -p "$NO_GROUP"
+cp "$HOOK" "$NO_GROUP/"; cp -RL "$DIR/lib" "$NO_GROUP/lib"; rm -f "$NO_GROUP/lib/own-group.sh"
+wall_begin quiz-no-own-group
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$NO_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
+wall_within 2 30; took_rc=$?
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, the hook answers without waiting on the label read ($WALL_SAID)"; fi
+if holds "$slow_out" 'PR MERGE QUIZ DID NOT RUN: pr-merge-quiz.sh could not load lib/own-group.sh'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with lib/own-group.sh missing, the hook says it did not run, naming the library, as for its other libraries (got: ${slow_out:0:200})"; fi
+saw started 0 "#5163 a hook run with lib/own-group.sh missing, which stops before the label gate"
+forget_verdicts
+REFUSED_GROUP="$FIXTURE/hook-own-group-refused"; mkdir -p "$REFUSED_GROUP"
+cp "$HOOK" "$REFUSED_GROUP/"; cp -RL "$DIR/lib" "$REFUSED_GROUP/lib"
+printf '%s\n' 'eval "og__real_$(declare -f og_start)"' \
+  "og_start() { shift; og__real_og_start '$FIXTURE/no-such-folder/said' \"\$@\"; local rc=\$?; echo \"\$rc\" > '$FIXTURE/og-refused.rc'; return \$rc; }" >> "$REFUSED_GROUP/lib/own-group.sh"
+rm -f "$FIXTURE/og-refused.rc"
+wall_begin quiz-own-group-refused
+slow_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$SLOW:$PATH" QUIZ_LABEL_DEADLINE_SECONDS=1 "$REFUSED_GROUP/pr-merge-quiz.sh" ) 2>/dev/null)"
+wall_within 3 30; took_rc=$?
+if [ "$took_rc" = 0 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 with og_start refused (no file for what bash says), a label read past its deadline is still cut at it ($WALL_SAID)"; fi
+if holds "$slow_out" '"decision":"block"'; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 and with og_start refused the quiz still fires (got: ${slow_out:0:200})"; fi
+saw label-timeout 1 "#5163 a label read past its deadline with og_start refused"
+refused_rc="$(cat "$FIXTURE/og-refused.rc" 2>/dev/null)"
+if [ "$refused_rc" = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #5163 the row's og_start reached the library's own og_start and was refused by it, exit 1 (got '${refused_rc:-no exit recorded}')"; fi
 # A gate past its deadline is stopped outright and reaped before the hook says anything (#1989). It
 # was asked to stop with TERM and left: a gh ignoring TERM went on running after the hook had
 # answered, and the gate, never waited for on that path, could exit while the hook was printing its
@@ -807,7 +885,7 @@ esac
 SH
 chmod +x "$STUBBORN/gh"
 rm -f "$FIXTURE/stubborn.pid"
-stubborn_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env "PATH=$STUBBORN:$PATH" STUBBORN_PID_FILE="$FIXTURE/stubborn.pid" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
+stubborn_out="$(printf '%s' "$slow_payload" | ( cd "$FIXTURE/repo" && env -u QUIZ_LABEL_NOW "PATH=$STUBBORN:$PATH" STUBBORN_PID_FILE="$FIXTURE/stubborn.pid" QUIZ_LABEL_DEADLINE_SECONDS=1 "$HOOK" ) 2>/dev/null)"
 stubborn_pid="$(cat "$FIXTURE/stubborn.pid" 2>/dev/null)"
 stubborn_left=""
 # Waited on with the one ceiling only a hang reaches (lib/hang-wait.sh), never a judgement of speed;
@@ -935,13 +1013,14 @@ export CLAUDE_SESSION_REGISTRY_DIR="$FIXTURE/registry"
 SID_H="5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d"
 SID_H2="6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e"
 held_file() { printf '%s/held/%s' "$CLAUDE_QUIZ_VERDICT_DIR" "$1"; }
-# $1 = session id ("" for none), $2 = bg|rib|fg ; prints the PostToolUse output for gh pr merge 42
+# $1 = session id ("" for none), $2 = bg|rib|fg, $3 = the command, or gh pr merge 42 --squash ;
+# prints the PostToolUse output for it
 post_merge() {
   python3 -c '
 import json, sys
 sid, how = sys.argv[2], sys.argv[3]
 resp = {"stdout": "", "stderr": "", "interrupted": False, "isImage": False, "noOutputExpected": False}
-inp = {"command": "gh pr merge 42 --squash"}
+inp = {"command": sys.argv[4]}
 if how == "bg":
     resp.update({"backgroundTaskId": "b1y5zlrqd", "timedOutAfterMs": 600000})
 elif how == "rib":
@@ -953,7 +1032,7 @@ d = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": inp, "
 if sid:
     d["session_id"] = sid
 print(json.dumps(d))
-' "$FIXTURE/repo" "$1" "$2" | ( cd "$FIXTURE/repo" && env "PATH=$FIXTURE/bin:$PATH" "$HOOK" ) 2>/dev/null
+' "$FIXTURE/repo" "$1" "$2" "${3:-gh pr merge 42 --squash}" | ( cd "$FIXTURE/repo" && env "PATH=$FIXTURE/bin:$PATH" "$HOOK" ) 2>/dev/null
 }
 # $1 = session id ; prints the Stop hook's output
 turn_end() {
@@ -988,6 +1067,13 @@ holds "$out" '"block"'; check $((! $?)) "a run_in_background merge demanded the 
 out="$(post_merge "$SID_H" fg)"
 holds "$out" '"block"'; check $? "a finished foreground merge no longer quizzes (got: ${out:0:200})"
 
+# A merge behind a cd nothing could read is in no repository a release could ask GitHub about, so
+# it is quizzed now and never held under the session's repository (claude-config#5151).
+SID_H3="7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+out="$(post_merge "$SID_H3" bg 'cd "$GONE_5151" && gh pr merge 42 --squash')"
+holds "$out" '"block"'; check $? "#5151 a backgrounded merge behind a cd to a variable was held, with nothing able to release it (got: ${out:0:200})"
+[ ! -e "$(held_file "$SID_H3")" ]; check $? "#5151 a backgrounded merge behind a cd to a variable was recorded as held: $(cat "$(held_file "$SID_H3")" 2>/dev/null | cut -c1-300)"
+
 # With no session id the hold cannot be kept, so the quiz fires (fails open) but says the merge was
 # still running, so Claude waits for its output before Step 1.
 out="$(post_merge "" bg)"
@@ -1019,6 +1105,8 @@ out="$(turn_end "$SID_H")"
 holds "$out" '"block"'; check $? "a backgrounded merge that later merged was never quizzed (got: ${out:0:200})"
 reason="$(printf '%s' "$out" | jq -r '.reason // ""' 2>/dev/null)"
 holds "$reason" "comprehension quiz"; check $? "the released block is not the quiz instruction (got: ${reason:0:200})"
+holds "$reason" 'metadata {"source": "merge-quiz"}'; check $? "the quiz does not name the source its pickers are asked under, so picker manners refuses each question"
+grep -q "^  'merge-quiz',$" "$DIR/../mods/picker-manners/hooks/pickers.ts"; check $? "picker manners does not list the source the merge quiz asks under"
 holds "$reason" "#42"; check $? "the released quiz does not name the merged pull request (got: ${reason:0:200})"
 [ ! -s "$(held_file "$SID_H")" ]; check $? "a released hold was kept, so it would quiz again"
 saw started $((started_before + 1)) "a released merge goes through the label gate"

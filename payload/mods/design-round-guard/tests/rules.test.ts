@@ -117,13 +117,23 @@ import {
   runsAfter,
   holdsAsFile,
   restoredSaid,
+  checksRespelled,
+  subscriptIsLive,
+  respelledChecks,
+  respellWay,
+  TRY_FIRST,
+  checksSyntax,
+  onlyChecksSyntax,
   scriptOf,
+  staysQuiet,
+  syntaxChecksStay,
   scriptPath,
   neverSetVariable,
   scriptNeverSet,
   heredocFile,
   importedFiles,
   scriptsRunIn,
+  ADDED_TEXT_MAX,
   type ScriptIo,
   MODULES_MAX,
 } from '../hooks/rules.ts'
@@ -1413,6 +1423,17 @@ test("#1823, #2845: a notification's title reaching terminal-notifier through a 
   const later = NOTIFY_TSX.replace('{ timeoutMs: 10_000 }', '{ timeoutMs: 20_000 }')
   expect(modHookDrawingUntouched([], 'register.tsx', NOTIFY_TSX, later)).toBe(true)
   expect(messageWords([], 'register.tsx', NOTIFY_TSX, later)).toBe(undefined)
+})
+
+// The title goes through a promise, so only the senders found by walking out from notify, two calls
+// deep to askLater, reach these words; the values followed do not.
+test('#4916: a promised title handed to a function that sends through two others (askLater, to notifySoon, to notify) is wording', () => {
+  const stuck = NOTIFY_TSX.replace('export const register', [
+    "const askLater = ($: EngineInterface, title: () => Promise<string>) => notifySoon($, title, 'later')",
+    "const stuck = ($: EngineInterface) => askLater($, async () => 'the card is stuck')",
+    'export const register',
+  ].join('\n'))
+  expect(messageWords([], 'register.tsx', stuck, stuck.replace('the card is stuck', 'the card is still stuck'))).toBe('the card is still stuck')
 })
 
 test('#1823: an edit naming the card that changes what is drawn is still held', () => {
@@ -2738,8 +2759,11 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
+  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
+  // one read: the same text again would time the kept reading, not the reading.
+  let timings = 0
   const timed = (n: number) => {
-    const before = file(n)
+    const before = `// timing ${++timings}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
     const start = performance.now()
     expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
@@ -2763,13 +2787,16 @@ test('#2223: four times as much mod hook code takes under six times as long to r
 // guard itself passes on its tool and input alone. The catch now answers those as the hook would, and
 // still refuses every call the guard would have to read to judge.
 const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
-// Since #2727 said to have timed out and to be no refusal, so it is told apart from one that repeats.
-const HELD_WEDGED = `Blocked: the design round guard could not check this call because it timed out (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+// Since #2727 said to be no refusal, so it is told apart from one that repeats. Since #4591 it says
+// the hooks worker was restarted, which any mod's hook can cause, and never that this guard timed out.
+const HELD_WEDGED = `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${WEDGED}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
 // #2727: only a timeout is said to be one; every other failure keeps its words and says nothing of
 // timing out, since the guard measured no such thing (L11).
-test('#2727: a failure that timed out says so and that it is no refusal; any other failure does not', () => {
-  for (const why of [WEDGED, 'the hook timed out after 1000ms'])
-    expect([why, cannotCheck(why).includes('timed out'), cannotCheck(why).includes('This is not a refusal')]).toEqual([why, true, true])
+test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says that and never that the guard timed out, and both say it is no refusal; any other failure does not', () => {
+  const timedOut = 'the hook timed out after 1000ms'
+  expect(cannotCheck(timedOut)).toBe(`Blocked: the design round guard could not check this call because it timed out (${timedOut}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`)
+  expect(cannotCheck(WEDGED)).toBe(HELD_WEDGED)
+  expect(HELD_WEDGED.replace(WEDGED, '')).not.toMatch(/timed out|timing out|out of time/)
   // Nor a failure that only names something holding the word (lessons review of 68267d7).
   for (const why of ['EACCES: /w/locked', 'mod-kit: the branch reader failed', 'unknown failure', 'EACCES: /w/timeout/page.tsx', "the hook 'heartbeat' threw: x is undefined"])
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
@@ -2778,10 +2805,15 @@ test('#2727: a failure that timed out says so and that it is no refusal; any oth
 // #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
 // every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
 // s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged by growth between two sizes, the median of seven rounds as #2223's test is (#2790): four
-// times the text took about sixteen times as long; in step with size it is about four. And what it
+// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
+// same work and take about as long as each other, and a busy machine stretches both alike. Each
+// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
+// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
+// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
+// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
+// reading happened inside the pattern engine, which reports nothing a test can count. And what it
 // finds is the same as the one pattern found, on text shaped every way it reads.
-test('#2948: mentionedLookFiles reads four times the text in under six times as long, and finds what the one pattern found', () => {
+test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
     "open('app/page.tsx','w') and src/app/(shop)/[...slug]/page.tsx, x.css2 y.css",
@@ -2794,21 +2826,22 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number) => {
+  const timed = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
     const start = performance.now()
-    expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
     return performance.now() - start
   }
-  timed(100)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const small = timed(1500)
-    const large = timed(6000)
-    ratios.push(large / Math.max(small, 0.05))
+  timed(375, 16)
+  timed(6000, 1)
+  let short = Infinity
+  let long = Infinity
+  for (let round = 0; round < 15; round++) {
+    short = Math.min(short, timed(375, 16))
+    long = Math.min(long, timed(6000, 1))
   }
-  const middle = [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  const ratio = long / Math.max(short, 0.05)
+  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
 })
 
 // #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
@@ -2817,8 +2850,8 @@ test('#2948: mentionedLookFiles reads four times the text in under six times as 
 // own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
 // program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
 // characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds,
-// as the test above is: four times the input took about sixteen times as long.
+// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
+// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''
@@ -2863,20 +2896,32 @@ test('#2948: mentionedModHookFiles reads four times a base64 run in under six ti
   }, 4000)
   expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
 })
-test('#2948: each name reader reads four times as many distinct names in under six times as long', () => {
+test('#2948: each name reader reads six thousand distinct names in one text in under three times as long as the same names in 120 texts of fifty, the fastest of fifteen rounds each', () => {
   for (const [name, read, named] of [
     ['mentionedLookFiles', mentionedLookFiles, (i: number) => `app/p${i}.css`],
     ['mentionedModHookFiles', mentionedModHookFiles, (i: number) => `mods/m/hooks/h${i}.ts`],
   ] as const) {
-    const middle = growth(n => {
-      const text = Array.from({ length: n }, (_, i) => named(i)).join(' ')
+    const names = Array.from({ length: 6000 }, (_, i) => named(i))
+    const one = [names.join(' ')]
+    const fifties = Array.from({ length: 120 }, (_, k) => names.slice(k * 50, (k + 1) * 50).join(' '))
+    const timed = (texts: readonly string[]): number => {
+      let found = 0
       const start = performance.now()
-      expect(read(text).length).toBe(n)
-      return performance.now() - start
-      // 5,000 names, not 2,000: at 2,000 a reading took a few ms, and once at load 49 on 12 cores
-      // (2026-11-15) the median ratio went over six with nothing changed.
-    }, 5000)
-    expect({ name, under: middle < 6 }).toEqual({ name, under: true })
+      for (const text of texts) found += read(text).length
+      const took = performance.now() - start
+      expect(found).toBe(names.length)
+      return took
+    }
+    timed(fifties)
+    timed(one)
+    let short = Infinity
+    let long = Infinity
+    for (let round = 0; round < 15; round++) {
+      short = Math.min(short, timed(fifties))
+      long = Math.min(long, timed(one))
+    }
+    const ratio = long / Math.max(short, 0.05)
+    expect({ name, ratio: Math.round(ratio * 10) / 10, under: ratio < 3 }).toEqual({ name, ratio: expect.any(Number), under: true })
   }
 })
 
@@ -2885,7 +2930,9 @@ test('#2948: each name reader reads four times as many distinct names in under s
 // however large the text. Every name is found exactly as one reading finds it, in the same order.
 test('#2948: namesInPieces finds what one reading finds, and pauses between pieces', async () => {
   const font = `url("data:font/woff2;base64,${base64Run(PIECE_CHARS)}")`
-  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 9 === 0 ? font : ''}`).join('\n')
+  // A font on every 400th row keeps the text near 4 MB, past eight pieces; one on every ninth made
+  // 156 MB, whose reading under load ran past the mod kit's hang ceiling (#5157).
+  const rows = Array.from({ length: 4000 }, (_, i) => `+<link href="app/p${i % 700}.css"> open('mods/m/hooks/h${i % 300}.ts') ${i % 400 === 0 ? font : ''}`).join('\n')
   const text = `${rows}\napp/page.tsx\n${font}`
   expect(text.length).toBeGreaterThan(PIECE_CHARS * 8)
   for (const read of [mentionedLookFiles, mentionedModHookFiles]) {
@@ -3138,6 +3185,72 @@ test('#3214: neverSetVariable names the variable a script word is spelled throug
     expect({ word, command, v: neverSetVariable(word, command) }).toEqual({ word, command, v: undefined })
 })
 
+test('lessons review of 6464191 (#5755): scriptsRunIn reads the filled lines in the order their words stand until they hold more than ADDED_TEXT_MAX characters in all, so a long line is read for its first loop words and no further, and a short one for every word', async () => {
+  const disk: Record<string, string> = { '/n/a.sh': 'ls\n', '/n/b.sh': 'ls\n', '/n/c.sh': 'ls\n' }
+  const io: ScriptIo = {
+    pipeline: async (command, cwd) => pipelineIn(command, cwd, '/h'),
+    writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+    stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+    read: async p => disk[p] as string,
+  }
+  const looped = 'for f in a.sh b.sh c.sh; do bash /n/$f; done; f=x'
+  const read = async (command: string) => (await scriptsRunIn(io, command, '/w', '/h')).map(r => `${r.word}${r.added ? ' added' : ''}`)
+  expect(await read(looped)).toEqual(['/n/a.sh added', '/n/b.sh added', '/n/c.sh added'])
+  const padded = (length: number) => `cat <<'EOF' > /dev/null\n${`${'x'.repeat(99)}\n`.repeat(Math.ceil((length - looped.length - 30) / 100))}EOF\n${looped}`
+  const long = padded(Math.floor(ADDED_TEXT_MAX / 2.5))
+  expect([long.length * 2 <= ADDED_TEXT_MAX, long.length * 3 > ADDED_TEXT_MAX]).toEqual([true, true])
+  expect(await read(long)).toEqual(['/n/a.sh added', '/n/b.sh added'])
+  expect(await read(padded(Math.floor(ADDED_TEXT_MAX / 3.5)))).toEqual(['/n/a.sh added', '/n/b.sh added', '/n/c.sh added'])
+})
+
+test('lessons review of 6464191 (#5755): the fillings of the command as typed are read before those of a script it runs, though the script stands first, so a long script with a loop of its own never uses up the characters the typed loop is read within', async () => {
+  const loopIn = 'for g in b.sh c.sh; do bash /n/${g}; done\n'
+  const big = `cat <<'EOF' > /dev/null\n${`${'x'.repeat(99)}\n`.repeat(Math.ceil(ADDED_TEXT_MAX / 150))}EOF\n${loopIn}`
+  expect([big.length <= ADDED_TEXT_MAX, big.length * 2 > ADDED_TEXT_MAX]).toEqual([true, true])
+  const disk: Record<string, string> = { '/n/big.sh': big, '/n/a.sh': 'ls\n', '/n/b.sh': 'ls\n', '/n/c.sh': 'ls\n' }
+  const io: ScriptIo = {
+    pipeline: async (command, cwd) => pipelineIn(command, cwd, '/h'),
+    writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+    stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+    read: async p => disk[p] as string,
+  }
+  const read = async (command: string) => (await scriptsRunIn(io, command, '/w', '/h')).map(r => `${'path' in r ? r.path : r.word}${r.added ? ' added' : ''}`)
+  expect(await read('bash /n/big.sh; for f in a.sh; do bash /n/${f}; done')).toEqual(['/n/big.sh', '/n/a.sh added', '/n/b.sh added'])
+  expect(await read('bash /n/big.sh')).toEqual(['/n/big.sh', '/n/b.sh added'])
+})
+
+test('timing of e3b13be (#5755): scriptsRunIn works out the loop words of a line once for the line, so it reads a loop as often on a line of 400 commands as on one of 100, never once more for each command the line holds', async () => {
+  const disk: Record<string, string> = { '/n/a.sh': 'ls\n' }
+  const loopReads = async (commands: number): Promise<{ reads: number; ran: string[] }> => {
+    let reads = 0
+    const io: ScriptIo = {
+      pipeline: async (command, cwd) =>
+        pipelineIn(command, cwd, '/h').map(c => {
+          if (c.words[0] !== 'for') return c
+          const words = c.words
+          return Object.defineProperty({ ...c }, 'words', {
+            enumerable: true,
+            get: () => {
+              reads++
+              return words
+            },
+          })
+        }),
+      writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+      stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+      read: async p => disk[p] as string,
+    }
+    const ran = (await scriptsRunIn(io, `${'echo one two; '.repeat(commands)}for f in a.sh; do bash /n/\${f}; done`, '/w', '/h')).map(r => `${'path' in r ? r.path : r.word}${r.added ? ' added' : ''}`)
+    return { reads, ran }
+  }
+  const few = await loopReads(100)
+  const many = await loopReads(400)
+  expect(few.ran).toEqual(['/n/a.sh added'])
+  expect(many.ran).toEqual(['/n/a.sh added'])
+  expect(few.reads).toBeGreaterThan(0)
+  expect(many.reads).toBe(few.reads)
+})
+
 test('#3214: scriptsRunIn gives a script spelled through a variable the command never sets as unread, saying which', async () => {
   const disk: Record<string, string> = { '/n/gen.py': "open('/w/app/page.tsx', 'w').write('x')\n", '/n/outer.sh': 'python3 "$TOOLS/gen.py"\n', '/n/set.sh': 'TOOLS=/n\npython3 "$TOOLS/gen.py"\n' }
   const io: ScriptIo = {
@@ -3155,10 +3268,9 @@ test('#3214: scriptsRunIn gives a script spelled through a variable the command 
   expect(await said('N=/n; python3 $N/gen.py')).toEqual(['$N/gen.py: python'])
   expect(await said('python3 /n/gen.py')).toEqual(['/n/gen.py: python'])
   expect(await said('bash /n/set.sh')).toEqual(['/n/set.sh: shell', '$TOOLS/gen.py, which /n/set.sh runs,: python'])
-  // As before, not read and not given: a variable the command sets another way, a loop's, and one a
-  // shell script the command runs never sets in its own text (a file it sources, or what runs it, may).
   expect(await said('N=$(pwd); python3 $N/gen.py')).toEqual([])
-  expect(await said('for d in /n; do python3 "$d/gen.py"; done')).toEqual([])
+  expect(await said('for d in $(ls /); do python3 "$d/gen.py"; done')).toEqual([])
+  expect(await scriptsRunIn(io, 'for d in /n; do python3 "$d/gen.py"; done', '/w', '/h')).toEqual([{ word: '/n/gen.py', path: '/n/gen.py', lang: 'python', folder: '/w', text: disk['/n/gen.py'], added: true }])
   expect(await said('bash /n/outer.sh')).toEqual(['/n/outer.sh: shell'])
 })
 
@@ -3590,6 +3702,43 @@ test('#2924: argumentUnreached finds no route to a write in a script writing onl
   // telling them apart takes a list only Dan may add to.
   expect(unreached(`${BASE_2924}mystery "$like"\n`)).toBeUndefined()
   expect(unreached(`${BASE_2924}case "$1" in a) shift ;; esac\n`)).toBeUndefined()
+})
+
+// #4332 (Dan, 2026-12-04: "1.2 Fix it in #4332"): mod-kit's reader gives a runner handed no word as a
+// run handed none. Such a run hands a script none of its words, so it is no route here: a file the
+// script sources and the guard read whole, and a module or tool it starts with nothing after it,
+// are let through as before, while one handed a word, or a sourced file the guard could not read,
+// is still held for that.
+test('#4332: argumentUnreached reads a run handed no word as handing the script none of its words', () => {
+  expect(commandWrites('source /s/lib.sh', '/s', '/h').runs?.map(r => r.args)).toEqual([[]])
+  expect(unreached('source /s/lib.sh\nprintf x > /s/notes.txt\n')).toBeUndefined()
+  expect(unreached('. /s/lib.sh\n')).toBeUndefined()
+  for (const line of ['python3 -m pytest', 'python3 -m pytest -q', 'deno fmt', 'awk -f /s/gen.awk', 'npx tsc --noEmit'])
+    expect({ line, said: unreached(`${BASE_2924}${line}\n`) }).toEqual({ line, said: undefined })
+  expect(unreached('source /s/lib.sh "$1"\n')).toBe('it hands another script its words')
+  expect(unreached(`${BASE_2924}python3 -m json.tool "$like"\n`)).toBe('it hands another script its words')
+  expect(unreached('source /s/lib.sh\n', false)).toBe('it sources /s/lib.sh, which could not be read whole')
+  expect(unreached('./gen.sh\n')).toBe('it runs ./gen.sh')
+  // A run whose words the reading does not give is read as one that may hand them on.
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ args: [] }] }, [], () => false, () => true)).toBeUndefined()
+  expect(argumentUnreached({ ...reading, runs: [{ args: [{ word: '$1' }] }] }, [], () => false, () => true)).toBe('it hands another script its words')
+  expect(argumentUnreached({ ...reading, runs: [{}] }, [], () => false, () => true)).toBe('it hands another script its words')
+})
+
+// #4332 (Dan, 2026-12-04: "1.1 Fix in #4332"): inline code is a word of the script's own text, so the
+// shell writes what the script was handed into the code itself, with no word after it.
+test('#4332: argumentUnreached reads inline code handed no word as code that may hold what the script was handed', () => {
+  const INLINE = 'it runs inline code, which may hold what it was handed'
+  expect(commandWrites(`deno eval "Deno.writeTextFileSync('$like', '<main/>')"`, '/s', '/h').runs?.map(r => [r.what, r.args])).toEqual([['inline code deno runs', []]])
+  expect(unreached(`${BASE_2924}deno eval "Deno.writeTextFileSync('$like', '<main/>')"\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)'\n`)).toBe(INLINE)
+  expect(unreached(`${BASE_2924}deno eval 'console.log(1)' "$like"\n`)).toBe(INLINE)
+  // A tool of deno's with nothing after it holds no code of the script's, so it is still no route.
+  expect(unreached(`${BASE_2924}deno fmt\n`)).toBeUndefined()
+  const reading = { files: [], changes: [], unnamed: [] }
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'inline code deno runs', args: [] }] }, [], () => false, () => true)).toBe(INLINE)
+  expect(argumentUnreached({ ...reading, runs: [{ what: 'a tool deno runs', args: [] }] }, [], () => false, () => true)).toBeUndefined()
 })
 
 // #3416: each file a shell script's own text hands a program the write reader does not know, by a
@@ -4027,6 +4176,79 @@ test('#3416: text that may run after the definition and that the guard cannot re
   expect(wrong).toEqual([])
 })
 
+// #3460: a trap whose text the shell fills in is text that may run after the definition and that
+// the guard cannot read. Dan's question on the issue, answered here with the safer reading: any
+// such trap holds every helper call of the script, whatever its signal and wherever it is typed,
+// since which signals fire, and when, is not something this reading follows (ERR fires on any
+// failing command, RETURN when a file read in ends, a signal when the script sends itself one, and
+// a trap typed in a function is set when that function is called).
+test('#3460: a trap whose text the shell fills in holds the call, on any signal and wherever it is typed; a typed trap is read as it was', async () => {
+  const RUN = 'run() { true; }\n'
+  const CALL = 'run app/page.tsx\n'
+  const wrong: { form: string; text: string; left: string[] }[] = []
+  const want = async (verdict: 'held' | 'cleared', form: string, text: string, files: Record<string, string> = {}): Promise<void> => {
+    const left = await readLeft(text, files)
+    if (left.join('\n') !== (verdict === 'held' ? 'run /s/app/page.tsx' : '')) wrong.push({ form, text, left })
+  }
+  // The four signals the issue names, set before the definition and after it.
+  for (const sig of ['DEBUG', 'ERR', 'RETURN', 'EXIT']) {
+    await want('held', `a variable, ${sig}, before the definition`, `trap "$LATER" ${sig}\n${RUN}${CALL}`)
+    await want('held', `a variable, ${sig}, after the definition`, `${RUN}trap "$LATER" ${sig}\n${CALL}`)
+  }
+  // Every way the shell fills the text in.
+  await want('held', 'a bare variable', `trap $LATER DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a variable in braces', `trap "\${LATER}" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a substitution', `trap "$(cat later.txt)" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a backtick substitution', `trap "\`cat later.txt\`" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a here string read into a variable', `read -r LATER <<< "$X"\ntrap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a here string inside a substitution', `trap "$(cat <<< "$X")" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed text joined to a variable', `trap 'echo x; '"$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'a variable inside typed double quotes', `trap "rm -rf $T" EXIT\n${RUN}${CALL}`)
+  await want('held', 'after --', `trap -- "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'behind builtin', `builtin trap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'behind command', `command trap "$LATER" DEBUG\n${RUN}${CALL}`)
+  await want('held', 'every word from "$@"', `set -- "$LATER" DEBUG\ntrap "$@"\n${RUN}${CALL}`)
+  await want('held', 'every word from one bare variable', `trap $SPEC\n${RUN}${CALL}`)
+  await want('held', 'the text and the signal both variables', `trap "$LATER" "$SIG"\n${RUN}${CALL}`)
+  await want('held', 'a value before typed text', `trap $OPT 'echo x' EXIT\n${RUN}${CALL}`)
+  await want('held', 'a value after a typed --, before typed text', `trap -- $OPT 'echo x' EXIT\n${RUN}${CALL}`)
+  // Wherever it is typed.
+  await want('held', 'in a function called after the definition', `setup() { trap "$LATER" DEBUG; }\n${RUN}setup\n${CALL}`)
+  await want('held', 'in a function never called by name', `setup() { trap "$LATER" DEBUG; }\n${RUN}${CALL}`)
+  await want('held', 'in a subshell', `( trap "$LATER" DEBUG; true )\n${RUN}${CALL}`)
+  await want('held', 'in a branch', `if [ -n "$X" ]; then\n  trap "$LATER" DEBUG\nfi\n${RUN}${CALL}`)
+  await want('held', 'after the call', `${RUN}${CALL}trap "$LATER" DEBUG\n`)
+  await want('held', 'a signal the script never sends', `trap "$LATER" USR1\n${RUN}${CALL}`)
+  // In a file read in, at its top or in a function it defines, read in before the definition or after.
+  for (const lib of ['trap "$LATER" DEBUG\n', 'setup() { trap "$LATER" EXIT; }\n']) {
+    await want('held', `in a file read in before the definition (${lib.trim()})`, `. lib.sh\n${RUN}${CALL}`, { '/s/lib.sh': lib })
+    await want('held', `in a file read in after the definition (${lib.trim()})`, `${RUN}. lib.sh\n${CALL}`, { '/s/lib.sh': lib })
+  }
+  await want('held', 'in the suite, the helper from a file read in', `. lib2.sh\ntrap "$LATER" DEBUG\n${CALL}`, { '/s/lib2.sh': RUN })
+  await want('held', 'in the file the helper comes from', `. lib2.sh\n${CALL}`, { '/s/lib2.sh': `${RUN}trap "$LATER" DEBUG\n` })
+
+  // A typed trap is read as the commands it runs, as it was. Held where they define the name
+  // again, take it away, or run text the guard cannot read.
+  await want('held', 'typed, defines the name again', `trap 'run() { mystery "$@"; }' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, runs an eval', `trap 'eval "$X"' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, unsets the name', `trap 'unset -f run' DEBUG\n${RUN}${CALL}`)
+  await want('held', 'typed, reads in a file the guard cannot read', `${RUN}trap '. /elsewhere/lib.sh' DEBUG\n${CALL}`)
+  await want('held', 'typed, sets an alias', `trap 'alias run=mystery' DEBUG\n${RUN}${CALL}`)
+  // The controls: let be where the typed text does none of that, and where a trap runs no text.
+  await want('cleared', 'typed, removes a temporary folder', `T=$(mktemp -d)\ntrap 'rm -rf "$T"' EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed in double quotes, no variable', `trap "echo done" EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed, calls a function of the suite', `cleanup() { rm -rf "$T"; }\ntrap cleanup EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'typed, the signal a variable', `for sig in INT TERM; do\n  trap 'echo stopped' "$sig"\ndone\n${RUN}${CALL}`)
+  await want('cleared', 'typed, in a file read in', `. lib.sh\n${RUN}${CALL}`, { '/s/lib.sh': 'trap \'rm -rf "$T"\' EXIT\n' })
+  await want('cleared', 'trap - SIG', `trap - DEBUG\n${RUN}${CALL}`)
+  await want('cleared', "trap '' SIG", `trap '' DEBUG\n${RUN}${CALL}`)
+  await want('cleared', 'trap - and a signal from a variable', `trap - "$SIG"\n${RUN}${CALL}`)
+  await want('cleared', "trap '' and a signal from a variable", `trap '' "$SIG"\n${RUN}${CALL}`)
+  await want('cleared', 'trap alone, and trap -p', `trap\ntrap -p\n${RUN}${CALL}`)
+  await want('cleared', 'a signal reset by name or number', `trap INT\ntrap 2\n${RUN}${CALL}`)
+  expect(wrong).toEqual([])
+})
+
 test('#3416: a comment that spells a definition or a read in command is never probed, so it cannot move what stands at the top', async () => {
   const RUN = 'run() { true; }\n'
   const CALL = 'run app/page.tsx\n'
@@ -4071,6 +4293,160 @@ test('#3416: a comment that spells a definition or a read in command is never pr
   // The control: no comment, and the assignment in the function is not at the top.
   await wantUnder(`setdir () {\n  true\n  ${OWN_DIR}}\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`, ['run /s/app/page.tsx'])
   expect(folder).toEqual([])
+})
+
+// #3461: every place the three patterns can match where a probe written there may not be inert,
+// each tried with the pattern matching inside it. Below each place stands a helper the shell makes
+// only when `wrap` is called (NESTED), a file read in only when `load` is (LOAD), or the folder
+// idiom inside a function (SETDIR), so `held` is what the shell does; where the helper stands at
+// the top instead, `cleared` is right and holding only costs a question.
+test('#3461: a probe written where it changes how the script is read gives the reading up, and a place is at the top only where the group closed there is the one the reading opened', async () => {
+  const RUN = 'run() { true; }\n'
+  const CALL = 'run app/page.tsx\n'
+  const NESTED = `wrap () {\n  true\n  run() { true; }\n}\n${CALL}`
+  const LIB = { '/s/lib.sh': 'lib_fn() { echo "$1"; }\n' }
+  const LOAD = 'load () {\n  true\n  . lib.sh\n}\nlib_fn app/page.tsx\n'
+  const UNDER = { '/s/lib/x.sh': 'helper() { echo x; }\n' }
+  const SETDIR = `setdir () {\n  true\n  ${OWN_DIR}}\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`
+  const wrong: { place: string; text: string; left: string[] }[] = []
+  const want = async (verdict: 'held' | 'cleared', place: string, text: string, files: Record<string, string> = {}): Promise<void> => {
+    const left = await readLeft(text, files)
+    if ((left.length ? 'held' : 'cleared') !== verdict) wrong.push({ place, text, left })
+  }
+  const def = (place: string, before: string) => want('held', `${place}, a definition`, `${before}${NESTED}`)
+  const read = (place: string, before: string) => want('held', `${place}, a read`, `${before}${LOAD}`, LIB)
+  const dir = (place: string, before: string) => want('held', `${place}, an assignment`, `${before}${SETDIR}`, UNDER)
+  const top = (place: string, before: string) => want('cleared', `${place}, the helper at the top`, `${before}${RUN}${CALL}`)
+
+  // The controls: nothing before.
+  await def('nothing before', '')
+  await read('nothing before', '')
+  await dir('nothing before', '')
+  await top('nothing before', '')
+
+  // A probe written here changed how the rest was read, and what stood in a function below read as
+  // standing at the top. Each of these cleared the call before.
+  // A heredoc ending on a brace: the brace written in ends it, and its body is read as commands.
+  await def("heredoc ending on '}'", "cat <<'}'\nb() { c; }; }\n}\n")
+  // The line that opens a heredoc: the newline written in starts the body there, so the rest of
+  // the line, an `if` it opens included, is read as text.
+  await want('held', 'line opening a heredoc, a branch opened after the place', `cat <<EOF; b() { :; }; if false; then\nbody\nEOF\n  run() { true; }\nfi\n${CALL}`)
+  // A separator a backslash escapes: the words after it are words of that command, and with the
+  // probe between they read as a command of their own, a read in at the top.
+  await read('escaped separator', 'echo \\; . lib.sh\n')
+  // A closing word the reader takes for the end of a group the text never opened closes the group
+  // the probe reading itself wrote around the script.
+  await def('closing word in an expansion', 'x=${y%;}\n')
+  await read('closing word in an expansion', 'x=${y%;}\n')
+  await read('closing word in a replacement', 'echo ${list//;/ . y; fi }\n')
+  await def('closing word inside [[ ]]', '[[ $a == x ||\n  fi == $a ]]\n')
+  await def('closing words in an array', 'arr=(\nfunction b {\n}\n}\n)\n')
+  await def('closing word in arithmetic', '((\nb() { c; }; }\n)) || true\n')
+  await def('closing word, then an opening one', 'x=${y%;}\narr=( if )\n')
+  // Text after an exit the shell never reads: held now, where either answer is right.
+  await def('text after exit', 'exit 0\nb() { c; }; }\n')
+  await def('text after exec', 'exec true\nb() { c; }; }\n')
+
+  // Places where a probe is inert, as they were. In a quote, a heredoc's body or a case's pattern
+  // what is written in is text, so the commands are the ones read without it.
+  await def('double quotes over lines', 'x="one\nb() { c; }; }\n"\n')
+  await read('double quotes over lines', 'x="one\n. y; }\n"\n')
+  await dir('double quotes over lines', 'x="one\nDIR=x; }\n"\n')
+  await top('double quotes over lines', 'x="one\nb() { c; }; }\n"\n')
+  await def('single quotes over lines', "x='one\nb() { c; }; }\n'\n")
+  await def("$'..' over lines", "x=$'one\nb() { c; }; }\n'\n")
+  await def('double quotes on one line', 'echo "a; b() { c; }; }"\n')
+  await def('here string over lines', 'cat <<< "one\nb() { c; }; }\n"\n')
+  await def('heredoc body', 'cat <<EOF\nb() { c; }; }\nEOF\n')
+  await def('heredoc body, quoted word', "cat <<'EOF'\nb() { c; }; }\nEOF\n")
+  await def('heredoc body, tabs stripped', 'cat <<-EOF\n\tb() { c; }; }\n\tEOF\n')
+  await read('heredoc body', 'cat <<EOF\n. y; }\nEOF\n')
+  await dir('heredoc body', 'cat <<EOF\nDIR=x; }\nEOF\n')
+  await top('heredoc body', 'cat <<EOF\nb() { c; }; }\nEOF\n')
+  await def('heredoc ending on }, bare', 'cat <<}\nb() { c; }; }\n}\n')
+  await def('heredoc ending on }, tabs stripped', 'cat <<-}\n\tb() { c; }; }\n}\n')
+  await read('heredoc ending on }, bare', 'cat <<}\n. y; }\n}\n')
+  await dir('heredoc ending on }, bare', 'cat <<}\nDIR=x; }\n}\n')
+  await read('case pattern, a dot', 'case $x in\n. ) echo dot ;;\nesac\n')
+  await read('case pattern, source and another', 'case $x in\nsource | other) echo ;;\nesac\n')
+  await read('case pattern, second clause', 'case $x in\na) echo ;;\n. ) echo dot ;;\nb) echo ;;\nesac\n')
+  await dir('case pattern', 'case $1 in\nDIR=*) echo ;;\nother) echo ;;\nesac\n')
+  // At a command's start, in a group of any kind, the brace written in closes that group and the
+  // one opened after it is closed by the group's own end, so nothing after it stands deeper or
+  // shallower: a case's clause, a subshell, a substitution, a branch, a loop, a function.
+  await def('case clause, two more after', 'case $x in\n  a) b() { c; } ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await def('case clause, on its own line', 'case $x in\n  a)\n    b() { c; }\n    ;;\n  d) echo ;;\nesac\n')
+  await def('case clause, the last, no ;;', 'case $x in\n  a) echo ;;\n  d) b() { c; }\nesac\n')
+  await read('case clause', 'case $x in\n  a) . y ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await dir('case clause', 'case $x in\n  a) DIR=x ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await top('case clause', 'case $x in\n  a) b() { c; } ;;\n  d) echo ;;\n  e) echo ;;\nesac\n')
+  await want('held', 'case clause, the helper in it', `case $x in\n  a) run() { true; } ;;\n  d) echo ;;\nesac\n${CALL}`)
+  await def('command substitution over lines', 'x=$(\nb() { c; }\nb\n)\n')
+  await def('command substitution in double quotes', 'x="$(\nb() { c; }\nb\n)"\n')
+  await def('backticks over lines', 'x=`\nb() { c; }\nb\n`\n')
+  await def('process substitution over lines', 'cat <(\nb() { c; }\nb\n)\n')
+  await def('subshell over lines', '(\nb() { c; }\nb\n)\n')
+  await def('subshell on one line', '( b() { c; }; b )\n')
+  await read('command substitution over lines', 'x=$(\n. y\n)\n')
+  await read('subshell over lines', '(\n. y\n)\n')
+  await dir('command substitution over lines', 'x=$(\nDIR=x\n)\n')
+  await dir('subshell over lines', '(\nDIR=x\n)\n')
+  await want('held', 'subshell, the helper in it', `(\nrun() { true; }\n)\n${CALL}`)
+  await want('held', 'command substitution, the helper in it', `x=$(\nrun() { true; }\n)\n${CALL}`)
+  await def('if branch', 'if x; then\n  b() { c; }\nfi\n')
+  await def('while loop', 'while x; do\n  b() { c; }\ndone\n')
+  await def('for loop', 'for f in a b; do\n  b() { c; }\ndone\n')
+  await def('brace group', '{\n  b() { c; }\n}\n')
+  await def('brace group, right after the brace', '{ b() { c; }; }\n')
+  await def('function with a subshell body', 'f() (\n  b() { c; }\n)\n')
+  await def('function body', 'outer() {\n  b() { c; }\n}\n')
+  await read('function body', 'outer() {\n  . y\n}\n')
+  await want('held', 'function body not closed, the helper and its call in it', `wrap() {\n  true\n  run() { true; }\n${CALL}`)
+  await def('function body not closed', 'open() {\n  b() { c; }\n')
+  // The words of another command, or what the reader takes for commands, with nothing closed.
+  await read('[[ ]] over lines', '[[ $x == a ||\n. == $y ]]\n')
+  await def('[[ ]] on one line', '[[ $x =~ ^(a|b() {)$ ]]\n')
+  await read('array literal', 'arr=(\n  . x\n  source y\n)\n')
+  await dir('array literal', 'arr=(\nDIR=x\nOTHER=y\n)\n')
+  await def('array literal on one line', 'arr=( a; function b { )\n')
+  await def('array literal, a closing word', 'arr=( done )\n')
+  await read('arithmetic expansion over lines', 'x=$((\n. y; }\n)) || true\n')
+  await dir('arithmetic command', '(( DIR=1 ))\n')
+  await dir('arithmetic for', 'for ((DIR=0; DIR<2; DIR++)); do :; done\n')
+  await def('parameter expansion over lines', ': ${X:-\nb() { c; done; done\n}\n')
+  await def('parameter expansion over lines, in double quotes', ': "${X:-\nb() { c; done; done\n}"\n')
+  await read('parameter expansion over lines', ': ${X:-\n. y; fi\n}\n')
+  await dir('parameter expansion over lines', ': ${X:-\nDIR=x; fi\n}\n')
+  await read('line carried by a backslash', 'echo \\\n. lib.sh\n')
+  await dir('line carried by a backslash', `env \\\n${OWN_DIR.trim()} true\n`)
+  for (const sep of ['&', '|', '(', '{']) await read(`escaped ${sep}`, `echo \\${sep} . lib.sh\n`)
+  await want('held', 'escaped separator, the folder idiom as words of echo', `echo \\; ${OWN_DIR}${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  await want('held', 'line opening a heredoc, carried on by a backslash', `cat <<EOF \\\n  ; b() { :; }; if false; then\nbody\nEOF\n  run() { true; }\nfi\n${CALL}`)
+  await want('held', 'line opening a heredoc, a read', 'cat <<EOF; . y; if false; then\nbody\nEOF\n  . lib.sh\nfi\nlib_fn app/page.tsx\n', LIB)
+  await want('held', 'line opening a heredoc, an assignment', `cat <<EOF; DIR=x; if false; then\nbody\nEOF\n  ${OWN_DIR}fi\n${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  await want('held', 'line opening a heredoc, the helper itself on it', `cat <<EOF; run() { true; }\nbody\nEOF\n${CALL}`)
+  await want('held', 'after a pipe over lines', `echo x |\nrun() { true; }\n${CALL}`)
+  await want('held', 'after && over lines', `false &&\nrun() { true; }\n${CALL}`)
+  await def('after && over lines', 'false &&\nb() { c; }\n')
+  await want('held', 'text after a guarded exit', `[ -n "$X" ] || exit 1\n${NESTED}`)
+  // A closing brace in a comment taken for the end of a body: the body's own commands are still
+  // the ones the script's reading gives.
+  await want('held', 'body end in a comment, a redirect after it', `run() { true # }\n  > "$1"\n}\n${CALL}`)
+  await want('held', 'body end in a comment, a command after it', `run() { true # }\n  mystery "$1"\n}\n${CALL}`)
+
+  // The shapes of a real suite, let be as they were.
+  await want('cleared', 'here string, the helper after it', `cat <<< x; ${RUN}${CALL}`)
+  await want('cleared', 'a fixture written from a heredoc', `cat > "$T/g.sh" <<'EOF'\n#!/bin/bash\nb() { c; }\n. lib.sh\nDIR=x\nEOF\n${RUN}${CALL}`)
+  await want('cleared', 'a trap whose typed text defines a function', `trap 'b() { c; }; b' EXIT\n${RUN}${CALL}`)
+  await want('cleared', 'a shell run on typed text over lines', `bash -c '\nb() { c; }\nb\n'\n${RUN}${CALL}`)
+  await want('cleared', 'no newline at the end', `${RUN}run app/page.tsx`)
+  await want('cleared', 'a comment at the end, no newline', `${RUN}${CALL}# done`)
+  await want('cleared', 'two helpers and a group', `a() { true; }\n{\n  echo x\n}\n${RUN}${CALL}`)
+  await want('cleared', 'a helper in a function above', `outer() {\n  inner() { true; }\n  inner\n}\n${RUN}${CALL}`)
+  await want('cleared', 'text after exit below the helper and its call', `${RUN}${CALL}exit 0\nb() { c; }; } "\n`)
+  await want('cleared', 'the library read at the top', '. lib.sh\nlib_fn app/page.tsx\n', LIB)
+  await want('cleared', 'the folder idiom and a library under it', `${OWN_DIR}${RUN}. "$DIR/lib/x.sh"\n${CALL}`, UNDER)
+  expect(wrong.map(w => w.place)).toEqual([])
 })
 
 test('#3416: the files a suite reads in are counted against the limit, and past it no more are read from the disk', async () => {
@@ -4210,25 +4586,20 @@ const ownCost = async (text: string): Promise<{ held: number; runs: number; hand
   return { held: handedToUnknown(left).length, runs: runs.length, handed }
 }
 
-test('#3416: reading a long suite\'s own calls hands the reader a few times its text, however many helpers it defines', async () => {
-  // 2026-11-22: finding each helper reread the whole script before it, once a helper, so this
-  // suite's 308,214 characters cost 6,711,692 handed to the reader (21.8 times the text, 6.4 to 7.4
-  // seconds in five readings), in a hook that runs before the command does.
-  const text = longSuite(40, 25)
-  expect(text.split('\n').length).toBeGreaterThan(6000)
+test('#3416: reading a suite\'s own calls hands the reader a few times its text, no more with 40 helpers than with 10', async () => {
+  const fewHelpers = longSuite(10, 2)
+  const fewHelpersCost = await ownCost(fewHelpers)
+  expect({ runs: fewHelpersCost.runs, held: fewHelpersCost.held }).toEqual({ runs: 21, held: 0 })
+  expect(fewHelpersCost.handed / fewHelpers.length).toBeLessThan(4)
+  const text = longSuite(40, 2)
   const cost = await ownCost(text)
-  // Every call was read and left out: the cost below is the work done, not the work skipped.
-  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 1000, held: 0 })
+  expect({ runs: cost.runs, held: cost.held }).toEqual({ runs: 81, held: 0 })
   expect(cost.handed / text.length).toBeLessThan(4)
-  // The same suite reading in a file the guard cannot read at its top, as the repository's long
-  // suites do. Whether that command stands at the top is asked in the reading that places the
-  // definitions, not in one of its own: asked apart it handed the reader the whole text once more
-  // (the Slack gate's suite, 449,087 characters: 1,355,198 handed before, 1,806,612 with it).
+  expect(cost.handed / text.length - fewHelpersCost.handed / fewHelpers.length).toBeLessThan(0.5)
   const reading = text.replace('set -u\n', 'set -u\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {\n  exit 1\n}\n')
   expect(reading.length).toBeGreaterThan(text.length)
   const withRead = await ownCost(reading)
-  // One run more, and the one left: the command that reads the file in, which is no call of a helper.
-  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 1001, held: 1 })
+  expect({ runs: withRead.runs, held: withRead.held }).toEqual({ runs: 83, held: 1 })
   expect(withRead.handed / reading.length).toBeLessThan(4)
   expect(withRead.handed - cost.handed).toBeLessThan(reading.length / 2)
 })
@@ -4317,4 +4688,691 @@ test('#3017: a hook file of a mod that draws nothing is judged as code beside a 
   expect(changeOf(conflicted, 'register.ts', GUARD_REGISTER, logic, null)).toBe('look')
   // A file that builds a line run where it can be read stays held, though no surface is named.
   expect(changeOf(conflicted, 'row.ts', undefined, "export const row = (t: string) => [{ text: t, color: 'warning' }]\n", [])).toBe('look')
+})
+
+test("#5709: scriptOf reads /bin/bash's -n syntax check as a run of the script, as before, unless its caller says what the check prints stays where it is; another shell's -n check is a run of the script whatever the caller says", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c))
+  for (const command of ['/bin/bash -n x.sh', 'sh -n x.sh', '/bin/bash -nu x.sh', '/bin/bash -e -n -x x.sh']) expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+  for (const command of ['sh -n x.sh', 'bash -n x.sh', 'zsh -n x.sh']) expect({ command, runs: pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true)) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+})
+
+test('#5709: staysQuiet says a command sends nothing anywhere but /dev/null: every redirect on it is one of the few forms that end there, and any other form is not', () => {
+  const quiet = (command: string) =>
+    pipelineIn(command, '/w', '/h')
+      .filter(c => c.words[0] === 'x')
+      .map(c => staysQuiet(c.words))
+  const wrong: string[] = []
+  for (const command of [
+    'x 2>&1',
+    'x 2>err.txt',
+    'x 2>>err.txt',
+    'x 2>|err.txt',
+    'x &>out.txt',
+    'x &>>out.txt',
+    'x >& out.txt',
+    'x 2>&3',
+    'x 2>&-',
+    'x 2> >(bash)',
+    'x 2>&1 >/dev/null',
+    'x >out.txt 2>&1',
+    'x >/dev/null >out.txt 2>&1',
+    'x 2>"$LOG"',
+    'x >out.txt',
+    'x >&2',
+    'x 1>&2',
+    'x <in.txt',
+    'x <<< y',
+    'x >/dev/null >&3 2>&1',
+    'x >/dev/null 1>&3 2>&1',
+    'x 3>/tmp/x.sh >/dev/null >&3 2>&1',
+    'x 2<>/tmp/x.sh',
+    'x 3>&1',
+    'x >&"$FD"',
+    'x 3>/dev/null',
+    'x </dev/null',
+    'x 2>/dev/null 2>&1',
+  ])
+    if (quiet(command).join() !== 'false') wrong.push(command)
+  expect(wrong).toEqual([])
+  for (const command of ['x', 'x a b', 'x 2>/dev/null', 'x 2> /dev/null', 'x 2>>/dev/null', 'x >/dev/null', 'x >>/dev/null', 'x &>/dev/null', 'x >/dev/null 2>&1', 'x 1>/dev/null 2>&1', 'x &>/dev/null 2>&1'])
+    if (quiet(command).join() !== 'true') wrong.push(command)
+  expect(wrong).toEqual([])
+})
+
+test('#5709: syntaxChecksStay says for each command whether what a syntax check there prints stays where it is', () => {
+  const stays = (command: string) => {
+    const commands = pipelineIn(command, '/w', '/h') as readonly RunCommand[]
+    const stay = syntaxChecksStay(commands, pipelineIn(command, '/w', '/h', { assignments: true }) as readonly RunCommand[], command)
+    return commands.filter(c => c.words[0] === '/bin/bash' && c.words[1] === '-n').map(stay)
+  }
+  for (const command of ['/bin/bash -n x.sh', '/bin/bash -n x.sh && echo ok', '/bin/bash -n x.sh 2>/dev/null', '/bin/bash -n x.sh >/dev/null 2>&1', '/bin/bash -n x.sh && bash t.sh 2>&1 | tail -5', 'for f in a b; do /bin/bash -n x.sh || echo bad; done', 'cd /w/x && /bin/bash -n x.sh &>/dev/null; echo "rc=$?"'])
+    expect({ command, stays: stays(command) }).toEqual({ command, stays: [true] })
+  for (const command of [
+    'chk(){ /bin/bash -n x.sh; }; chk',
+    'env /bin/bash -n x.sh',
+    'timeout 5 /bin/bash -n x.sh',
+    'sh -c "/bin/bash -n x.sh" 2>&1 | bash',
+    '/bin/bash -c "/bin/bash -n x.sh" 2>&1 | bash',
+    'sh -c "/bin/bash -n x.sh" > /tmp/o.sh 2>&1; bash /tmp/o.sh',
+    '{ /bin/bash -n x.sh >/dev/null >&3 2>&1; } 3>&1 | bash',
+    '/bin/bash -n x.sh 3>/tmp/x.sh >/dev/null >&3 2>&1; bash /tmp/x.sh',
+    '/bin/bash -n x.sh >/dev/null 1>&3 2>&1',
+    '/bin/bash -n x.sh 2<>/tmp/x.sh; bash /tmp/x.sh',
+    'exec 2<>/tmp/x.sh; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh > out.txt',
+    '/bin/bash -n x.sh < in.txt',
+    '{ /bin/bash -n x.sh; } | bash',
+    '{ /bin/bash -n x.sh; } > out.txt',
+    'chk(){ /bin/bash -n x.sh; }; chk; ls > out.txt',
+    'chk(){ /bin/bash -n x.sh; }; export -f chk; /bin/bash -c chk | bash',
+    '/bin/bash -n x.sh 2>&1',
+    '/bin/bash -n x.sh 2>&1 | bash',
+    '/bin/bash -n x.sh | bash',
+    '/bin/bash -n x.sh |& bash',
+    '/bin/bash -n x.sh 2> >(bash)',
+    '/bin/bash -n x.sh 2>err.txt',
+    'x=$(/bin/bash -n x.sh)',
+    '{ /bin/bash -n x.sh; } 2>&1 | bash',
+    '{ /bin/bash -n x.sh; } |& bash',
+    '( /bin/bash -n x.sh ) 2>&1 | bash',
+    'if /bin/bash -n x.sh; then :; fi 2>&1 | bash',
+    'for f in a; do /bin/bash -n x.sh; done 2>&1 | bash',
+    'while true; do /bin/bash -n x.sh; done 2>err.txt',
+    'chk(){ /bin/bash -n x.sh; }; chk 2>&1 | bash',
+    'chk(){ /bin/bash -n x.sh; } 2>err.txt; chk',
+    'function chk { /bin/bash -n x.sh; }; chk 2>&1',
+    '. lib.sh; /bin/bash -n x.sh; chk 2>&1',
+    'exec 2>&1; /bin/bash -n x.sh',
+    'exec 2>err.txt; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; echo "a |& b"',
+  ])
+    expect({ command, stays: stays(command) }).toEqual({ command, stays: [false] })
+})
+
+test("#5709: scriptOf, told the check's output stays, reads /bin/bash's -n syntax check, alone or beside -e, -u or -x, as running no script, and every other shell command as before", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
+  for (const command of ['/bin/bash -n x.sh', '/bin/bash -nu x.sh', '/bin/bash -e -n -x x.sh', '/bin/bash -xnu x.sh arg', '/bin/bash -n ./x.sh', '/bin/bash -n x.sh +n', '/bin/bash -n x.sh +o noexec', '/bin/bash -n x.sh -i'])
+    expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
+  for (const command of ['bash x.sh', '/bin/bash -x x.sh', '/bin/bash -e x.sh', '/bin/bash -nv x.sh', '/bin/bash -n -v x.sh', '/bin/bash -vn x.sh', '/bin/bash +n x.sh', '/bin/bash -n +n x.sh', '/bin/bash -n +o noexec x.sh', '/bin/bash -n +x x.sh', '/bin/bash -ni x.sh', '/bin/bash -i -n x.sh', '/bin/bash -n -- x.sh', '/bin/bash -n -o posix x.sh', '/bin/bash --norc -n x.sh', 'bash x.sh -n'])
+    expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+  expect(of('python3 -n x.py')).toEqual([{ word: 'x.py' }])
+  expect(of('/bin/bash -n x.sh && bash x.sh').filter(r => r !== undefined)).toEqual([{ word: 'x.sh', shell: true }])
+})
+
+test("#5709, Dan 2026-12-25 (ship only the bash -n half): a new screen file name handed to the script's own function is a run of a program the reader does not know, as on main, with no mark that lets it pass", async () => {
+  const io = {
+    pipeline: async (t: string, assignments?: boolean) => pipelineIn(t, '/s', '/h', assignments ? { assignments: true } : {}) as readonly RunCommand[],
+    writes: async (t: string) => commandWrites(t, '/s', '/h') as never,
+  }
+  const worth = (p: string) => allRules.shapeKind(p) !== null || isModHookTs(p)
+  const left = async (text: string) =>
+    handedToUnknown(await withoutOwnCalls(io, text, pipelineIn(text, '/s', '/h') as readonly RunCommand[], commandWrites(text, '/s', '/h').runs as never, worth))
+      .filter(h => worth(h.path))
+      .map(h => `${h.program} ${h.path}${Object.keys(h).some(k => !['word', 'path', 'program', 'why', 'remedy', 'unexpanded'].includes(k)) ? ' marked' : ''}`)
+  const made = 'T="$(mktemp -d)" || exit 1\n'
+  for (const text of [
+    `${made}save(){ printf x > "$T/$1"; }\nsave view.tsx\n`,
+    `${made}save(){ local f="$1"; printf x > "$T/$f"; }\nsave view.tsx\n`,
+    `${made}UNIT="$T/unit"\nsave(){ printf x > "$UNIT/$1"; }\nsave view.tsx\n`,
+    `${made}save(){ command sed -i "" s/x/y/ "$T/$1"; }\nsave view.tsx\n`,
+    `${made}save(){ python3 "$T/tool.py" "$T/$1"; }\nsave view.tsx\n`,
+    `${made}save(){ printf x > "$T/$1"; echo "saved $1"; }\nsave view.tsx\n`,
+  ])
+    expect({ text, left: await left(text) }).toEqual({ text, left: ['save /s/view.tsx'] })
+})
+
+test("#5709, Dan 2026-12-25 (only /bin/bash -n is read as a check): scriptOf, told the check's output stays, reads a -n check as running nothing only where the shell word is exactly /bin/bash, and as a run of the script for a plain bash, which is looked up on PATH, for every other path and for every other shell", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
+  for (const command of ['/bin/bash -n x.sh', '"/bin/bash" -n x.sh', '/bin/bash -nx x.sh', '/bin/bash -n -e -u -x x.sh'])
+    expect({ command, runs: of(command).filter(r => r !== undefined) }).toEqual({ command, runs: [] })
+  for (const command of [
+    ...['bash -n x.sh', 'bash -nx x.sh', 'bash -n -e -u -x x.sh', '"bash" -n x.sh', 'sh -n x.sh', 'zsh -n x.sh', 'dash -n x.sh', 'ksh -n x.sh', '/bin/sh -n x.sh', '/bin/zsh -n x.sh', '/bin/dash -n x.sh', '/bin/ksh -n x.sh', '/usr/bin/bash -n x.sh', '/usr/bin/zsh -n x.sh', '/usr/bin/sh -n x.sh'],
+    ...['./bash -n x.sh', 't/bash -n x.sh', '/s/bash -n x.sh', '~/bin/bash -n x.sh', '/opt/homebrew/bin/bash -n x.sh', '/usr/local/bin/bash -n x.sh', '/bin/../s/bash -n x.sh', '/usr/bin/../s/sh -n x.sh', '/binx/bash -n x.sh', '//bin/bash -n x.sh', '/bin//bash -n x.sh', '/bin/./bash -n x.sh'],
+  ])
+    expect({ command, runs: of(command) }).toEqual({ command, runs: [{ word: 'x.sh', shell: true }] })
+  for (const shell of ['bashx', 'bash.old', 'bash5', 'shx', 'zsh-5.9', 'xbash', 'rbash', '/bin/bash/x', '/usr/bin/bash.old', '/w/bin/bash', 'x/bin/sh', '', 'sh', 'zsh', 'dash', 'ksh', '/bin/sh', '/bin/zsh', '/usr/bin/bash', '/usr/bin/ksh', 'bin/bash', '//bin/bash', 'bash', '/bin//bash', '/bin/./bash', '/bin/bash ', 'x/bin/bash'])
+    expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: false })
+  for (const shell of ['/bin/bash']) expect({ shell, check: onlyChecksSyntax([shell, '-n', 'x.sh'], 'x.sh') }).toEqual({ shell, check: true })
+})
+
+test("#5709: scriptOf, told the check's output stays, reads a -n check as a run of the script where any of its words holds a variable, a space, a pattern, a bracket or a tilde, since what the shell makes of the word can undo the -n, name another script or run code", () => {
+  const of = (command: string) => pipelineIn(command, '/w', '/h').map(c => scriptOf(c, true))
+  expect(of('/bin/bash -n $D/x.sh')).toEqual([{ word: '$D/x.sh', shell: true }])
+  expect(of('/bin/bash -n "$f"')).toEqual([{ word: '$f', shell: true }])
+  expect(of('/bin/bash -n $OPT x.sh')).toEqual([{ word: '$OPT', shell: true }])
+  expect(of('/bin/bash -n x.sh $EXTRA')).toEqual([{ word: 'x.sh', shell: true }])
+  expect(of('/bin/bash -n "a b.sh"')).toEqual([{ word: 'a b.sh', shell: true }])
+  expect(of('/bin/bash -n *.sh')).toEqual([{ word: '*.sh', shell: true }])
+  expect(of('/bin/bash -n x.sh "*(e:hash:)"')).toEqual([{ word: 'x.sh', shell: true }])
+  expect(of('/bin/bash -n x?.sh')).toEqual([{ word: 'x?.sh', shell: true }])
+  expect(of('/bin/bash -n ~/x.sh')).toEqual([{ word: '~/x.sh', shell: true }])
+  expect(of('/bin/bash -n x.sh a.sh')).toEqual([undefined])
+  expect(of('/bin/bash -n x.sh >/dev/null 2>&1')).toEqual([undefined])
+})
+
+test('#5709: a -n syntax check inside a script the command runs is read as a run of the script it checks, as before, and only a check on the command line itself is read as running nothing, and that only on a line that sets no variable', async () => {
+  const disk: Record<string, string> = { '/w/run-checks.sh': '/bin/bash -n x.sh\n', '/w/x.sh': 'echo hi\n' }
+  const io: ScriptIo = {
+    pipeline: async (command, cwd, assignments) => pipelineIn(command, cwd, '/h', assignments ? { assignments: true } : {}),
+    writes: async (command, cwd) => commandWrites(command, cwd, '/h'),
+    stat: async p => (p in disk ? { kind: 'file', size: (disk[p] ?? '').length } : undefined),
+    read: async p => disk[p] as string,
+  }
+  const read = async (command: string) => (await scriptsRunIn(io, command, '/w', '/h')).map(r => r.word)
+  expect(await read('/bin/bash -n x.sh')).toEqual([])
+  expect(await read('cd /w && /bin/bash -n x.sh && echo syntax ok')).toEqual([])
+  expect(await read('bash x.sh')).toEqual(['x.sh'])
+  expect(await read('X=1; /bin/bash -n x.sh')).toEqual(['x.sh'])
+  expect(await read('/bin/bash -n x.sh; X=1')).toEqual(['x.sh'])
+  expect(await read('bash run-checks.sh')).toEqual(['run-checks.sh', 'x.sh, which run-checks.sh runs,'])
+  expect(await read('sh run-checks.sh')).toEqual(['run-checks.sh', 'x.sh, which run-checks.sh runs,'])
+  expect(await read('./run-checks.sh')).toEqual(['./run-checks.sh', 'x.sh, which ./run-checks.sh runs,'])
+  expect(await read('/bin/bash -n x.sh && bash run-checks.sh')).toEqual(['run-checks.sh', 'x.sh, which run-checks.sh runs,'])
+})
+
+test('#5709: syntaxChecksStay says no for every check on a line where anything can change what the word naming the shell runs: a function, an alias, a file read in, text run as commands, a setting of any variable, a builtin that sets one or changes how a name is found, or an expansion that can; and yes where the only such thing is hash or rehash, which a word with a slash never asks', () => {
+  const stays = (command: string) => {
+    const commands = pipelineIn(command, '/w', '/h') as readonly RunCommand[]
+    const stay = syntaxChecksStay(commands, pipelineIn(command, '/w', '/h', { assignments: true }) as readonly RunCommand[], command)
+    return commands.filter(c => checksSyntax(c)).map(stay)
+  }
+  const wrong: string[] = []
+  for (const command of [
+    'bash(){ sh "$2"; }; /bin/bash -n x.sh',
+    'bash () { sh "$2"; }; /bin/bash -n x.sh',
+    'function bash { sh "$2"; }; /bin/bash -n x.sh',
+    'function a bash { sh "$2"; }; /bin/bash -n x.sh',
+    'sh(){ bash "$2"; }; /bin/bash -n x.sh',
+    '"bash"(){ sh "$2"; }; /bin/bash -n x.sh',
+    'n=bash; $n(){ sh "$2"; }; /bin/bash -n x.sh',
+    'function /bin/bash { sh "$2"; }; /bin/bash -n x.sh',
+    'function /bin/bash { sh "$2"; }\n/bin/bash -n x.sh',
+    'function /bin/bash() { sh "$2"; }; /bin/bash -n x.sh',
+    'function /bin/bash() { sh "$2"; }\n/bin/bash -n x.sh',
+    'function other /bin/bash { sh "$2"; }; /bin/bash -n x.sh',
+    '/bin/bash() { sh "$2"; }; /bin/bash -n x.sh',
+    '/bin/bash () { sh "$2"; }; /bin/bash -n x.sh',
+    '/bin/bash() { sh "$2"; }\n/bin/bash -n x.sh',
+    '/bin/bash() ( sh "$2" ); /bin/bash -n x.sh',
+    '/bin/bash() sh "$2"; /bin/bash -n x.sh',
+    '"/bin/bash"() { sh "$2"; }; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; /bin/bash() { sh "$2"; }',
+    "functions[/bin/bash]='sh $2'; /bin/bash -n x.sh",
+    "typeset 'functions[/bin/bash]=sh $2'; /bin/bash -n x.sh",
+    "print -v 'functions[/bin/bash]' 'sh $2'; /bin/bash -n x.sh",
+    "read 'functions[/bin/bash]' <<< 'sh $2'; /bin/bash -n x.sh",
+    'run(){ :; }; /bin/bash -n x.sh',
+    'chk(){ /bin/bash -n x.sh; }; chk',
+    '/bin/bash -n x.sh; later(){ :; }',
+    "functions[bash]='sh $2'; /bin/bash -n x.sh",
+    "alias bash='sh'\n/bin/bash -n x.sh",
+    "alias -g -- -n=''\n/bin/bash -n x.sh",
+    "command alias bash='sh'; /bin/bash -n x.sh",
+    "/bin/bash -n x.sh\nalias -g -- -n=''",
+    'source lib.sh; /bin/bash -n x.sh',
+    '. ./lib.sh && /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; . ./lib.sh',
+    'eval "$DEFS"; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; eval "$DEFS"',
+    "trap '/bin/bash -n x.sh' EXIT; /bin/bash -n x.sh",
+    "/bin/bash -n x.sh; trap 'echo bye' EXIT",
+    'PATH=/s:$PATH /bin/bash -n x.sh',
+    'PATH=/s:$PATH; /bin/bash -n x.sh',
+    'PATH=/s:$PATH\n/bin/bash -n x.sh',
+    'true&&PATH=/s:$PATH; /bin/bash -n x.sh',
+    'export PATH=/s:$PATH; /bin/bash -n x.sh',
+    'path=(/s $path); /bin/bash -n x.sh',
+    'path+=/s; /bin/bash -n x.sh',
+    "print -v PA''TH /s; /bin/bash -n x.sh",
+    ': ${PATH:=/s}; /bin/bash -n x.sh',
+    ': "${PATH::=/s}"; /bin/bash -n x.sh',
+    'echo $((PATH=5)); /bin/bash -n x.sh',
+    'echo $argv[PATH=5]; /bin/bash -n x.sh',
+    'echo "$argv[PATH=5]"; /bin/bash -n x.sh',
+    'echo hi {PATH}>/dev/null; /bin/bash -n x.sh',
+    "compgen -W '${PATH:=/s}'; /bin/bash -n x.sh",
+    "/bin/bash -n x.sh; echo '${X:=1}'",
+    '/bin/bash -n x.sh; echo "${HOME}"',
+    '(( PATH = 5 )); /bin/bash -n x.sh',
+    'echo *(e:PATH=/s:); /bin/bash -n x.sh',
+    'echo "$(date)"; /bin/bash -n x.sh',
+    'echo `date`; /bin/bash -n x.sh',
+    'case x in ${PATH:=/s}) ;; esac; /bin/bash -n x.sh',
+    'cat <<EOF\n${PATH::=/s}\nEOF\n/bin/bash -n x.sh',
+    'command hash -p /s/bash bash; /bin/bash -n x.sh',
+    'command -p hash -p /s/bash bash; /bin/bash -n x.sh',
+    'builtin hash -p /s/bash bash; /bin/bash -n x.sh',
+    'exec hash -p /s/bash bash; /bin/bash -n x.sh',
+    '- hash -p /s/bash bash; /bin/bash -n x.sh',
+    '{hash,} -p /s/bash bash; /bin/bash -n x.sh',
+    '"$T/tool"; /bin/bash -n x.sh',
+    '$TOOL; /bin/bash -n x.sh',
+    'BASH_ENV=e.sh /bin/bash -n x.sh',
+    'ENV=e.sh /bin/bash -n x.sh',
+    'ZDOTDIR=/z /bin/bash -n x.sh',
+    'X=1; /bin/bash -n x.sh',
+    'X=1 /bin/bash -n x.sh',
+    'X=1 git status; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; X=1',
+    '/bin/bash -n x.sh; PATH=/s:$PATH',
+    'for PATH in /s; do /bin/bash -n x.sh; done',
+    'for path in /s; do /bin/bash -n x.sh; done',
+    'for file in a b; do /bin/bash -n x.sh; done',
+    'for F in a b; do /bin/bash -n x.sh; done',
+    'for f g in x.sh y; do /bin/bash -n x.sh; done',
+    'for f (x.sh) /bin/bash -n x.sh',
+    'foreach f (x.sh) /bin/bash -n x.sh; end',
+    'select f in x.sh; do /bin/bash -n x.sh; done',
+    'while /bin/bash -n x.sh; do . ./lib.sh; done',
+    'shift PATH++; /bin/bash -n x.sh',
+    'jobs -x . ./lib.sh; /bin/bash -n x.sh',
+    'jobs -x source ./lib.sh; /bin/bash -n x.sh',
+    'jobs -x export PATH=/s:/usr/bin:/bin; /bin/bash -n x.sh',
+    'jobs -x hash -p /s/bash bash; /bin/bash -n x.sh',
+    'jobs -x declare -x PATH=/s; /bin/bash -n x.sh',
+    'jobs -x eval PATH=/s; /bin/bash -n x.sh',
+    'jobs -x read PATH < p.txt; /bin/bash -n x.sh',
+    'while /bin/bash -n x.sh; do jobs -x export PATH=/s; done',
+    '/bin/bash -n x.sh; jobs -x true',
+    'jobs; /bin/bash -n x.sh',
+    'time -p jobs -x hash -p /s/bash bash; /bin/bash -n x.sh',
+    'compadd -O PATH /s; /bin/bash -n x.sh',
+    '=hash bash=/s/bash; /bin/bash -n x.sh',
+    '=jobs -x hash -p /s/bash bash; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; =ls',
+    'ssh host ls; /bin/bash -n x.sh',
+    "/bin/bash -n x.sh; echo 'abc",
+    '/bin/bash -n x.sh; cat <<EOF\nabc',
+    '/bin/bash -n x.sh; cat < a < b',
+    'shift 1,PATH=5; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh || exit PATH=5',
+    '/bin/bash -n x.sh || bye PATH=5',
+    '/bin/bash -n x.sh || logout PATH=5',
+    'test -t PATH=5; /bin/bash -n x.sh',
+    'test -f x.sh && /bin/bash -n x.sh',
+    'for f in a b; do /bin/bash -n x.sh || break PATH=5; done',
+    '/bin/bash -n x.sh || return $?',
+    '{ /bin/bash -n x.sh; }',
+    '( /bin/bash -n x.sh )',
+    '[[ -f x.sh ]] && /bin/bash -n x.sh',
+    '/bin/bash -n x.sh || echo "SYNTAX (x)"',
+    '/bin/bash -n x.sh; echo ${ echo x.sh; }',
+    './bash -n x.sh; /bin/bash -n x.sh; unset -f bash',
+  ]) {
+    const said = stays(command)
+    if (said.length === 0 || said.some(s => s)) wrong.push(command)
+  }
+  expect(wrong).toEqual([])
+  for (const name of [
+    ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate', 'unhash'],
+    ...['set', 'setopt', 'unsetopt', 'shopt', 'export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
+    ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history', 'builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-'],
+    ...['compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],
+    ...['compctl', 'compcall', 'compadd', 'compset', 'comparguments', 'compdescribe', 'compfiles', 'compgroups', 'compquote', 'comptags', 'comptry', 'compvalues'],
+    ...['zpty', 'zftp', 'ztcp', 'zsocket', 'zstat', 'stat', 'strftime', 'zselect', 'zsystem', 'sysopen', 'sysread', 'sysseek', 'syswrite', 'syserror', 'zcurses', 'clone', 'getrandom'],
+    ...['pcre_compile', 'pcre_study', 'pcre_match', 'zgetattr', 'zsetattr', 'zdelattr', 'zlistattr', 'ztie', 'zuntie', 'zgdbmpath'],
+  ]) {
+    const before = stays(`/bin/bash -n x.sh\n${name} zz`)
+    const after = stays(`${name} zz\n/bin/bash -n x.sh`)
+    if (before.join() !== 'false' || after.some(s => s)) wrong.push(name)
+  }
+  expect(wrong).toEqual([])
+  for (const command of [
+    '/bin/bash -n x.sh',
+    '/bin/bash -nx x.sh',
+    '/bin/bash -n -e -u -x x.sh',
+    '/bin/bash -n x.sh',
+    '/bin/bash -n x.sh 2>/dev/null',
+    '"/bin/bash" -n x.sh',
+    'hash -p /s/bash bash; /bin/bash -n x.sh',
+    'hash bash=/s/bash; /bin/bash -n x.sh',
+    'h\\ash -p /s/bash bash; /bin/bash -n x.sh',
+    'while /bin/bash -n x.sh; do hash -p /s/bash bash; done',
+    'rehash; /bin/bash -n x.sh',
+    '/bin/bash -n x.sh; hash -r',
+    '! /bin/bash -n x.sh',
+    '/bin/bash -n "x.sh"',
+    '/bin/bash -n x.sh a.sh',
+    '/bin/bash -n a.sh && /bin/bash -n x.sh',
+    '/bin/bash -n a.sh; /bin/bash -n x.sh 2>/dev/null; /bin/bash -nx x.sh',
+    '/bin/bash -n x.sh || echo "SYNTAX x.sh"; echo done; git status --short',
+    '/bin/bash -n x.sh && bash t.sh 2>&1 | tail -5',
+    '/bin/bash -n x.sh && git log --format=%h -1',
+    '/bin/bash -n x.sh || exit 1',
+    'cd /w/x && /bin/bash -n x.sh && echo syntax ok',
+    'echo start; /bin/bash -n x.sh',
+    'git status --short && /bin/bash -n x.sh',
+    'ls x.sh && /bin/bash -n x.sh',
+    'if /bin/bash -n x.sh; then echo ok; else echo bad; fi',
+    'while /bin/bash -n x.sh; do echo again; sleep 1; done',
+    'until /bin/bash -n x.sh; do echo again; sleep 1; done',
+    '/bin/bash -n x.sh &',
+    '/bin/bash -n x.sh; echo "rc=$?" $USER',
+    'for f in a.sh x.sh; do /bin/bash -n "$f" || echo "SYNTAX $f"; done; echo done; git status --short',
+    'cd /w/x && for f in lib/a.sh ../x.sh; do /bin/bash -n "$f" || echo "BAD $f"; done; echo checked',
+    'for f in a.sh x.sh; do /bin/bash -n $f || break; done',
+    "cd /w/x && python3 - <<'EOF'\np = 'x.sh'\ns = open(p).read()\nPATH = s.count('$(') + s.count('`')\nEOF\n/bin/bash -n x.sh && echo syntax ok",
+    "/bin/bash -n x.sh; echo '$X[1] `date`' \"$HOME\" $USER",
+  ]) {
+    const said = stays(command)
+    if (said.length === 0 || !said.every(s => s)) wrong.push(command)
+  }
+  expect(wrong).toEqual([])
+})
+
+test('#5709: checksRespelled writes /bin/bash for each plain bash that stands as a command word before a cluster of e, n, u and x, and leaves every other bash as it is: one that is an argument, one inside quotes, one in the body of a here document and one in a comment', () => {
+  const rows: [string, string][] = [
+    ['bash -n x.sh', '/bin/bash -n x.sh'],
+    ['bash -nx x.sh', '/bin/bash -nx x.sh'],
+    ['cd t && bash -n x.sh; bash -n y.sh', 'cd t && /bin/bash -n x.sh; /bin/bash -n y.sh'],
+    ['if bash -n x.sh; then echo ok; fi', 'if /bin/bash -n x.sh; then echo ok; fi'],
+    ['if true; then bash -n x.sh; else bash -n y.sh; fi', 'if true; then /bin/bash -n x.sh; else /bin/bash -n y.sh; fi'],
+    ['for f in a.sh b.sh; do bash -n "$f" || echo no; done', 'for f in a.sh b.sh; do /bin/bash -n "$f" || echo no; done'],
+    ['while bash -n x.sh; do break; done', 'while /bin/bash -n x.sh; do break; done'],
+    ['! bash -n x.sh', '! /bin/bash -n x.sh'],
+    ['a |bash -n x.sh', 'a |/bin/bash -n x.sh'],
+    ['a\nbash -n x.sh', 'a\n/bin/bash -n x.sh'],
+    ['(bash -n x.sh)', '(/bin/bash -n x.sh)'],
+    ['{ bash -n x.sh; }', '{ /bin/bash -n x.sh; }'],
+    ['bash x.sh', 'bash x.sh'],
+    ['bash -c x.sh', 'bash -c x.sh'],
+    ['bash -n', 'bash -n'],
+    ['/bin/bash -n x.sh', '/bin/bash -n x.sh'],
+    ['/usr/bin/bash -n x.sh', '/usr/bin/bash -n x.sh'],
+    ['./bash -n x.sh', './bash -n x.sh'],
+    ['mybash -n x.sh', 'mybash -n x.sh'],
+    ['"bash" -n x.sh', '"bash" -n x.sh'],
+    ['sh -n x.sh', 'sh -n x.sh'],
+    ['echo then bash -n later; bash -n y.sh', 'echo then bash -n later; /bin/bash -n y.sh'],
+    ['echo do bash -n x.sh', 'echo do bash -n x.sh'],
+    ['env bash -n x.sh', 'env bash -n x.sh'],
+    ['X=1 bash -n x.sh', 'X=1 bash -n x.sh'],
+    ['echo "run bash -n x.sh"; bash -n y.sh', 'echo "run bash -n x.sh"; /bin/bash -n y.sh'],
+    ['echo "a \\" ; bash -n x.sh"; bash -n y.sh', 'echo "a \\" ; bash -n x.sh"; /bin/bash -n y.sh'],
+    ["echo '; bash -n x.sh'; bash -n y.sh", "echo '; bash -n x.sh'; /bin/bash -n y.sh"],
+    ["echo $'a\\'; bash -n x.sh'; bash -n y.sh", "echo $'a\\'; bash -n x.sh'; /bin/bash -n y.sh"],
+    ['sh -c "cd t; bash -n x.sh"', 'sh -c "cd t; bash -n x.sh"'],
+    ['echo a \\; bash -n x.sh', 'echo a \\; bash -n x.sh'],
+    ['echo a # ; bash -n x.sh\nbash -n y.sh', 'echo a # ; bash -n x.sh\n/bin/bash -n y.sh'],
+    ["cat <<'EOF' > t.txt\nbash -n x.sh\nEOF\nbash -n y.sh", "cat <<'EOF' > t.txt\nbash -n x.sh\nEOF\n/bin/bash -n y.sh"],
+    ['cat <<EOF > t.txt\nbash -n x.sh\nEOF\nbash -n y.sh', 'cat <<EOF > t.txt\nbash -n x.sh\nEOF\n/bin/bash -n y.sh'],
+    ['cat <<-EOF\n\tbash -n x.sh\n\tEOF\nbash -n y.sh', 'cat <<-EOF\n\tbash -n x.sh\n\tEOF\n/bin/bash -n y.sh'],
+    ['cat <<"E O"\nbash -n x.sh\nE O\nbash -n y.sh', 'cat <<"E O"\nbash -n x.sh\nE O\n/bin/bash -n y.sh'],
+    ['cat <<A <<B; bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\nbash -n z.sh', 'cat <<A <<B; /bin/bash -n w.sh\nbash -n x.sh\nA\nbash -n y.sh\nB\n/bin/bash -n z.sh'],
+    ['cat <<EOF\nbash -n x.sh\nnever closed', 'cat <<EOF\nbash -n x.sh\nnever closed'],
+    ['cat <<< "x"; bash -n y.sh', 'cat <<< "x"; /bin/bash -n y.sh'],
+    ['bash -n a.sh && \\\nbash -n b.sh', '/bin/bash -n a.sh && \\\n/bin/bash -n b.sh'],
+    ['bash -n a.sh \\\n  && bash -n b.sh', '/bin/bash -n a.sh \\\n  && /bin/bash -n b.sh'],
+    ['echo a \\\n  b; bash -n y.sh', 'echo a \\\n  b; /bin/bash -n y.sh'],
+    ['echo \\\nbash -n x.sh', 'echo \\\nbash -n x.sh'],
+    ['if true; then \\\n  bash -n x.sh; fi', 'if true; then \\\n  /bin/bash -n x.sh; fi'],
+    ["ls;# don't\nbash -n x.sh", "ls;# don't\n/bin/bash -n x.sh"],
+    ["ls &# don't\nbash -n x.sh", "ls &# don't\n/bin/bash -n x.sh"],
+    ["ls &&# don't\nbash -n x.sh", "ls &&# don't\n/bin/bash -n x.sh"],
+    ["ls |# don't\ncat; bash -n x.sh", "ls |# don't\ncat; /bin/bash -n x.sh"],
+    ["(ls)# don't\nbash -n x.sh", "(ls)# don't\n/bin/bash -n x.sh"],
+    ["(# don't\nls); bash -n x.sh", "(# don't\nls); /bin/bash -n x.sh"],
+    ['ls;# ; bash -n x.sh', 'ls;# ; bash -n x.sh'],
+    ['echo a#b; bash -n x.sh', 'echo a#b; /bin/bash -n x.sh'],
+    ['echo $#; bash -n x.sh', 'echo $#; /bin/bash -n x.sh'],
+  ]
+  for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
+})
+
+test('#5709: checksRespelled ends on every input: a carriage return, a form feed, a vertical tab, a non-breaking space and every other character JavaScript calls white space but the shell does not is a character of a word, so the walk reads past it and a bash joined to one is not a command word', () => {
+  const wide = Array.from({ length: 0x10000 }, (_, n) => String.fromCharCode(n)).filter(c => /\s/.test(c) && !' \t\n'.includes(c))
+  expect(wide.length).toBe(22)
+  expect(['\r', '\f', '\v', '\u00a0'].every(c => wide.includes(c))).toBe(true)
+  const wrong: string[] = []
+  const reads = (command: string, want: string) => {
+    let got: string
+    try {
+      got = checksRespelled(command)
+    } catch (err) {
+      got = `threw: ${String(err)}`
+    }
+    if (got !== want) wrong.push(`${JSON.stringify(command)} gave ${JSON.stringify(got)}, not ${JSON.stringify(want)}`)
+  }
+  for (const c of wide) {
+    reads(c, c)
+    reads(`${c}${c}`, `${c}${c}`)
+    reads(`bash -n a.sh${c}\nbash -n b.sh`, `/bin/bash -n a.sh${c}\n/bin/bash -n b.sh`)
+    reads(`bash -n a.sh ${c} b.sh; bash -n c.sh`, `/bin/bash -n a.sh ${c} b.sh; /bin/bash -n c.sh`)
+    reads(`ls;${c}bash -n x.sh`, `ls;${c}bash -n x.sh`)
+    reads(`bash${c}-n x.sh`, `bash${c}-n x.sh`)
+    reads(`bash -n${c}x.sh`, `bash -n${c}x.sh`)
+    reads(`bash ${c}-n x.sh`, `bash ${c}-n x.sh`)
+    reads(`ls${c}# bash -n x.sh; bash -n y.sh`, `ls${c}# bash -n x.sh; /bin/bash -n y.sh`)
+    reads(`cat <<EOF${c}\nbash -n x.sh\nEOF${c}\nbash -n y.sh`, `cat <<EOF${c}\nbash -n x.sh\nEOF${c}\n/bin/bash -n y.sh`)
+    reads(`cat <<EOF${c}\nbash -n x.sh\nEOF\nbash -n y.sh`, `cat <<EOF${c}\nbash -n x.sh\nEOF\nbash -n y.sh`)
+    reads(`cat <<${c}\nbash -n x.sh\n${c}\nbash -n y.sh`, `cat <<${c}\nbash -n x.sh\n${c}\n/bin/bash -n y.sh`)
+    reads(`echo "a${c}b" '${c}' $'${c}'; bash -n x.sh`, `echo "a${c}b" '${c}' $'${c}'; /bin/bash -n x.sh`)
+  }
+  expect(wrong).toEqual([])
+})
+
+test('#5709: checksRespelled returns on random text, bytes and shell marks alike, within its own step bound (a walk that stops moving throws, it never spins) and in no more than three counted steps a character, and what it returns is the text it was given with nothing changed but /bin/ written before a bash, the same when read again', () => {
+  const seeded = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const next = seeded(5709)
+  const upTo = (n: number) => Math.floor(next() * n)
+  const marks = ['bash', 'bash -n x.sh', 'bash -n x.sh', '; bash -nx y.sh ', '\nbash -x -n z.sh\n', 'bash -x x.sh', ' -n ', ' -x ', ' ', ' ', '\t', '\n', '\n', '\r', '\f', '\v', '\u00a0', ';', '&', '|', '(', ')', '<', '>', '<<', '<<-', '<<<', "'", '"', '\\', '$', "$'", '#', 'EOF', 'if ', 'then ', '! ', '{ ', 'time ']
+  const texts: string[] = []
+  for (let n = 0; n < 3000; n++) {
+    let text = ''
+    for (let k = upTo(40); k >= 0; k--) {
+      const kind = next()
+      text += kind < 0.7 ? (marks[upTo(marks.length)] as string) : String.fromCharCode(upTo(kind < 0.9 ? 256 : 0x10000))
+    }
+    texts.push(text)
+  }
+  for (let n = 0; n < 1500; n++) texts.push(Array.from({ length: upTo(200) }, () => String.fromCharCode(upTo(256))).join(''))
+  const onlyRespelled = (given: string, got: string): boolean => {
+    let g = 0
+    for (let i = 0; i < given.length; i++, g++) {
+      if (given[i] === got[g]) continue
+      if (!got.startsWith('/bin/bash', g) || !given.startsWith('bash', i)) return false
+      g += 5
+    }
+    return g === got.length
+  }
+  const wrong: string[] = []
+  let respelled = 0
+  let untouched = 0
+  for (const text of texts) {
+    let got: string
+    const counted = { steps: 0 }
+    try {
+      got = checksRespelled(text, counted)
+    } catch (err) {
+      wrong.push(`${JSON.stringify(text)} threw: ${String(err)}`)
+      continue
+    }
+    if (counted.steps > 3 * text.length || (text.length > 0 && counted.steps === 0)) wrong.push(`${JSON.stringify(text)} took ${counted.steps} steps for ${text.length} characters`)
+    if (!onlyRespelled(text, got)) wrong.push(`${JSON.stringify(text)} gave ${JSON.stringify(got)}`)
+    else if (checksRespelled(got) !== got) wrong.push(`${JSON.stringify(got)} is respelled again when read again`)
+    if (got === text) untouched++
+    else respelled++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(texts.length).toBe(4500)
+  expect(respelled).toBeGreaterThan(500)
+  expect(untouched).toBeGreaterThan(500)
+})
+
+test('#5709: checksRespelled respells a plain bash only where its option clusters hold an n, as the syntax check rule asks, so a bash -x, -e or -eu that runs its script keeps its spelling and the check beside it is still respelled', () => {
+  const rows: [string, string][] = [
+    ['bash -x t.sh', 'bash -x t.sh'],
+    ['bash -e t.sh', 'bash -e t.sh'],
+    ['bash -eu t.sh', 'bash -eu t.sh'],
+    ['bash -eux t.sh', 'bash -eux t.sh'],
+    ['bash -e -u t.sh', 'bash -e -u t.sh'],
+    ['bash -x n.sh', 'bash -x n.sh'],
+    ['bash -x t.sh -n', 'bash -x t.sh -n'],
+    ['bash -x t.sh -n y.sh', 'bash -x t.sh -n y.sh'],
+    ['bash -x -y -n t.sh', 'bash -x -y -n t.sh'],
+    ['bash -x t.sh; bash -n y.sh', 'bash -x t.sh; /bin/bash -n y.sh'],
+    ['bash -n y.sh; bash -eu t.sh', '/bin/bash -n y.sh; bash -eu t.sh'],
+    ['if bash -e t.sh; then bash -n y.sh; fi', 'if bash -e t.sh; then /bin/bash -n y.sh; fi'],
+    ['bash -n t.sh', '/bin/bash -n t.sh'],
+    ['bash -xn t.sh', '/bin/bash -xn t.sh'],
+    ['bash -eun t.sh', '/bin/bash -eun t.sh'],
+    ['bash -nx t.sh', '/bin/bash -nx t.sh'],
+    ['bash -x -n t.sh', '/bin/bash -x -n t.sh'],
+    ['bash -n -x t.sh', '/bin/bash -n -x t.sh'],
+    ['bash -e -u -n t.sh', '/bin/bash -e -u -n t.sh'],
+    ['bash  -x\t-n  t.sh', '/bin/bash  -x\t-n  t.sh'],
+  ]
+  for (const [command, want] of rows) expect({ command, respelled: checksRespelled(command) }).toEqual({ command, respelled: want })
+})
+
+test('#5709: checksRespelled counts the steps its own loops take, with no clock read: a run of n with no blank after it is read once to look for a check and once as a word, never again from each n and never by a pattern that counts nothing, no long text costs more than three steps a character, and what is respelled is what the pattern this reading replaced matched', () => {
+  const N = 40_000
+  const walked = (text: string) => {
+    const counted = { steps: 0 }
+    return { respelled: checksRespelled(text, counted) !== text, steps: counted.steps }
+  }
+  const runs: [name: string, text: string, respelled: boolean][] = [
+    ['a run of n to the end', `bash -${'n'.repeat(N)}`, false],
+    ['a run of n before a semicolon', `bash -${'n'.repeat(N)};`, false],
+    ['a run of n before a letter that is no option', `bash -${'n'.repeat(N)}s t.sh`, false],
+    ['a cluster of x, then a run of n to the end', `bash -x -${'n'.repeat(N)}`, false],
+    ['a cluster that ends in n before a script', `bash -${'x'.repeat(N - 1)}n t.sh`, true],
+  ]
+  for (const [name, text, respelled] of runs) {
+    const got = walked(text)
+    expect({ name, respelled: got.respelled, steps: got.steps, onceToLookAndOnceToWalk: got.steps >= 2 * N && got.steps <= 2 * N + 40 }).toEqual({ name, respelled, steps: expect.any(Number), onceToLookAndOnceToWalk: true })
+  }
+  const fill = (piece: string) => piece.repeat(Math.ceil(N / piece.length))
+  const long: [name: string, text: string][] = [
+    ['less than signs', fill('<')],
+    ['here document starts', fill('<< ')],
+    ['here document words in quotes left open', fill("<<'")],
+    ['here documents, each ended', fill('<<a\na\n')],
+    ['here documents never ended', fill('cat <<EOF\n')],
+    ['a single quote left open', `'${fill('a')}`],
+    ['a double quote left open', `"${fill('a')}`],
+    ['backslashes', fill('\\')],
+    ['dollar quotes', fill("$'")],
+    ['comments', fill('#\n')],
+    ['bash as a command word', fill(';bash ')],
+    ['bash before a cluster with no n', fill(';bash -x ')],
+    ['one bash before many clusters', `bash${fill(' -x')} t.sh`],
+    ['one bash before many blanks', `bash${fill(' ')}x`],
+    ['checks', fill('bash -n x.sh\n')],
+    ['carriage returns', fill('\r')],
+    ['non-breaking spaces', fill('\u00a0 ')],
+  ]
+  for (const [name, text] of long) {
+    const got = walked(text)
+    expect({ name, steps: got.steps, counted: got.steps > 0, withinThreeACharacter: got.steps <= 3 * text.length }).toEqual({ name, steps: expect.any(Number), counted: true, withinThreeACharacter: true })
+  }
+  const replaced = /^bash(?=(?:[ \t]+-[eux]+)*[ \t]+-[enux]*n[enux]*[ \t])/
+  let seed = 5709
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const pieces = [' ', ' ', '\t', ' -', ' -', '-', 'e', 'n', 'n', 'u', 'x', 'y', ';', ' -n ', ' -x ', ' -eu ', ' t.sh']
+  const wrong: string[] = []
+  let respelled = 0
+  for (let k = 0; k < 6000; k++) {
+    let text = 'bash'
+    for (let j = Math.floor(next() * 9); j >= 0; j--) text += pieces[Math.floor(next() * pieces.length)] as string
+    const got = checksRespelled(text).startsWith('/bin/bash')
+    if (got !== replaced.test(text)) wrong.push(JSON.stringify(text))
+    if (got) respelled++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(respelled).toBeGreaterThan(300)
+  expect(6000 - respelled).toBeGreaterThan(300)
+})
+
+test('#5709: subscriptIsLive reads a word once, start to end, in one counted step a character and never more, and answers as the pattern it replaced did on every word: a backtick anywhere, or a dollar sign with an opening square bracket after it on the same line', () => {
+  const rows: [string, boolean][] = [
+    ['', false],
+    ['x.sh', false],
+    ['a[1]', false],
+    ['[$a', false],
+    ['$a', false],
+    ['$a]', false],
+    ['$a[1]', true],
+    ['${a[1]}', true],
+    ['"$a b["', true],
+    ['$[', true],
+    ['$$$$[', true],
+    ['`', true],
+    ['a`b', true],
+    ['[`', true],
+    ['$a\n[', false],
+    ['$a\r[', false],
+    ['$a\u2028[', false],
+    ['$a\u2029[', false],
+    ['$a\n$b[', true],
+    ['$a\f[', true],
+    ['$a\u00a0[', true],
+  ]
+  for (const [word, want] of rows) expect({ word, live: subscriptIsLive(word) }).toEqual({ word, live: want })
+  const replaced = /\$.*\[|`/
+  for (const [word] of rows) expect({ word, live: subscriptIsLive(word) }).toEqual({ word, live: replaced.test(word) })
+  let seed = 5709
+  const next = () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const marks = ['$', '$', '[', ']', 'a', 'b', '\n', '\r', '\u2028', '\u2029', '\f', ' ', '{', '}', '"']
+  const wrong: string[] = []
+  let live = 0
+  for (let n = 0; n < 6000; n++) {
+    let word = ''
+    for (let k = Math.floor(next() * 12); k >= 0; k--) word += next() < 0.02 ? '`' : (marks[Math.floor(next() * marks.length)] as string)
+    if (subscriptIsLive(word) !== replaced.test(word)) wrong.push(JSON.stringify(word))
+    const counted = { steps: 0 }
+    subscriptIsLive(word, counted)
+    if (counted.steps > word.length || (word.length > 0 && counted.steps === 0)) wrong.push(`${JSON.stringify(word)} took ${counted.steps} steps`)
+    if (subscriptIsLive(word)) live++
+  }
+  expect(wrong.slice(0, 5)).toEqual([])
+  expect(live).toBeGreaterThan(1000)
+  expect(6000 - live).toBeGreaterThan(1000)
+  const counted = { steps: 0 }
+  expect(subscriptIsLive('$'.repeat(200_000), counted)).toBe(false)
+  expect(counted.steps).toBe(200_000)
+  expect(subscriptIsLive(`${'$'.repeat(200_000)}[`)).toBe(true)
+})
+
+test('#5709: respelledChecks names each check the respelling made, and none where the respelled line differs from the line as sent in anything but the shell word of a check, a word of another command and the body of a here document included', () => {
+  const c = (...words: string[]): RunCommand => ({ words, ...(/^(?:\/bin\/)?bash$/.test(words[0] ?? '') && words.length > 1 ? { script: { files: [words[words.length - 1] as string] } } : {}) })
+  const doc = (body: string): RunCommand => ({ words: ['cat'], heredocs: [{ word: 1, body, quoted: true }] })
+  const rows: { before: RunCommand[]; after: RunCommand[]; want: string[] }[] = [
+    { before: [c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [c('cd', 't'), c('bash', '-n', 'x.sh'), c('bash', '-nx', 'y.sh')], after: [c('cd', 't'), c('/bin/bash', '-n', 'x.sh'), c('/bin/bash', '-nx', 'y.sh')], want: ['/bin/bash -n x.sh', '/bin/bash -nx y.sh'] },
+    { before: [c('bash', '-n', 'x.sh'), c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [c('/bin/bash', '-n', 'y.sh'), c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'y.sh'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [doc('bash -n x.sh\n'), c('bash', '-n', 'x.sh')], after: [doc('bash -n x.sh\n'), c('/bin/bash', '-n', 'x.sh')], want: ['/bin/bash -n x.sh'] },
+    { before: [doc('bash -n x.sh\n'), c('bash', '-n', 'x.sh')], after: [doc('/bin/bash -n x.sh\n'), c('/bin/bash', '-n', 'x.sh')], want: [] },
+    { before: [c('bash', '-n', 'x.sh')], after: [c('bash', '-n', 'x.sh')], want: [] },
+    { before: [c('echo', 'run bash -n x'), c('bash', '-n', 'x.sh')], after: [c('echo', 'run /bin/bash -n x'), c('/bin/bash', '-n', 'x.sh')], want: [] },
+    { before: [c('bash', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh'), c('echo', 'more')], want: [] },
+    { before: [c('bash', '-n', '+n', 'x.sh')], after: [c('/bin/bash', '-n', '+n', 'x.sh')], want: [] },
+    { before: [c('bash', '-n', 'x.sh')], after: [c('/usr/bin/bash', '-n', 'x.sh')], want: [] },
+    { before: [c('sh', '-n', 'x.sh')], after: [c('/bin/bash', '-n', 'x.sh')], want: [] },
+  ]
+  for (const { before, after, want } of rows) expect({ after: after.map(a => `${a.words.join(' ')}${a.heredocs ? ` <<${a.heredocs[0]?.body}` : ''}`), checks: respelledChecks(before, after) }).toEqual({ after: after.map(a => `${a.words.join(' ')}${a.heredocs ? ` <<${a.heredocs[0]?.body}` : ''}`), checks: want })
+})
+
+test('#5709: respellWay is one plain sentence, a way to try before Dan is asked anything, naming each check as to send it', () => {
+  const tail = ': only `/bin/bash -n` is read as a syntax check that runs nothing, and sent that way this command runs unasked.'
+  expect(respellWay(['/bin/bash -n x.sh'])).toBe(`${TRY_FIRST}send this command again with the check spelled \`/bin/bash -n x.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n x.sh', '/bin/bash -nx y.sh'])).toBe(`${TRY_FIRST}send this command again with the checks spelled \`/bin/bash -n x.sh\` and \`/bin/bash -nx y.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n a.sh', '/bin/bash -n b.sh', '/bin/bash -n c.sh'])).toBe(`${TRY_FIRST}send this command again with the checks spelled \`/bin/bash -n a.sh\`, \`/bin/bash -n b.sh\` and \`/bin/bash -n c.sh\`${tail}`)
+  expect(respellWay(['/bin/bash -n x.sh']).startsWith('Before asking Dan anything, ')).toBe(true)
 })

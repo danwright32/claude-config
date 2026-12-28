@@ -94,6 +94,13 @@ denies "pr comment, inline body" "gh pr comment 5 --body \"Agreed.
 
 $LINK\""
 denies "issue comment, -b short flag" "gh issue comment 22 -b \"Agreed. $LINK\""
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh -R=o/xue issue comment 22.
+denies "#5178 issue made by a pair of braces" "gh {-R=o/x,iss}ue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 control: the command that pair makes, typed plain" "gh -R=o/xue issue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 gh made by a pair of braces" "env -u {X,g}h issue comment 22 -b \"Agreed. $LINK\""
+denies "#5178 control: the command that pair makes, typed plain" "env -u Xh gh issue comment 22 -b \"Agreed. $LINK\""
+allows "#5178 control: a pair among another command's words" "ls comments/{a,b}"
 denies "issue comment, the bare url without the label" "gh issue comment 22 --body \"Agreed. https://claude.ai/code/session_01AbCdEf\""
 denies "issue comment, heredoc in a substitution" "gh issue comment 22 --repo acme/widgets --body \"\$(cat <<'EOF'
 Agreed on all of it.
@@ -174,6 +181,18 @@ run_bash_cases
 PAYLOAD_CWD="$HOME_CWD"; PAYLOAD_SHAPE=claude
 run_bash_cases
 PAYLOAD_CWD="$TMP_DIR"; PAYLOAD_SHAPE=short
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$TMP_DIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$TMP_DIR/bp-$bp_how"
+  HOOK="$TMP_DIR/bp-$bp_how/no-session-link-in-comments.sh"
+  denies "#5178 gh made by a pair of braces, with lib/brace-pair.sh $bp_how" "env -u {X,g}h issue comment 22 -b \"Agreed. $LINK\""
+  allows "#5178 control: a pair among another command's words, with lib/brace-pair.sh $bp_how" "ls comments/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 
 # --- A command that cannot post skips the Python start, whatever the cwd (claude-config#1880) ---
 # A python3 on PATH that records each start and then runs the real one.

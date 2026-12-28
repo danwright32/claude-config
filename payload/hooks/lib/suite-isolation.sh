@@ -47,6 +47,38 @@ suite_isolation_no_bytecode(){
   export PYTHONDONTWRITEBYTECODE
 }
 
+# Takes git's own repository settings out of the environment, whatever was inherited
+# (claude-config#5058). Git hands these to every hook it runs, and a GIT_DIR outranks every git -C, so
+# a suite started from a hook, or from anything a hook started, makes its fixture checkouts' commits,
+# branches and worktrees in the hook's repository. Called by the runner at its top, before its own
+# git calls, and by every suite arming its deadline, so a suite that makes a fixture checkout is
+# covered however it is started; suite_git_before_arm (lib/suite-arms-check.sh) refuses a suite whose
+# own lines run git before it arms, in the full suite and before a push.
+# The names are every one `git rev-parse --local-env-vars` prints, which test-suite-deadline.sh holds
+# them to, plus the quarantine path and namespace a receiving hook is handed. GIT_CONFIG_COUNT goes,
+# which leaves any GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n unread. GIT_CONFIG_GLOBAL, _SYSTEM and
+# _NOSYSTEM, the GIT_CEILING_ ones and the author and committer ones stay: suites set them on purpose.
+# GIT_ALLOW_PROTOCOL stays: it only narrows what git may fetch. The names are written out, never read
+# from a list, so a reader of the scripts that call it can still follow their variables;
+# suite_isolation_git_repo_vars prints the same names for a check that plants each one.
+suite_isolation_no_git_repo(){
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE \
+    GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
+}
+suite_isolation_git_repo_vars(){
+  printf '%s\n' GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT GIT_CONFIG GIT_SHALLOW_FILE GIT_GRAFT_FILE GIT_IMPLICIT_WORK_TREE \
+    GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE
+}
+
+suite_isolation_no_hook_times(){
+  HOOK_TIME_OFF=1
+  export HOOK_TIME_OFF
+}
+
 # One seam per line: the variable, then where it points inside the throwaway folder.
 suite_isolation_seams(){
   printf '%s\n' \
@@ -56,7 +88,22 @@ suite_isolation_seams(){
     'MT_SIGNIN_LEDGER_DIR gh-signin' \
     'MWR_PHASE_DIR merge-phases' \
     'SYNC_LOG_FILE sync-log' \
-    'CLAUDE_SLEEP_RECORD sleep-record/current.json'
+    'CLAUDE_SLEEP_RECORD sleep-record/current.json' \
+    'PAYLOAD_WRITE_REFUSAL_LOG payload-write-refusals'
+}
+
+# Takes out of the environment the settings that belong to one run of run-all-tests.sh alone. The
+# runner reads each for itself and calls this before any suite starts, so a suite that starts the
+# runner on a fixture tree inherits none of them; anything that starts a suite in a run's place calls
+# it too (tools/shifted-clock.sh, running a failed suite again). The names are written out, never
+# read from a list, so a reader of the scripts that call it can still follow their variables.
+# HOOK_TESTS_ROOT and HOOK_TESTS_SLOT among them: a runner a suite starts on a fixture that inherits
+# the tree the outer run was named judges the fixture as sitting in that checkout, and one that
+# inherits the outer run's slot choice decides by it rather than by HOOK_TESTS_RUNNING
+# (claude-config#5509).
+suite_isolation_unset_run_own(){
+  unset HOOK_TESTS_PART HOOK_TESTS_PARTS HOOK_TESTS_DEALT HOOK_TESTS_RESULTS HOOK_TESTS_BEGUN_FILE \
+    HOOK_TESTS_UNMEASURED_FILE HOOK_TESTS_ROOT HOOK_TESTS_SLOT
 }
 
 # Every seam this file points somewhere, one per line: the seams, then the claude binary.
@@ -109,6 +156,7 @@ suite_isolate(){
       MWR_PHASE_DIR) export MWR_PHASE_DIR="$at" ;;
       SYNC_LOG_FILE) export SYNC_LOG_FILE="$at" ;;
       CLAUDE_SLEEP_RECORD) export CLAUDE_SLEEP_RECORD="$at" ;;
+      PAYLOAD_WRITE_REFUSAL_LOG) export PAYLOAD_WRITE_REFUSAL_LOG="$at" ;;
       *) echo "suite-isolation: the seam $var is listed but suite_isolate has no line setting it." >&2; return 2 ;;
     esac
   done <<< "$seams"

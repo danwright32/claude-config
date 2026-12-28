@@ -13,6 +13,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 . "$DIR/lib/command-screen.sh"
 
 pass=0
@@ -44,6 +45,12 @@ may "uptime; date is a no" no 'uptime; date' "$PR" "$COMMIT"
 may "a quoted sed range is a no" no "sed -n '40,57p' /tmp/notes.txt" "$PR" "$COMMIT"
 may "a grep with a quoted word is a no" no 'grep -n "timeout" /tmp/x.json | head -20' "$PR" "$COMMIT"
 may "a line break that parts no word is a no" no $'ls\nwc -l /tmp/x' "$PR" "$COMMIT"
+# A pair of braces both shells expand can make the word in a text that holds none of it
+# (claude-config#5178): bash and zsh run the first of these as git -cx.y=commit commit -m x.
+may "#5178 a pair of braces that makes the word is a yes" yes 'git {-cx.y=comm,comm}it -m x' "$PR" "$COMMIT"
+may "#5178 a pair that makes the group word is a yes" yes 'env -u {X,g}h {-R=o/x,p}r create' "$PR"
+may "#5178 control: braces with no comma between them are a no" no 'git stash show stash@{0}' "$PR" "$COMMIT"
+may "#5178 control: an awk program in quotes is a no" no "awk '{n++} END {x = n}' /tmp/x" "$PR" "$COMMIT"
 
 # No program to remove quotes with is a yes: without tr nothing here can read the command (L42).
 got=no
@@ -56,10 +63,10 @@ if [ "$got" = yes ]; then pass=$((pass + 1)); else
 # line must be read in a few seconds, never minutes.
 big="$(i=0; while [ "$i" -lt 8000 ]; do printf "echo 'line %s of a long message here, quoted'\n" "$i"; i=$((i + 1)); done)"
 [ "${#big}" -gt 300000 ] || { fail=$((fail + 1)); echo "FAIL: the long command is only ${#big} bytes"; }
-start=$SECONDS
+wall_begin screen-300kb
 may "a 300 KB quoted command naming neither is a no" no "$big" "$PR" "$COMMIT"
-if [ $((SECONDS - start)) -le 5 ]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: the 300 KB command took $((SECONDS - start)) s to screen"; fi
+if wall_within 5; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: the 300 KB command $WALL_SAID to screen"; fi
 may "the same command with a commit at its end is a yes" yes "$big"$'\ngit commit -m x' "$PR" "$COMMIT"
 
 # cs_cut takes the command from a parsed payload, everything before the first unit separator, as
@@ -141,16 +148,21 @@ if [ "$work_ms" -le $((6 * scan_ms + 20)) ]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: the cut and the screen of a 300 KB command naming issue cost $work_ms ms, over six scans of it ($scan_ms ms each) and 20 ms"; fi
 
 # A word already whole in the command is a yes before tr is started: a tr that records each start
-# is never started for it, and is for a command whose word only a removed quote joins.
+# is never started for it, and is for a command whose word only a removed line break joins. A
+# word a quote cuts is a yes before tr too, by lib/brace-pair.sh (claude-config#5179).
 TR_LOG="$(mktemp -d)"
+CS_NL=$'\n'
 printf '#!/bin/sh\necho started >> "%s/log"\nexec "%s" "$@"\n' "$TR_LOG" "$(command -v tr)" > "$TR_LOG/tr"
 chmod +x "$TR_LOG/tr"
 ( PATH="$TR_LOG:$PATH"; cs_may_name "gh issue comment 1 --body 'a \"b\"'" '*[iI][sS][sS][uU][eE]*' "$PR" )
 if [ ! -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: a command naming issue whole, with quotes in it, started tr"; fi
-( PATH="$TR_LOG:$PATH"; cs_may_name "gh is''sue comment 1" '*[iI][sS][sS][uU][eE]*' "$PR" )
+( PATH="$TR_LOG:$PATH"; cs_may_name "gh is''sue comment 1" '*[iI][sS][sS][uU][eE]*' "$PR" ); cut_rc=$?
+if [ "$cut_rc" -eq 0 ] && [ ! -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #5179 a word a quote cuts is a yes before tr is started (answered $cut_rc)"; fi
+( PATH="$TR_LOG:$PATH"; cs_may_name "gh is${CS_NL}sue comment 1 --body 'a'" '*[iI][sS][sS][uU][eE]*' "$PR" )
 if [ -s "$TR_LOG/log" ]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: control: a word only a removed quote joins must start tr, so the row above can fail"; fi
+  fail=$((fail + 1)); echo "FAIL: control: a word only a removed line break joins must start tr, so the rows above can fail"; fi
 rm -rf "$TR_LOG"
 
 # A read that fails leaves nothing to judge by, so the cut says so rather than handing the screen an

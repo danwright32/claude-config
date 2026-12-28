@@ -78,6 +78,27 @@ load_window_list(){
   ' "$f" 2>/dev/null
 }
 
+# Whether a window is running at a time: started, no end recorded, and its deadline not reached. The
+# one test for it, so the sentence below and lib/mac-hold.sh cannot disagree (claude-config#3927).
+load_window_is_running(){   # now start deadline end-or-dash
+  [ "$4" = "-" ] && [ "$1" -lt "$3" ] && [ "$1" -ge "$2" ]
+}
+
+# The windows running at a time, one line each as load_window_list prints them; nothing when none.
+load_window_running(){   # $1 = now
+  local id st dl en pid w s how lb
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  local loop_input; loop_input="$(load_window_list)" || true
+  while IFS=$'\t' read -r id st dl en pid w s how lb; do
+    case "$st$dl" in ''|*[!0-9]*) continue ;; esac
+    load_window_is_running "$1" "$st" "$dl" "$en" || continue
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$st" "$dl" "$en" "$pid" "$w" "$s" "$how" "$lb"
+  done <<LOOP_INPUT
+$loop_input
+LOOP_INPUT
+  return 0
+}
+
 # THE SENTENCE. Prints one sentence naming a deliberate load window that is running now, or else the
 # latest one that ended within LOAD_WINDOW_RECENT_SECONDS (900) of now, or NOTHING when there is
 # neither, so a caller appends it only when there is something to say. It claims only what the
@@ -90,7 +111,7 @@ load_window_note(){   # $1 = now
   local loop_input; loop_input="$(load_window_list)" || true
   while IFS=$'\t' read -r id st dl en pid w s how lb; do
     case "$st$dl" in ''|*[!0-9]*) continue ;; esac
-    if [ "$en" = "-" ] && [ "$now" -lt "$dl" ] && [ "$now" -ge "$st" ]; then act="$id"$'\t'"$st"$'\t'"$dl"$'\t'"$pid"$'\t'"$w"$'\t'"$s"$'\t'"$lb"; continue; fi
+    if load_window_is_running "$now" "$st" "$dl" "$en"; then act="$id"$'\t'"$st"$'\t'"$dl"$'\t'"$pid"$'\t'"$w"$'\t'"$s"$'\t'"$lb"; continue; fi
     if [ "$en" = "-" ]; then e="$dl"; else e="$en"; fi
     case "$e" in ''|*[!0-9]*) continue ;; esac
     [ "$e" -le "$now" ] || continue

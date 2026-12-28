@@ -101,7 +101,9 @@ leftOut("gh handed an option's value that names a folder is judged as before #33
 leftOut("claude plugin test handed a mod's folder is judged as before #3323", 'claude plugin test payload/mods/area-check', [])
 leftOut('a compiler handed a source file is judged as before #3323', 'swiftc -o x y.swift', [])
 leftOut('a program on no list handed a source file is judged as before #3323', 'prettier --write src/big.ts', [])
-leftOut('the [[ test handed a source file is judged as before #3323', '[[ -f src/big.ts ]]', [])
+// #3602: [[ is on the reader's read only list, so it gives no run at all, unknown or otherwise.
+n++
+say('the [[ test handed a source file only reads, so the reader gives no run for it (#3602)', (commandWrites('[[ -f src/big.ts ]]', CWD, '/Users/dan').runs ?? []).length === 0 && canon(targets('[[ -f src/big.ts ]]')) === canon([]), `[[ -f src/big.ts ]]: runs ${JSON.stringify(commandWrites('[[ -f src/big.ts ]]', CWD, '/Users/dan').runs ?? [])}, targets ${canon(targets('[[ -f src/big.ts ]]'))}`)
 leftOut('a listed program in a form that runs a program is judged as before #3323', 'rg --pre ./tool x src/big.ts', [])
 leftOut('a write beside a program the reader does not know is still that write, and nothing more', "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts", [{ word: 'src/lib/slack.ts', path: '/w/app/src/lib/slack.ts' }])
 leftOut('a folder handed to a script and to a program the reader does not know carries the script alone', 'bash scan.sh src/ && mystery src/', [{ word: 'src/', path: '/w/app/src', runs: [{ what: 'a bash script file', path: '/w/app/scan.sh' }] }])

@@ -1771,6 +1771,18 @@ test('ASLEEP is a mode and leads the line beside a scope mode', { plugins: [modK
   await ui.unmount()
 })
 
+// One session out of the night (#4437): the Mac still sleeps, and that session's band says it does not.
+test('AWAKE HERE is a mode and leads the line beside a scope mode', { plugins: [modKit, modes] }, async ($, on) => {
+  const { clock } = world(on)
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  await start($, clock)
+  expect(await call($, 'AWAKE HERE+NO BUILD')).toBe('done')
+  const ui = await $.ui.mount(band)
+  expect(await shown(ui as never)).toBe('AWAKE HERE | NO BUILD')
+  expect((await ui.find({ type: 'Text', text: 'AWAKE HERE' }))?.props).toMatchObject({ color: 'warning', bold: true })
+  await ui.unmount()
+})
+
 // The job watcher (#611), standing in: its noun as its contract will be. Each stand in holds its
 // answer inside register, since the kit loads a test plugin as a module of its own.
 const watcher: { name: string; register: Register } = {

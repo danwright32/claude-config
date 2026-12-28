@@ -313,7 +313,13 @@ export const scriptReach = (w: ModKitWrites, folder: string, home?: string, scri
   // so counting them would have every script reach the whole folder it is handed, which #2407 and
   // #2565 ended. So a script that hands its folder to a program nobody has listed is not caught
   // here. This holds whenever the area check joins the rule for a command as typed.
-  const run = judgedRuns(w)[0]
+  // A run is judged by the words a command as typed is judged by (shellTargets): a test runner's by
+  // what its own flags say it changes (#2823, `tests`; Dan, #4332: "Keep #2823's exemption"), so a
+  // script running its tests with no update flag does not reach its folder. A run handed no word
+  // (#4332) names nothing to judge here: a script or file it runs or sources in turn is runsInTurn's.
+  // Inline code is the exception: it is a word of the script's own text, so the shell writes what
+  // the script is handed into the code itself, with no word after it.
+  const run = judgedRuns(w).find(r => (r.tests ?? r.args).length > 0 || r.what.startsWith('inline code'))
   if (run) return { reaches: `it runs ${run.what} (${run.script}), whose writes are not read` }
   const placed: ScriptPlaced[] = []
   const nowhere = (p: string) => p === SCRIPT_ROOT || p.startsWith(`${SCRIPT_ROOT}/`)
@@ -494,7 +500,9 @@ export const shellTargets = (w: ModKitWrites, home?: string): ShellTarget[] => {
     if (spoolNote(r, home)) continue
     const run: ShellRun = { what: r.what, ...(r.path ? { path: r.path } : {}), ...(r.tool ? { tool: true as const } : {}) }
     const keyOnly = spoolKeyOnly(r, home)
-    for (const [i, a] of r.args.entries()) {
+    // A test runner's run is judged by what its own flags say it changes (`tests`, #2823), never by
+    // every word it is handed, which mod-kit gives since #4332 (Dan, #4332: "Keep #2823's exemption").
+    for (const [i, a] of (r.tests ?? r.args).entries()) {
       if (keyOnly && i === 1) continue
       const literal = a.path ? undefined : quotedName(r, a)
       if (a.path) add({ word: a.word, path: a.path, runs: [run] })
@@ -534,11 +542,6 @@ export const repoIssues = (issues: readonly CachedIssue[]): Match[] =>
     .map(i => ({ n: i.n, how: 'repo' as const, structural: i.structural, priority: i.priority }))
     .sort((a, b) => a.n - b.n)
 
-/**
- * A command's own key, so its unchanged resend after a decision runs and any other command is judged:
- * a full SHA-256 of its whole text, since a short hash lets another command sharing it pass unjudged
- * (#2142 lessons review: two commands differing in one number shared the 32 bit one first used).
- */
 export const shellKey = async (command: string): Promise<string> => `shell:${await sha256(command)}`
 
 /** The SHA-256 of a text as 64 hex digits, the one hash every key here is made with. */
@@ -898,6 +901,7 @@ export type Held = {
    * nothing about what is held.
    */
   declined?: string
+  command?: string
 }
 
 /** Every file one hold stands for: the file it names, and the others held under the same folder (#2920). */
@@ -1054,36 +1058,67 @@ const howToDecide = (h: Held): string => {
  * (decision 8), but a brief may keep a hold on a command for the main session, and the decide tool
  * takes a decision only from the agent the call was held for. So the main session can only run the
  * command itself, where the hold is its own, or say the agent may decide: it needs the command to
- * run it, and this call's id to say which hold the agent may decide. An edit's hold is always the agent's to decide, so it
- * gets no such sentence, nor does the main session's own command.
+ * run it, and this call's id to say which hold the agent may decide. An agent that reads the hold as
+ * a refusal stops with the work unfinished (#4339), so the sentence says first that the hold is its own.
+ * An edit's hold is always the agent's to decide, so it gets no such sentence, nor does the main
+ * session's own command.
  */
 export const handBack = (h: Held): string =>
   h.tool === 'Bash' && h.agent !== null
-    ? ` If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
+    ? ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${h.id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
     : ''
 
-/** What the held session reads: the facts, how to decide under this call's id, and what a subagent that may not decide a held command hands back. */
-export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}`
+const heldKind = (h: Held): 'command' | 'edit' => (h.tool === 'Bash' ? 'command' : 'edit')
 
-/** The restructure question as Dan reads it in the dialog; Fold in only where an issue was shown. */
-export const restructureQuestion = (h: Held): { question: string; options: { label: Answer; description: string }[] } => {
+export const noDecideTool = (h: Held): string =>
+  h.agent === null
+    ? ''
+    : ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this ${heldKind(h)}. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason above.`
+
+export const READER_TYPE = 'reader'
+
+export type AgentKind = { agentType: string } | { agentType: null; agentTypeUnread: string }
+
+export const unreadTypeLead = (unread?: string): string =>
+  unread === undefined ? '' : `The area check could not read which type of agent you are (${unread}), so it holds you to the rule for a reader. `
+
+export const readerProblem = (input: { decision?: unknown }, h: Held, unread?: string): string | undefined => {
+  const report = `go on with the work that does not need it, and report in your hand back the id of this call (${h.id}), the ${heldKind(h)} as you sent it and the reason it was held`
+  if (h.tool !== 'Bash') return `${unreadTypeLead(unread)}A reader changes nothing in a repository, and this ${h.tool} would change ${h.rel} there, so no decision of yours lets it through: leave it unmade, ${report}.`
+  return input.decision === 'fold' || input.decision === 'restructure'
+    ? `${unreadTypeLead(unread)}A reader changes nothing in a repository, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed, with a reason saying why this command changes no file there. Where it would change one, leave it unrun, ${report}.`
+    : undefined
+}
+
+export const onceProblem = (h: Held): string | undefined =>
+  h.command ? undefined : 'This hold does not record which command it was for, so the command cannot be let through once: send it again, unchanged, and decide the hold it gets then.'
+
+export const holdRefusal = (h: Held): string => `${howToDecide(h)}${handBack(h)}${noDecideTool(h)}`
+
+export const restructureQuestion = (h: Held, mayFold = true): { question: string; options: { label: Answer; description: string }[] } => {
   const facts = holdCard(h).reason
   const options: { label: Answer; description: string }[] = [
     { label: 'Restructure first', description: 'The structural fix is done before this work, and the file is released for it.' },
     { label: 'Proceed anyway', description: 'This work goes ahead on the file as it is.' },
   ]
-  if (foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
+  if (mayFold && foldable(h).length) options.push({ label: 'Fold in', description: `The structural fix for ${issueList(h)} is folded into this work.` })
   return { question: `Restructure ${heldNames(h)} before this work? ${facts}`, options }
 }
 
+// sleep_note refuses a question about an issue that names no recommended answer with a reason
+// (#4734). The session asked only because it judged this work adds to the file's problem.
+const RECOMMENDED: Answer = 'Restructure first'
+const REASON = 'The session asked because it judged this work would add to the structural problem the file already has.'
+
 /** Asleep (decision 7): one note per issue shown, which bedtime posts into its Open questions; for growth alone, one for the morning report. */
-export const sleepNotes = (h: Held): { kind: 'question'; repo: string; issue?: number; text: string; options: string[] }[] => {
+export const sleepNotes = (h: Held): { kind: 'question'; repo: string; issue?: number; text: string; options: string[]; recommended: string; reason: string }[] => {
   const q = restructureQuestion(h)
   const options = q.options.map(o => o.label)
+  const advice = { recommended: RECOMMENDED, reason: REASON }
   // A folder held once (#2920) is one question about every issue any of its files showed.
   const shown = [...new Set(heldFiles(h).flatMap(f => f.shown.map(m => m.n)))]
-  if (!shown.length) return [{ kind: 'question', repo: h.repo, text: q.question, options }]
-  return shown.map(n => ({ kind: 'question', repo: h.repo, issue: n, text: q.question, options }))
+  if (!shown.length) return [{ kind: 'question', repo: h.repo, text: q.question, options, ...advice }]
+  return shown.map(n => ({ kind: 'question', repo: h.repo, issue: n, text: q.question, options, ...advice }))
 }
 
 const sameSet = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every(x => b.includes(x))

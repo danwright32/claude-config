@@ -566,7 +566,6 @@ On MacOne (personal MacBook):
 
 On MacTwo (work MacBook):
 - Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
-- \`$TMPROOT/here/AppTwo\`
 
 ## Writing Style")"
 LOCALFILE="$TMPROOT/localcase/projects.local.txt"
@@ -593,15 +592,215 @@ out_lo="$(run "$LOCALLIST" MacOne)"; code_lo=$?
   && check "the other machine's local file sentence changes nothing for this one" ok \
   || check "the other machine's local file sentence changes nothing for this one" "exit=$code_lo out=$out_lo"
 
-# Present, beside the CLAUDE.md read: its entries are this machine's list, alongside any in the block.
-printf '%s\n' "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" > "$LOCALFILE"
+# Present, beside the CLAUDE.md read: its entries are this machine's list.
+printf '%s\n' "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" "- \`$TMPROOT/here/AppTwo\`" > "$LOCALFILE"
+cp "$LOCALFILE" "$TMPROOT/local-before-line.txt"
 out_lp="$(run "$LOCALLIST" MacTwo)"; code_lp=$?
 [ "$code_lp" -eq 0 ] \
   && check "a local file beside the CLAUDE.md is read as this machine's list" ok \
   || check "a local file beside the CLAUDE.md is read as this machine's list" "exit=$code_lp out=$out_lp"
 grep -q '2 project(s)' <<< "$out_lp" \
-  && check "and its entries are counted with the block's own" ok \
-  || check "and its entries are counted with the block's own" "out=$out_lp"
+  && check "and its entries are counted" ok \
+  || check "and its entries are counted" "out=$out_lp"
+
+# The local file says which Mac it lists, on a line "Mac: <name>" (claude-config#4852). One written
+# before the line existed sits on the Mac that wrote it, since the sync never carries it, so the
+# check reads it as this Mac's, writes nothing, and says in one line what adds the line.
+cmp -s "$LOCALFILE" "$TMPROOT/local-before-line.txt" \
+  && check "a local file that does not say which Mac it lists is left byte for byte as it was (#4852)" ok \
+  || check "a local file that does not say which Mac it lists is left byte for byte as it was (#4852)" "file=$(cat "$LOCALFILE")"
+[ "$(grep -c 'has no "Mac:" line' <<< "$out_lp")" = "1" ] \
+  && check "and the check says in one line that the list has no Mac line (#4852)" ok \
+  || check "and the check says in one line that the list has no Mac line (#4852)" "out=$out_lp"
+no_mac_line="$(grep 'has no "Mac:" line' <<< "$out_lp")"
+case "$no_mac_line" in
+  *write-project-list-local.sh*) check "and that line names the writer as what adds one (#4852)" ok ;;
+  *) check "and that line names the writer as what adds one (#4852)" "out=$out_lp" ;;
+esac
+[ "$(ls -A "$TMPROOT/localcase" | grep -c 'projects.local')" = "1" ] \
+  && check "and nothing is written beside it (#4852)" ok \
+  || check "and nothing is written beside it (#4852)" "dir=$(ls -A "$TMPROOT/localcase")"
+
+# Its entries are checked like any list's: one that is missing is still found, and still nothing
+# is written.
+printf '%s\n' "- \`$TMPROOT/here/AppOne\`" "- \`$TMPROOT/here/GoneFromHere\`" > "$TMPROOT/noline-missing.txt"
+cp "$TMPROOT/noline-missing.txt" "$TMPROOT/noline-missing-before.txt"
+out_ln="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/noline-missing.txt" run "$LOCALLIST" MacTwo)"; code_ln=$?
+[ "$code_ln" -eq 1 ] && grep -q 'GoneFromHere' <<< "$out_ln" \
+  && check "a missing project in a list with no Mac line is still found (#4852)" ok \
+  || check "a missing project in a list with no Mac line is still found (#4852)" "exit=$code_ln out=$out_ln"
+cmp -s "$TMPROOT/noline-missing.txt" "$TMPROOT/noline-missing-before.txt" \
+  && check "and that list is left byte for byte as it was too (#4852)" ok \
+  || check "and that list is left byte for byte as it was too (#4852)" "file=$(cat "$TMPROOT/noline-missing.txt")"
+
+# With the line naming this Mac: read, untouched, and nothing said about a line.
+printf '%s\n' "Mac: MacTwo" "These are this Mac's projects." "- \`$TMPROOT/here/AppOne\`: from the local file" "- \`$TMPROOT/here/AppTwo\`" > "$LOCALFILE"
+cp "$LOCALFILE" "$TMPROOT/local-with-line.txt"
+out_lq="$(run "$LOCALLIST" MacTwo)"; code_lq=$?
+[ "$code_lq" -eq 0 ] && cmp -s "$LOCALFILE" "$TMPROOT/local-with-line.txt" \
+  && check "a local file that names this Mac is read and left exactly as it was (#4852)" ok \
+  || check "a local file that names this Mac is read and left exactly as it was (#4852)" "exit=$code_lq out=$out_lq"
+grep -q 'Mac:' <<< "$out_lq" \
+  && check "and nothing is said about a Mac line (#4852)" "out=$out_lq" \
+  || check "and nothing is said about a Mac line (#4852)" ok
+
+# A list that says it is ANOTHER Mac's is not this Mac's list: its own outcome, the file untouched.
+OTHERMAC="$(mkfile othermac-projects.local.txt "Mac: MacOne
+- \`$TMPROOT/here/AppOne\`")"
+cp "$OTHERMAC" "$TMPROOT/othermac-before.txt"
+out_lx="$(PROJECT_LIST_LOCAL_FILE="$OTHERMAC" run "$LOCALLIST" MacTwo)"; code_lx=$?
+[ "$code_lx" -eq 9 ] \
+  && check "a local file that names another Mac is its own outcome, not a pass (#4852)" ok \
+  || check "a local file that names another Mac is its own outcome, not a pass (#4852)" "exit=$code_lx out=$out_lx"
+grep -q 'MacOne' <<< "$out_lx" && grep -q 'MacTwo' <<< "$out_lx" \
+  && check "and the message names the Mac the file says and this one (#4852)" ok \
+  || check "and the message names the Mac the file says and this one (#4852)" "out=$out_lx"
+cmp -s "$OTHERMAC" "$TMPROOT/othermac-before.txt" \
+  && check "and the file is left exactly as it was (#4852)" ok \
+  || check "and the file is left exactly as it was (#4852)" "file=$(cat "$OTHERMAC")"
+grep -q 'AppOne' <<< "$out_lx" \
+  && check "and never prints an entry of it (#4852)" "out=$out_lx" \
+  || check "and never prints an entry of it (#4852)" ok
+
+# Lines that do not name one Mac: also refused, in a sentence of its own.
+TWOMACS="$(mkfile twomacs-projects.local.txt "Mac: MacOne
+Mac: MacTwo
+- \`$TMPROOT/here/AppOne\`")"
+out_ly="$(PROJECT_LIST_LOCAL_FILE="$TWOMACS" run "$LOCALLIST" MacTwo)"; code_ly=$?
+[ "$code_ly" -eq 9 ] \
+  && check "a local file whose lines name two Macs is refused (#4852)" ok \
+  || check "a local file whose lines name two Macs is refused (#4852)" "exit=$code_ly out=$out_ly"
+grep -q 'do not name one Mac' <<< "$out_ly" \
+  && check "and says they do not name one Mac (#4852)" ok \
+  || check "and says they do not name one Mac (#4852)" "out=$out_ly"
+
+# A list with no Mac line in a folder nothing can be written to is checked like any other: the
+# check has nothing to write, so it has nothing to fail at.
+mkdir -p "$TMPROOT/stuckcase"
+printf '%s\n' "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/stuckcase/projects.local.txt"
+cp "$TMPROOT/stuckcase/projects.local.txt" "$TMPROOT/stuck-before.txt"
+chmod 555 "$TMPROOT/stuckcase"
+if [ -w "$TMPROOT/stuckcase" ]; then
+  check "an unwritable directory can be made for the list with no Mac line (UNMEASURED, not a pass)" "the fixture directory is still writable, so the case could not be set up"
+else
+  out_lz="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/stuckcase/projects.local.txt" run "$LOCALLIST" MacTwo)"; code_lz=$?
+  [ "$code_lz" -eq 0 ] && grep -q '1 project(s)' <<< "$out_lz" \
+    && check "a list with no Mac line in a folder that cannot be written is checked all the same (#4852)" ok \
+    || check "a list with no Mac line in a folder that cannot be written is checked all the same (#4852)" "exit=$code_lz out=$out_lz"
+  cmp -s "$TMPROOT/stuckcase/projects.local.txt" "$TMPROOT/stuck-before.txt" \
+    && check "and the list is left whole (#4852)" ok \
+    || check "and the list is left whole (#4852)" "file=$(cat "$TMPROOT/stuckcase/projects.local.txt")"
+fi
+chmod 755 "$TMPROOT/stuckcase"
+
+# A list that is there and cannot be read is not a list with no Mac line: the check opened nothing,
+# so it says that, in a sentence and with a code of its own, and names no line and no entry.
+printf '%s\n' "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/unreadable.txt"
+chmod 000 "$TMPROOT/unreadable.txt"
+if [ -r "$TMPROOT/unreadable.txt" ]; then
+  # Root reads a file whatever its mode says, so the state cannot be set up there.
+  echo "SUITE-PART-UNMEASURED the unreadable project list cases: this user reads a file of mode 000, so a list that cannot be read could not be made."
+else
+  out_ur="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_ur=$?
+  [ "$code_ur" -eq 10 ] \
+    && check "a list that is there and cannot be read has an exit code of its own (#4852)" ok \
+    || check "a list that is there and cannot be read has an exit code of its own (#4852)" "exit=$code_ur out=$out_ur"
+  case "$out_ur" in
+    *"unreadable.txt, and that file is on this Mac and cannot be read"*"none of this Mac's projects were checked"*)
+      check "and the check says the file is there, cannot be read and that nothing was checked (#4852)" ok ;;
+    *) check "and the check says the file is there, cannot be read and that nothing was checked (#4852)" "out=$out_ur" ;;
+  esac
+  case "$out_ur" in
+    *'has no "Mac:" line'*|*"lists no project"*|*"is not on this Mac"*)
+      check "and it is not said to have no Mac line, to list nothing or to be missing (#4852)" "out=$out_ur" ;;
+    *) check "and it is not said to have no Mac line, to list nothing or to be missing (#4852)" ok ;;
+  esac
+  [ "$(grep -c . <<< "$out_ur")" = "1" ] \
+    && check "and that is the one line it prints (#4852)" ok \
+    || check "and that is the one line it prints (#4852)" "out=$out_ur"
+  # The same answer where the file would say it is this Mac's, so the answer is not the line's.
+  chmod 600 "$TMPROOT/unreadable.txt"
+  printf '%s\n' "Mac: MacTwo" "- \`$TMPROOT/here/AppOne\`" > "$TMPROOT/unreadable.txt"
+  chmod 000 "$TMPROOT/unreadable.txt"
+  out_us="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_us=$?
+  [ "$code_us" -eq 10 ] \
+    && check "a list naming this Mac that cannot be read gives the same code (#4852)" ok \
+    || check "a list naming this Mac that cannot be read gives the same code (#4852)" "exit=$code_us out=$out_us"
+  # (control) made readable again, the same file is checked.
+  chmod 600 "$TMPROOT/unreadable.txt"
+  out_ut="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/unreadable.txt" run "$LOCALLIST" MacTwo)"; code_ut=$?
+  [ "$code_ut" -eq 0 ] && grep -q '1 project(s)' <<< "$out_ut" \
+    && check "(control) made readable again, that list is checked (#4852)" ok \
+    || check "(control) made readable again, that list is checked (#4852)" "exit=$code_ut out=$out_ut"
+fi
+chmod 600 "$TMPROOT/unreadable.txt"
+
+# A block kept in the local file that ALSO lists a project in the shared file is refused: the
+# shared file is public, and an entry there is the list creeping back into the file it left. The
+# message gives a count and the file to move it to, never the entry, which may be a work name.
+INLINE="$(mkfile localcase/inline.md "## Projects
+
+On MacTwo (work MacBook):
+- Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
+- \`$TMPROOT/here/SecretWorkApp\`
+
+## Writing Style")"
+out_li="$(run "$INLINE" MacTwo)"; code_li=$?
+[ "$code_li" -eq 7 ] \
+  && check "an entry written into the shared list under a block kept locally is refused" ok \
+  || check "an entry written into the shared list under a block kept locally is refused" "exit=$code_li out=$out_li"
+grep -q "$LOCALFILE" <<< "$out_li" \
+  && check "and the refusal names the local file to move it to" ok \
+  || check "and the refusal names the local file to move it to" "out=$out_li"
+grep -q 'SecretWorkApp' <<< "$out_li" \
+  && check "and never prints the entry itself" "out=$out_li" \
+  || check "and never prints the entry itself" ok
+# A Mac the shared list holds projects for is never sent to the writer, which refuses there, even
+# with no local file on it (claude-config#4852).
+out_lj="$(PROJECT_LIST_LOCAL_FILE="$TMPROOT/localcase/not-there.txt" run "$INLINE" MacTwo)"; code_lj=$?
+[ "$code_lj" -eq 7 ] && ! grep -q 'write-project-list-local' <<< "$out_lj" \
+  && check "a Mac the shared list holds projects for is never told to run the writer (#4852)" ok \
+  || check "a Mac the shared list holds projects for is never told to run the writer (#4852)" "exit=$code_lj out=$out_lj"
+
+# A block may name its local file WITHOUT importing it, where another line of the section imports
+# it once: Claude Code resolves an import beside the CLAUDE.md, so one import loads each Mac's own
+# file, and a second import line would be a second copy to keep right.
+NAMED="$(mkfile localcase/named.md "## Projects
+
+On MacOne (personal MacBook):
+- Its projects are listed in that Mac's own projects.local.txt, loaded by the import below.
+
+On MacTwo (work MacBook):
+- Kept on that Mac only, in its own @projects.local.txt which the sync never carries.
+
+## Writing Style")"
+# The file beside it is MacOne's own for this case, since a list says which Mac it lists (#4852).
+cp "$LOCALFILE" "$TMPROOT/local-of-mactwo.txt"
+printf '%s\n' "Mac: MacOne" "- \`$TMPROOT/here/AppOne\`" "- \`$TMPROOT/here/AppTwo\`" > "$LOCALFILE"
+out_ln="$(run "$NAMED" MacOne)"; code_ln=$?
+[ "$code_ln" -eq 0 ] \
+  && check "a block naming its local file without an import is read through the section's one import" ok \
+  || check "a block naming its local file without an import is read through the section's one import" "exit=$code_ln out=$out_ln"
+grep -q '2 project(s)' <<< "$out_ln" \
+  && check "and the local file's entries are this machine's list" ok \
+  || check "and the local file's entries are this machine's list" "out=$out_ln"
+cp "$TMPROOT/local-of-mactwo.txt" "$LOCALFILE"
+
+# Naming the local file while nothing in the section imports it: no session would load the list,
+# so it is its own outcome, naming the fix (L98, L11).
+UNLOADED="$(mkfile localcase/unloaded.md "## Projects
+
+On MacOne (personal MacBook):
+- Its projects are listed in that Mac's own projects.local.txt.
+
+## Writing Style")"
+out_lu="$(run "$UNLOADED" MacOne)"; code_lu=$?
+[ "$code_lu" -eq 8 ] \
+  && check "a block naming a local file nothing imports is refused" ok \
+  || check "a block naming a local file nothing imports is refused" "exit=$code_lu out=$out_lu"
+grep -q '@projects.local.txt' <<< "$out_lu" \
+  && check "and the refusal names the import to add" ok \
+  || check "and the refusal names the import to add" "out=$out_lu"
 
 # The control that proves the file is really READ: a missing path in it is caught and named.
 printf '%s\n' "- \`$TMPROOT/here/OnlyInLocal\`" >> "$LOCALFILE"
@@ -656,6 +855,28 @@ grep -q '^@projects\.local\.txt' "$REAL" \
   && check "and never as a line start import, which the sync would refuse where it is missing" "found one" \
   || check "and never as a line start import, which the sync would refuse where it is missing" ok
 
+# No Mac's list is kept in the shared file: every machine block names its own local file and lists
+# no project, so no session on one Mac reads the other's list, and an entry put back fails here, in
+# CI, whichever Mac it was written for. The section imports the file exactly once, inline.
+real_section="$(awk '/^## Projects[[:space:]]*$/ {s=1; next} /^## / {s=0} s' "$REAL")"
+real_hosts="$(awk '/^On [^ ]+.*:[[:space:]]*$/ {h=$2; sub(/:$/, "", h); print h}' <<< "$real_section")"
+[ "$(printf '%s\n' "$real_hosts" | grep -c .)" -ge 2 ] \
+  && check "the real list names both Macs" ok \
+  || check "the real list names both Macs" "hosts: $real_hosts"
+while IFS= read -r h; do
+  [ -n "$h" ] || continue
+  hb="$(awk -v host="$h" '/^On / {n=$2; sub(/:$/, "", n); b=(n==host); next} b' <<< "$real_section")"
+  grep -q '^- `' <<< "$hb" \
+    && check "the real list keeps no project inline for $h" "an entry is in the shared file" \
+    || check "the real list keeps no project inline for $h" ok
+  grep -q 'projects\.local\.txt' <<< "$hb" \
+    && check "and $h's block names its own projects.local.txt" ok \
+    || check "and $h's block names its own projects.local.txt" "no mention in its block"
+done <<< "$real_hosts"
+[ "$(grep -c '[^[:space:]] @projects\.local\.txt' <<< "$real_section")" -eq 1 ] \
+  && check "the real list imports projects.local.txt exactly once" ok \
+  || check "the real list imports projects.local.txt exactly once" "count=$(grep -c '[^[:space:]] @projects\.local\.txt' <<< "$real_section")"
+
 # ---------------------------------------------------------------------------
 # lib/project-list.sh, the shared reader the checker and the writer both source, asked directly:
 # the same block read through its own functions must say the local file holds its entries, and
@@ -668,8 +889,13 @@ lib_out="$(
   pl_entry_lines < "$TMPROOT/lib-block.txt" | wc -l | tr -d ' '
   printf '%s\n' '@projects.local.txt' | pl_names_local_file && echo "linestart=yes" || echo "linestart=no"
   printf '%s\n' 'Listed in the @projects.local.txt file.' | pl_names_local_file && echo "sentence=yes" || echo "sentence=no"
+  printf '%s\n' 'Listed in that Mac own projects.local.txt file.' | pl_names_local_file && echo "named=yes" || echo "named=no"
+  printf '%s\n' '- `~/Apps/projects.local.txt-lookalike`' | pl_names_local_file && echo "entry=yes" || echo "entry=no"
+  printf '%s\n' 'Listed in that Mac own projects.local.txt file.' | pl_imports_local && echo "named-imports=yes" || echo "named-imports=no"
+  printf '%s\n' 'Listed in the @projects.local.txt file.' | pl_imports_local && echo "inline-imports=yes" || echo "inline-imports=no"
+  printf '%s\n' '@projects.local.txt' | pl_imports_local && echo "linestart-imports=yes" || echo "linestart-imports=no"
 )"
-[ "$lib_out" = "$(printf 'inline=yes\n0\nlinestart=no\nsentence=yes')" ] \
+[ "$lib_out" = "$(printf 'inline=yes\n0\nlinestart=no\nsentence=yes\nnamed=yes\nentry=no\nnamed-imports=no\ninline-imports=yes\nlinestart-imports=no')" ] \
   && check "lib/project-list.sh reads the real work block as kept in the local file, with no entries" ok \
   || check "lib/project-list.sh reads the real work block as kept in the local file, with no entries" "got: $lib_out"
 

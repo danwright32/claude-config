@@ -39,6 +39,9 @@ eq(){ if [ "$2" = "$3" ]; then ok; else bad "$1 (wanted '$2', got '$3')"; fi; }
 
 # A wait on a condition, with the one ceiling only a hang reaches (lib/hang-wait.sh, #1620).
 . "$DIR/../payload/hooks/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+# The gate the slowed copy of the tool waits at is a pipe made by lib/fifo-gate.sh, which holds it
+# open until the same ceiling.
+. "$DIR/../payload/hooks/lib/fifo-gate.sh" || { echo "FAIL: lib/fifo-gate.sh could not be read, so this suite's pipes would have no keeper"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 # Each wait is hang_wait on a condition written out at the call, 0 once true, 1 at the ceiling: one
 # handed through a function of this suite, or built from a value, is a condition the Slack drafts gate
 # cannot read, so it stops following this suite's variables there (#2538).
@@ -191,7 +194,7 @@ eq "#3333 the copy's workers wait at the gate, in one place" 1 "$(grep -c 'LW_SL
 # Control: the gate is never opened and the command counts the moment it starts, as it did until
 # #3333. It finds no worker, which is what the runner's count of 3 was.
 fresh slowatonce
-mkfifo "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
+fifo_gate_make "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
 OUT="$(LW_COUNT_AT_ONCE=1 bash "$SLOW/tools/load-window.sh" --seconds 30 --workers 2 --spawners 1 -- bash "$W/report.sh" "$case_dir/r" 0 3 2>&1)"; RC=$?
 eq "#3333 control: the command ran beside a workers' shell that had started none" 0 "$RC"
 eq "#3333 control: and a count taken at once finds no worker" 0 "$(cat "$case_dir/r.wcount" 2>/dev/null)"
@@ -201,7 +204,7 @@ if [ -n "$wg" ] && hang_wait 'group_empty "$wg"'; then ok; else bad "#3333 contr
 # the gate, and holds until the command has counted. It keeps the gate open until then, so the word
 # it wrote is still there whenever the shell comes to read it.
 fresh slowwaits
-mkfifo "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
+fifo_gate_make "$case_dir/gate"; export LW_SLOW_GATE="$case_dir/gate"
 cat > "$case_dir/hook.1" <<SH
 . "$LW_HANG_LIB"
 hang_wait '[ -s "$case_dir/r.wgroup" ]'
@@ -313,6 +316,24 @@ if [ -n "$fp" ] && gone "$fp"; then ok; else bad "#1618 the command cut off at t
 wg="$(cat "$case_dir/f.wgroup" 2>/dev/null)"
 if [ -n "$wg" ] && group_empty "$wg"; then ok; else bad "#1618 and so are its workers (group '$wg')"; fi
 says "#1618 the record's end says so" "cut off at its 3s ceiling" "$(record)"
+
+# 7b. A command the shell may not signal-test is still held to the ceiling (claude-config#4163).
+# kill -0 exits 1 for a process the shell may not signal, under a sandbox that refuses signals, as
+# for one that has gone, and the window read the refusal as the command finishing. The stand in
+# refuses kill -0 of the command's own process while it lives, in bash's words, and passes the rest
+# to the real kill, so a command that has finished still reads as finished.
+LW_REFUSING_KILL='kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && builtin kill -0 "$2" 2>/dev/null; then case "$(ps -ww -o command= -p "$2" 2>/dev/null)" in *load-window-command*) echo "bash: kill: ($2) - Operation not permitted" >&2; return 1 ;; esac; fi; builtin kill "$@"; }'
+run_refused(){ OUT="$(eval "$LW_REFUSING_KILL"; export -f kill; bash "$TOOL" "$@" 2>&1)"; RC=$?; }
+fresh refusedceiling
+run_refused --seconds 3 --workers 1 -- bash "$W/forever.sh" "$case_dir/f"
+eq "#4163 a command whose kill -0 is refused is still cut off at the ceiling with 124" 124 "$RC"
+says "#4163 and says it was cut off rather than finished" "cut off at its 3s ceiling, the command still running" "$OUT"
+fp="$(cat "$case_dir/f.pid" 2>/dev/null)"
+if [ -n "$fp" ] && gone "$fp"; then ok; else bad "#4163 and the command is gone when the helper returns (pid '$fp')"; fi
+fresh refusedfinish
+run_refused --seconds 10 --workers 1 -- bash "$W/report.sh" "$case_dir/r" 3
+eq "#4163 control: a command that has finished still ends the window with its own exit" 3 "$RC"
+says "#4163 control: and it ran" "the command ran" "$OUT"
 
 # =================================================================================================
 # 8. A merge or full suite starting DURING the window: the window yields. One its own command starts

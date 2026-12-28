@@ -78,7 +78,7 @@ unset HOOK_TESTS_SLOT HOOK_TESTS_SLOT_WAIT HOOK_TESTS_SLOT_STILL HOOK_TESTS_SLOT
 FX="$T/fx"
 mkdir -p "$FX/payload/hooks"
 cp "$RUNNER" "$FX/payload/hooks/run-all-tests.sh"
-cp -R "$DIR/lib" "$FX/payload/hooks/lib"
+cp -RL "$DIR/lib" "$FX/payload/hooks/lib"
 cat > "$FX/payload/hooks/test-a.sh" <<'SUITE'
 #!/usr/bin/env bash
 # Marks that it ran. In the race case it also records whether another copy of itself was inside at
@@ -263,6 +263,13 @@ rm -f "$T/mark5c"
 fx_run "$T/out5c" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark5c"; rc5c=$?
 { [ "$rc5c" -eq 0 ] && [ -f "$T/mark5c" ]; } && check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" ok \
   || check "#2012 HOOK_TESTS_SLOT=0 turns the slot off for one run" "exit=$rc5c out=$(cat "$T/out5c")"
+# A run named a tree in HOOK_TESTS_ROOT reads a tree of somebody's choosing, never this Mac's whole
+# run, so it does not queue. The runner takes the name out of its suites' environment before it
+# decides about the slot (claude-config#5509), so this holds only while it decides on what it read.
+rm -f "$T/mark5e"
+fx_run "$T/out5e" HOOK_TESTS_SLOT_POLL=0.1 HOOK_TESTS_SLOT_WAIT=5 HOOK_TESTS_ROOT="$FX" SLOT_MARK="$T/mark5e"; rc5e=$?
+{ [ "$rc5e" -eq 0 ] && [ -f "$T/mark5e" ]; } && check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" ok \
+  || check "#5509 a whole run named a tree in HOOK_TESTS_ROOT runs at once while a full run holds the slot" "exit=$rc5e out=$(cat "$T/out5e")"
 # A run started from inside the run holding the slot (a suite running the runner on a fixture, with
 # the marker wiped) must not queue behind its own ancestor, which would wait until it refused.
 clear_slot
@@ -301,7 +308,29 @@ rk=$!
 hang_wait 'grep -q "waiting for this Mac" "$T/out7" 2>/dev/null' || check "fixture: the run reached its wait" "out=$(cat "$T/out7")"
 [ "$(tickets | wc -l | tr -d ' ')" = 2 ] && check "#2012 a waiting run holds a place in the queue" ok \
   || check "#2012 a waiting run holds a place in the queue" "tickets: $(tickets | tr '\n' ' ')"
+# The suite pile check asks the slot which runs are only waiting, so it never names one for killing
+# while a run holds the slot ahead of it (claude-config#4676): the holder, then this run, by the pid
+# the process table shows for it.
+line_now(){ ( . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && HOOK_TESTS_SLOT_DIR="$SLOT" full_run_slot_line ) 2>&1; }
+w7="$(line_now)"
+printf '%s\n' "$w7" > "$T/line7"
+if awk -v h="$HK" -v r="$rk" 'NR == 1 && !($1 == "held" && $2 == h && $3 ~ /^[0-9]+$/) { bad = 1 }
+    NR == 2 && !($1 == "waits" && $2 == r && $3 ~ /^[0-9]+$/) { bad = 1 } END { exit bad || NR != 2 }' "$T/line7"; then
+  check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" ok
+else check "#4676 the slot lists the holder as holding and this run as waiting, by the runner's own pid" "listed: '$w7', the runner is $rk, the holder $HK"; fi
+# And the pile check, handed a table where that runner has waited twice the age limit behind the
+# holder, spares it.
+printf '%s     1 00:10:00 sleep 900\n%s     1 02:00:00 /bin/bash %s\n' "$HK" "$rk" "$FXR" > "$T/table7"
+pile7(){ ( . "$DIR/lib/suite-pile.sh" && . "$DIR/lib/merge-turn.sh" && . "$DIR/lib/full-run-slot.sh" && export HOOK_TESTS_SLOT_DIR="$SLOT" SYNC_PS_FIXTURE="$T/table7" \
+  && suite_pile_table | suite_pile_scan 3600 8 | suite_pile_kill_pids ) 2>&1; }
+k7="$(pile7)"
+[ -z "$k7" ] && check "#4676 the pile check does not name a run waiting for the slot" ok \
+  || check "#4676 the pile check does not name a run waiting for the slot" "named: $k7"
 kill -TERM "$rk" 2>/dev/null; wait "$rk" 2>/dev/null
+# Control: once the run has left the line, the same table names it.
+k7="$(pile7)"
+[ "$k7" = "$rk" ] && check "#4676 and once it has left the line, the same table names it" ok \
+  || check "#4676 and once it has left the line, the same table names it" "named: '$k7'"
 [ "$(tickets | wc -l | tr -d ' ')" = 1 ] && check "#2012 a waiting run stopped by TERM gives up its place" ok \
   || check "#2012 a waiting run stopped by TERM gives up its place" "tickets: $(tickets | tr '\n' ' ')"
 
@@ -325,8 +354,8 @@ fx_run "$T/out9b" HOOK_TESTS_SLOT=maybe; rc9b=$?
   || check "#2012 HOOK_TESTS_SLOT other than 0 or 1 is refused" "exit=$rc9b out=$(cat "$T/out9b")"
 
 # ---- 10. the scanners gate starts its suites itself, never through the runner --------------------
-# So a push is never held behind somebody's full run in the slot, and its time budget (150 seconds,
-# set in scanners-before-push.sh, not measured) is spent
+# So a push is never held behind somebody's full run in the slot, and its time budget
+# (_sc_budget_default in scanners-before-push.sh, a setting, not measured) is spent
 # only on its own scanners (and on the suite lock, which it already waits for and names).
 _sc_run_line="$(grep -E '^_SC_RUN=' "$DIR/scanners-before-push.sh")"
 if [ -z "$_sc_run_line" ]; then
@@ -346,7 +375,7 @@ make_fx(){ # make_fx <repository> <suite path inside it>...
   shift
   mkdir -p "$fx/payload/hooks"
   cp "$RUNNER" "$fx/payload/hooks/run-all-tests.sh"
-  cp -R "$DIR/lib" "$fx/payload/hooks/lib"
+  cp -RL "$DIR/lib" "$fx/payload/hooks/lib"
   for s in "$@"; do
     mkdir -p "$fx/${s%/*}"
     printf '%s\n' '#!/usr/bin/env bash' '[ -n "${SLOT_MARK:-}" ] && : > "$SLOT_MARK"' 'echo "SUITE-RESULT passed=1 failed=0"' > "$fx/$s"
@@ -420,6 +449,12 @@ rm -f "$T/mark11h"
 fx2_run "$T/out11h" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_SLOT=0 SLOT_MARK="$T/mark11h" -- "$FX2/payload/hooks"; rc=$?
 ran_free "$rc" "$T/mark11h" && check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" ok \
   || check "#2034 HOOK_TESTS_SLOT=0 lets a large folder run skip the slot" "exit=$rc out=$(cat "$T/out11h")"
+# A run a suite starts inside another run is handed HOOK_TESTS_RUNNING but no longer the outer run's
+# HOOK_TESTS_SLOT=0 (claude-config#5509), so the marker alone must keep it out of the queue.
+rm -f "$T/mark11n"
+fx2_run "$T/out11n" HOOK_TESTS_SLOT_WAIT=0 HOOK_TESTS_RUNNING=1 SLOT_MARK="$T/mark11n" -- "$FX2/payload/hooks"; rc=$?
+ran_free "$rc" "$T/mark11n" && check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" ok \
+  || check "#5509 a large folder run started inside another run, with no slot setting of its own, does not wait" "exit=$rc out=$(cat "$T/out11n")"
 
 # Beneath the holder: a large folder run started inside the run that holds the slot.
 clear_slot

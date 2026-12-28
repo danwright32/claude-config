@@ -19,6 +19,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+# The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
+# machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
+# deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$DIR/announce-label-ask.sh"
 ENTRY="$DIR/lib/changelog-entry.js"
 LABEL="changelog/announce"
@@ -143,10 +149,11 @@ r="$(FAKE_BODY="" run "$EDIT")"
 check "the label where the description cannot be read from GitHub is refused, saying so" "$(refused "$r" && [[ "$r" == *"could not be read from GitHub"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
 # A GitHub that does not answer is refused in the hook's own words at its own bound (shortened here
 # so no case waits on a clock), and the gh left running does not hold the hook open.
-began=$SECONDS
+wall_begin label-ask-slow-github
 r="$(FAKE_SLOW=30 ANNOUNCE_LABEL_GITHUB_SECONDS=1 run "$EDIT")"
+wall_within 4 30; label_ask_rc=$?
 check "a GitHub that does not answer is refused at the hook's own bound, saying so" "$(refused "$r" && [[ "$r" == *"did not answer in 1 seconds"* && "$r" == *"--body-file"* ]] && echo ok || echo "$r")"
-check "and the hook does not wait on the gh it left behind" "$([ $((SECONDS - began)) -lt 12 ] && echo ok || echo "took $((SECONDS - began)) seconds")"
+check "and the hook does not wait on the gh it left behind" "$([ "$label_ask_rc" = 0 ] && echo ok || echo "$WALL_SAID")"
 forget
 
 # Every ordinary spelling of the same thing.
@@ -163,6 +170,34 @@ for cmd in "gh pr edit 7 --add-label=$LABEL" "gh pr edit 7 --add-label bug,$LABE
   check "R10 still possible once he has: $cmd" "$(passed "$r" && echo ok || echo "$r")"
   forget
 done
+# A pair of braces both shells expand makes the label's name in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh pr edit 7 --add-label=changelog/announce
+# --add-label=changelog/a.
+BRACED="gh pr edit 7 --add-label=changelog/a{nnounce,}"
+r="$(run "$BRACED")"
+check "#5178 the label's name made by a pair of braces is refused until he approves" "$(asks_dan "$r" && echo ok || echo "$r")"
+approve
+r="$(run "$BRACED")"
+check "#5178 and still possible once he has" "$(passed "$r" && echo ok || echo "$r")"
+forget
+r="$(run "gh pr edit 7 --add-label=changelog/announce --add-label=changelog/a")"
+check "#5178 control: the command that pair makes, typed plain, is refused" "$(asks_dan "$r" && echo ok || echo "$r")"
+r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+check "#5178 control: a pair that makes other labels passes" "$(passed "$r" && echo ok || echo "$r")"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORK/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORK/bp-$bp_how"
+  HOOK="$WORK/bp-$bp_how/announce-label-ask.sh"
+  r="$(run "$BRACED")"
+  check "#5178 the label's name made by a pair of braces is refused until he approves, with lib/brace-pair.sh $bp_how" "$(asks_dan "$r" && echo ok || echo "$r")"
+  r="$(run "gh pr edit 7 --add-label=bug{,fix}")"
+  check "#5178 control: a pair that makes other labels passes, with lib/brace-pair.sh $bp_how" "$(passed "$r" && echo ok || echo "$r")"
+done
+HOOK="$KEPT_HOOK"
 
 echo "the wording a create or an edit would leave is read from the command"
 CREATE="gh pr create --title T --label $LABEL"
@@ -599,7 +634,13 @@ done
 check "R2 and none of them wrote the record" "$([ ! -e "$STORE/record.jsonl" ] && echo ok || cat "$STORE/record.jsonl")"
 r="$(run "$FORGED | python3 $LIBRARY check --repo acme/widget --hash $H --pr 7 --claim")"
 check "the refusal says only a hook writes his approval, the forms that read, and how to ask him" "$([[ "$r" == *"only a hook writes"*"announce-approval.py list"*"without --claim"*"AskUserQuestion"* ]] && echo ok || echo "$r")"
-# A program on standard input that names the library is not a command this hook can read.
+SCOPED_LIST='`python3 ~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`'
+names_scoped_list() { refused "$1" && [[ "$1" == *"$SCOPED_LIST"* && "$1" != *'announce-approval.py list`'* ]]; }
+check "#4760 the refusal of a command running the library names the listing for one pull request, never the whole record's" "$(names_scoped_list "$r" && echo ok || echo "$r")"
+r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "x"}))' "$STORE/record.jsonl")")"
+check "#4760 the refusal of a Write of the record names it too" "$(names_scoped_list "$r" && echo ok || echo "$r")"
+r="$(run "rm -rf $STORE")"
+check "#4760 and so does the refusal of a shell command naming the record" "$(names_scoped_list "$r" && echo ok || echo "$r")"
 r="$(run "python3 - <<'PY'
 import importlib.util
 spec = importlib.util.spec_from_file_location('a', '$LIBRARY')
@@ -608,6 +649,7 @@ check "R2 a program on standard input that names the library is refused, saying 
 # Still possible: the two forms that only read, and every command that names the file without
 # running it.
 for cmd in "python3 ~/.claude/hooks/lib/announce-approval.py list" \
+           "python3 ~/.claude/hooks/lib/announce-approval.py list --repo acme/widget --pr 7" \
            "python3 -B $LIBRARY check --repo acme/widget --hash $H" \
            "sudo -u root python3 -BX utf8 $LIBRARY list" \
            "python3 -Bm py_compile $LIBRARY" \

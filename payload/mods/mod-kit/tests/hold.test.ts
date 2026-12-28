@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Register } from 'claude-code'
 import { test } from './hang-ceiling.ts'
-import { CATCH_RESERVE_MS, cutRefusal, cutCall, cutCheck, cutOwn, neverThrows, ownRefusal, watchesOnly, withinGrace } from '../hooks/hold.ts'
+import { CATCH_RESERVE_MS, cutRefusal, cutCall, cutCheck, cutOwn, cutWhy, neverThrows, ownRefusal, watchesOnly, withinGrace } from '../hooks/hold.ts'
 
 // #2039: a guard's catch is its last word on a call, so it must never throw. Each level is driven to
 // fail here the ways a hook fails: a synchronous throw and an asynchronous rejection.
@@ -158,9 +158,24 @@ test("#3655: a hook that judges only some calls leaves any other to the mod's ne
   expect(await cutCheck('the probe guard', next, { mine: boom })).toEqual({ decision: 'deny', reason: TIMED_OUT })
 })
 
-test("#3655: the refusal says out of time for a timeout and for a missed heartbeat, and never quotes the failure's own words", () => {
+// A missed heartbeat has Claude Code restart the one hooks worker every mod shares and fail every
+// hook in flight, whichever mod's hook held it (#4591): the guard whose catch answers did not run out
+// of its own time, so its refusal says what happened and never that.
+const WEDGED = 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)'
+const RESTARTED_WHY = 'Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause'
+const RESTARTED = `Blocked: the probe guard could not check this call (${RESTARTED_WHY}), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.`
+
+test("#3655, #4591: the refusal says out of time for a hook cut at its limit and that the hooks worker was restarted for a missed heartbeat, and never quotes the failure's own words", () => {
   expect(cutRefusal('the probe guard', { kind: 'timeout', message: 'whatever next rejected with' })).toBe(TIMED_OUT)
-  expect(cutRefusal('the probe guard', { kind: 'throw', message: 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)' })).toBe(TIMED_OUT)
+  expect(cutRefusal('the probe guard', { kind: 'throw', message: 'the hook timed out after 10000ms' })).toBe(TIMED_OUT)
+  expect(cutRefusal('the probe guard', { kind: 'throw', message: WEDGED })).toBe(RESTARTED)
+  expect(RESTARTED).not.toContain('ran out of time')
+  // A hook cut at its own limit ran out of time, whatever its failure goes on to say.
+  expect(cutRefusal('the probe guard', { kind: 'timeout', message: WEDGED })).toBe(TIMED_OUT)
+  expect(cutWhy({ kind: 'throw', message: WEDGED })).toBe(RESTARTED_WHY)
+  expect(ownRefusal('the probe guard', { kind: 'throw', message: WEDGED })).toBe(
+    `Blocked: the probe guard could not finish answering this call to its own tool (${RESTARTED_WHY}), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.`,
+  )
   // A failure's words can quote the input the guard could not read, so none of them reach Claude.
   expect(cutRefusal('the probe guard', { kind: 'throw', message: 'could not parse TOKEN=not-a-real-secret' })).toBe(FAILED)
   expect(cutRefusal('the probe guard', undefined)).toBe(FAILED)

@@ -5,12 +5,15 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L948. A copy that upserts by id must skip a row older than the one it holds, or a re-send after a source restore destroys the only newer copy.
+- L936. A timestamptz column defaults to now(), never now() AT TIME ZONE: the local time it yields is stored as UTC and every row reads hours off.
+- L911. A record meant to build up over days never lives in a temp or cache folder the OS empties: each restart silently cuts it back to the days since.
 - L770. A test or preview of unsaved work runs on a resource named apart from production's, or it ships the draft unseen.
 - L285. A store several consumers draw from must be drained by the key it is written by, or a coarser clear destroys work belonging to consumers it cannot see.
 - L206. A tool mode whose NAME reads like an inspection must not create or modify live data: it gets run to look around by somebody in a hurry.
 - L201. A seam or flag that keeps a test off live data on the way IN (a loadingSaved flag, an injected path the loader alone uses) does not cover the way OUT
 - L5. Never destroy good state before its replacement is verified to exist.
-- L567. A stored verification that AUTHORISES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
+- L567. A stored verification that AUTHORIZES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
 - L95. Adding a WRITE to an error path re-audits every error that can reach it
 - L7. User data gets a rotating backup and a restore path from day one.
 - L8. Own your paths.
@@ -23,6 +26,7 @@ which is NOT loaded into the session.
 - L168. A parameter a function needs to be CORRECT must never default to a value standing for absent, or a forgetful caller gets missing data, not an error.
 - L174. Shortening a retention or expiry window makes every later step keyed to a longer one unreachable, while it still reads as an active safeguard.
 - L191. A write into a CAPPED or rolling store EVICTS the oldest real records, so a cheap writer destroys the expensive observations the store exists to hold.
+- L943. A capped store needs a removal rule per record kind from day one, keyed to settled state and sized to its fill rate; full must not block the fix.
 - L202. Evidence attached to a record swept on a retention schedule inherits that lifetime, so it is gone before the investigation that needs it arrives.
 - L211. A cleanup deleting whatever its read did not mention must refuse on a SHORT read, not only a failed one, or incompleteness becomes permanent deletion.
 - L219. A test that drives a real browser and does not assert on its CONSOLE discards a diagnosis the browser already made

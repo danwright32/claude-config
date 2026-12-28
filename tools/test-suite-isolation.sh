@@ -25,6 +25,7 @@ suite_deadline_arm || exit $?
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOKS="$DIR/../payload/hooks"
 LIB="$HOOKS/lib/suite-isolation.sh"
+. "$HOOKS/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing, so no wait here would have a ceiling"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 CHECK="$DIR/suite-home-writes.sh"
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.suiteiso.XXXXXXXX")" || W=""
@@ -83,6 +84,23 @@ bc_seen="$(env "${unsets[@]}" PYTHONDONTWRITEBYTECODE= HOME="$W/home1" SUITE_WAL
   suite_deadline_arm || exit 8
   python3 -c "import sys; print(sys.flags.dont_write_bytecode)"' _ "$HOOKS")"
 eq "arming on its own turns bytecode off for what the suite runs" 1 "$bc_seen"
+mkdir -p "$W/timed/hooks/lib"
+python3 -B "$HOOKS/lib/install-hook-libs.py" "$HOOKS/lib" "$W/timed/hooks/lib" hook-time.sh hook-time.pl > /dev/null \
+  || bad "the hook time recorder could not be installed beside the stand in hooks"
+printf '%s\n' '{"hooks": {}}' > "$W/timed/settings.json"
+for n in armed-hook.sh control-hook.sh; do
+  printf '%s\n' '#!/bin/bash' '. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh"' > "$W/timed/hooks/$n"
+done
+env "${unsets[@]}" -u HOOK_TIME_OFF HOME="$W/home1" SUITE_WALL_TIMEOUT=0 bash -c '
+  . "$1/lib/suite-deadline.sh" || exit 9
+  suite_deadline_arm || exit 8
+  bash "$2/hooks/armed-hook.sh"' _ "$HOOKS" "$W/timed"; armed_rc=$?
+eq "the armed suite's hook ran, so its missing line is one not recorded (#5688)" 0 "$armed_rc"
+env -u HOOK_TIME_OFF -u HOOK_TESTS_RUNNING bash "$W/timed/hooks/control-hook.sh"
+hang_wait 'grep -q "	control-hook[.]sh	" "$W/timed/state/hook-times.tsv" 2>/dev/null'
+eq "control: a hook run with nothing armed records its time (#5688)" 1 "$(grep -c '	control-hook[.]sh	' "$W/timed/state/hook-times.tsv" 2>/dev/null)"
+window_wait 1 'grep -q "	armed-hook[.]sh	" "$W/timed/state/hook-times.tsv"'; armed_seen=$?
+if [ "$armed_seen" = 1 ]; then ok; else bad "a hook an armed suite ran was added to the hook times (#5688)"; fi
 
 # A seam the suite or the runner already set wins, and a fully set environment makes no folder.
 kept="$(env "${unsets[@]}" HOME="$W/home1" SUITE_WALL_TIMEOUT=0 WRAPPED_REFUSAL_LEDGER_DIR="$W/mine" bash -c '
@@ -277,8 +295,6 @@ says "and says the seams to clear are unknown" "the seams to clear are unknown" 
 eq "the refusals never wrote under the HOME they were started with" "" "$(find "$W/realhome" -mindepth 1 2>/dev/null)"
 
 # ---- 5. the folder goes with the suite ----
-# Last, after every fixture that sources a path through an argument, since the waits below go
-# through lib/hang-wait.sh, whose eval the Slack drafts gate cannot follow past.
 # The folder goes with the suite that made it (claude-config#3253). On 2026-11-19 this Mac's temp
 # folder held 1,687 of them, all empty, because nothing removed one but claude-sync's daily sweep of
 # scratch four hours old: one section of test-claude-sync.sh run on its own, passing, left one. So
@@ -292,8 +308,6 @@ iso_suite(){ # iso_suite <temp folder> <deadline seconds, 0 for none> <body>
     '"$3" _ "$HOOKS" "$W"
 }
 isos(){ find "$1" -maxdepth 1 -name 'claude-sync-suite-work.isolated.*' 2>/dev/null; }
-# Waits on the folder itself, with the one ceiling only a hang reaches (lib/hang-wait.sh, L290).
-. "$HOOKS/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 gone(){ hang_wait "[ -z \"\$(isos '$1')\" ]" 0.2; }
 ended(){ # ended <description> <name>: the suite recorded the folder it made, and that folder went
   local made; made="$(cat "$W/made-$2" 2>/dev/null)"
@@ -341,6 +355,46 @@ window_wait 1 "[ ! -d '$sig_dir' ]" 0.2; sig_ww=$?
 if [ -n "$sig_dir" ] && [ "$sig_ww" = 1 ]; then ok
 else bad "a watchdog signalled while its suite runs leaves the suite's folder (got '$sig_dir', window_wait ended $sig_ww where 1, ran out, was wanted)"; fi
 touch "$W/sig-go"; wait "$sig_pid"
+
+# A suite the shell may not signal-test keeps its folder while it runs (claude-config#4163). kill -0
+# exits 1 for a process the shell may not signal, under a sandbox that refuses signals, as for one
+# that has gone, and a waiter or watchdog that read the refusal as gone took a live suite's records.
+# BASH_ENV hands the suite and the waiter or watchdog it starts a kill that refuses kill -0 of the
+# suite's own pid while it lives, in bash's words, and passes the rest to the real kill, so a suite
+# that has really gone still reads as gone.
+cat > "$W/refusing-kill.sh" <<'SH'
+kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && [ "$2" = "$(cat "$REFUSE_PID_FILE" 2>/dev/null)" ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+SH
+iso_refused(){ # iso_refused <temp folder> <deadline seconds, 0 for none> <name> <body>
+  mkdir -p "$1"
+  env "${unsets[@]}" HOME="$W/home1" TMPDIR="$1" SUITE_WALL_TIMEOUT="$2" SUITE_WALL_POLL=0.2 \
+    BASH_ENV="$W/refusing-kill.sh" REFUSE_PID_FILE="$W/refuse-$3" bash -c '
+    echo "$$" > "$REFUSE_PID_FILE"
+    . "$1/lib/suite-deadline.sh" || exit 9
+    suite_deadline_arm || exit 8
+    '"$4" _ "$HOOKS" "$W"
+}
+iso_refused "$W/tmp-rlive" 0 rlive 'ls -d "$TMPDIR"/claude-sync-suite-work.isolated.* > "$2/rlive-iso"; until [ -e "$2/rlive-go" ]; do sleep 0.2; done' &
+rlive_pid=$!
+hang_wait '[ -s "$W/rlive-iso" ]' 0.2 || bad "#4163 the refused running suite never said which folder it made"
+rlive_dir="$(cat "$W/rlive-iso" 2>/dev/null)"
+window_wait 1 "[ ! -d '$rlive_dir' ]" 0.2; rlive_ww=$?
+if [ -n "$rlive_dir" ] && [ "$rlive_ww" = 1 ]; then ok
+else bad "#4163 the waiter keeps the folder of a running suite whose kill -0 is refused (got '$rlive_dir', window_wait ended $rlive_ww where 1, ran out, was wanted)"; fi
+touch "$W/rlive-go"; wait "$rlive_pid"
+gone "$W/tmp-rlive" && ok || bad "#4163 control: and removes it once that suite has really gone ($(isos "$W/tmp-rlive"))"
+SUITE_WALL_PIDFILE="$W/rsig.wd" iso_refused "$W/tmp-rsig" 60 rsig 'ls -d "$TMPDIR"/claude-sync-suite-work.isolated.* > "$2/rsig-iso"; until [ -e "$2/rsig-go" ]; do sleep 0.2; done' &
+rsig_pid=$!
+hang_wait '[ -s "$W/rsig-iso" ] && [ -s "$W/rsig.wd" ]' 0.2 || bad "#4163 the refused watchdog case never started (no folder or watchdog pid)"
+rsig_dir="$(cat "$W/rsig-iso" 2>/dev/null)"; rsig_wd="$(head -1 "$W/rsig.wd" 2>/dev/null)"
+case "$rsig_wd" in ''|*[!0-9]*) bad "#4163 the watchdog wrote no pid ('$rsig_wd')" ;; *) kill -TERM "$rsig_wd" 2>/dev/null ;; esac
+hang_wait "! kill -0 '$rsig_wd' 2>/dev/null" 0.2 || bad "#4163 the signalled watchdog did not end"
+window_wait 1 "[ ! -d '$rsig_dir' ]" 0.2; rsig_ww=$?
+if [ -n "$rsig_dir" ] && [ "$rsig_ww" = 1 ]; then ok
+else bad "#4163 a watchdog that ends while a suite whose kill -0 is refused still runs leaves its folder (got '$rsig_dir', window_wait ended $rsig_ww where 1, ran out, was wanted)"; fi
+touch "$W/rsig-go"; wait "$rsig_pid"
+iso_refused "$W/tmp-rdone" 60 rdone "set -- \"\$1\" \"\$2\" rdone; $rec; exit 0"
+ended "#4163 control: a suite whose kill -0 is refused while it lives, armed with a deadline, leaves no folder once it has gone" rdone
 
 echo
 echo "passed: $pass, failed: $fail"

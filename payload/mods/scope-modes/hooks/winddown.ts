@@ -1,6 +1,7 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { ScopeModesLeftAsIs, ScopeModesLeftBranch, ScopeModesLeftClosed, ScopeModesLeftOpen } from '../types/index.d.ts'
 import { EDITORS, type Cmd } from './nobuild.ts'
+import { choiceFor, leftByChoice } from './mod-kit/leftasis.ts'
 
 // Winding down (#616). Finished means the PR merged, the is it live mod's card for it saying Live
 // or no deploy step recorded (#687), the worktree and branch cleaned, and the issue closed. Until then the turn end is refused. Fixing
@@ -38,9 +39,9 @@ export type LeftAsIs = ScopeModesLeftAsIs
 /** Whether an answer was about a PR closed without merging, told by its own field (#1033). */
 export const isLeftClosed = (d: LeftAsIs): d is LeftClosed => 'closed' in d && d.closed === true
 
-/** Dan's choice about this PR, by repository (in any case) and number, or undefined when he made none. */
-export const choiceFor = (all: readonly LeftAsIs[], repo: string, number: number): LeftAsIs | undefined =>
-  all.find(d => d.number === number && d.repo.toLowerCase() === repo.toLowerCase())
+// Which choice is about a PR, and whether it leaves that PR as it is, are mod-kit's (#4197): the
+// Goal accomplished box asks the same two questions of the same record.
+export { choiceFor, leftByChoice }
 
 /** Dan's own answer that a branch stays as it is (#1074): never deleted here, its worktree kept. */
 export type LeftBranch = ScopeModesLeftBranch
@@ -366,6 +367,12 @@ export const whoseFiles = (dirty: readonly string[], root: string, written: read
 }
 
 /**
+ * What git is asked for the uncommitted files of a checkout, by every reader of them: each file by
+ * its own name, the files of a new folder included, so a name one reader holds is the name another reads.
+ */
+export const STATUS_ARGS = ['status', '--porcelain', '--untracked-files=all'] as const
+
+/**
  * The files `git status --porcelain` names, one per line: a rename's new name, and a name git
  * quoted for a space or an unusual byte without its quotes.
  */
@@ -405,6 +412,18 @@ const unquoted = (q: string): string => {
   }
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
+const C_LETTERS = new Map(Object.entries(C_ESCAPES).map(([letter, code]) => [code, letter]))
+/**
+ * A name as git quotes one, without the quotes around it, so that `unquoted` reads it back as the
+ * same name: a quote, a backslash and each control git has a letter for by that letter, every
+ * other character `hidden` answers for by the octal of its UTF-8 bytes, and the rest as it is.
+ */
+export const gitQuoted = (name: string, hidden: (c: string) => boolean): string =>
+  Array.from(name, c => {
+    const letter = C_LETTERS.get(c.codePointAt(0) ?? -1)
+    if (letter !== undefined) return `\\${letter}`
+    return hidden(c) ? Array.from(new TextEncoder().encode(c), byte => `\\${byte.toString(8).padStart(3, '0')}`).join('') : c
+  }).join('')
 
 // Files named in a sentence: at most five, then how many more.
 const MAX_NAMED = 5
@@ -414,8 +433,10 @@ export const filesSaid = (files: readonly string[]) =>
 /** The tools that answer for uncommitted work while winding down, as the finish check and refusal name them. */
 export const CLEANUP_TOOL = 'mcp__scope-modes__open_cleanup_branch'
 export const LEAVE_BRANCH_TOOL = 'mcp__scope-modes__leave_branch'
+/** How each of the questions about a branch or a PR is asked: said wherever a refusal names one of their tools. */
+export const WITH_RECOMMENDATION = 'with the answer you recommend and why'
 const uncommitted = (files: readonly string[]) =>
-  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL})`
+  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL}), each asked ${WITH_RECOMMENDATION}`
 
 /** A card's state, as is it live keeps it (its contract's IsItLiveCard['state']). */
 export type DeployState = 'live' | 'deploying' | 'unconfirmed' | 'no-deploy'
@@ -451,9 +472,10 @@ export const outstanding = (r: Reading): string[] => {
     else {
       // Dan's answer to leave the branch as it is settles the files he was asked about, never one
       // changed since (#1074), as his answer about a PR never covers commits he was not asked about.
+      // Files the question could only count are settled by that count, the one thing he was shown.
       const asked = r.branchLeft?.files ?? []
       const left = r.dirty.filter(f => !asked.includes(f))
-      if (left.length) out.push(uncommitted(left))
+      if (left.length > (r.branchLeft?.unnamed ?? 0)) out.push(uncommitted(left))
     }
     return out
   }
@@ -465,7 +487,7 @@ export const outstanding = (r: Reading): string[] => {
     if (settledByDan(r)) return []
     if (!r.pr.head) return [`PR #${r.pr.number}'s latest commit could not be read, so Dan's choice to leave it open cannot be matched to it`]
     // His answer was about the commits he was asked about, never ones pushed since.
-    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open)`]
+    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})`]
   }
   if (r.pr.state === 'CLOSED') {
     if (settledByDan(r)) return []
@@ -482,9 +504,9 @@ export const outstanding = (r: Reading): string[] => {
     // His answer to leave it open was about an open PR, so it settles nothing once closed. Dan would
     // rather merge it (#1767), so he is asked only on a recorded reason it will never merge.
     const n = r.pr.neverMerge
-    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open)${notKept}`]
+    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})${notKept}`]
     return [
-      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
+      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION}) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
     ]
   }
   const d = r.deploy
@@ -525,19 +547,6 @@ export function settledByDan(r: Reading): boolean {
 }
 
 /**
- * The one rule for whether a PR, in the state and at the head it was read at, is left as it is on
- * Dan's choice `d`. settledByDan asks it of a reading, and the finish check of the reading it kept from
- * an earlier check (#2433), so the two never disagree (L261).
- */
-export const leftByChoice = (pr: { state: string; head?: string }, d: LeftAsIs | undefined): boolean => {
-  if (!d) return false
-  // Left closed on a pick of his whose picker named another number (#3779) only once GitHub has
-  // said that number is no PR, which takes it off the record, and never on one not kept as his choice.
-  if (isLeftClosed(d)) return pr.state === 'CLOSED' && !d.unless?.length && !d.notKept
-  return pr.state === 'OPEN' && !!pr.head && pr.head === d.head
-}
-
-/**
  * Whether Dan's answer to leave this branch as it is (#1074) settled anything in this reading: less is
  * outstanding with it than without it. Only then is the branch said to be left as it is by his choice.
  */
@@ -567,9 +576,11 @@ export const mergeRunOf = (h: ModKitGh | undefined, moved = false): MergeRun | u
 }
 
 const MOVES_FOLDER = new Set(['cd', 'pushd'])
+/** Whether a command line changes folder, after which the repository a command of it runs in cannot be told. */
+export const movesFolder = (cmds: readonly Pick<Cmd, 'words'>[]): boolean => cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
 /** The merge runs one command line starts, from mod-kit's reading of each of its commands. */
 export const mergeRunsIn = (cmds: readonly Pick<Cmd, 'words' | 'mergeHelper'>[]): MergeRun[] => {
-  const moved = cmds.some(c => MOVES_FOLDER.has(c.words[0] ?? ''))
+  const moved = movesFolder(cmds)
   return cmds.flatMap(c => {
     const run = mergeRunOf(c.mergeHelper, moved)
     return run ? [run] : []

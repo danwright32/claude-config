@@ -19,6 +19,12 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+# The cases that take his answer wait for the picker check's verdict, never on how fast a loaded
+# machine starts node, as test-db-write-ask.sh says (claude-config#5043). The library's own
+# deadline for reading pickers back (CHECK_SECONDS in lib/announce-approval.py) still bounds it.
+. "$DIR/lib/hang-wait.sh" || { echo "FAIL: lib/hang-wait.sh is missing beside this suite"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+export DB_APPLY_PICKER_CHECK_SECONDS="$HANG_S"
 HOOK="$DIR/announce-answer-note.sh"
 LIB="$DIR/lib/announce-approval.py"
 ENTRY="$DIR/lib/changelog-entry.js"
@@ -255,17 +261,17 @@ check "the long transcript is the measured size: about 20 MB and 10,000 lines" "
 H="$(hash_file "$F")"
 P="$(aaf_talk "$T" put acme/widget "$F")"
 PAYLOAD_LONG="$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$T" payload "$P" acme/widget "$F")"
-began="$(python3 -c 'import time; print(time.monotonic())')"
+wall_begin answer-note-20mb-hook
 r="$(hook "$PAYLOAD_LONG")"
-took="$(python3 -c 'import sys, time; print("%.2f" % (time.monotonic() - float(sys.argv[1])))' "$began")"
+wall_within 8 15; hook_rc=$?; took="$WALL_TOOK"
 check "#3789 the hook finds the picker in a 20 MB transcript and notes it with the file's hash, in silence ($took s)" "$([[ "$r" == "0||" ]] && has answered "$P" '"held": true' "\"hash\": \"$H\"" && echo ok || echo "$r $(cat "$STORE/record.jsonl" 2>&1)")"
-check "#3789 inside the hook's 15 seconds, with room ($took s)" "$(python3 -c 'import sys; print("ok" if float(sys.argv[1]) < 8 else "the hook took " + sys.argv[1] + " seconds", end="")' "$took")"
+check "#3789 inside the hook's 15 seconds, with room ($took s)" "$([ "$hook_rc" = 0 ] && echo ok || echo "the hook $WALL_SAID")"
 hook_took="$took"
 aaf_talk "$T" answer "$P" acme/widget "$F"
-began="$(python3 -c 'import time; print(time.monotonic())')"
+wall_begin answer-note-read-back
 r="$(helper_asks "$H" 7)"
-took="$(python3 -c 'import sys, time; print("%.2f" % (time.monotonic() - float(sys.argv[1])))' "$began")"
-check "#3789 and the question that reads it back finds his answer there ($took s)" "$([[ "$r" == "yes|" ]] && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 8 else 1)' "$took" && echo ok || echo "$r after $took s")"
+wall_within 8; back_rc=$?; took="$WALL_TOOK"
+check "#3789 and the question that reads it back finds his answer there ($took s)" "$([[ "$r" == "yes|" ]] && [ "$back_rc" = 0 ] && echo ok || echo "$r, $WALL_SAID")"
 # The one pass itself, in process, with no start of bash, python3 or node in it: the number the
 # library's NOTED_SESSIONS comment quotes.
 pass_took="$(python3 -B -c 'import importlib.util, sys, time
@@ -362,6 +368,69 @@ rm -f "$BROKEN/lib/announce-approval.py"
 HOOK_FILE="$BROKEN/announce-answer-note.sh" run "$PAYLOAD"
 m="$(told "$HOUT")"
 check "a library that is not there is said" "$([[ "$HRC" == 0 && "$m" == *"could not be noted"* ]] && echo ok || echo "$HRC|$m|$HERR")"
+
+echo "the picker's own call is looked up through the shared reader, on a line of the session, with no wait (#4585)"
+# _ask_of asked directly, the library loaded from its file. The clock's sleep is replaced by one
+# that records the wait, so a look that waited is seen without any case waiting for real.
+cat > "$WORK/ask.py" <<'PY'
+import importlib.util, json, sys, time
+sys.dont_write_bytecode = True
+lib, transcript, session, picker = sys.argv[1:5]
+slept = []
+time.sleep = slept.append
+spec = importlib.util.spec_from_file_location("the_library", lib)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+try:
+    ask = mod._ask_of(transcript, session, picker)
+except OSError as err:
+    ask = "OSError: %s" % err
+print(json.dumps({"ask": ask, "slept": slept}, sort_keys=True), end="")
+PY
+ask_of() { ANNOUNCE_APPROVALS_DIR="$WORK/store-ask" python3 -B "$WORK/ask.py" "$@" 2>&1; }   # <library> <transcript> <session> <picker>
+ASKED="$WORK/asked/s1.jsonl"; mkdir -p "$WORK/asked"
+{
+  printf '%s\n' '{"type":"assistant","sessionId":"s1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ask1","name":"AskUserQuestion","input":{"questions":[{"question":"One?"}]}}]}}'
+  printf '%s\n' '{"type":"assistant","sessionId":"s2","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_ask2","name":"AskUserQuestion","input":{"questions":[{"question":"Two?"}]}}]}}'
+  printf '%s\n' '{"type":"assistant","sessionId":"s1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_bash1","name":"Bash","input":{"command":"true"}}]}}'
+  printf '%s\n' '{"type":"user","sessionId":"s1","message":{"role":"user","content":"the picker toolu_words1 is only named here"}}'
+} > "$ASKED"
+NONE='{"ask": null, "slept": []}'
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_ask1)"
+check "the picker's call on a line of the session is found, as the session sent it, with no wait" "$([[ "$r" == '{"ask": {"questions": [{"question": "One?"}]}, "slept": []}' ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_ask2)"
+check "a picker on a line that carries another session's id is not taken" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s2 toolu_ask2)"
+check "and is found by the session whose line it is, so the line was there to take" "$([[ "$r" == '{"ask": {"questions": [{"question": "Two?"}]}, "slept": []}' ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_bash1)"
+check "a call of that id that is no picker is not taken" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_words1)"
+check "nor is the id in a line's words alone" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$ASKED" s1 toolu_never1)"
+check "a picker the transcript does not hold is answered at once, with no wait for it" "$([[ "$r" == "$NONE" ]] && echo ok || echo "$r")"
+r="$(ask_of "$LIB" "$WORK/asked/none.jsonl" s1 toolu_ask1)"
+check "a transcript that cannot be opened is said as one, and not waited for" "$([[ "$r" == '{"ask": "OSError: '*'"slept": []}' ]] && echo ok || echo "$r")"
+
+# The shared reader missing beside the library, or of a version with no lookup, costs the look in
+# the transcript and never the note: the picker is noted as one whose transcript could not be read
+# (held null), and every other command of the library still answers.
+STORE="$WORK/store-nolib"
+F="$(aaf_shown "$WORK/wording-nolib" "$WORK/talk-nolib.jsonl" "$POST")"; T="$WORK/talk-nolib.jsonl"
+for world in missing older; do
+  NOLIB="$WORK/nolib-$world"; mkdir -p "$NOLIB/lib"
+  cp "$HOOK" "$NOLIB/announce-answer-note.sh"
+  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$NOLIB/lib" hook-notice.sh push-scope.sh announce-approval.py >/dev/null 2>&1 \
+    || check "the libraries of the $world world were installed" "lib/install-hook-libs.py failed"
+  if [ "$world" = missing ]; then rm -f "$NOLIB/lib/session_record.py"; else printf 'WAITS = ()\n' > "$NOLIB/lib/session_record.py"; fi
+  r="$(ask_of "$NOLIB/lib/announce-approval.py" "$ASKED" s1 toolu_ask1)"
+  check "shared reader $world: the look says the transcript could not be read, naming the library" "$([[ "$r" == '{"ask": "OSError: '*'lib/session_record.py'*'"slept": []}' ]] && echo ok || echo "$r")"
+  HOOK_FILE="$NOLIB/announce-answer-note.sh" run "$(AAF_PAYLOAD_FORM="answers nometadata" aaf_talk "$T" payload "toolu_nolib_$world" acme/widget "$F")"
+  check "shared reader $world: the hook still notes the picker, in silence" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && echo ok || echo "$HRC|$HOUT|$HERR")"
+  check "shared reader $world: by its ids alone, saying the transcript could not be read" "$(ids_only "toolu_nolib_$world" "$T" null)"
+  out="$(ANNOUNCE_APPROVALS_DIR="$STORE" python3 -B "$NOLIB/lib/announce-approval.py" list 2>&1)"; rc=$?
+  check "shared reader $world: the library's other commands still answer" "$([[ "$rc" == 0 && "$out" != *Traceback* ]] && echo ok || echo "rc=$rc ${out:0:400}")"
+done
+STORE="$WORK/store-said"
 
 echo "the hook is registered where Claude Code runs it"
 # Built is not wired (L3): the hooks block beside this suite must run it after a picker is answered.

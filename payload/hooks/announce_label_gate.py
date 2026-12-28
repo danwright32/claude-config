@@ -421,9 +421,16 @@ def _judge_api(args, cwd, payload, notes):
                  "read here. " + USE_PR_EDIT)
 
 
-def judge_label(command, cwd, payload, notes):
-    """None, or why the command may not put the label on what it names."""
-    if LABEL not in command.lower() or not re.search(r"\bgh\b", command):
+def judge_label(command, cwd, payload, notes, typed=None):
+    """None, or why the command may not put the label on what it names.
+
+    typed is the command with its words left as typed, where the caller holds it: the tests of
+    the command's own text are asked of it too, since a line that cannot be read is refused for
+    the gh command its text names, and written plain `gh"x"` is the word ghx."""
+    texts = [command] + ([typed] if isinstance(typed, str) and typed != command else [])
+    # The word gh is asked of what a quoted string holds too: the gh a shell is handed stands
+    # inside one.
+    if LABEL not in command.lower() or not any(scan.names_gh(text) for text in texts):
         return None
     try:
         # How many commands of this call write to GitHub: an edit that leaves the description to
@@ -440,12 +447,12 @@ def judge_label(command, cwd, payload, notes):
     except Refuse as e:
         return str(e)
     except scan.ReaderMissing as e:
-        if CRUDE_WRITE.search(command):
+        if any(CRUDE_WRITE.search(text) for text in texts):
             return ("this hook could not read this command (" + str(e) + "), and its text names the label and a gh "
                     "command that may put it on a pull request. Put lib/shell-words.py back beside the hook "
                     "(claude-sync pull restores it), then run it again.")
     except scan.Unreadable as e:
-        if CRUDE_WRITE.search(command):
+        if any(CRUDE_WRITE.search(text) for text in texts):
             return ("this hook could not read this command (" + str(e) + "), and its text names the label and a gh "
                     "command that may put it on a pull request. " + USE_PR_EDIT)
     return None
@@ -600,12 +607,13 @@ def judge_library(command, cwd):
 RECORD_IS = "the record of the announcement wording Dan approved (state/" + approval.RECORD_NAME + ")"
 LIBRARY_RULE = ("It is not a session's to run that way: only a hook writes his approval there, when it reads his "
                 "answer in this session's own picker, as the label goes on or at the merge. A session may read the "
-                "record with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list`, or ask whether a wording is on "
+                "record for one pull request with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list --repo "
+                "<owner/name> --pr <number>`, or ask whether a wording is on "
                 "it with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " check --repo <owner/name> --hash <sha256>`, "
                 "without --claim and with each value written out. " + approval.HOW_TO_ASK)
 RECORD_RULE = ("It is not a session's to write: only his own answer in the picker adds to it, when a hook reads that "
-               "answer and writes his approval there. Read it with `python3 ~/.claude/hooks/lib/announce-approval.py "
-               "list`. " + approval.HOW_TO_ASK)
+               "answer and writes his approval there. Read it for one pull request with `python3 "
+               "~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`. " + approval.HOW_TO_ASK)
 
 
 def deny(reason):
@@ -629,6 +637,10 @@ def main():
     command = tool_input["command"]
     if not isinstance(command, str):
         raise TypeError("the command is not text")
+    # Judged as the shells run it: a pair of braces they expand makes the label's name, or the
+    # record's, in a command that holds it nowhere (`--add-label=changelog/a{nnounce,}`).
+    typed = scan.written_out(command, quoting=False)
+    command = scan.written_out(command)
     held = judge_record(command, cwd)
     if held:
         return deny("this command may write " + RECORD_IS + ": " + held + ". " + RECORD_RULE)
@@ -652,7 +664,7 @@ def main():
         # reads already fill the time this hook is registered with (GITHUB_SECONDS, above). His
         # answers are then not read in, and the helper says so in its own refusal: run it apart.
         notes += approval.read_answers(data)
-    why = judge_label(command, cwd, data, notes)
+    why = judge_label(command, cwd, data, notes, typed)
     if why:
         # True of every refusal below it: wording he never approved, an approval another pull
         # request used, and a form that cannot be read (L11).

@@ -112,7 +112,7 @@ It applies **for the minutes the window is open**, and not one second longer. Th
 What this buys:
 
 - **Every beat inside the window gets wide, medium, and tight coverage from one body.** For those minutes, the coverage grid stops being a race.
-- **The window is worth its cost.** Five minutes of one lens buys three synchronised angles of the moment the reel is built around.
+- **The window is worth its cost.** Five minutes of one lens buys three synchronized angles of the moment the reel is built around.
 - **Reframing is free.** A slightly wrong composition is fixable, once, in post.
 
 What it does not buy:

@@ -68,6 +68,13 @@ exit code first:
 - Exit 3 or 2: tell Dan what it said and stop.
 - Exit 0: go on.
 
+Any count you take from session transcripts beyond what this reader prints goes through the shared
+filter `~/.claude/hooks/lib/conversation_records.py` (shell:
+`python3 ~/.claude/hooks/lib/conversation_records.py < <transcript>.jsonl`; Python: its
+`conversation_records(lines)`, imported with bytecode off as its header shows), which keeps only
+the user and assistant records. Claude Code's api-request-blob records repeat earlier turns, tool
+calls included, so a count without it counts them again.
+
 Tell Dan the counts in plain words: how many pairs, how many were sent as drafted, how many heavily
 rewritten, and each kind of edit with the pairs and threads it rests on. Say what was left out, with
 its count: read results it could not read, concise reads (which show no time, so nothing is paired
@@ -175,9 +182,10 @@ that repository's own rules.
 
 What checks the save depends on the place, so do the one that applies:
 
-- **A `CLAUDE.md` or `AGENTS.md`** (the second and third places). The ask before saving mod asks
-  Dan before a save to a `CLAUDE.md`, an `AGENTS.md` or a memory file. Expect its question. That
-  is the feature working. Wait for his answer.
+- **A `CLAUDE.md` or `AGENTS.md`** (the second and third places). Nothing asks again. The ask
+  before saving mod no longer asks Dan before a save to a `CLAUDE.md`, an `AGENTS.md` or a memory
+  file (claude-config#4336), and he has accepted the exact sentence and picked the place in the
+  two questions above. Go on to the edit.
 - **The no-ai-tells skill file.** The ask before saving mod does not ask about a skill file, so
   the check is a question of this skill's own. Before the edit, ask one more AskUserQuestion that
   shows the final sentence in full and the file's name and path, with the options **Write it**
@@ -236,4 +244,5 @@ python3 ~/.claude/skills/draft-edit-review/decisions.py forget "<kind>"
 ```
 
 Forgetting an accepted kind does not remove the rule that was written. Tell Dan where it is, and
-remove it only if he asks, through the same Edit and the same check at the save.
+remove it only if he asks, through the same Edit. Nothing asks at that save: the ask before saving
+mod asks nothing before a removal from any of the three places.

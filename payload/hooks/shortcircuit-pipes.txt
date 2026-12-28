@@ -84,7 +84,6 @@ payload/hooks/test-measure-lessons-advisory.sh: 0
 payload/hooks/test-no-ai-tells-detect.sh: 0
 payload/hooks/test-pr-merge-quiz.sh: 2
 payload/hooks/test-require-issue-fields.sh: 0
-payload/hooks/test-require-tests-before-push.sh: 1
 payload/hooks/test-rtk-rewrite.sh: 0
 payload/hooks/test-rule-files-changed.sh: 0
 payload/hooks/test-run-all-tests.sh: 0

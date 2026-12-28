@@ -169,6 +169,31 @@ bounded_sweep() {   # bounded_sweep <seconds> <args...> -> sets SWEEP_OUT and SW
   SWEEP_OUT="$BOUNDED_OUT"; SWEEP_RC="$BOUNDED_RC"
 }
 
+# Claude Code's own share of the disk (claude-config#3235, Dan's question 2 on it). claude-share.sh
+# --warn says the last figure that finished, in GB with its share of the space in use and its age
+# (or that the last measure failed or died, or that none has finished yet), and starts the next one
+# detached, never waiting on it: measuring took 5 to 30 seconds on the personal MacBook on 2026-12-05,
+# against this hook's 10. Two never run at once. It normally answers in well under a second, and is
+# bounded by FREE_SPACE_CLAUDE_SHARE_SECONDS (default 1, 0 turns it off). The seconds it used come
+# off the Xcode step's bound below, so the hook's worst case is what it was before this step.
+SHARE="${FREE_SPACE_CLAUDE_SHARE:-$DIR/claude-share.sh}"
+SHARE_SECONDS="${FREE_SPACE_CLAUDE_SHARE_SECONDS:-1}"
+case "$SHARE_SECONDS" in ''|*[!0-9]*) SHARE_SECONDS=1 ;; esac
+if [ -f "$SHARE" ] && [ "$SHARE_SECONDS" -gt 0 ]; then
+  share_start="$(date +%s)"
+  bounded_run "$SHARE_SECONDS" bash "$SHARE" --warn
+  if [ "$BOUNDED_RC" -eq 124 ]; then
+    echo "Measuring Claude Code's own files did not answer within ${SHARE_SECONDS}s, so Claude Code's share of the disk is not known here. To see the last figure: bash ~/.claude/hooks/claude-share.sh --last"
+  elif [ -n "$BOUNDED_OUT" ]; then
+    printf '%s\n' "$BOUNDED_OUT"
+  fi
+  # Never below one second for a step that is on: 0 would turn it off without a word.
+  if [ "$SWEEP_SECONDS" -gt 0 ]; then
+    SWEEP_SECONDS=$(( SWEEP_SECONDS - ($(date +%s) - share_start) ))
+    [ "$SWEEP_SECONDS" -ge 1 ] || SWEEP_SECONDS=1
+  fi
+fi
+
 summary() {
   bounded_sweep "$SWEEP_SECONDS" --summary
   if [ "$SWEEP_RC" -eq 124 ]; then

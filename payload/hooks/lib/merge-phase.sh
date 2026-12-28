@@ -14,7 +14,7 @@
 #
 # WHAT IT IS. One small file per run in $MWR_PHASE_DIR (by default ~/.claude/state/merge-phases,
 # this Mac's own state, never synced), named by the run's pid:
-#   pid <pid>     start <its start time, as ps prints it>     phase local|waiting
+#   pid <pid>     start <its start time, as ps prints it>     phase local|waiting|review|suites
 #   what <what it is doing>     since <when this phase began>     until <a waiting record's expiry>
 # written whole to a private file and moved into place, so a reader never sees half of one.
 #
@@ -40,6 +40,22 @@
 #                                         and MP_SINCE set; 1 (busy) for anything else
 #   mp_reviews_busy <now>                 one line per lessons review believed running, "<pid>" TAB
 #                                         "<what>"; nothing when none
+#   mp_suites_busy <now>                  one line per merge suites run believed running, "<pid>" TAB
+#                                         "<until>" TAB "checked" or "unread" TAB "<what>"; nothing
+#                                         when none
+#   mp_suites_clear <pid>                 removes that pid's record, only when it is a suites record
+#
+# THE SUITES A HELPER RUNS HERE PUBLISH THEIR OWN PHASE (claude-config#3927). While merge-when-ready.sh
+# runs the suites its checks left untested, other work on this Mac should start no long run, and
+# lib/mac-hold.sh tells an agent so. The helper's own "local" record cannot say it: it also covers
+# its gates and its lessons review, and it names the helper, while the suites run in a process group
+# of their own that a kill of the helper can leave running. So the helper writes a record of phase
+# "suites" for the runner's own pid, through mp_set, whose until is the start plus the suites' bound
+# plus MP_SLACK_SECONDS, and removes it when they end and in its exit trap. Like a review record it
+# counts only on positive evidence and only until that until, with one difference: a runner whose
+# start ps cannot read (or that recorded none) counts, marked "unread", since its run cannot be told
+# from one still going, and the until bounds that. The system saying the pid is gone, or the pid
+# running with another start time, ends it.
 #
 # A LESSONS REVIEW PUBLISHES ITS OWN PHASE (claude-config#1730). merge-when-ready.sh starts the review
 # detached, and it keeps running after the helper exits (a helper that stops on a red check), so the
@@ -57,6 +73,10 @@ MP_SLACK_SECONDS="${MP_SLACK_SECONDS:-60}"
 mp_swept=""
 
 mp_dir(){ printf '%s' "${MWR_PHASE_DIR:-$HOME/.claude/state/merge-phases}"; }
+# The same folder, set in MP_DIR rather than printed: mp_set runs before every wait and every gate a
+# merge asks, so it reads everything in the shell's own builtins, never a subshell or a program but
+# the one mv that replaces the record whole (claude-config#4519, as #2694 did for merge-turn.sh).
+mp__dir_set(){ MP_DIR="${MWR_PHASE_DIR:-$HOME/.claude/state/merge-phases}"; }
 
 # Records whose run has gone, swept once a run on its first write, never the writer's own. Dead only
 # on positive evidence (merge-turn.sh's turn_alive), so a run that cannot be read keeps its record.
@@ -64,7 +84,7 @@ mp_sweep(){
   local dir f b
   [ -z "$mp_swept" ] || return 0
   mp_swept=1
-  dir="$(mp_dir)"
+  mp__dir_set; dir="$MP_DIR"
   for f in "$dir"/*; do
     b="${f##*/}"
     case "$b" in ''|*[!0-9]*) continue ;; esac
@@ -79,20 +99,31 @@ mp_sweep(){
 # description of the same status (claude-config#2694). Kept per pid and per text, so a change of
 # either is worked out afresh.
 mp__start_pid=""; mp__start=""; mp__what_in=""; mp__what=""; mp__what_set=""
-mp_set(){   # $1 = phase (local, waiting or review), $2 = what, $3 = now, $4 = until (waiting, review) or empty
-  local dir pid="${TURN_PID:-$$}" start="${TURN_PID_START:-}" f tmp="" what since="$3"
-  dir="$(mp_dir)"; f="$dir/$pid"
+mp_set(){   # $1 = phase (local, waiting, review or suites), $2 = what, $3 = now, $4 = until (all but local) or empty
+  local dir pid="${TURN_PID:-$$}" start="${TURN_PID_START:-}" f tmp="" what since="$3" l was_phase="" was_pid="" was_since=""
+  local seen=" "
+  mp__dir_set; dir="$MP_DIR"; f="$dir/$pid"
   if [ -z "$start" ]; then
     if [ "$mp__start_pid" = "$pid" ] && [ -n "$mp__start" ]; then start="$mp__start"
     else start="$(turn_proc_start "$pid")"; mp__start_pid="$pid"; mp__start="$start"; fi
   fi
   if [ -n "$mp__what_set" ] && [ "$mp__what_in" = "$2" ]; then what="$mp__what"
   else
-    what="$(printf '%s' "$2" | tr '\n\t' '  ' | cut -c1-300)"
+    # On one line and at most 300 characters, as tr '\n\t' '  ' | cut -c1-300 made it, which counted
+    # characters in this locale as ${what:0:300} does.
+    what="${2//$'\n'/ }"; what="${what//$'\t'/ }"; what="${what:0:300}"
     mp__what_in="$2"; mp__what="$what"; mp__what_set=1
   fi
-  # A phase that goes on keeps the moment it began.
-  [ "$(turn_field "$f" phase)" = "$1" ] && [ "$(turn_field "$f" pid)" = "$pid" ] && since="$(turn_field "$f" since)"
+  # A phase that goes on keeps the moment it began. Each field is the first line that starts with its
+  # name, as turn_field reads it.
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      "phase "*) case "$seen" in *" phase "*) ;; *) was_phase="${l#phase }"; seen="$seen phase " ;; esac ;;
+      "pid "*) case "$seen" in *" pid "*) ;; *) was_pid="${l#pid }"; seen="$seen pid " ;; esac ;;
+      "since "*) case "$seen" in *" since "*) ;; *) was_since="${l#since }"; seen="$seen since " ;; esac ;;
+    esac
+  done 2>/dev/null < "$f" || true
+  [ "$was_phase" = "$1" ] && [ "$was_pid" = "$pid" ] && since="$was_since"
   case "$since" in ''|*[!0-9]*) since="$3" ;; esac
   if { [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null; } && [ -d "$dir" ]; then
     mp_sweep
@@ -107,7 +138,7 @@ mp_set(){   # $1 = phase (local, waiting or review), $2 = what, $3 = now, $4 = u
   return 1
 }
 
-mp_clear(){ rm -f "$(mp_dir)/${TURN_PID:-$$}" 2>/dev/null; return 0; }
+mp_clear(){ mp__dir_set; rm -f "$MP_DIR/${TURN_PID:-$$}" 2>/dev/null; return 0; }
 
 mp_waiting(){   # $1 = pid, $2 = now
   local f st cur until
@@ -147,5 +178,36 @@ mp_reviews_busy(){   # $1 = now
     [ -n "$cur" ] && [ "$cur" = "$st" ] || continue
     printf '%s\t%s\n' "$b" "$(turn_field "$f" what)"
   done
+  return 0
+}
+
+mp_suites_busy(){   # $1 = now
+  local dir f b until st how
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  dir="$(mp_dir)"
+  for f in "$dir"/*; do
+    b="${f##*/}"
+    case "$b" in ''|*[!0-9]*) continue ;; esac
+    [ -s "$f" ] || continue
+    [ "$(turn_field "$f" pid)" = "$b" ] || continue
+    [ "$(turn_field "$f" phase)" = suites ] || continue
+    until="$(turn_field "$f" until)"
+    case "$until" in ''|*[!0-9]*) continue ;; esac
+    [ "$1" -le "$until" ] || continue
+    st="$(turn_field "$f" start)"
+    # Gone only on evidence, merge-turn.sh's one rule for it.
+    turn_alive "$b" "$st" || continue
+    how=checked
+    [ -n "$st" ] && [ -n "$(turn_proc_start "$b")" ] || how=unread
+    printf '%s\t%s\t%s\t%s\n' "$b" "$until" "$how" "$(turn_field "$f" what)"
+  done
+  return 0
+}
+
+mp_suites_clear(){   # $1 = pid
+  local f
+  case "${1:-}" in ''|*[!0-9]*) return 0 ;; esac
+  f="$(mp_dir)/$1"
+  [ "$(turn_field "$f" phase)" = suites ] && rm -f "$f" 2>/dev/null
   return 0
 }

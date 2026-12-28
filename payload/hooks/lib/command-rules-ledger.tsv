@@ -1,0 +1,49 @@
+# The ledger of hard rules (claude-config#5333): what holds each line of the global CLAUDE.md that
+# has a never word (never, always, do not, don't, must not, NOT) beside a backticked name.
+# test-command-rules-ledger.sh fails when such a line has no row here, so a new rule is given a
+# check, or a written reason why it stays prose, on the day it is written.
+#
+# Four columns with a tab between each: kind, key, holder, reason.
+#   kind    rule: a rule of command_rules_gate.py's table, named in holder
+#           hook: another hook or mod, its path under the config root in holder
+#           prose: nothing but the sentence holds it, and reason says why
+#   key     words of the line, which only that line holds
+#   holder  the rule's name, or the path; - for prose
+#   reason  why the line stays prose; - for the other kinds
+# A rule's row may outlive its line. A hook's or a prose row goes when its line does.
+rule	Never change the active `gh` CLI account	gh-account	-
+rule	Never cluster `rg`'s `-r` with other short flags	rg-replace	-
+rule	never stash, and never pop a stash this session did not push	git-stash	-
+rule	Always write `DISABLE_TELEMETRY=1` on the command itself	web-guidance-telemetry	-
+rule	Never a bare `open`	open-app-named	-
+rule	WITH the front window flag	bbedit-front-window	-
+hook	never sent or scheduled	hooks/slack-drafts-only-gate.sh	-
+hook	saved as a draft the moment it is shown	mods/is-it-live	-
+hook	is NOT word-split in zsh	hooks/check-zsh-words.sh	-
+hook	pre-push hook rejects the ENTIRE Bash call	hooks/check-style-guide.sh	-
+hook	A slash command only Dan can type is a manual step	mods/manual-steps	-
+hook	Stale rule files are announced, not silently kept	hooks/rule-files-changed.sh	-
+hook	Subagents never drive the Playwright browser	hooks/playwright-subagent-gate.sh	-
+hook	Each subagent keeps its own working folder	hooks/scratchpad-subagent-gate.sh	-
+hook	A worktree agent runs plain, separate commands with literal paths	hooks/amend-force-push-gate.sh	-
+hook	Review before the first push	hooks/review-before-pr-gate.sh	-
+hook	The session link never goes in a comment	hooks/no-session-link-in-comments.sh	-
+prose	a message never reports a check still under way	-	it is about what a message says, and a draft is saved through a Slack tool, not by a Bash command
+prose	A picker about a Slack reply offers	-	it is the wording of a picker's options, which is not a Bash command
+prose	An alert posts only when Dan has something to look into	-	it is about what a project's alert code posts on a clean day, which shows in that code and its tests and not in a command
+prose	Dan sees every message code posts to Slack drawn before its wording merges	-	whether a rendering was shown before a merge is not in the merge command's words
+prose	Always use absolute paths in Bash commands	-	a relative path is right whenever the shell stands in the folder meant, which the words cannot show, and a wrong one fails loudly
+prose	A process another session started is never stopped	-	whose process a pid is does not show in the words of the command that stops it
+prose	Code that must NAME a forbidden character	-	it is about how a file is written, an escape in place of the character, and hooks/check-style-guide.sh refuses the character itself at the push
+prose	Subagent findings are harvested, not remembered	-	its nevers say how to call the spool helper and what the harvest's design rests on; a wrong call files nothing or fails, and Claude Code itself refuses the shell variable from a worktree agent
+prose	Every brief asks for narrow reads and a short report	-	it is about what a brief says; the file name its never is about is refused from a subagent by Claude Code itself
+prose	One unchanged resend after no verdict	-	whether a call is the second or the third send of a refused one is in the session's history, not in the command's words
+prose	Escalate planning by feature size	-	it is about when to suggest a planning command that Dan types, and no Bash command runs one
+prose	Track big features as milestones	-	its NOT describes a feature that did not start from a plan, which is no rule a command can break
+prose	Keep the issue loop moving	-	it is about what a session does once its work is merged, which no command's words show
+prose	Scope a readiness check to each feature	-	it is about when a readiness check is run, not about any command
+prose	Never credit Claude as the author of anything	-	CI fails a pull request whose commits credit Claude (tools/ci-commit-credit.sh), after the commit is made; a refusal of the commit command itself would be a seventh rule of the table and is not built
+prose	never delete or switch a branch this session did not create	-	whose branch it is, this session's or another's, does not show in the words of a checkout or a branch delete
+prose	judge git and gh by the state they leave, never by what they print	-	it is about how a command's output is read, not about what is run
+prose	@projects.local.txt	-	its never is a fact about the sync, which does not carry that file, and hooks/check-project-list.sh refuses a project written back into the list
+prose	on anything other people will read before it is posted or sent	-	whether a text went through the skill before it was posted does not show in the posting command's words

@@ -1,16 +1,24 @@
 // The readings repository's requests and answers, pure (#750, decided with Dan on 2026-10-05: a
 // private repository rather than iCloud Drive, whose upload backlog left figures late however
 // rarely a file was written; not a gist, which anyone with its link can read). The calls
-// themselves are made in register.tsx, through $.process.run and `gh api`, so a test answers each
-// one and none can reach GitHub (L2).
+// themselves are made in readings-io.ts, through the runner its caller passes and `gh api`, so a
+// test answers each one and none can reach GitHub (L2).
 //
 // The answers are the ones measured against the real repository on 2026-10-05 (L52): a refusal is
 // exit 1 with "gh: <message> (HTTP <status>)" on stderr; no login is exit 4 naming `gh auth login`;
 // a missing file, a missing folder, a repository with no commit and a repository this account
 // cannot see are all 404; a write with no sha over a file that exists is 422; a stale sha is 409.
 
-/** What GitHub answered, or why it did not; `status` is the HTTP status of a refusal gh named. */
-export type Answer<T> = { ok: true; value: T } | { ok: false; status?: number; why: string }
+/**
+ * Why there is no answer to use, each cause its own kind so a caller can tell them apart and never
+ * reads one as no readings. `stale` is a write GitHub refused because the file changed
+ * underneath it; `out-of-time` is work that ran past the time it is allowed.
+ */
+export type FailureKind = 'not-run' | 'unreachable' | 'not-logged-in' | 'not-found' | 'stale' | 'refused' | 'gh-failed' | 'not-json' | 'not-a-folder' | 'not-a-file' | 'unparseable' | 'out-of-time'
+/** `status` is the HTTP status of a refusal gh named. */
+export type Failure = { ok: false; kind: FailureKind; status?: number; why: string }
+/** What GitHub answered, or why it did not. */
+export type Answer<T> = { ok: true; value: T } | Failure
 
 const short = (s: string) => (s.length > 160 ? `${s.slice(0, 160)}...` : s)
 
@@ -40,18 +48,22 @@ export const fromBase64 = (b64: string): string => new TextDecoder().decode(Uint
  * could not start or finish comes as the error it threw.
  */
 export const answerOf = (r: { exitCode: number; stdout: string; stderr: string } | { thrown: string }): Answer<unknown> => {
-  if ('thrown' in r) return { ok: false, why: `gh could not be run: ${short(r.thrown)}` }
+  if ('thrown' in r) return { ok: false, kind: 'not-run', why: `gh could not be run: ${short(r.thrown)}` }
   if (r.exitCode === 0) {
     try {
       return { ok: true, value: JSON.parse(r.stdout) as unknown }
     } catch {
-      return { ok: false, why: 'GitHub answered with something that is not JSON' }
+      return { ok: false, kind: 'not-json', why: 'GitHub answered with something that is not JSON' }
     }
   }
-  if (r.exitCode === 4 || /gh auth login/.test(r.stderr)) return { ok: false, why: 'gh is not logged in to GitHub (gh auth login)' }
+  if (r.exitCode === 4 || /gh auth login/.test(r.stderr)) return { ok: false, kind: 'not-logged-in', why: 'gh is not logged in to GitHub (gh auth login)' }
   const said = r.stderr.replace(/\s+/g, ' ').trim().replace(/^gh: /, '')
   const status = /\(HTTP (\d{3})\)$/.exec(said)?.[1]
-  return { ok: false, ...(status ? { status: Number(status) } : {}), why: `gh api failed: ${short(said) || `exit ${r.exitCode}`}` }
+  const why = `gh api failed: ${short(said) || `exit ${r.exitCode}`}`
+  if (status) return { ok: false, kind: status === '404' ? 'not-found' : 'refused', status: Number(status), why }
+  // gh's own words when it could not reach GitHub at all; any other failure with no HTTP status is
+  // named only as gh failing, since nothing else was measured.
+  return { ok: false, kind: /error connecting to|check your internet connection/.test(said) ? 'unreachable' : 'gh-failed', why }
 }
 
 /**
@@ -63,10 +75,16 @@ export const unseenWhy = (repo: string, user: Answer<unknown>): string => {
   return `${repo} was not found, or ${typeof login === 'string' && login ? `gh's account ${login}` : 'the account gh is logged in to'} cannot see it`
 }
 
+/** One entry of a folder, with the sha of what it holds when GitHub named one. */
+export type Entry = { name: string; type: string; sha?: string }
+
 /** A folder's entries as the contents API lists them. */
-export const entriesOf = (value: unknown): Answer<{ name: string; type: string }[]> => {
-  if (!Array.isArray(value)) return { ok: false, why: 'GitHub answered the readings folder with something that is not a folder' }
-  return { ok: true, value: value.flatMap(e => (e && typeof e.name === 'string' && typeof e.type === 'string' ? [{ name: e.name as string, type: e.type as string }] : [])) }
+export const entriesOf = (value: unknown): Answer<Entry[]> => {
+  if (!Array.isArray(value)) return { ok: false, kind: 'not-a-folder', why: 'GitHub answered the readings folder with something that is not a folder' }
+  return {
+    ok: true,
+    value: value.flatMap(e => (e && typeof e.name === 'string' && typeof e.type === 'string' ? [{ name: e.name as string, type: e.type as string, ...(typeof e.sha === 'string' ? { sha: e.sha as string } : {}) }] : [])),
+  }
 }
 
 export type RepoFile = { text: string; sha: string }
@@ -74,12 +92,24 @@ export type RepoFile = { text: string; sha: string }
 /** One file's text and sha as the contents API answers it. */
 export const fileOf = (value: unknown, path: string): Answer<RepoFile> => {
   const o = value as { type?: unknown; encoding?: unknown; content?: unknown; sha?: unknown }
-  if (!o || o.type !== 'file' || o.encoding !== 'base64' || typeof o.content !== 'string' || typeof o.sha !== 'string') return { ok: false, why: `GitHub answered ${path} with something that is not a file` }
+  if (!o || o.type !== 'file' || o.encoding !== 'base64' || typeof o.content !== 'string' || typeof o.sha !== 'string') return { ok: false, kind: 'not-a-file', why: `GitHub answered ${path} with something that is not a file` }
   try {
     return { ok: true, value: { text: fromBase64(o.content), sha: o.sha } }
   } catch (err) {
-    return { ok: false, why: `GitHub's copy of ${path} could not be decoded: ${String((err as Error)?.message ?? err)}` }
+    return { ok: false, kind: 'not-a-file', why: `GitHub's copy of ${path} could not be decoded: ${String((err as Error)?.message ?? err)}` }
   }
+}
+
+/**
+ * A `gh api --include` answer read apart: its HTTP status, its ETag and the body after the headers.
+ * Undefined when the output opens with no status line, so a body is never read as one.
+ */
+export const headedOf = (stdout: string): { status: number; etag: string | undefined; body: string } | undefined => {
+  const status = /^HTTP\/[\d.]+ (\d{3})\b/.exec(stdout)?.[1]
+  if (!status) return undefined
+  const end = /\r?\n\r?\n/.exec(stdout)
+  const head = end ? stdout.slice(0, end.index) : stdout
+  return { status: Number(status), etag: /^etag:[ \t]*(.*?)[ \t]*\r?$/im.exec(head)?.[1] || undefined, body: end ? stdout.slice(end.index + end[0].length) : '' }
 }
 
 /** A write's body: the whole file, over the sha it was read at, or none for a new file. */

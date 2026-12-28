@@ -30,8 +30,12 @@ export type SessionsList = {
   closed: SessionsRecord[]
   /** Records that could not be read, by file name. Never read as no session (L215). */
   unreadable: string[]
-  /** This session's own id, so a reader can leave itself out. */
-  selfId: string | null
+  /**
+   * The id of the session the caller belongs to (a subagent's call its parent's), so a reader can
+   * leave itself out. Always given: a list that cannot tell whose call it is refuses by throwing
+   * (#4476), since a reader comparing every record against no id takes its own for another's.
+   */
+  selfId: string
 }
 
 export type Sessions = {

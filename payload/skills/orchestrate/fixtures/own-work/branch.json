@@ -1,0 +1,29 @@
+{
+  "commit": {
+    "commit": {
+      "committer": {
+        "date": "2026-12-13T23:46:14Z",
+        "email": "noreply@github.com",
+        "name": "GitHub"
+      },
+      "message": "Merge branch 'main' into fix/4597-wrapper-forms-every-gate",
+      "verification": {
+        "reason": "valid",
+        "verified": true
+      }
+    },
+    "committer": {
+      "login": "web-flow"
+    },
+    "parents": [
+      {
+        "sha": "95a143316efd2e635752d3798cc76540d222e095"
+      },
+      {
+        "sha": "86c9a1f607a229d40e0b4bdef11809a4b180c29d"
+      }
+    ],
+    "sha": "9b0ed13667267f6c712f7a5275581d5fc6f38ea1"
+  },
+  "name": "fix/4597-wrapper-forms-every-gate"
+}

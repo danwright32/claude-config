@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command that runs `rtk init` (claude-config#1468).
 #
 # WHY. Measured in claude-config#1446, in a throwaway HOME holding a copy of this config's hook:
@@ -20,10 +21,6 @@
 # print help and exit. Only when every other word is one of a few that write nothing (-g, --global,
 # --codex, -v, --verbose): `--show` beside a flag that writes is refused, erring toward the hook.
 #
-# When it cannot read the command (no python3, lib/push-scope.sh or lib/shell-words.py missing, a
-# payload nothing can read) and the text names both rtk and init, it refuses, saying it could not
-# judge: what is at stake is the hook itself, and a reader that is missing must not read as a
-# command that is safe (L42, L98). A command naming neither passes before anything is loaded.
 #
 # Override, explained to Dan first and never silently: SKIP_RTK_INIT_CHECK=1 as an inline prefix on
 # the command, good for that one command.
@@ -39,18 +36,28 @@ payload="$(cat)"
 # the payload in two pieces, so a payload that holds that pair, by any way JSON spells it, is not
 # answered here (claude-config#3739).
 named_whole() { case "$payload" in *rtk*) ;; *) return 1 ;; esac; case "$payload" in *init*) ;; *) return 1 ;; esac; }
+# A pair of braces the shells expand makes either word in a payload that holds it nowhere (`rtk
+# in{it,-g}`, claude-config#5178), so a payload holding one is read. Which payload holds one is
+# lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 case "$payload" in
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) named_whole || exit 0 ;;
+  *) named_whole || bp_holds_pair "$payload" || exit 0 ;;
 esac
 
-# Refuse, saying the command could not be read rather than that it runs rtk init. A payload here
-# only for the pair it holds names the two words nowhere whole, and with nothing to join its
-# pieces it is let through.
+# Refuse, saying the command could not be read rather than that it runs rtk init. A payload
+# that names the two words nowhere is refused as one that holds a pair of braces or a word cut
+# by quoting, either of which can make the words rtk and init: nothing here can write them out.
 not_judged() {   # $1 = what went wrong, as a clause
-  named_whole || exit 0
+  local holds="names rtk and init"
+  if ! named_whole; then
+    bp_holds_pair "$payload" || exit 0
+    holds="holds a pair of braces or a word cut by a quote or a backslash, which can make the words rtk and init"
+  fi
   case "$payload" in *"$OVERRIDE=1"*) exit 0 ;; esac
-  echo "BLOCKED: this command names rtk and init, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
+  echo "BLOCKED: this command $holds, and whether it runs rtk init could not be read: $1. $HARM So it is refused rather than guessed at. $DECISION $ASK" >&2
   exit 2
 }
 
@@ -64,8 +71,6 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 command -v python3 >/dev/null 2>&1 \
   || not_judged "python3 is not on PATH, and the command's words are read with it"
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
-# parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).

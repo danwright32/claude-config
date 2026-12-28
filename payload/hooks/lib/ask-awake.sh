@@ -15,11 +15,14 @@
 # its own decide function, with the same words: it is not converted to call this yet, so until it
 # is, a change to the rule is made in both.
 #
-#   ask_awake_or_refuse <hook's name> <kind of call> <what it is, and why it waits>
+#   ask_awake_or_refuse <hook's name> <kind of call> <what it is, and why it waits> [<hook payload>]
 #       prints one PreToolUse decision and returns 0: "ask" while Dan is awake, "deny" while he is
 #       asleep or when that could not be told. The caller defines hook_ask_json and hook_deny_json
 #       first (lib/hook-notice.sh, or its own plain stand ins when that library is missing), and
-#       ps_reader_missing when lib/push-scope.sh is loaded.
+#       ps_reader_missing when lib/push-scope.sh is loaded. Given the hook's payload, the question
+#       is about its session: one Dan took out of the night with /wake-here has him at it, so it is
+#       asked there while the rest of the Mac sleeps (claude-config#4437). Given none, or one naming
+#       no session, it is the Mac's own reading.
 #
 # The sleep record is read only here, when there is something to ask, so a call that passes costs
 # nothing more.
@@ -40,7 +43,7 @@ ask_awake_or_refuse() {
   if [ "$nopy" -eq 1 ]; then
     untold="python3 is not on PATH, and lib/sleep.sh reads the sleep record with it. Install python3"
   elif . "$ASK_AWAKE_DIR/sleep.sh" 2>/dev/null; then
-    sleep_active && asleep=1
+    sleep_active --payload "${4:-}" && asleep=1
   else
     untold="lib/sleep.sh is missing beside this hook. A pull of the shared config puts it back"
   fi

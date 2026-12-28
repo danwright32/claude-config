@@ -23,6 +23,9 @@
 # session that does not finish within its deadline. It runs on CI wherever Claude Code is installed
 # there for the mods (#3297). MODS_LOAD_CLAUDE, else MODS_CLAUDE, names the claude to run, and one
 # named that is not there fails; with neither it is the one on PATH. MODS_LOAD_REAL_ENGINE=0 skips.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

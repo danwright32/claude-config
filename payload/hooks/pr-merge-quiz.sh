@@ -396,6 +396,8 @@ HOLDS
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
+og_loaded=1
+. "$HOOK_DIR/lib/own-group.sh" 2>/dev/null || og_loaded=0
 # Every systemMessage this prints is built by lib/hook-notice.sh, so it is valid JSON whatever the
 # text holds and with or without jq (#1906). release_held needs the object without the exit.
 # shellcheck source=lib/hook-notice.sh
@@ -429,6 +431,7 @@ did_not_run() {   # $1 = the library
   exit 0
 }
 [ "$ps_loaded" = 1 ] || did_not_run push-scope.sh
+[ "$og_loaded" = 1 ] && declare -F og_start og_said >/dev/null || did_not_run own-group.sh
 
 # `raw` because the shared matcher does its own splitting and has to see the heredocs intact to
 # strip them, and because quoting a command back at somebody with its newlines rewritten shows
@@ -499,7 +502,10 @@ quizzed_lines=""; opted_out_repos=""; merge_count=0
 while IFS= read -r m <&3; do
   [ -n "$m" ] || continue
   merge_count=$((merge_count + 1))
-  quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
+  # A merge with no directory ran behind a cd that could not be read (mt_merge_each,
+  # claude-config#5151): no repository's marker speaks for it, the session's least of all.
+  quiz_repo=""
+  [ -z "${m%%$'\t'*}" ] || quiz_repo="$(mt_checkout_dir "${m%%$'\t'*}")"
   if [ -n "$quiz_repo" ] && [ -f "$quiz_repo/$QUIZ_OPT_OUT_MARKER" ]; then
     case " $opted_out_repos " in *" $(basename "$quiz_repo") "*) ;; *) opted_out_repos="${opted_out_repos:+$opted_out_repos }$(basename "$quiz_repo")" ;; esac
   else
@@ -606,6 +612,9 @@ quiz_owed_for() {  # $1 = the directory the merge runs in, $2 = the repository i
   # read asked gh about the session's folder whatever the merge named, so a merge from another
   # project had its label read from a stranger's pull request, or from nothing at all.
   local repo_flag="$2"
+  # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+  # succeeds and stays put, which would read the session's pull request as this merge's.
+  [ -n "$1" ] || return 0
   cd "$1" 2>/dev/null || return 0
 
   local slug pr="$3" envelope labels
@@ -676,6 +685,12 @@ fi
 quiz_hold() {
   local dir merges rec m slug
   dir="$(held_dir)"
+  # A merge with no directory ran behind a cd that could not be read and names no repository
+  # (mt_merge_each, claude-config#5151), so a release has nowhere to ask GitHub about it, and
+  # `cd ""` below would stay put and record the session's repository as its own. Not held.
+  while IFS= read -r m <&3; do
+    [ -z "$m" ] || [ -n "${m%%$'\t'*}" ] || return 1
+  done 3<<< "$quizzed_lines"
   mkdir -p "$dir" 2>/dev/null || return 1
   # Each merge's repository is resolved NOW, while its folder certainly exists: a worktree is often
   # removed straight after its merge, and the release must still be able to ask about it.
@@ -752,15 +767,29 @@ label_deadline="${QUIZ_LABEL_DEADLINE_SECONDS:-8}"
 case "$label_deadline" in ''|*[!0-9]*) label_deadline=8 ;; esac
 label_timed_out=0
 gate_out="$(mktemp "${TMPDIR:-/tmp}/pr-merge-quiz.XXXXXX" 2>/dev/null)" || gate_out=""
-if [ -n "$gate_out" ]; then
+quiz_gate() { quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out"; }
+gate_pid=""
+if [ -z "$gate_out" ]; then
+  :
+elif og_start "$gate_out.said" /dev/null /dev/null /dev/null quiz_gate; then
+  gate_pid="$OG_PID"
+else
   set -m
-  # Reaped on both paths below before this hook writes anything, and nothing is written while it runs
-  # (#1989): a gate exiting while the decision is printed would cut it short under bash 3.2 (L1035).
-  ( quiz_is_owed; printf '%s %s\n' "$?" "$QUIZ_VERDICT" > "$gate_out" ) </dev/null >/dev/null 2>&1 &
+  quiz_gate </dev/null >/dev/null 2>&1 &
   gate_pid=$!
   set +m
-  gate_t0=$SECONDS
-  while kill -0 "$gate_pid" 2>/dev/null && [ $((SECONDS - gate_t0)) -lt "$label_deadline" ]; do sleep 0.1; done
+fi
+if [ -n "$gate_pid" ]; then
+  # The deadline's clock is bash's own SECONDS. Only under a test run (HOOK_TESTS_RUNNING=1) a whole
+  # second in QUIZ_LABEL_NOW stands in for it and never moves, so a suite row that is not about this
+  # deadline waits for the gate however busy the Mac is (claude-config#5293). A real merge always
+  # runs on the real clock.
+  label_fixed_now=""
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+    case "${QUIZ_LABEL_NOW:-}" in ''|*[!0-9]*) ;; *) label_fixed_now="$QUIZ_LABEL_NOW" ;; esac
+  fi
+  gate_t0="${label_fixed_now:-$SECONDS}"
+  while kill -0 "$gate_pid" 2>/dev/null && [ $(( ${label_fixed_now:-$SECONDS} - gate_t0 )) -lt "$label_deadline" ]; do sleep 0.1; done
   if kill -0 "$gate_pid" 2>/dev/null; then
     # KILL, which nothing in the gate can ignore, so the wait straight after returns at once. A TERM
     # left a gh that ignored it running after the hook had answered, and the gate unreaped.
@@ -772,8 +801,10 @@ if [ -n "$gate_out" ]; then
     wait "$gate_pid" 2>/dev/null
     read -r gate_rc QUIZ_VERDICT < "$gate_out" 2>/dev/null || { gate_rc=0; QUIZ_VERDICT="unreadable"; }
   fi
-  rm -f "$gate_out"
+  og_said "$gate_out.said" "$gate_pid"
+  rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
 else
+  [ -z "$gate_out" ] || rm -f "$gate_out" "$gate_out.said" "$gate_out.said.led"
   if quiz_is_owed; then gate_rc=0; else gate_rc=1; fi
 fi
 qv_record "$QUIZ_VERDICT"
@@ -788,7 +819,7 @@ fi
 # Fire: hand Claude an instruction to run the comprehension quiz before moving on. The reason is a
 # single JSON string; newlines are \n. Kept free of dashes and emoji per the writing-style rule.
 IFS= read -r -d '' quiz_json <<'JSON' || true
-{"decision": "block", "reason": "A `gh pr merge` command just ran. Before ANYTHING else (no next issue, no next-issue flow), run this PR comprehension quiz, then carry on.\n\nStep 1: read the merge command's output. If the merge did not succeed or was a no-op, say so in one line and carry on; never quiz a merge that did not happen.\n\nStep 2, the only gate: read what shipped (`gh pr view <n> --json title,body,url`, `gh pr diff <n>`; with no number, resolve the PR for the merged branch first). Quiz only on a deliberate change a person using it could notice a difference from: what they see, what they interact with, what they receive and when, or what happens when something goes wrong. In Dan's own tooling Dan IS the user. Never quiz on tests, fixtures, documentation of any kind, refactors and internal restructuring, performance work, even a speedup, build, CI, dependencies, config, groundwork that ships nothing visible yet, or bug fixes, including a fix to a rare edge case: a fix makes it do what it was always meant to, and how it works inside is never a reason to quiz. On a skip, write ONE line that names what you judged and what you saw, so Dan can say quiz me anyway. Do not skip silently. If any deliberate user-facing change is in the diff the quiz fires, but ask only from the user-facing part and never ask about the internal, test or documentation parts.\n\nStep 3: 1 to 4 questions, scaled to the user-facing part, not the size of the whole diff. Ask about current behavior, in the present tense, ideally as a concrete scenario. Never ask what anything used to do, what problem it solved, or anything that needs the state before the change; no file or function names. One AskUserQuestion picker per question, plausible options of similar length, the correct position varied, nothing marked Recommended. Right: a quiet check mark. Wrong: state the current behavior briefly, without describing the old behavior.\n\nStep 4: a wrong answer is what Dan expected. Ask in one picker: keep it as it shipped, change it to what he picked, or log it and decide later. For change or log, do NOT start coding in the middle of the quiz: open a GitHub issue in the repo you just merged in with his expected behavior and today's, then continue. Only after every question may you go to the next issue."}
+{"decision": "block", "reason": "A `gh pr merge` command just ran. Before ANYTHING else (no next issue, no next-issue flow), run this PR comprehension quiz, then carry on.\n\nStep 1: read the merge command's output. If the merge did not succeed or was a no-op, say so in one line and carry on; never quiz a merge that did not happen.\n\nStep 2, the only gate: read what shipped (`gh pr view <n> --json title,body,url`, `gh pr diff <n>`; with no number, resolve the PR for the merged branch first). Quiz only on a deliberate change a person using it could notice a difference from: what they see, what they interact with, what they receive and when, or what happens when something goes wrong. In Dan's own tooling Dan IS the user. Never quiz on tests, fixtures, documentation of any kind, refactors and internal restructuring, performance work, even a speedup, build, CI, dependencies, config, groundwork that ships nothing visible yet, or bug fixes, including a fix to a rare edge case: a fix makes it do what it was always meant to, and how it works inside is never a reason to quiz. On a skip, write ONE line that names what you judged and what you saw, so Dan can say quiz me anyway. Do not skip silently. If any deliberate user-facing change is in the diff the quiz fires, but ask only from the user-facing part and never ask about the internal, test or documentation parts.\n\nStep 3: 1 to 4 questions, scaled to the user-facing part, not the size of the whole diff. Ask about current behavior, in the present tense, ideally as a concrete scenario. Never ask what anything used to do, what problem it solved, or anything that needs the state before the change; no file or function names. One AskUserQuestion picker per question, each sent with metadata {\"source\": \"merge-quiz\"}, plausible options of similar length, the correct position varied, nothing marked Recommended. Right: a quiet check mark. Wrong: state the current behavior briefly, without describing the old behavior.\n\nStep 4: a wrong answer is what Dan expected. Ask in one picker, under the same metadata: keep it as it shipped, change it to what he picked, or log it and decide later. For change or log, do NOT start coding in the middle of the quiz: open a GitHub issue in the repo you just merged in with his expected behavior and today's, then continue. Only after every question may you go to the next issue."}
 JSON
 quiz_json="${quiz_json%$'\n'}"
 
@@ -817,8 +848,16 @@ elif [ "$merge_count" -gt 1 ]; then
   while IFS= read -r m <&3; do
     [ -n "$m" ] || continue
     m_flag="$(printf '%s' "$m" | cut -f2)"
-    m_repo="${m_flag:-$(cd "${m%%$'\t'*}" 2>/dev/null && mt_remote_slug)}"
-    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-${m%%$'\t'*}}"
+    m_dir="${m%%$'\t'*}"
+    if [ -n "$m_flag" ]; then m_repo="$m_flag"
+    elif [ -z "$m_dir" ]; then
+      # No directory is a merge behind a cd that could not be read (claude-config#5151): `cd ""`
+      # stays put, which would name the session's repository as this merge's.
+      m_repo="a folder that could not be read before the command ran"
+    else
+      m_repo="$(cd "$m_dir" 2>/dev/null && mt_remote_slug)"
+    fi
+    merged_list="${merged_list:+$merged_list, }$(mt_pr_label "${m##*$'\t'}") in ${m_repo:-$m_dir}"
   done 3<<< "$quizzed_lines"
   notice="$notice
 

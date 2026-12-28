@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ageOf, bandLines, changesOf, keyOf, namesIn, readingOf } from '../hooks/handoff.ts'
-import type { Reading } from '../hooks/handoff.ts'
+import { ageOf, BAND_MAX, bandLines, bandOf, CHANGES_MAX, changesOf, keyOf, namesIn, onBand, readingOf, slashOf } from '../hooks/handoff.ts'
+import type { Part, Reading } from '../hooks/handoff.ts'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -81,11 +81,87 @@ describe('keyOf', () => {
 })
 
 describe('bandLines', () => {
-  test('the amber lead and its title on one line, each change grey and indented under it, then Use and Dismiss', () => {
-    expect(bandLines({ age: '3h ago', title: 'Continue milestone 18 design rounds', changes: ['changed since: #615 closed'] })).toEqual([
-      [{ text: 'Handoff saved 3h ago: ', color: 'warning', bold: true }, { text: 'Continue milestone 18 design rounds' }],
+  test('the amber lead, drawn whole, and its title on one line, each change grey and indented under it, then Use, Hide and Dismiss under its own number', () => {
+    expect(bandLines({ n: 2, age: '3h ago', title: 'Continue milestone 18 design rounds', changes: ['changed since: #615 closed'] })).toEqual([
+      [{ text: 'Handoff saved 3h ago: ', color: 'warning', bold: true, whole: true }, { text: 'Continue milestone 18 design rounds' }],
       [{ text: 'changed since: #615 closed', dim: true, indent: 3 }],
-      [{ button: 'use', label: 'Use' }, { text: '  ' }, { button: 'dismiss', label: 'Dismiss' }],
+      [
+        { button: 'use:2', label: 'Use', instead: [{ text: 'type: ', dim: true }, { text: '/press handoff use:2' }] },
+        { text: '  ' },
+        { button: 'hide:2', label: 'Hide', instead: [{ text: 'or ', dim: true }, { text: 'hide:2' }] },
+        { text: '  ' },
+        { button: 'dismiss:2', label: 'Dismiss', instead: [{ text: 'or ', dim: true }, { text: 'dismiss:2' }] },
+      ],
     ])
+  })
+})
+
+describe('the changed lines of one handoff', () => {
+  const changed = (count: number) => Array.from({ length: count }, (_, i) => `changed since: #${600 + i} closed`)
+  const grey = (count: number) => bandLines({ n: 1, age: '3h ago', title: 'T', changes: changed(count) }).slice(1, -1)
+  test('two changed things are both drawn, with no line counting more', () => {
+    expect(grey(2)).toEqual(changed(2).map(text => [{ text, dim: true, indent: 3 }]))
+  })
+  for (const [count, more] of [[3, 1], [9, 7]] as const) {
+    test(`of ${count} changed things the first ${CHANGES_MAX} are drawn and one grey line counts the other ${more}`, () => {
+      expect(grey(count)).toEqual([...changed(CHANGES_MAX).map(text => [{ text, dim: true, indent: 3 }]), [{ text: `+${more} more changed`, dim: true, indent: 3 }]])
+    })
+  }
+  test('so the whole band is 16 terminal lines at most, however many handoffs are saved and however many things each names', () => {
+    const offered = Array.from({ length: 12 }, (_, i) => ({ n: i + 1, age: '3h ago', title: 'T'.repeat(400), changes: changed(40) }))
+    const cut = onBand(offered)
+    expect(bandOf(cut.shown, cut.more)).toHaveLength(BAND_MAX * (1 + CHANGES_MAX + 1 + 1) + 1)
+    expect(bandOf(cut.shown, cut.more)).toHaveLength(16)
+  })
+})
+
+describe('the buttons of one handoff where a click cannot land', () => {
+  // mod-kit draws each button's instead runs in the button's place there, beside the line's other runs.
+  const typed = (n: number): string =>
+    (bandLines({ n, age: '3h ago', title: 'T', changes: [] }).at(-1) ?? [])
+      .map(p => ('button' in p ? p.instead.map(r => r.text).join('') : p.text))
+      .join('')
+  test('are one line to type: the whole command for Use, then what to put in its place for Hide and for Dismiss', () => {
+    expect(typed(1)).toBe('type: /press handoff use:1  or hide:1  or dismiss:1')
+  })
+  for (const n of [1, 12, 99]) {
+    test(`handoff ${n}'s line to type is within 76 columns`, () => {
+      expect(typed(n)).toContain(`/press handoff use:${n}`)
+      expect(typed(n).length).toBeLessThanOrEqual(76)
+    })
+  }
+})
+
+// What Dan reads as rows: one for each handoff drawn (its lead line) and one for the line counting the rest.
+// A line counting one handoff's further changes is indented under it, and is no row of its own.
+const rowsOf = (lines: Part[][]) => lines.filter(l => l.some(p => 'text' in p && !p.indent && (p.text.startsWith('Handoff saved ') || p.text.startsWith('+')))).length
+const some = (count: number) => Array.from({ length: count }, (_, i) => ({ n: i + 1, age: `${i + 1}h ago`, title: `Line of work ${i + 1}`, changes: [] }))
+
+describe('bandOf', () => {
+  for (const [count, drawn, more, rows] of [[0, 0, 0, 0], [1, 1, 0, 1], [3, 3, 0, 3], [4, 3, 1, 4], [12, 3, 9, 4]] as const) {
+    test(`${count} offered draws ${drawn}, counts ${more} more, in ${rows} rows`, () => {
+      const cut = onBand(some(count))
+      expect([cut.shown.map(o => o.n), cut.more]).toEqual([some(drawn).map(o => o.n), more])
+      const lines = bandOf(cut.shown, cut.more)
+      expect(rowsOf(lines)).toBe(rows)
+      expect(rowsOf(lines)).toBeLessThanOrEqual(BAND_MAX + 1)
+      const last = lines[lines.length - 1]
+      if (more) expect(last).toEqual([{ text: `+${more} more: type /handoff list to see all`, dim: true }])
+      else if (last) expect(last[0]).toMatchObject({ button: `use:${drawn}`, label: 'Use' })
+    })
+  }
+  test('each handoff keeps its own number on its buttons, whichever are drawn', () => {
+    const lines = bandOf(onBand(some(5).slice(1)).shown, 1)
+    expect(lines.flatMap(l => l.flatMap(p => ('button' in p ? [p.button] : [])))).toEqual(['use:2', 'hide:2', 'dismiss:2', 'use:3', 'hide:3', 'dismiss:3', 'use:4', 'hide:4', 'dismiss:4'])
+  })
+})
+
+describe('slashOf', () => {
+  test('a prompt starting with a slash is that command and the rest, newlines kept', () => {
+    expect(slashOf('/orchestrate Continue milestone 30.\nRead #615.')).toEqual({ command: 'orchestrate', args: 'Continue milestone 30.\nRead #615.' })
+    expect(slashOf('  /compact  ')).toEqual({ command: 'compact', args: '' })
+  })
+  test('a prompt starting with words is none', () => {
+    expect(slashOf('Continue /orchestrate later')).toBeNull()
   })
 })

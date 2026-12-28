@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # amend-force-push-gate.sh
 # Claude Code PreToolUse(Bash) hook: refuse a SUBAGENT's git command that rewrites a commit it already
@@ -32,11 +33,18 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
-# Only a subagent's git command is judged, and only one naming an amend or a push, so nearly every
-# call leaves before python starts.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
-case "$payload" in *git*) ;; *) exit 0 ;; esac
-case "$payload" in *--am*|*push*) ;; *) exit 0 ;; esac
+# A pair of braces can make words with none of
+# them in the text (`git pu{sh,sh}`, `git commit -{-amend,-no-edit}`, `env -u {X,gi}t push`,
+# claude-config#5178), so a command holding one is read whatever it names. In the payload a {
+# of the command is one no " follows: every { of the JSON around it opens a key. So can a quote
+# or a backslash inside a word, which the shells take out (`g\it push --force`, `"g"it pu'sh'`,
+# claude-config#5179): lib/brace-pair.sh says which texts hold either, and such a text is read.
+{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+made=0
+bp_holds_pair "$payload" && made=1
+case "$payload" in *git*|*'{'[!\"]*) ;; *) [ "$made" = 1 ] || exit 0 ;; esac
+case "$payload" in *--am*|*push*|*'{'[!\"]*) ;; *) [ "$made" = 1 ] || exit 0 ;; esac
 
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
 
@@ -80,7 +88,7 @@ agent="${parsed%%$'\x1f'*}"
 cmd="${parsed#*$'\x1f'}"
 [ -n "$agent" ] || agent="(no id given)"
 
-case "$cmd" in *--am*|*push*) ;; *) exit 0 ;; esac
+case "$cmd" in *--am*|*push*|*'{'*,*'}'*) ;; *) bp_holds_pair "$cmd" command || exit 0 ;; esac
 
 said="$(printf '%s' "$cmd" | python3 "$HOOK_DIR/lib/agent-overrides.py" rewrite-refusal "$agent" 2>&1)"; rc=$?
 # 10 is the reader's "nothing to refuse"; 1 is what Python exits on a crash, so it is unread.

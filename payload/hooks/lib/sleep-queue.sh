@@ -10,6 +10,7 @@
 #   bash ~/.claude/hooks/lib/sleep-queue.sh release REPO_ROOT ISSUE SESSION_ID free|done|parked|failed [WHY]
 #   bash ~/.claude/hooks/lib/sleep-queue.sh claims
 #   bash ~/.claude/hooks/lib/sleep-queue.sh work    REPO_ROOT ISSUE
+#   bash ~/.claude/hooks/lib/sleep-queue.sh commits FOLDER...
 #   bash ~/.claude/hooks/lib/sleep-queue.sh done-noted NOTE_JSON
 #
 # `done-noted` is run by sleep_note once a done note naming an issue is written: it ends that
@@ -59,6 +60,12 @@ _SQ_LIB="${BASH_SOURCE[0]%/*}"; [ "$_SQ_LIB" != "${BASH_SOURCE[0]}" ] || _SQ_LIB
 _SQ_LIB="$(cd "${_SQ_LIB:-/}" && pwd)"
 if ! . "$_SQ_LIB/sleep.sh"; then
   echo "refused	-	sleep-queue.sh could not load sleep.sh beside it, so whether the Mac is asleep cannot be read" >&2
+  return 3 2>/dev/null || exit 3
+fi
+# Loaded for GHA_RUN, the run every gh call below shares, so a stop at the allowance floor holds
+# for the rest of this run's reads.
+if ! . "$_SQ_LIB/gh-allowance.sh"; then
+  echo "refused	-	sleep-queue.sh could not load gh-allowance.sh beside it, so the GitHub allowance floor could not be kept" >&2
   return 3 2>/dev/null || exit 3
 fi
 _SQ_PY="$_SQ_LIB/sleep-queue.py"
@@ -152,26 +159,36 @@ _sq_gh_limit() { printf '%s\n' "${SLEEP_GH_TIMEOUT:-60}"; }
 # gh, as an account that can see the repository: the active one first, then each other signed in
 # account, its token scoped to the call (never gh auth switch, which other sessions share). The
 # token is exported only inside the subshell running that one call, never into argv.
+# Every gh call goes through the GitHub allowance floor kept for merges (gh-allowance.sh, run as a
+# command so the deadline can stop it and gh together, #4841): once an answer leaves the hour's
+# allowance under the floor, each later read fails saying it stopped for the allowance, and that is
+# the reason a skip or refused line gives.
 _sq_gh_as() { # TOKEN-or-empty gh-arguments...
   local tok="$1"
   shift
-  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" gh "$@" ); else _sq_deadline "$(_sq_gh_limit)" gh "$@"; fi
+  if [ -n "$tok" ]; then ( export GH_TOKEN="$tok"; _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" call "$@" )
+  else _sq_deadline "$(_sq_gh_limit)" bash "$_SQ_LIB/gh-allowance.sh" call "$@"; fi
 }
 # Exit 0 with the token (empty for the active account), 1 when no account can see it, 4 when
-# GitHub did not answer within the deadline, which is said as itself, never as no account.
+# GitHub did not answer within the deadline and 5 when the allowance floor held a call, each said
+# as itself, never as no account.
 _sq_gh_token() {
   local slug="$1" acct tok rc accts
   _sq_gh_as "" repo view "$slug" --json nameWithOwner >/dev/null 2>&1; rc=$?
   [ "$rc" = 0 ] && return 0
   [ "$rc" = 142 ] && return 4
+  [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
   accts="$(_sq_gh_as "" auth status 2>/dev/null)"; rc=$?
   [ "$rc" = 142 ] && return 4
+  [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
   for acct in $(printf '%s\n' "$accts" | grep -oE 'account [A-Za-z0-9_.-]+' | awk '{print $2}' | sort -u); do
     tok="$(_sq_gh_as "" auth token -u "$acct" 2>/dev/null)"; rc=$?
     [ "$rc" = 142 ] && return 4
+    [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
     [ "$rc" = 0 ] && [ -n "$tok" ] || continue
     _sq_gh_as "$tok" repo view "$slug" --json nameWithOwner >/dev/null 2>&1; rc=$?
     [ "$rc" = 142 ] && return 4
+    [ "$rc" = "$GHA_STOP_EXIT" ] && return 5
     if [ "$rc" = 0 ]; then
       printf '%s\n' "$tok"
       return 0
@@ -191,6 +208,8 @@ _sq_account() {
   case $? in
     0) return 0 ;;
     4) _SQ_WHY="GitHub did not answer within $(_sq_gh_limit)s while finding an account that can see $1, so the call was stopped" ;;
+    5) gha_stopped || GHA_SAID="the GitHub allowance fell under the floor kept for merges"
+       _SQ_WHY="the GitHub allowance floor held the read that finds an account for $1, because $GHA_SAID" ;;
     *) _SQ_WHY="no signed in GitHub account can see $1" ;;
   esac
   return 3
@@ -544,6 +563,33 @@ _sq_is_worktree() {
     [ "$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" = "$1" ]
 }
 
+_sq_commit_times() {
+  local log
+  log="$(git -C "$1" reflog show --date=unix --format='%gd%x09%gs' HEAD 2>/dev/null)" || return 1
+  printf '%s\n' "$log" | awk -F '\t' '
+    $2 ~ /^(merge|pull|cherry-pick)( .*)?: [Ff]ast-forward$/ { next }
+    { step = match($2, /\([a-z]+\)/) ? substr($2, RSTART + 1, RLENGTH - 2) : "" }
+    $2 ~ /^(rebase|pull)/ && step != "" && step !~ /^(pick|reword|edit|squash|fixup|continue)$/ { next }
+    $2 ~ /^(commit|merge |cherry-pick|revert|pull|am:)/ || ($2 ~ /^rebase/ && step != "") {
+      gsub(/^.*@\{|\}$/, "", $1)
+      print $1
+    }'
+}
+
+sleep_commits() {
+  local folder top newest="" times
+  for folder in "$@"; do
+    top="$(cd "$folder" 2>/dev/null && pwd -P)" || continue
+    grep -qs "/worktrees/" "$top/.git" || continue
+    if ! git -C "$top" reflog exists HEAD 2>/dev/null || ! times="$(_sq_commit_times "$top")"; then
+      printf 'unread\t%s\n' "$folder"
+      continue
+    fi
+    newest="$(printf '%s\n%s\n' "$newest" "$times" | sort -n | tail -n 1)"
+  done
+  if [ -n "$newest" ]; then printf 'commit\t%s\n' "$newest"; fi
+}
+
 # sleep_work REPO_ROOT ISSUE: what the claim's work reads as now, for the overnight driver's circuit
 # breaker (#1119), two lines: `branch<TAB>SHA`, the tip of sleep/ISSUE, and `worktree<TAB>N`, how
 # many commits were made in the issue's reserved worktree on any branch; each empty when there is none.
@@ -559,13 +605,8 @@ sleep_work() {
   tip="$(git -C "$primary" for-each-ref --format='%(objectname)' "refs/heads/sleep/$issue" 2>/dev/null)" || { _sq_refuse "the branch sleep/$issue could not be read in $primary"; return 3; }
   path="$primary/.claude/worktrees/sleep-$issue"
   if [ -e "$path" ] && _sq_is_worktree "$path" "$common"; then
-    # The commits made there, on any branch: its own HEAD's reflog entries that record one. A
-    # branch switch moves HEAD without a commit, so counting what HEAD points at would read a
-    # switch as progress (lessons review of 162acef).
-    head="$(git -C "$path" reflog show --format=%gs HEAD 2>/dev/null)" || { _sq_refuse "the commits made in $path could not be read"; return 3; }
-    # Counted by awk, which exits 0 at a count of none, where grep -c would exit 1 and stop a
-    # caller under set -e at the commonest case, a worktree nobody has committed in yet.
-    head="$(printf '%s\n' "$head" | awk '/^(commit|merge |cherry-pick|revert|rebase( \(.*\))? \(finish\)|pull)/ { n++ } END { print n + 0 }')"
+    head="$(_sq_commit_times "$path")" || { _sq_refuse "the commits made in $path could not be read"; return 3; }
+    head="$(printf '%s\n' "$head" | awk 'NF { n++ } END { print n + 0 }')"
   fi
   printf 'branch\t%s\nworktree\t%s\n' "$tip" "$head"
 }
@@ -672,8 +713,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     release) sleep_release "$@" ;;
     claims) sleep_claims_json ;;
     work) sleep_work "$@" ;;
+    commits) sleep_commits "$@" ;;
     done-noted) sleep_done_noted "$@" ;;
-    *) echo "usage: sleep-queue.sh next|queue|claim|release|claims|work|done-noted ... (see the header of $0)" >&2; exit 2 ;;
+    *) echo "usage: sleep-queue.sh next|queue|claim|release|claims|work|commits|done-noted ... (see the header of $0)" >&2; exit 2 ;;
   esac
   exit $?
 fi

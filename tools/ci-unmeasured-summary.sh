@@ -23,6 +23,13 @@
 #   record.tsv   every part as `<suite><TAB><why>`, sorted, for main's next comparison. Written only
 #                when every part handed back its record, so an incomplete run is never the baseline.
 #
+# A part its suite skipped by its own cadence rule, on purpose, says so in the words CADENCE_MARK
+# holds (claude-config#4185). It is listed like any other part, and left out of the comparison with
+# main on both sides: whether main's last run skipped or ran that suite follows from what one
+# commit changed, so counting it would tell a pull request it lost coverage it never had, and
+# would let main's skipped run hide a part this run really could not test. The summary says how
+# many it left out.
+#
 # It reports and never judges: it exits 0 whatever it finds, and 2 only when asked wrongly. A part
 # with no record is named rather than read as a part that left nothing untested (L98), and with no
 # record from main the run says it cannot be compared rather than claiming either way.
@@ -32,6 +39,9 @@ set -uo pipefail
 # tools/test-ci-unmeasured-summary.sh holds the two equal.
 UNTESTED_TITLE="Not tested by the checks"
 MORE_TITLE="$UNTESTED_TITLE and more than on main"
+# The words a suite's reason holds when it skipped a run by its own cadence rule. The suite that
+# says them and tools/test-ci-unmeasured-summary.sh hold them equal to this line.
+CADENCE_MARK="not run by its cadence rule"
 # The most one notice's message may hold, in bytes of the text GitHub stores. GitHub cuts a message
 # at 4,096 characters, counted on the DECODED text: on run 44826519963 the annotation came back exactly
 # 4,096 characters with real newlines, cut mid reason, where the escaped line sent (each newline
@@ -77,6 +87,7 @@ counted(){ # counted <record> -> "<parts> parts in <suites> suites", or "nothing
   if [ "${p:-0}" -eq 0 ]; then printf 'nothing'; else printf '%s in %s' "$(plural "$p" part)" "$(plural "$s" suite)"; fi
 }
 parts_n="$(grep -c . "$work/record" || true)"; parts_n="${parts_n:-0}"
+cadence_n="$(grep -cF -- "$CADENCE_MARK" "$work/record" || true)"; cadence_n="${cadence_n:-0}"
 
 # The comparison with main: per suite, so a part added in one suite and dropped in another still shows.
 # Each suite that grew is one line of $work/grown, and $more is them all joined, for the summary.
@@ -88,7 +99,8 @@ elif [ -z "$main_rec" ] || [ ! -f "$main_rec" ]; then
   compare=nomain
 else
   compare=done
-  awk -F'\t' '
+  awk -F'\t' -v mark="$CADENCE_MARK" '
+      index($0, mark) { next }
       FILENAME == ARGV[1] { if (NF) m[$1]++; next }
       NF { if (!($1 in p)) order[++k] = $1; p[$1]++ }
       END {
@@ -149,7 +161,11 @@ fit(){
     nomain) printf "Main's last run left no record of what it did not test, so this run cannot be compared with it.\n\n" ;;
     done)
       if [ -n "$more" ]; then printf "Main's last run left %s untested.\n\n" "$(counted "$main_rec")"
-      else printf "No suite left more untested than on main's last run, which left %s untested.\n\n" "$(counted "$main_rec")"; fi ;;
+      else printf "No suite left more untested than on main's last run, which left %s untested.\n\n" "$(counted "$main_rec")"; fi
+      if [ "$cadence_n" -gt 0 ]; then
+        is=is; [ "$cadence_n" -eq 1 ] || is=are
+        printf '%s that its suite skipped by its own cadence rule %s listed below and not compared with main.\n\n' "$(plural "$cadence_n" part)" "$is"
+      fi ;;
   esac
   if [ "$parts_n" -gt 0 ]; then
     printf 'Each suite below said it could not run these parts on the runner, so no result in this run covers them.\n\n'

@@ -10,6 +10,9 @@
 #
 # Every fixture is a real git repository with a real origin, in this run's own folder, and HOME
 # points there too, so no real checkout and no real git config is read (L2).
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {

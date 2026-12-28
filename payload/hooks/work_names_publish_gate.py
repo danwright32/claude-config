@@ -70,7 +70,10 @@ them: the work repository list (repos.json in the repo digest, the list lib/less
 through each signed in account until one can read it), the owners and repositories in this Mac's dev
 update registry (lib/dev-update-registry.js, a file each Mac keeps for itself), every project on the
 work MacBook's project list in the global CLAUDE.md (claude-config#2184), and the two built in
-organisation hashes of lib/work-names.py. The match is that scanner's own rule (its Matcher): a
+organisation hashes of lib/work-names.py. A Mac's own projects.local.txt adds names only where it
+says it is the work MacBook's, or says nothing of its Mac and is on the work MacBook, and never
+the name of the repository the text is posted to
+(claude-config#4852, see "WHOSE LIST THE LOCAL FILE IS" there). The match is that scanner's own rule (its Matcher): a
 whole hyphenated run inside a token, in any letter case, and an organisation's login without its
 hyphens written as a web or email domain (after an @, or before a dot and a top level domain; as a
 bare word it is prose, #2184). Repository names are matched here although
@@ -237,10 +240,20 @@ def visibility(slug, cwd, gh_repo):
 _NAMES = []
 
 
+def _unsaid(_note):
+    return None
+
+
 def names():
-    """-> (Matcher, work owners, odd names), read once per run, or raises CannotTell."""
+    """-> (Matcher, work owners, odd names), read once per run, or raises CannotTell. A local
+    project list that is not read as the work MacBook's (claude-config#4852) is written to stderr
+    under the command hook, where check-work-names-publish.sh shows it only beside a judge that
+    failed. The guard on gh does not write it: its error output is the calling script's, and a
+    script that captures gh's error output together with its answer, to take a new issue's address
+    from it, would be handed the sentence as part of that address. The message checks
+    (work-names.py --work-repos) and check-project-list.sh are where a person reads it."""
     if not _NAMES:
-        _NAMES.append(wn.work_repo_names(GH))
+        _NAMES.append(wn.work_repo_names(GH, say=_unsaid if _WITHHOLD else wn.on_stderr))
     return _NAMES[0]
 
 
@@ -408,13 +421,18 @@ def judge(what, slug, cwd, gh_repo, command, bodies, unseen=(), place=None):
     full = published(slug, cwd, gh_repo)
     if full is None:
         return None
-    return judge_public(what, "to %s, %s," % (full, standing(full)), command, bodies, unseen, place)
+    return judge_public(what, "to %s, %s," % (full, standing(full)), command, bodies, unseen, place,
+                        posted_to=full)
 
 
-def judge_public(what, to, command, bodies, unseen=(), place=None):
+def judge_public(what, to, command, bodies, unseen=(), place=None, posted_to=None):
     """judge() once the text is known to be public: to says where it posts, "to o/x, a public
-    repository," or "as a public gist," (claude-config#2398)."""
+    repository," or "as a public gist," (claude-config#2398). posted_to: the repository it posts
+    to, whose own name is not a work name for being on the work MacBook's project list
+    (wn.posting_to, claude-config#4852)."""
     matcher, _owners, odd = names()
+    if posted_to:
+        matcher, odd = wn.posting_to(matcher, odd, posted_to)
     hit = find(command, matcher, odd)
     if hit:
         return "%s posts %s and its text names %s." % (what, to, _shown(hit))
@@ -2077,6 +2095,11 @@ def _expanded(shown, hit):
     return "expands %s, whose value names %s" % (shown, _shown(hit))
 
 
+def _unworked(text):
+    """The expansions in text this check does not work out (expansions' entries with no name)."""
+    return [shown for name, shown in expansions(text) if name is None]
+
+
 def variables_posted(text, place):
     """The variables text expands, judged where the command runs: [(shown, value, None)] for a value
     this check can read, [(shown, None, why not)] for one it cannot. A body file's path is not posted
@@ -2287,14 +2310,20 @@ def gh_main(real, args):
     the same rule the command hook applies, then run the real gh with the same arguments, standard
     input and exit code, or refuse it with exit 1 and nothing sent.
 
-    Text a command sends on standard input (an argument of `-`, or a field of `=@-`) is read here, judged
-    from a file holding exactly those bytes, and handed to the real gh on its standard input. The name
-    matched is withheld from the refusal, since a script's error output can land in a log."""
+    Text a command sends on standard input (a word stdin_words_among reads as telling gh to read it)
+    is read here, judged from a file holding exactly those bytes, and handed to the real gh on its
+    standard input. The name matched is withheld from the refusal, since a script's error output can
+    land in a log."""
     _WITHHOLD.append(True)
     judged = list(args)
     feed = seen = None
     try:
-        if any(a == "-" or a.endswith("=@-") for a in judged):
+        reads = stdin_words_among(judged)
+    except CannotTell as e:
+        return _refuse("%s, so whether this call sends gh text on standard input cannot be told. Reinstall "
+                       "the hooks with claude-sync pull." % e)
+    try:
+        if reads:
             feed = tempfile.TemporaryFile()
             feed.write(sys.stdin.buffer.read())
             feed.flush()
@@ -2303,8 +2332,7 @@ def gh_main(real, args):
             seen.write(feed.read())
             seen.close()
             feed.seek(0)
-            judged = [seen.name if a == "-" else (a[:-1] + seen.name if a.endswith("=@-") else a)
-                      for a in judged]
+            judged = [a[:-1] + seen.name if a in reads else a for a in judged]
         try:
             got = expand_alias(judged)
             starts = program_refusal(judged if got is None else (got[2] or []), in_alias=got is not None)
@@ -2329,7 +2357,110 @@ def gh_main(real, args):
     os.execve(real, [real] + list(args), env)
 
 
+STDIN_WORDS_FILE = os.path.join(_HERE, "lib", "gh-stdin-words.txt")
+
+
+def stdin_words_among(words):
+    """The words among these that tell gh to read standard input, by the one list of the spellings
+    (lib/gh-stdin-words.txt), which the guard on gh reads for the merge gates too (mg__stdin_word in
+    lib/merge-gates.sh). A spelling starting with * is any word ending in the rest of it, and any
+    other is that word alone. Each ends in the dash that stands for standard input, so the list is
+    read only when a word here ends in one.
+
+    Raises CannotTell when the list cannot be read, holds no spelling, or holds one that does not
+    end in a dash: the guard writes a file's name where the dash stood, and has no place for it in
+    such a spelling."""
+    if not any(w.endswith("-") for w in words):
+        return frozenset()
+    try:
+        # No newline is translated, so a line is read as the shell reader reads it.
+        with open(STDIN_WORDS_FILE, encoding="utf-8", errors="strict", newline="") as f:
+            forms = [line for line in f.read().split("\n") if line and not line.startswith("#")]
+    except (OSError, ValueError) as e:
+        raise CannotTell("the list of the ways a gh call is told to read standard input (%s) could not be "
+                         "read (%s)" % (STDIN_WORDS_FILE, getattr(e, "strerror", None) or type(e).__name__))
+    if not forms or not all(f.endswith("-") for f in forms):
+        raise CannotTell("the list of the ways a gh call is told to read standard input (%s) holds no "
+                         "spelling, or one that does not end in a dash" % STDIN_WORDS_FILE)
+    return frozenset(w for w in words
+                     if any(w.endswith(f[1:]) if f.startswith("*") else w == f for f in forms))
+
+
+def alias_main(args):
+    """What gh's arguments run when their first word is a gh alias, for the merge question the guard
+    on gh asks before this judge (lib/merge-gates.sh, claude-config#4360), read by expand_alias so
+    that aliases have one reader. Prints three lines and then the command, which runs to the end:
+
+      plain, shell, none (the first word is no alias) or cannot (it may be one, and the aliases
+        could not be read)
+      the alias's name, or for cannot why the aliases could not be read
+      stdin when a plain alias's own words read standard input (stdin_words_among), else -
+      the command the alias runs, as a shell would be typed it: gh and the expansion's words for a
+        plain alias, and for a shell alias sh -c with the alias's text and then the arguments,
+        which is how gh starts one, so they are the text's $1, $2 and never more words of it.
+
+    It always exits 0: the first line is the answer, and no output at all is a reader that did not
+    run."""
+    try:
+        got = expand_alias(list(args))
+        if got is None:
+            out = ["none", "", "-", ""]
+        elif got[2] is None:
+            body = expand_alias(list(args[:1]))[1]
+            rest = list(args[1:])
+            out = ["shell", got[0], "-", shlex.join(["sh", "-c", body] + (["--"] + rest if rest else []))]
+        else:
+            out = ["plain", got[0], "stdin" if stdin_words_among(got[2]) else "-", got[1]]
+    except CannotTell as e:
+        out = ["cannot", " ".join(str(e).split()), "-", ""]
+    except Exception as e:  # noqa: BLE001  a reader that broke could not tell: it is not one that found no alias
+        out = ["cannot", "the reader of gh aliases failed (%s)" % type(e).__name__, "-", ""]
+    sys.stdout.write("\n".join(out))
+    return 0
+
+
+PLAN_TEXT_NOT_JUDGED = "PLAN-TEXT-NOT-JUDGED"
+PLAN_TEXT_CLEAN = "PLAN-TEXT-CLEAN"
+PLAN_TEXT_NAMED_EXIT = 1
+PLAN_TEXT_UNCHECKED_EXIT = 2
+OWNER_AND_NAME = re.compile(r"[^/\s]+/[^/\s]+\Z")
+
+
+def plan_text_main(repo):
+    _WITHHOLD.append(True)
+    try:
+        if not OWNER_AND_NAME.match(repo):
+            raise CannotTell("%r is not a repository written as owner/name" % repo)
+        texts = wn.read_texts(sys.stdin.buffer.read())
+        if isinstance(texts, str):
+            raise CannotTell("the text handed over could not be read: %s" % texts)
+        full = published(repo, None, None)
+        if full is None:
+            print(PLAN_TEXT_NOT_JUDGED)
+            return 0
+        matcher, _owners, odd = names()
+        matcher, odd = wn.posting_to(matcher, odd, full)
+        hits = []
+        for label, text in texts:
+            wn.scan_text(text, label, matcher, hits, odd)
+    except CannotTell as e:
+        sys.stderr.write("%s\n" % " ".join(str(e).split()))
+        return PLAN_TEXT_UNCHECKED_EXIT
+    except Exception as e:  # noqa: BLE001
+        sys.stderr.write("the work names check failed (%s)\n" % type(e).__name__)
+        return PLAN_TEXT_UNCHECKED_EXIT
+    if hits:
+        print("\n".join(hits))
+        return PLAN_TEXT_NAMED_EXIT
+    print("%s %d" % (PLAN_TEXT_CLEAN, len(texts)))
+    return 0
+
+
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--alias" and sys.argv[2] == "--":
+        return alias_main(sys.argv[3:])
+    if len(sys.argv) == 3 and sys.argv[1] == "--plan-text":
+        return plan_text_main(sys.argv[2])
     if len(sys.argv) >= 4 and sys.argv[1] == "--gh" and sys.argv[3] == "--":
         try:
             return gh_main(sys.argv[2], sys.argv[4:])
@@ -2348,9 +2479,35 @@ def main():
         return 0
     command = (data.get("tool_input") or {}).get("command") or ""
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-    if not re.search(r"\bgh\b", command):
+    as_typed = None
+    if isinstance(command, str):
+        # Judged as the shells run it: a pair of braces they expand makes the word gh in a
+        # command that holds it nowhere (`env -u {X,g}h issue comment 5`).
+        as_typed = scan.written_out(command, quoting=False)
+        command = scan.written_out(command)
+        if as_typed == command:
+            as_typed = None
+    # Asked of what a quoted string holds too: the gh a shell is handed stands inside one.
+    named = scan.names_gh(command)
+    if not named and (as_typed is None or not scan.names_gh(as_typed)):
         return 0
-    reasons = evaluate(command, cwd)
+    reasons = evaluate(command, cwd) if named else []
+    if as_typed is not None:
+        # A word's quoting is itself judged in two places, so a command whose reading wrote a
+        # word plain is judged as typed too, and what either reading refuses is refused
+        # (claude-config#5179). Inside a substitution `$(\pwd)` is refused as output this check
+        # does not work out, where `$(pwd)` is judged by the directory. And a line that cannot
+        # be read is refused for the posting command its text names, which `create"x"` names
+        # as typed and createx, the word written plain, does not. The reader leaves each word
+        # as typed inside its as_typed; one that has none reads the first kind only.
+        mode = getattr(getattr(scan, "_sw", None), "as_typed", None)
+        more = []
+        if callable(mode):
+            with mode():
+                more = evaluate(as_typed, cwd)
+        elif _unworked(as_typed) != _unworked(command):
+            more = evaluate(as_typed, cwd)
+        reasons += [r for r in more if r not in reasons]
     if reasons:
         body = "\n".join("  - " + r for r in reasons)
         json.dump(scan.deny_payload("%s:\n%s\n%s" % (HEAD, body, REMEDY)), sys.stdout)

@@ -13,8 +13,7 @@
 # sharing the harness lacks one of the helpers every case is driven through.
 #
 # test-slack-drafts-code-loaders.sh was cut the same way into five suites on the same harness
-# (claude-config#3624), so their copies are held here too, against the same text: a case in one of
-# them is driven exactly as a case in the six above. And each suite sharing the harness is run once
+# (claude-config#3624), so their copies are held here too, against the same text. And each suite sharing the harness is run once
 # with the harness taken away, and must stop at once with a failed result line, so a suite that
 # went on without the world it runs in, judging nothing, is a failure here and never a quiet pass.
 #
@@ -133,7 +132,7 @@ echo "slack drafts gate helper copies: a suite sharing the harness refuses to ru
 # there would say nothing about the harness (the lessons review of this change, 2026-11-25). One
 # check per suite, named by it, so a new suite is covered when it sources the harness.
 bare_ready=1
-mkdir -p "$T/bare/hooks" && cp -R "$HOOKS/lib" "$T/bare/hooks/lib" \
+mkdir -p "$T/bare/hooks" && cp -RL "$HOOKS/lib" "$T/bare/hooks/lib" \
   && rm "$T/bare/hooks/lib/slack-drafts-gate-harness.sh" && [ -f "$T/bare/hooks/lib/suite-deadline.sh" ] || bare_ready=0
 if [ "$bare_ready" -eq 1 ]; then
   check "a hooks folder with every lib file but the harness was made" ok

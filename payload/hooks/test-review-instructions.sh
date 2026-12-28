@@ -68,8 +68,8 @@ TRANSCRIPT="$WORK/transcript.jsonl"
   printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
 } > "$TRANSCRIPT"
 
-# Each call gets a fresh project directory, so the per project cooldown stamp of one
-# case cannot silence the next.
+# Each call gets a fresh project directory, so the cooldown stamp kept per project and session of
+# one case cannot silence the next.
 run_hook() { # run_hook <hook path>
   printf '{"transcript_path":"%s","stop_hook_active":false}' "$TRANSCRIPT" | \
     CLAUDE_PROJECT_DIR="$(mktemp -d "$WORK/proj.XXXXXX")" bash "$1"
@@ -194,7 +194,7 @@ rev_after_clear="${rev#*CLEAR}"
 # ---------------------------------------------------------------------------
 COPY="$WORK/elsewhere/hooks"
 mkdir -p "$(dirname "$COPY")"
-cp -R "$DIR" "$COPY"
+cp -RL "$DIR" "$COPY"
 
 for hook in feature-issue-review session-reflection; do
   reason="$(reason_of "$(run_hook "$COPY/$hook.sh")")"
@@ -214,7 +214,7 @@ done
 # ---------------------------------------------------------------------------
 BROKEN="$WORK/broken/hooks"
 mkdir -p "$(dirname "$BROKEN")"
-cp -R "$DIR" "$BROKEN"
+cp -RL "$DIR" "$BROKEN"
 rm -rf "$BROKEN/review"
 
 for hook in feature-issue-review session-reflection; do

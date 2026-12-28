@@ -84,46 +84,64 @@ if isinstance(model, str) and model.strip():
     print("allow"); sys.exit()
 # Only a session orchestrating builders is refused (Dan, 2026-11-13). Read only now, because the
 # transcript can run past 100 MB and every cheaper answer above has already been given.
-tp = d.get("transcript_path")
-if not isinstance(tp, str) or not tp:
-    print("unknown\tthe hook payload names no transcript_path"); sys.exit()
+# The shared reader says which file is the record of this session, from the payload alone. This
+# call is left out of the count where the record holds it, and is never looked for: Claude Code
+# can write it there after this hook has ended (claude-config#4585).
+import importlib.util, os, time
+sys.dont_write_bytecode = True  # no cache folder is left beside the hooks
+try:
+    spec =importlib.util.spec_from_file_location("session_record", os.path.join(sys.argv[1], "lib", "session_record.py"))
+    sr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sr)
+except Exception as e:
+    print("unknown\tlib/session_record.py beside the hook could not be loaded: " + type(e).__name__); sys.exit()
+try:
+    tp, session = sr.named(d)
+except sr.NotTied as e:
+    print("unknown\t" + str(e)); sys.exit()
 own = d.get("tool_use_id")
 earlier = 0
 # A deadline well inside the hook timeout of 10 seconds, after which the call is let through saying
 # so: a hook killed by its timeout is a failure, and onFailure block would refuse the call. The
 # 101 MB transcript of the busiest session took 0.08 seconds to scan, measured on 2026-11-13.
-import os, time
 try:
     budget = float(os.environ.get("BUILDER_MODEL_GATE_SCAN_SECONDS") or 5)
 except ValueError:
     budget = 5.0
 stop_at = time.monotonic() + budget
+record = sr.Record(tp, session)
+class Enough(Exception):
+    pass
+def count(number, raw):
+    global earlier
+    if time.monotonic() > stop_at:
+        print("unknown\treading the session transcript took longer than %g seconds" % budget); sys.exit()
+    if b"\"Agent\"" in raw:
+        try:
+            e = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            e = None
+        c = (e.get("message") or {}).get("content") if isinstance(e, dict) and e.get("type") == "assistant" \
+            and isinstance(e.get("message"), dict) else None
+        for b in c if isinstance(c, list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Agent" \
+                    and b.get("id") != own and isinstance(b.get("input"), dict) and is_builder(b["input"]):
+                earlier += 1
+    # Once the record is known to belong to this session, no later line changes the answer.
+    if earlier >= ORCHESTRATING and record.tied:
+        raise Enough()
 try:
-    with open(tp, "rb") as f:
-        for raw in f:
-            if time.monotonic() > stop_at:
-                print("unknown\treading the session transcript took longer than %g seconds" % budget); sys.exit()
-            if b"\"Agent\"" not in raw:
-                continue
-            try:
-                e = json.loads(raw.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if not isinstance(e, dict) or e.get("type") != "assistant":
-                continue
-            c = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
-            if not isinstance(c, list):
-                continue
-            for b in c:
-                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Agent" \
-                        and b.get("id") != own and isinstance(b.get("input"), dict) and is_builder(b["input"]):
-                    earlier += 1
-            if earlier >= ORCHESTRATING:
-                break
+    try:
+        record.read(count)
+    except Enough:
+        pass
+    record.must_be_tied()
+except sr.NotTied as e:
+    print("unknown\t" + str(e)); sys.exit()
 except OSError as e:
     print("unknown\tthe session transcript could not be read: " + type(e).__name__); sys.exit()
 print("refuse" if earlier >= ORCHESTRATING else "allow")
-' 2>&1)"
+' "$HOOK_DIR" 2>&1)"
 
 case "$verdict" in
   allow) exit 0 ;;

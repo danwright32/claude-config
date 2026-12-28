@@ -71,7 +71,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-duplication.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for new duplicated code"
           },
@@ -117,49 +117,56 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/block-red-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Verifying the PR is green before merging"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/design-score-gate.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the build matches its settled design before closing"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-gate.sh",
-            "timeout": 60,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the lessons review of the branch before merging"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-push-gate.sh",
-            "timeout": 150,
+            "timeout": 650,
             "onFailure": "block",
-            "statusMessage": "Waiting for the lessons review of the branch before pushing"
+            "statusMessage": "Waiting for the lessons review of the branch before pushing (up to 10 minutes)"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/review-before-pr-gate.sh",
+            "timeout": 60,
+            "onFailure": "block",
+            "statusMessage": "Checking the branch's reviews are done before opening the pull request"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-changelog-tag.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR carries a changelog record"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-closing-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR body closes no issue it says stays open"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-verification-run.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking each touched area has a passing verification run"
           },
@@ -180,9 +187,9 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/scanners-before-push.sh",
-            "timeout": 180,
+            "timeout": 640,
             "onFailure": "block",
-            "statusMessage": "Running the scanners that read the whole repository"
+            "statusMessage": "Running the scanners that read the whole repository (up to 10 minutes)"
           },
           {
             "type": "command",
@@ -233,6 +240,12 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/check-command-rules.sh",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-screenshot-window.sh",
             "timeout": 10,
             "onFailure": "block"
@@ -252,14 +265,14 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-work-names-merge.sh",
-            "timeout": 30,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking the PR's title, description and commit messages name no work organisation"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
-            "timeout": 45,
+            "timeout": 180,
             "onFailure": "block",
             "statusMessage": "Checking Dan has answered for the lesson entries the PR changes"
           },
@@ -269,6 +282,18 @@
             "timeout": 45,
             "onFailure": "block",
             "statusMessage": "Checking public PR and issue text names no work organisation or repository"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/env-print-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/check-zsh-words.sh",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -288,10 +313,22 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/builder-project-rules-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/fresh-worktree-base-gate.sh",
             "timeout": 30,
             "onFailure": "block",
             "statusMessage": "Checking a fresh worktree is not behind origin main"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
+            "timeout": 15,
+            "onFailure": "block"
           }
         ]
       },
@@ -342,6 +379,12 @@
             "command": "__CLAUDE_HOME__/hooks/agent-leftovers-gate.sh",
             "timeout": 30,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/builder-handback-check.sh",
+            "timeout": 360,
+            "onFailure": "block"
           }
         ]
       },
@@ -353,6 +396,11 @@
             "command": "__CLAUDE_HOME__/hooks/builder-model-gate.sh",
             "timeout": 10,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/review-after-pr-nudge.sh",
+            "timeout": 15
           }
         ]
       },
@@ -401,7 +449,7 @@
         ]
       },
       {
-        "matcher": "mcp__claude_ai_Supabase__execute_sql|mcp__claude_ai_SFDC_-_Read_Only__(find|getObjectSchema|getRelatedRecords|getUserInfo|listRecentSobjectRecords|soqlQuery)|Bash",
+        "matcher": "Bash|mcp__.*",
         "hooks": [
           {
             "type": "command",
@@ -667,6 +715,11 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/ai-review-nudge.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
           }
         ]
       }
@@ -687,6 +740,11 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/feature-discovery-nudge.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/bigger-is-better-nudge.sh",
             "timeout": 5
           },
           {
@@ -716,6 +774,11 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/session-label-unset.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/session-notes-folder.sh",
             "timeout": 10
           },
@@ -732,6 +795,21 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/draft-edit-review-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/process-runaway-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/shared-skill-behind-notice.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/dated-corrections-notice.sh",
             "timeout": 5
           }
         ]
@@ -780,6 +858,16 @@
             "command": "__CLAUDE_HOME__/hooks/session-reflection.sh",
             "timeout": 15,
             "statusMessage": "Reflecting on uncertainties"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/session-open-prs.sh",
+            "timeout": 30,
+            "statusMessage": "Checking for pull requests this session would leave open"
           }
         ]
       },

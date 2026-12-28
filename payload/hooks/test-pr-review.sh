@@ -520,15 +520,19 @@ out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "a clean review allows the merge" "0" "$rc"
 check "and says it found nothing" "0 findings" "$out"
 
-# 3c. no review for this head: one is started, and the merge is refused while it runs.
+# 3c. no review for this head: one is started, and the merge is refused while it runs. A check waits
+# for the start it hands off, and a reviewer that answers at once can finish inside that wait, so the
+# reviewer is held until the checks below have answered.
 reset_state
-out="$(FAKE_CLAUDE_SLEEP=3 prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+HOLD="$WORKDIR/hold-3c"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "no review for the head refuses as still to come (3), not as a verdict" "3" "$rc"
 check "and starts one" "started" "$out"
 out="$(prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
 check_eq "a running review refuses, with its own exit code so a waiter can tell it from a verdict" "3" "$rc"
 check "and says it is still running, with its elapsed time" "still running" "$out"
 check "naming its deadline" "30s" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "the started review finished"
 
 # 3d. did not finish inside its deadline.
@@ -890,9 +894,11 @@ printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/s
 out="$(fire_gate "echo hello")"; rc=$?
 check_eq "a command that merges nothing passes untouched" "0" "$rc"
 check_eq "and says nothing" "" "$out"
-out="$(FAKE_CLAUDE_SLEEP=2 fire_gate "gh pr merge 7 --squash")"; rc=$?
+HOLD="$WORKDIR/hold-gate-first"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "a merge with no review is refused" "2" "$rc"
 check "and the review is started for the pull request's head" "started" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "the gate's review finished"
 out="$(fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "the first merge after it finishes is refused with the findings" "2" "$rc"
@@ -1183,10 +1189,12 @@ check_eq "#1607 from a checkout of another repository, named in other case, the 
 
 # From a checkout of the named repository itself nothing changes: the review is read where it runs.
 reset_state; x_pr; mkdir -p "$AI_REVIEW_STATE_DIR"
-out="$(fire_gate_in "$XCLONE" "$X_MERGE")"; rc=$?
+HOLD="$WORKDIR/hold-1607"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" fire_gate_in "$XCLONE" "$X_MERGE")"; rc=$?
 check_eq "#1607 control: from a checkout of the named repository the merge is held as before" "2" "$rc"
 check "#1607 control: for a review started there" "started" "$out"
 check_not "#1607 control: saying nothing of another checkout" "read from" "$out"
+: > "$HOLD"
 x_opened "$XCLONE"
 # The checkout the pull request was opened from answers before a newer record of another checkout of
 # the same repository, whose origin may be spelled differently and so key a different review.
@@ -1392,7 +1400,7 @@ printf 'b\n' > "$QREPO/$QNAME"; QG commit -q -am change; QH="$(QG rev-parse HEAD
 # Each library call below hands the library's path and the arguments in as positionals rather than
 # writing them into the string, so the Slack drafts gate can work out the path sourced in the
 # directory the call runs in (claude-config#2538).
-qgen="$(cd "$QREPO" && bash -c '. "$1"; ar_generated_paths "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$QB" "$QH")"
+qgen="$(cd "$QREPO" && bash -c '. "$1"; ar_generated_paths "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$QB" "$QH")"
 check_eq "#591 a generated file with a non-ASCII name is found by its real name" "$QNAME" "$qgen"
 # A git too old for check-attr --source refuses it, and the working tree's attributes are read
 # instead: the pipe through tr must not hide that refusal and skip the fallback.
@@ -1403,7 +1411,7 @@ printf '%s\n' '#!/bin/sh' \
   'case " $* " in *" --source "*) echo "error: unknown option source" >&2; exit 129 ;; esac' \
   "exec '$REAL_GIT' \"\$@\"" > "$WORKDIR/oldgit/git"
 chmod +x "$WORKDIR/oldgit/git"
-qold="$(cd "$QREPO" && PATH="$WORKDIR/oldgit:$PATH" bash -c '. "$1"; ar_generated_paths "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$QB" "$QH")"
+qold="$(cd "$QREPO" && PATH="$WORKDIR/oldgit:$PATH" bash -c '. "$1"; ar_generated_paths "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$QB" "$QH")"
 check_eq "#591 and on a git with no check-attr --source, the working tree's attributes still find it" "$QNAME" "$qold"
 
 # ===========================================================================================
@@ -1426,11 +1434,26 @@ check "#852 a branch named by the caller is the label" "whole branch repo feat/s
 wait_final "$HEAD_SHA" || bad "#852 the named review finished"
 reset_state
 printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/pr-head-name"}\n' "$HEAD_SHA" > "$FAKE_LOG/pr-view.json"
-out="$(FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
+# The reviewer is held until the gate has answered, so the review is still running when it is asked
+# on any machine: the merge gate waits for the start, and a reviewer that answers at once can finish
+# inside that wait, which is a finished review (the #5410 row with the start's wait forced).
+HOLD="$WORKDIR/hold-852"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
 check_eq "#852 the gate still refuses while the review it started runs" "2" "$rc"
 check "#852 the gate labels the review with the pull request's own head branch" "feat/pr-head-name" "$out"
 check_not "#852 never with the branch the merging checkout is on" "other/session-work" "$out"
+: > "$HOLD"
 wait_final "$HEAD_SHA" || bad "#852 the gate's review finished"
+# The start's wait is made to end only once the review has finished, the order a fast runner takes.
+reset_state
+printf '{"number":7,"headRefOid":"%s","baseRefName":"main","headRefName":"feat/pr-head-name"}\n' "$HEAD_SHA" > "$FAKE_LOG/pr-view.json"
+printf '%s\n' '#!/bin/bash' 't0=$SECONDS' \
+  'until [ -e "$PRR_TEST_FINAL" ] && [ ! -e "$PRR_TEST_FINAL.pending" ]; do [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ] || exit 0; sleep 0.1; done' \
+  > "$WORKDIR/start-sleep-until-final"
+chmod +x "$WORKDIR/start-sleep-until-final"
+out="$(PRR_TEST_FINAL="$(final_of "$HEAD_SHA")" PR_REVIEW_START_SLEEP="$WORKDIR/start-sleep-until-final" FAKE_CLAUDE_OUT='No issues found.' fire_gate "gh pr merge 7 --squash")"; rc=$?
+check_eq "#5410 a review the merge gate started that finished clean inside its wait lets the merge through" "0" "$rc"
+check "#5410 and the gate says the review finished with 0 findings" "finished with 0 findings" "$out"
 G checkout -q feat/sync
 G branch -q -D other/session-work
 # The checkout's own branch is still the right label when it IS the head being reviewed.
@@ -1574,7 +1597,7 @@ check "#583 and naming, uncut, what it would have left out" "scripts/fixtures/bi
 check_not "#583 never saying a review left them out, since none ran" "Not read by this review" "$out"
 check_eq "#583 and no reviewer ran" "0" "$(calls)"
 # The proof is the content: a copy is identical only to the file at the same path in mod-kit.
-cand="$(cd "$REPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$DATA_BASE" "$DATA_SHA")"
+cand="$(cd "$REPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$DATA_BASE" "$DATA_SHA")"
 check "#583 the identical copy is a candidate" "payload/mods/demo/tests/mod-kit/hooks/reader.ts" "$cand"
 check_not "#583 the drifted copy is not" "drift.ts" "$cand"
 check_not "#583 code under fixtures is not" "helper.sh" "$cand"
@@ -1589,7 +1612,7 @@ MG add .gitattributes old.gen new.gen; MG commit -q -m base; MB="$(MG rev-parse 
 printf 'old.gen linguist-generated\nnew.gen linguist-generated\n' > "$MREPO/.gitattributes"
 printf 'b\n' > "$MREPO/old.gen"; printf 'b\n' > "$MREPO/new.gen"
 MG commit -q -am change; MH="$(MG rev-parse HEAD)"
-mcand="$(cd "$MREPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$MB" "$MH")"
+mcand="$(cd "$MREPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$MB" "$MH")"
 check "#583 a file the base already marked generated is a candidate" "old.gen" "$mcand"
 check_not "#583 a file marked generated only by this branch is not" "new.gen" "$mcand"
 
@@ -1622,7 +1645,7 @@ seal_page "the edited one" | sed 's/the edited one/the edited one, by hand/' > "
 seal_page "unsealed" | sed '$d' > "$DREPO/docs/design/unsealed.html"
 seal_page "outside docs/design" > "$DREPO/src/page.html"
 DG add docs src; DG commit -q -m pages; DH="$(DG rev-parse HEAD)"
-dcand="$(cd "$DREPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$DB" "$DH")"
+dcand="$(cd "$DREPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$DB" "$DH")"
 check "#1696 a sealed design round page is a candidate" $'docs/design/picker.html\tdesign\t' "$dcand"
 check "#1696 named as a settled design round page in the left out note" "settled design round page" "$dcand"
 check "#1696 one in a folder under docs/design, of any case, too" "docs/design/older/round.HTML" "$dcand"
@@ -1637,12 +1660,12 @@ check_not "#1696 a sealed page outside docs/design is not" "src/page.html" "$dca
 design_tree(){   # $1 = a name, $2 = the stand-in design_file.py or nothing for none -> the copy's lib
   local t="$WORKDIR/designtree/$1"
   mkdir -p "$t/hooks" "$t/skills/design-rounds"
-  cp -R "$DIR/lib" "$t/hooks/lib"
+  cp -RL "$DIR/lib" "$t/hooks/lib"
   [ -z "$2" ] || cp "$2" "$t/skills/design-rounds/design_file.py"
   # The copy is driven by a script written beside it and run as a process of its own, which
   # sources the copy from its own directory and runs the call it is handed. Sourcing the copy from
   # here names a path made at run time, which the Slack drafts gate cannot work out (#2538).
-  printf '%s\n' '. "${BASH_SOURCE[0]%/*}/ai-review-common.sh" || exit' '"$@"' > "$t/hooks/lib/drive-copy.sh"
+  printf '%s\n' '. "${BASH_SOURCE[0]%/*}/ar-review-diff.sh" || exit' '"$@"' > "$t/hooks/lib/drive-copy.sh"
   printf '%s' "$t/hooks/lib"
 }
 DLIB="$(design_tree none "")"
@@ -1661,7 +1684,7 @@ check "#1696 the checker beside the lib copy decides (control)" "docs/design/uns
 # And no setting reaches past the installed check, under a test run's marker or not: the setting
 # #1711 added is exported with the same always sealed program, and the real lib still reads the
 # unsealed and hand edited pages and leaves out only the sealed one.
-dcand="$(cd "$DREPO" && AR_DESIGN_FILE_PY="$WORKDIR/always_sealed.py" CLAUDE_SUITE_RUN_ID="${CLAUDE_SUITE_RUN_ID:-test-pr-review.$$}" bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ai-review-common.sh" "$DB" "$DH")"
+dcand="$(cd "$DREPO" && AR_DESIGN_FILE_PY="$WORKDIR/always_sealed.py" CLAUDE_SUITE_RUN_ID="${CLAUDE_SUITE_RUN_ID:-test-pr-review.$$}" bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$DIR/lib/ar-review-diff.sh" "$DB" "$DH")"
 check_not "#1696 an exported AR_DESIGN_FILE_PY does not change the verdict, so an unsealed page is still read" "unsealed.html" "$dcand"
 check_not "#1696 and a page edited after its seal is still read" "edited.html" "$dcand"
 check "#1696 while the installed check still leaves out the sealed page" "docs/design/picker.html" "$dcand"
@@ -1924,7 +1947,7 @@ check "#2307 and the start line still names it" "docs/page.html line 1 (19.5 KB)
 # like file headers, and the line on each side of the change.
 EMB_LOG="$WORKDIR/embedded.log"; rm -f "$EMB_LOG"
 filt="$(printf '%s\n' 'diff --git a/x.txt b/x.txt' '--- a/x.txt' '+++ b/x.txt' '@@ -5,3 +5,3 @@ head' ' keep' "-$(b64run 1200)" "--- a/not-a-header $(b64run 1100)" '+++ b/also-content' "+$(b64run 1300)" \
-  | AR_EMBEDDED_LOG="$EMB_LOG" bash -c '. "$1"; ar_elide_embedded' _ "$DIR/lib/ai-review-common.sh")"
+  | AR_EMBEDDED_LOG="$EMB_LOG" bash -c '. "$1"; ar_elide_embedded' _ "$DIR/lib/ar-review-diff.sh")"
 check "#2307 a removed run is named by its line in the base" "-[base64 left out of this review: 1.1 KB, x.txt line 6 of the base]" "$filt"
 check "#2307 a removed line that looks like a header is still content" "--- a/not-a-header [base64 left out of this review: 1.0 KB, x.txt line 7 of the base]" "$filt"
 check "#2307 an added run is named by its line in the head" "+[base64 left out of this review: 1.2 KB, x.txt line 7]" "$filt"
@@ -1937,15 +1960,15 @@ FREPO="$WORKDIR/fullfail"; rm -rf "$FREPO"; git init -q "$FREPO"
 git -C "$FREPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m base
 printf 'small\n' > "$FREPO/a.txt"; git -C "$FREPO" add a.txt
 git -C "$FREPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m add
-ffok="$(cd "$FREPO" && bash -c '. "$1"; ar_append_full_files "$2" HEAD~1 HEAD 100000' _ "$DIR/lib/ai-review-common.sh" "$WORKDIR/ff-ok.txt")"
+ffok="$(cd "$FREPO" && bash -c '. "$1"; ar_append_full_files "$2" HEAD~1 HEAD 100000' _ "$DIR/lib/ar-review-diff.sh" "$WORKDIR/ff-ok.txt")"
 check_eq "#2307 a full file that reads cleanly is counted as read" "1 0" "$ffok"
 # A git that cannot show is a stand in first on PATH, which passes everything else to the real one.
 mkdir -p "$WORKDIR/noshowgit"
 printf '%s\n' '#!/bin/sh' '[ "$1" = show ] && exit 128' "exec '$(command -v git)' \"\$@\"" > "$WORKDIR/noshowgit/git"
 chmod +x "$WORKDIR/noshowgit/git"
-ffout="$(cd "$FREPO" && PATH="$WORKDIR/noshowgit:$PATH" bash -c '. "$1"; ar_append_full_files "$2" HEAD~1 HEAD 100000' _ "$DIR/lib/ai-review-common.sh" "$WORKDIR/ff-fail.txt")"
+ffout="$(cd "$FREPO" && PATH="$WORKDIR/noshowgit:$PATH" bash -c '. "$1"; ar_append_full_files "$2" HEAD~1 HEAD 100000' _ "$DIR/lib/ar-review-diff.sh" "$WORKDIR/ff-fail.txt")"
 check_eq "#2307 a full file git could not show is left out and named, never counted as read" "0 1 a.txt" "$ffout"
-ffout="$(cd "$FREPO" && bash -c 'out="$2"; . "$1"; ar_elide_embedded(){ cat >/dev/null; return 1; }; ar_append_full_files "$out" HEAD~1 HEAD 100000' _ "$DIR/lib/ai-review-common.sh" "$WORKDIR/ff-fail2.txt")"
+ffout="$(cd "$FREPO" && bash -c 'out="$2"; . "$1"; ar_elide_embedded(){ cat >/dev/null; return 1; }; ar_append_full_files "$out" HEAD~1 HEAD 100000' _ "$DIR/lib/ar-review-diff.sh" "$WORKDIR/ff-fail2.txt")"
 check_eq "#2307 and so is one the filter failed on" "0 1 a.txt" "$ffout"
 
 # One file whose own diff is over what a group can hold is read in consecutive parts.
@@ -3363,6 +3386,104 @@ check_eq "#2236 its record keeps the worktree's folder as the label" "agent-pr-w
 check_eq "#2236 and names the main checkout as the repository" "repo" "$(meta "$(final_of "$HEAD_SHA")" repository)"
 G worktree remove --force "$WORKDIR/agent-pr-wt" 2>/dev/null
 runners_done || bad "#2236 a runner was still going at the end"
+
+# #5410: a check that finds no review of its head writes the pending marker first and hands the
+# whole start to a process of its own, then waits for it only as long as its caller allows
+# (--within). A start the check did itself would be killed with any gate that ran out of time
+# around it, before anything was written, so every try would begin again and be killed at the same
+# point. A stand in for git holds the start at the first file it may leave out, for as long as a
+# hold file is there: one of the per file diffs a branch of many data files makes one of per file.
+# A held start is one longer than any gate's limit, with no clock involved.
+REAL_GIT="$(command -v git)"; export REAL_GIT
+HOLDBIN="$WORKDIR/holdbin"; mkdir -p "$HOLDBIN"
+cat > "$HOLDBIN/git" <<'EOS'
+#!/usr/bin/env bash
+case " $* " in
+  *" -U20 "*" :(literal)scripts/fixtures/"*)
+    if [ -n "${PRR_TEST_HOLD:-}" ] && [ -e "$PRR_TEST_HOLD" ]; then
+      printf 'held %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+      t0=$SECONDS
+      while [ -e "$PRR_TEST_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+      printf 'ended %s\n' "$$" >> "$PRR_TEST_HOLD_LOG"
+    fi ;;
+esac
+exec "$REAL_GIT" "$@"
+EOS
+chmod +x "$HOLDBIN/git"
+export PRR_TEST_HOLD="$WORKDIR/git-hold" PRR_TEST_HOLD_LOG="$WORKDIR/git-hold.log"
+held_check(){ PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=$DCAP FAKE_CLAUDE_OUT='No issues found.' bash "$LIB" check "$@" --dir "$REPO" --sha "$DATA_SHA" --base-ref "$DATA_BASE" 2>&1; }
+held_count(){ if [ -f "$PRR_TEST_HOLD_LOG" ]; then grep -c '^held' "$PRR_TEST_HOLD_LOG"; else echo 0; fi; }
+DF="$(final_of "$DATA_SHA")"
+
+reset_state; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 a check given no time to wait answers at once while the start is held" "3" "$rc"
+check "#5410 saying a review was started now in the background" "so one was started now in the background" "$out"
+check "#5410 and that it is still preparing what the reviewer reads" "still preparing what the reviewer reads" "$out"
+check_eq "#5410 its pending marker is written before any of the start's own work" "starting" "$(meta "$DF.pending" phase)"
+if [ "$rc" -eq 3 ]; then
+  hang_wait '[ "$(held_count)" -ge 1 ]'
+  out="$(held_check --within 0)"; rc=$?
+  check_eq "#5410 a second check while the start is held is refused as not finished" "3" "$rc"
+  check "#5410 said as still starting" "is still starting in the background" "$out"
+  check_eq "#5410 and the second check starts nothing more" "1" "$(held_count)"
+fi
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_SHA" && ok || bad "#5410 once let go, the start went on to the review, which finished"
+check_eq "#5410 one reviewer ran" "1" "$(calls)"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 and the next check reads that review's verdict" "0" "$rc"
+
+# A gate's stop kills the check mid start, as lib/gate-budget.sh stops a run (its
+# leader killed, its process group hung up). The start goes on, so the next try finds it.
+reset_state; rm -f "$PRR_TEST_HOLD_LOG"; : > "$PRR_TEST_HOLD"
+PATH="$HOLDBIN:$PATH" PR_REVIEW_MAX_BYTES=$DCAP FAKE_CLAUDE_OUT='No issues found.' \
+  perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' bash "$LIB" check --dir "$REPO" --sha "$DATA_SHA" --base-ref "$DATA_BASE" >/dev/null 2>&1 &
+kpid=$!
+hang_wait '[ "$(held_count)" -ge 1 ]'
+kill -KILL "$kpid" 2>/dev/null; kill -HUP -- "-$kpid" 2>/dev/null; kill -CONT -- "-$kpid" 2>/dev/null
+wait "$kpid" 2>/dev/null
+check "#5410 a check stopped mid start leaves its pending marker behind" "phase=starting" "$(cat "$DF.pending" 2>/dev/null)"
+out="$(held_check --within 0)"; rc=$?
+check_eq "#5410 so the next try is refused as not finished" "3" "$rc"
+check "#5410 finding the start still under way rather than beginning again" "is still starting in the background" "$out"
+rm -f "$PRR_TEST_HOLD"
+wait_final "$DATA_SHA" && ok || bad "#5410 the start outlived the stop, and its review finished"
+check_eq "#5410 and the branch was started once" "1" "$(held_count)"
+
+# A start that answers inside the time given is answered by the same check, in its own words.
+reset_state
+out="$(PATH="$(path_without noclaude5410 claude)" bash "$LIB" check --within "$HANG_S" --dir "$REPO" --sha "$HEAD_SHA" 2>&1)"; rc=$?
+check_eq "#5410 a start that cannot run, answered inside --within, refuses in the same check" "1" "$rc"
+check "#5410 saying it could not run" "could not run" "$out"
+check_eq "#5410 leaving no pending marker" "no" "$([ -e "$(final_of "$HEAD_SHA").pending" ] && echo yes || echo no)"
+
+# A start that died long ago is taken down and begun again, never recorded as abandoned, which the
+# pull request gate would not hold.
+reset_state; mkdir -p "$AI_REVIEW_STATE_DIR"
+printf 'repo=repo\nbranch=feat/sync\nsha=%s\nstarted=%s\ndeadline=%s\nkind=pr\nphase=starting\n' \
+  "$HEAD_SHA" "$(( $(date +%s) - PR_REVIEW_DEADLINE_SECONDS - 61 ))" "$PR_REVIEW_DEADLINE_SECONDS" > "$(final_of "$HEAD_SHA").pending"
+# The start begun again launches a reviewer, held until the rows have read the answer: the check waits
+# for that start, and a reviewer answering at once can finish inside the wait.
+HOLD="$WORKDIR/hold-5410-again"; rm -f "$HOLD"
+out="$(FAKE_CLAUDE_HOLD="$HOLD" FAKE_CLAUDE_OUT='No issues found.' prr check --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+check_eq "#5410 a start that died long ago refuses as not finished" "3" "$rc"
+check "#5410 having started it again" "It was started again now in the background" "$out"
+check "#5410 saying why the start before was taken down" "ran past its" "$out"
+check_not "#5410 never as abandoned" "started and never finished" "$out"
+: > "$HOLD"
+wait_final "$HEAD_SHA" && ok || bad "#5410 the start begun again finished its review"
+
+# The mark a push that skipped the review leaves: read by outcome, for words only.
+reset_state
+prr skipped --dir "$REPO" --sha "$HEAD_SHA" >/dev/null
+check_eq "#5410 a head whose push skipped the review reads as skipped" "skipped	-	-	-" "$(prr outcome --dir "$REPO" --sha "$HEAD_SHA")"
+check_eq "#5410 control: a head with no mark reads as none" "none" "$(prr outcome --dir "$REPO" --sha "$DATA_SHA" | cut -f1)"
+out="$(FAKE_CLAUDE_OUT='No issues found.' prr check --within 0 --dir "$REPO" --sha "$HEAD_SHA")"; rc=$?
+check_eq "#5410 the mark allows nothing: a check of that head starts a review and refuses" "3" "$rc"
+check_eq "#5410 which then reads as running, not skipped" "running" "$(prr outcome --dir "$REPO" --sha "$HEAD_SHA" | cut -f1)"
+wait_final "$HEAD_SHA" && ok || bad "#5410 the review the check started finished"
+runners_done || bad "#5410 a runner was still going at the end"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import type { Register } from 'claude-code'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { register } from '../hooks/register.tsx'
 
 // #3655: Claude Code skips a tool.call hook that throws, as it skips one cut at its 10 seconds, and
 // with no catch the call then goes on with nothing of this mod's having judged it. Here
@@ -35,3 +36,40 @@ for (const [what, call, words] of CASES)
     expect(r.deny).toBe(words)
     expect(ran).toEqual([])
   })
+
+// #3655: its turn end hook can send the turn back for a step left in prose, and when it is cut or
+// throws it sends nothing back, by decision: its catch is the declared pass. No test can make that
+// hook throw before it answers, since each of its engine calls is guarded and the engine hands it
+// the turn's end as plain data. So the catch is taken from the mod's own registration and asked
+// directly, as the engine asks it for a hook that failed: before the hooks beneath were asked, and
+// after. That a real cut reaches it is measured live.
+type Registered = (_$: unknown, e: unknown, next: unknown) => unknown
+const registered = (event: string) => {
+  const found: { hook?: Registered; caught?: Registered } = {}
+  const record = (name: string, ...rest: unknown[]) => {
+    if (name === event) found.hook = rest[rest.length - 1] as Registered
+    return { catch: (caught: Registered) => void (name === event && (found.caught = caught)) }
+  }
+  register(record as never, undefined as never)
+  return found
+}
+
+test("#3655: its turn end hook, cut or thrown, holds nothing of its own: the catch on its registration answers nothing, before or after the hooks beneath were asked, and asks them nothing itself", async () => {
+  const { hook, caught } = registered('classic.Stop')
+  expect(typeof hook).toBe('function')
+  // Fails here while the registration carries no catch.
+  expect(typeof caught).toBe('function')
+  let asked = 0
+  for (const called of [false, true]) {
+    const next = Object.assign(
+      async () => {
+        asked += 1
+        return { block: 'a block from beneath' }
+      },
+      { called, error: { kind: 'timeout' } },
+    )
+    const e = { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'The one thing still waiting on you is the migration command from my earlier message.' }
+    expect(await caught!(undefined, e, next)).toBeUndefined()
+  }
+  expect(asked).toBe(0)
+})

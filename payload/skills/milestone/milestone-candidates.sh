@@ -60,6 +60,8 @@
 #   2  usage error
 #   6  could not read. NEVER confused with 0 or 1: an unreadable backlog and an empty
 #      one are different answers, and the empty one is the reassuring lie (L98).
+#  75  a read stopped at the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh):
+#      nothing is reported, run it after the reset it names.
 
 set -uo pipefail
 
@@ -139,14 +141,26 @@ fi
 gh_err="$(mktemp)"
 trap 'rm -f "$gh_err"' EXIT
 
+# Every read keeps the GitHub allowance floor kept for merges (hooks/lib/gh-allowance.sh, #4841): one
+# stopped there exits 75, reporting nothing from a part read.
+if [[ -z "$snapshot" ]]; then
+  # shellcheck source=../../hooks/lib/gh-allowance.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../hooks/lib/gh-allowance.sh" || {
+    echo "Could not read $repo: hooks/lib/gh-allowance.sh could not be loaded, so the allowance floor could not be kept." >&2
+    exit 6
+  }
+fi
+held_exit(){ gha_stopped && gha_stop_exit "milestone-candidates, reporting nothing,"; }
+
 # --- the open milestones --------------------------------------------------
 # Paginated, because GitHub answers 30 by default and a repo with a long milestone
 # history would look like it has nothing to match against.
 if [[ -n "$snapshot" ]]; then
   milestones_raw='[]'
 else
-  milestones_raw="$(gh api --paginate "repos/$repo/milestones?state=open&per_page=100" 2>"$gh_err")"
+  milestones_raw="$(gha_gh api --paginate "repos/$repo/milestones?state=open&per_page=100" 2>"$gh_err")"
   if [[ $? -ne 0 ]]; then
+    held_exit
     echo "Could not read the MILESTONE LIST for $repo: $(tr '\n' ' ' <"$gh_err")" >&2
     exit 6
   fi
@@ -240,8 +254,9 @@ fi
 # hour. A duplicate is exactly what a pre-filing check exists to catch.
 if [[ -n "$snapshot" ]]; then
   issues_raw="$(cat "$snapshot")"
-elif ! issues_raw="$(gh issue list --repo "$repo" --state open \
+elif ! issues_raw="$(gha_gh issue list --repo "$repo" --state open \
   --limit "$limit" --json number,title,body,milestone 2>"$gh_err")"; then
+  held_exit
   # A repo with no pen yet is not a failure, it is a pen holding nothing. Anything
   # else is, and it says which half failed so the right one gets investigated.
   if grep -qi 'no milestone\|not found\|could not find' "$gh_err"; then
@@ -259,8 +274,9 @@ closed_file=""
 if [[ -n "$closed_since" ]]; then
   closed_file="$(mktemp)"
   trap 'rm -f "$gh_err" "$closed_file"' EXIT
-  if ! gh issue list --repo "$repo" --state closed --search "closed:>=$closed_since" \
+  if ! gha_gh issue list --repo "$repo" --state closed --search "closed:>=$closed_since" \
     --limit "$limit" --json number,title,body,milestone >"$closed_file" 2>"$gh_err"; then
+    held_exit
     echo "Could not read the CLOSED ISSUES of $repo since $closed_since: $(tr '\n' ' ' <"$gh_err")" >&2
     exit 6
   fi

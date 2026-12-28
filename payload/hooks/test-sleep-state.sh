@@ -95,6 +95,90 @@ else
   done < "$sessions"
 fi
 
+# ONE SESSION OUT OF THE NIGHT (claude-config#4437). /wake-here leaves a mark for its session beside
+# the record, awake/<night>/<session>.json, and a caller that names its session then reads
+# awake-here in place of asleep. The mod's readingFor is held to the same cases (AWAKE_FIXTURES,
+# tests/sleep.test.ts), so the two cannot disagree about who left. Each case gets a sleep folder of
+# its own: the record, the marks as the fixture spells them on disk, and the asking session in a
+# file (absent when the case names none), since a session may be empty or hold a space.
+awake="$WORK/awake.tsv"
+if ! sed -n '/^export const AWAKE_FIXTURES = /,/^]/p' "$FIXTURES" | sed '1s/^export const AWAKE_FIXTURES = //' |
+  python3 -c '
+import json, os, sys
+work = sys.argv[1]
+for i, f in enumerate(json.load(sys.stdin)):
+    d = os.path.join(work, "aw%d" % i)
+    os.makedirs(d)
+    if f["text"] is not None:
+        with open(os.path.join(d, "current.json"), "w") as fh:
+            fh.write(f["text"])
+    for m in f["marks"]:
+        p = os.path.join(d, "awake", m)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write("{}")
+    if f["session"] is not None:
+        with open(os.path.join(d, "session"), "w") as fh:
+            fh.write(f["session"])
+        with open(os.path.join(d, "payload"), "w") as fh:
+            json.dump({"session_id": f["session"], "hook_event_name": "Stop", "tool_input": {"session_id": "s-in-a-tool-call"}}, fh)
+    print("\t".join([f["name"], d, str(f["now"]), "none" if f["boot"] is None else str(f["boot"]), f["state"]]))
+' "$WORK" > "$awake" || [ ! -s "$awake" ]; then
+  check_eq "the awake fixtures in $FIXTURES read as JSON" yes no
+else
+  check_eq "the awake fixture set is not empty" "yes" "$([ "$(wc -l < "$awake" | tr -d ' ')" -ge 10 ] && echo yes || echo no)"
+  while IFS=$'\t' read -r name d now boot want; do
+    if [ -f "$d/session" ]; then
+      who="$(cat "$d/session")"
+      check_eq "awake fixture: $name" "$want" "$(sleep_state --session "$who" "$d/current.json" "$now" "$boot" none)"
+      sleep_active --session "$who" "$d/current.json" "$now" "$boot" none; rc=$?
+      if [ "$want" = asleep ]; then check_eq "sleep_active says yes for that session: $name" 0 "$rc"; else check_eq "sleep_active says no for that session: $name" 1 "$rc"; fi
+      # The same session named by the hook payload it arrived in, as every hook holds it.
+      check_eq "awake fixture, from the hook payload: $name" "$want" "$(sleep_state --payload "$(cat "$d/payload")" "$d/current.json" "$now" "$boot" none)"
+    else
+      check_eq "awake fixture: $name" "$want" "$(sleep_state "$d/current.json" "$now" "$boot" none)"
+    fi
+  done < "$awake"
+  # The first case: the Mac asleep, s1 out of the night. Every other way of asking is tried on it.
+  IFS=$'\t' read -r _ left left_now left_boot _ < "$awake"
+  rec="$left/current.json"
+  check_eq "#4437 the session that left reads awake-here" "awake-here" "$(sleep_state --session s1 "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 and the same call naming no session still reads the Mac as asleep" "asleep" "$(sleep_state "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 awake-here has no why" "" "$(sleep_why --session s1 "$rec" "$left_now" "$left_boot" none)"
+  sleep_active --session s1 "$rec" "$left_now" "$left_boot" none; check_eq "#4437 sleep_active says no to the session that left" 1 "$?"
+  sleep_active --session s2 "$rec" "$left_now" "$left_boot" none; check_eq "#4437 and yes to a session that did not" 0 "$?"
+  sleep_active "$rec" "$left_now" "$left_boot" none; check_eq "#4437 and yes to a caller naming no session" 0 "$?"
+  # Only the payload's own session_id counts: one inside a tool call's input is the call's words.
+  check_eq "#4437 a session_id inside a tool call's input wakes nobody" "asleep" \
+    "$(sleep_state --payload '{"hook_event_name":"PreToolUse","tool_input":{"session_id":"s1"}}' "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 a payload whose session_id is not text names no session" "asleep" "$(sleep_state --payload '{"session_id":12}' "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 a payload that is not JSON names no session" "asleep" "$(sleep_state --payload 'session_id s1' "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 an empty payload names no session" "asleep" "$(sleep_state --payload '' "$rec" "$left_now" "$left_boot" none)"
+  check_eq "#4437 a flag with nothing after it names no session" "none" "$(CLAUDE_SLEEP_RECORD="$WORK/no-such-record.json" sleep_state --session)"
+  # With no jq the payload cannot be read, so the Mac's own answer stands: quiet, never awake on a guess.
+  nojq="$WORK/nojq"; mkdir -p "$nojq"
+  for t in bash sed sysctl date cat python3; do p="$(command -v "$t" 2>/dev/null)" && ln -s "$p" "$nojq/$t"; done
+  if PATH="$nojq" command -v jq >/dev/null 2>&1; then
+    echo "FAIL: the bare PATH still reaches jq, so the no jq case proves nothing"; fail=$((fail + 1))
+  else
+    check_eq "#4437 with no jq a payload names no session, and the Mac's own reading stands" "asleep" \
+      "$(PATH="$nojq" bash -c '. "$1"; sleep_state --payload "$2" "$3" "$4" "$5" none' _ "$LIB" '{"session_id":"s1"}' "$rec" "$left_now" "$left_boot")"
+    check_eq "#4437 and a session named outright needs no jq" "awake-here" \
+      "$(PATH="$nojq" bash -c '. "$1"; sleep_state --session s1 "$2" "$3" "$4" none' _ "$LIB" "$rec" "$left_now" "$left_boot")"
+  fi
+  # Where the record is by default, the marks are beside it: under HOME, and beside a record the
+  # runner names, so a suite's own record never reads a mark left for the real one.
+  mkdir -p "$WORK/home4437/.claude/state/sleep/awake/g1"
+  printf '{"v":1,"generation":"g1","until":%s000,"bootTime":1}' "$(( $(date +%s) + 3600 ))" > "$WORK/home4437/.claude/state/sleep/current.json"
+  printf '{}' > "$WORK/home4437/.claude/state/sleep/awake/g1/s1.json"
+  check_eq "#4437 the record under HOME, and the mark beside it" "awake-here" "$(HOME="$WORK/home4437" sleep_state --session s1 "" "" none none)"
+  check_eq "#4437 the same HOME asked by another session" "asleep" "$(HOME="$WORK/home4437" sleep_state --session s2 "" "" none none)"
+  mkdir -p "$WORK/runner4437"
+  cp "$WORK/home4437/.claude/state/sleep/current.json" "$WORK/runner4437/current.json"
+  check_eq "#4437 a record the runner names reads no mark left beside the real one" "asleep" \
+    "$(HOME="$WORK/home4437" CLAUDE_SLEEP_RECORD="$WORK/runner4437/current.json" sleep_state --session s1 "" "" none none)"
+fi
+
 # The real defaults: the record under $HOME, now from the clock and this boot from sysctl. The boot
 # the record is written with is read here by the mod's rule (bootOf's pattern, in python), never by
 # the shell's own reader, so a shell that misreads sysctl cannot agree with itself (L70).

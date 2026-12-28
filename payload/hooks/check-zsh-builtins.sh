@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse a Bash command whose `log`, in command position, would run zsh's own
 # builtin rather than /usr/bin/log (claude-config#2200), and one that assigns path or another name
 # zsh ties to an uppercase twin, which replaces the command search path (claude-config#2347).
@@ -25,6 +26,15 @@
 # TIED_* readings below), saying it could not be read, and erring
 # toward refusing since it cannot tell which shell runs it; everything else passes. The fix is always
 # one word, so there is no override.
+#
+# A LINE THE READER CANNOT VOUCH FOR (claude-config#3472). The reader took a # for a comment where
+# the shell reads it inside a word, so a log on the rest of that line was never judged. The judge
+# now reads the command a second time, as the reader gives it to a caller that asks which lines it
+# is unsure of: where every shell reads the # inside a word the rest of the line is judged like any
+# other, and a command holding a line the reader names (a # it cannot tell from a comment, a heredoc
+# it cannot find the end of, an operator a backslash and a line break split) is refused as one that
+# could not be checked, saying which line and how to write it. That refusal is for any command that
+# reaches the judge, whatever stands on the line, since nothing can say what the shell runs there.
 #
 # TIED NAMES (claude-config#2347). zsh ties the lowercase path to PATH, and cdpath, fpath, manpath and
 # module_path to CDPATH, FPATH, MANPATH and MODULE_PATH, so a command that assigns path replaces the
@@ -55,7 +65,13 @@ FAST='(^|[^A-Za-z0-9_./~-]|\\[nt])log([^A-Za-z0-9_./~-]|$)'
 # The same for the names zsh ties to an uppercase twin (claude-config#2347). A $ in front is a read.
 TIED_NAMES='(path|cdpath|fpath|manpath|module_path)'
 TIED_FAST='(^|[^A-Za-z0-9_./~$-]|\\[nt])'"$TIED_NAMES"'([^A-Za-z0-9_./~-]|$)'
-payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || exit 0
+# A pair of braces the shells expand makes any of those words in a payload that holds none of them
+# (`lo{g,g} show`, claude-config#5178), so a payload holding one is read. Which payload holds one
+# is lib/brace-pair.sh's to say, loaded from this file's own folder.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+payload_match "$payload" "$FAST" || payload_match "$payload" "$TIED_FAST" || bp_holds_pair "$payload" || exit 0
 
 shell_name="${SHELL##*/}"
 if [ -n "$shell_name" ] && [ "$shell_name" != zsh ]; then
@@ -113,11 +129,19 @@ if [ "$have_ps" = 1 ]; then ps_reader_missing python3; else ! command -v python3
 [ -f "$JUDGE" ] || not_judged "$JUDGE, the judge, is missing (reinstall the hooks with claude-sync pull)"
 
 # The judge exits 0 to pass, 3 to refuse log (printing the fix), 5 to refuse a tied name being
-# assigned (printing the name and its uppercase twin), and 4 when it could not read the command
-# (printing why). Anything else is the judge failing, and the crude reading decides.
+# assigned (printing the name and its uppercase twin), 6 to refuse a command holding a line the
+# shared reader cannot vouch for (printing which line, why, and how to write it), and 4 when it
+# could not read the command (printing why). Anything else is the judge failing, and the crude
+# reading decides.
 said="$(printf '%s' "$payload" | python3 "$JUDGE")"
 case $? in
   0) exit 0 ;;
+  6)
+    # A line the reader names is one no reading can vouch for: what the shell runs on it differs
+    # by shell, or cannot be found. So the command was not checked, and is refused saying which
+    # line and how to write it so that it can be read (claude-config#3472).
+    echo "BLOCKED: whether this command runs zsh's log builtin with an argument, or assigns a name zsh ties to an uppercase twin, could not be checked: $said." >&2
+    exit 2 ;;
   3)
     echo "BLOCKED: this command runs log with an argument. $HOW Write the full path instead, $said, or put command in front (command log), which looks only for programs." >&2
     exit 2 ;;

@@ -50,7 +50,7 @@ trap 'rm -rf "$WORK"' EXIT
 # suite's whole output.
 arm(){
   local copy="$WORK/$1"
-  cp -R "$FIXTURE" "$copy" && cp "$2" "$copy/hooks/hold.ts" && cp "$CEILING" "$copy/tests/hang-ceiling.ts" || {
+  cp -RL "$FIXTURE" "$copy" && cp "$2" "$copy/hooks/hold.ts" && cp "$CEILING" "$copy/tests/hang-ceiling.ts" || {
     echo "COPY FAILED"
     return
   }

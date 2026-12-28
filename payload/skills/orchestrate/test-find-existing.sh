@@ -37,6 +37,8 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$TMP_CALLS"
+# Under GH_DEBUG=api it logs the allowance GHA_FAKE_ALLOWANCE names, as gh does (gh-allowance.sh).
+. "$GHA_FAKE_LOG_LIB" && gha_fake_log
 case "$1 $2" in
   "issue list")
     [ -n "${GH_DISABLED:-}" ] && { echo "the 'danwright32/claude-config' repository has disabled issues" >&2; exit 1; }
@@ -52,6 +54,9 @@ exit 1
 STUB
 chmod +x "$TMP/bin/gh"
 export TMP_CALLS="$TMP/calls"
+export GHA_FAKE_LOG_LIB="$DIR/../../hooks/gh-allowance-fixtures/fake-log.sh"
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GHA_FAKE_ALLOWANCE GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 REPO=danwright32/claude-config
 look() { # look <item text> [repo]   -> sets out and rc
@@ -104,6 +109,13 @@ look "anything at all about the widget"
 out_lim="$(printf 'anything at all about the widget\n' | PATH="$TMP/bin:$PATH" CLAUDE_ITEM_MATCH_LIMIT=6 bash "$HELPER" "$REPO" 2>&1)"
 has "a list that filled the limit says older ones were not compared" "READ ONLY THE NEWEST 6 open issues" "$out_lim"
 lacks "a list under the limit says nothing of the kind" "READ ONLY" "$out"
+
+# ---- under the allowance floor kept for merges (gh-allowance.sh, #4841): could not look, saying why ----
+: >"$TMP_CALLS"
+out="$(printf 'the rtk hook rewrites a prefixed grep\n' | PATH="$TMP/bin:$PATH" GHA_FAKE_ALLOWANCE="graphql 100" bash "$HELPER" "$REPO" 2>&1)"; rc=$?
+is "a read held at the allowance floor exits 2, could not look" 2 "$rc"
+has "and says it stopped for the allowance" "COULD NOT LOOK: STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+is "the list that showed the floor is the one call made" 1 "$(grep -c . "$TMP_CALLS")"
 
 # ---- gh failing: a distinct message and a non zero exit, never an empty result ----
 out="$(printf 'the rtk hook rewrites a prefixed grep\n' | PATH="$TMP/bin:$PATH" GH_FAIL_ISSUES=1 bash "$HELPER" "$REPO" 2>&1)"; rc=$?

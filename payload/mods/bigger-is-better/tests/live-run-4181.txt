@@ -1,0 +1,234 @@
+The record of two live runs, for docs/mods-design.md, "Urgent patches and work while Dan is away
+(#4181)".
+
+In both runs <scratch> stands for the run's scratch folder, the session id is left out of each
+line, and an offered line's fields and an answered line's question are left out. A line the guard
+drew is quoted as text, joined where the window wrapped it. In the dialogs the header's check box
+is left out and the pointer is written as >. Times are US Eastern.
+
+
+RUN 1: urgent patches and work while Dan is away
+
+Claude Code 2.1.335, on 2026-12-03 from 1:07 to 1:16 AM, the load average between 18 and 47. The
+mod's commit is not recorded: it ran from a scratch copy of the worktree's files taken before the
+phase's first commit, 633e31215, was made at 1:34 AM. The copy's hooks/owed.ts was replaced by the
+fix of step 11 at 1:14 AM, before session 6, and it is not the hooks/owed.ts of 633e31215.
+
+The rig: a scratch home in which gh was not signed in, a scratch repository, repo5, on the branch
+12-faster-report with no remote, only scratch copies of mod-kit and this mod loaded, and a scripted
+stand in for the model that plays written steps and sends each tool call. A headless session ran
+as claude -p, an interactive one in a window of 80 columns by 24 rows. The managed settings file
+was in place on this Mac. The guard's record files were in <scratch>/records.
+
+What each step sent, what the screen showed and what the guard logged, in order.
+
+Session 1, headless, 1:07 AM.
+  1. A release with no stored offer. Refused. events: loaded, release-refused (why unknown-offer,
+     offer o-not-stored). No decisions line.
+Session 2, headless, 1:07 AM.
+  2. An offer, then a release, then the build as asked. decisions: offered, owed (owedKind
+     released, absent headless), released (absent headless, read "the session start's
+     interactive flag"), in that order. The file was written, the watcher logged no change
+     without a pass, and the errors file held no line. events: loaded.
+Session 3, interactive, 1:07 to 1:10 AM.
+  3. The session starts. The line drawn:
+       The bigger is better guard has 1 question waiting on you in repo5: what was built as asked
+       with nobody at the prompt for 12-faster-report in repo5 (made just now). The session asks
+       at the end of its first turn.
+     events: loaded, swept, owed-listed (due 1, said true).
+  4. A turn that reads a file. Its end was held once, and the model was handed "The bigger is
+     better guard owes Dan 1 question before this turn ends. Ask each one now: ..." with the exact
+     call under it. It answered done again, and the second end of that chain was not held. So
+     stop_hook_active reads as the code expects, and classic.Stop runs in a mod on this Mac.
+     events: owed-held.
+  5. A turn whose held end has the model make the call. The dialog drew whole in the 24 rows,
+     quoted below, and the second answer was chosen. events: owed-held. decisions: owed-answered
+     (chose bigger, label "Build the bigger one next").
+  6. A turn that reads a file: no hold and no event.
+  7. An urgent call whose broken field is the one word "broken". Refused:
+       The bigger is better guard refused this urgent patch: "broken" must say what is broken
+       and for whom, in a sentence of its own. Nothing was recorded.
+     events: urgent-refused (why input).
+  8. An urgent call naming what is broken, then an edit of app.txt. The line drawn:
+       Urgent patch, with no bigger version offered first: The report page shows a blank total
+       to every viewer since this morning. For 12-faster-report in repo5. The deeper fix is
+       offered to you once the patch merges.
+     The edit went ahead (one line added, one removed). The turn's end was not held, since no
+     merge was seen. gh could not be asked, and the guard said so as its own failure:
+       The bigger is better guard could not ask GitHub whether an urgent patch merged
+       (12-faster-report in repo5) (To get started with GitHub CLI, please run:  gh auth login),
+       so the deeper fix after it is still waiting to be offered; the error is kept in
+       <scratch>/records/errors.jsonl.
+     decisions: owed (owedKind urgent), exempt (reason "urgent patch", kindOfWork "bug fix",
+     replaced "released"). errors: one line.
+  9. An offer, then a release, with Dan at the prompt. Refused:
+       Dan is at the prompt, so nothing is released: ask him with the call the offer tool handed
+       over, and build what he picks. What the guard read: the session start said somebody is at
+       the prompt, and scope modes is not loaded, which reads as home and awake.
+     decisions: offered. events: release-refused (why at-the-prompt, with that read).
+Session 4, interactive, 1:10 to 1:11 AM.
+ 10. The session starts. It drew the gh failure line of step 8, and:
+       The bigger is better guard is waiting to see 1 urgent patch merge in repo5: the patch for
+       12-faster-report in repo5 (made just now). The deeper fix is offered once it does. To
+       settle one now, tell the session to ask you about it.
+     events: loaded, owed-listed (due 0, waiting 1). errors: one line.
+ 11. A turn in which a picker under bigger-is-better-owed: with no id was refused. At the turn's
+     end gh was asked again and the same failure was said a second time, 28 seconds after the
+     start had said it. This is the fault the run found. events: owed-ask-refused (owed empty,
+     why unknown). errors: one more line.
+Session 5, interactive, 1:12 AM. It wrote the same lines as session 4, in the same order: one
+errors line at the start, owed-listed (waiting 1), owed-ask-refused, and one more errors line at
+the turn's end. Which state of the fix it ran against is not recorded.
+The fix was made test first: a session start that asks gh now keeps when it asked.
+Session 6, interactive, 1:15 to 1:16 AM, after the fix.
+ 12. The session starts. It drew the gh failure line once, and the waiting line of step 10 with
+     "(made 5 minutes ago)". events: loaded, owed-listed (waiting 1). errors: one line, the
+     sixth.
+ 13. A turn that reads a file: no line drawn and no event. The errors file stayed at 6 lines.
+ 14. A picker under bigger-is-better-owed: with no id. Refused, with the patch's own call under it:
+       This source names no question the bigger is better guard owes Dan. What waits here, each
+       asked by calling AskUserQuestion with exactly the input on the line under it:
+       1. the patch for 12-faster-report in repo5 (made 5 minutes ago):
+     The model made that call. The dialog drew, quoted below, and the first answer was chosen.
+     events: owed-ask-refused (owed empty, why unknown). decisions: owed-answered (chose patch,
+     label "Leave it at the patch").
+Session 7, interactive, 1:16 AM.
+ 15. The session starts: nothing was listed. events: loaded, and no owed-listed.
+
+Everything the run started was stopped by the pid each process wrote, and no screen session of
+the run was left.
+
+The dialog of step 5, whole in the 24 rows:
+    On return
+  │ Built as asked with nobody at the prompt, for 12-faster-report in repo5:
+  │ Cache the report query for ten minutes.
+  │ The bigger version was not built: Precompute the report nightly and serve it
+  │ from a table.
+  │ It promises: the page loads in 0.4 seconds.
+  │ Keep what was built, or build the bigger one next?
+  > 1. Keep what was built
+       The bigger version is not built. The question is closed.
+    2. Build the bigger one next
+       A new job: the session offers it to you before its first change.
+    3. Type something.
+    4. Chat about this
+
+The dialog of step 14, whole in the 24 rows under the end of the refusal:
+    Deeper fix
+  │ The guard has not seen the urgent patch for 12-faster-report in repo5 merge.
+  │ What was broken: The report page shows a blank total to every viewer since
+  │ this morning.
+  │ Build the deeper fix, or leave it at the patch?
+  > 1. Leave it at the patch
+       Nothing more is built. The question is closed.
+    2. Build the deeper fix
+       A new job: the session works out the fix and offers you its two versions.
+    3. Type something.
+    4. Chat about this
+
+events.jsonl, every line the seven sessions wrote.
+{"v":1,"kind":"loaded","at":"2026-12-03T06:07:05.668Z","headless":true,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"release-refused","at":"2026-12-03T06:07:05.756Z","headless":true,"why":"unknown-offer","offer":"o-not-stored"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:07:14.702Z","headless":true,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:07:29.049Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"swept","at":"2026-12-03T06:07:29.115Z","headless":false,"offers":0,"passes":0,"unread":0,"idle":0,"kept":2,"bytes":1502,"keepDays":14}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T06:07:29.201Z","headless":false,"repo":"<scratch>/repo5","due":1,"waiting":0,"said":true}
+{"v":1,"kind":"owed-held","at":"2026-12-03T06:07:58.808Z","headless":false,"owed":["toolu_6a4cf60a914a4dc09fa5"]}
+{"v":1,"kind":"owed-held","at":"2026-12-03T06:08:24.654Z","headless":false,"owed":["toolu_6a4cf60a914a4dc09fa5"]}
+{"v":1,"kind":"urgent-refused","at":"2026-12-03T06:09:52.349Z","headless":false,"why":"input"}
+{"v":1,"kind":"release-refused","at":"2026-12-03T06:10:33.257Z","headless":false,"why":"at-the-prompt","offer":"toolu_d7560d538feb40e68f8d","read":"the session start said somebody is at the prompt, and scope modes is not loaded, which reads as home and awake"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:10:50.531Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T06:10:51.107Z","headless":false,"repo":"<scratch>/repo5","due":0,"waiting":1,"said":true}
+{"v":1,"kind":"owed-ask-refused","at":"2026-12-03T06:11:18.733Z","headless":false,"owed":"","why":"unknown"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:12:19.223Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T06:12:19.514Z","headless":false,"repo":"<scratch>/repo5","due":0,"waiting":1,"said":true}
+{"v":1,"kind":"owed-ask-refused","at":"2026-12-03T06:12:44.354Z","headless":false,"owed":"","why":"unknown"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:15:07.066Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T06:15:07.643Z","headless":false,"repo":"<scratch>/repo5","due":0,"waiting":1,"said":true}
+{"v":1,"kind":"owed-ask-refused","at":"2026-12-03T06:15:38.508Z","headless":false,"owed":"","why":"unknown"}
+{"v":1,"kind":"loaded","at":"2026-12-03T06:16:30.687Z","headless":false,"cwd":"<scratch>/repo5"}
+
+decisions.jsonl, every line the seven sessions wrote.
+{"v":1,"kind":"offered","at":"2026-12-03T06:07:15.067Z","headless":true,"offer":"toolu_f0cc7024a30d4da68ce1","agent":null,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","recommended":"bigger","rows":{"question":19,"options":2,"dialog":10,"total":31,"hidden":7}}
+{"v":1,"kind":"owed","at":"2026-12-03T06:07:15.303Z","headless":true,"owed":"toolu_6a4cf60a914a4dc09fa5","owedKind":"released","offer":"toolu_f0cc7024a30d4da68ce1","absent":"headless","subject":"<scratch>/repo5@12-faster-report","lasting":true}
+{"v":1,"kind":"released","at":"2026-12-03T06:07:15.322Z","headless":true,"offer":"toolu_f0cc7024a30d4da68ce1","owed":"toolu_6a4cf60a914a4dc09fa5","absent":"headless","read":"the session start's interactive flag","kindOfWork":"number goal","whatItIsFor":"internal tool screen","subject":"<scratch>/repo5@12-faster-report","lasting":true}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T06:09:07.601Z","headless":false,"owed":"toolu_6a4cf60a914a4dc09fa5","owedKind":"released","chose":"bigger","label":"Build the bigger one next","subject":"<scratch>/repo5@12-faster-report","offer":"toolu_f0cc7024a30d4da68ce1"}
+{"v":1,"kind":"owed","at":"2026-12-03T06:10:00.684Z","headless":false,"owed":"toolu_5af2459b34154076a37b","owedKind":"urgent","broken":"The report page shows a blank total to every viewer since this morning.","subject":"<scratch>/repo5@12-faster-report","lasting":true}
+{"v":1,"kind":"exempt","at":"2026-12-03T06:10:00.711Z","headless":false,"reason":"urgent patch","why":"The report page shows a blank total to every viewer since this morning.","kindOfWork":"bug fix","subject":"<scratch>/repo5@12-faster-report","lasting":true,"owed":"toolu_5af2459b34154076a37b","replaced":"released"}
+{"v":1,"kind":"offered","at":"2026-12-03T06:10:33.205Z","headless":false,"offer":"toolu_d7560d538feb40e68f8d","agent":null,"kindOfWork":"number goal","whatItIsFor":"internal tool screen","recommended":"bigger","rows":{"question":19,"options":2,"dialog":10,"total":31,"hidden":7}}
+{"v":1,"kind":"owed-answered","at":"2026-12-03T06:16:16.717Z","headless":false,"owed":"toolu_5af2459b34154076a37b","owedKind":"urgent","chose":"patch","label":"Leave it at the patch","subject":"<scratch>/repo5@12-faster-report"}
+
+errors.jsonl, every line the seven sessions wrote.
+{"v":1,"kind":"error","at":"2026-12-03T06:10:01.570Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+{"v":1,"kind":"error","at":"2026-12-03T06:10:51.077Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+{"v":1,"kind":"error","at":"2026-12-03T06:11:19.068Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+{"v":1,"kind":"error","at":"2026-12-03T06:12:19.496Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+{"v":1,"kind":"error","at":"2026-12-03T06:12:44.717Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+{"v":1,"kind":"error","at":"2026-12-03T06:15:07.614Z","headless":false,"doing":"ask GitHub whether an urgent patch merged (12-faster-report in repo5)","error":"To get started with GitHub CLI, please run:  gh auth login"}
+
+Not run live in run 1: anything with scope modes or is it live loaded (asleep, away, the morning
+report note, the live verdict), which ran only against the tests' stand ins; a patch coming due by
+a merge, since the repository has no GitHub remote, and mod-kit's linkRepo reading an open pull
+request's link; a Mac without the managed settings file. The run was made before commit 1addd30d9,
+which moves where the turn end hook reads the sleep predicate, so the hold has not been seen live
+since that commit.
+
+
+RUN 2: a checkout with no GitHub remote is said once
+
+Claude Code 2.1.335, on 2026-12-03 from 11:54 to 11:57 AM; the load average is not recorded. The
+mod's hooks folder was a scratch copy, byte for byte the hooks folder of commit 1a32fd18f, which
+was made at 11:59 AM, after the run (the two were compared again when this record was written).
+The rig was run 1's kind: a scratch home in which gh was not signed in, repo5 on the branch
+12-faster-report with no remote, only scratch copies of mod-kit and this mod loaded, the scripted
+stand in for the model, and the window of 80 columns by 24 rows.
+
+Session 1, headless, 11:54 AM.
+  1. An urgent call naming what is broken, then an edit of app.txt. decisions: owed (owedKind
+     urgent), exempt (reason "urgent patch", kindOfWork "bug fix"). events: loaded.
+Sessions 2 and 3, headless, 11:54 and 11:55 AM, each a turn that reads a file. What they were run
+for is not recorded. None of the three headless sessions stayed for its start's later work: only
+the second wrote swept, and none wrote owed-listed.
+Session 4, interactive, 11:55 to 11:56 AM.
+  2. The session starts. The line drawn:
+       The bigger is better guard cannot ask GitHub whether the urgent patch for 12-faster-report
+       in repo5 merged: git lists no remote for repo5. The deeper fix after it will never come
+       due by itself, and this is said once. To settle it, tell the session to ask you about it.
+     events: loaded, owed-remoteless (why no-remote), owed-listed (remoteless 1, said true).
+  3. A turn that reads a file, done at 11:56 AM: nothing more was drawn and no event was written.
+Session 5, interactive, 11:56 to 11:57 AM.
+  4. The session starts. The line drawn:
+       The bigger is better guard cannot see 1 urgent patch merge in repo5, where the checkout
+       has no GitHub remote: the patch for 12-faster-report in repo5 (made 1 minute ago). The
+       deeper fix after it will never come due by itself. To settle it, tell the session to ask
+       you about it.
+     events: loaded, owed-listed (remoteless 1, said true), and no second owed-remoteless.
+  5. A picker under bigger-is-better-owed: with no id. Refused, with the patch's own call under
+     it, under question toolu_03fe1aad07f9427b94e6:
+       This source names no question the bigger is better guard owes Dan. What waits here, each
+       asked by calling AskUserQuestion with exactly the input on the line under it:
+       1. the patch for 12-faster-report in repo5 (made 2 minutes ago):
+     events: owed-ask-refused (owed empty, why unknown). The stand in for the model did not then
+     make that call.
+No errors file was written at any point.
+
+events.jsonl, every line the five sessions wrote.
+{"v":1,"kind":"loaded","at":"2026-12-03T16:54:48.889Z","headless":true,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"loaded","at":"2026-12-03T16:54:58.716Z","headless":true,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"swept","at":"2026-12-03T16:54:59.008Z","headless":true,"offers":0,"passes":0,"unread":0,"idle":0,"kept":1,"bytes":512,"keepDays":14}
+{"v":1,"kind":"loaded","at":"2026-12-03T16:55:03.644Z","headless":true,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"loaded","at":"2026-12-03T16:55:18.984Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"owed-remoteless","at":"2026-12-03T16:55:19.525Z","headless":false,"owed":"toolu_03fe1aad07f9427b94e6","why":"no-remote","subject":"<scratch>/repo5@12-faster-report"}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T16:55:19.547Z","headless":false,"repo":"<scratch>/repo5","due":0,"waiting":0,"remoteless":1,"said":true}
+{"v":1,"kind":"loaded","at":"2026-12-03T16:56:25.688Z","headless":false,"cwd":"<scratch>/repo5"}
+{"v":1,"kind":"owed-listed","at":"2026-12-03T16:56:26.077Z","headless":false,"repo":"<scratch>/repo5","due":0,"waiting":0,"remoteless":1,"said":true}
+{"v":1,"kind":"owed-ask-refused","at":"2026-12-03T16:57:12.381Z","headless":false,"owed":"","why":"unknown"}
+
+decisions.jsonl, every line the five sessions wrote.
+{"v":1,"kind":"owed","at":"2026-12-03T16:54:49.146Z","headless":true,"owed":"toolu_03fe1aad07f9427b94e6","owedKind":"urgent","broken":"The report page shows a blank total to every viewer since this morning.","subject":"<scratch>/repo5@12-faster-report","lasting":true}
+{"v":1,"kind":"exempt","at":"2026-12-03T16:54:49.162Z","headless":true,"reason":"urgent patch","why":"The report page shows a blank total to every viewer since this morning.","kindOfWork":"bug fix","subject":"<scratch>/repo5@12-faster-report","lasting":true,"owed":"toolu_03fe1aad07f9427b94e6"}
+
+Not run live in run 2: a turn end ten minutes on, which ran only in the tests with a set clock;
+gh's "known GitHub host" sentence through the guard; the mark coming off once gh answers, which
+ran only in the tests; answering a question kept under format 3, since the stand in did not make
+the call it was handed.

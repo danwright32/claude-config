@@ -50,11 +50,24 @@ const projectsOf = (h: string) => `${h}/.claude/projects`
 // two hooks updating the record at once cannot interleave and lose either change (assume it runs
 // twice).
 let persist: (() => Promise<void>) | undefined
-const enqueue = (work: () => Promise<void>): Promise<void> => {
+const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
   const next = chain.then(work)
   chain = next.catch(() => undefined)
   return next
 }
+
+// `rec` is empty in a module freshly loaded (a hot reload) until its session.start has run, and for
+// good where that start failed, while the session goes on and its record may still read open on
+// disk. A call that comes then is still answered for the session it belongs to (#4476): the id is
+// asked of Claude Code, which gives a subagent's call its parent's id, and that session's own open
+// record is gone on with as a start would. Made inside engine.create with the built $, and runs
+// inside the queue. `make` is a write's, which needs a record to land on and so makes one where
+// there is none; a read never makes one. `took` says a record was taken up or made by this call.
+type Asked = { id: string; took: boolean } | { unread: string }
+let takeUp: ((make: boolean) => Promise<Asked>) | undefined
+// Whether `rec` was made by a call before any start finished, so its folder is the caller's (a
+// subagent's may be a worktree) and not yet the one the session started in.
+let guessed = false
 
 // After a /clear or a resume (session.end with that reason) the process goes on under a new session
 // id and no session.start fires (#735). From then on the next thing to touch the record makes the
@@ -89,6 +102,8 @@ const enqueue = (work: () => Promise<void>): Promise<void> => {
 let expectNew = false
 // Whether a failed id lookup has been said in the debug log since the last one that worked.
 let toldNoId = false
+// The same for this session's own record being there and unreadable, to a module that holds none.
+let toldNoRead = false
 
 // A change to the record: a file edited, or a key another mod keeps on it.
 type Change = { edit: string } | { key: string; value: unknown }
@@ -117,11 +132,20 @@ type Rolled = 'new' | 'held' | 'same' | 'unread'
 let roll: ((always: boolean, afterCommand?: boolean) => Promise<Rolled>) | undefined
 // The id and the reason of the last session end that may keep or change the id, for that line.
 let ended: { id: string; reason: string } | undefined
+const hold = (change: Change) => apply((held ??= { edits: [], extra: {} }), change)
 const save = (change?: Change): Promise<void> =>
   enqueue(async () => {
-    if (!rec || !home || !persist) return
+    if (!persist) return
+    // A write to a module that holds no record goes on the session's own, taken up or made here. Where
+    // the id cannot be read (or there is no home folder to keep a record in) the write is held like
+    // one after a /clear, never dropped, for the record the next call that reads the id goes on with.
+    if (!rec) await takeUp?.(change !== undefined)
+    if (!rec || !home) {
+      if (change) hold(change)
+      return
+    }
     if ((await roll?.(false)) === 'unread') {
-      if (change) apply((held ??= { edits: [], extra: {} }), change)
+      if (change) hold(change)
       return
     }
     if (change) apply(rec, change)
@@ -158,9 +182,9 @@ const fresh = async ($: EngineInterface, sessionId: string, cwd: string): Promis
 // A beat: the session's id can change under a running process (a /clear), and then this process
 // carries on as a new session with a record of its own. The new record replaces the old inside the
 // queue, so a save still waiting there cannot write the old record after it (lessons review of #632).
-const beat = async ($: EngineInterface) => {
+const beat = async (clock: () => Promise<number>) => {
   if (!rec) return
-  const now = await $.clock.now()
+  const now = await clock()
   await enqueue(async () => {
     if (!rec || !home || !persist) return
     if ((await roll?.(true)) !== 'new') rec.lastSeen = now
@@ -200,6 +224,14 @@ const parse = (text: string | undefined): SessionsRecord | null => {
   }
 }
 const isOpenAt = (r: SessionsRecord, now: number) => r.closedAt === null && now - r.lastSeen <= DEAD_MS
+// This session's own record as its file holds it, when that is one to go on with: under this id, and
+// open as the list judges it (not closed, and seen within DEAD_MS, which the beat stamps each
+// minute), so a record a crashed process left is never revived with its old edits. One rule for the
+// start and for a call that comes before a start has finished.
+const keptOf = (text: string | undefined, id: string, now: number): SessionsRecord | null => {
+  const kept = parse(text)
+  return kept && kept.sessionId === id && isOpenAt(kept, now) && Array.isArray(kept.edits) && kept.extra !== null && typeof kept.extra === 'object' ? kept : null
+}
 // When a record's session ended: its clean close, else its last beat once five minutes have passed
 // with none (a crash, or a Mac asleep); null while it runs.
 const endedOf = (r: SessionsRecord, now: number): number | null => r.closedAt ?? (now - r.lastSeen > DEAD_MS ? r.lastSeen : null)
@@ -416,6 +448,87 @@ export const register: Register = on => {
       release(rec)
       return 'new'
     }
+    takeUp = async make => {
+      if (rec) return { id: rec.sessionId, took: false }
+      let id: string
+      try {
+        id = await built.session.id()
+      } catch (err) {
+        if (!toldNoId) {
+          toldNoId = true
+          built.ui.log(
+            `session-registry: could not read this session's id (${errText(err)}), and this load of the mod holds no record of the session (its start has not finished, or failed). Until the id reads, a list is refused and what other mods write is held for the record it names.`,
+            { to: 'debug' },
+          )
+        }
+        return { unread: `Claude Code gave no session id: ${errText(err)}` }
+      }
+      if (typeof id !== 'string' || !id) return { unread: 'Claude Code gave an empty session id' }
+      toldNoId = false
+      home ??= await built.env.get('HOME').catch(() => undefined)
+      if (!home) return { id, took: false }
+      const now = await built.clock.now()
+      const own = `${dirOf(home)}/${id}.json`
+      let text: string | undefined
+      if (SESSION_ID.test(id)) {
+        try {
+          text = await built.fs.read(own)
+        } catch (err) {
+          // A record that is there and could not be read may be this session's, still open, so no
+          // new one is written over it: the caller is named, and a write is held for the next look.
+          if (await built.fs.exists(own).catch(() => true)) {
+            if (!toldNoRead) {
+              toldNoRead = true
+              built.ui.log(`session-registry: this session's record ${own} is there and could not be read (${errText(err)}), so it is neither gone on with nor replaced; what other mods write is held until it reads.`, { to: 'debug' })
+            }
+            return { id, took: false }
+          }
+        }
+      }
+      toldNoRead = false
+      const kept = keptOf(text, id, now)
+      if (kept) {
+        kept.lastSeen = now
+        rec = kept
+      } else if (make) {
+        let cwd: string
+        try {
+          cwd = await built.session.cwd()
+        } catch (err) {
+          built.ui.log(`session-registry: could not make this session's record, since the folder it works in could not be read (${errText(err)}); what other mods write is held until it can.`, { to: 'debug' })
+          return { id, took: false }
+        }
+        await built.process.run(['mkdir', '-p', dirOf(home)], { timeoutMs: 5_000 }).catch(() => undefined)
+        rec = blank(id, cwd, now, rootOf(await built.process.run(['git', '-C', cwd, ...topLevel], { timeoutMs: 5_000 }).catch(() => undefined)))
+        guessed = true
+      } else return { id, took: false }
+      expectNew = false
+      release(rec)
+      // The beat a start begins, begun here where no start has: a record nobody stamps reads closed
+      // after five minutes, to every other session.
+      if (!beating) {
+        built.clock.every(BEAT_MS, () => beat(() => built.clock.now()))
+        beating = true
+      }
+      return { id, took: true }
+    }
+    // Whose call a list is, for an answer that always says (#4476): the session whose record this
+    // module holds, else the one Claude Code names. Where neither can say, the list refuses by
+    // throwing, which every reader already treats as a list it could not get. It never answers
+    // with no session named: a reader that leaves itself out by this id would then take this
+    // session's own record for another's (#4383).
+    const asker = async (): Promise<string> => {
+      const asked: Asked = rec?.sessionId
+        ? { id: rec.sessionId, took: false }
+        : rec
+          ? { unread: 'Claude Code gave an empty session id' }
+          : await enqueue(async () => (await takeUp?.(false)) ?? { unread: 'the mod has not been set up' })
+      if ('unread' in asked) throw new Error(`session-registry cannot say which session is asking, so it gives no list: ${asked.unread}`)
+      // The record just taken up is stamped as seen on disk too, so it does not read closed to
+      // other sessions before the first beat.
+      if (asked.took) await save().catch((err: unknown) => built.ui.log(`session-registry: could not save this session's record: ${errText(err)}`, { to: 'debug' }))
+      return asked.id
+    }
     // Where a session's transcript is, only if that file is really there: in the folder for the
     // directory it started in, else wherever a file named by its id is. Never a guessed path, so a
     // reader can say the transcript was not found rather than fail to read one that never existed.
@@ -480,8 +593,9 @@ export const register: Register = on => {
       list: async (): Promise<SessionsList> => {
         // After a /clear, this session is the new conversation from the first read (#735).
         if (expectNew) await catchUp(false)
+        const selfId = await asker()
         const h = home ?? (await built.env.get('HOME'))
-        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId: rec?.sessionId ?? null }
+        const out: SessionsList = { open: [], closed: [], unreadable: [], selfId }
         if (!h) {
           out.unreadable.push('the sessions folder (HOME is not set)')
           return out
@@ -606,9 +720,12 @@ export const register: Register = on => {
   })
 
   on('session.start', async ($, e, next) => {
+    // A start fired again on a module that already held a record, never a fresh load of the mod.
+    const restarted = rec !== undefined
     home = await $.env.get('HOME')
     if (home) {
-      await $.process.run(['mkdir', '-p', dirOf(home)])
+      const dir = dirOf(home)
+      await $.process.run(['mkdir', '-p', dir])
       await prune($, home, await $.clock.now())
       const id = await $.session.id()
       // #1703: session.start fires again at every fresh load of this mod (once per process, then
@@ -618,20 +735,36 @@ export const register: Register = on => {
       // judges it: not closed, and seen within DEAD_MS (the beat stamps it each minute), so a record a
       // crashed process left is never revived with its old edits. One that has closed, gone quiet,
       // or cannot be read starts afresh as before.
-      const own = `${dirOf(home)}/${id}.json`
-      const kept = SESSION_ID.test(id) && (await $.fs.exists(own).catch(() => false)) ? parse(await $.fs.read(own).catch(() => undefined)) : null
-      const now = await $.clock.now()
-      if (kept && kept.sessionId === id && isOpenAt(kept, now) && Array.isArray(kept.edits) && kept.extra !== null && typeof kept.extra === 'object') {
-        kept.lastSeen = now
-        rec = kept
-      } else rec = await fresh($, id, e.cwd)
-      expectNew = false
-      // A write held from before a fresh start has no record of its own to go on.
-      held = undefined
+      // Inside the queue, so a call that came while this start was still clearing out, and went on
+      // with the record or made it (#4476), has finished its write before the record is settled.
+      await enqueue(async () => {
+        const now = await $.clock.now()
+        if (rec && rec.sessionId === id && isOpenAt(rec, now)) {
+          // The record this module already holds is this session's and open: it goes on, with
+          // whatever was written to it since its file was last saved. One a call made before this
+          // start finished is given the folder the session started in, in place of the caller's.
+          if (guessed) {
+            const at = await fresh($, id, e.cwd)
+            rec.cwd = at.cwd
+            rec.repoRoot = at.repoRoot
+          }
+        } else {
+          const own = `${dir}/${id}.json`
+          const kept = SESSION_ID.test(id) && (await $.fs.exists(own).catch(() => false)) ? keptOf(await $.fs.read(own).catch(() => undefined), id, now) : null
+          rec = kept ?? (await fresh($, id, e.cwd))
+        }
+        rec.lastSeen = now
+        guessed = false
+        expectNew = false
+        // A write held from before a start fired again has no record of its own to go on. One held
+        // because this load of the mod had no record yet and could not read the id is this session's.
+        if (restarted) held = undefined
+        else release(rec)
+      })
       await save()
       if (!beating) {
         beating = true
-        $.clock.every(BEAT_MS, () => beat($))
+        $.clock.every(BEAT_MS, () => beat(() => $.clock.now()))
       }
     } else {
       $.ui.log("Session registry couldn't find the home folder, so other mods can't see this session.")

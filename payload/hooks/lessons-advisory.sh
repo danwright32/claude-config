@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # lessons-advisory.sh
 # Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.
@@ -90,10 +91,11 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/failure-handling.sh
 . "$HOOK_DIR/lib/failure-handling.sh" 2>/dev/null \
   || did_not_run "could not load lib/failure-handling.sh (reinstall the hooks with claude-sync pull)"
-# Which files the repository marks generated, from the reader the push review uses (claude-config#1525).
-# Without it every file is scanned, and the advisory says so rather than reading as having checked.
-# shellcheck source=lib/ai-review-common.sh
-. "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null || true
+# Which files the repository marks generated, from the reader the push review uses (claude-config#1525),
+# in the library that builds a review's diff (#5550). Without it every file is scanned, and the
+# advisory says so rather than reading as having checked.
+# shellcheck source=lib/ar-review-diff.sh
+. "$HOOK_DIR/lib/ar-review-diff.sh" 2>/dev/null || true
 
 LESSONS_FILE="${LESSONS_FILE:-$HOME/.claude/LESSONS.md}"
 COOLDOWN=90
@@ -114,7 +116,8 @@ ps_is_git_push "$cmd" || exit 0
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" \
+  || did_not_run "could not find the top of the repository holding $PWD (git did not name it)"
 
 stamp_dir="${TMPDIR:-/tmp}"
 now="$(date +%s)"
@@ -744,7 +747,7 @@ gen_block=""
 $gen_line"
 [ "$generated_unread" -eq 1 ] && gen_block="$gen_block
 
-(Which files are generated could not be read, because lib/ai-review-common.sh did not load, so
+(Which files are generated could not be read, because lib/ar-review-diff.sh did not load, so
 every file was scanned, generated or not.)"
 
 context="LESSONS CHECK (advisory, from a pattern scan of the lines this push ADDS)

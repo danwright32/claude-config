@@ -1,7 +1,9 @@
 import type { EngineInterface, Hook, Register } from 'claude-code'
 import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
-import type { ManualSteps, StepsCard, StepsPaneId } from '../types/index.d.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cutPasses } from './mod-kit/cutpass.ts'
+import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
+import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -18,8 +20,10 @@ import { turnNow } from './mod-kit/turnnow.ts'
 // current state. The card is a side pane when the terminal is wide enough for a pane opened unasked
 // (144 columns), else the steps row of the band, both drawn by mod-kit (the pane since #690), and it
 // follows the window's width after the pin too (#1752, hooks/place.ts). Done sends "step N done"; Claude
-// checks it took where it can and answers through `steps_done`. Unfinished steps are kept per
-// project in $.store and held at the next session start there until Claude has re-checked them.
+// checks it took where it can and answers through `steps_done`. Unfinished steps are kept in $.store
+// under the session whose card holds them, and once that session has closed they are held at the
+// next session start in its project until Claude has re-checked them (#4593). A step belongs to the
+// one open session whose card holds it: no other session is asked to pin it or shows it.
 
 const MOD = 'manual-steps'
 const PANE_TITLE = 'Manual steps'
@@ -30,6 +34,11 @@ const AMBER = 'warning'
 const cardRef = { plugin: 'manual-steps', key: 'card' } as const
 const placeRef = { plugin: 'manual-steps', key: 'place' } as const
 const waitingRef = { plugin: 'manual-steps', key: 'waiting' } as const
+// When Claude's verdict last finished the last open step of a card, for the goal box (#3864).
+const emptiedRef = { plugin: 'manual-steps', key: 'emptied' } as const
+// #4593: the session id this process last kept its record under, and when it last pinned a card.
+const heldUnderRef = { plugin: 'manual-steps', key: 'heldUnder' } as const
+const pinnedAtRef = { plugin: 'manual-steps', key: 'pinnedAt' } as const
 
 // An error as words, a member another mod's loaded copy lacks said as the one sentence naming the
 // skew and its remedy (#1281, mod-kit's hooks/skew.ts, of which hooks/mod-kit/skew.ts is the copy).
@@ -47,23 +56,117 @@ const projectKeys = async ($: EngineInterface) => {
   return { key: `card:${repo?.root ?? folder}`, legacy: `card:${folder}` }
 }
 
-// Kept for the next session in this project: written whenever the card changes, removed once
-// nothing is left to do. Never with "sent", since the turn that would answer it does not reach the
-// next session. A failure here loses only the carry over, so it is said and the action stands
-// (fail loud, not silent). A step for this session alone (#3770) is never kept: the session it is
-// about is gone by the next one.
-const persist = async ($: EngineInterface) => {
-  const held = (await $.state.get(cardRef)).value ?? null
-  const card = held ? { ...held, steps: held.steps.filter(s => !s.isSessionOnly) } : null
+// #4593: the store keeps what each session's card holds under that session's id, the record every
+// reader of which session holds a step reads. Each entry is written by its own session alone, so
+// two sessions writing at once never write the same entry; only the next session in the project
+// takes one over, once its session has closed (carryIn). A session whose id cannot be read keeps
+// its steps under the project's key, as every session did before (`card:` and readKept).
+const HELD = 'held:'
+const CARD = 'card:'
+const isHeldRecord = (v: unknown): v is StepsHeldRecord => {
+  const r = v as Partial<StepsHeldRecord> | null
+  return !!r && typeof r === 'object' && typeof r.session === 'string' && !!r.session && typeof r.project === 'string' && !!r.card && Array.isArray(r.card.steps)
+}
+
+// Kept for the next session in this project: what card.ts's keptOf keeps of the card, removed once
+// nothing is left to do. A failure here loses only the carry over, so it is said and the action
+// stands (fail loud, not silent). True once what the store holds is the card as it is now. Run one
+// at a time, each reading the card afresh, so a write of an older card never lands after a newer.
+let persisting: Promise<unknown> = Promise.resolve()
+const persist = ($: EngineInterface): Promise<boolean> => {
+  const run = persisting.then(() => persistNow($))
+  persisting = run.catch(() => undefined)
+  return run
+}
+const persistNow = async ($: EngineInterface): Promise<boolean> => {
+  const card = (await $.state.get(cardRef)).value
+  const kept = keptOf(card)
   try {
     const { key } = await projectKeys($)
-    if (card && nextStep(card) !== undefined) {
-      const { isCarried: _carried, ...kept } = card
-      await $.store.set(key, { ...kept, steps: kept.steps.map(({ isSent: _sent, heldAt: _held, toldAt: _told, ...s }) => s) })
-    } else await $.store.delete(key)
+    const id = await sessionId($)
+    if (id === undefined) {
+      if (kept) await $.store.set(key, kept)
+      else await $.store.delete(key)
+      return true
+    }
+    // A card carried in and not yet checked holds no step for another session to stand down for:
+    // the first session to check and pin a step keeps it.
+    const isUnchecked = card?.isCarried === true && card.isPinnedAway !== true
+    const pinnedAt = (await $.state.get(pinnedAtRef)).value ?? null
+    const record: StepsHeldRecord | undefined = kept ? { v: 1, session: id, project: key.slice(CARD.length), card: kept, ...(isUnchecked ? { unchecked: true } : {}), ...(pinnedAt === null ? {} : { pinnedAt }) } : undefined
+    if (record) await $.store.set(`${HELD}${id}`, record)
+    else await $.store.delete(`${HELD}${id}`)
+    // After a /clear or a /resume this process goes on under a new id while the registry reads the
+    // old one as closed, so the record moves with the card: written under the new id first, then
+    // the old one removed, so a failure between leaves it kept twice, never nowhere.
+    const under = (await $.state.get(heldUnderRef)).value ?? null
+    if (under !== null && under !== id) await $.store.delete(`${HELD}${under}`)
+    if (under !== id) await $.state.set(heldUnderRef, id)
+    return true
   } catch (err) {
     $.ui.toast(`The manual steps could not be saved for the next session: ${message(err)}.`)
+    return false
   }
+}
+
+// Every record of the store, each session's own (#4593). One that does not read as a record is
+// left where it is and read as nobody's.
+const heldRecords = async ($: EngineInterface): Promise<StepsHeldRecord[]> => {
+  const out: StepsHeldRecord[] = []
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith(HELD)) continue
+    const v: unknown = await $.store.get(key)
+    if (isHeldRecord(v)) out.push(v)
+  }
+  return out
+}
+
+// A step as the record of who holds it knows it. One another mod added, or one for this session
+// alone, is that mod's or this session's by design and never handed to another, so it holds nothing.
+const ownedOf = (s: StepsStep): OwnedStep => ({ title: s.title, ...(s.url ? { url: s.url } : {}), ...(s.location ? { location: s.location } : {}), ...(s.value ? { value: s.value } : {}) })
+const holdsOpen = (s: StepsStep): boolean => !!s && typeof s.title === 'string' && !s.finished && !s.isAdded && !s.isSessionOnly
+
+type SessionsRead = { open: { sessionId: string }[]; unreadable: string[]; selfId: string }
+/**
+ * The session registry's list, the one reader of which sessions are open on this Mac. A folder it
+ * could not list comes back as nobody open with why, not as a throw, and that is not knowing who is
+ * open, so it throws here. An entry naming one record file is one session's record unread, which
+ * the readers below keep as not closed.
+ */
+const sessionsNow = async ($: EngineInterface): Promise<SessionsRead> => {
+  const list = await $.sessions.list()
+  const unlisted = list.unreadable.filter(name => !name.endsWith('.json'))
+  if (unlisted.length) throw new Error(`it could not read ${unlisted.join(' or ')}`)
+  return list
+}
+
+/**
+ * Every other session the registry reads as open, with the unfinished steps its card holds (#4593),
+ * or why that could not be read. Never an empty list for one that could not be read, which would
+ * read as nobody holding anything. A card only carried in, not yet checked, holds nothing here.
+ * With `pinnedAt`, only a card pinned before that moment (or at it, by a session whose id sorts
+ * first) is counted: of two sessions pinning one step at once, the earlier keeps it.
+ */
+const liveOwners = async ($: EngineInterface, pinnedAt?: number): Promise<{ self: string; holders: Holder[] } | { unread: string }> => {
+  let list: SessionsRead
+  try {
+    list = await sessionsNow($)
+  } catch (err) {
+    return { unread: `the session registry could not be read (${message(err)})` }
+  }
+  let records: StepsHeldRecord[]
+  try {
+    records = await heldRecords($)
+  } catch (err) {
+    return { unread: `the steps each session keeps could not be read (${message(err)})` }
+  }
+  const open = new Set(list.open.map(r => r.sessionId))
+  const isEarlier = (r: StepsHeldRecord) => pinnedAt === undefined || (r.pinnedAt ?? 0) < pinnedAt || ((r.pinnedAt ?? 0) === pinnedAt && r.session < list.selfId)
+  const holders = records
+    .filter(r => r.session !== list.selfId && open.has(r.session) && r.unchecked !== true && isEarlier(r))
+    .map(r => ({ session: r.session, project: r.project, steps: r.card.steps.filter(holdsOpen).map(ownedOf) }))
+    .filter(h => h.steps.length)
+  return { self: list.selfId, holders }
 }
 
 // The steps kept for this project by an earlier session, with any #614 kept under the worktree's own
@@ -82,6 +185,101 @@ const readKept = async ($: EngineInterface): Promise<StepsCard | undefined> => {
   return moved
 }
 
+// How long a record whose session ended in a /clear or a /resume is left for its process to move.
+// The move comes once the command has run, else at the next turn, so this covers a pause before the
+// next prompt; a process gone after its /clear leaves the record to the next session after it.
+const MOVING_MS = 10 * 60_000
+const isMoving = (r: StepsHeldRecord) => typeof r.movingAt === 'number' && Date.now() - r.movingAt < MOVING_MS
+
+// What comes to this session at its own start, and what it then takes over in the store (#4593).
+type Carry = { card: StepsCard; claimed: string[]; project?: { key: string; left: StepsCard | null } }
+
+/**
+ * The steps that come to this session at its own start: every record of a session in this project
+ * that has closed, and the steps kept under the project's key (readKept) less those a session still
+ * open pinned. Closed is the registry's word: ended cleanly, or silent past its five minutes. A
+ * session it lists as open, or whose record it could not read, is never taken for closed, so its
+ * steps stay its own. With the registry unreadable no record is taken, and they wait for a later
+ * session; the project's key is then carried whole, as before records were kept per session, since
+ * nothing else can say whose its steps are.
+ */
+const carryIn = async ($: EngineInterface): Promise<Carry | undefined> => {
+  const { key } = await projectKeys($)
+  const project = key.slice(CARD.length)
+  const old = await readKept($)
+  const self = await sessionId($)
+  let records: StepsHeldRecord[] = []
+  try {
+    records = (await heldRecords($)).filter(r => r.project === project && r.session !== self)
+  } catch (err) {
+    $.ui.log(`Manual steps could not read the steps other sessions keep, so none were carried into this one; they stay kept for a later session: ${message(err)}`)
+  }
+  if (!old && !records.length) return undefined
+  let list: SessionsRead | undefined
+  try {
+    list = await sessionsNow($)
+  } catch (err) {
+    $.ui.log(`Manual steps could not tell which sessions are open, so no other session's steps were carried into this one; they stay kept for a later session: ${message(err)}`)
+  }
+  // Carried whole, the project's key is this session's to take over, as a pin took it over before.
+  if (!list || self === undefined) return old ? { card: old, claimed: [], ...(self === undefined ? {} : { project: { key, left: null } }) } : undefined
+  const { selfId, unreadable } = list
+  const open = new Set(list.open.map(r => r.sessionId))
+  const isClosed = (id: string) => id !== selfId && !open.has(id) && !unreadable.some(name => name.includes(id))
+  const closed = records.filter(r => isClosed(r.session) && !isMoving(r))
+  let card: StepsCard | undefined
+  let left: Carry['project']
+  if (old) {
+    const isLive = (s: StepsStep) => typeof s.pinnedBy === 'string' && s.pinnedBy !== selfId && open.has(s.pinnedBy)
+    const theirs = old.steps.filter(s => s && isLive(s))
+    const ours = old.steps.filter(s => s && !isLive(s))
+    if (ours.some(s => !s.finished)) card = { ...old, steps: ours }
+    left = { key, left: theirs.some(s => !s.finished) ? { ...old, steps: theirs } : null }
+  }
+  for (const r of closed) card = card ? fold(card, r.card) : r.card
+  return card ? { card, claimed: closed.map(r => `${HELD}${r.session}`), ...(left ? { project: left } : {}) } : undefined
+}
+
+/**
+ * Takes over in the store what carryIn carried: once this session's own record holds the steps, the
+ * closed sessions' records are removed and the project's key keeps only the steps of sessions still
+ * open. In that order, so a failure between leaves a step kept twice, never nowhere. A step kept
+ * twice is carried twice, and the steps tool then refuses it to whichever session pins it second.
+ */
+const handOver = async ($: EngineInterface, carry: Carry): Promise<void> => {
+  if (!carry.claimed.length && !carry.project) return
+  if (!(await persist($))) return
+  try {
+    for (const key of carry.claimed) await $.store.delete(key)
+    if (carry.project?.left) await $.store.set(carry.project.key, carry.project.left)
+    else if (carry.project) await $.store.delete(carry.project.key)
+  } catch (err) {
+    $.ui.log(`Manual steps carried the steps of a closed session into this one, but could not take its record out of the store, so a later session may be handed them too: ${message(err)}`)
+  }
+}
+
+/**
+ * The card as this session should be asked about it: a carried card, not yet checked here, loses
+ * each step another open session's card has come to hold since (two sessions started at once both
+ * carry a closed session's steps, and the first to pin them keeps them), and goes once none is left,
+ * so this session is never asked to pin a step it cannot keep. A card this session pinned while Dan
+ * was away is its own, and is left as it is. Unread, the record changes nothing.
+ */
+const carriedHere = async ($: EngineInterface): Promise<StepsCard | null> => {
+  const card = (await $.state.get(cardRef)).value ?? null
+  if (!card?.isCarried || card.isPinnedAway) return card
+  const owners = await liveOwners($)
+  if ('unread' in owners) return card
+  const isTheirs = (s: StepsStep) => holdsOpen(s) && holderOf(owners.holders, ownedOf(s)) !== undefined
+  if (!card.steps.some(isTheirs)) return card
+  return change($, now => {
+    if (!now?.isCarried || now.isPinnedAway) return { card: now, out: now }
+    const steps = now.steps.filter(s => !isTheirs(s))
+    const next = steps.some(s => !s.finished) ? { ...now, steps } : null
+    return { card: next, out: next }
+  })
+}
+
 // This session's id, which a step records as the session that pinned it (#3770: the close this
 // session card waits only for this session's own steps). One that cannot be read is said in the
 // debug log and the step records none, never a made up one, so a reader counts it as not known.
@@ -98,14 +296,20 @@ const sessionId = async ($: EngineInterface): Promise<string | undefined> => {
 
 // Read, change and write the card with ifVersion, again on a miss, so a Done pressed twice before
 // the redraw, or a press racing Claude's verdict, both land on the card as it is (assume it runs twice).
-const change = async <T,>($: EngineInterface, fn: (card: StepsCard | null) => { card: StepsCard | null; out: T }): Promise<T> => {
+// The store is written only when the change alters what is kept. A session whose id cannot be read
+// keeps its steps under the project's key, which other sessions started in the folder write too,
+// so a step for this session alone added or taken back would otherwise put this session's old copy
+// over what another has kept since (#3817). `isPin` is the steps tool's pin, which is always
+// written: it is what this session has just found left to do, whatever the store holds.
+const change = async <T,>($: EngineInterface, fn: (card: StepsCard | null) => { card: StepsCard | null; out: T }, isPin = false): Promise<T> => {
   for (let attempt = 0; attempt < 10; attempt++) {
     const held = await $.state.get(cardRef)
-    const r = fn(held.value ?? null)
-    if (r.card === (held.value ?? null)) return r.out
+    const before = held.value ?? null
+    const r = fn(before)
+    if (r.card === before) return r.out
     const set = await $.state.set(cardRef, r.card, { ifVersion: held.version })
     if (set.isSet) {
-      await persist($)
+      if (isPin || !keepsSame(before, r.card)) await persist($)
       return r.out
     }
   }
@@ -474,13 +678,18 @@ const pressCopy = async ($: EngineInterface, i: number, field: keyof typeof COPI
 // is one argument with no shell between, and was refused at handover unless it is a whole http or
 // https address with no space or control character (card.ts), so open only ever gets a web address. Bounded well inside the
 // 10 s a press has, and said either way: opening is not doing the step, so the card stays as it was.
+// open is started from the home folder, or / without one, never the session's working folder: that
+// folder can be removed under a running session (a swept worktree), and a process cannot be started
+// from a folder that is gone, so every press would fail (#4516).
 const OPEN_TIMEOUT_MS = 5000
 const pressOpen = async ($: EngineInterface, i: number) => {
   const url = await fieldOf($, i, 'url')
   if (!url) return
   const failed = (why: string) => $.ui.toast(`Could not open the link for step ${i + 1} (${why}). Copy link still has it.`)
   try {
-    const r = await $.process.run(['/usr/bin/open', url], { timeoutMs: OPEN_TIMEOUT_MS })
+    const home = await $.env.get('HOME').catch(() => undefined)
+    const cwd = typeof home === 'string' && home.startsWith('/') ? home : '/'
+    const r = await $.process.run(['/usr/bin/open', url], { cwd, timeoutMs: OPEN_TIMEOUT_MS })
     if (r.exitCode === 0) $.ui.toast(`Opened the link for step ${i + 1} in your browser.`)
     else failed(r.stderr.trim().split('\n')[0] || `open exited ${r.exitCode}`)
   } catch (err) {
@@ -589,6 +798,78 @@ export const VERDICT_INPUT = {
 // sends Claude back to pin it. Once a turn, so it can never loop, and only where the steps tool exists.
 let interactive = false
 
+// #4593: why the step a reply leaves at `at` (a phrase, or a command to type) is not this session's
+// to pin, or null when it is. The paragraph holding it hands it to another session, or names a step
+// another open session's card holds; a typed command is judged by the hand over alone, since typing
+// one acts on the session it is typed in. With the record unreadable only the hand over is read.
+const notOurs = async ($: EngineInterface, said: readonly string[], at: string, isTyped = false): Promise<string | null> => {
+  const text = said.find(t => t.includes(at)) ?? said.join('\n\n')
+  const handed = standsDown([], text, at)
+  if (handed || isTyped) return handed
+  const owners = await liveOwners($)
+  if ('unread' in owners) {
+    $.ui.log(`Manual steps could not tell whether another session's card holds the step left in prose, so it was judged as this session's: ${owners.unread}`, { to: 'debug' })
+    return null
+  }
+  return standsDown(owners.holders, text, at)
+}
+
+// #4593: the steps tool's refusal of steps another open session's card already holds, naming each
+// with its session, or undefined when none is; with `pinnedAt`, only a card pinned before that
+// moment counts (liveOwners). Unread, the record refuses nothing: the pin goes ahead and the debug
+// log says why it was not checked.
+const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: number): Promise<string | undefined> => {
+  const open = card.steps.filter(s => !s.finished)
+  if (!open.length) return undefined
+  const owners = await liveOwners($, pinnedAt)
+  if ('unread' in owners) {
+    $.ui.log(`Manual steps could not tell whether another session's card holds the steps pinned now, so they were pinned without that check: ${owners.unread}`, { to: 'debug' })
+    return undefined
+  }
+  const taken = open.flatMap(s => {
+    const h = holderOf(owners.holders, ownedOf(s))
+    return h ? [`"${s.title}" (session ${h.session})`] : []
+  })
+  if (!taken.length) return undefined
+  const one = taken.length === 1
+  return `${one ? 'This step is' : 'These steps are'} already on the steps card of another session open on this Mac, which shows ${one ? 'it' : 'them'} to Dan and checks ${one ? 'it' : 'them'}: ${taken.join(', ')}. A step belongs to the one session whose card holds it, so nothing was pinned. Pin any other steps without ${one ? 'it' : 'them'}, and say in one line which session's card holds ${one ? 'it' : 'them'}.`
+}
+
+// #4593: two sessions pinning one step in the same moment both pass heldElsewhere, which reads
+// before either has written. So once its own record is written each reads again, and the later of
+// the two pins puts this session's card back as it was and is refused, naming the session that
+// keeps the step. Undefined when this pin keeps every step.
+const lostRace = async ($: EngineInterface, card: StepsCard, prior: StepsCard | null, pinnedAt: number, before: number | null): Promise<string | undefined> => {
+  const lost = await heldElsewhere($, card, pinnedAt)
+  if (!lost) return undefined
+  await $.state.set(pinnedAtRef, before)
+  await change($, () => ({ card: prior, out: undefined }), true)
+  return lost
+}
+
+// #4593: after a /clear or a /resume the process goes on under a new id with no session start, so
+// the record follows the id: looked for once the command has run, and at each turn for an id that
+// changed with no command seen.
+const followId = async ($: EngineInterface): Promise<void> => {
+  const under = (await $.state.get(heldUnderRef)).value ?? null
+  if (under === null) return
+  const id = await sessionId($)
+  if (id !== undefined && id !== under) await persist($)
+}
+
+// #4593: the moment a session ends in a /clear or a /resume, its record is marked as moving, so a
+// session started in the project before the move (followId) does not take it over. In the order
+// of every write of the record, so a write queued before it is not undone.
+const markMoving = ($: EngineInterface, ended: string): Promise<unknown> => {
+  const run = persisting.then(async () => {
+    if ((await $.state.get(heldUnderRef)).value !== ended) return
+    const r: unknown = await $.store.get(`${HELD}${ended}`)
+    if (isHeldRecord(r)) await $.store.set(`${HELD}${ended}`, { ...r, movingAt: Date.now() })
+  })
+  persisting = run.catch(err => $.ui.log(`Manual steps could not mark its steps as moving to the new conversation, so a session started before they move may take them over: ${message(err)}`))
+  return persisting
+}
+
 const proseStep = (phrase: string) =>
   `${PROSE_MARK} ("${phrase}"), and no steps card holds it, so he may never see it once the reply scrolls away. Check it against the current state, then put it on the card with the ${TOOL} tool: its direct link or a location Dan can find, its actions one per item, and any value to paste. Then say in one line that it is on the card. Only a step he can do now goes on the card; one waiting on something else stays in the issue. If nothing is actually left for Dan to do now, say so in one line instead.`
 
@@ -616,7 +897,18 @@ const refusedStep = (calls: number) =>
 // A step another mod hands the card (#1107), answered by the hooks on the noun's events below, which
 // have the whole engine; the noun's own methods answer only when those hooks failed, and say so.
 const NOUN_UNANSWERED = "the manual steps mod's own hook did not answer"
+// A held card's two answers (#3817), each a value with a reason of its own. A caller acts on the
+// value: the goal box asks the session to check its carried steps for the first and never for the
+// second, and says both values and both sentences again in its own files, held to these by
+// tests/test-close-card-carried-reason.sh.
+const HELD_UNCHECKED = 'unchecked'
+const HELD_AWAY = 'away'
 const CARRIED_HELD = 'the steps carried from an earlier session are held until Claude checks them again'
+const AWAY_HELD = 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake'
+// Which hold a card is under, or shown. The mark of a pin made while Dan was away or asleep is read
+// only on a held card: it is this session's record that it has checked and pinned the steps the
+// card holds.
+const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card.isPinnedAway === true ? HELD_AWAY : HELD_UNCHECKED)
 
 const addStep: Hook<'manualSteps.add'> = async ($, e) => {
   // Steps are for a person at the prompt; a -p run or the SDK has nobody to do them.
@@ -638,10 +930,11 @@ const addStep: Hook<'manualSteps.add'> = async ($, e) => {
   }
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
-    if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: card.isCarried ? ('held' as const) : ('shown' as const) }
-    return { card: { ...card, steps: [...card.steps, added] }, out: card.isCarried ? ('held' as const) : ('shown' as const) }
+    if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: holdOf(card) }
+    return { card: { ...card, steps: [...card.steps, added] }, out: holdOf(card) }
   })
-  if (how === 'held') return { value: { isShown: false, reason: CARRIED_HELD } }
+  if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }
+  if (how === HELD_AWAY) return { value: { isShown: false, held: HELD_AWAY, reason: AWAY_HELD } }
   const card = (await $.state.get(cardRef)).value ?? null
   if (!card) return { value: { isShown: false, reason: 'the card was taken away as it was added' } }
   // Where a card already shows it is drawn again; else it is placed as a new card is.
@@ -664,16 +957,42 @@ const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
 
 // #3770: a step another mod takes back, because what it asked for no longer holds: off the card as
 // withdrawn (drawn "taken off, not done"), never as done, and the card goes when nothing is left.
+// A step for this session alone on a held card leaves it outright: a held card is drawn nowhere and
+// such a step is kept nowhere, so a withdrawn copy would only pile up, one for each time a mod adds
+// its step to the held card and takes it back (#3817).
 const withdrawStep: Hook<'manualSteps.withdraw'> = async ($, e) => {
   const at = await now($)
   const isWithdrawn = await change($, card => {
     const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
-    const next = { ...card, steps: card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
+    const isDropped = card.isCarried === true && card.steps[i]?.isSessionOnly === true
+    const next = { ...card, steps: isDropped ? card.steps.filter((_, k) => k !== i) : card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
     return { card: nextStep(next) === undefined ? null : next, out: true }
   })
   if (isWithdrawn) await refresh($)
   return { value: { isWithdrawn } }
+}
+
+/**
+ * Keeps that Claude's verdict finished the last open step of `card` (#3864), for a mod that acts on
+ * a card worked through: the goal box asks the session about its box then. Only a verdict through
+ * steps_done is kept. A step another mod finishes or takes off through the noun is that mod's own
+ * housekeeping, and the close this session card goes that way. The step is recorded by now, so a
+ * record that cannot be kept is said in the debug log and never fails the verdict.
+ */
+const noteEmptied = async ($: EngineInterface, card: StepsCard, at: number): Promise<void> => {
+  let session: string | undefined
+  try {
+    const id: unknown = await $.session.id()
+    if (typeof id === 'string' && id) session = id
+  } catch (err) {
+    $.ui.log(`manual-steps: could not read this session's id, so a step done on the card counts as this session's unless it is marked as an earlier session's: ${message(err)}`, { to: 'debug' })
+  }
+  try {
+    await $.state.set(emptiedRef, emptiedBy(card, session, at))
+  } catch (err) {
+    $.ui.log(`manual-steps: could not record that the last step on the card was recorded, so the goal box is not told: ${message(err)}`, { to: 'debug' })
+  }
 }
 
 export const register: Register = on => {
@@ -689,12 +1008,33 @@ export const register: Register = on => {
       withdraw: async () => {
         throw new Error(NOUN_UNANSWERED)
       },
+      owners: async () => {
+        throw new Error(NOUN_UNANSWERED)
+      },
     }
     return { ...built, manualSteps }
   })
   on('manualSteps.add', addStep)
   on('manualSteps.finish', finishStep)
   on('manualSteps.withdraw', withdrawStep)
+  // #4593: the record of which open session's card holds each step, for a mod about to ask a session
+  // to pin one. Unread, it is refused with why rather than answering that nobody holds anything:
+  // refused, since a hook that throws is skipped and the caller would hear only that it did not answer.
+  on('manualSteps.owners', async $ => {
+    const owners = await liveOwners($)
+    if ('unread' in owners) return { deny: `which session's card holds each step could not be read: ${owners.unread}` }
+    return { value: owners }
+  })
+
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') await markMoving($, e.sessionId)
+    return next(e)
+  })
+  on('command.run', { command: ['clear', 'resume'] }, async ($, e, next) => {
+    const r = await next(e)
+    await followId($)
+    return r
+  })
 
   on('session.start', async ($, e, next) => {
     interactive = e.isInteractive === true
@@ -725,11 +1065,17 @@ export const register: Register = on => {
     try {
       const held = await $.state.get(cardRef)
       if (held.version === 0) {
-        const kept = await readKept($)
-        if (kept && Array.isArray(kept.steps) && nextStep(kept) !== undefined) {
+        const carry = await carryIn($)
+        const kept = carry?.card
+        if (carry && kept && Array.isArray(kept.steps) && nextStep(kept) !== undefined) {
           // #3770: a kept step that records no session is marked as an earlier session's, here only.
-          const set = await $.state.set(cardRef, { ...carriedIn(kept), isCarried: true }, { ifVersion: 0 })
-          if (set.isSet) await $.state.set(placeRef, null)
+          // #3817: nothing kept says this session has checked them, so any such mark is dropped.
+          const { isPinnedAway: _away, ...unchecked } = carriedIn(kept)
+          const set = await $.state.set(cardRef, { ...unchecked, isCarried: true }, { ifVersion: 0 })
+          if (set.isSet) {
+            await $.state.set(placeRef, null)
+            await handOver($, carry)
+          }
         }
       }
     } catch (err) {
@@ -742,7 +1088,7 @@ export const register: Register = on => {
   })
 
   on('prompt.context', async ($, e, next) => {
-    const card = (await $.state.get(cardRef)).value ?? null
+    const card = await carriedHere($)
     if (!card?.isCarried) return next(e)
     return next({ ...e, blocks: [...e.blocks, { name: 'manualSteps', text: carriedNote(card) }] })
   })
@@ -754,6 +1100,7 @@ export const register: Register = on => {
     const r = await next(e)
     // Only the main loop raises turn.start; a subagent's run raises none.
     await setRunningTurn($, e.turnId)
+    await followId($)
     // #1811: a page published in a turn that ended with no turn end is not judged in this one.
     if (interactive) await clearTurnPages($)
     const n = /^step (\d+) done$/.exec(e.text.trim())?.[1]
@@ -816,6 +1163,9 @@ export const register: Register = on => {
     if (refused) return refused
     const made = cardFrom(e)
     if ('refusal' in made) return { deny: made.refusal }
+    // #4593: a step belongs to the one session whose card holds it, which checks it and shows it.
+    const taken = await heldElsewhere($, made.card)
+    if (taken) return { deny: taken }
     // #1811: called and not refused, it answers a page of steps published this turn (hooks/pages.ts).
     await notePinned($)
     // A step found done keeps how and when it finished on the card this one replaces (#886), and an
@@ -831,14 +1181,23 @@ export const register: Register = on => {
     }
     // While Dan is away (#621) the steps are held for the held card he sees on coming home, not
     // shown on the Mac; kept in the store all the same. Pressing the held row asks Claude to check
-    // them again and pin them.
+    // them again and pin them. Scope modes holds them while he is asleep too. Marked as pinned by
+    // this session under that hold (#3817), so a mod adding a step is told the card waits for him
+    // and not for a check.
+    const before = (await $.state.get(pinnedAtRef)).value ?? null
+    const pinnedAt = Date.now()
+    await $.state.set(pinnedAtRef, pinnedAt)
     const held = await holdWhileAway($, card)
     if (held) {
-      await change($, () => ({ card: { ...card, isCarried: true }, out: undefined }))
+      await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)
+      const lost = await lostRace($, card, prior, pinnedAt, before)
+      if (lost) return { deny: lost }
       await hide($)
       return { result: `Dan is away, so "${card.heading}" was held for when he is home rather than shown.` }
     }
-    await change($, () => ({ card, out: undefined }))
+    await change($, () => ({ card, out: undefined }), true)
+    const lost = await lostRace($, card, prior, pinnedAt, before)
+    if (lost) return { deny: lost }
     const failed = await placeNew($, card)
     if (failed) return { result: `The steps card could not be shown: ${failed}. Give Dan the steps in your reply instead.` }
     const unsent = await tellDan($, card)
@@ -858,6 +1217,7 @@ export const register: Register = on => {
     if ('refusal' in out) return { deny: out.refusal }
     const done = nextStep(out.card) === undefined
     if (done) await change($, () => ({ card: null, out: undefined }))
+    if (done) await noteEmptied($, out.card, at)
     await refresh($)
     return { result: done ? 'Every step is finished, so the card is gone.' : `Step ${String(input.step)} recorded; ${left(out.card)}.` }
   }).catch(($, e, next) => cutOwn('the manual steps mod', next))
@@ -907,6 +1267,7 @@ export const register: Register = on => {
   // #3842: a call the permission check refused in the turn is answered only by a step pinned after
   // it, by the one line saying nothing from it is Dan's, or by the line saying none of the steps
   // are his now, which answers every ask here. No other words of the reply answer it.
+  // #3655: cut for time or thrown, it sends nothing back, and the declared pass it ends in says why.
   on('classic.Stop', async ($, e, next) => {
     const r = await pagesAtStop($, e, next, interactive)
     if (!interactive) return r
@@ -945,18 +1306,29 @@ export const register: Register = on => {
       return refused ? { ...r, block: r.block ? `${r.block}\n\n${refused}` : refused } : r
     }
     const shown = card && !card.isCarried ? card : null
-    const missing = commands.filter(c => !onCard(shown, c))
+    // #4593: a step or a command the reply hands to another session, or one another open session's
+    // card holds, is that session's: no ask here.
+    const missing: string[] = []
+    for (const c of commands.filter(c => !onCard(shown, c))) {
+      const why = await notOurs($, said, c, true)
+      if (why) $.ui.log(`Manual steps did not ask for ${c} to be pinned: ${why}`, { to: 'debug' })
+      else missing.push(c)
+    }
     // One step gets one ask (review of pull request 3677): a phrase found only in the words that hand
     // a held command over is that command's step, which the command's ask already covers. A phrase
     // anywhere else in the turn is another step, and keeps its own ask.
-    const other = missing.length ? (said.map(t => waitingPhrase(apartFromTyped(t, missing))).find(p => p !== null) ?? null) : phrase
+    const found = missing.length ? (said.map(t => waitingPhrase(apartFromTyped(t, missing))).find(p => p !== null) ?? null) : phrase
+    const asked = found && !(shown && nextStep(shown) !== undefined) ? found : null
+    const why = asked ? await notOurs($, said, asked) : null
+    if (why) $.ui.log(`Manual steps did not ask for the step left in prose ("${asked}") to be pinned: ${why}`, { to: 'debug' })
+    const other = why ? null : asked
     // #3842: a refused call keeps its own ask too: a card pinned before a call was refused holds some
     // other step than the one the refusal left.
-    const asks = [missing.length ? typedStep(missing) : null, other && !(shown && nextStep(shown) !== undefined) ? proseStep(other) : null, refused].filter(a => a !== null)
+    const asks = [missing.length ? typedStep(missing) : null, other ? proseStep(other) : null, refused].filter(a => a !== null)
     if (!asks.length) return r
     const ours = asks.join('\n\n')
     return { ...r, block: r.block ? `${r.block}\n\n${ours}` : ours }
-  })
+  }).catch(() => cutPasses('a turn end is sent back only for a step, a typed command or a refused call this hook read in the turn, and sending one back unread would cost a turn on a guess'))
 
   // #1811: each page published is judged for steps (hooks/pages.ts); the turn's end above starts from
   // pagesAtStop, which refuses a page of steps nothing answered, beside the prose step.

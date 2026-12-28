@@ -9,11 +9,11 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L83. A fact that could sit at either of two levels must have ONE declared home, and every writer and reader must use it.
 - L275. An image drawn small must be DECODED small: the renderer decodes the whole source file, and the platform drops that texture on leaving the foreground.
 - L162. A completion flag written only by actions INSIDE your product is permanently wrong for anyone doing the work in the tool it really lives in.
-- L163. When the model has no field for a fact, never express it by NEGATING a neighbouring one, which is still read as its own fact everywhere else.
+- L163. When the model has no field for a fact, never express it by NEGATING a neighboring one, which is still read as its own fact everywhere else.
 - L454. A local copy of something that lives elsewhere is named after what it mirrors, so state what a report was read against and check it against the source.
 - L507. A category defined as a REMAINDER records no members, so it can never be enumerated or audited; record its members when it is computed.
 - L204. When a change removes an invariant other code relied on, search for the invariant itself rather than reasoning about the feature; it lives in comments.
-- L261. Several behaviours a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
+- L261. Several behaviors a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
 - L332. A repair wired to STARTUP is blind to everything the running system writes after it, so the state a person actually works in is the unrepaired one.
 - L358. A unique user count from client side analytics counts identities it ISSUED, and any isolated storage turns one person into several, always inflating.
 - L594. A control holding several values in ONE text box is edited a fragment at a time, and deleting one leaves a value well formed under another reading.

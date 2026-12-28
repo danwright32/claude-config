@@ -21,6 +21,13 @@ suite_deadline_arm || exit $?
 }
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The one pipe here (the mark, in the clock order case) is made by lib/fifo-gate.sh, whose keeper
+# ends a wait at it by the same ceiling.
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 HOOK="$DIR/draft-edit-review-notice.sh"
 # Which file holds the hooks block differs between the repository and an installed copy, so the one
 # shared lookup answers (lib/settings-file.sh). Neither being there leaves this empty, and the wiring
@@ -221,9 +228,11 @@ check_not "and not offered" "$DUE" "$out"
 # S4: the clock is read AFTER the state files. The mark is a FIFO here, so the hook waits at it; the
 # writer answers only once the hook has opened it and the second has then changed, with that later
 # second. A clock read before the files calls that "a time later than now". This case uses the real clock.
-if command -v mkfifo >/dev/null 2>&1; then
-  fresh clockorder
-  mkdir -p "$STATE"; mkfifo "$STATE/draft-saved"
+# The pipe is unheld, since the writer's open has to wait for the hook's: that wait is how it knows
+# the hook has got as far as the mark.
+fresh clockorder
+mkdir -p "$STATE"
+if fifo_gate_make --unheld "$STATE/draft-saved"; then
   { s="$(date +%s)"; hang_wait '[ "$(date +%s)" != "$s" ]' 0.05; date +%s; } > "$STATE/draft-saved" 2>/dev/null &
   writer=$!
   out="$(printf '{"hook_event_name":"SessionStart","source":"startup"}' | env -u DRAFT_EDIT_REVIEW_NOW bash "$HOOK" 2>&1)"
@@ -231,7 +240,7 @@ if command -v mkfifo >/dev/null 2>&1; then
   check "a draft marked while the session was starting is not a time later than now" "$DUE" "$out"
   check_not "and is never said to be one" "later than now" "$out"
 else
-  fail=$((fail + 1)); echo "FAIL: there is no mkfifo here, so the order of the clock and the state files was not tested"
+  fail=$((fail + 1)); echo "FAIL: no pipe could be made for the mark, so the order of the clock and the state files was not tested"
 fi
 
 # S5 (a): every path exits 0, so no session start and no tool call can fail on this hook.
@@ -242,9 +251,9 @@ check_eq "exit 0 when the review is due" "0" "$(printf '{"hook_event_name":"Sess
 check_eq "exit 0 when nothing is due" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 120)) code)"
 echo "last tuesday" > "$STATE/last-offered"
 check_eq "exit 0 when the state cannot be read" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
-check_eq "exit 0 on a payload that is not JSON" "0" "$(printf 'not json' | code)"
-check_eq "exit 0 on no payload at all" "0" "$(: | code)"
-check_eq "exit 0 on another event" "0" "$(printf '{"hook_event_name":"Stop"}' | code)"
+check_eq "exit 0 on a payload that is not JSON" "0" "$(printf 'not json' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
+check_eq "exit 0 on no payload at all" "0" "$(: | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
+check_eq "exit 0 on another event" "0" "$(printf '{"hook_event_name":"Stop"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 180)) code)"
 if [ "$(id -u)" != 0 ]; then
   chmod 555 "$STATE"
   check_eq "exit 0 when the folder cannot be written" "0" "$(printf '{"hook_event_name":"SessionStart"}' | DRAFT_EDIT_REVIEW_NOW=$((T0 + 240)) code)"

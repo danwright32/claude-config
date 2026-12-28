@@ -32,6 +32,34 @@ export const SESSION_FIXTURES = [
   { "name": "not a UUID", "text": "1791403879\n", "session": null }
 ]
 
+// One session out of the night (#4437): /wake-here leaves a mark for its session under the sleep
+// folder, awake/<night>/<session>.json, and both readers, asked by that session, then answer
+// `awake-here` in place of `asleep` (the mod's readingFor, the shell's sleep_state --session). Each
+// case is the record's text, now, this boot's start, the marks there are (each as it sits on disk
+// under awake/), the session asking (null: none named, the Mac's own reading) and the state both
+// must answer. The names on disk are literal here, so the two readers cannot agree on a spelling
+// only they share.
+export const AWAKE_FIXTURES = [
+  {"name": "asleep, and this session left the night", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": "s1", "state": "awake-here"},
+  {"name": "asleep, and another session left the night: this one sleeps on", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s2.json"], "session": "s1", "state": "asleep"},
+  {"name": "asleep, two sessions left and this is one of them", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json", "g1/s2.json"], "session": "s2", "state": "awake-here"},
+  {"name": "asleep, no session named: the reading is the Mac's own", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": null, "state": "asleep"},
+  {"name": "asleep, an empty session id names no session", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json", "g1/.json"], "session": "", "state": "asleep"},
+  {"name": "asleep, nobody left the night", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": [], "session": "s1", "state": "asleep"},
+  {"name": "a mark from an earlier night does not carry into this one", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g0/s1.json"], "session": "s1", "state": "asleep"},
+  {"name": "the night as /sleep names it and a session id as Claude Code gives it", "text": "{\"v\":1,\"generation\":\"1791345600000-0a1b2c3d-1111-2222-3333-444455556666\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["1791345600000-0a1b2c3d-1111-2222-3333-444455556666/9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff.json"], "session": "9f8e7d6c-aaaa-bbbb-cccc-ddddeeeeffff", "state": "awake-here"},
+  {"name": "a night and a session spelled with what a file name cannot carry", "text": "{\"v\":1,\"generation\":\"g 1/x\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g_1_x/s_1_y.json"], "session": "s 1/y", "state": "awake-here"},
+  {"name": "a session id spelled as a path never reaches another session's mark", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s2.json"], "session": "../g1/s2", "state": "asleep"},
+  {"name": "a character outside the basic plane is one character to both readers", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s_.json"], "session": "s\ud83d\ude00", "state": "awake-here"},
+  {"name": "past its end the night is over for the session that left too", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791400000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": "s1", "state": "expired"},
+  {"name": "another boot's record is over for the session that left too", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759700000}", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": "s1", "state": "other-boot"},
+  {"name": "a record that cannot be read is not left", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":17913888", "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": "s1", "state": "unreadable"},
+  {"name": "no record: a mark alone is no night", "text": null, "now": 1791360000000, "boot": 1759800000, "marks": ["g1/s1.json"], "session": "s1", "state": "none"},
+  {"name": "a record naming no night cannot be left", "text": "{\"v\":1,\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["s1.json", "undefined/s1.json", "None/s1.json"], "session": "s1", "state": "asleep"},
+  {"name": "a record whose night is empty cannot be left", "text": "{\"v\":1,\"generation\":\"\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["s1.json"], "session": "s1", "state": "asleep"},
+  {"name": "a record whose night is not text cannot be left", "text": "{\"v\":1,\"generation\":12,\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791360000000, "boot": 1759800000, "marks": ["12/s1.json"], "session": "s1", "state": "asleep"}
+]
+
 // Each case below may also carry `session`, this boot's session (absent or null: it could not be
 // read). The boot is judged by the record's `bootSession` against it wherever both are known, and
 // only otherwise by `bootTime` against this boot's start, within BOOT_TIME_TOLERANCE_S (300 s,
@@ -39,7 +67,7 @@ export const SESSION_FIXTURES = [
 // 2026-10-08, with the Mac up since the day before), so an exact match ended the night on the
 // shell side while the mod, holding its first reading, still said asleep.
 export const SLEEP_FIXTURES = [
-  { "name": "valid", "text": "{\"v\":1,\"generation\":\"g1\",\"since\":1791345600000,\"until\":1791388800000,\"night\":\"2026-10-07\",\"bootTime\":1759800000,\"report\":\"/Users\/x/Downloads/Sleep report 2026-10-07.md\",\"startedBy\":{\"sessionId\":\"s1\",\"cwd\":\"/repo\"},\"workers\":[\"s1\"],\"placeBefore\":\"home\"}", "now": 1791360000000, "boot": 1759800000, "state": "asleep" },
+  { "name": "valid", "text": "{\"v\":1,\"generation\":\"g1\",\"since\":1791345600000,\"until\":1791388800000,\"night\":\"2026-10-07\",\"bootTime\":1759800000,\"report\":\"/Users\/x/.claude/state/sleep/reports/g1/Sleep report 2026-10-07.md\",\"startedBy\":{\"sessionId\":\"s1\",\"cwd\":\"/repo\"},\"workers\":[\"s1\"],\"placeBefore\":\"home\"}", "now": 1791360000000, "boot": 1759800000, "state": "asleep" },
   { "name": "one ms before until", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791388799999, "boot": 1759800000, "state": "asleep" },
   { "name": "at until exactly", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791388800000, "boot": 1759800000, "state": "expired" },
   { "name": "expired", "text": "{\"v\":1,\"generation\":\"g1\",\"until\":1791388800000,\"bootTime\":1759800000}", "now": 1791400000000, "boot": 1759800000, "state": "expired" },

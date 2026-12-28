@@ -1,354 +1,33 @@
-"""Tests for run_session.py, the RUN harness (claude-config#1528).
-
-Each test builds a throwaway git repository whose areas.json serves a fake app: a Python process
-that writes its pid, then blocks writing to a FIFO until the ready command reads it, then waits for
-a signal. Nothing here sleeps or waits a fixed time (L290, L524): readiness is the FIFO, the end of
-a run is the supervisor's own lock, and VERIFICATION_TIME_SCALE=0 (the poll delays) and
-VERIFICATION_DEADLINE_SCALE=0 (the run deadline) make those immediate where a test needs them.
-
-Serve must stop on every path, so every way a run can end is driven here: a normal stop, a ready
-command that never succeeds, serve dying by itself, the deadline, the supervisor killed outright, the
-caller going away while the run is starting or once it is up, and a stop that hangs.
-
-No test may leave a process behind (the #3807 review). Every run a test starts is tied to the test
-process by a lifeline, every stand in that holds a supervisor waits on a lock the test process
-alone holds, and the stand ins for serve and the suite the last class starts read a pipe only the
-test writes, so each ends when the test process does, however that went. The one exception is on
-purpose: the run the last class starts with NO lifeline can be tied to nothing, and its bound is a
-shortened deadline. Where a fault cannot be had without a race, a stand in blocks the thing waited
-on; no test sleeps to give a fault time to happen.
+"""Tests for run_session.py, the RUN harness (claude-config#1528): a run started, driven and stopped,
+and each way serve, the ready command, the supervisor and the caller can end one. Built on
+run_fixture.py, whose header says how a run a test starts is made and how it always ends.
 """
 
-import contextlib
 import errno
 import fcntl
-import io
 import json
 import os
-import select
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 import unittest
-from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True  # a module beside this one is carried by the sync: leave no cache (#2919)
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import run_session  # noqa: E402
 import verification as v  # noqa: E402
+from run_fixture import (  # noqa: E402
+    HELD_FIRST, NO_SANDBOX, RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS, RunFixture, git,
+    live_members, make_pipe, running_from, stop_limit, wait_for_file, wait_gone, wait_group_empty,
+    wait_not_running,
+)
+import children  # noqa: E402
+import permissions  # noqa: E402
 
-GUIDE = """# Invoices verification guide
-
-## Roles
-An owner.
-
-## Reach
-Open /invoices.
-
-## State setup
-Seed data.
-
-## Checks
-- [C1] The list loads.
-- [C2] An invoice opens.
-- [C3] A draft sends.
-
-## Known traps
-None yet.
-"""
-
-FAKE_SERVE = r'''
-import os, signal, socket, sys
-d = os.environ["FAKE_DIR"]
-with open(os.path.join(d, "serve.pid"), "w") as f:
-    f.write(str(os.getpid()))
-signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
-held = []
-# FAKE_CONNECT: "local" reaches this machine only, by TCP over 127.0.0.1 and UDP over ::1;
-# "outside" opens a TCP connection to 192.0.2.1 (TEST-NET-1, reserved for documentation, so no
-# real host ever answers) and holds it open while serve runs.
-if os.environ.get("FAKE_CONNECT") == "local":
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(1)
-    c = socket.create_connection(srv.getsockname())
-    u = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-    u.connect(("::1", 9))
-    held += [srv, c, u]
-elif os.environ.get("FAKE_CONNECT") == "outside":
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.setblocking(False)
-    try:
-        s.connect(("192.0.2.1", 9))
-    except BlockingIOError:
-        pass
-    held.append(s)
-with open(os.path.join(d, "ready.fifo"), "w") as f:
-    f.write("ready")
-while True:
-    signal.pause()
-'''
-
-DRIVE = r'''printf '%s\n' "$@" > "$FAKE_DIR/drive-args"
-printf '%s' "$VERIFICATION_URL" > "$FAKE_DIR/drive-url"
-: > "$VERIFICATION_RECEIPT_DIR/shot.png"
-'''
-
-
-def git(repo, *args):
-    r = subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
-                        "-c", "commit.gpgsign=false"] + list(args), capture_output=True, text=True)
-    if r.returncode != 0:
-        raise AssertionError("git %s failed: %s" % (args, r.stderr))
-    return r.stdout.strip()
-
-
-def live_members(pgid):
-    """Pids in the process group that are not zombies, read straight from ps."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,stat="], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise AssertionError("ps failed: " + out.stderr)
-    live = []
-    for line in out.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 3 and parts[1] == str(pgid) and not parts[2].startswith("Z"):
-            live.append(int(parts[0]))
-    return live
-
-
-def running_from(program):
-    """Pids of the processes whose command starts with `program`, read straight from ps."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise AssertionError("ps failed: " + out.stderr)
-    found = []
-    for line in out.stdout.splitlines():
-        pid, _, command = line.strip().partition(" ")
-        if command.strip().startswith(program):
-            found.append(int(pid))
-    return found
-
-
-def wait_not_running(program, limit_s=20):
-    """Wait on the condition, no process running from `program`, and return those still there at the limit."""
-    deadline = time.monotonic() + limit_s
-    while True:
-        found = running_from(program)
-        if not found or time.monotonic() >= deadline:
-            return found
-        time.sleep(0.05)
-
-
-def stop_limit(rdir):
-    """How long the product itself allows the stop of the run in `rdir`, which is what a test waits
-    for one: a shorter guess reads a correct stop on a loaded Mac as a hung one (the #3807 review)."""
-    with open(os.path.join(rdir, "areas.json")) as f:
-        return run_session.stop_wait_s(json.load(f)["timeouts"])
-
-
-def wait_for_file(path, limit_s):
-    """Wait on the condition, the file being there, and return what it holds, or None at the limit."""
-    deadline = time.monotonic() + limit_s
-    while True:
-        try:
-            with open(path) as f:
-                return f.read()
-        except FileNotFoundError:
-            if time.monotonic() >= deadline:
-                return None
-            time.sleep(0.05)
-
-
-def wait_group_empty(pgid, limit_s=30):
-    """Wait on the condition, no live member in the process group, and return those left at the limit."""
-    deadline = time.monotonic() + limit_s
-    while True:
-        left = live_members(pgid)
-        if not left or time.monotonic() >= deadline:
-            return left
-        time.sleep(0.05)
-
-
-# A stand in for a program the supervisor runs, written into a folder put first on its PATH. The
-# first call of it is HELD: it says which process it is, then waits for a lock the test holds, and
-# only then does the real program's work. The lock is released when the test lets go of it and also
-# when the test process is gone, however it went, so a held stand in can never outlive its test.
-HELD_FIRST = r'''#!%(python)s
-import fcntl, os, sys
-fake = os.environ["FAKE_DIR"]
-try:
-    os.mkdir(os.path.join(fake, "%(name)s-held"))
-except FileExistsError:
-    pass  # only the first call is held
-else:
-    said = os.path.join(fake, "%(name)s-held", "pid")
-    with open(said + ".tmp", "w") as f:
-        f.write(str(os.getpid()))
-    os.rename(said + ".tmp", said)
-    %(before)s
-    with open(os.path.join(fake, "hold.lock")) as lock:
-        fcntl.flock(lock, fcntl.LOCK_SH)
-%(then)s
-'''
-# The sandbox the monitor would run its canaries and serve under, standing in where a test must not
-# depend on what this Mac's real one reports: it drops `-f <profile>` and runs the command as it is.
-FAKE_SANDBOX = '#!/bin/sh\nshift 2\nexec "$@"\n'
-# The file a supervisor keeps beside its receipt for as long as a later `stop` may recover the run
-# by the process group numbers in the receipt, and what it holds. Written out here, not read from
-# run_session: the `stop` that reads it can be a later version than the supervisor that wrote it,
-# so the name and the words are a contract, and a test that borrowed them could not see one change.
-RECOVER_BY_RECEIPT, RECOVER_BY_RECEIPT_SAYS = "recover-by-receipt", "held\n"
-
-
-class RunFixture(unittest.TestCase):
-    """The throwaway repository and the helpers both test classes use; it holds no tests."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        base = os.path.realpath(self.tmp.name)
-        self.repo = os.path.join(base, "app")
-        self.home = os.path.join(base, "home")
-        self.fake = os.path.join(base, "fake")
-        os.makedirs(self.repo)
-        os.makedirs(self.fake)
-        os.mkfifo(os.path.join(self.fake, "ready.fifo"))
-        git(self.repo, "init", "-q")
-        self.started = []
-        self.held = None
-        # Every run a test starts is tied to this process (claude-config#3682): it holds the write
-        # end, and when it dies, killed with its whole suite included, each run's supervisor sees the
-        # pipe end and stops its run. tearDown's stop never runs in a suite killed outright.
-        self.tie = os.pipe() if self.lifeline else None
-        # What a stop run inside this process was told about its file is this process's to remember
-        # for as long as it lives, and every test here is one process: no test starts with another's
-        # (the sixth #3807 review). Until this, only each test's own new folder kept them apart.
-        run_session.FORBIDDEN.clear()
-
-    lifeline = True
-
-    def hold(self):
-        """Take the lock every held stand in waits for. It is this process's alone, so it is let go
-        by let_go(), by tearDown, and by the system when this process is gone."""
-        self.held = os.open(os.path.join(self.fake, "hold.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-        fcntl.flock(self.held, fcntl.LOCK_EX)
-
-    def let_go(self):
-        if self.held is not None:
-            os.close(self.held)
-            self.held = None
-
-    def stand_in(self, name, text):
-        """Write an executable stand in named `name` into the folder path_first() puts on the PATH."""
-        folder = os.path.join(self.fake, "bin")
-        os.makedirs(folder, exist_ok=True)
-        path = os.path.join(folder, name)
-        with open(path, "w") as f:
-            f.write(text)
-        os.chmod(path, 0o755)
-        return path
-
-    def path_first(self):
-        return os.path.join(self.fake, "bin") + os.pathsep + os.environ.get("PATH", "")
-
-    def tearDown(self):
-        self.let_go()  # before the stops below: a supervisor a stand in holds cannot finish one
-        for rid in self.started:
-            subprocess.run(self.cli("stop", rid), capture_output=True, text=True, env=self.env())
-        if self.tie:
-            for fd in self.tie:
-                os.close(fd)
-        self.tmp.cleanup()
-
-    def commit(self, **commands):
-        cmds = {
-            "serve": "exec python3 scripts/fake_serve.py",
-            "ready": 'cat "$FAKE_DIR/ready.fifo" >/dev/null',
-            "stop": ': > "$FAKE_DIR/stop-ran"',
-            "drive": "sh scripts/drive.sh",
-            "stamp": "git rev-parse HEAD",
-        }
-        cmds.update(commands)
-        cmds = {k: c for k, c in cmds.items() if c is not None}
-        doc = {
-            "schema": "verification-areas/1",
-            "mode": "warn",
-            "url": "http://127.0.0.1:4173",
-            "commands": cmds,
-            "timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10},
-            "areas": [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md",
-                       "owns": ["src/**"]}],
-        }
-        doc.update(self.doc_over)
-        doc = {k: val for k, val in doc.items() if val is not None}  # None in doc_over removes a key
-        files = {
-            ".claude/verification/areas.json": json.dumps(doc, indent=2),
-            ".claude/verification/guides/invoices.md": GUIDE,
-            "scripts/fake_serve.py": FAKE_SERVE,
-            "scripts/drive.sh": DRIVE,
-        }
-        for rel, text in files.items():
-            p = os.path.join(self.repo, rel)
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w") as f:
-                f.write(text)
-        git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-q", "-m", "fixture")
-        return git(self.repo, "rev-parse", "HEAD")
-
-    extra_env = {}
-    doc_over = {}
-
-    def env(self, scale="1", deadline="1"):
-        env = dict(os.environ, VERIFICATION_HOME=self.home, FAKE_DIR=self.fake,
-                   VERIFICATION_TIME_SCALE=scale, VERIFICATION_DEADLINE_SCALE=deadline, **self.extra_env)
-        env.pop("VERIFICATION_LIFELINE_FD", None)
-        if self.tie:
-            env["VERIFICATION_LIFELINE_FD"] = str(self.tie[0])
-        return env
-
-    def cli(self, *args):
-        return [sys.executable, os.path.join(HERE, "run_session.py")] + list(args)
-
-    def run_cli(self, *args, scale="1", deadline="1"):
-        return subprocess.run(self.cli(*args), capture_output=True, text=True, env=self.env(scale, deadline),
-                              pass_fds=self.tie[:1] if self.tie else ())
-
-    def start(self, sha, scale="1", areas="invoices", deadline="1"):
-        r = self.run_cli("start", "--repo", self.repo, "--sha", sha, "--areas", areas, scale=scale,
-                         deadline=deadline)
-        if r.returncode == 0:
-            self.started.append(json.loads(r.stdout)["receipt_id"])
-        return r
-
-    def cut_lifeline(self):
-        """Close this process's write end of the lifeline, as its death would."""
-        os.close(self.tie[1])
-        self.tie = self.tie[:1]
-
-    def receipt(self, rid):
-        with open(os.path.join(self.home, "receipts", rid, "receipt.json")) as f:
-            return json.load(f)
-
-    def only_receipt_id(self):
-        ids = os.listdir(os.path.join(self.home, "receipts"))
-        self.assertEqual(len(ids), 1, ids)
-        return ids[0]
-
-    def assert_fully_stopped(self, rec, stopped_by):
-        self.assertEqual(rec["stopped_by"], stopped_by, rec)
-        self.assertTrue(rec["stopped_at"])
-        self.assertEqual(live_members(rec["serve_pgid"]), [], "serve survived")
-        self.assertFalse(os.path.exists(rec["worktree"]), "worktree left behind")
-        self.assertTrue(rec["worktree_removed"])
-        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")), "project stop never ran")
-        listed = git(self.repo, "worktree", "list", "--porcelain")
-        self.assertNotIn(rec["worktree"], listed)
+# Fails this suite when a child it started, or a stand in serve carrying its mark, outlives it.
+tearDownModule = children.end_of_suite
 
 
 class RunSessionTests(RunFixture):
@@ -372,10 +51,10 @@ class RunSessionTests(RunFixture):
         self.assertTrue(live_members(rec["serve_pgid"]))
         rdir = os.path.join(self.home, "receipts", rid)
         self.assertTrue(os.path.exists(os.path.join(rdir, "guides", "invoices.md")))
-        self.assertTrue(os.path.exists(os.path.join(rdir, "areas.json")))
+        self.assertTrue(os.path.exists(run_session.kept(rdir, "areas.json")))
         # While the supervisor has not begun to end its children, a later `stop` may recover the run
-        # by the numbers in the receipt, and the file beside the receipt says so.
-        with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
+        # by the numbers in the run's record, and the file in the run's own folder says so.
+        with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
             self.assertEqual(f.read(), RECOVER_BY_RECEIPT_SAYS)
 
         d = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/invoices")
@@ -395,7 +74,7 @@ class RunSessionTests(RunFixture):
         # Serve left by itself on the SIGTERM the stop sent it. A supervisor that started serve with
         # the stop signals blocked hands serve that block, and then has to kill it (the #3807 review).
         self.assertEqual(self.receipt(rid)["serve_exit"], 0, "serve did not end on the SIGTERM it was sent")
-        self.assertFalse(os.path.exists(os.path.join(rdir, RECOVER_BY_RECEIPT)),
+        self.assertFalse(os.path.exists(run_session.kept(rdir, RECOVER_BY_RECEIPT)),
                          "a supervisor that ended its own groups left them to be recovered by number")
 
         again = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/")
@@ -465,7 +144,7 @@ class RunSessionTests(RunFixture):
             cases.append((plain.fileno(), "not the read end of a pipe"))
             for fd, said in cases:
                 env = dict(self.env(), VERIFICATION_LIFELINE_FD=str(fd))
-                r = subprocess.run(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
+                r = subprocess.run(self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
                                    capture_output=True, text=True, env=env,
                                    pass_fds=(fd,) if isinstance(fd, int) and fd != 999 else ())
                 self.assertEqual(r.returncode, 4, (fd, r.stderr))
@@ -489,27 +168,27 @@ class RunSessionTests(RunFixture):
         self.assertEqual(s.returncode, 0, s.stderr)
         self.assert_fully_stopped(self.receipt(rid), "stop")
 
-    @unittest.skipIf(sys.platform != "darwin", "UNMEASURED, not passed: the monitor whose start holds the"
-                     " supervisor here only starts on macOS")
     def test_a_caller_that_goes_while_the_run_is_starting_is_acted_on_once_serve_is_recorded(self):
+        if NO_SANDBOX:
+            self.skipTest("UNMEASURED, not passed: %s" % NO_SANDBOX)
         # The supervisor is held inside the egress monitor's start, before serve exists, by a report
         # stream that says nothing until the test lets it go. A stop acted on there would interrupt
         # the start of a child, which leaves that child running with nothing recorded to stop it by
         # (the #3807 review). So the stop must wait until serve's pid and group are in the receipt.
+        # Let go, the stand in becomes the real report stream: a monitor that could not start would
+        # serve nothing on this Mac, and the order of serve's start and the stop would go unseen.
         self.stand_in("log", HELD_FIRST % {
-            "python": sys.executable, "name": "log", "then": "",
-            "before": 'print("Filtering the log data using the fake predicate", flush=True)'})
+            "python": sys.executable, "name": "log", "before": "pass",
+            "then": 'os.execv("/usr/bin/log", ["log"] + sys.argv[1:])'})
         self.hold()
-        self.extra_env = {"VERIFICATION_EGRESS_LOG": os.path.join(self.fake, "bin", "log"),
-                          "VERIFICATION_EGRESS_SANDBOX": self.stand_in("sandbox-exec", FAKE_SANDBOX)}
+        self.extra_env = {"VERIFICATION_EGRESS_LOG": os.path.join(self.fake, "bin", "log")}
         # egress_s is how long the monitor waits on that stream by itself: long, so only the test ends the hold.
         self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
                                       "egress_s": 120}}
         sha = self.commit()
-        starting = subprocess.Popen(self.cli("start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"),
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
-                                    pass_fds=self.tie[:1])
-        self.addCleanup(starting.communicate)
+        children.start(self, self.cli("start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env(),
+                       pass_fds=self.tie[:1])
         self.assertTrue(wait_for_file(os.path.join(self.fake, "log-held", "pid"), 120),
                         "the supervisor never started its report stream")
         rid = self.only_receipt_id()
@@ -517,21 +196,22 @@ class RunSessionTests(RunFixture):
         rdir = os.path.join(self.home, "receipts", rid)
         self.assertIsNone(self.receipt(rid)["serve_pid"], "serve was started before the monitor was")
         self.cut_lifeline()
-        self.assertEqual(wait_for_file(os.path.join(rdir, "stop-reason"), 120), "caller_gone",
+        self.assertEqual(wait_for_file(run_session.kept(rdir, "stop-reason"), 120), "caller_gone",
                          "the supervisor never saw its caller go")
-        self.let_go()  # the stream ends, the monitor gives up, and the supervisor goes on to start serve
+        self.let_go()  # the stream reports, the monitor goes live, and the supervisor goes on to start serve
         try:
-            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
+            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir) + 120)
         except v.VerificationError as e:
             self.fail("a stop asked for during the start was never acted on: %s" % e)
         rec = self.receipt(rid)
+        self.assertTrue(rec["egress_sandbox"], "the monitor never went live: the stop interrupted its start, or it"
+                        " could not start and nothing here shows when serve was started: %s" % rec)
         self.assertIsNotNone(rec["serve_pid"], "the stop was acted on before serve's pid and group were"
                              " recorded, so it interrupted the supervisor while it was starting: %s" % rec)
         self.assertEqual(rec["serve_pgid"], rec["serve_pid"])
         self.assertEqual(rec["stopped_by"], "caller_gone", rec)
         self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve outlived the stop")
         self.assertTrue(rec["worktree_removed"], rec)
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
 
     def test_a_second_stop_signal_does_not_interrupt_the_stop_already_under_way(self):
         # The supervisor is held at the first thing a stop signal makes it do, reading why it was
@@ -543,8 +223,8 @@ class RunSessionTests(RunFixture):
         rid = json.loads(r.stdout)["receipt_id"]
         rdir = os.path.join(self.home, "receipts", rid)
         rec = self.receipt(rid)
-        fifo = os.path.join(rdir, "stop-reason")
-        os.mkfifo(fifo)
+        # Unheld: nobody may be at it before the supervisor, whose arrival the wait below reads.
+        fifo = make_pipe("--unheld", run_session.kept(rdir, "stop-reason"))
         try:
             run_session.request_stop(rdir, "stop")
             # Wait on the condition, the supervisor having the reason open to read: only then can
@@ -581,11 +261,9 @@ class RunSessionTests(RunFixture):
             self.assertNotIn("Traceback", f.read(), "the second signal broke out of the stop")
 
     def test_a_stop_that_hung_is_cut_off_once_the_caller_is_gone(self):
-        # The state process 77733 was left in on 2026-11-26 (claude-config#3820): a stop was asked
-        # for, the supervisor began it and never finished. Here the stop hangs because the first ps
-        # the supervisor runs, to see whether serve's group is empty, is held by this test.
-        self.stand_in("ps", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
-                                          "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        held = self.stand_in("ps-of-groups", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
+                                                           "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        self.stand_in("ps", '#!/bin/sh\ncase "$*" in *pgid=*) exec "%s" "$@" ;; esac\nexec /bin/ps "$@"\n' % held)
         self.hold()
         # The scale makes a supervisor whose caller is gone give the stop no time at all before it
         # cuts the run off: this stop can never finish, so nothing is lost by not waiting for it.
@@ -622,14 +300,14 @@ class RunSessionTests(RunFixture):
         # The supervisor is gone, and so is the ps it was waiting on, which was in no recorded group
         # but in the supervisor's own.
         self.assertEqual(wait_gone([rec["supervisor_pid"], int(held)]), [], "left behind by the cut off")
-        self.assertFalse(os.path.exists(os.path.join(rdir, "egress-beat")), "the beat program's copy was left")
+        self.assertFalse(os.path.exists(self.beat_program(rid)), "the beat program's copy was left")
 
     def test_stop_recovers_when_the_supervisor_was_killed_outright(self):
         r = self.start(self.commit())
         self.assertEqual(r.returncode, 0, r.stderr)
         rid = json.loads(r.stdout)["receipt_id"]
         rec = self.receipt(rid)
-        beat_program = os.path.join(self.home, "receipts", rid, "egress-beat")
+        beat_program = self.beat_program(rid)
         if rec.get("egress_sandbox"):  # the monitor started, so its beat program is running from its copy
             self.assertTrue(os.path.exists(beat_program), "the monitor made no beat program")
             self.assertTrue(running_from(beat_program), "the beat program is not running")
@@ -641,7 +319,7 @@ class RunSessionTests(RunFixture):
         self.assertTrue(live_members(rec["serve_pgid"]), "serve should outlive its supervisor")
         # Killed outright, the supervisor never began to end its groups, so the file that lets a
         # later `stop` recover them by number is still there, and `stop` does as it always did.
-        with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
+        with open(run_session.kept(rdir, RECOVER_BY_RECEIPT)) as f:
             self.assertEqual(f.read(), RECOVER_BY_RECEIPT_SAYS)
         s = self.run_cli("stop", rid)
         self.assertEqual(s.returncode, 0, s.stderr)
@@ -651,7 +329,7 @@ class RunSessionTests(RunFixture):
         self.assertEqual(rec["serve_survivors"], [])
         # The beat program ends by itself when its supervisor's death closes its input, and the
         # stop removes the copy it ran from (claude-config#3576).
-        self.assertFalse(os.path.exists(beat_program), "the beat program's copy was left in the receipt folder")
+        self.assertFalse(os.path.exists(beat_program), "the beat program's copy was left in the run's own folder")
         self.assertEqual(wait_not_running(beat_program), [], "the beat program outlived its supervisor")
         # The monitor died with its supervisor, so the run cannot show what it reached, and the
         # report stream it left behind is stopped by the process group it recorded.
@@ -664,7 +342,7 @@ class RunSessionTests(RunFixture):
         sha = self.commit()
         first = self.start(sha)
         self.assertEqual(first.returncode, 0, first.stderr)
-        second = self.start(sha)
+        second = self.start(sha, scale="0")
         self.assertEqual(second.returncode, 5, second.stderr)
         self.assertIn("run-busy", second.stderr)
         self.assertIn(json.loads(first.stdout)["receipt_id"], second.stderr)
@@ -706,2149 +384,484 @@ class RunSessionTests(RunFixture):
         self.assertIn("areas-missing", r.stderr)
 
 
-def sandbox_unavailable():
-    """Why this machine cannot measure egress, or None when it can (L411: detect, never assume)."""
-    if sys.platform != "darwin":
-        return "this is %s, and the monitor is macOS's sandbox-exec" % sys.platform
-    if not os.path.exists("/usr/bin/sandbox-exec"):
-        return "/usr/bin/sandbox-exec is not on this Mac"
-    r = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        return "sandbox-exec cannot apply a profile here (exit %d: %s)" % (r.returncode, r.stderr.strip()[:200])
-    return None
-
-
-NO_SANDBOX = sandbox_unavailable()
-MEASURED = unittest.skipIf(NO_SANDBOX, "UNMEASURED, not passed: %s" % NO_SANDBOX)
-# The monitor's words for a Mac that did not write every sandbox report it asked for (claude-config#3576).
-WITHHELD = "this Mac did not report every connection it was asked to report"
-WITHHELD_AFTER_S = 3  # a report arrived within 5 ms when it arrived at all (420 rounds, 2026-11-24)
-
-FAKE_LOG_SILENT = r'''#!/bin/sh
-# A report stream that starts and then never reports anything: the canary is never seen.
-echo "Filtering the log data using the fake predicate"
-exec sleep 3600
-'''
-
-
-class EgressTests(RunFixture):
-    """The egress monitor (claude-config#1571): a run's receipt says what serve and the drive helper
-    reached outside this machine, judged against areas.json's egress.allow, and the merge check in
-    block mode passes only a clean verdict. The fixtures reach 127.0.0.1 and ::1, or 192.0.2.1,
-    which is TEST-NET-1: reserved for documentation, so no real host is ever contacted."""
-
-    def run_to_receipt(self, connect, drive_connect=None, wait_for=None):
-        self.extra_env = dict(self.extra_env, FAKE_CONNECT=connect)
-        drive = None
-        if drive_connect:
-            drive = ('python3 -c "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM);'
-                     ' s.connect((\'%s\', 9))"' % drive_connect)
-        sha = self.commit(**({"drive": drive} if drive else {}))
-        r = self.start(sha)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        rid = json.loads(r.stdout)["receipt_id"]
-        d = self.run_cli("drive", rid, "--area", "invoices", "--", "open", "/invoices")
-        self.assertEqual(d.returncode, 0, d.stderr)
-        if wait_for:
-            self.wait_for_named(rid, wait_for)
-        s = self.run_cli("stop", rid)
-        self.assertEqual(s.returncode, 0, s.stderr)
-        return rid, sha, self.receipt(rid)
-
-    def wait_for_named(self, rid, address):
-        """Wait on the condition, the monitor naming the address, never a fixed time (L290).
-
-        On a Mac that withholds sandbox reports (claude-config#3576) the address may never be named.
-        There the wait ends on another condition the monitor's own log shows: a test connection it
-        made has gone WITHHELD_AFTER_S with no report. The receipt then decides what the run read;
-        nothing here waits for a reporting window to come round."""
-        path = os.path.join(self.home, "receipts", rid, "egress.jsonl")
-        deadline = time.monotonic() + 60
-        unreported_since = {}
-        while time.monotonic() < deadline:
-            try:
-                with open(path) as f:
-                    text = f.read()
-            except FileNotFoundError:
-                text = ""
-            if address in text:
-                return
-            made, reported = set(), set()
-            for line in text.splitlines():
-                try:
-                    ev = json.loads(line)
-                except ValueError:  # a line still being written
-                    continue
-                if ev.get("event") == "beat-fired":
-                    made.add(ev["beat"])
-                elif ev.get("event") == "beat":
-                    reported.add(ev["beat"])
-            now = time.monotonic()
-            for beat in made - reported:
-                unreported_since.setdefault(beat, now)
-            if any(now - since >= WITHHELD_AFTER_S for beat, since in unreported_since.items() if beat not in reported):
-                return
-            time.sleep(0.05)
-        self.fail("the monitor never named %s in %s, and its log shows no test connection unreported" % (address, path))
-
-    def withheld(self, egress):
-        """Whether this run's own receipt shows a report the monitor asked for that never arrived.
-        That is the kind of Mac the run was on, read from the run itself and never assumed (L411)."""
-        beats, canaries = egress["beats"], egress["canaries"]
-        self.assertIsNone(beats["failure"], egress)
-        # One before the first canary and one after serve was gone, at the least.
-        self.assertGreaterEqual(beats["fired"], 2, egress)
-        self.assertGreaterEqual(egress["attach"]["seen"], 1, egress)
-        if beats["reported"] < beats["fired"] or canaries["seen"] < canaries["fired"]:
-            # Said in the test's own output, so a run of the suite shows which arm each test took.
-            sys.stderr.write("[this Mac withheld %d of %d test connections and %d of %d canaries; the run read %s] "
-                             % (beats["fired"] - beats["reported"], beats["fired"],
-                                canaries["fired"] - canaries["seen"], canaries["fired"], egress["verdict"]))
-            return True
-        return False
-
-    def assert_unmeasured_because_reports_were_withheld(self, rid, sha, egress):
-        """What a run reads on a Mac that withheld a report: unmeasured, saying so, and no merge."""
-        self.assertEqual(egress["verdict"], "unmeasured", egress)
-        self.assertIn(WITHHELD, egress["why"])
-        self.assertIn("cannot be trusted", egress["why"])
-        self.assertIsNone(egress["measured_to"])
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual(out["decision"], "refuse")
-        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
-        self.assertIn(WITHHELD, out["text"])
-
-    def assert_no_beat_program_left(self, rid):
-        beat_program = os.path.join(self.home, "receipts", rid, "egress-beat")
-        self.assertFalse(os.path.exists(beat_program), "the beat program's copy was left in the receipt folder")
-        self.assertEqual(wait_not_running(beat_program), [], "the beat program outlived the run")
-
-    def assert_the_real_beat_program_ended_well(self, rid):
-        """The real ad hoc signed copy of bash, under the real sandbox, ran until its input closed
-        and exited 0, and the monitor read that. A bad ending makes a run unmeasured, so this is what
-        shows the rule does not fire on the program as it really is (L147)."""
-        with open(os.path.join(self.home, "receipts", rid, "egress.jsonl")) as f:
-            events = [json.loads(line) for line in f]
-        ended = [(e["exit"], e["early"], e["killed"]) for e in events if e["event"] == "beat-ended"]
-        self.assertEqual(ended, [(0, False, False)], events)
-
-    def merge_verdict(self, rid, sha):
-        """The merge check's judgment in block mode, over this run's real receipt, through the same
-        readers the hook uses (verification.py)."""
-        import merge_check as mc
-        import test_merge_check as tmc
-        f = tmc.Fixture(tempfile.mkdtemp(dir=self.tmp.name))
-        f.home = self.home
-        f.view["headRefOid"] = sha
-        f.pin = "required " + sha
-        f.comments = [tmc.comment(tmc.record(sha=sha, rid=rid))]
-        f.save()
-        out = mc.verdict(f.dir, home=self.home)
-        self.assertEqual(out["mode"], "block")
-        return out
-
-    # The four runs below go through the real sandbox, and what each must read depends on the Mac
-    # (claude-config#3576). Where every report the monitor asked for arrived, the run reads as it
-    # always did. Where one did not, a run in which nothing outside was SEEN reads unmeasured,
-    # never clean, and a run in which something outside was seen still reads not-clean. Which Mac
-    # this is comes from the run's own receipt, and each arm asserts in full: nothing is retried
-    # until a reporting window has gone.
-
-    @MEASURED
-    def test_a_serve_that_reaches_only_this_machine_is_clean(self):
-        rid, sha, rec = self.run_to_receipt("local")
-        egress = rec["egress"]
-        self.assertEqual(egress["destinations"], [], egress)
-        self.assertEqual(egress["allowed_hosts"], ["127.0.0.1", "localhost", "::1"])
-        self.assert_no_beat_program_left(rid)
-        self.assert_the_real_beat_program_ended_well(rid)
-        if self.withheld(egress):
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
-        self.assertEqual(egress["verdict"], "clean", egress)
-        self.assertIn("no connection", egress["why"])
-        self.assertEqual(egress["beats"]["unreported"], [], egress)
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual((out["problems"], out["decision"]), ([], "allow"))
-
-    @MEASURED
-    def test_a_serve_that_reaches_an_outside_host_is_not_clean_and_names_it(self):
-        rid, sha, rec = self.run_to_receipt("outside", wait_for="192.0.2.1")
-        egress = rec["egress"]
-        named = [d for d in egress["destinations"] if d["address"] == "192.0.2.1"]
-        if not named:
-            # Only a Mac that withheld reports may fail to name it, and then the run is never clean.
-            self.assertTrue(self.withheld(egress), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
-        self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("192.0.2.1", egress["why"])
-        self.assertEqual(len(named), 1, egress)
-        self.assertEqual((named[0]["port"], named[0]["allowed"]), (9, False))
-        self.assertGreaterEqual(named[0]["reports"], 1)
-        if self.withheld(egress):  # what was seen is never downgraded, and the gap is said beside it
-            self.assertIn(WITHHELD, egress["why"])
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual(out["decision"], "refuse")
-        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-not-clean"])
-        self.assertIn("192.0.2.1", out["text"])
-
-    @MEASURED
-    def test_an_allowed_outside_host_is_clean(self):
-        self.doc_over = {"egress": {"allow": ["192.0.2.1"]}}
-        rid, sha, rec = self.run_to_receipt("outside", wait_for="192.0.2.1")
-        egress = rec["egress"]
-        if self.withheld(egress):
-            self.assertEqual([d for d in egress["destinations"] if not d["allowed"]], [], egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
-        self.assertEqual(egress["verdict"], "clean", egress)
-        self.assertEqual([(d["address"], d["allowed"]) for d in egress["destinations"]], [("192.0.2.1", True)])
-
-    @MEASURED
-    def test_the_drive_helper_is_measured_too(self):
-        rid, sha, rec = self.run_to_receipt("local", drive_connect="192.0.2.2")
-        egress = rec["egress"]
-        if not egress["unnamed"] and not egress["destinations"]:
-            # The drive helper's connection was never reported. Main read this run clean (the
-            # failure #3576 was filed for); it is unmeasured, and only on a Mac that withheld.
-            self.assertTrue(self.withheld(egress), egress)
-            return self.assert_unmeasured_because_reports_were_withheld(rid, sha, egress)
-        self.assertEqual(egress["verdict"], "not-clean", egress)
-        self.assertIn("port 9", egress["why"])
-
-    @MEASURED
-    def test_a_beat_program_that_cannot_be_signed_leaves_unmeasured(self):
-        # Nothing then shows whether this Mac reports every connection, so nothing may read clean;
-        # serve still runs under the reporting sandbox, so a connection that is seen still counts.
-        self.extra_env = {"VERIFICATION_EGRESS_CODESIGN": "/usr/bin/false"}
-        rid, sha, rec = self.run_to_receipt("local")
-        egress = rec["egress"]
-        self.assertEqual(egress["verdict"], "unmeasured", egress)
-        self.assertIn("could not check that this Mac reports every connection", egress["why"])
-        self.assertIn("could not be signed ad hoc (/usr/bin/false exit 1", egress["why"])
-        self.assertEqual((egress["beats"]["fired"], egress["beats"]["reported"]), (0, 0), egress)
-        self.assertTrue(rec.get("egress_sandbox"), "serve must still run under the reporting sandbox")
-        self.assert_no_beat_program_left(rid)
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual(out["decision"], "refuse")
-        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
-
-    def test_a_monitor_that_cannot_start_leaves_unmeasured(self):
-        self.extra_env = {"VERIFICATION_EGRESS_LOG": "/nonexistent/log"}
-        rid, sha, rec = self.run_to_receipt("local")
-        egress = rec["egress"]
-        self.assertEqual(egress["verdict"], "unmeasured", egress)
-        self.assertTrue(egress["why"])
-        if not NO_SANDBOX:
-            self.assertIn("/nonexistent/log", egress["why"])
-        self.assertEqual(rec["stopped_by"], "stop", "a monitor that cannot start must not stop the run")
-        out = self.merge_verdict(rid, sha)
-        self.assertEqual(out["decision"], "refuse")
-        self.assertEqual(sorted({p["kind"] for p in out["problems"]}), ["egress-unmeasured"])
-
-    @MEASURED
-    def test_a_report_stream_that_never_shows_the_canary_leaves_unmeasured(self):
-        fake_log = os.path.join(self.fake, "log")
-        with open(fake_log, "w") as f:
-            f.write(FAKE_LOG_SILENT)
-        os.chmod(fake_log, 0o755)
-        self.extra_env = {"VERIFICATION_EGRESS_LOG": fake_log}
-        self.doc_over = {"timeouts": {"ready_s": 20, "ready_interval_s": 1, "max_run_s": 3600, "stop_s": 10,
-                                      "egress_s": 2}}
-        rid, sha, rec = self.run_to_receipt("local")
-        egress = rec["egress"]
-        self.assertEqual(egress["verdict"], "unmeasured", egress)
-        self.assertIn("canary", egress["why"])
-        self.assertIsNone(rec.get("egress_sandbox"), "serve must not run under a profile nothing reads")
-        if rec.get("egress_monitor_pgid"):
-            self.assertEqual(live_members(rec["egress_monitor_pgid"]), [])
-
-
-# The real functions, taken before any test patches them, so an injected failure can let every
-# other call through untouched.
-REAL_GIT = run_session.git
-REAL_UPDATE_RECEIPT = run_session.update_receipt
-REAL_DUMP = json.dump
-REAL_POPEN = subprocess.Popen
-REAL_MAKEDIRS = os.makedirs
-
-DISK_FULL = OSError(errno.ENOSPC, "No space left on device")
-
-
-def fail_initial_receipt(rdir, **fields):
-    if "schema" in fields:
-        raise OSError(errno.ENOSPC, "No space left on device")
-    return REAL_UPDATE_RECEIPT(rdir, **fields)
-
-
-def fail_after_worktree_add(repo, *args, check=True):
-    r = REAL_GIT(repo, *args, check=check)
-    if args[:2] == ("worktree", "add"):
-        raise OSError(errno.EIO, "Input/output error")
-    return r
-
-
-def fail_areas_copy(obj, f, *args, **kwargs):
-    if getattr(f, "name", "").endswith(os.sep + "areas.json"):
-        raise OSError(errno.ENOSPC, "No space left on device")
-    return REAL_DUMP(obj, f, *args, **kwargs)
-
-
-def fail_supervisor_launch(argv, *args, **kwargs):
-    if "_supervise" in argv:
-        raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
-    return REAL_POPEN(argv, *args, **kwargs)
-
-
-def fail_guides_dir(path, *args, **kwargs):
-    if path.endswith(os.sep + "guides"):
-        raise OSError(errno.ENOSPC, "No space left on device")
-    return REAL_MAKEDIRS(path, *args, **kwargs)
-
-
-NATIVE_AREAS = [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md", "owns": ["src/**"],
-                 "screens": [{"name": "list", "test": "AppHostedTests/VerificationScreens",
-                              "frame": "invoice-list", "seed": "demo"}]}]
-
-
-class NativeRunTests(RunFixture):
-    """A project whose areas are all native runs with no url, serve or ready (claude-config#2951).
-
-    The supervisor still owns the run: it holds the project's lock, runs the egress monitor around
-    every drive call, and stops on `stop` or the deadline, running the project's stop command and
-    removing the worktree. There is simply no serve process for it to start or stop.
-    """
-
-    doc_over = {"url": None, "seeds": {"demo": {"synthetic": True, "why": "made up for the fixture"}},
-                "areas": NATIVE_AREAS}
-    native = dict(serve=None, ready=None, native_shot="true")
-
-    def test_start_drive_stop_with_nothing_served(self):
-        sha = self.commit(**self.native)
-        r = self.start(sha)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
-        self.assertIsNone(out["url"])
-        rid = out["receipt_id"]
-        rec = self.receipt(rid)
-        self.assertIsNone(rec["url"])
-        self.assertIsNone(rec["serve_pid"])
-        self.assertIsNone(rec["serve_pgid"])
-        self.assertTrue(rec["supervisor_pid"])
-        self.assertTrue(rec["ready_at"])
-        self.assertEqual(rec["build_stamp"], sha)
-        self.assertIsNone(rec["stopped_at"])
-        self.assertTrue(os.path.isdir(rec["worktree"]))
-        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts", rid, "serve.log")))
-
-        # A VERIFICATION_URL inherited from the caller must not reach the helper as if it were served.
-        self.extra_env = {"VERIFICATION_URL": "http://127.0.0.1:9"}
-        d = self.run_cli("drive", rid, "--area", "invoices", "--", "screenshot-native", "x")
-        self.assertEqual(d.returncode, 0, d.stderr)
-        with open(os.path.join(self.fake, "drive-url")) as f:
-            self.assertEqual(f.read(), "")
-
-        s = self.run_cli("stop", rid)
-        self.assertEqual(s.returncode, 0, s.stderr)
-        rec = self.receipt(rid)
-        self.assertEqual(rec["stopped_by"], "stop", rec)
-        self.assertIsNone(rec["serve_exit"])
-        self.assertTrue(rec["worktree_removed"])
-        self.assertFalse(os.path.exists(rec["worktree"]))
-        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")), "project stop never ran")
-
-    def test_a_second_start_is_still_refused_while_a_native_run_is_live(self):
-        sha = self.commit(**self.native)
-        self.assertEqual(self.start(sha).returncode, 0)
-        again = self.start(sha)
-        self.assertNotEqual(again.returncode, 0)
-        self.assertIn("run-busy", again.stderr)
-
-    def test_the_deadline_still_ends_a_native_run(self):
-        self.start(self.commit(**self.native), deadline="0")
-        rid = self.only_receipt_id()
-        rdir = os.path.join(self.home, "receipts", rid)
-        run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
-        rec = self.receipt(rid)
-        self.assertEqual(rec["stopped_by"], "deadline", rec)
-        self.assertTrue(rec["worktree_removed"])
-        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")))
-
-    def test_a_native_run_ends_when_its_lifeline_is_cut(self):
-        # With nothing served the supervisor sleeps out its deadline, and the stop must still wake it.
-        r = self.start(self.commit(**self.native))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        rid = json.loads(r.stdout)["receipt_id"]
-        self.cut_lifeline()
-        rdir = os.path.join(self.home, "receipts", rid)
-        run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
-        rec = self.receipt(rid)
-        self.assertEqual(rec["stopped_by"], "caller_gone", rec)
-        self.assertTrue(rec["worktree_removed"])
-        self.assertTrue(os.path.exists(os.path.join(self.fake, "stop-ran")))
-
-    def test_a_mixed_project_without_serve_is_refused_before_anything_starts(self):
-        areas = NATIVE_AREAS + [{"name": "clients", "guide": ".claude/verification/guides/invoices.md",
-                                 "owns": ["web/**"], "screens": [{"name": "list", "path": "/clients", "seed": "demo"}]}]
-        self.doc_over = dict(self.doc_over, areas=areas)
-        r = self.start(self.commit(**self.native))
-        self.assertEqual(r.returncode, 4, r.stderr)
-        self.assertIn("areas-web-needs-serve", r.stderr)
-        self.assertIn("url, commands.serve, commands.ready", r.stderr)
-        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a refused start made a receipt")
-
-
-class StartSetupFailureTests(RunFixture):
-    """Any failure while start sets a run up runs the same cleanup as a named refusal (#1570).
-
-    start is called in process so a failure can be injected at each setup step; an injection after
-    a step lets that step's real work happen first, so the worktree is really there to be left
-    behind. Nothing here starts serve: each failure lands before the supervisor exists.
-    """
-
-    def start_in_process(self, sha, *patches):
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.dict(os.environ, self.env()))
-            for p in patches:
-                stack.enter_context(p)
-            return run_session.start(self.repo, sha, "invoices")
-
-    def worktree_of(self, rid):
-        return os.path.join(self.home, "receipts", rid, "worktree")
-
-    def assert_lock_released(self):
-        fd = os.open(run_session.repo_lock(self.home, self.repo), os.O_RDWR)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # BlockingIOError while still held
-        finally:
-            os.close(fd)
-
-    def assert_abandoned(self, stopped_by, detail_has):
-        rid = self.only_receipt_id()
-        rec = self.receipt(rid)
-        self.assertEqual(rec["stopped_by"], stopped_by, rec)
-        self.assertTrue(rec["stopped_at"], rec)
-        self.assertIn(detail_has, rec["stop_detail"])
-        wt = self.worktree_of(rid)
-        self.assertFalse(os.path.exists(wt), "worktree left behind")
-        self.assertTrue(rec["worktree_removed"], rec)
-        self.assertNotIn(wt, git(self.repo, "worktree", "list", "--porcelain"))
-        self.assert_lock_released()
-        return rec
-
-    def assert_refused(self, ctx, kind, message_has):
-        problems = ctx.exception.problems
-        self.assertEqual(problems[0][0], kind, problems)
-        self.assertIn(message_has, problems[0][1])
-        return problems
-
-    def test_a_disk_full_writing_the_first_receipt(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session, "update_receipt",
-                                                         side_effect=fail_initial_receipt))
-        self.assert_refused(ctx, "disk-full", "No space left on device")
-        self.assert_abandoned("start_error", "OSError")
-
-    def test_an_error_after_the_worktree_was_added(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session, "git", side_effect=fail_after_worktree_add))
-        self.assert_refused(ctx, "start-error", "Input/output error")
-        self.assert_abandoned("start_error", "Input/output error")
-
-    def test_a_disk_full_copying_areas_json(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.json, "dump", side_effect=fail_areas_copy))
-        self.assert_refused(ctx, "disk-full", "No space left on device")
-        self.assert_abandoned("start_error", "No space left on device")
-
-    def test_a_disk_full_copying_a_guide(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL))
-        self.assert_refused(ctx, "disk-full", "No space left on device")
-        self.assert_abandoned("start_error", "No space left on device")
-
-    def test_the_supervisor_failing_to_launch(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.subprocess, "Popen",
-                                                         side_effect=fail_supervisor_launch))
-        self.assert_refused(ctx, "start-error", "Resource temporarily unavailable")
-        self.assert_abandoned("start_error", "Resource temporarily unavailable")
-
-    def test_an_interrupt_during_setup_is_cleaned_up_and_raised_again(self):
-        sha = self.commit()
-        with self.assertRaises(KeyboardInterrupt):
-            self.start_in_process(sha, mock.patch.object(run_session.shutil, "copyfile",
-                                                         side_effect=KeyboardInterrupt()))
-        self.assert_abandoned("start_interrupted", "KeyboardInterrupt")
-
-    def test_a_named_refusal_during_setup_keeps_its_own_name(self):
-        sha = self.commit()
-        refusal = v.VerificationError(("guide-unreadable", "the guide could not be read"))
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.v, "load_guide", side_effect=refusal))
-        self.assert_refused(ctx, "guide-unreadable", "the guide could not be read")
-        self.assert_abandoned("start_failed", "the guide could not be read")
-
-    def test_a_cleanup_that_fails_is_reported_beside_the_original_error(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
-                                  mock.patch.object(run_session, "remove_worktree",
-                                                    side_effect=OSError(errno.EACCES, "Permission denied")))
-        problems = self.assert_refused(ctx, "disk-full", "No space left on device")
-        cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
-        self.assertEqual(len(cleanup), 1, problems)
-        self.assertIn("Permission denied", cleanup[0])
-        rec = self.receipt(self.only_receipt_id())
-        self.assertEqual(rec["stopped_by"], "start_error", rec)
-        self.assertFalse(rec["worktree_removed"], rec)
-        self.assertIn("Permission denied", rec["stop_detail"])
-        self.assert_lock_released()
-        shutil.rmtree(self.worktree_of(self.only_receipt_id()), ignore_errors=True)
-
-    def test_a_worktree_that_will_not_go_is_reported(self):
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha,
-                                  mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL),
-                                  mock.patch.object(run_session, "remove_worktree", return_value=False))
-        problems = self.assert_refused(ctx, "disk-full", "No space left on device")
-        cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
-        self.assertEqual(len(cleanup), 1, problems)
-        self.assertIn(self.worktree_of(self.only_receipt_id()), cleanup[0])
-        self.assert_lock_released()
-
-    def test_a_stop_that_cannot_be_recorded_is_reported(self):
-        # The receipt folder itself could not be made, so there is nowhere to record the stop: the
-        # refusal says so rather than implying the receipt holds one.
-        sha = self.commit()
-        with self.assertRaises(v.VerificationError) as ctx:
-            self.start_in_process(sha, mock.patch.object(run_session.os, "makedirs", side_effect=fail_guides_dir))
-        problems = self.assert_refused(ctx, "disk-full", "No space left on device")
-        cleanup = [m for k, m in problems if k == "start-cleanup-failed"]
-        self.assertEqual(len(cleanup), 1, problems)
-        self.assertIn("stop could not be recorded", cleanup[0])
-        self.assert_lock_released()
-
-    def test_the_cli_names_the_original_error(self):
-        sha = self.commit()
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err), \
-                mock.patch.object(run_session.shutil, "copyfile", side_effect=DISK_FULL), \
-                mock.patch.dict(os.environ, self.env()):
-            code = run_session.main(["start", "--repo", self.repo, "--sha", sha, "--areas", "invoices"])
-        self.assertEqual(code, 8, err.getvalue())
-        self.assertIn("disk-full", err.getvalue())
-        self.assertIn("No space left on device", err.getvalue())
-        self.assert_abandoned("start_error", "No space left on device")
-
-
-TIED_CHILD = ("import signal, sys\n"
-              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-              "print('up', flush=True)\n"
-              "sys.stdin.read()\n")
-IN_PROCESS_LIMIT_S = 120  # how long a stop or a cut off run inside this process is waited for: a limit, never a wait
-LEAVES_WITHIN_S = 20  # how long a supervisor that must leave is waited for to leave: a limit, never a wait
-
-
-# Serve as a project's serve command often is: a leader that ends when it is asked to, and a process
-# it started, in its group, that does not. Both read the one pipe the test writes, so both end with it.
-LEADER_WITH_STRAGGLER = ("import subprocess, sys\n"
-                         "s = subprocess.Popen([sys.executable, '-c', %r], stdin=sys.stdin, stdout=subprocess.PIPE)\n"
-                         "s.stdout.readline()\n"
-                         "print('up', flush=True)\n"
-                         "sys.stdin.read()\n" % TIED_CHILD)
-# What a command started during a cut off says of itself: which of the stop signals it was born with blocked.
-SAYS_BLOCKED = ("import signal\n"
-                "held = signal.pthread_sigmask(signal.SIG_BLOCK, [])\n"
-                "print(sorted(s.name for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) if s in held))\n")
-
-
-class Uncollectable:
-    """Stands in for serve's Popen where serve is killed and still does not go, the state the stop
-    of process 77733 was left in (claude-config#3820). It holds what the stop reads of a Popen: the
-    pid, and a returncode that stays None until something collects the process."""
-
-    def __init__(self, real):
-        self.pid = real.pid
-        self.returncode = None
-
-
-class FullDisk:
-    """Stands in for the supervisor's log on a disk with no room left: every write to it fails."""
-
-    def write(self, text):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    def flush(self):
-        pass
-
-
-class MonitorThatSaysClean:
-    """Stands in for the egress monitor: asked for its verdict, it would call the run clean."""
-
-    proc = None
-
-    def __init__(self):
-        self.asked = 0
-
-    def finish(self):
-        self.asked += 1
-        return {"verdict": "clean", "why": "nothing outside the allowed hosts was reached", "monitor": "a stand in"}
-
-
-class MonitorHoldingAStream(run_session.egress.Monitor):
-    """The real egress monitor, holding as its report stream a process the test started. Asked for
-    its verdict, it would call the run clean."""
-
-    def __init__(self, rdir, stream):
-        super().__init__(rdir, os.path.basename(rdir), [], 1)
-        self.proc, self.asked = stream, 0
-
-    def finish(self):
-        self.asked += 1
-        return {"verdict": "clean", "why": "nothing outside the allowed hosts was reached", "monitor": "a stand in"}
-
-
-class MonitorThatCannotStart(MonitorThatSaysClean):
-    """Stands in for the egress monitor on a Mac where it cannot start, as a supervisor makes one."""
-
-    def __init__(self, *args):
-        super().__init__()
-
-    def start(self):
-        return "a stand in that measures nothing"
-
-    def finish(self):
-        return {"verdict": "unmeasured", "why": "a stand in that measures nothing", "monitor": "a stand in"}
-
-
-class CutOffTests(RunFixture):
-    """A stop that cannot finish is cut off, and the receipt says so (the #3807 review).
-
-    These call the stop inside this process, on a receipt folder written here, so that the thing a
-    stop waits on can be a stand in that never comes. The processes standing in for serve and the
-    report stream each read a pipe only this process writes, so they end when it does; each is in a
-    session of its own, as the real ones are, and ignores SIGTERM. Nothing waits a fixed time.
-    """
-
-    lifeline = False
+# The line of each entry script that hands a command naming a run to that run's own copy. The
+# stand in for a later install below goes in right after it, so whatever runs past it is the new
+# install, and a script with no such line is the new install from its first line.
+HAND_OFF = "pinned.hand_off("
+# What every script of the later install does once it runs: says so, and refuses.
+INSTALLED_RAN = ("import os as _o, sys as _s; open(_o.path.join(_o.environ['FAKE_DIR'], 'installed-ran'), 'a')"
+                 ".write(' '.join(_s.argv) + '\\n'); _s.exit('a script installed after the run started ran: '"
+                 " + ' '.join(_s.argv))")
+
+
+def skill_without_tests(source, dest):
+    """Copy the skill folder at `source` to `dest` as an install lays it out, its tests left out."""
+    import shutil
+    shutil.copytree(source, dest, ignore=shutil.ignore_patterns("test*", "__pycache__"))
+
+
+def install_a_later_version(skill):
+    """Rewrite every script of the installed skill at `skill` as a config pull would install a later
+    version: each one refuses as soon as anything past its hand off runs. The hand off itself
+    (pinned.py) is kept, as every later version keeps it."""
+    scripts = os.path.join(skill, "scripts")
+    for name in sorted(os.listdir(scripts)):
+        path = os.path.join(scripts, name)
+        if not name.endswith(".py") or name == "pinned.py":
+            continue
+        with open(path) as f:
+            lines = f.read().split("\n")
+        at = [i for i, line in enumerate(lines) if HAND_OFF in line]
+        if len(at) > 1:
+            raise AssertionError("%s hands off in %d places" % (name, len(at)))
+        if at:
+            indent = lines[at[0]][:len(lines[at[0]]) - len(lines[at[0]].lstrip())]
+            lines.insert(at[0] + 1, indent + INSTALLED_RAN)
+        else:
+            lines.insert(0, INSTALLED_RAN)
+        with open(path + ".new", "w") as f:
+            f.write("\n".join(lines))
+        os.replace(path + ".new", path)
+    with open(os.path.join(skill, "kernel-log-readings.json"), "w") as f:
+        f.write("{ not what any version wrote")
+
+
+class RunKeepsItsOwnScriptsTests(RunFixture):
+    """A config pull that installs new scripts while a run is going changes nothing for that run
+    (claude-config#5419): `start` copies the skill into the run's own folder, and every later step
+    that names the run is run by that copy."""
 
     def setUp(self):
         super().setUp()
-        quiet = contextlib.redirect_stderr(io.StringIO())  # a cut off says so on stderr, the supervisor's log
-        self.said = quiet.__enter__()
-        self.addCleanup(quiet.__exit__, None, None, None)
-        # These tests run a supervisor's stop inside this process, and a supervisor that leaves ends
-        # its own process and its process group. Here leaving is a stand in that says it was asked
-        # for, so a stop that leaves where no test expected it fails that test and ends nothing.
-        self.really_leave_now, self.left_this_process = run_session.leave_now, []
-        leaving = mock.patch.object(run_session, "leave_now", lambda: self.left_this_process.append(True))
-        leaving.start()
-        self.addCleanup(leaving.stop)
-        self.addCleanup(lambda: self.assertEqual(self.left_this_process, [], "a supervisor's stop run inside this"
-                                                 " test left, which would have ended the test process"))
-
-    def child(self, program=TIED_CHILD):
-        p = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             start_new_session=True)
-        self.addCleanup(self.end_child, p)
-        self.assertEqual(p.stdout.readline(), b"up\n", "the stand in process did not start")
-        return p
-
-    def end_child(self, p):
-        if p.poll() is None:  # still this process's own child, so the pid is its and nobody else's
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-        p.stdin.close()
-        p.stdout.close()
-
-    def a_run_on_disk(self, stop_command=None, serve_command=None, recoverable=False, **over):
-        """A receipt folder as a supervisor leaves it in the middle of a run. Returns its path.
-
-        `recoverable` puts beside the receipt the file a supervisor keeps there from before it starts
-        its first child until it begins to end its children itself: the state of a run whose
-        supervisor is up, or was killed outright."""
-        rdir = os.path.join(self.home, "receipts", "20260101T000000Z-0000000-abcdef")
-        wt = os.path.join(rdir, "worktree")
-        os.makedirs(wt)
-        commands = {"stop": stop_command or 'echo ran >> "%s"' % os.path.join(self.fake, "stop-ran")}
-        if serve_command:
-            commands["serve"] = serve_command
-        with open(os.path.join(rdir, "areas.json"), "w") as f:
-            json.dump({"commands": commands, "egress": {"allow": []},
-                       "timeouts": {"stop_s": 1, "egress_s": 1, "max_run_s": 3600}}, f)
-        rec = dict(schema=v.RECEIPT_SCHEMA, receipt_id=os.path.basename(rdir), repo=self.repo, worktree=wt,
-                   stopped_at=None, stopped_by=None, stop_detail=None, serve_pid=None, serve_pgid=None,
-                   egress_monitor_pgid=None, egress={"verdict": "unmeasured", "why": run_session.EGRESS_WHY})
-        rec.update(over)
-        run_session.update_receipt(rdir, **rec)
-        if recoverable:
-            with open(os.path.join(rdir, RECOVER_BY_RECEIPT), "w") as f:
-                f.write(RECOVER_BY_RECEIPT_SAYS)
-        return rdir
-
-    def recoverable(self, rdir):
-        """Whether the file that lets a later `stop` recover the run by its recorded numbers is there, whole."""
-        try:
-            with open(os.path.join(rdir, RECOVER_BY_RECEIPT)) as f:
-                return f.read() == RECOVER_BY_RECEIPT_SAYS
-        except FileNotFoundError:
-            return False
-
-    @contextlib.contextmanager
-    def no_signal_reaches(self, *numbers):
-        """os.killpg and os.kill as stand ins, for code that may signal a number nothing holds.
-
-        Every group signal asked for is recorded and NONE is sent. A signal to one process is
-        recorded and not sent when it is for one of `numbers`; for any other pid it goes through,
-        because that is subprocess ending a command of its own that ran past its limit, a child it
-        holds. Yields the list of what was asked for."""
-        asked, kill = [], os.kill
-
-        def one(pid, sig):
-            if pid in numbers:
-                asked.append(("process", pid, signal.Signals(sig).name))
-            else:
-                kill(pid, sig)
-
-        with mock.patch.object(os, "killpg", lambda pgid, sig: asked.append(("group", pgid, signal.Signals(sig).name))), \
-                mock.patch.object(os, "kill", one):
-            yield asked
-
-    def stop_from_another_process(self, rdir, **stand_ins):
-        """`run_session.py stop <id>` as a later process runs it, inside this one so that what it
-        signals can be recorded. Returns the receipt, and what stop raised or None."""
-        raised = None
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(mock.patch.dict(os.environ, self.env()))
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-            for name, stand_in in stand_ins.items():
-                stack.enter_context(mock.patch.object(run_session, name, stand_in))
-            # A later process: it knows nothing of what a stop inside this one did.
-            stack.enter_context(mock.patch.dict(run_session.STOP_COMMAND, clear=True))
-            stack.enter_context(mock.patch.dict(run_session.LEFT, clear=True))
-            stack.enter_context(mock.patch.object(run_session, "FORBIDDEN", set()))
-            try:
-                run_session.stop(os.path.basename(rdir))
-            except v.VerificationError as e:
-                raised = e
-        return self.on_disk(rdir), raised
-
-    def on_disk(self, rdir):
-        with open(os.path.join(rdir, "receipt.json")) as f:
-            return json.load(f)
-
-    def stops_ran(self):
-        try:
-            with open(os.path.join(self.fake, "stop-ran")) as f:
-                return len(f.readlines())
-        except FileNotFoundError:
-            return 0
-
-    def test_a_killed_serve_that_cannot_be_collected_ends_the_stop_as_cut_off(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        stuck = Uncollectable(serve)
-        monitor = MonitorHoldingAStream(rdir, stream)
-        returned, waits, really = [], [], run_session.exited
-
-        def never_goes(child, limit_s):
-            # The stop's own two waits for serve to go run out at once, without sleeping, as they
-            # would in full for a serve that will not go. The cut off's wait after them is the real one.
-            waits.append(limit_s)
-            return really(child, limit_s) if len(waits) > 2 else False
-
-        # KILLED_WAIT_S is how long a killed serve is waited for. The stand in's wait runs out at
-        # once whatever the limit, so the value only has to be one the stop passes on.
-        with mock.patch.object(run_session, "KILLED_WAIT_S", 7), \
-                mock.patch.object(run_session, "exited", never_goes):
-            stop = threading.Thread(target=lambda: returned.append(
-                run_session.do_stop(rdir, "stop", proc=stuck, monitor=monitor)), daemon=True)
-            stop.start()
-            stop.join(IN_PROCESS_LIMIT_S)
-            self.assertFalse(stop.is_alive(), "the stop was still waiting, with no limit, for a killed serve it"
-                             " could not collect (it waited with limits %s)" % waits)
-        self.assertEqual(waits[:2], [1, 7], "serve gets stop_s to end, then KILLED_WAIT_S once it is killed")
-        self.assertEqual(len(returned), 1, "the stop raised instead of ending the run")
-        rec = returned[0]
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertTrue(rec["stopped_at"])
-        self.assertEqual(rec["stopped_by"], "stop", rec)
-        self.assertIn("cut off", rec["stop_detail"])
-        self.assertIn("could not be collected", rec["stop_detail"])
-        # Never a measured verdict for a run that was cut off: the monitor is not even asked.
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertIn("cut off", rec["egress"]["why"])
-        self.assertEqual(monitor.asked, 0, "the monitor was asked for a verdict on a run that was cut off")
-        # Serve and the report stream are ended as the groups of two children this process still
-        # holds uncollected, and serve is collected last, so the receipt says truthfully how it ended.
-        self.assertEqual(rec["serve_exit"], -signal.SIGKILL, rec)
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived the cut off")
-        self.assertEqual(wait_group_empty(stream.pid), [], "the report stream's group outlived the cut off")
-        self.assertEqual(rec["serve_survivors"], [])
-        self.assertEqual((rec["stop_command_exit"], self.stops_ran()), (0, 1), "the project's stop command runs once")
-        self.assertTrue(rec["worktree_removed"], rec)
-        self.assertFalse(os.path.exists(rec["worktree"]))
-
-    def test_a_cut_off_runs_the_projects_stop_command_when_the_stop_never_got_to_it(self):
-        serve = self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished", proc=serve)
-        self.assertEqual((rec["stop_command_exit"], self.stops_ran()), (0, 1))
-        self.assertEqual(rec["stopped_by"], "caller_gone", rec)
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertEqual(rec["serve_exit"], -signal.SIGKILL, rec)
-        self.assertEqual(wait_group_empty(serve.pid), [])
-        self.assertTrue(rec["worktree_removed"], rec)
-
-    def test_an_areas_copy_that_cannot_be_read_is_said_once_when_a_cut_off_follows_the_stop(self):
-        # The stop reads the run's copy of areas.json for the project's stop command, and so does
-        # the cut off that follows it. One that cannot be read was said twice in the receipt.
-        rdir = self.a_run_on_disk()
-        self.addCleanup(run_session.STOP_COMMAND.pop, rdir, None)
-        rec = self.on_disk(rdir)
-        os.unlink(os.path.join(rdir, "areas.json"))
-        first_exit, detail, _ = run_session.project_stop(rdir, rec, None)
-        again_exit, detail, _ = run_session.project_stop(rdir, rec, detail)  # as the cut off calls it
-        self.assertEqual(detail.count("areas.json copy unreadable"), 1, detail)
-        self.assertEqual((first_exit, again_exit, self.stops_ran()), (None, None, 0))
-
-    def test_a_stop_that_finishes_after_the_run_was_cut_off_does_not_rewrite_the_receipt(self):
-        cut = {"verdict": "unmeasured", "why": "the run was cut off"}
-        rdir = self.a_run_on_disk(stopped_at="2026-01-01T00:00:00Z", stopped_by="caller_gone",
-                                  stop_detail="the stop did not finish and the run was cut off", egress=cut)
-        rec = run_session.do_stop(rdir, "stop", monitor=MonitorThatSaysClean())
-        for got in (rec, self.on_disk(rdir)):
-            self.assertEqual(got["egress"], cut, "a run that was cut off was given a verdict afterwards")
-            self.assertEqual((got["stopped_by"], got["stopped_at"]), ("caller_gone", "2026-01-01T00:00:00Z"))
-
-    def test_a_cut_off_after_the_run_ended_changes_nothing_and_signals_nothing(self):
-        serve = self.child()
-        clean = {"verdict": "clean", "why": "nothing outside the allowed hosts was reached"}
-        rdir = self.a_run_on_disk(stopped_at="2026-01-01T00:00:00Z", stopped_by="stop", egress=clean,
-                                  serve_pid=serve.pid, serve_pgid=serve.pid)
-        before = self.on_disk(rdir)
-        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone", proc=serve)
-        self.assertEqual(rec, before)
-        self.assertEqual(self.on_disk(rdir), before)
-        self.assertIsNone(serve.poll(), "a run that had already ended was signalled again")
-        self.assertEqual(self.stops_ran(), 0)
-
-    def test_cutting_off_leaves_within_its_limit_even_when_the_receipt_cannot_be_written(self):
-        rdir = self.a_run_on_disk()
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
-        self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
-        left = threading.Event()
-        cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
-                               args=(rdir, "caller_gone", "its caller was gone"),
-                               kwargs={"limit_s": 0.05, "leave": left.set})
-        cut.start()
-        self.assertTrue(left.wait(IN_PROCESS_LIMIT_S), "the cut off never left though its limit had passed")
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"])
-        lock.close()
-        cut.join(IN_PROCESS_LIMIT_S)
-        self.assertFalse(cut.is_alive())
-
-    def test_a_stop_reason_that_cannot_be_written_still_stops_the_run(self):
-        # A full disk when the lifeline ends: the watcher used to die there, and the run lived on to
-        # its deadline (the #3807 review). The stop must still be asked for, and still read as
-        # caller_gone though no reason file says so.
-        rdir = self.a_run_on_disk()
-        r, w = os.pipe()
-        os.close(w)
-        self.addCleanup(os.close, r)
-        gone, finished, woken = threading.Event(), threading.Event(), []
-        finished.set()  # the stop that follows finishes at once: this test is about the asking
-        with mock.patch.object(run_session, "record_stop_reason", side_effect=DISK_FULL):
-            run_session.watch_lifeline(rdir, r, gone, finished, 60, lambda: (None, None),
-                                       wake=lambda: woken.append(True))
-        self.assertEqual(woken, [True], "the supervisor was never told to stop")
-        self.assertTrue(gone.is_set())
-        self.assertIn("No space left on device", self.said.getvalue())
-        self.assertEqual(run_session.requested_reason(rdir, "caller_gone" if gone.is_set() else "stop"), "caller_gone")
-
-    def test_a_reason_that_cannot_be_written_leaves_no_empty_reason_behind(self):
-        # An empty reason file would stand as an earlier request for ever, and read as `stop`.
-        rdir = self.a_run_on_disk()
-        with mock.patch.object(run_session.os, "write", side_effect=DISK_FULL):
-            with self.assertRaises(OSError):
-                run_session.record_stop_reason(rdir, "caller_gone")
-        self.assertFalse(os.path.exists(os.path.join(rdir, "stop-reason")), "an empty reason file was left behind")
-        self.assertEqual(run_session.requested_reason(rdir, "caller_gone"), "caller_gone")
-        self.assertTrue(run_session.record_stop_reason(rdir, "caller_gone"), "a later reason could not be recorded")
-
-    def test_a_caller_that_is_gone_waits_as_long_as_a_stop_still_getting_somewhere_can_take(self):
-        # Every wait a stop makes, each at its limit: a stop that slow is slow, not hung, and a
-        # supervisor whose caller is gone must not cut it off (the lessons review of #3807).
-        timeouts = {"stop_s": 10, "egress_s": 30}
-        longest = (10  # the project's stop command
-                   + 10 + run_session.KILLED_WAIT_S  # serve, asked to end and then killed
-                   + 10 + 10  # serve's group, asked and then killed
-                   + run_session.COLLECT_S  # serve, collected last
-                   + run_session.egress.finish_budget_s(30))  # the monitor settling
-        self.assertGreaterEqual(run_session.stop_longest_s(timeouts), longest)
-        self.assertGreater(run_session.stop_longest_s(timeouts), run_session.stop_wait_s(timeouts))
-
-    def test_a_supervisor_whose_stop_finishes_in_time_is_not_cut_off(self):
-        rdir = self.a_run_on_disk()
-        r, w = os.pipe()
-        os.close(w)
-        self.addCleanup(os.close, r)
-        gone, finished, woken, left = threading.Event(), threading.Event(), [], []
-        finished.set()
-        run_session.watch_lifeline(rdir, r, gone, finished, 0, lambda: (None, None),
-                                   wake=lambda: woken.append(True), leave=lambda: left.append(True))
-        self.assertEqual((woken, left), ([True], []))
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"], "a run whose stop had finished was cut off")
-        with open(os.path.join(rdir, "stop-reason")) as f:
-            self.assertEqual(f.read(), "caller_gone")
-
-    # -- a number is signalled only while a child this process holds pins it (the second #3807 review) --
-    #
-    # A process group's number is its leader's pid. It stays that group's for as long as the leader
-    # is this process's child and has not been collected. Once the leader is collected and the group
-    # is empty the system may give the number to any new process, so a signal sent to it then can
-    # land on a stranger. No test below really sends such a signal: where the code under test would
-    # have, os.killpg is a stand in that records the call.
-
-    def recorded_signals(self):
-        """os.killpg as a stand in that sends nothing and records what it was asked to send."""
-        asked = []
-        patch = mock.patch.object(os, "killpg", lambda pgid, sig: asked.append((pgid, signal.Signals(sig).name)))
-        patch.start()
-        self.addCleanup(patch.stop)
-        return asked
-
-    def test_a_cut_off_signals_no_number_whose_child_was_already_collected(self):
-        # The state a hung stop leaves: serve collected by the stop, the report stream collected by a
-        # monitor that could not start, both numbers in the receipt, and minutes gone by.
-        serve, stream = self.child(), self.child()
-        for p in (serve, stream):
-            os.killpg(p.pid, signal.SIGKILL)  # still this process's own uncollected child
-            p.wait()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        asked = self.recorded_signals()
-        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished",
-                                  proc=serve, monitor=MonitorHoldingAStream(rdir, stream))
-        self.assertEqual(asked, [], "the cut off signalled a number nothing held any longer: by then it can be"
-                         " the process group of something that has nothing to do with this run")
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertEqual(rec["serve_exit"], -signal.SIGKILL, rec)
-        # What it did not signal, and why, is in the receipt: nothing is left without a word.
-        self.assertIn("not signalled", rec["stop_detail"])
-        self.assertIsNone(rec["serve_survivors"], "the members of a number nothing held were read as serve's")
-
-    def test_a_cut_off_signals_no_number_it_only_read_from_the_receipt(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        asked = self.recorded_signals()
-        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished")
-        self.assertEqual(asked, [], "the cut off signalled numbers it was handed no child for")
-        self.assertIn("not signalled", rec["stop_detail"])
-        self.assertIn(str(serve.pid), rec["stop_detail"])
-        self.assertIn(str(stream.pid), rec["stop_detail"])
-
-    def test_a_cut_off_ends_the_stream_a_monitor_still_holds(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        monitor = MonitorHoldingAStream(rdir, stream)
-        rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished",
-                                  proc=serve, monitor=monitor)
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived the cut off")
-        self.assertEqual(wait_group_empty(stream.pid), [], "the report stream's group outlived the cut off")
-        self.assertEqual(rec["serve_exit"], -signal.SIGKILL, rec)
-        self.assertEqual(rec["serve_survivors"], [])
-        self.assertNotIn("not signalled", rec["stop_detail"])
-        self.assertEqual((rec["egress"]["verdict"], monitor.asked), ("unmeasured", 0))
-
-    def test_a_cut_off_does_not_list_a_process_that_is_still_dying_as_a_survivor(self):
-        # Every member of serve's group gets the same SIGKILL, and one can take a moment longer to go
-        # than the leader. Read once, right then, it was written down as having outlived the cut off.
-        serve = self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        really, reads = run_session.live_members, []
-
-        def still_dying_at_first(pgid):
-            reads.append(pgid)
-            return [4194303] if len(reads) == 1 else really(pgid)  # a pid no process can have
-
-        with mock.patch.object(run_session, "live_members", still_dying_at_first):
-            rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone", proc=serve)
-        self.assertEqual(rec["serve_survivors"], [], "a process still dying was recorded as a survivor")
-        self.assertEqual(set(reads), {serve.pid})
-
-    def test_a_stop_signals_serves_group_only_while_serve_is_still_uncollected(self):
-        # Serve's leader ends when asked and a process in its group does not. The stop must end that
-        # one too, and every signal it sends must go while the leader is still uncollected.
-        serve = self.child(LEADER_WITH_STRAGGLER)
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        really, sent = os.killpg, []
-
-        def killpg(pgid, sig):
-            held = serve.returncode is None
-            sent.append((pgid, signal.Signals(sig).name, "serve uncollected" if held else "serve COLLECTED"))
-            if held:  # a number nothing holds is never really signalled from a test: the call is only recorded
-                really(pgid, sig)
-
-        try:
-            with mock.patch.object(os, "killpg", killpg):
-                rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=MonitorThatSaysClean())
-            self.assertEqual([s for s in sent if s[2] != "serve uncollected"], [],
-                             "serve's group was signalled by a number serve no longer held")
-            self.assertEqual({s[0] for s in sent}, {serve.pid})
-            self.assertIn("SIGKILL", [s[1] for s in sent], "the process that ignores SIGTERM was never killed")
-            self.assertEqual(rec["serve_survivors"], [])
-            self.assertEqual(rec["serve_exit"], -signal.SIGTERM, rec)
-            self.assertEqual(serve.returncode, -signal.SIGTERM, "serve was not collected once its group was dealt with")
-            self.assertEqual(rec["egress"]["verdict"], "clean", "a stop that finished still asks the monitor")
-            self.assertEqual(rec["stop_detail"], None)
-        finally:
-            serve.stdin.close()  # ends whatever of the group is left, so nothing outlives this test
-            self.assertEqual(wait_group_empty(serve.pid), [], "a process of serve's group outlived the stop")
-
-    def test_seeing_that_a_child_has_gone_does_not_collect_it(self):
-        ways = [run_session.exited]
-        ways += [lambda c, s, way=way: way(c.pid, s) for way in run_session.EXIT_WATCHES if way is not None]
-        self.assertGreater(len(ways), 1, "no way of seeing a child go without collecting it was found on this machine")
-        for way in ways:
-            p = self.child()
-            self.assertFalse(way(p, 0.05), "a child that is running was seen as gone")
-            self.assertIsNone(p.returncode)
-            os.killpg(p.pid, signal.SIGKILL)  # still this process's own uncollected child
-            self.assertTrue(way(p, IN_PROCESS_LIMIT_S), "a killed child was never seen to go")
-            self.assertIsNone(p.returncode, "seeing it go collected it, and its number is then nobody's")
-            self.assertTrue(way(p, 0), "a child that had gone and was not collected was seen as running")
-            self.assertEqual(run_session.collect(p, IN_PROCESS_LIMIT_S), -signal.SIGKILL)
-            self.assertEqual(p.returncode, -signal.SIGKILL)
-            # The child is collected, so its number is nobody's: were the guard under test ever
-            # lost, a real signal here would land on whatever has the number now. A stand in.
-            with self.no_signal_reaches(p.pid) as asked:
-                self.assertIsNone(run_session.signal_own(p, signal.SIGKILL))
-            self.assertEqual(asked, [], "a collected child's number was signalled")
-
-    def test_a_child_that_no_way_can_watch_reads_as_cannot_tell_never_as_gone(self):
-        # Each way of seeing a child go can fail, the last one, ps, included. A failure must read
-        # as "cannot tell": True would say the child had gone, and an error raised out of a stop
-        # would end the supervisor in the middle of it with no ending recorded.
-        def fails(pid, limit_s):
-            raise OSError(errno.EIO, "a stand in that cannot watch anything")
-
-        p = self.child()
-        with mock.patch.object(run_session, "EXIT_WATCHES", (fails, None, fails)):
-            self.assertIsNone(run_session.exited(p, 0.05), "a child nothing could watch was read as gone, or as running")
-        self.assertIn("could not watch", self.said.getvalue())
-        self.assertIsNone(p.returncode)
-        self.assertIsNone(p.poll(), "the child is still running: nothing here had told it to go")
-
-    def test_a_stop_that_cannot_watch_serve_cuts_the_run_off_and_does_not_raise(self):
-        def fails(pid, limit_s):
-            raise OSError(errno.EIO, "a stand in that cannot watch anything")
-
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        monitor = MonitorHoldingAStream(rdir, stream)
-        with mock.patch.object(run_session, "EXIT_WATCHES", (fails, None, fails)):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor)
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual(rec["stopped_by"], "stop", rec)
-        self.assertIn("cut off", rec["stop_detail"])
-        self.assertIn("whether it had gone could not be read", rec["stop_detail"])
-        self.assertNotIn("could not be collected", rec["stop_detail"], "no wait of that length was made")
-        self.assertEqual((rec["egress"]["verdict"], monitor.asked), ("unmeasured", 0))
-        # Killed while this process still held it uncollected, and collected by the wait that needs no watch.
-        self.assertEqual(rec["serve_exit"], -signal.SIGKILL, rec)
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived the cut off")
-        self.assertEqual(wait_group_empty(stream.pid), [], "the report stream's group outlived the cut off")
-
-    def test_a_supervisor_that_cannot_watch_serve_stops_the_run_and_says_why(self):
-        # The supervisor's own wait for serve to go, the whole of an ordinary run. Read as "gone" it
-        # would record that serve exited by itself; read as "not gone" it would record a deadline
-        # that never came. It is neither: the run is stopped as a supervisor error that says so.
-        def fails(pid, limit_s):
-            raise OSError(errno.EIO, "a stand in that cannot watch anything")
-
-        self.hold()  # serve waits for this lock, which is this process's alone, so it ends when this process does
-        waits = ("import fcntl\nwith open(%r) as lock:\n    fcntl.flock(lock, fcntl.LOCK_SH)\n"
-                 % os.path.join(self.fake, "hold.lock"))
-        rdir = self.a_run_on_disk(serve_command='exec "%s" -c "%s"' % (sys.executable, waits))
-        r, w = os.pipe()
-        self.addCleanup(os.close, r)
-        for s in run_session.STOP_SIGNALS:
-            self.addCleanup(signal.signal, s, signal.getsignal(s))
-        with mock.patch.object(run_session, "EXIT_WATCHES", (fails, None, fails)), \
-                mock.patch.object(run_session.egress, "Monitor", MonitorThatCannotStart):
-            code = run_session.supervise(rdir, -1, w)
-        self.assertEqual(code, 0)
-        rec = self.on_disk(rdir)
-        self.assertEqual(rec["stopped_by"], "supervisor_error", rec)
-        self.assertIn("could not be watched", rec["stop_detail"])
-        self.assertIn("cut off", rec["stop_detail"])
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertTrue(rec["serve_pgid"])
-        self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve outlived a supervisor that could not watch it")
-        # Asked to end and then killed with no wait between, so either signal can be the one that ended it.
-        self.assertIn(rec["serve_exit"], (-signal.SIGTERM, -signal.SIGKILL), rec)
-
-    def test_nothing_is_signalled_while_something_else_is_collecting_the_child(self):
-        # The egress monitor collects its own stream, through the stream's Popen, on the main thread.
-        # A Popen collects under a lock of its own, and a signal takes that lock too, so the stream
-        # cannot be collected between the check that it is still held and the signal. This test
-        # fails on a Python whose Popen no longer has that lock: the signal would then be unguarded.
-        p = self.child()
-        lock = getattr(p, "_waitpid_lock", None)
-        self.assertIsNotNone(lock, "a Popen no longer has the lock it collects under")
-        asked = self.recorded_signals()
-        with mock.patch.object(run_session, "COLLECTING_WAIT_S", 0.01):
-            with lock:  # as a wait with no limit holds it, which may collect the child at any moment
-                self.assertIsNone(run_session.signal_own(p, signal.SIGKILL))
-        self.assertEqual(asked, [], "a child that was being collected at that moment was signalled")
-        self.assertIs(run_session.signal_own(p, signal.SIGKILL), True)
-        self.assertEqual(asked, [(p.pid, "SIGKILL")])
-
-    def test_an_ignored_sigchld_is_set_back_to_its_default_when_the_harness_starts(self):
-        # A process that has set SIGCHLD to ignored has every child collected by the system the
-        # moment it exits: nothing would hold a number. This process sets it itself here, which is
-        # the case this Mac acts on. A setting only inherited from a caller is acted on by Linux and
-        # not by this Mac (measured for the third #3807 review), so this test says nothing of that.
-        self.addCleanup(signal.signal, signal.SIGCHLD, signal.getsignal(signal.SIGCHLD))
-        signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-        with mock.patch.dict(os.environ, self.env()):
-            run_session.main(["status", "20260101T000000Z-0000000-nosuch"])
-        self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_DFL)
-        # And what the setting is for: a child that exits now stays this process's until it is collected.
-        p = self.child()
-        os.killpg(p.pid, signal.SIGKILL)  # still this process's own uncollected child
-        self.assertTrue(run_session.exited(p, IN_PROCESS_LIMIT_S))
-        self.assertEqual(run_session.collect(p, IN_PROCESS_LIMIT_S), -signal.SIGKILL,
-                         "the system collected the child behind this process")
-
-    # -- a `stop` that finds the supervisor gone signals the receipt's numbers only when the supervisor
-    #    never began to end them itself (the third #3807 review) --
-    #
-    # A supervisor that ended its own groups, or left by a cut off that ended them, leaves two numbers in the
-    # receipt that are by then nobody's. No test below sends a signal to one: os.killpg and os.kill
-    # are stand ins that record what was asked for.
-
-    def a_cut_off_that_leaves_no_ending(self, serve, stream):
-        """A supervisor whose cut off cannot write the receipt, a full disk, and so leaves with no
-        ending. Returns the receipt folder, with the two children collected as the system collects
-        them once their supervisor is gone: from here on their numbers are nobody's."""
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        left = []
-        with mock.patch.object(run_session, "update_receipt", side_effect=DISK_FULL):
-            run_session.cut_off_and_leave(rdir, "caller_gone", "its caller was gone", proc=serve,
-                                          monitor=MonitorHoldingAStream(rdir, stream),
-                                          limit_s=IN_PROCESS_LIMIT_S, leave=lambda: left.append(True))
-        self.assertEqual(left, [True])
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"], "the cut off recorded an ending on a full disk")
-        for p in (serve, stream):  # killed by the cut off while this process held them
-            self.assertEqual(p.wait(IN_PROCESS_LIMIT_S), -signal.SIGKILL)
-        return rdir
-
-    def assert_recovered_without_a_signal(self, rec, asked, serve, stream):
-        self.assertEqual(asked, [], "a later stop signalled a number from the receipt of a run whose supervisor"
-                         " had ended those groups itself or left: by then it can be another program's")
-        self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
-        self.assertTrue(rec["stopped_at"])
-        self.assertIn("not signalled", rec["stop_detail"])
-        self.assertIn(str(serve.pid), rec["stop_detail"])
-        self.assertIn(str(stream.pid), rec["stop_detail"])
-        self.assertIsNone(rec["serve_survivors"], "the members of a number nothing held were read as serve's")
-        self.assertIsNone(rec["serve_exit"])
-        self.assertTrue(rec["worktree_removed"], rec)
-
-    def assert_says_serve_unconfirmed(self, raised, serve_pgid):
-        """`stop` did not return 0: it refused by name, because serve's group was neither signalled
-        nor read, so the app may still be running (the fourth #3807 review)."""
-        self.assertIsNotNone(raised, "stop returned 0 for a run whose serve group it neither signalled nor read")
-        self.assertEqual((raised.problems[0][0], raised.code), ("serve-unconfirmed", 8), raised)
-        self.assertIn(str(serve_pgid), str(raised))
-        self.assertIn("may still be running", str(raised))
-
-    def test_a_stop_after_a_cut_off_that_left_no_ending_signals_no_number_from_the_receipt(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_cut_off_that_leaves_no_ending(serve, stream)
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-        self.assertFalse(self.recoverable(rdir), "the supervisor ended its groups and left them to be recovered by number")
-
-    def test_a_stop_after_a_cut_off_that_left_no_ending_kills_no_stranger_that_took_the_number(self):
-        # As above, and by now each number is some other program's: ps shows a process under it.
-        # That is what used to earn the number a SIGKILL after the SIGTERM.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_cut_off_that_leaves_no_ending(serve, stream)
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(
-                rdir, live_members=lambda pgid: [4194303] if pgid else [])  # a pid no process can have
-        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
-        # Refused as unconfirmed, and never as serve-survived: the stranger is not serve outliving the stop.
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-
-    def test_a_stop_after_a_supervisor_killed_outright_signals_the_receipts_groups_as_before(self):
-        # The control. A supervisor killed outright never began to end its groups, so the file beside
-        # the receipt is still there and `stop` does what it always did: SIGTERM to each recorded
-        # group, and SIGKILL to one that has not gone. The signals are recorded here, not sent.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        answers = {serve.pid: [[serve.pid], [], []], stream.pid: [[]]}  # serve's group outlives the SIGTERM
-
-        def members(pgid):
-            left = answers[pgid]
-            return left.pop(0) if len(left) > 1 else left[0]
-
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir, wait_gone=lambda pgid, limit_s: not members(pgid),
-                                                         live_members=members)
-        self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", serve.pid, "SIGKILL"),
-                                 ("group", stream.pid, "SIGTERM")])
-        self.assertIsNone(raised)
-        self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"]), ("recovered", "unmeasured"), rec)
-        self.assertEqual(rec["stop_detail"], "the supervisor was gone without stopping serve")
-        self.assertEqual(rec["serve_survivors"], [])
-
-    def test_a_stop_signals_nothing_for_a_run_with_no_such_file_beside_its_receipt(self):
-        # A run started by a version of the harness older than the file, whose supervisor was then
-        # killed outright: serve is still running, and this `stop` cannot tell that from a supervisor
-        # that ended its groups and left. It signals nothing and says so. The cost is named in the
-        # receipt: what is left of the run under those numbers may still be running.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
-        self.assertIn("may still be running", rec["stop_detail"])
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-        self.assertIsNone(serve.poll(), "serve was ended though nothing was asked for")
-
-    def test_a_file_that_is_there_but_not_whole_lets_nothing_be_recovered_by_number(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        os.truncate(os.path.join(rdir, RECOVER_BY_RECEIPT), 0)  # as a supervisor leaves it when it cannot remove it
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-
-    def test_stop_does_not_return_0_for_a_run_cut_off_without_signalling_serves_group(self):
-        # A receipt as a cut off leaves it when the supervisor no longer held serve: an ending, a
-        # serve group, and nothing read of it. `stop` on that run prints the receipt and refuses by
-        # name. No process has the number written here, and nothing is signalled: the run has ended.
-        nobody = 4194303
-        rdir = self.a_run_on_disk(stopped_at="2026-01-01T00:00:00Z", stopped_by="caller_gone", serve_pid=nobody,
-                                  serve_pgid=nobody, serve_survivors=None,
-                                  stop_detail="the stop did not finish and the run was cut off; not signalled:"
-                                              " serve's process group (%s)" % nobody)
-        with self.no_signal_reaches(nobody) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assertEqual(asked, [])
-        self.assert_says_serve_unconfirmed(raised, nobody)
-        self.assertEqual(rec["stopped_by"], "caller_gone", "a run that had ended was recorded again")
-
-    def test_stop_returns_0_for_a_native_run_recovered_without_signalling_its_report_stream(self):
-        # Nothing was served, so there is no app that may still hold a port: what is left is the
-        # harness's own report stream, which stop_detail names. That alone does not refuse the stop.
-        stream = self.child()
-        rdir = self.a_run_on_disk(egress_monitor_pgid=stream.pid)
-        with self.no_signal_reaches(stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir)
-        self.assertEqual(asked, [])
-        self.assertIsNone(raised)
-        self.assertEqual((rec["stopped_by"], rec["serve_survivors"]), ("recovered", []), rec)
-        self.assertIn("not signalled: the report stream's process group (%s)" % stream.pid, rec["stop_detail"])
-
-    def test_an_ordinary_stop_gives_up_recovery_by_number_before_its_first_signal(self):
-        # The supervisor's first act when it begins to end its children. From its first signal on,
-        # a number in the receipt can come free at any moment, so the file must already be gone.
-        # This serve ends on the SIGTERM it is sent, so no wait in the stop runs to its limit.
-        serve = self.child("import sys\nprint('up', flush=True)\nsys.stdin.read()\n")
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        really, sent = os.killpg, []
-
-        def killpg(pgid, sig):
-            sent.append((pgid, signal.Signals(sig).name, "recoverable" if self.recoverable(rdir) else "given up"))
-            if serve.returncode is None:  # still this process's own uncollected child
-                really(pgid, sig)
-
-        with mock.patch.object(os, "killpg", killpg):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=MonitorThatSaysClean())
-        self.assertTrue(sent, "the stop signalled nothing")
-        self.assertEqual([s for s in sent if s[2] != "given up"], [],
-                         "serve's group was signalled while a later stop could still recover it by number")
-        self.assertEqual(rec["stopped_by"], "stop", rec)
-        self.assertEqual(wait_group_empty(serve.pid), [])
-
-    def test_a_native_runs_stop_gives_up_recovery_by_number_before_its_monitor_ends_the_stream(self):
-        # Nothing is served, so no signal of the stop's own is sent: the monitor ends the stream.
-        rdir = self.a_run_on_disk(recoverable=True)
-        seen = []
-
-        class Monitor(MonitorThatSaysClean):
-            def finish(inner):
-                seen.append(self.recoverable(rdir))
-                return super().finish()
-
-        run_session.do_stop(rdir, "stop", monitor=Monitor())
-        self.assertEqual(seen, [False], "the monitor ended its stream while a later stop could still recover it by number")
-
-    def test_a_cut_off_that_fails_before_its_own_kill_still_ends_serve_before_it_leaves(self):
-        # The cut off fails at its very first step, reading the receipt, before the kill of its own.
-        # Leaving is then the only thing left, and the kill made on the way out the only one there is.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        unreadable = OSError(errno.EIO, "a stand in for a receipt that cannot be read")
-        left = []
-        with mock.patch.object(run_session, "read_receipt", side_effect=unreadable):
-            run_session.cut_off_and_leave(rdir, "caller_gone", "its caller was gone", proc=serve,
-                                          monitor=MonitorHoldingAStream(rdir, stream), limit_s=IN_PROCESS_LIMIT_S,
-                                          leave=lambda: left.append(self.recoverable(rdir)))
-        self.assertEqual(len(left), 1)
-        self.assertEqual(wait_group_empty(serve.pid, 5), [], "the supervisor left and serve was never ended")
-        self.assertEqual(wait_group_empty(stream.pid, 5), [], "the supervisor left and the stream was never ended")
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"])
-        self.assertEqual(left, [False], "the supervisor left with its groups still to be recovered by number")
-
-    def test_recovery_by_number_is_given_up_even_when_the_file_cannot_be_removed(self):
-        rdir = self.a_run_on_disk(recoverable=True)
-        with mock.patch.object(os, "unlink", side_effect=PermissionError(errno.EPERM, "a stand in that removes nothing")):
-            self.assertTrue(run_session.forbid_recovery(rdir))
-        self.assertFalse(run_session.recovery_allowed(rdir), "a file emptied because it could not be removed still counted")
-        self.assertFalse(self.recoverable(rdir))
-
-    def test_a_file_that_can_be_neither_removed_nor_emptied_is_said_and_not_taken_for_removed(self):
-        rdir = self.a_run_on_disk(recoverable=True)
-        with self.removal_refused():
-            self.assertFalse(run_session.forbid_recovery(rdir))
-        self.assertIn("could not be confirmed", self.said.getvalue())
-        self.assertIn("a stand in that changes nothing", self.said.getvalue())
-        self.assertTrue(run_session.recovery_allowed(rdir))
-
-    # -- a file the supervisor cannot be seen to have removed (the fourth #3807 review) --
-    #
-    # Removing the file is a call to the disk, and a disk can hang as well as refuse. The supervisor
-    # waits a few seconds for it. A removal it cannot CONFIRM in that time leaves it one thing to
-    # do: leave, having signalled and collected nothing, so that what the file says is still true of
-    # the run, and a later `stop` ends the groups by number as for a supervisor killed outright. No
-    # test below sends a signal to a group: os.killpg and os.kill are stand ins that record what
-    # was asked for, and every `leave` is a stand in too.
-
-    def short_disk_wait(self):
-        """The wait for a file operation on a supervisor's way out, shortened: these tests are about
-        what follows once it has run out. One test below holds that the real wait is there and short."""
-        return mock.patch.object(run_session, "DISK_WAIT_S", 0.05, create=True)
-
-    def never_returns(self):
-        """A stand in for a call into a disk that hangs: it does not return while the test lasts. When
-        the test is over it ends the thread it held, with nothing said."""
-        over = threading.Event()
-        self.addCleanup(over.set)
-
-        def hangs(*args, **kwargs):
-            over.wait()
-            raise SystemExit
-
-        return hangs
-
-    @contextlib.contextmanager
-    def removal(self, stand_in):
-        """os.unlink and os.truncate with `stand_in` in their place for the supervisor's file alone.
-        Any other path goes through to the real call."""
-        def only_the_file(real):
-            def call(path, *args, **kwargs):
-                if str(path).endswith(RECOVER_BY_RECEIPT):
-                    return stand_in(path, *args, **kwargs)
-                return real(path, *args, **kwargs)
-            return call
-
-        with mock.patch.object(os, "unlink", only_the_file(os.unlink)), \
-                mock.patch.object(os, "truncate", only_the_file(os.truncate)):
-            yield
-
-    def removal_never_returns(self):
-        return self.removal(self.never_returns())
-
-    def removal_refused(self):
-        def refused(*args, **kwargs):
-            raise PermissionError(errno.EPERM, "a stand in that changes nothing")
-
-        return self.removal(refused)
-
-    def stuck_in_its_stop(self):
-        """Hold the lock an ending is decided under, as a main thread stuck in its stop for good
-        does. Returns what lets go of it, which the end of the test does too."""
-        run_session.ENDING.acquire()
-        let_go = []
-
-        def release():
-            if not let_go:
-                let_go.append(True)
-                run_session.ENDING.release()
-
-        self.addCleanup(release)
-        return release
-
-    def on_a_thread(self, work, *args, **kwargs):
-        thread = threading.Thread(target=work, args=args, kwargs=kwargs, daemon=True)
-        thread.start()
-        return thread
-
-    def assert_left_with_nothing_ended(self, rdir, asked, *children):
-        self.assertEqual(asked, [], "a group was signalled by a supervisor that could not confirm its file was gone")
-        self.assertTrue(self.recoverable(rdir))
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"], "an ending was recorded, so no later stop would end the run")
-        for p in children:
-            self.assertIsNone(p.poll(), "a child was ended or collected")
-        self.assertEqual(self.stops_ran(), 0, "the project's stop command was run and the run then left to a later stop")
-        self.assertIn("leaving without ending the run", self.said.getvalue())
-
-    def test_the_cut_offs_limit_ends_the_supervisor_when_removing_the_file_never_returns(self):
-        # The state the limit is for: the main thread stuck in its stop for good, holding the lock an
-        # ending is decided under. The limit's own way out must not wait on the disk either.
-        hung, let_go, left = self.removal_never_returns(), self.stuck_in_its_stop(), threading.Event()
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        with self.short_disk_wait(), hung, self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            cut = self.on_a_thread(run_session.cut_off_and_leave, rdir, "caller_gone", "its caller was gone",
-                                   proc=serve, monitor=MonitorHoldingAStream(rdir, stream), limit_s=0.05,
-                                   leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S),
-                            "the supervisor never left: its limit waited on a removal that does not return")
-            self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
-            let_go()  # the cut off itself now runs, meets the same removal, and leaves the same way
-            cut.join(LEAVES_WITHIN_S)
-            self.assertFalse(cut.is_alive())
-            self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
-
-    def test_a_cut_off_that_cannot_confirm_the_removal_leaves_and_signals_nothing(self):
-        hung = self.removal_never_returns()
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        left = threading.Event()
-        with self.short_disk_wait(), hung, self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            cut = self.on_a_thread(run_session.cut_off_and_leave, rdir, "caller_gone", "its caller was gone",
-                                   proc=serve, monitor=MonitorHoldingAStream(rdir, stream),
-                                   limit_s=IN_PROCESS_LIMIT_S, leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the cut off waited on a removal that does not return")
-            cut.join(LEAVES_WITHIN_S)
-            self.assertFalse(cut.is_alive())
-        self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
-
-    def test_an_ordinary_stop_that_cannot_confirm_the_removal_leaves_and_signals_nothing(self):
-        hung = self.removal_never_returns()
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        monitor, left = MonitorHoldingAStream(rdir, stream), threading.Event()
-        with self.short_disk_wait(), hung, self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            stop = self.on_a_thread(run_session.do_stop, rdir, "stop", proc=serve, monitor=monitor, leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the stop waited on a removal that does not return")
-            stop.join(LEAVES_WITHIN_S)
-            self.assertFalse(stop.is_alive())
-        self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
-        self.assertEqual(monitor.asked, 0, "the monitor was asked to end its stream")
-
-    def test_a_file_that_can_be_neither_removed_nor_emptied_leaves_the_run_to_a_later_stop(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        monitor, left = MonitorHoldingAStream(rdir, stream), []
-        with self.removal_refused(), self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor, leave=lambda: left.append(True))
-        self.assertIsNone(rec, "a supervisor that left recorded something")
-        self.assertEqual((left, monitor.asked), ([True], 0))
-        self.assert_left_with_nothing_ended(rdir, asked, serve, stream)
-        # The supervisor is gone as if it had been killed outright: its groups are alive under their
-        # own numbers, and a later `stop` ends them by the receipt as it always did. Recorded here,
-        # not sent, with a stand in saying each group went.
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir, wait_gone=lambda pgid, limit_s: True,
-                                                         live_members=lambda pgid: [])
-        self.assertEqual(asked, [("group", serve.pid, "SIGTERM"), ("group", stream.pid, "SIGTERM")])
-        self.assertIsNone(raised)
-        self.assertEqual((rec["stopped_by"], rec["serve_survivors"], self.stops_ran()), ("recovered", [], 1), rec)
-
-    def test_a_supervisor_that_holds_no_child_records_its_ending_though_the_file_cannot_be_removed(self):
-        # With no child there is no number of its own to signal or collect, so nothing to leave for.
-        rdir = self.a_run_on_disk(recoverable=True)
-        left = []
-        with self.removal_refused():
-            rec = run_session.do_stop(rdir, "supervisor_error", detail="a stand in for a start that failed",
-                                      leave=lambda: left.append(True))
-        self.assertEqual(left, [])
-        self.assertEqual((rec["stopped_by"], rec["serve_survivors"]), ("supervisor_error", []), rec)
-
-    def test_a_stop_from_another_process_never_leaves_as_a_supervisor_does(self):
-        # `stop` runs in its caller's process group, and leaving kills the leaver's own group. A
-        # `stop` holds no child, so whatever the file is, it records the run and returns.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        os.mkdir(os.path.join(rdir, RECOVER_BY_RECEIPT))  # a folder of that name: neither removed nor emptied
-        left = []
-        with self.no_signal_reaches(serve.pid, stream.pid) as asked:
-            rec, raised = self.stop_from_another_process(rdir, leave_now=lambda: left.append(True))
-        self.assertEqual(left, [], "a stop from another process left as a supervisor does")
-        self.assert_recovered_without_a_signal(rec, asked, serve, stream)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-
-    def test_a_log_that_never_returns_does_not_keep_a_supervisor_that_must_leave(self):
-        # The log is a file on the same disk. The lines a leaving supervisor says are waited for no
-        # longer than the removal was.
-        hangs, left = self.never_returns(), threading.Event()
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-
-        class Log:
-            write = flush = staticmethod(hangs)
-
-        with self.short_disk_wait(), self.removal_refused(), self.no_signal_reaches(serve.pid) as asked, \
-                contextlib.redirect_stderr(Log()):
-            self.on_a_thread(run_session.do_stop, rdir, "stop", proc=serve, leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the supervisor waited on a log line that does not return")
-        self.assertEqual(asked, [])
-        self.assertTrue(self.recoverable(rdir))
-
-    def test_leaving_does_not_wait_on_a_log_that_cannot_be_flushed(self):
-        # leave_now as it is, with the two calls that end the process as stand ins. This process is
-        # told it leads no group, so no signal to a group is even asked for.
-        hangs, exits, asked = self.never_returns(), threading.Event(), self.recorded_signals()
-
-        class Log:
-            write = flush = staticmethod(hangs)
-
-        with self.short_disk_wait(), contextlib.redirect_stderr(Log()), \
-                mock.patch.object(os, "getpgrp", lambda: -1), mock.patch.object(os, "_exit", lambda code: exits.set()):
-            self.on_a_thread(self.really_leave_now)
-            self.assertTrue(exits.wait(LEAVES_WITHIN_S), "leaving waited on a log that does not flush")
-        self.assertEqual(asked, [])
-
-    def test_the_wait_for_a_file_operation_on_the_way_out_is_a_few_seconds(self):
-        self.assertGreater(run_session.DISK_WAIT_S, 0)
-        self.assertLessEqual(run_session.DISK_WAIT_S, 5)
-
-    def test_work_waited_for_within_a_limit_says_what_became_of_it(self):
-        self.assertEqual(run_session.within(LEAVES_WITHIN_S, lambda a, b: a + b, 1, 2), (True, 3))
-        done, said = run_session.within(LEAVES_WITHIN_S, os.rmdir, os.path.join(self.fake, "not-there"))
-        self.assertFalse(done)
-        self.assertIsInstance(said, FileNotFoundError)
-        self.assertEqual(run_session.within(0.05, self.never_returns()), (False, None))
-
-    def test_work_waited_for_within_a_limit_is_born_with_the_stop_signals_blocked(self):
-        # A stop signal sent from outside must land on the main thread, where the wait it interrupts
-        # is. A thread made to do a file operation must not be where it lands instead.
-        before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
-        done, held = run_session.within(LEAVES_WITHIN_S, signal.pthread_sigmask, signal.SIG_BLOCK, [])
-        self.assertTrue(done)
-        self.assertLessEqual(set(run_session.STOP_SIGNALS), set(held))
-        self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), before, "the calling thread's own mask changed")
-
-    def test_a_stop_reason_whose_write_never_returns_still_wakes_the_supervisor(self):
-        rdir = self.a_run_on_disk()
-        gone, finished, woken = threading.Event(), threading.Event(), threading.Event()
-        finished.set()  # the stop that follows finishes at once: this test is about the asking
-        with self.short_disk_wait(), mock.patch.object(run_session, "record_stop_reason", self.never_returns()):
-            watch = self.on_a_thread(run_session.watch_lifeline, rdir, self.gone_caller(), gone, finished, 60,
-                                     lambda: (None, None), wake=woken.set)
-            self.assertTrue(woken.wait(LEAVES_WITHIN_S), "the supervisor was never told to stop")
-            watch.join(LEAVES_WITHIN_S)
-            self.assertFalse(watch.is_alive())
-        self.assertIn("could not be recorded", self.said.getvalue())
-
-    def test_a_stop_reason_that_cannot_be_read_does_not_keep_a_hung_stop_from_being_cut_off(self):
-        rdir = self.a_run_on_disk()
-        gone, finished, left = threading.Event(), threading.Event(), threading.Event()
-        with self.short_disk_wait(), mock.patch.object(run_session, "requested_reason", self.never_returns()):
-            watch = self.on_a_thread(run_session.watch_lifeline, rdir, self.gone_caller(), gone, finished, 0,
-                                     lambda: (None, None), wake=lambda: None, leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the run was never cut off: the watcher waited on a read")
-            watch.join(LEAVES_WITHIN_S)
-            self.assertFalse(watch.is_alive())
-        self.assertIn("cut off", self.on_disk(rdir)["stop_detail"])
-
-    def test_a_cut_off_sets_its_limit_without_waiting_on_the_areas_copy(self):
-        # The limit is the project's stop_s and some room, and stop_s is in a file. A read of it that
-        # never returns must not be what stands between a cut off and its limit.
-        rdir = self.a_run_on_disk()
-        left = threading.Event()
-        with self.short_disk_wait(), mock.patch.object(run_session, "run_timeouts", self.never_returns()):
-            cut = self.on_a_thread(run_session.cut_off_and_leave, rdir, "caller_gone", "its caller was gone",
-                                   leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the cut off waited on a read before it had a limit")
-            cut.join(LEAVES_WITHIN_S)
-            self.assertFalse(cut.is_alive())
-        self.assertIn("cut off", self.on_disk(rdir)["stop_detail"])
-
-    # -- where in a stop the file goes, and when in a start it comes (the fourth #3807 review) --
-
-    def says_whether_the_file_was_there(self):
-        """A project's stop command that writes down whether the supervisor's file was beside the
-        receipt when it ran, and where it writes it. It runs in the worktree, one folder below."""
-        said = os.path.join(self.fake, "file-when-the-stop-command-ran")
-        return 'if test -e "../%s"; then echo there; else echo gone; fi > "%s"' % (RECOVER_BY_RECEIPT, said), said
-
-    def test_a_stop_gives_up_recovery_by_number_before_the_projects_stop_command_when_serve_had_gone(self):
-        # Serve went by itself, so its number is held by nothing but this supervisor from here on, and
-        # the project's stop command can take a minute. The file must not outlast the first of that.
-        serve = self.child()
-        os.killpg(serve.pid, signal.SIGKILL)  # still this process's own uncollected child
-        self.assertTrue(run_session.exited(serve, IN_PROCESS_LIMIT_S))
-        command, said = self.says_whether_the_file_was_there()
-        rdir = self.a_run_on_disk(recoverable=True, stop_command=command, serve_pid=serve.pid, serve_pgid=serve.pid)
-        rec = run_session.do_stop(rdir, "serve_exited", proc=serve, monitor=MonitorThatSaysClean(), by_itself=True)
-        self.assertEqual(rec["stopped_by"], "serve_exited", rec)
-        with open(said) as f:
-            self.assertEqual(f.read(), "gone\n", "the project's stop command ran while a later stop could still"
-                             " recover the run by a number nothing but this supervisor held")
-
-    def test_a_stop_gives_up_recovery_by_number_before_the_projects_stop_command(self):
-        # The project's stop command is often what ends the app, so from the moment it starts the
-        # app's number may be held by nothing but this supervisor. This serve ends on its SIGTERM.
-        serve = self.child("import sys\nprint('up', flush=True)\nsys.stdin.read()\n")
-        command, said = self.says_whether_the_file_was_there()
-        rdir = self.a_run_on_disk(recoverable=True, stop_command=command, serve_pid=serve.pid, serve_pgid=serve.pid)
-        rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=MonitorThatSaysClean())
-        self.assertEqual(rec["stopped_by"], "stop", rec)
-        with open(said) as f:
-            self.assertEqual(f.read(), "gone\n", "the project's stop command ran before the file was removed")
-
-    def test_a_stop_that_cannot_list_serves_group_still_ends_it_and_records_its_ending(self):
-        # ps fails once the stop has removed the file and signalled serve. Raised out of the stop,
-        # that left a supervisor with no ending and no file: a later `stop` would then signal
-        # nothing, and whatever was left of serve's group would run on with nothing to end it by.
-        def ps_fails(pgid):
-            v.fail("ps-failed", "ps could not list processes: a stand in")
-
-        serve = self.child()  # ignores SIGTERM, so the stop has to kill it
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        monitor = MonitorThatSaysClean()
-        with mock.patch.object(run_session, "live_members", ps_fails):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor)
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("stop", -signal.SIGKILL), rec)
-        self.assertIsNone(rec["serve_survivors"], "a group that could not be listed was recorded as empty")
-        self.assertIn("could not be read", rec["stop_detail"])
-        self.assertIn("a stand in", rec["stop_detail"])
-        self.assertEqual(monitor.asked, 1, "the stop did not go on to settle the monitor")
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived a stop that could not list it")
-        # And `stop` does not call that run stopped: nothing read what was left of serve's group.
-        rec, raised = self.stop_from_another_process(rdir)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-
-    def test_the_file_is_there_and_whole_before_the_supervisor_starts_its_first_child(self):
-        # The order everything above rests on: a child that was started before the file existed and
-        # then lost its supervisor could never be ended by a later `stop`. Seen at the two places a
-        # supervisor starts a child: its monitor's start, which is what starts the report stream, and
-        # the first process the supervisor starts itself, which is serve. This serve exits at once.
-        rdir = self.a_run_on_disk(serve_command="exit 0")
-        test, seen = self, {"monitor": [], "process": []}
-
-        class Monitor(MonitorThatCannotStart):
-            def start(inner):
-                seen["monitor"].append(test.recoverable(rdir))
-                return super().start()
-
-        class Popen(subprocess.Popen):
-            def __init__(inner, *args, **kwargs):
-                seen["process"].append(test.recoverable(rdir))
-                super().__init__(*args, **kwargs)
-
-        r, w = os.pipe()
-        self.addCleanup(os.close, r)
-        for s in run_session.STOP_SIGNALS:
-            self.addCleanup(signal.signal, s, signal.getsignal(s))
-        self.assertFalse(self.recoverable(rdir), "the file was there before any supervisor was")
-        with mock.patch.object(run_session.egress, "Monitor", Monitor), mock.patch.object(subprocess, "Popen", Popen):
-            code = run_session.supervise(rdir, -1, w)
-        self.assertEqual(code, 0)
-        self.assertEqual(seen["monitor"], [True], "the monitor was started, and with it the report stream, before the"
-                         " file was there")
-        self.assertEqual(seen["process"][:1], [True], "serve was started before the file was there")
-        rec = self.on_disk(rdir)
-        self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("serve_exited", 0), rec)
-        self.assertFalse(self.recoverable(rdir))
-        # And the supervisor read how serve ended off the handle it kept, and said it in its log.
-        self.assertIn("serve (process %s) ended with 0" % rec["serve_pid"], self.said.getvalue())
-
-    def test_a_cut_off_after_the_stop_left_survivors_says_their_group_was_not_signalled(self):
-        # The stop had dealt with serve's group, found processes that outlived its SIGKILL, collected
-        # serve and then hung. The cut off lists them and must say it did not signal them again.
-        serve = self.child()
-        os.killpg(serve.pid, signal.SIGKILL)  # still this process's own uncollected child
-        serve.wait()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        self.addCleanup(run_session.LEFT.pop, rdir, None)
-        run_session.LEFT[rdir] = [4194303]  # a pid no process can have
-        with self.no_signal_reaches(serve.pid) as asked:
-            rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished", proc=serve)
-        self.assertEqual(asked, [])
-        self.assertEqual(rec["serve_survivors"], [4194303])
-        self.assertIn("not signalled", rec["stop_detail"])
-        self.assertIn("serve's process group (%s)" % serve.pid, rec["stop_detail"])
-
-    # -- what the fifth #3807 review found --
-    #
-    # Every signal below is sent through signal_own to a child this process holds uncollected, or
-    # is recorded by a stand in and not sent.
-
-    def test_a_cut_off_ends_its_children_once_the_removal_was_confirmed_though_the_disk_then_hangs(self):
-        # The stop's first act had the system's yes: the file is gone. The disk then hangs, which is
-        # one way a stop comes to hang, and the cut off's own ask cannot be answered. The file cannot
-        # come back, so nothing but this supervisor can ever end the app: it must kill, not leave.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        self.assertTrue(run_session.forbid_recovery(rdir))
-        self.assertFalse(self.recoverable(rdir))
-        left = threading.Event()
-        with self.short_disk_wait(), self.removal_never_returns():
-            cut = self.on_a_thread(run_session.cut_off_and_leave, rdir, "caller_gone", "its caller was gone",
-                                   proc=serve, monitor=MonitorHoldingAStream(rdir, stream),
-                                   limit_s=IN_PROCESS_LIMIT_S, leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the cut off never left")
-            cut.join(LEAVES_WITHIN_S)
-            self.assertFalse(cut.is_alive())
-        self.assertEqual(wait_group_empty(serve.pid, 5), [], "the supervisor left the app running with its file"
-                         " gone, so nothing would ever end it")
-        self.assertEqual(wait_group_empty(stream.pid, 5), [], "the supervisor left the report stream running with"
-                         " its file gone")
-        rec = self.on_disk(rdir)
-        self.assertEqual((rec["stopped_by"], rec["egress"]["verdict"], rec["serve_survivors"]),
-                         ("caller_gone", "unmeasured", []), rec)
-        self.assertNotIn("leaving without ending the run", self.said.getvalue())
-
-    def test_the_cut_offs_limit_ends_its_children_once_the_removal_was_confirmed_though_the_disk_then_hangs(self):
-        # The same, with the main thread stuck in its stop for good: the limit's own way out kills.
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid,
-                                  egress_monitor_pgid=stream.pid)
-        self.assertTrue(run_session.forbid_recovery(rdir))
-        let_go, left = self.stuck_in_its_stop(), threading.Event()
-        with self.short_disk_wait(), self.removal_never_returns():
-            cut = self.on_a_thread(run_session.cut_off_and_leave, rdir, "caller_gone", "its caller was gone",
-                                   proc=serve, monitor=MonitorHoldingAStream(rdir, stream), limit_s=0.05,
-                                   leave=left.set)
-            self.assertTrue(left.wait(LEAVES_WITHIN_S), "the supervisor never left")
-            self.assertEqual(wait_group_empty(serve.pid, 5), [], "the supervisor left the app running with its file"
-                             " gone")
-            self.assertEqual(wait_group_empty(stream.pid, 5), [], "the supervisor left the report stream running")
-            self.assertIsNone(self.on_disk(rdir)["stopped_at"])
-            self.assertNotIn("leaving without ending the run", self.said.getvalue())
-            let_go()  # the cut off itself now runs to its end, so nothing of it outlives the test
-            cut.join(IN_PROCESS_LIMIT_S)
-            self.assertFalse(cut.is_alive())
-
-    def test_a_removal_is_remembered_only_until_the_file_is_made_again(self):
-        # The memory is sound because one thing alone makes the file, and that thing forgets. And
-        # because of WHEN a supervisor calls it, which the sixth review's test of the order holds.
-        rdir = self.a_run_on_disk(recoverable=True)
-        self.assertTrue(run_session.forbid_recovery(rdir))
-        run_session.allow_recovery(rdir)
-        self.assertTrue(self.recoverable(rdir))
-        with self.removal_refused():
-            self.assertFalse(run_session.forbid_recovery(rdir), "a removal confirmed before the file was made again"
-                             " was taken for a removal of the new file")
-        self.assertTrue(self.recoverable(rdir))
-
-    def unread_ways(self):
-        """The two ways a stop fails to read what is left of serve's group: a ps that ran and failed,
-        and a ps that could not be started at all, as a fork refused at the process limit is."""
-        def ps_fails(pgid):
-            v.fail("ps-failed", "ps could not list processes: a stand in")
-
-        def ps_cannot_start(pgid):
-            raise OSError(errno.EAGAIN, "a stand in for a fork that was refused")
-
-        return (("ps failed", ps_fails), ("ps could not be started", ps_cannot_start))
-
-    def test_a_stop_whose_ps_cannot_be_started_still_ends_serves_group_and_records_its_ending(self):
-        # Raised out of the stop, that left no ending with the file already gone and serve's group
-        # asked to end and never killed: a later `stop` signals nothing.
-        serve = self.child()  # ignores SIGTERM, so the stop has to kill it
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        monitor = MonitorThatSaysClean()
-        with mock.patch.object(run_session, "live_members", dict(self.unread_ways())["ps could not be started"]):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor)
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("stop", -signal.SIGKILL), rec)
-        self.assertIsNone(rec["serve_survivors"], "a group that could not be listed was recorded as empty")
-        self.assertIn("could not be read", rec["stop_detail"])
-        self.assertIn("a stand in for a fork that was refused", rec["stop_detail"])
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived a stop that could not list it")
-        rec, raised = self.stop_from_another_process(rdir)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-
-    def test_a_cut_off_whose_ps_cannot_be_started_still_records_its_ending(self):
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        with mock.patch.object(run_session, "live_members", dict(self.unread_ways())["ps could not be started"]):
-            rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished",
-                                      proc=serve)
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual((rec["stopped_by"], rec["serve_exit"]), ("caller_gone", -signal.SIGKILL), rec)
-        self.assertIsNone(rec["serve_survivors"])
-        self.assertIn("could not be read", rec["stop_detail"])
-        self.assertIn("a stand in for a fork that was refused", rec["stop_detail"])
-
-    def a_stop_that_could_not_read_serves_group_records_no_clean_verdict(self, way):
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        monitor = MonitorThatSaysClean()
-        with mock.patch.object(run_session, "live_members", dict(self.unread_ways())[way]):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor)
-        self.assertEqual(monitor.asked, 1, "the stop did not go on to settle the monitor")
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertIn("could not read what was left of serve's process group (%s)" % serve.pid, rec["egress"]["why"])
-
-    def test_a_stop_whose_ps_failed_never_records_a_clean_egress_verdict(self):
-        # On main a ps that failed in the stop left no ending, and the later `stop` wrote unmeasured,
-        # which the merge check refuses. A stop that now records its ending must not turn that run
-        # into one that reads clean: nothing listed what was left of the app.
-        self.a_stop_that_could_not_read_serves_group_records_no_clean_verdict("ps failed")
-
-    def test_a_stop_whose_ps_could_not_be_started_never_records_a_clean_egress_verdict(self):
-        self.a_stop_that_could_not_read_serves_group_records_no_clean_verdict("ps could not be started")
-
-    def test_a_stop_that_could_not_read_serves_group_keeps_a_verdict_that_is_not_clean(self):
-        # What the monitor saw is never downgraded by what the stop could not read.
-        class MonitorThatSawSomething(MonitorThatSaysClean):
-            def finish(self):
-                return {"verdict": "not-clean", "why": "a stand in that saw a connection", "monitor": "a stand in"}
-
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        with mock.patch.object(run_session, "live_members", self.unread_ways()[0][1]):
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=MonitorThatSawSomething())
-        self.assertEqual((rec["egress"]["verdict"], rec["egress"]["why"]),
-                         ("not-clean", "a stand in that saw a connection"), rec["egress"])
-
-    def test_a_cut_off_after_a_stop_that_killed_serves_group_unread_says_so(self):
-        # The stop could not list serve's group, killed it unread, collected serve and then hung. Its
-        # own words for that were never written, so the cut off's receipt has to carry them.
-        serve = self.child()
-        os.killpg(serve.pid, signal.SIGKILL)  # still this process's own uncollected child
-        serve.wait()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        self.addCleanup(run_session.LEFT.pop, rdir, None)
-        run_session.LEFT[rdir] = None
-        with self.no_signal_reaches(serve.pid) as asked:
-            rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished", proc=serve)
-        self.assertEqual(asked, [])
-        self.assertIsNone(rec["serve_survivors"])
-        self.assertIn("serve's process group (%s)" % serve.pid, rec["stop_detail"])
-        self.assertIn("without being able to list", rec["stop_detail"])
-        rec, raised = self.stop_from_another_process(rdir)
-        self.assert_says_serve_unconfirmed(raised, serve.pid)
-        self.assertIn("without being able to list", str(raised))
-
-    def test_a_supervisor_whose_only_child_was_already_collected_records_its_ending(self):
-        # The report stream of a monitor that failed its own start is collected then and kept on the
-        # monitor. A supervisor holding nothing else has no number to signal or collect, so nothing
-        # to leave for, whatever its file says.
-        serve, stream = self.child(), self.child()
-        os.killpg(stream.pid, signal.SIGKILL)  # still this process's own uncollected child
-        stream.wait()
-        self.assertTrue(run_session.holds_a_child(serve, None))
-        self.assertTrue(run_session.holds_a_child(None, MonitorHoldingAStream(self.fake, serve)))
-        self.assertFalse(run_session.holds_a_child(stream, None), "a child already collected read as held")
-        self.assertFalse(run_session.holds_a_child(None, MonitorThatSaysClean()))
-        rdir = self.a_run_on_disk(recoverable=True)  # a stream that failed its start is not in the receipt
-        monitor, left = MonitorHoldingAStream(rdir, stream), []
-        with self.removal_refused(), self.no_signal_reaches(stream.pid) as asked:
-            rec = run_session.do_stop(rdir, "stop", monitor=monitor, leave=lambda: left.append(True))
-        self.assertEqual((left, asked), ([], []), "a supervisor with no child left to hold left without an ending")
-        self.assertEqual((rec["stopped_by"], monitor.asked), ("stop", 1), rec)
-
-    # -- what the sixth #3807 review found --
-    #
-    # Every signal below is sent through signal_own to a child this process holds uncollected, or
-    # is recorded by a stand in and not sent.
-
-    def git_cannot_be_started(self):
-        """git on a system that is refusing new processes: the call itself raises, as ps does there."""
-        def refused(repo, *args, check=True):
-            raise BlockingIOError(errno.EAGAIN, "a stand in for a fork that was refused at git")
-
-        return mock.patch.object(run_session, "git", refused)
-
-    def assert_ended_with_the_worktree_left(self, rec, rdir, reason, serve):
-        self.assertEqual(rec, self.on_disk(rdir))
-        self.assertEqual((rec["stopped_by"], rec["serve_exit"], rec["worktree_removed"]),
-                         (reason, -signal.SIGKILL, False), rec)
-        self.assertIn("the worktree (%s) could not be removed" % rec["worktree"], rec["stop_detail"])
-        self.assertIn("a stand in for a fork that was refused at git", rec["stop_detail"])
-        self.assertIsNone(rec["serve_survivors"])
-        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
-        self.assertEqual(wait_group_empty(serve.pid), [], "serve's group outlived a stop that could not list it")
-
-    def test_a_stop_on_a_system_refusing_new_processes_still_records_its_ending(self):
-        # A system that refuses ps refuses the git that removes the worktree a moment later. Raised
-        # out of the stop from there, that left no ending with the file gone and serve collected.
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        with mock.patch.object(run_session, "live_members", dict(self.unread_ways())["ps could not be started"]), \
-                self.git_cannot_be_started():
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=MonitorThatSaysClean())
-        self.assert_ended_with_the_worktree_left(rec, rdir, "stop", serve)
-
-    def test_a_cut_off_on_a_system_refusing_new_processes_still_records_its_ending(self):
-        serve = self.child()
-        rdir = self.a_run_on_disk(recoverable=True, serve_pid=serve.pid, serve_pgid=serve.pid)
-        with mock.patch.object(run_session, "live_members", dict(self.unread_ways())["ps could not be started"]), \
-                self.git_cannot_be_started():
-            rec = run_session.cut_off(rdir, "caller_gone", "its caller was gone and the stop had not finished",
-                                      proc=serve)
-        self.assert_ended_with_the_worktree_left(rec, rdir, "caller_gone", serve)
-
-    def test_a_stop_that_finds_serve_already_collected_never_records_a_clean_egress_verdict(self):
-        # A cut off on the lifeline's thread collected serve and then failed before its own ending,
-        # and the stuck stop got to its own. That stop signalled nothing and read nothing of serve's
-        # group, so what it records is survivors None, and None never stands beside "clean".
-        serve = self.child()
-        os.killpg(serve.pid, signal.SIGKILL)  # still this process's own uncollected child
-        serve.wait()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid)
-        monitor = MonitorThatSaysClean()
-        with self.no_signal_reaches(serve.pid) as asked:
-            rec = run_session.do_stop(rdir, "stop", proc=serve, monitor=monitor)
-        self.assertEqual(asked, [])
-        self.assertEqual(monitor.asked, 1, "the stop did not go on to settle the monitor")
-        self.assertIsNone(rec["serve_survivors"])
-        self.assertEqual((rec["egress"]["verdict"], rec["egress"].get("measured_to")), ("unmeasured", None),
-                         rec["egress"])
-        self.assertIn("could not read what was left of serve's process group (%s)" % serve.pid, rec["egress"]["why"])
-
-    def test_the_file_is_made_before_the_one_other_thread_that_can_take_it_back_is_started(self):
-        # A removal confirmed between allow_recovery's forgetting and its write would be remembered
-        # with the file whole, and the next ask would then say yes without the disk. The lifeline's
-        # thread is the one other thread of a supervisor that asks for the removal, so the file is
-        # whole before that thread is started. Seen at the start itself, on the main thread.
-        rdir = self.a_run_on_disk(serve_command="exit 0")
-        test, seen = self, []
-
-        def lifeline(*args):
-            pass  # a stand in that watches nothing: the real one signals this process when its pipe ends
-
-        class Thread(threading.Thread):
-            def __init__(inner, *args, target=None, **kwargs):
-                inner.the_lifelines = target is lifeline
-                super().__init__(*args, target=target, **kwargs)
-
-            def start(inner):
-                if inner.the_lifelines:
-                    seen.append(test.recoverable(rdir))
-                super().start()
-
-        r, w = os.pipe()
-        self.addCleanup(os.close, r)
-        tie = os.pipe()
-        for fd in tie:
-            self.addCleanup(os.close, fd)
-        for s in run_session.STOP_SIGNALS:
-            self.addCleanup(signal.signal, s, signal.getsignal(s))
-        with mock.patch.object(run_session.egress, "Monitor", MonitorThatCannotStart), \
-                mock.patch.object(run_session, "watch_lifeline", lifeline), \
-                mock.patch.object(threading, "Thread", Thread):
-            code = run_session.supervise(rdir, -1, w, lifeline_fd=tie[0])
-        self.assertEqual(code, 0)
-        self.assertEqual(seen, [True], "the lifeline's thread was started before the file was whole")
-        self.assertEqual(self.on_disk(rdir)["stopped_by"], "serve_exited")
-
-    def test_every_test_starts_with_no_removal_remembered(self):
-        # The memory lasts as long as the process, and every test here is one process. What keeps
-        # one test's yes from the next must not be that their folders happen to differ.
-        run_session.FORBIDDEN.add(os.path.join(self.home, "a folder an earlier test was told is gone"))
-        another = RunFixture("setUp")
-        another.setUp()
-        self.addCleanup(another.tearDown)
-        self.assertEqual(run_session.FORBIDDEN, set(), "a test would start with what another was told")
-
-    # -- the rest of what the second #3807 review found --
-
-    def gone_caller(self):
-        r, w = os.pipe()
-        os.close(w)
-        self.addCleanup(os.close, r)
+        self.skill = os.path.join(os.path.dirname(self.home), "installed", "verification-guides")
+        skill_without_tests(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), self.skill)
+        self.installed = os.path.join(self.skill, "scripts")
+
+    def cli(self, *args):
+        return [sys.executable, os.path.join(self.installed, "run_session.py")] + list(args)
+
+    def installed_cli(self, script, *args, data=None):
+        return subprocess.run([sys.executable, os.path.join(self.installed, script)] + list(args),
+                              input=data, capture_output=True, text=True, errors="replace", env=self.env(),
+                              pass_fds=self.tie[:1] if self.tie else ())
+
+    def runner_transcript(self, nonce):
+        root = os.path.join(os.path.dirname(self.home), "transcripts")
+        path = os.path.join(root, "proj", "s1", "subagents", "agent-runner01.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            f.write(json.dumps({"parentUuid": None, "isSidechain": True, "agentId": "runner01", "type": "user",
+                                "message": {"role": "user", "content": "Run brief. Nonce " + nonce},
+                                "uuid": "u1"}) + "\n")
+        return root
+
+    def test_a_pull_mid_run_changes_nothing_for_the_run_already_going(self):
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        install_a_later_version(self.skill)
+
+        steps = [
+            ("drive", self.installed_cli("run_session.py", "drive", rid, "--area", "invoices", "--", "open", "/")),
+            ("status", self.installed_cli("run_session.py", "status", rid)),
+            ("shoot", self.installed_cli("screenshots.py", "shoot", rid, "--side", "head", "--areas-file",
+                                         os.path.join(self.repo, v.AREAS_PATH))),
+            ("stop", self.installed_cli("run_session.py", "stop", rid)),
+            ("receipt show", self.installed_cli("verification.py", "receipt", "show", rid)),
+        ]
+        for step, done in steps:
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step, done.stderr))
+        self.assert_fully_stopped(self.receipt(rid), "stop")
+
+        nonce = v.new_nonce()
+        self.extra_env = dict(self.extra_env, VERIFICATION_TRANSCRIPTS=self.runner_transcript(nonce))
+        body = os.path.join(self.fake, "body.md")
+        with open(body, "w") as f:
+            f.write("No done when list.\n")
+        draft = {"receipt_id": rid, "nonce": nonce, "areas": [{
+            "area": "invoices", "checks": [{"id": c, "result": "pass", "note": "seen"} for c in ("C1", "C2", "C3")],
+            "done_when": [], "screenshots": [], "guide_edits": []}]}
+        rendered = self.installed_cli("verification.py", "record", "render", "--pr-body", body, data=json.dumps(draft))
+        self.assertEqual(rendered.returncode, 0, "render: %s" % rendered.stderr)
+        self.assertIn("Receipt `%s`" % rid, rendered.stdout)
+        for check in ("C1", "C2", "C3"):
+            self.assertIn(check, rendered.stdout)
+
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the run: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
+
+    def test_the_supervisor_runs_from_the_runs_own_copy(self):
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(self.receipt(rid)["supervisor_pid"])],
+                             capture_output=True, text=True, errors="replace")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        own = os.path.join(self.home, "kept", rid, "skill", "scripts", "run_session.py")
+        self.assertIn(own + " _supervise", out.stdout)
+
+    def start_base(self, sha, head):
+        r = self.installed_cli("run_session.py", "start", "--repo", self.repo, "--sha", sha, "--base", sha, "--areas", "invoices",
+                               "--scripts-of", head)
+        if r.returncode == 0:
+            self.started.append(json.loads(r.stdout)["receipt_id"])
         return r
 
-    def test_a_log_that_cannot_be_written_does_not_stop_the_stop_being_asked_for(self):
-        # The supervisor's log is on the same disk as the receipt. With that disk full the line
-        # saying why the run is stopping used to raise, before the stop was asked for.
-        rdir = self.a_run_on_disk()
-        gone, finished, woken = threading.Event(), threading.Event(), []
-        finished.set()
-        with contextlib.redirect_stderr(FullDisk()):
-            run_session.watch_lifeline(rdir, self.gone_caller(), gone, finished, 60, lambda: (None, None),
-                                       wake=lambda: woken.append(True))
-        self.assertEqual(woken, [True], "the supervisor was never told to stop")
+    def test_a_base_run_started_after_a_pull_runs_wholly_by_the_head_runs_copy(self):
+        import pinned
+        sha = self.commit()
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head = json.loads(r.stdout)["receipt_id"]
+        stopped = self.installed_cli("run_session.py", "stop", head)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        install_a_later_version(self.skill)
 
-    def test_a_log_that_cannot_be_written_does_not_stop_a_cut_off(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        left = []
-        with contextlib.redirect_stderr(FullDisk()):
-            run_session.cut_off_and_leave(rdir, "caller_gone", "its caller was gone", proc=serve,
-                                          monitor=MonitorHoldingAStream(rdir, stream),
-                                          limit_s=IN_PROCESS_LIMIT_S, leave=lambda: left.append(True))
-        self.assertEqual(left, [True])
-        self.assertEqual(wait_group_empty(serve.pid), [], "the supervisor left and serve was never ended")
-        self.assertEqual(wait_group_empty(stream.pid), [], "the supervisor left and the stream was never ended")
-        self.assertEqual(self.on_disk(rdir)["egress"]["verdict"], "unmeasured")
-        self.assertIn("cut off", self.on_disk(rdir)["stop_detail"])
+        r = self.start_base(sha, head)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        base = json.loads(r.stdout)["receipt_id"]
+        out = subprocess.run(["ps", "-o", "command=", "-p", str(self.receipt(base)["supervisor_pid"])],
+                             capture_output=True, text=True, errors="replace")
+        self.assertIn(os.path.join(self.home, "kept", base, "skill", "scripts", "run_session.py") + " _supervise",
+                      out.stdout)
+        steps = [
+            ("drive", self.installed_cli("run_session.py", "drive", base, "--area", "invoices", "--", "open", "/")),
+            ("shoot", self.installed_cli("screenshots.py", "shoot", base, "--side", "base", "--areas-file",
+                                         os.path.join(self.repo, v.AREAS_PATH))),
+            ("status", self.installed_cli("run_session.py", "status", base)),
+            ("stop", self.installed_cli("run_session.py", "stop", base)),
+        ]
+        for step, done in steps:
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step, done.stderr))
+        self.assert_fully_stopped(self.receipt(base), "stop")
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the base run: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
 
-    def test_a_cut_off_that_cannot_write_its_ending_still_ends_serve_before_it_leaves(self):
-        serve, stream = self.child(), self.child()
-        rdir = self.a_run_on_disk(serve_pid=serve.pid, serve_pgid=serve.pid, egress_monitor_pgid=stream.pid)
-        lock = open(os.path.join(rdir, "receipt.lock"), "a")
-        self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)  # the receipt's own lock, held: the cut off cannot write its ending
-        left = threading.Event()
-        cut = threading.Thread(target=run_session.cut_off_and_leave, daemon=True,
-                               args=(rdir, "caller_gone", "its caller was gone"),
-                               kwargs={"proc": serve, "monitor": MonitorHoldingAStream(rdir, stream),
-                                       "limit_s": 0.05, "leave": left.set})
-        cut.start()
-        self.assertTrue(left.wait(IN_PROCESS_LIMIT_S), "the cut off never left though its limit had passed")
-        self.assertEqual(wait_group_empty(serve.pid, 5), [], "the supervisor left and serve was never ended")
-        self.assertEqual(wait_group_empty(stream.pid, 5), [], "the supervisor left and the stream was never ended")
-        lock.close()
-        cut.join(IN_PROCESS_LIMIT_S)
-        self.assertFalse(cut.is_alive())
+        shared, own = pinned.copy_folder(base, self.home), pinned.copy_folder(head, self.home)
+        self.assertTrue(os.path.islink(shared), "the base run made a copy of its own")
+        self.assertTrue(os.path.samefile(shared, own))
 
-    def test_what_a_cut_off_starts_from_the_lifelines_thread_is_not_born_deaf_to_a_stop(self):
-        said = os.path.join(self.fake, "blocked")
-        rdir = self.a_run_on_disk(stop_command='"%s" -c "%s" > "%s"' % (sys.executable, SAYS_BLOCKED, said))
-        gone, finished, left = threading.Event(), threading.Event(), threading.Event()
-        watch = threading.Thread(target=run_session.watch_lifeline, daemon=True,
-                                 args=(rdir, self.gone_caller(), gone, finished, 0, lambda: (None, None)),
-                                 kwargs={"wake": lambda: None, "leave": left.set})
-        # The thread is born as the supervisor makes it: with the stop signals blocked.
-        before = signal.pthread_sigmask(signal.SIG_BLOCK, run_session.STOP_SIGNALS)
-        try:
-            watch.start()
-        finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, before)
-        self.assertTrue(left.wait(IN_PROCESS_LIMIT_S), "the run was never cut off")
-        watch.join(IN_PROCESS_LIMIT_S)
-        with open(said) as f:
-            self.assertEqual(f.read().strip(), "[]", "the project's stop command was started with stop signals"
-                             " blocked, so nothing could have asked it to end")
+    def test_a_base_run_of_a_head_that_keeps_no_copy_is_refused_and_nothing_is_started(self):
+        sha = self.commit()
+        r = self.start_base(sha, HandOffTests.RID)
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("run-copy-missing", r.stderr)
+        self.assertIn(HandOffTests.RID, r.stderr)
+        # A base run started without --scripts-of keeps a copy of its own, which the screenshots
+        # step refuses beside a head with none, so the way out is a new head run.
+        self.assertIn("start the head run again", r.stderr)
+        self.assertNotIn("without --scripts-of", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
+        r = self.start_base(sha, "../" + HandOffTests.RID)
+        self.assertIn("receipt-bad-id", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
 
-    def test_a_caller_that_goes_wakes_the_supervisor_even_when_an_earlier_stop_stands(self):
-        # A `stop` typed before the supervisor had recorded its pid writes the reason and can send
-        # no signal. Nothing else would ever wake that supervisor before its run was cut off.
-        rdir = self.a_run_on_disk()
-        self.assertTrue(run_session.record_stop_reason(rdir, "stop"))
-        gone, finished, woken = threading.Event(), threading.Event(), []
-        finished.set()
-        run_session.watch_lifeline(rdir, self.gone_caller(), gone, finished, 60, lambda: (None, None),
-                                   wake=lambda: woken.append(True))
-        self.assertEqual(woken, [True], "a supervisor with an earlier stop request standing was never woken")
-        self.assertEqual(run_session.requested_reason(rdir), "stop", "the earlier reason was rewritten")
+    def test_a_base_run_of_a_head_whose_copy_lacks_the_script_is_refused_by_name(self):
+        os.makedirs(os.path.join(self.home, "kept", HandOffTests.RID, "skill", "scripts"))
+        r = self.start_base(self.commit(), HandOffTests.RID)
+        self.assertEqual(r.returncode, 8, r.stderr)
+        self.assertIn("run-copy-incomplete", r.stderr)
+        self.assertIn(HandOffTests.RID, r.stderr)
+        self.assertIn("run_session.py", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "receipts")), "a run was started")
 
-    def test_a_stop_landing_as_the_ok_pipe_closes_still_stops_the_run(self):
-        # The supervisor closes the pipe it says "ok" down. A stop acted on right as that close
-        # returned used to find the pipe still named, close it a second time, and die of that before
-        # it had stopped anything.
-        rdir = self.a_run_on_disk()
-        r, w = os.pipe()
-        self.addCleanup(os.close, r)
-        for s in run_session.STOP_SIGNALS:
-            self.addCleanup(signal.signal, s, signal.getsignal(s))
-        really, closes, null = os.close, [], os.open(os.devnull, os.O_RDONLY)
-        self.addCleanup(really, null)
+    def test_compare_after_a_pull_runs_the_base_by_the_head_runs_copy_shoots_and_stops_it(self):
+        import pinned
+        self.doc_over = {"seeds": {"demo": {"synthetic": True, "why": "made up rows"}},
+                         "areas": [{"name": "invoices", "guide": ".claude/verification/guides/invoices.md",
+                                    "owns": ["src/**"],
+                                    "screens": [{"name": "list", "path": "/invoices", "seed": "demo"}]}]}
+        shoots = "sh -c 'test \"$1\" != screenshot || printf shot > \"$VERIFICATION_RECEIPT_DIR/$5\"' drive"
+        base = self.commit(drive=shoots)
+        os.makedirs(os.path.join(self.repo, "src"))
+        with open(os.path.join(self.repo, "src", "list.txt"), "w") as f:
+            f.write("the change\n")
+        sha = self.commit(drive=shoots)
+        areas = os.path.join(self.repo, v.AREAS_PATH)
+        self.stand_in("gh", "#!/bin/sh\necho 'gh: a stand in, with no GitHub behind it' >&2\nexit 1\n")
+        self.extra_env = dict(self.extra_env, PATH=self.path_first())
 
-        def close(fd):
-            if fd != w:
-                return really(fd)
-            closes.append(fd)
-            if len(closes) > 1:  # a second close of the same number: said here, never done
-                raise OSError(errno.EBADF, "Bad file descriptor")
-            os.dup2(null, w)  # the pipe's end is closed, and the number is kept so nothing else can take it
-            self.addCleanup(really, w)
-            raise run_session.StopRequested()  # a stop signal, acted on as the close returns
+        r = self.start(sha)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        head = json.loads(r.stdout)["receipt_id"]
+        for step in (("screenshots.py", "shoot", head, "--side", "head", "--areas-file", areas),
+                     ("run_session.py", "stop", head)):
+            done = self.installed_cli(*step)
+            self.assertEqual(done.returncode, 0, "%s: %s" % (step[1], done.stderr))
+        install_a_later_version(self.skill)
 
-        with mock.patch.object(os, "close", close), \
-                mock.patch.object(run_session.egress, "Monitor", MonitorThatCannotStart):
-            code = run_session.supervise(rdir, -1, w)
-        self.assertEqual(closes, [w], "the ok pipe was closed twice")
-        self.assertEqual(code, 0)
-        rec = self.on_disk(rdir)
-        self.assertEqual((rec["stopped_by"], rec["worktree_removed"]), ("stop", True), rec)
-        self.assertEqual(os.read(r, 16), b"ok\n")
-        self.assertEqual(os.read(r, 16), b"", "the ok pipe was left open")
+        how = ("--areas-file", areas, "--repo", "o/r", "--pr", "7")
+        r = self.installed_cli("run_session.py", "compare", head, "--base", base, *how)
+        runs = sorted(os.listdir(os.path.join(self.home, "receipts")))
+        self.started.extend(rid for rid in runs if rid != head)
+        self.assertEqual(len(runs), 2, runs)
+        rid = [one for one in runs if one != head][0]
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("verification: screenshots-body-unreadable:", r.stderr)
+        self.assertIn("verification: base-run-kept:", r.stderr)
+        self.assertIn("run_session.py compare %s --base-receipt %s --areas-file %s --repo o/r --pr 7"
+                      % (head, rid, areas), r.stderr)
 
+        ran = self.receipt(rid)
+        self.assertEqual(ran["head_sha"], base)
+        self.assert_fully_stopped(ran, "stop")
+        self.assertTrue(os.path.islink(pinned.copy_folder(rid, self.home)), "the base run made a copy of its own")
+        self.assertTrue(os.path.samefile(pinned.copy_folder(rid, self.home), pinned.copy_folder(head, self.home)))
+        shots = [s["name"] for s in run_session.shots.required_shots(v.load_areas(areas), ["invoices"])
+                 if s["side"] == "base"]
+        self.assertTrue(shots)
+        for name in shots:
+            self.assertTrue(os.path.isfile(os.path.join(self.home, "receipts", rid, name)), name)
 
-# A test suite, as payload/hooks/test-skill-python-tests.sh runs one: this process builds the
-# fixture the tests above use, starts runs through it exactly as they do, says what it started, and
-# then waits to be killed. argv: the scripts folder, then one word for each run it is to hold, "tied"
-# (the fixture's lifeline in place, as every test above has it) or "untied" (no lifeline, as every
-# real run Dan's sessions start has it).
-#
-# It is itself tied to the test that started it (the #3807 review): it waits by reading its input,
-# a pipe only that test writes, so when that test is gone, however it went, the read ends and this
-# suite stops what it started and leaves. Killed, as the tests below kill it, it does none of that.
-# An untied run can be tied to nothing, which is what it is: its one bound is a shortened deadline.
-UNTIED_DEADLINE_SCALE = "0.25"  # of the fixture's 3600 seconds: 15 minutes, many times a slow test
-SUITE = r'''
-import json, os, subprocess, sys
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-import test_run_session as t
-held, said = [], []
-for word in sys.argv[2:]:
-    f = t.RunFixture()
-    f.lifeline = word == "tied"
-    f.setUp()
-    held.append(f)
-    r = f.start(f.commit(), deadline="1" if f.lifeline else t.UNTIED_DEADLINE_SCALE)
-    said.append({"base": os.path.dirname(f.repo), "home": f.home, "code": r.returncode,
-                 "out": r.stdout, "err": r.stderr})
-print(json.dumps(said), flush=True)
-sys.stdin.read()
-ended = []
-for f in held:
-    for rid in f.started:
-        subprocess.run(f.cli("stop", rid), capture_output=True, text=True, env=f.env())
-        ended.append(f.receipt(rid))
-print(json.dumps(ended), flush=True)  # its folders go when it leaves, so it says how each run ended
-'''
-SUITE_START_LIMIT_S = 600  # how long a suite may take to bring its runs up: a limit, never a wait
+        again = self.installed_cli("run_session.py", "compare", head, "--base-receipt", rid, *how)
+        self.assertEqual(again.returncode, 4, again.stderr)
+        self.assertIn("verification: screenshots-body-unreadable:", again.stderr)
+        self.assertNotIn("base-run-kept", again.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, "receipts"))), runs, "the rerun started a run")
+        ran = os.path.join(self.fake, "installed-ran")
+        self.assertFalse(os.path.exists(ran), "the later install ran for the comparison: %s"
+                         % (open(ran).read() if os.path.exists(ran) else ""))
 
 
-def read_line(pipe, limit_s):
-    """One line from a pipe, waited for no longer than limit_s. Returns the line and None, or what
-    there was of one and why there is no more: the writer ended, or the limit passed."""
-    got, deadline = b"", time.monotonic() + limit_s
-    while not got.endswith(b"\n"):
-        left = deadline - time.monotonic()
-        if left <= 0 or not select.select([pipe], [], [], left)[0]:
-            return got, "it said nothing more within %ss" % limit_s
-        chunk = os.read(pipe.fileno(), 65536)
-        if not chunk:
-            return got, "it ended"
-        got += chunk
-    return got, None
+class HandOffTests(unittest.TestCase):
+    """pinned.py's copy of the skill and its hand off, without a run (claude-config#5419)."""
+
+    RID = "20261219T010203Z-abcdef0-123456"
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.realpath(self.tmp.name)
+        self.skill = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def test_the_copy_holds_the_whole_skill_but_its_tests_and_is_read_only(self):
+        import pinned
+        dest = os.path.join(self.home, "copy")
+        scripts = pinned.keep(dest, source=self.skill)
+        self.assertEqual(scripts, os.path.join(dest, "scripts"))
+        want, got = set(), set()
+        for root, folder, base in ((self.skill, want, True), (dest, got, False)):
+            for at, dirs, files in os.walk(root):
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                for name in files:
+                    rel = os.path.relpath(os.path.join(at, name), root)
+                    if base and any(part.startswith(("test", ".")) for part in rel.split(os.sep)):
+                        continue
+                    folder.add(rel)
+        self.assertEqual(got, want)
+        for rel in ("scripts/run_session.py", "scripts/pinned.py", "kernel-log-readings.json"):
+            self.assertIn(rel, got)
+        self.assertFalse([r for r in got if os.path.basename(r).startswith("test")], got)
+        self.assertEqual(os.stat(os.path.join(scripts, "run_session.py")).st_mode & 0o777, 0o400)
+        with self.assertRaises(FileExistsError):
+            pinned.keep(dest, source=self.skill)
+
+    def test_the_copy_is_in_the_runs_own_folder(self):
+        import egress
+        import pinned
+        self.assertEqual(pinned.copy_folder(self.RID, self.home),
+                         os.path.join(egress.kept_folder(v.receipt_dir(self.RID, self.home)), "skill"))
+        self.assertIs(v.RECEIPT_ID_RE, pinned.RECEIPT_ID_RE)
+
+    def test_the_run_a_command_names(self):
+        import pinned
+        rid = self.RID
+        for words, want in (
+                ([rid, "--area", "a", "--", "open", "/"], rid),
+                ([rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1", "--base-receipt", "b"], rid),
+                (["--base-receipt", "b", "--pr", "1", rid], rid),
+                (["--areas-file=f", rid], rid),
+                (["--", rid], None),
+                ([], None)):
+            self.assertEqual(pinned.run_named(words), want, words)
+
+    def hand_off(self, argv, commands, render=False, stdin=b"", options=None):
+        """Call the hand off of an installed script beside no copy and return the program it ran,
+        or None when it went on itself."""
+        from unittest import mock
+        import io
+        import pinned
+        entry = os.path.join(self.home, "installed", "run_session.py")
+        os.makedirs(os.path.dirname(entry), exist_ok=True)
+        open(entry, "w").close()
+        ran = []
+        fake_stdin = io.TextIOWrapper(io.BytesIO(stdin))
+        with mock.patch.dict(os.environ, {"VERIFICATION_HOME": self.home}), \
+                mock.patch.object(pinned.os, "execv", side_effect=lambda exe, args: ran.append(args[1])), \
+                mock.patch.object(pinned.sys, "stdin", fake_stdin):
+            pinned.hand_off(entry, argv, commands, render=render, options=options or {})
+            left = pinned.stdin_bytes()
+        return (ran[0] if ran else None), left
+
+    def make_copy(self):
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts", "run_session.py")
+        os.makedirs(os.path.dirname(copy))
+        open(copy, "w").close()
+        return copy
+
+    def test_a_command_naming_a_run_with_a_copy_is_run_by_the_copy(self):
+        copy = self.make_copy()
+        commands = (("stop",), ("screenshots",), ("receipt", "show"))
+        for argv in (["stop", self.RID], ["screenshots", self.RID, "--areas-file", "f", "--base-receipt", "b"],
+                     ["receipt", "show", self.RID]):
+            self.assertEqual(self.hand_off(argv, commands)[0], copy, argv)
+
+    def test_a_run_that_keeps_no_copy_and_other_commands_go_on_as_installed(self):
+        self.assertEqual(self.hand_off(["stop", self.RID], (("stop",),)), (None, b""))
+        self.make_copy()
+        self.assertEqual(self.hand_off(["start", "--repo", "r"], (("stop",),)), (None, b""))
+        self.assertEqual(self.hand_off(["stop", "not-a-receipt"], (("stop",),)), (None, b""))
+
+    def test_a_render_with_no_copy_reads_the_draft_it_was_given(self):
+        draft = json.dumps({"receipt_id": self.RID, "areas": []}).encode()
+        self.assertEqual(self.hand_off(["record", "render", "--pr-body", "b"], (), render=True, stdin=draft),
+                         (None, draft))
+
+    def render_through_a_copy_that(self, does):
+        """Run an installed entry whose render is handed to a run's copy doing `does`, and return the
+        entry's own exit status as subprocess reports it."""
+        import subprocess
+        scripts = os.path.dirname(os.path.abspath(__file__))
+        entry = os.path.join(self.home, "installed", "render_entry.py")
+        os.makedirs(os.path.dirname(entry))
+        with open(entry, "w") as f:
+            f.write("import sys\nsys.path.insert(0, %r)\nimport pinned\n"
+                    "pinned.hand_off(__file__, sys.argv[1:], (), render=True)\n" % scripts)
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts", "render_entry.py")
+        os.makedirs(os.path.dirname(copy))
+        with open(copy, "w") as f:
+            f.write("import os, signal, sys\nsys.stdin.buffer.read()\n" + does + "\n")
+        draft = json.dumps({"receipt_id": self.RID}).encode()
+        return subprocess.run([sys.executable, entry, "record", "render"], input=draft,
+                              env=dict(os.environ, VERIFICATION_HOME=self.home), timeout=60).returncode
+
+    def test_a_handed_off_render_killed_by_a_signal_ends_by_that_signal(self):
+        self.assertEqual(self.render_through_a_copy_that("os.kill(os.getpid(), signal.SIGTERM)"), -signal.SIGTERM)
+
+    def test_a_handed_off_render_passes_on_its_exit_code(self):
+        self.assertEqual(self.render_through_a_copy_that("sys.exit(3)"), 3)
+
+    def test_a_copy_that_fails_partway_leaves_no_copy(self):
+        import pinned
+        source = os.path.join(self.home, "source")
+        os.makedirs(os.path.join(source, "scripts"))
+        for name in ("a.py", "b.py", "c.py"):
+            with open(os.path.join(source, "scripts", name), "w") as f:
+                f.write("# %s\n" % name)
+        dest = pinned.copy_folder(self.RID, self.home)
+        os.makedirs(os.path.dirname(dest))
+        with permissions.taken_away(os.path.join(source, "scripts", "b.py"), 0), self.assertRaises(PermissionError):
+            pinned.keep(dest, source=source)
+        self.assertEqual(os.listdir(os.path.dirname(dest)), [], "a partial copy was left in the run's folder")
+
+    def test_a_copy_without_the_script_asked_for_refuses_by_name(self):
+        import io
+        from contextlib import redirect_stderr
+        os.makedirs(os.path.join(self.home, "kept", self.RID, "skill", "scripts"))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            self.hand_off(["stop", self.RID], (("stop",),))
+        self.assertEqual(ctx.exception.code, 8)
+        self.assertIn("run-copy-incomplete", err.getvalue())
+        self.assertIn(self.RID, err.getvalue())
+        self.assertIn("run_session.py", err.getvalue())
+
+    BASE = "20261219T020304Z-1234567-abcdef"
+
+    def test_a_shared_copy_is_one_link_to_the_head_runs_copy_and_never_a_second_copy(self):
+        import pinned
+        copy = self.make_copy()
+        dest = pinned.copy_folder(self.BASE, self.home)
+        os.makedirs(os.path.dirname(dest))
+        self.assertEqual(pinned.share(dest, pinned.copy_folder(self.RID, self.home)), os.path.join(dest, "scripts"))
+        self.assertTrue(os.path.islink(dest))
+        self.assertFalse(os.path.isabs(os.readlink(dest)), "a link that names the folder whole breaks if it moves")
+        self.assertTrue(os.path.samefile(os.path.join(dest, "scripts", "run_session.py"), copy))
+        with self.assertRaises(FileExistsError):
+            pinned.share(dest, pinned.copy_folder(self.RID, self.home))
+
+    def test_a_run_sharing_a_copy_that_is_gone_refuses_by_name(self):
+        import io
+        import pinned
+        from contextlib import redirect_stderr
+        dest = pinned.copy_folder(self.BASE, self.home)
+        os.makedirs(os.path.dirname(dest))
+        pinned.share(dest, pinned.copy_folder(self.RID, self.home))
+        err = io.StringIO()
+        with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            self.hand_off(["stop", self.BASE], (("stop",),))
+        self.assertEqual(ctx.exception.code, 8)
+        self.assertIn("run-copy-incomplete", err.getvalue())
+        self.assertIn(self.BASE, err.getvalue())
+
+    def test_a_base_start_not_run_by_the_head_runs_copy_is_refused(self):
+        from unittest import mock
+        self.make_copy()
+        with mock.patch.dict(os.environ, {"VERIFICATION_HOME": self.home}), \
+                self.assertRaises(v.VerificationError) as ctx:
+            run_session.running_copy_of(self.RID)
+        kind, message = ctx.exception.problems[0]
+        self.assertEqual(kind, "run-copy-not-used")
+        self.assertEqual(ctx.exception.code, 3)
+        self.assertIn("not by the copy run %s keeps" % self.RID, message)
+
+    def test_a_start_naming_a_head_run_is_run_by_that_runs_copy(self):
+        copy = self.make_copy()
+        options = {"start": "--scripts-of"}
+        for argv in (["start", "--repo", "r", "--sha", "s", "--areas", "a", "--scripts-of", self.RID],
+                     ["start", "--scripts-of=%s" % self.RID, "--repo", "r"]):
+            self.assertEqual(self.hand_off(argv, (("stop",),), options=options)[0], copy, argv)
+        self.assertEqual(self.hand_off(["start", "--repo", "r"], (("stop",),), options=options), (None, b""))
 
 
-def alive(pid):
-    """Whether the pid names a process that is not a zombie, read straight from ps."""
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    stat = out.stdout.strip()
-    return bool(stat) and not stat.startswith("Z")
+# A stand in for a run's copy of an entry script: it says which script ran and with what, and exits 0.
+COPY_SAYS = "import os, sys\nopen(os.environ['COPY_RAN'], 'a').write(os.path.basename(__file__) + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+
+
+class EveryStepHandsOffTests(unittest.TestCase):
+    """Each command of each entry script that names a run is handed to that run's copy: the script
+    beside this test is run as installed, and the run's copy is a stand in that says it ran."""
+
+    RID = HandOffTests.RID
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = os.path.realpath(self.tmp.name)
+        copy = os.path.join(self.home, "kept", self.RID, "skill", "scripts")
+        os.makedirs(copy)
+        for name in ("run_session.py", "screenshots.py", "verification.py"):
+            with open(os.path.join(copy, name), "w") as f:
+                f.write(COPY_SAYS)
+        self.said = os.path.join(self.home, "copy-ran")
+
+    def test_each_command_naming_a_run_runs_the_runs_copy(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        rid, draft = self.RID, json.dumps({"receipt_id": self.RID})
+        for script, argv, data in (
+                ("run_session.py", ["drive", rid, "--area", "a", "--", "open", "/"], None),
+                ("run_session.py", ["stop", rid], None),
+                ("run_session.py", ["status", rid], None),
+                ("run_session.py", ["screenshots", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
+                                    "--base-receipt", rid], None),
+                ("run_session.py", ["compare", rid, "--areas-file", "f", "--repo", "o/r", "--pr", "1",
+                                    "--base", "0" * 40], None),
+                ("run_session.py", ["start", "--repo", "r", "--sha", "s", "--areas", "a", "--scripts-of", rid], None),
+                ("screenshots.py",["shoot", rid, "--side", "head", "--areas-file", "f"], None),
+                ("verification.py", ["receipt", "show", rid], None),
+                ("verification.py", ["record", "render", "--pr-body", "b"], draft)):
+            if os.path.exists(self.said):
+                os.unlink(self.said)
+            r = subprocess.run([sys.executable, os.path.join(here, script)] + argv, input=data, text=True,
+                               capture_output=True, errors="replace",
+                               env=dict(os.environ, VERIFICATION_HOME=self.home, COPY_RAN=self.said))
+            self.assertEqual(r.returncode, 0, "%s %s: %s" % (script, argv[0], r.stderr))
+            with open(self.said) as f:
+                self.assertEqual(f.read(), "%s %s\n" % (script, " ".join(argv)), (script, argv))
 
 
 def pipe_pending(fd):
@@ -2856,141 +869,6 @@ def pipe_pending(fd):
     import struct
     import termios
     return struct.unpack("i", fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0"))[0]
-
-
-def wait_gone(pids, limit_s=30):
-    """Wait on the condition, none of `pids` alive, and return those still alive at the limit."""
-    deadline = time.monotonic() + limit_s
-    while True:
-        left = [p for p in pids if p and alive(p)]
-        if not left or time.monotonic() >= deadline:
-            return left
-        time.sleep(0.05)
-
-
-class SuiteStoppedAsAGroupTests(unittest.TestCase):
-    """A suite killed as a process group must not leave a run of its own behind (claude-config#3682).
-
-    The supervisor starts in a session of its own, so a signal to the suite's group never reaches
-    it. Every process here is stopped by a pid or receipt this test recorded, never by matching a
-    command line (L1011), and nothing waits a fixed time (L290).
-    """
-
-    def start_suite(self, *ties):
-        """Start a suite that holds one run for each word in `ties`. Returns the suite and, for each
-        run in that order, its receipt folder and its receipt as it stood once the run was up."""
-        suite = subprocess.Popen([sys.executable, "-B", "-c", SUITE, HERE] + list(ties), stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-        self.addCleanup(self.end_suite, suite)
-        # The suite prints once its runs are up, or dies saying why. The wait for that has a limit,
-        # so a start that hangs fails this test and can never hang it (the #3807 review).
-        line, why = read_line(suite.stdout, SUITE_START_LIMIT_S)
-        if why:
-            self.kill_suite(suite)
-            self.fail("the suite did not say what it started (%s); it said: %r %s"
-                      % (why, line, suite.stderr.read().decode(errors="replace")[-2000:]))
-        runs = []
-        for said in json.loads(line):
-            self.addCleanup(shutil.rmtree, said["base"], True)
-            self.assertEqual(said["code"], 0, said["err"])
-            rid = json.loads(said["out"])["receipt_id"]
-            rdir = os.path.join(said["home"], "receipts", rid)
-            with open(os.path.join(rdir, "receipt.json")) as f:
-                rec = json.load(f)
-            self.addCleanup(self.stop_run, said["home"], rid, rec)
-            self.assertTrue(run_session.supervisor_alive(rdir), "the run was not up when the suite said it was")
-            runs.append((rdir, rec))
-        return suite, runs
-
-    def kill_suite(self, suite):
-        """Stop the suite as a group, the way a cut short push gate does."""
-        if suite.poll() is None:
-            os.killpg(suite.pid, signal.SIGKILL)
-        suite.wait()
-
-    def end_suite(self, suite):
-        self.kill_suite(suite)
-        for pipe in (suite.stdin, suite.stdout, suite.stderr):
-            try:
-                pipe.close()
-            except OSError:
-                pass  # its reader is gone: there is nothing left to flush to
-
-    def stop_run(self, home, rid, rec):
-        """Stop the run by its receipt (which signals only the supervisor whose lock is held), then
-        confirm by the pids it recorded that nothing it started is left."""
-        env = dict(os.environ, VERIFICATION_HOME=home, VERIFICATION_TIME_SCALE="1", VERIFICATION_DEADLINE_SCALE="1")
-        env.pop("VERIFICATION_LIFELINE_FD", None)
-        subprocess.run([sys.executable, os.path.join(HERE, "run_session.py"), "stop", rid],
-                       capture_output=True, text=True, env=env)
-        self.assertEqual(wait_gone([rec["supervisor_pid"], rec["serve_pid"]]), [], "the run's processes outlived its stop")
-        for pgid in (rec["serve_pgid"], rec.get("egress_monitor_pgid")):
-            if pgid:
-                self.assertEqual(live_members(pgid), [], "process group %s outlived the stop" % pgid)
-
-    def on_disk(self, rdir):
-        with open(os.path.join(rdir, "receipt.json")) as f:
-            return json.load(f)
-
-    def assert_ended_by_its_lifeline(self, rdir, rec):
-        try:
-            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
-        except v.VerificationError as e:
-            self.fail("the supervisor outlived the suite that started it: %s" % e)
-        done = self.on_disk(rdir)
-        self.assertEqual(done["stopped_by"], "caller_gone", done)
-        self.assertEqual(wait_gone([rec["serve_pid"]]), [], "serve outlived the supervisor that stopped it")
-        self.assertEqual(live_members(rec["serve_pgid"]), [], "serve's group outlived the stop")
-        self.assertTrue(done["worktree_removed"], done)
-
-    def test_a_run_ends_when_the_suite_that_started_it_is_stopped_as_a_group(self):
-        suite, (run,) = self.start_suite("tied")
-        self.kill_suite(suite)
-        self.assert_ended_by_its_lifeline(*run)
-
-    def test_a_run_with_no_lifeline_outlives_the_suite_that_started_it(self):
-        # Every real run: start returns, and the run must keep serving for the drive and stop calls
-        # that come in later processes, until stop, serve exiting or its deadline.
-        #
-        # Looking the moment the suite is dead proves nothing: a run wrongly tied to its caller would
-        # still be in the middle of stopping, with every sign of life (the #3807 review). So the suite
-        # holds a second run that IS tied, and this waits on the condition that one has ended by its
-        # lifeline, receipt written. Both runs lost the suite in the same instant, and by the time
-        # the tied one has finished a whole stop, an untied one that was going to react has: the
-        # first thing a lifeline that ends does is record why.
-        suite, (untied, tied) = self.start_suite("untied", "tied")
-        self.kill_suite(suite)
-        self.assert_ended_by_its_lifeline(*tied)
-        rdir, rec = untied
-        self.assertFalse(os.path.exists(os.path.join(rdir, "stop-reason")),
-                         "a run with no lifeline was asked to stop when its caller went")
-        self.assertTrue(run_session.supervisor_alive(rdir), "a run with no lifeline ended with its caller")
-        self.assertTrue(alive(rec["supervisor_pid"]))
-        self.assertTrue(live_members(rec["serve_pgid"]), "serve ended with the caller of a run that has no lifeline")
-        self.assertIsNone(self.on_disk(rdir)["stopped_at"])
-        # And it is still a run in every way: a later process stops it, and the receipt says `stop` did.
-        self.stop_run(os.path.dirname(os.path.dirname(rdir)), os.path.basename(rdir), rec)
-        self.assertEqual(self.on_disk(rdir)["stopped_by"], "stop")
-
-    def test_a_suite_whose_starter_is_gone_stops_the_run_it_held_and_leaves(self):
-        # The suite is not killed here. Its starter going away, which is all the death of this test
-        # would do to it, is its input ending: the untied run it holds would otherwise be left with
-        # nothing but its deadline (the #3807 review).
-        suite, ((rdir, rec),) = self.start_suite("untied")
-        limit = stop_limit(rdir) + 60  # read now: the suite's folders go with it
-        suite.stdin.close()
-        line, why = read_line(suite.stdout, limit)
-        self.assertIsNone(why, "the suite did not stop its run once the test that started it let go of it"
-                          " (%s); it said: %r" % (why, line))
-        (done,) = json.loads(line)
-        self.assertEqual((done["receipt_id"], done["stopped_by"]), (rec["receipt_id"], "stop"), done)
-        self.assertTrue(done["worktree_removed"], done)
-        try:
-            suite.wait(timeout=limit)
-        except subprocess.TimeoutExpired:
-            self.fail("the suite was still running after the test that started it let go of it")
-        self.assertEqual(wait_gone([rec["supervisor_pid"], rec["serve_pid"]]), [], "left behind by the suite")
-        self.assertEqual(live_members(rec["serve_pgid"]), [], "serve's group outlived the suite's stop")
 
 
 if __name__ == "__main__":

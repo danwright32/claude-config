@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # Refuse a session's ordinary command to put the changelog/announce label on a pull request until
 # Dan has approved the wording that pull request would carry (claude-config#3666; his words for the
 # feature: "it should ask me before applying the label"). And refuse a write to the record of what
@@ -7,9 +8,8 @@
 #
 # The rule, the commands it reads and its messages live in announce_label_gate.py. This is only the
 # wrapper: leave at once on a call naming none of the label, the record's folder, the library that
-# writes the record or the milestone helper (the comment above judged_call, below, says each in
-# full), run the gate, and refuse when the gate itself fails, since a gate that did not run is not
-# one that found nothing (L98).
+# writes the record or the milestone helper, run the gate, and refuse when the gate itself fails,
+# since a gate that did not run is not one that found nothing (L98).
 #
 # One more call is read, and never refused for what it is (claude-config#3669): a Bash call that runs
 # the milestone helper, create-milestone.sh. Before it runs, Dan's answers about whether a feature is
@@ -32,17 +32,6 @@ set -uo pipefail
 
 payload="$(cat)"
 
-# Every Bash call and every file edit reaches this hook, so the commonest call leaves here, before
-# anything is loaded: only one naming the label, the record's folder, the library that writes the
-# record (lib/announce-approval.py, by its file name), or the milestone helper (create-milestone.sh,
-# by its file name, claude-config#3669: the case below says what such a call is judged for) is
-# judged. The library's name was missing here, so a command running it to write an approval from a
-# made up transcript named none of the three there were then and left at this test
-# (claude-config#3703). Matched in the C
-# locale, so a byte that is not UTF-8 cannot hide the words after it, and in any letter case, since
-# GitHub matches a label's name in either. A slash JSON wrote as an escape is matched too.
-# The match in any letter case is this test's alone: it is switched off again before returning, so
-# the libraries loaded below find the shell matching as it always does.
 judged_call() {
   local LC_ALL=C found=1
   shopt -s nocasematch
@@ -57,7 +46,19 @@ judged_call() {
   shopt -u nocasematch
   return "$found"
 }
-judged_call "$payload" || exit 0
+# A pair of braces the shells expand makes the label's name in a payload that holds it nowhere
+# (`--add-label=changelog/a{nnounce,}`, claude-config#5178), so a payload holding one is read.
+# Which payload holds one is lib/brace-pair.sh's to say, loaded from this file's own folder. No
+# shell reads a file edit, whose text holds such pairs all the time, so one is not asked: its
+# tool's name stands in the payload's own quotes, which a quote inside a command never is.
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+pair_in_call() {
+  case "$payload" in *'"tool_name":"'[EMNW]*|*'"tool_name": "'[EMNW]*) return 1 ;; esac
+  bp_holds_pair "$payload"
+}
+judged_call "$payload" || pair_in_call || exit 0
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac

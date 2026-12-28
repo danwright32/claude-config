@@ -10,7 +10,9 @@
 # lib/work-names.py, the one rule for files and text alike (L370); this file only decides WHICH
 # messages a push adds and hands them to it, through its --texts0-from stream, with --work-repos
 # (claude-config#2111) so the scanner also reads the work repository list live, the same reader the
-# publish gate uses, and cannot judge (status 2) when that list is unreadable.
+# publish gate uses, and cannot judge (status 2) when that list is unreadable. It names the
+# repository the commits belong to with --posted-to, read from the checkout's origin, so that
+# repository's own name is judged as the publish gate judges the repository a call posts to.
 #
 #   wnm_push_messages <command>   run in the repository; sets WNM_OUT, WNM_JUDGED, WNM_BASE
 #
@@ -44,8 +46,8 @@ esac
 [ -n "$WNM_HERE" ] && WNM_HERE="$(cd "$WNM_HERE" 2>/dev/null && pwd)"
 
 wnm_push_messages() {   # $1 = the push command
-  local scanner="${WNM_SCANNER:-$WNM_HERE/work-names.py}" up def stream rc
-  local -a not=()
+  local scanner="${WNM_SCANNER:-$WNM_HERE/work-names.py}" up def stream rc to
+  local -a not=() posted=()
   WNM_OUT=""; WNM_JUDGED=""; WNM_BASE=""
   if ps_commit_in_chain "$1"; then
     WNM_OUT="this command commits before it pushes, and the message of the commit it makes is not written yet, so it cannot be read before the push"
@@ -74,9 +76,17 @@ wnm_push_messages() {   # $1 = the push command
     return 2
   fi
   if [ ! -s "$stream" ]; then rm -f "$stream"; return 0; fi
+  # --posted-to: the repository these commits belong to, whose name their messages carry, read as
+  # the last part of the checkout's origin address. The scanner leaves that name out only where the
+  # work MacBook's own project list alone gave it (claude-config#4852). The name alone is handed
+  # over, never the address, which can hold a credential. With no origin nothing is handed over
+  # and the scanner leaves nothing out.
+  to="$(git config --get remote.origin.url 2>/dev/null)"
+  to="${to%"${to##*[!/]}"}"; to="${to%.git}"; to="${to##*[/:]}"
+  [ -n "$to" ] && posted=(--posted-to "$to")
   # --work-repos: the messages are checked against the work repository list too, read live through
   # gh, and a list that cannot be read is no verdict (claude-config#2111).
-  WNM_OUT="$(python3 "$scanner" --texts0-from "$stream" --work-repos 2>&1)"; rc=$?
+  WNM_OUT="$(python3 "$scanner" --texts0-from "$stream" --work-repos ${posted[@]+"${posted[@]}"} 2>&1)"; rc=$?
   rm -f "$stream"
   case "$rc" in
     0|1) return "$rc" ;;

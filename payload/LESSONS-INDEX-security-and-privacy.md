@@ -5,6 +5,14 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L1045. A diff a reviewer or gate judges is made with --text --no-ext-diff --no-textconv, or the repo decides what is shown.
+- L942. Store every key, token or password in a hosting env store as its encrypted secret type; plain text is readable to anyone with dashboard access.
+- L935. A trusted process must never delete, kill or excuse on the word of a file a less trusted one can write, since that file then decides for it.
+- L923. Read a test switch's marker from somewhere the guarded caller cannot set, or any program reaching the guard turns on every test seam behind it.
+- L912. A CI job that runs pull request code holds no write permission; do the writes in a separate job that runs none of that code.
+- L896. A record passed whole to a browser component ships every field to every visitor, so pass only the fields it reads.
+- L895. A signature must cover every field the verifier reads to pick how to verify (key id, format), or a relabel turns altered into cannot be checked.
+- L889. Upstream error text can repeat the refused value, so an alert quoting it posts the error kind and record id, never the raw text.
 - L868. A key in a page address is read by every script on the page and by an in-app browser, so swap it for a cookie and redirect before rendering.
 - L864. A shape filter must run on text in its output form, after every reshape, or the reshape rebuilds what it passed; test a second pass changes nothing.
 - L858. An answer to an outside caller carries a fixed failure message and a trace id, never the thrown error's text, which names vendors, fields and data.
@@ -56,3 +64,5 @@ which is NOT loaded into the session.
 - L807. A scanner's canary proves it ran, not that its rules see your credential shapes; a pinned version ages, so plant one canary per shape you store.
 - L824. Redaction keyed on a field's NAME misses a secret under any other name; redact by the value's source, and test with an unlisted name.
 - L1037. A platform's log store keeps the request's address beside your lines, so read one stored record on the real account before deciding what logs keep.
+- L945. A filter refusing self-named bots must first list each route's machine senders, since platform webhooks name themselves bots and cannot send your key.
+- L947. Never run a job that holds secrets on a runner pull request jobs share: a branch rule limits who is given a secret, not who can read it there.

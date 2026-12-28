@@ -142,7 +142,7 @@ const refusalFor = async ($: EngineInterface, input: Record<string, unknown>): P
   const toolUseId = String(input.tool_use_id ?? '')
   if (input.tool === 'Bash') {
     const raw = String(input.command ?? '')
-    const what = blockedCommand(await $.modkit.commands({ command: raw }), raw)
+    const what = blockedCommand(await $.modkit.pipeline({ command: raw }), raw)
     if (what) {
       await $.modkit.blocked({ toolUseId, guard: GUARD, reason: `This would print ${what}.`, safeWay: SAFE_WAY })
       await $.ui.toast('Blocked a command that would print a secret.')

@@ -1,0 +1,14 @@
+# The words of a gh call that tell gh to read standard input, one spelling to a line. A line that
+# starts with * is any word ending in the rest of it; any other line is that word alone.
+#
+# This is the one list of them (claude-config#4606): the guard on gh takes its spellings from here
+# both when it asks the merge gates about a call (lib/merge-gates.sh) and when it asks the work
+# names judge (work_names_publish_gate.py), for a call's own words and for a gh alias's.
+#
+# Every spelling ends in the dash that stands for standard input. A reader that keeps standard
+# input in a file judges the call with the file's name where that dash stood, so each reader
+# refuses a list holding a spelling that does not end in one, as it refuses a list it cannot read.
+# Lines starting with # and blank lines are skipped.
+-
+--input=-
+*=@-

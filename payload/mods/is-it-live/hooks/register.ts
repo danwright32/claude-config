@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
+import { cutPasses } from './mod-kit/cutpass.ts'
 import type { IsItLive, IsItLiveCard, IsItLiveOwed } from '../types/index.d.ts'
 import { type Asked, pressedOf, unreadOf } from './announce.ts'
 import { announcementAtCard, announcementHold, announcementList, announcementPressed, announcementUnread, announcementsAtStart, noteAnnouncement } from './announcing.ts'
@@ -700,6 +701,8 @@ export const register: Register = on => {
   // #2436: the draft reply a Slack thread the session started from is owed is held here too, after
   // the card's check has asked GitHub about the background merges, so a merge that landed since the
   // last turn end counts and one still in flight does not (drafts.ts).
+  // #3655: cut for time or thrown, this hook holds nothing and the turn ends as the hooks beneath
+  // decide. That pass is declared in its catch, where the guard catch check reads it.
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
     if ((await $.state.get(interactiveRef)).value !== true) return r
@@ -717,7 +720,7 @@ export const register: Register = on => {
     }
     const block = [r.block, ...ours].filter((s): s is string => typeof s === 'string' && s !== '').join('\n\n')
     return block ? { ...r, block } : r
-  })
+  }).catch(() => cutPasses('a turn end is held only for a card or a draft this hook read as owed, and a hold it could not read would cost a turn on a guess'))
 
   registerDrafts(on)
 

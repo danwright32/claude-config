@@ -37,9 +37,9 @@ Churches, lobbies, black boxes, anywhere he can walk. He carries both bodies and
 
 Given that, here is what a second pass is actually worth:
 
-- **A dress or tech rehearsal.** In professional theatre and concert work this is the norm rather than a favor, and it is what promo videographers shoot in preference to the performance. Full costume, full tech, no audience. You can move anywhere, get close, test exposure against the real light cues, rehearse a camera move, and fail without consequence. It is the single most valuable access you can ask for, it costs the company nothing, and most photographers new to theatre do not know to ask.
+- **A dress or tech rehearsal.** In professional theater and concert work this is the norm rather than a favor, and it is what promo videographers shoot in preference to the performance. Full costume, full tech, no audience. You can move anywhere, get close, test exposure against the real light cues, rehearse a camera move, and fail without consequence. It is the single most valuable access you can ask for, it costs the company nothing, and most photographers new to theater do not know to ask.
 
-- **A photo call, also called a press call.** A formal, scheduled theatre institution, and it is **posed and restaged**, not a run. The cast recreates specific moments and holds the positions while photographers work. The stage manager runs it from a shot list built with the director, naming the light cue, the cast, and the props for each shot. It gives the cleanest images and it can look frozen in motion. Most videographers prefer a dress run for movement and use the photo call for posed pickups.
+- **A photo call, also called a press call.** A formal, scheduled theater institution, and it is **posed and restaged**, not a run. The cast recreates specific moments and holds the positions while photographers work. The stage manager runs it from a shot list built with the director, naming the light cue, the cast, and the props for each shot. It gives the cleanest images and it can look frozen in motion. Most videographers prefer a dress run for movement and use the photo call for posed pickups.
 
 - **A repeated performance the same day.** Useful, but remember it does not intercut. Treat it as a second, independent take of the whole thing.
 
@@ -67,7 +67,7 @@ Every source here is sync legal. They differ in quality, not in permission, and 
 
 **Your own recorder is the classical standard, and the board feed usually is not.** This is the opposite of what instinct suggests. If an instrument is not going through a microphone, it does not exist on the mixing desk, and an unamplified choir or orchestra is almost entirely not going through a microphone. A house mix is balanced for the room, skewed toward whatever is reinforced, and heavy on vocals. Ask for a board feed at an **amplified** event, where it is the cleanest source available. At an unamplified classical concert it will give you very little.
 
-So place your own recorder. A small stereo recorder, roughly three to four feet from the ensemble and above the heads of the back row, widening as the group grows and the room gets more reverberant. The standard technique is ORTF: two cardioids at 110 degrees, 17 centimetres apart, which gives a natural wide image while rejecting excess room. A Zoom H4n or H5, or a Tascam of that class, recording uncompressed, is genuinely adequate for a highlight reel. It is not an album master and does not need to be.
+So place your own recorder. A small stereo recorder, roughly three to four feet from the ensemble and above the heads of the back row, widening as the group grows and the room gets more reverberant. The standard technique is ORTF: two cardioids at 110 degrees, 17 centimeters apart, which gives a natural wide image while rejecting excess room. A Zoom H4n or H5, or a Tascam of that class, recording uncompressed, is genuinely adequate for a highlight reel. It is not an album master and does not need to be.
 
 Err toward too close rather than too far. You can add reverb later. You can never remove it.
 

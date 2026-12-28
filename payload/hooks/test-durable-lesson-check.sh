@@ -91,6 +91,19 @@ out2=$(run_hook "$(payload 'gh issue create -t second')" "$T")
 check "first create in window fires" fires "$out1"
 check "second create in window is silent" silent "$out2"
 
+# 7a. The window belongs to the session that filed (claude-config#4690): another session filing in
+# the same project inside it still gets its own check, and the first session's window still holds.
+session_payload() { # session_payload <session id> <command>
+  printf '{"session_id":"%s","tool_input":{"command":%s}}' "$1" "$(printf '%s' "$2" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')"
+}
+T=$(mktemp -d)
+out1=$(run_hook "$(session_payload sess-one 'gh issue create -t first')" "$T")
+out2=$(run_hook "$(session_payload sess-two 'gh issue create -t second')" "$T")
+out3=$(run_hook "$(session_payload sess-one 'gh issue create -t third')" "$T")
+check "#4690 one session's create in a project fires" fires "$out1"
+check "#4690 another session's create in the same project inside that window still fires" fires "$out2"
+check "#4690 the first session's next create inside its own window is silent" silent "$out3"
+
 # 7b. A help invocation creates nothing, so there is no issue to draw a lesson from.
 # This fired twice on 2026-07-29 for `gh issue create --help`.
 T=$(mktemp -d)
@@ -321,7 +334,7 @@ else
   # Written before he is asked: the short form's sentence stands before the one that appends the entry.
   _w="${reason%%WRITE THE SHORT FORM BEFORE YOU ASK*}"; _a="${reason%%Only on Dan?s approval append it*}"
   { [ "${#_w}" -lt "${#reason}" ] && [ "${#_a}" -lt "${#reason}" ] && [ "${#_w}" -lt "${#_a}" ]; } || sh_missing="$sh_missing written-before-asking"
-  grep -Fq 'its SHORT line exactly as he read it' "$register" 2>/dev/null || sh_missing="$sh_missing line-as-the-mod-tells-it"
+  { grep -Fq 'its SHORT line ${exactly}, ' "$register" && grep -Fq "'exactly as he read it'" "$register"; } 2>/dev/null || sh_missing="$sh_missing line-as-the-mod-tells-it"
   if [ -z "$sh_missing" ]; then
     PASS=$((PASS+1)); echo "PASS: the picker instruction carries the SHORT line as ask before saving reads it (key $shortkey, $shorttext characters, written before asking)"
   else

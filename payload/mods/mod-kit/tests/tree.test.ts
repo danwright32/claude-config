@@ -18,7 +18,30 @@ describe('workingTree', () => {
   test('the nearest folder at or above the path holding a .git entry', async () => {
     const d = disk(['/tmp/repo', '/tmp'])
     expect(await workingTree('/tmp/repo/docs/CLAUDE.md', d.hasGit)).toBe('/tmp/repo')
-    expect(d.looked).toEqual(['/tmp/repo/docs/CLAUDE.md', '/tmp/repo/docs', '/tmp/repo'])
+    expect(d.looked).toEqual(['/tmp/repo/docs/CLAUDE.md', '/tmp/repo/docs', '/tmp/repo', '/tmp', '/'])
+  })
+  // #4469: each look is a turn of the session's one hooks worker, so a walk that asked one folder
+  // after another waited behind the session's other work once per folder.
+  test('every folder is asked at once, before any look is answered, so the walk waits on the disk once', async () => {
+    const looked: string[] = []
+    const answers: (() => void)[] = []
+    const hasGit = (dir: string) => {
+      looked.push(dir)
+      return new Promise<boolean>(resolve => answers.push(() => resolve(dir === '/tmp/repo')))
+    }
+    const walk = workingTree('/tmp/repo/docs/a/b/CLAUDE.md', hasGit)
+    await Promise.resolve()
+    expect(looked).toEqual(['/tmp/repo/docs/a/b/CLAUDE.md', '/tmp/repo/docs/a/b', '/tmp/repo/docs/a', '/tmp/repo/docs', '/tmp/repo', '/tmp', '/'])
+    for (const answer of answers) answer()
+    expect(await walk).toBe('/tmp/repo')
+  })
+  test('a look that fails above the checkout found is not the walk\'s failure, and one below it still is', async () => {
+    const hasGit = (fails: string) => async (dir: string) => {
+      if (dir === fails) throw new Error(`EACCES: ${dir}`)
+      return dir === '/tmp/repo'
+    }
+    expect(await workingTree('/tmp/repo/docs/CLAUDE.md', hasGit('/tmp'))).toBe('/tmp/repo')
+    await expect(workingTree('/tmp/repo/docs/CLAUDE.md', hasGit('/tmp/repo/docs'))).rejects.toThrow('EACCES: /tmp/repo/docs')
   })
   test('a path in no checkout has none, every folder up to the root looked at once', async () => {
     const d = disk([])

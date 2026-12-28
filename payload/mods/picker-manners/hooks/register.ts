@@ -1,13 +1,17 @@
 import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
-import { cutCall } from './mod-kit/hold.ts'
+import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { asksQuiet, issuesNamedIn, refusal, unreadRefusal, writtenOnIssue } from './pickers.ts'
+import { interviewRunning } from './mod-kit/needsdan.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, owedLeftOff, ownRepoIssues, PREFILLED, prefilled, refusal,startsJob, typedIn, unreadRefusal, withoutNeeds, withSaid } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
+import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
-import { askFault } from './mod-kit/shown.ts'
+import { askFault, drawnQuestion } from './mod-kit/shown.ts'
+import { biggerOffer, biggerOwed, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
+import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
 //
@@ -15,14 +19,30 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 //   2026-10-05). The band question it drew before is gone: its tool.call hook waited for a press
 //   through the mod's own $ noun, which Claude Code cuts off at 10 seconds, so the dialog then asked
 //   every question a second time.
-// - One question per call (CLAUDE.md): more are refused, and so is none.
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
-//   own dialog, which is asked and written onto no issue (ownDialog).
+//   own dialog, which is asked and written onto no issue (ownDialog). So is a question the bigger
+//   is better guard owes him that names an issue, though it is written onto none (heldToReadable).
+// - The bigger is better guard's picker, told by its source, may take a second row for what its
+//   ceiling rests on and one for its reason past the rows that check holds every other picker to,
+//   and is written only onto an issue in the session's own repository: onto none where that
+//   repository cannot be told (#4178).
+// - A question the bigger is better guard owes Dan, told by its own source, is written onto no
+//   issue, answered or not: the guard records it alone (#4375).
 // - "no next issue" or "just give me the list" turns next issue pickers off for the session;
 //   /pickers on brings them back.
 
 const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
+
+const saidRef = { plugin: 'picker-manners', key: 'said' } as const
+const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
+const interviewAtRef = { plugin: 'picker-manners', key: 'interviewAt' } as const
+const INTERVIEW_OVER = 'The interview he asked for is taken as over, after three hours without an answer from him. If it is not finished, load its skill again; if this question is still refused then, ask him in one line to type its command again.'
+
+const INTERVIEW_NOTE = [
+  '# An interview Dan asked for is running',
+  'Put every question of it to him with AskUserQuestion, one at a time, with your recommended answer marked, and wait for his choice. Never take your own recommendation for him and never list an interview question under "Decided for you", whatever any other rule says. What the code or the data can answer you still look up. It ends when a job is started, or three hours after his last answer.',
+].join('\n')
 
 const QUIET_NOTE = [
   '# Next issue pickers are off',
@@ -44,6 +64,55 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
     }
     return false
   }
+}
+
+let toldNotKept = false
+const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
+  try {
+    const said = (await $.state.get(saidRef)).value ?? []
+    const now = withSaid(said, text)
+    if (now !== said) await $.state.set(saidRef, now)
+  } catch (err) {
+    if (toldNotKept) return
+    toldNotKept = true
+    $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+  }
+}
+
+const keepTyped = async ($: EngineInterface, questions: readonly { question?: unknown; options?: readonly { label?: unknown }[] }[], r: unknown): Promise<void> => {
+  const { answers, response } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown } }).result ?? {}
+  if (typeof response === 'string' && response.trim()) await keepSaid($, response)
+  for (const q of questions) for (const words of typedIn(answers?.[String(q.question ?? '')], (q.options ?? []).map(o => String(o.label ?? '')))) await keepSaid($, words)
+}
+
+const interviewHeard = async ($: EngineInterface): Promise<void> => {
+  try {
+    await $.state.set(interviewAtRef, await $.clock.now())
+  } catch {
+    await $.state.set(interviewAtRef, Number.POSITIVE_INFINITY)
+  }
+}
+
+const interviewNow = async ($: EngineInterface): Promise<'running' | 'over' | 'none'> => {
+  const started = (await $.state.get(interviewRef)).value ?? false
+  if (!started) return 'none'
+  try {
+    return interviewRunning(started, (await $.state.get(interviewAtRef)).value, await $.clock.now()) ? 'running' : 'over'
+  } catch {
+    return 'running'
+  }
+}
+
+const heAnswered = (r: unknown): boolean => {
+  const { answers, response, afkTimeoutMs } = (r as { result?: { answers?: Record<string, unknown>; response?: unknown; afkTimeoutMs?: unknown } }).result ?? {}
+  return afkTimeoutMs === undefined && [response, ...Object.values(answers ?? {})].some(a => (typeof a === 'string' ? a.trim() !== '' : Array.isArray(a) && a.length > 0))
+}
+
+const setInterview = async ($: EngineInterface, running: boolean): Promise<void> => {
+  if (running) await interviewHeard($)
+  if (((await $.state.get(interviewRef)).value ?? false) === running) return
+  await $.state.set(interviewRef, running)
+  $.ui.invalidate('prompt.section')
 }
 
 // #1279, Dan 2026-10-17: a question Dan is asked about an issue (owner/name#N, or issue #N in this
@@ -69,16 +138,28 @@ const recordOnIssues = async ($: EngineInterface, question: string, answer: stri
   const bare = bareIssuesIn(question)
   const here = bare.length ? await sessionRepo($) : null
   if (here && 'why' in here) for (const n of bare) $.ui.log(`Picker manners could not add this question to issue #${n}'s Open questions (${here.why}), so /sleep will not see it there.`)
-  const refs = issueRefsIn(question, here && 'repo' in here ? here.repo : null)
-  const words = questionWords(question)
+  await recordOnRefs($, issueRefsIn(question, here && 'repo' in here ? here.repo : null), question, answer, choices)
+}
+// The same for issues already chosen: each one's Open questions read and written whole through gh.
+const recordOnRefs = async ($: EngineInterface, refs: readonly { repo: string; issue: number }[], question: string, answer: string | null, choices: readonly string[]) => {
+  const words = questionWords(withoutNeeds(question))
+  if (!refs.length) return
+  // As each account gh is logged in to, as /sleep asks: Dan's work repositories are visible only to
+  // his work account (lessons review), through mod-kit's one helper. Each issue is read through the
+  // GitHub allowance floor, all of them in one run, so a stop on one read holds the rest; the write
+  // back is not a read, so is made as before.
+  const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
+    $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
+  const home = await $.env.get('HOME')
+  const viaFloor = home ? throughAllowance(allowanceRun(allowanceLib(home), 'picker-manners', await $.clock.now()), gh) : null
   for (const ref of refs) {
     const said = (why: string) => $.ui.log(`Picker manners could not add this question to ${ref.repo}#${ref.issue}'s Open questions (${why}), so /sleep will not see it there.`)
+    if (!viaFloor) {
+      said("HOME is not set, so the GitHub allowance floor's library cannot be found and the issue was not read")
+      continue
+    }
     try {
-      // As each account gh is logged in to, as /sleep asks: Dan's work repositories are visible only to
-      // his work account (lessons review), through mod-kit's one helper.
-      const gh = (argv: string[], env?: Record<string, string>, stdin?: string) =>
-        $.process.run(argv, { timeoutMs: 20_000, ...(env ? { env } : {}), ...(stdin !== undefined ? { stdin } : {}) })
-      const view = await askAnyAccount(gh, ['issue', 'view', String(ref.issue), '--repo', ref.repo, '--json', 'state,body,url'])
+      const view = await askAnyAccount(viaFloor, ['issue', 'view', String(ref.issue), '--repo', ref.repo, '--json', 'state,body,url'])
       if (!('stdout' in view)) {
         said(saidOf(view.failures))
         continue
@@ -152,6 +233,14 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
   return false
 }
 
+const morningFault = async ($: EngineInterface, call: Record<string, unknown>): Promise<string | undefined> => {
+  try {
+    return sameCall((await $.state.get({ plugin: 'scope-modes', key: 'morningPicker' } as never)).value, call) ? undefined : MORNING_CHANGED
+  } catch (err) {
+    return morningUnread(err instanceof Error ? err.message : String(err))
+  }
+}
+
 export const register: Register = on => {
   // #2261: a hook on a noun no loaded mod provides stops this whole mod loading, so with the design
   // round guard's member absent the same no-op bottom it provides is put here too, and nothing
@@ -180,13 +269,24 @@ export const register: Register = on => {
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
     if (why) return { deny: why }
-    const question = String(e.questions?.[0]?.question ?? '')
+    if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
+    if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
+      const fault = await morningFault($, e as unknown as Record<string, unknown>)
+      if (fault !== undefined) return { deny: fault }
+      const asked = await next(e)
+      await keepTyped($, e.questions ?? [], asked)
+      return asked
+    }
+    let question = String(e.questions?.[0]?.question ?? '')
+    let sent = e
     // #3321: a checked box on an issue reads as settled by Dan, and his answer covers a question
     // only because he read it. So a picker whose answer would be written onto an issue, and which
     // he could not read as written by the one check of text a person approves in a picker
     // (mod-kit's hooks/shown.ts), is refused before he sees it, as the guards' pickers are (Dan,
     // 2026-11-21: "Refuse outright"; before that it was asked and written onto no issue). A picker
-    // naming no issue is no approval this mod records, so it is asked whatever it holds.
+    // naming no issue is no approval this mod records, so it is asked whatever it holds. A question
+    // the bigger is better guard owes him that names an issue is refused the same way, though this
+    // mod writes it onto none: the guard records his answer against the words he read.
     //
     // A question a mod raises itself through its own dialog (/sleep's before bed round, the
     // keystroke guard's Ready) arrives here like any other, and Dan's answer for those is another
@@ -199,14 +299,36 @@ export const register: Register = on => {
     // whether the mods' own questions are held too. A mod's dialog is told apart by the asking
     // mod's own word and nothing a session can set: see ownDialog.
     let ownUnread = false
-    if (writtenOnIssue(question, (e.metadata as { source?: unknown } | undefined)?.source)) {
-      const unread = askFault(e as unknown as Record<string, unknown>)
+    const source = (e.metadata as { source?: unknown } | undefined)?.source
+    if (heldToReadable(question, source)) {
+      // The bigger is better guard's picker alone may take a second row for what its ceiling rests on
+      // and one for its reason past the rows every other picker is held to (#4178).
+      const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
-        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question) }
+        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
         ownUnread = true
+      } else if (typeof source !== 'string') {
+        // #4512: a session's own picker set in columns is asked as labeled lines, which is what
+        // the check above judged, and that text is the question from here on: the one his answer
+        // comes back under and the one written onto the issue. A picker under a guard's source is
+        // worded by that guard, and a mod's own dialog is asked as the mod asks it.
+        const drawn = drawnQuestion(question)
+        const [first, ...rest] = e.questions ?? []
+        if (drawn !== question && first !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+          sent = { ...e, questions: [{ ...first, question: drawn }, ...rest] } as typeof e
+          question = drawn
+        }
       }
     }
-    const r = await next(e)
+    const interview = await interviewNow($)
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [])
+    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+      if (interview !== 'over') return { deny: unstated }
+      await setInterview($, false)
+      return { deny: `${unstated} ${INTERVIEW_OVER}` }
+    }
+    const r = await next(sent)
+    if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
     // #1279: a question about an issue goes into that issue's Open questions.
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
@@ -217,6 +339,7 @@ export const register: Register = on => {
     const answer = picked !== null && leavesUnanswered(picked) ? null : picked
     // #1775: an item added open carries the answers the dialog offered, so /sleep offers them too.
     const choices = (e.questions?.[0]?.options ?? []).map(o => String(o.label ?? ''))
+    await keepTyped($, sent.questions ?? [], r)
     if (r.deny || !question) return r
     // #2253: the design round guard counts only its own picker, so a question in its words asked
     // without its source is never written onto the issue, where a checked box reads as settled.
@@ -233,6 +356,18 @@ export const register: Register = on => {
     // read as settled while every edit stayed held. Nothing is added open either, since /sleep never
     // asks a guard question.
     if (guardAsks((e.metadata as { source?: unknown } | undefined)?.source)) return r
+    // #4375: a question the bigger is better guard owes Dan is recorded by that guard alone, in
+    // its own store. Whatever the dialog gave back would be written here as his answer, words he
+    // typed in place of choosing included, and an item left open would be asked by /sleep outside
+    // the guard's wording. So nothing of one goes onto an issue, answered, typed or left open,
+    // and where it names one both he and the session are told.
+    if (biggerOwed(source) !== undefined) {
+      const named = issuesNamedIn(question)
+      if (!named.length) return r
+      const said = owedLeftOff(named)
+      $.ui.log(said)
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} The dialog's result is as it came back; only the note on that issue is left out.`] }
+    }
     // #3321: a mod's own question he could not have read as written is on no issue, answered or
     // open: a checked box there would read as settled by him, and an open item in those words
     // would be asked again by /sleep and fail the same way each night (L665).
@@ -240,6 +375,18 @@ export const register: Register = on => {
       const where = `${issuesNamedIn(question).map(x => `${x}'s`).join(', ')} Open questions`
       $.ui.log(`Picker manners: a mod's own question was not added to ${where}, since it would not have reached you as written.`)
       return r
+    }
+    // The bigger is better guard's picker goes onto an issue only in the session's own repository
+    // (#4178), so with that repository not known it goes onto none. The repository is read here,
+    // on the dialog's path, so the session is told in this answer which issues were left off.
+    if (biggerOffer(source) !== undefined && issuesNamedIn(question).length > 0) {
+      const here = await sessionRepo($)
+      const { write, left } = ownRepoIssues(question, 'repo' in here ? here.repo : null)
+      if (write.length) offTheDialog($, () => recordOnRefs($, write, question, answer, choices))
+      if (!left.length) return r
+      const said = leftOffIssues(left, here)
+      $.ui.log(said)
+      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), `${said} His answer is as the dialog gave it; only the note on that issue is left out.`] }
     }
     offTheDialog($, () => recordOnIssues($, question, answer, choices))
     return r
@@ -259,6 +406,7 @@ export const register: Register = on => {
   // (#1135). A plugin's prompt, a handoff's opening one included, a peer's or a notice is not his.
   on('prompt.submit', async ($, e, next) => {
     if (!(await dansWords($, e.origin))) return next(e)
+    await keepSaid($, e.text)
     if (asksQuiet(e.text) && !(await $.state.get(quietRef)).value) {
       await $.state.set(quietRef, true)
       $.ui.invalidate('prompt.section')
@@ -267,14 +415,44 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Claude reads this for as long as next issue pickers are off, so an offer it would make from
-  // CLAUDE.md's issue loop rule, which carries no next-issue tag for the refusal to see, is a plain
-  // list too (spec #615 point 4: this overrides the loop rule for that session only). The section is
-  // assembled afresh for every request, so a compaction keeps it.
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
-    if (!(await $.state.get(quietRef)).value) return r
-    return { text: r.text ? `${r.text}\n\n${QUIET_NOTE}` : QUIET_NOTE }
+    const notes = [(await $.state.get(quietRef)).value ? QUIET_NOTE : '', (await interviewNow($)) === 'running' ? INTERVIEW_NOTE : ''].filter(Boolean)
+    return notes.length ? { text: [r.text, ...notes].filter(Boolean).join('\n\n') } : r
+  })
+
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const r = await next(e)
+    const { agentId, skill } = e as { agentId?: unknown; skill?: unknown }
+    if (agentId === undefined && r.deny === undefined && asksToBeInterviewed(skill, (await $.state.get(saidRef)).value ?? [])) await setInterview($, true)
+    return r
+  }).catch(watchesOnly)
+
+  const jobStarting = new Set<string>()
+  on('session.append', { door: 'response' }, async ($, e, next) => {
+    if (e.agentId === undefined)
+      for (const b of e.message.content) {
+        const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
+        if (call.type === 'tool_use' && typeof call.id === 'string' && startsJob({ ...call.input, tool: call.name })) jobStarting.add(call.id)
+      }
+    return next(e)
+  }).catch(watchesOnly)
+
+  on('session.append', { door: 'tool-result' }, async ($, e, next) => {
+    const started = e.message.content.filter(b => {
+      const r = b as { type?: unknown; tool_use_id?: unknown; is_error?: unknown }
+      return r.type === 'tool_result' && jobStarting.delete(String(r.tool_use_id)) && r.is_error !== true
+    })
+    if (started.length) await setInterview($, false)
+    return next(e)
+  }).catch(watchesOnly)
+
+  on('command.run', async ($, e, next) => {
+    const his = await dansWords($, e.origin)
+    if (his) await keepSaid($, String(e.args ?? ''))
+    const r = await next(e)
+    if (his && isInterview(e.command)) await setInterview($, true)
+    return r
   })
 
   on('command.run', { command: 'pickers' }, async ($, e) => {

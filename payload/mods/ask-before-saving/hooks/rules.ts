@@ -66,6 +66,27 @@ const lastingByName = (abs: string, home: string): boolean => {
 export const lastingMemory = async (abs: string, home: string, inCheckout: InCheckout): Promise<boolean> =>
   lastingByName(abs, home) && (!TEMP.test(abs) || (await inCheckout(abs)))
 
+// The question before a save is switched off (#4336): it was in Dan's way, and a session may write
+// lasting memory as it needs to. A save is asked about only where it names a lessons file, whose
+// entries are approved in the durable lesson check's picker as before. Everything that asks about a
+// save to any other place is left where it was, by his choice, and is not reached unless Claude
+// Code's environment sets ASK_BEFORE_SAVING_EVERYWHERE (the name ASK_EVERYWHERE holds) to 1
+// (`everywhere` below). Nothing on either Mac sets it: it is how the tests of that code still run
+// it, and the one setting that asks again.
+// One kind of call that names another place is still asked about: one where the write reader
+// cannot name every file the command writes (`unnamed`). Nothing says such a call is a save, and
+// the question is the only thing that stops a removal of lasting memory inside it, which the
+// removal's own question never sees. That is a command the reader could not read, a program whose
+// own code names the file (one that deletes, renames or empties it reads the same as one that
+// writes it), a patch, a name handed over by xargs, a file handed to a script file, and a target
+// the words cannot name beside a mention of the file. A save the reader can name is not asked
+// about: a Write, an Edit, a shell write to a path the words name, and a program the reader reads
+// as only writing the files it names.
+export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
+/** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
+export const askedAbout = ({ files, unnamed = false }: { files: readonly string[]; unnamed?: boolean }, everywhere: boolean): boolean =>
+  files.length > 0 && (everywhere || unnamed || files.some(f => f.split('/').pop() === 'LESSONS.md'))
+
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {
   let s = p
@@ -102,7 +123,8 @@ const unread = (f: { word: string; path?: string }) => !f.path || THROUGH.test(f
  * `F=<path>` included (#743), read from `read.text` where given: the command with the sentences
  * its python programs hold taken out (#940). One that mentions none goes through
  * (docs/mods-design.md). The one exception: a target through a variable the command itself fixed
- * for certain, at the path the reader gave (certainPath, #1241), is judged by that path alone.
+ * for certain, at the path the reader gave (certainPath, #1241), is judged by that path alone. So is
+ * a word through the variable of a for loop over plain words the command fixes (certainLoopPath).
  * A file handed to a script file as its argument (mod-kit's `runs`, #1592) is judged as a file the
  * words name, as an Edit of it is, since what the script does with it cannot be read before it runs;
  * one found only that way is put in `read.handed`, so the refusal says it is handed to a script.
@@ -134,6 +156,7 @@ export const lastingFiles = async (
     const byName = !f.path && NAMES.has(f.word.split('/').pop() ?? '') && (await throughSettable(f.word, command, isSet))
     const hit = f.path ? (await lastingMemory(f.path, home, inCheckout)) && display(f.path, home) : byName && f.word
     if (hit) {
+      if (f.run && read.ran && !read.ran.includes(hit)) read.ran.push(hit)
       if (f.run && !out.includes(hit)) {
         handed.push(hit)
         if (f.by) unknown.push({ file: hit, ...f.by })
@@ -144,8 +167,9 @@ export const lastingFiles = async (
     // A target through a variable that can hold no path, one only a fresh temporary file sets or
     // nothing sets at all, reaches no lasting memory, so what the command mentions is not read for it
     // (#830: an issue body written to `$(mktemp)` named a memory path). Nor does one through a
-    // variable the command fixed for certain, which lands where its path says (#1241, certainPath).
-    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && (await throughSettable(f.word, command, isSet)))
+    // variable the command fixed for certain, which lands where its path says (#1241, certainPath),
+    // nor one through the variable of a for loop whose words the command fixes (certainLoopPath).
+    else if (unread(f) && !(f.path && certainPath(f.word, command, home) === f.path) && !(f.path && (await certainLoopPath(f.word, f.path, command, home, isSet, abs => lastingMemory(abs, home, inCheckout), f.run))) && (await throughSettable(f.word, command, isSet)))
       for (const m of (mentions ??= await mentioned(read.text ?? command, home, inCheckout, isSet))) add(m)
   }
   if (read.guessed) for (const m of out) if (!named.includes(m) && !read.guessed.includes(m)) read.guessed.push(m)
@@ -161,9 +185,11 @@ export const lastingFiles = async (
  * are and a misfire shows; and `handed`, where the files found only as a script's argument are put
  * (#1592), so the refusal says what it measured: that the file is handed to a script. `unknown`,
  * where those of them handed to a program the write reader does not know are put (#3323), so the
- * refusal names that program, never a script nobody ran.
+ * refusal names that program, never a script nobody ran. `ran`, where every file handed to a script
+ * or program is put, one the words also write by name included, so a caller can tell that what is
+ * done to the file cannot be read.
  */
-export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[] }
+export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[]; ran?: string[] }
 
 /**
  * Whether a variable could hold a value when the command runs (#777). Each Bash call is a fresh
@@ -282,6 +308,109 @@ export const certainPath = (word: string, command: string, home: string): string
   const bare = command.match(new RegExp(`(^|[^$\\w{])${name}(?!\\w)`, 'gm')) ?? []
   if (bare.length !== 1 || command.split(`\${${name}`).length !== command.split(`\${${name}}`).length) return undefined
   return resolvePath(value + under, '/', home)
+}
+
+// A word of a for loop, and a word with a loop word in its variable's place, as typed: characters
+// the shell neither splits, globs nor expands, with no part that climbs or stands still, and no
+// leading `=`, which zsh reads as the path of a command.
+const LOOP_TEXT = /^[\w.\/@%+,:=-]+$/
+const steady = (s: string) => LOOP_TEXT.test(s) && !s.startsWith('=') && !s.includes('//') && !s.split('/').some(part => part === '..' || part === '.')
+const USES = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g
+// A changed IFS splits a word at characters no reading of the word expects; printf and print name
+// the variable they set after a -v that may be joined to it, where no test for a bare name finds
+// it; a builtin that sets the variable its word names may be handed a name the shell works out as
+// it runs; and so may an expansion that gives a value through such a name (`${(P)V::=x}`, `${!V:=x}`).
+const SPLITS_OR_SETS = /(?<![\w$])IFS(?!\w)|\$\{[(!]|(?:^|[\s;&|(){}`])(?:print(?:f)?\s[^;&|\n]*?-\w*v|(?:export|declare|typeset|local|readonly|read|getopts|mapfile|readarray|unset|let)(?=\s)[^;&|\n]*[$`])/
+// A builtin that sets the variable its word names, up to the end of its statement.
+const SETTER = String.raw`(?:^|[\s;&|(){}\x60])(?:export|declare|typeset|local|readonly|read|getopts|mapfile|readarray|unset|let|integer|float|vared)(?=\s)[^;&|\n]*?`
+// The most readings several loop variables in one word may give before the word is left unread.
+const MAX_LOOP_READINGS = 4096
+
+/**
+ * The words of the one for loop over plain words that gives `name` its value, read from the
+ * command's own text; undefined where the text does not make them certain. Certain means the name
+ * stands bare exactly once in the command, in `for NAME in`, so nothing else assigns it, appends
+ * to it, reads into it, loops over it, counts with it or unsets it, and it is read only whole
+ * (`$n`, `${n}`); no builtin that sets a variable has a word ending in the name, where a flag or an
+ * escape before it hides it from that count (`read -an`, `declare -n r=\n`); and every word of the
+ * loop is plain text as typed, the list ended by a `;` or a new line before `do`. Anywhere else, a
+ * name straight after a dash, a dot, a slash or a backslash is the end of a flag, a file name or an
+ * escape (`-n`, `\n`) and names no variable. One straight after a brace does, unless the brace is
+ * that of `${n}`: the shell expands `read {n,x}` to a read into each name.
+ */
+const loopWords = (name: string, command: string): string[] | undefined => {
+  const bare = command.match(new RegExp(`(?<![\\w$./\\\\-]|\\$\\{)${name}(?!\\w)`, 'g')) ?? []
+  if (bare.length !== 1 || command.split(`\${${name}`).length !== command.split(`\${${name}}`).length) return undefined
+  if (new RegExp(`${SETTER}[-\\\\]\\w*${name}(?!\\w)`).test(command)) return undefined
+  const loop = new RegExp(`(?:^|[\\n;&|({]|\\bdo|\\bthen|\\belse)[ \\t]*for[ \\t]+${name}[ \\t]+in((?:[ \\t]+[^\\s;&|<>()"'\\x60\\\\$]+)+)[ \\t]*(?:;|\\n)[ \\t\\n]*do(?=[ \\t\\n])`).exec(command)
+  const words = loop?.[1]?.trim().split(/[ \t]+/)
+  return words?.length && words.every(steady) ? words : undefined
+}
+
+// Each place the command writes `word` as a word of its own, bare or in double quotes, as whether
+// it is there the target of a redirect that writes: the redirect's sign, then at most spaces and
+// the quote.
+const placesOf = (word: string, command: string): boolean[] => {
+  const places: boolean[] = []
+  for (let at = command.indexOf(word); at >= 0; at = command.indexOf(word, at + 1)) {
+    const before = command.slice(0, at)
+    if (!/(?:^|[\s">|])$/.test(before) || !/^(?:$|[\s";&|)])/.test(command.slice(at + word.length))) continue
+    places.push(/>\|?[ \t]*"?$/.test(before))
+  }
+  return places
+}
+
+/**
+ * Whether a word through the variable of a for loop lands at `path` for certain (#5329: `for n in
+ * 4172 4179; do gh pr view $n; done` beside a read of a memory file was refused as a write that
+ * may reach it). The reader follows such a loop and gives the word once for each of the loop's
+ * words, but it reads the command from its start to its end once, so it cannot see a later
+ * statement change the variable before an outer loop comes round again, nor a loop that never
+ * runs leaving the variable empty. So certain is read by the guard itself, as certainPath
+ * reads an assignment: every variable in the word is such a loop's (loopWords), is no variable the
+ * shell changes for itself, and is not set in the environment; nothing follows a variable that the
+ * shell reads as part of it (a colon straight after one starts a zsh modifier, `$f:r`); the command
+ * runs no text as shell code, names no IFS, and sets no variable through a name it works out
+ * (SPLITS_OR_SETS); `path` is where the word lands with one of the loop's words in each variable's
+ * place; and with any of them empty, as it is wherever its loop did not run in the shell that reads
+ * the word, the word lands on nothing `lasting` calls lasting memory. A word that is nothing but
+ * its variables is then no word at all, and a program's later words move up, so one that writes
+ * its last word writes the word before (`cp a b $n`, measured in zsh). So a word not `handed` to a
+ * script, each of whose words is judged alone, is certain only where the command writes it as a
+ * word of its own (placesOf): one the reader built, as it builds the file a copy makes inside the
+ * folder its last word names, stands nowhere the guard can read; and one that is nothing but its
+ * variables must at every such place be a redirect's target, which the shell still reads as the
+ * redirect's word and refuses when it is empty. False whenever any of that does not hold, and the
+ * word is then judged as before.
+ */
+export const certainLoopPath = async (word: string, path: string, command: string, home: string, isSet: IsSet, lasting: (abs: string) => Promise<boolean>, handed = false): Promise<boolean> => {
+  const uses = [...word.matchAll(USES)]
+  const names = [...new Set(uses.map(m => (m[1] ?? m[2]) as string))]
+  if (!names.length || uses.some(m => word[(m.index ?? 0) + m[0].length] === ':') || RUNS_TEXT.test(command) || SPLITS_OR_SETS.test(command)) return false
+  // Each reading of the word: its text, and whether every variable in it holds a word of its loop.
+  let readings = [{ text: word, whole: true }]
+  for (const name of names) {
+    if (SHELL_CHANGES.has(name) || (await isSet(name))) return false
+    const words = loopWords(name, command)
+    if (!words) return false
+    const use = new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, 'g')
+    readings = readings.flatMap(r => [...words.map(v => ({ text: r.text.replace(use, () => v), whole: r.whole })), { text: r.text.replace(use, ''), whole: false }])
+    if (readings.length > MAX_LOOP_READINGS) return false
+  }
+  const lands = readings.find(r => r.whole && steady(r.text) && (r.text.startsWith('/') ? resolvePath(r.text, '/', home) === path : path.endsWith(`/${r.text}`)))
+  if (!lands) return false
+  if (!handed) {
+    const places = placesOf(word, command)
+    if (!places.length || (readings.some(r => r.text === '') && !places.every(Boolean))) return false
+  }
+  // The folder a relative word is read in, which the reader knew and the path shows.
+  const folder = lands.text.startsWith('/') ? undefined : path.slice(0, path.length - lands.text.length)
+  for (const r of readings) {
+    if (r.whole || r.text === '') continue
+    if (r.text.split('/').includes('..') || (folder === undefined && !r.text.startsWith('/'))) return false
+    if (await lasting(resolvePath(r.text, folder ?? '/', home))) return false
+  }
+  return true
 }
 
 // A lasting memory file named in a script's or a patch's text: a path ending in one of the names,
@@ -527,6 +656,111 @@ export const dialogOptions = (files: string[]) => [
   { label: NOT_AT_ALL, description: 'Nothing is saved' },
 ]
 
+/**
+ * Whether a shell command only hands lasting memory to a script or a program (#3811): every file it
+ * was found to reach is one it hands over (lastingFiles' `handed`), and none is one its own words
+ * write or mention beside a write. Such a run is asked about under its own question, since nothing
+ * the mod read says anything would be saved; a command that also writes a file itself is a save.
+ */
+export const onlyHands = (files: readonly string[], handed: readonly string[]): boolean => files.length > 0 && files.every(f => handed.includes(f))
+
+/** The two answers to a run's question, as Dan reads them in Claude Code's dialog (#3811). */
+export const RUN_IT = 'Run it'
+export const DO_NOT_RUN = 'Do not run it'
+
+/** The header chip over a run's question (at most 12 characters). */
+export const RUN_HEADER = 'Run command'
+
+/** The answers a run's question offers. The mod sets them on Claude's call itself, as a save's are set. */
+export const runOptions = () => [
+  { label: RUN_IT, description: 'The command runs once' },
+  { label: DO_NOT_RUN, description: 'Nothing runs' },
+]
+
+// The files of a run by what each is handed to: the programs the write reader does not know, each
+// with its files and the reader's why, and the files left over, which go to a script file.
+const runTakers = (files: readonly string[], unknown: readonly HandedUnknown[]) => {
+  const by = unknown.filter(u => files.includes(u.file))
+  return {
+    scripts: files.filter(f => !by.some(u => u.file === f)),
+    programs: [...new Set(by.map(u => u.program))].map(program => by.filter(u => u.program === program)),
+  }
+}
+
+/** A run as every notice names it (#3811): "the command that hands <file> to a script". */
+export const runNamed = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const hands = [...(scripts.length ? [`${scripts.join(', ')} to a script`] : []), ...programs.map(of => `${of.map(u => u.file).join(', ')} to ${of[0]?.program}`)]
+  return `the command that hands ${hands.join(', and ')}`
+}
+
+/**
+ * What the mod measured of a run, said to Dan after Claude's own sentence in the question (#3811):
+ * which file goes to what, and that it may be changed, with why that cannot be told. It claims no
+ * more: nothing read says the file is written, and nothing says it is not.
+ */
+export const runSaid = (files: readonly string[], unknown: readonly HandedUnknown[] = []): string => {
+  const { scripts, programs } = runTakers(files, unknown)
+  const it = (n: number) => (n === 1 ? 'it' : 'them')
+  return [
+    ...(scripts.length ? [`A script is handed ${scripts.join(', ')} and may change ${it(scripts.length)}: what a script does with a file cannot be read before it runs.`] : []),
+    ...programs.map(of => `${of[0]?.program} is handed ${of.map(u => u.file).join(', ')} and may change ${it(of.length)}: ${of[0]?.why}.`),
+  ].join(' ')
+}
+
+/** A run that did not go, as the first words of every refusal of one (#3811). */
+export const NOT_RUN = 'Not run'
+
+/**
+ * What a run does, as every refusal of one says it (#3811): "this hands lasting memory (<file>) to a
+ * script, which may write it", or to the program by name with the reader's why. One clause for the
+ * refusal that asks Dan and for those that ask him nothing.
+ */
+export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = []): string => writesWhat(files, [], files, unknown)
+
+/**
+ * What the refusal of a subagent's save or run says of the main session, which alone may make it
+ * (#777): that it asks Dan first, only where the main session's own call is asked about (#4336,
+ * `asked`, as askedAbout answers it). `after` follows who may do it, `will` what the main session
+ * does with what the report carries, and `told` what the main session itself reads after "save it
+ * yourself".
+ */
+export const viaMain = (asked: boolean): { after: string; will: (does: string) => string; told: string } =>
+  asked
+    ? { after: ', after asking Dan; a subagent never asks him', will: () => 'will ask him', told: ', and you will be told how to ask Dan first' }
+    : { after: '', will: does => `can ${does}`, told: '' }
+
+/**
+ * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
+ * save is (#777), and what to carry back so the main session can ask Dan where it would be asked.
+ */
+export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[], asked: boolean): string =>
+  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it${viaMain(asked).after}. ` +
+  `Put the command and ${files.join(', ')} in your final report, and the main session ${viaMain(asked).will('run it')}.`
+
+/** What the main session is told of a run a background loop of Claude Code's tried (#3811): `command` is the command as sent. */
+export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string, asked: boolean): string =>
+  `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to run ${runNamed(files, unknown)} and was refused, so nothing ran. ` +
+  `The command: ${command}. If it is worth running, run it yourself${viaMain(asked).told}.`
+
+/** What Claude is told when it asks under the id of a run's question that no longer waits (#3811). */
+export const runGone = (id: string): string => `No run is waiting under ${id}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+
+/**
+ * What Claude is told when a run that only hands lasting memory to a script is refused (#3811): ask
+ * Dan the run's own question, and on Run it send the same call again. No word of it is a save's.
+ */
+export const runInstruction = (id: string, files: string[], unknown: readonly HandedUnknown[] = []): string => {
+  const where = files.join(', ')
+  return (
+    `${NOT_RUN} yet: ${runWhat(files, unknown)}, so Dan decides first. ` +
+    unknownRemedy(files, unknown) +
+    `Ask him now with AskUserQuestion: one question, with metadata {"source": "${sourceOf(id)}"}, that names ${where} and says in one plain sentence what the command does and why, never the command or the raw text, ` +
+    `such as "Run <what the command does> on ${files[0]}: <why>?", with the options ${RUN_IT} and ${DO_NOT_RUN}. ` +
+    `If he answers ${RUN_IT}, send this same call again unchanged and it runs once. Until he answers, do not run it any other way.`
+  )
+}
+
 /** The AskUserQuestion `metadata.source` that ties a question to the save it is about. */
 export const sourceOf = (id: string) => `${MOD}:${id}`
 export const saveIdOf = (source: unknown): string | undefined => {
@@ -539,22 +773,25 @@ export const saveIdOf = (source: unknown): string | undefined => {
 // approve nothing: the save was refused and he was asked the identical question again (twice in
 // one session on 2026-11-19). Matching such an answer to a later save was ruled unsafe, since it
 // could approve a save he did not mean, so the question is refused before he is asked instead.
-// Recognised narrowly, by the mod's own answers: a question that names lasting memory (a file, as
-// `mentioned` reads one, or the word) and offers For good or Just this session. Counted over this
-// Mac's session records on 2026-11-21 before it refused anything: 4 of 1,651 pickers with no save id
-// took that shape, each followed by the refused save and the same question with the id; a question
+// Recognised narrowly, by the mod's own answers: a question that names a save still asked about (a
+// lessons file, as `mentioned` reads one) and offers For good or Just this session. Only where
+// `everywhere` is set does a question naming any lasting memory (a file or the word) count, the
+// shape counted over this Mac's session records on 2026-11-21 before it refused anything: 4 of
+// 1,651 pickers with no save id took it, each followed by the refused save and the same question with the id; a question
 // that only names a memory file (35) or says save and memory (10) was as often something else, a
 // choice of route or a question about a file's contents, so neither is refused. Another guard's
 // picker (a source of its own) and a subagent's are never this mod's to refuse.
 const SAVE_ANSWERS = new Set([FOR_GOOD, THIS_SESSION].map(x => x.toLowerCase()))
-export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }): boolean => {
+export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }, everywhere: boolean): boolean => {
   const source = typeof ask.metadata === 'object' && ask.metadata !== null ? (ask.metadata as { source?: unknown }).source : undefined
   if (source !== undefined && (typeof source !== 'string' || (source !== MOD && !source.startsWith(`${MOD}:`)) || saveIdOf(source) !== undefined)) return false
   const questions = Array.isArray(ask.questions) ? (ask.questions as { question?: unknown; options?: unknown }[]) : []
   return questions.some(q => {
     const text = typeof q?.question === 'string' ? q.question : ''
     const offers = Array.isArray(q?.options) ? (q.options as { label?: unknown }[]) : []
-    return (mentionsAny(text) || /\bmemory\b/i.test(text)) && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
+    // Only a save that is still asked about has a question to waste (#4336): one naming a lessons file.
+    const aboutASave = everywhere ? mentionsAny(text) || /\bmemory\b/i.test(text) : askedAbout({ files: text.match(MENTION) ?? [] }, false)
+    return aboutASave && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
   })
 }
 
@@ -565,10 +802,15 @@ export const askedBeforeSave =
   `Do not ask yet: ${SEND_FIRST} (the Write, Edit or Bash call that writes it). It is refused with the one question to ask him and the metadata "source" that ties his answer to it, and then you ask him once. ` +
   `A lesson entry in LESSONS.md is the exception: it is approved only in the durable lesson check's picker, which its refusal names. ` +
   `A question that is not about saving to memory offers neither ${FOR_GOOD} nor ${THIS_SESSION}.`
+// What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
+// a save to the other places is asked about, to send that save before asking (#3293). With the
+// question switched off (#4336) no session is told to send a save and then ask.
+export const lessonNote = `A lesson entry in LESSONS.md is approved only through the durable lesson check's picker, sent every time: Dan's standing answer approves it there with no question, or he is asked.`
 export const sendFirstNote =
-  `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker. ` +
+  `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
   `It is refused with the one question to ask him and the metadata "source" that ties his answer to it. A question asked before the save approves nothing, so he would be asked it twice.`
+export const memoryNote = (everywhere: boolean): string => (everywhere ? sendFirstNote : lessonNote)
 
 // The durable lesson check's picker (#867). payload/hooks/durable-lesson-check.sh tells Claude to ask
 // with this `metadata.source` and the rule in `metadata.rule`; its suite holds the two to these names.
@@ -591,22 +833,40 @@ export const lessonsFile = (home: string): string => `${home.replace(/\/$/, '')}
 
 /**
  * The answer Dan gave that made an approval, as he pressed it: For good, the lesson picker's add, or
- * for a removal (#3402) Delete, Move or Empty.
+ * for a removal (#3402) Delete, Move or Empty, or for a run (#3811) Run it.
  */
-export const pressed = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).label : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD)
+export const pressed = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? removalWords(x.removes).label : x.run !== undefined ? RUN_IT : x.lesson !== undefined ? LESSON_ADD : FOR_GOOD
+
+export const approvalOf = (x: AskBeforeSavingApproval, said: 'you' | 'dan' | 'earlier'): string => {
+  if (x.standing !== undefined) return `The ${said === 'earlier' ? 'earlier ' : ''}approval ${said === 'you' ? 'your' : "Dan's"} standing answer of ${x.standing} gave`
+  return said === 'you' ? `The ${pressed(x)} you gave` : `Dan's ${said === 'earlier' ? 'earlier ' : ''}${pressed(x)}`
+}
+
+export const againOf = (x: AskBeforeSavingApproval): string => (x.standing !== undefined ? 'it needs its picker sent again, which his standing answer settles without asking him' : 'sending it again asks him again')
+
+export const approvedBy = (x: AskBeforeSavingApproval): string =>
+  x.standing !== undefined ? `under Dan's standing answer of ${x.standing}` : `as Dan answered ${pressed(x)}`
 
 /**
  * What an approval was given for, as the words after "for" or "on" (#3402): saving to its files, or
- * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's.
+ * deleting, moving or emptying what it removes, so a removal's lapse is never said as a save's. Nor
+ * is a run's (#3811): running the command that hands its files to a script.
  */
-export const approvedFor = (x: AskBeforeSavingApproval): string => (x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : `saving to ${x.files.join(', ')}`)
+export const approvedFor = (x: AskBeforeSavingApproval): string =>
+  x.removes?.length ? `${removalWords(x.removes).doing} ${removedNames(x.removes)}` : x.run !== undefined ? `running ${runNamed(x.files, x.run.unknown)}` : `saving to ${x.files.join(', ')}`
 
 /**
- * What Dan reads when an approval's lapse cannot be timed, naming the answer he pressed (lessons
- * review of #869: it said For good for a lesson approval too).
+ * Whether an approval is for a command as a whole, a removal's (#3402) or a run's (#3811), so what
+ * is said of it speaks of the command that ran or did not, never of a save.
  */
+export const forCommand = (x: AskBeforeSavingApproval): boolean => Boolean(x.removes?.length) || x.run !== undefined
+
+/** What did not happen when such a command did not run: nothing was deleted, moved or emptied, or nothing ran. */
+export const nothingDone = (x: AskBeforeSavingApproval): string => (x.removes?.length ? removalWords(x.removes).nothing : 'nothing ran')
+
 export const untimed = (x: AskBeforeSavingApproval, why: string): string =>
-  `The ${APPROVAL_MS / 60_000} minute limit on ${pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
+  `The ${APPROVAL_MS / 60_000} minute limit on ${x.standing !== undefined ? `the approval your standing answer of ${x.standing} gave` : pressed(x)} for ${approvedFor(x)} could not be timed (${why}), so nothing will say when it lapses; it still lapses then.`
 
 export const lessonOptions = (file: string) => [
   { label: LESSON_ADD, description: `Added to ${file}, with no second question` },
@@ -2306,10 +2566,12 @@ const severalWays = (removes: readonly Removal[]): boolean => new Set(removes.ma
  * What a command is refused with when one question cannot cover it (#3402): it removes lasting
  * memory and also writes lasting memory that is not where a move lands, or it takes files away in
  * more than one way (one deleted, another moved or emptied). No question waits: each part is asked
- * about when it is sent by itself.
+ * about when it is sent by itself. `savesAsked` is whether the main session is asked about what it
+ * writes (#4336, askedAbout): where it is not, only what it takes away is said to be asked about.
  */
-export const splitRefusal = (removes: readonly Removal[], saves: readonly string[]): string =>
-  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`
+export const splitRefusal = (removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
+  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about ${eachAsked(saves, savesAsked)}, since one answer cannot cover both. Send each as a command of its own.`
+const eachAsked = (saves: readonly string[], savesAsked: boolean): string => (saves.length && !savesAsked ? 'what it takes away by itself' : 'each by itself')
 
 /**
  * Whether one question can cover a command that removes lasting memory (#3402): undefined when it
@@ -2332,9 +2594,9 @@ export const splitBy = (removes: readonly Removal[], files: readonly string[]): 
  * question covers (lessons review of #3430): a file its other half takes away has arrived, or what
  * it applies has come to name lasting memory. Dan is not asked, and the waiting question is gone.
  */
-export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[]): string =>
+export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
   `Dan is not asked: read again now, this command ${splitSaid(removes, saves)}, which it did not when it was first sent. ` +
-  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about each by itself.`
+  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about ${eachAsked(saves, savesAsked)}.`
 
 /**
  * The same, where the command has come to write the lessons file by shell, which no question

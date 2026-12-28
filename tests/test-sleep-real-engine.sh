@@ -23,9 +23,10 @@
 #   5. Notes reach the report: the claim, its end, the driver's heartbeats and a proposed issue are
 #      in the night's notes and in the worker's own report rendered from them (#835, #905, #1287).
 #   6. /wake ends it: the record moved aside, the Mac let go, the worker's report finished, the
-#      waking session, which has no news, saying it has no report of its own and opening none
-#      (#1287), and the morning instruction submitted as a turn of its own, offering the proposed
-#      issue (#837).
+#      waking session opening nothing and never naming a report (#4613), and the morning
+#      instruction submitted as a turn of its own, giving the session the proposed issue to
+#      file (#837) and telling it to read the whole night's report, which exists, and
+#      judge it for Dan (#4613).
 #
 # The model is a scripted stand-in (tests/sleep-real-engine-model.py, reached through
 # ANTHROPIC_BASE_URL with a key that is not a real one), the way the engine spike answered its error
@@ -62,6 +63,10 @@
 # It costs nothing (the key it is given is not a real one, so nothing it sends could be billed) and
 # takes under a minute, so it runs in every local run; SLEEP_REAL_ENGINE=0 skips it. Wherever there
 # is no Claude Code or no macOS (CI's Linux runner), it says UNMEASURED and why.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -192,7 +197,7 @@ fi
 
 # Stand-ins for what lies outside the engine.
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 echo "gh is not available in this test: nothing reaches GitHub" >&2
 exit 1
@@ -216,9 +221,8 @@ exit 0
 EOF
 chmod +x "$WORK/bin/"*
 
-# The repository the night works in, as test-sleep-queue.sh builds it: origin reads as GitHub, so
-# its slug is danwright32/sleepdemo, and is rewritten to a local bare repository for every fetch
-# and push.
+# The repository the night works in: origin reads as GitHub, so its slug is danwright32/sleepdemo,
+# and is rewritten to a local bare repository for every fetch and push.
 git -c init.defaultBranch=main init -q --bare "$WORK/sleepdemo.git"
 git -c init.defaultBranch=main init -q "$WORK/seed"
 git -C "$WORK/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
@@ -457,10 +461,34 @@ else
     && check "and a worker's own permission prompt with nothing against it is approved (#834)" ok \
     || check "and a worker's own permission prompt with nothing against it is approved (#834)" "$(clip "$(calls "$WORK/p1.jsonl")" 300)"
   # This worker claims nothing and notes nothing, so the driver's circuit breaker lets it go.
-  [ "$(jget "$STATE/driver/$GEN/$P1.json" stopped)" = 'circuit breaker: 3 blocks in a row with no new commit, claim or note' ] \
+  [ "$(jget "$STATE/driver/$GEN/$P1.json" stopped)" = 'circuit breaker: 3 blocks in a row with no new commit, merge, claim or note' ] \
     && check "a worker that makes no progress is let go by the circuit breaker after 3 blocks (#844)" ok \
     || check "a worker that makes no progress is let go by the circuit breaker after 3 blocks (#844)" "$(head -c 400 "$STATE/driver/$GEN/$P1.json" 2>&1)"
 fi
+
+BREAKER_SAID='circuit breaker: 3 blocks in a row with no new commit, merge, claim or note'
+I1="$(uuid)"; enrol "$I1" "Close #1"
+echo "-- a worker with no claim that does nothing (session $I1, enrolled), the control"
+session "$WORK/i1.jsonl" 180 1 "$I1" --allowedTools Bash -- "PLAIN-STEP: say hello"
+IDLE_BLOCKS="$(jget "$STATE/driver/$GEN/$I1.json" blocks)"
+own_work() {
+  local who="$1" sid="$2" says="$3" made
+  enrol "$sid" "Close #1"
+  echo "-- a worker with no claim, committing once by $who (session $sid, enrolled)"
+  session "$WORK/own-$sid.jsonl" 240 1 "$sid" --allowedTools Bash Agent Task -- "$says: work with no claim."
+  made="$(git -C "$REPO" log --all --format=%s | grep -c -x "by the $who")"
+  [ "$made" = 1 ] \
+    && check "a worker with no claim had one commit made by the $who, in a worktree" ok \
+    || check "a worker with no claim had one commit made by the $who, in a worktree" "commits=$made; $(clip "$(calls "$WORK/own-$sid.jsonl")" 400)"
+  [ "$(jget "$STATE/driver/$GEN/$sid.json" stopped)" = "$BREAKER_SAID" ] && [ "$(jget "$STATE/driver/$GEN/$sid.json" blocks)" = "$((IDLE_BLOCKS + 4))" ] \
+    && check "and that commit keeps it going its full idle stops again before the breaker (#5787)" ok \
+    || check "and that commit keeps it going its full idle stops again before the breaker (#5787)" "idle worker blocks=$IDLE_BLOCKS; $(head -c 500 "$STATE/driver/$GEN/$sid.json" 2>&1)"
+}
+[ "$IDLE_BLOCKS" = 4 ] \
+  && check "control: a worker with no claim that commits nothing is let go after 4 blocks" ok \
+  || check "control: a worker with no claim that commits nothing is let go after 4 blocks" "$(head -c 400 "$STATE/driver/$GEN/$I1.json" 2>&1)"
+own_work session "$(uuid)" "OWN-WORK-STEP session"
+own_work agent "$(uuid)" "OWN-WORK-STEP agent"
 
 # ---- 3a. a /goal cannot keep a worker going past the driver's stop (#1242) ----
 # Claude Code's own /goal adds a Stop hook that blocks every Stop until its condition holds, and the
@@ -487,7 +515,7 @@ case "$CB" in none|0) check "control: the goal's own hook blocks a session the d
 G1="$(uuid)"
 enrol "$G1" "Close #1"
 mkdir -p "$STATE/driver/$GEN"
-printf '{"v":1,"generation":"%s","session":"%s","since":%s000,"blocks":3,"idleBlocks":3,"progressAt":%s000,"fingerprint":null,"waitStep":0,"resumeAt":null,"waits":[],"weeklyAt":%s000,"finishing":false,"claimFails":0,"parked":null,"stopped":"circuit breaker: 3 blocks in a row with no new commit, claim or note"}' \
+printf '{"v":1,"generation":"%s","session":"%s","since":%s000,"blocks":3,"idleBlocks":3,"progressAt":%s000,"fingerprint":null,"waitStep":0,"resumeAt":null,"waits":[],"weeklyAt":%s000,"finishing":false,"claimFails":0,"parked":null,"stopped":"circuit breaker: 3 blocks in a row with no new commit, merge, claim or note"}' \
   "$GEN" "$G1" "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$STATE/driver/$GEN/$G1.json"
 echo "-- a worker the breaker let go, its /goal set (session $G1, enrolled)"
 session "$WORK/g1.jsonl" 180 2 "$G1" -- "/goal Close #1" "PLAIN-STEP: say hello"
@@ -559,9 +587,12 @@ git -C "$WORK/sleepdemo.git" cat-file -e "refs/heads/sleep/1:hello.txt" 2>/dev/n
 
 # ---- 5. notes reach the report ----
 # The worker's own report (#1287), named by the worker itself or, when it never ran a minute asleep,
-# by the report script, "<night> <project> <session> sleep report.md" in the scratch Downloads.
+# by the report script, "<night> <project> <session> sleep report.md" in the night's own reports
+# folder, never in Downloads (#4613). The report script writes a path normalized and the mod as HOME
+# gives it, and TMPDIR here can end in a slash, so both sides are compared with "//" made "/".
+slash1() { local v="$1" one=/; while [[ "$v" == *//* ]]; do v="${v//\/\//$one}"; done; printf '%s' "$v"; }
 REPORT="$(cat "$STATE/reports/$GEN/$W1.path" 2>/dev/null)"
-case "$REPORT" in "$HOME/Downloads/$(jget "$REC" night) "*" sleep report.md") check "the worker's report is named night first, in the scratch Downloads (#1287)" ok ;; *) check "the worker's report is named night first, in the scratch Downloads (#1287)" "report=${REPORT:-none named}" ;; esac
+case "$(slash1 "$REPORT")" in "$(slash1 "$STATE")/reports/$GEN/$(jget "$REC" night) "*" sleep report.md") check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" ok ;; *) check "the worker's report is named night first, in the night's reports folder (#1287, #4613)" "report=${REPORT:-none named}" ;; esac
 [ -s "$REPORT" ] && check "the worker's report exists before wake (#835)" ok || check "the worker's report exists before wake (#835)" "nothing at ${REPORT:-a path never named}"
 grep -q 'Add goodbye.txt' "$REPORT" && check "the worker's proposed issue is in the report" ok || check "the worker's proposed issue is in the report" "$(head -c 400 "$REPORT")"
 grep -q '#1' "$REPORT" && check "the report names the claimed issue" ok || check "the report names the claimed issue" "$(head -c 400 "$REPORT")"
@@ -570,9 +601,9 @@ grep -q 'issue create\|pr merge\|pr create' "$WORK/gh-called" 2>/dev/null \
   || check "nothing tried to file an issue, open or merge a PR on GitHub overnight" ok
 
 # ---- 6. /wake ends it and produces the morning instruction ----
-# Wake puts every session back where Dan was before sleep and opens the report in BBEdit unless that
-# place is away. A record that would not keep the report off the screen is not woken here: it is
-# moved aside and the run fails, rather than open anything on the Mac.
+# Wake puts every session back where Dan was before sleep and opens nothing (#4613). The record is
+# still kept away, so whatever a stale mod copy might try is held off the screen: one that is not is
+# not woken here, it is moved aside and the run fails, rather than open anything on the Mac.
 if [ "$(jget "$REC" placeBefore)" != away ]; then
   check "the record keeps the report off the screen at wake" "placeBefore=$(jget "$REC" placeBefore); not woken"
   mkdir -p "$STATE/ended" && mv "$REC" "$STATE/ended/test-not-woken.json"
@@ -586,14 +617,16 @@ WAKE_SAID="$(result_text "$WORK/s3.jsonl" 0)"
   && check "/wake moves the record aside, in the waking session's name (#840)" ok \
   || check "/wake moves the record aside, in the waking session's name (#840)" "current: $(ls "$REC" 2>&1); ended: $(ls "$STATE/ended" 2>&1)"
 grep -q '^scope-modes: Sleep mode is off' <<<"$WAKE_SAID" && check "/wake says sleep mode is off" ok || check "/wake says sleep mode is off" "said: $WAKE_SAID"
-# The waking session worked nothing overnight, so it has no report of its own to open (#1287); the
-# worker's report stays where it is, and nothing opens on the screen.
-grep -q 'no report of its own' <<<"$WAKE_SAID" && check "a waking session with no news says it has no report of its own, and opens none (#1287)" ok || check "a waking session with no news says it has no report of its own, and opens none (#1287)" "said: $WAKE_SAID"
+# Dan never reads the report, so the wake reply never names one, where it is, or an app to open it
+# in; the waking session reads it for him in the morning turn (#4613).
+grep -q -i 'report is at\|no report of its own\|BBEdit\|Downloads' <<<"$WAKE_SAID" \
+  && check "/wake names no report and opens none (#4613)" "said: $WAKE_SAID" \
+  || check "/wake names no report and opens none (#4613)" ok
 # This headless /sleep worked nothing, but the repositories it closed are noted as its questions,
 # which is news: it never ran a minute to name its report by its title, so the report script names it
 # by its id at the end of the night (#1287).
 S1_REPORT="$(cat "$STATE/reports/$S1_GEN/$S1.path" 2>/dev/null)"
-case "$S1_REPORT" in "$HOME/Downloads/$S1_NIGHT "*" ${S1:0:8} sleep report.md") check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" ok ;; *) check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" "report=${S1_REPORT:-none named}" ;; esac
+case "$(slash1 "$S1_REPORT")" in "$(slash1 "$STATE")/reports/$S1_GEN/$S1_NIGHT "*" ${S1:0:8} sleep report.md") check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" ok ;; *) check "the /sleep session's questions give it a report of its own by the end, named by its id (#1287)" "report=${S1_REPORT:-none named}" ;; esac
 [ -s "$S1_REPORT" ] && check "and that report was written" ok || check "and that report was written" "nothing at ${S1_REPORT:-a path never named}"
 case "$(ps -o comm= -p "${CAF:-0}" 2>/dev/null)" in *caffeinate) check "/wake lets the caffeinate hold go" "pid $CAF still running" ;; *) check "/wake lets the caffeinate hold go" ok ;; esac
 grep -q '"kind": *"woke"' "$NOTES" && check "the end of the night is noted (woke)" ok || check "the end of the night is noted (woke)" "no woke note in $NOTES"
@@ -618,8 +651,20 @@ MORNING="$(python3 -c "$MORNING_prog" "$HOME/.claude/projects" "$S3" </dev/null)
 [ -n "$MORNING" ] && check "/wake submits the morning instruction as a turn of its own (#837)" ok \
   || check "/wake submits the morning instruction as a turn of its own (#837)" "no turn holding 'Dan is up' in the waking session's transcript; results: $(head -c 300 "$WORK/s3.jsonl.summary")"
 grep -q '1.1 danwright32/sleepdemo: Add goodbye.txt' <<<"$MORNING" \
-  && check "and it offers the worker's proposed issue for the morning picker" ok \
-  || check "and it offers the worker's proposed issue for the morning picker" "$(head -c 400 <<<"$MORNING")"
+  && check "and it gives the worker's proposed issue to the session that files it" ok \
+  || check "and it gives the worker's proposed issue to the session that files it" "$(head -c 400 <<<"$MORNING")"
+# Dan never reads the report, so the morning has the waking session read the whole night's report
+# and judge it for him (#4613); the file it names exists and holds the night.
+NIGHT_REPORT="${NOTES%.jsonl}.report.md"
+grep -qF "read the whole night's report at $NIGHT_REPORT with the Read tool" <<<"$MORNING" \
+  && check "the morning tells the waking session to read the whole night's report (#4613)" ok \
+  || check "the morning tells the waking session to read the whole night's report (#4613)" "$(head -c 600 <<<"$MORNING")"
+grep -q 'Add goodbye.txt' "$NIGHT_REPORT" 2>/dev/null \
+  && check "and that report exists and holds the night" ok \
+  || check "and that report exists and holds the night" "nothing usable at $NIGHT_REPORT"
+[ -z "$(find "$HOME/Downloads" -type f 2>/dev/null)" ] \
+  && check "nothing was written to the scratch Downloads (#4613)" ok \
+  || check "nothing was written to the scratch Downloads (#4613)" "$(find "$HOME/Downloads" -type f | tr '\n' ' ')"
 
 # ---- nothing outside the scratch Mac was touched ----
 CHANGED="$(real_changed)"; CHANGED_RC=$?

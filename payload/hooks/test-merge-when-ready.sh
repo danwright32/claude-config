@@ -14,12 +14,11 @@
 # This suite once held every check of the helper, 1,600 of them, and on 2026-11-24 it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners (exit 124), which stopped the config
 # sync between the two Macs (claude-config#3572, L315). It now holds the documentation and placement
-# checks, which run once, and sections 1 to 10. The rest are suites of their own, each dealt to a part
-# by its own measured cost, with every check as it was and every section keeping its number:
-# test-merge-when-ready-heads.sh (11 to 21), -turn (22 to 26b), -line (27 to 30), -untested (31 to
-# 33) and -bypass (the bypass merge and sleep mode, once section 34). "Section N" in a comment names
-# the section of that number in whichever of them holds it. The world all six run the helper in, the
-# counters and the result line are lib/merge-when-ready-harness.sh.
+# checks, which run once, and sections 1 to 9b. The rest are in the other suites that source
+# lib/merge-when-ready-harness.sh, each dealt to a part by its own measured cost, so a receive that
+# picks this suite is not held by one long pole, and every section keeps its number. "Section N" in a
+# comment names the section of that number in whichever of them holds it. The world they all run the
+# helper in, the counters and the result line are lib/merge-when-ready-harness.sh.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -30,6 +29,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/hang-wait.sh" && . "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh or lib/fifo-gate.sh could not be read, so its gates would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 . "$DIR/lib/merge-when-ready-harness.sh" || {
   echo "FAIL: $(basename "$0"): lib/merge-when-ready-harness.sh is missing, so there is no world to run the helper in. Refusing to run."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -98,7 +102,7 @@ for bad_args in "7 --admin" "7 --auto --squash" "7 --squash --match-head-commit 
 done
 out="$(run --squash)"; rc=$?
 check_eq "#851 refuses with no pull request number" "64" "$rc"
-out="$(cd "$WORKDIR" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WORKDIR" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#851 refuses outside a checkout, where no review can be run" "64" "$rc"
 
 # =================================================================================================
@@ -158,6 +162,266 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#851 main moving again means a second update, then the merge" "0" "$rc"
 check_eq "#851 two updates" "2" "$(count gh-calls 'pr update-branch 7')"
 check "#851 merging the newest head" "--match-head-commit $NEWER" "$(grep 'pr merge' "$ST/gh-calls")"
+
+# =================================================================================================
+# 4b. A head whose run already has a failed job is not updated (claude-config#4604). Updating makes
+#     GitHub cancel the old head's run, which then reads as cancelled, and the helper spent a whole
+#     CI cycle on the new head before reporting the same red. Jobs still running do not stop it.
+# =================================================================================================
+mwr_job(){ # mwr_job <name> <status> <conclusion> <job id> [<started at>]
+  jq -nc --arg n "$1" --arg s "$2" --arg c "$3" --arg j "$4" --arg t "${5:-2026-10-06T10:00:00Z}" \
+    '{__typename:"CheckRun",name:$n,workflowName:"tests",status:$s,conclusion:$c,startedAt:$t,detailsUrl:"https://github.com/acme/widget/actions/runs/5001/job/\($j)"}'
+}
+ONE_FAILED="$(jq -sc . <(mwr_job "Test (worker unit 4 of 4)" COMPLETED FAILURE 71) <(mwr_job "Test (fan in)" IN_PROGRESS "" 72))"
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a failed job stops" "1" "$rc"
+check_eq "#4604 and is not updated" "0" "$(count gh-calls 'pr update-branch')"
+check "#4604 naming the failed job and its link" "Test (worker unit 4 of 4) (https://github.com/acme/widget/actions/runs/5001/job/71)" "$out"
+check_not "#4604 never naming a job still running as failed" "Test (fan in) (" "$out"
+check_eq "#4604 nothing was merged" "0" "$(count gh-calls 'pr merge')"
+
+# A job that timed out has failed as surely as one that failed.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED TIMED_OUT 73))"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with a timed out job stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the timed out job" "Test (worker) (https://github.com/acme/widget/actions/runs/5001/job/73)" "$out"
+
+# Control: every job passed, running or queued, so the head is updated and merged as in section 3.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker unit 1 of 4)" COMPLETED SUCCESS 74) <(mwr_job "Test (worker unit 2 of 4)" IN_PROGRESS "" 75) <(mwr_job "Test (fan in)" QUEUED "" 76))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head with no failed job is updated and merged" "0" "$rc"
+check_eq "#4604 updated once" "1" "$(count gh-calls 'pr update-branch 7')"
+check "#4604 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+
+# Checks GitHub's answer does not list are unknown, never no failed job: said, and not updated.
+fresh "$OLD" 4 'null'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a behind head whose checks cannot be read stops, not updated" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 saying the checks could not be read" "did not list its checks" "$out"
+
+# The stop names the way on when the failure may be the base's: update by hand, then run again.
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(run 7 --squash)"; rc=$?
+check "#4604 the stop names updating the branch by hand" "update the branch by hand with: gh pr update-branch 7 --repo acme/widget" "$out"
+check "#4604 for a base broken since fixed, or a flaky job" "a base broken since fixed, or a flaky job" "$out"
+
+# Each check is judged by its newest run, as block-red-merge.sh judges it (#382): a failure a later
+# run of the same check passed is superseded, so the head is updated and merged.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 77 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" COMPLETED SUCCESS 78 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure a later run passed does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
+
+# A failure whose rerun is still running is pending, not failed: the head is updated.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED FAILURE 79 2026-10-06T10:00:00Z) <(mwr_job "Test (worker)" IN_PROGRESS "" 80 2026-10-06T10:20:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 an old failure with a rerun still running does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check_not "#4604 and is never named as a failed job" "already has a failed job" "$out"
+
+# The order the rollup lists runs in decides nothing: the newer passing run listed FIRST still
+# supersedes the older failure.
+fresh "$OLD" 4 "$(jq -sc . <(mwr_job "Test (worker)" COMPLETED SUCCESS 82 2026-10-06T10:20:00Z) <(mwr_job "Test (worker)" COMPLETED FAILURE 81 2026-10-06T10:00:00Z))"
+printf '%s\n' "$NEW" > "$ST/next-heads"
+printf '%s\n%s\n' ":" "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#4604 a newer pass listed before the older failure does not stop the update" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+
+# A lib/merge-read.sh older than the helper, without mt_check_verdicts, stops it before anything is
+# read or updated, naming the function, rather than reaching the update with a read that cannot run.
+stale="$WORKDIR/stale-merge-read"; rm -rf "$stale"; mkdir -p "$stale"
+cp -RL "$DIR/lib" "$stale/lib"
+python3 - "$stale/lib/merge-read.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+assert s.count("mt_check_verdicts() {") == 1
+open(p, "w").write(s.replace("mt_check_verdicts() {", "mt_check_verdicts_not_yet_written() {"))
+PY
+fresh "$OLD" 4 "$ONE_FAILED"
+out="$(cd "$REPO" && bash "$stale/lib/merge-when-ready.sh" 7 --squash 2>&1)"; rc=$?
+check_eq "#4604 a stale lib/merge-read.sh stops the helper, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#4604 naming the missing function" "mt_check_verdicts" "$out"
+rm -rf "$stale"
+
+# =================================================================================================
+# 4c. A run still testing the tree an update would make is waited on, not canceled (claude-config#5589).
+#     A pull request's run tests GitHub's merge commit of its head into main as main was when the run
+#     started, which is the tree an update makes while main has not moved, so updating then cancels a
+#     run of that same tree. The run's base is read from its first finished job's log.
+# =================================================================================================
+TIP="abcdefabcdefabcdefabcdefabcdefabcdefabcd"
+EARLIER_TIP="0123401234012340123401234012340123401234"
+LATER_TIP="9876598765987659876598765987659876598765"
+# The lines a tests.yml deal job's log holds, as a real one printed them on 2026-12-21, the step's own
+# echo command included, which names no commit: actions/checkout's line naming the merge commit's
+# head and base, and the reuse step's line naming the commit and tree it tests. With "no" as $3 the
+# second is left out, as in a repository whose runs record no tree for a later run to stand on.
+deal_log(){ # deal_log <head> <base> [no]
+  printf '2026-12-21T17:59:42.0290469Z HEAD is now at da9a281 Merge %s into %s\n' "$1" "$2"
+  printf '%s\n' '2026-12-21T17:59:42.0493370Z [36;1mecho "This run tests commit $sha, tree $tree."[0m'
+  [ "${3:-}" = no ] || printf '%s\n' '2026-12-21T17:59:42.0610114Z This run tests commit da9a2819ae6bf2b6f612630594845d9e23465cfd, tree b658f96681b7df263106783d0f2cda2315405f3f.'
+}
+RUN_GOING="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" IN_PROGRESS "" 91))"
+RUN_PASSED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED SUCCESS 91))"
+RUN_FAILED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED FAILURE 91))"
+RUN_CANCELED="$(jq -sc . <(mwr_job deal COMPLETED SUCCESS 90) <(mwr_job "suites part 1" COMPLETED CANCELLED 91))"
+RUN_QUEUED="$(jq -sc . <(mwr_job deal QUEUED "" 90))"
+# A step for on-sleep: how many updates had been made when it ran, written to $1.
+updates_then(){ printf "n=\$(grep -c 'pr update-branch' \"\$ST/gh-calls\" 2>/dev/null); printf '%%s' \"\${n:-0}\" > \"\$ST/%s\"" "$1"; }
+# A step for on-sleep: run 5001 itself, as GitHub's runs API answers for it, with status $1 and
+# conclusion $2. Every job of a run can be finished while the run is not: tests.yml's `suite` job,
+# which uploads the tree's record, is created only once every part has finished.
+run_end(){ printf "printf '%%s' '{\"id\":5001,\"status\":\"%s\",\"conclusion\":\"%s\"}' > \"\$ST/runjson-5001\"" "$1" "$2"; }
+# The checkout's origin/main holding a workflow named "tests" whose run prints the tree line, as
+# tests.yml does, so the repository records trees; tree_workflow_off takes it away again.
+tree_workflow_on(){
+  local blob tree commit
+  blob="$(printf '%s\n' 'name: tests' 'jobs:' '  deal:' '    steps:' '      - run: echo "This run tests commit $sha, tree $tree."' | git -C "$REPO" hash-object -w --stdin)"
+  tree="$(GIT_INDEX_FILE="$WORKDIR/tree-workflow.index" git -C "$REPO" update-index --add --cacheinfo "100644,$blob,.github/workflows/tests.yml" && GIT_INDEX_FILE="$WORKDIR/tree-workflow.index" git -C "$REPO" write-tree)"
+  commit="$(git -C "$REPO" commit-tree "$tree" -m 'workflows')"
+  git -C "$REPO" update-ref refs/remotes/origin/main "$commit"
+}
+tree_workflow_off(){ git -C "$REPO" update-ref -d refs/remotes/origin/main; rm -f "$WORKDIR/tree-workflow.index"; }
+run_world(){ # run_world <rollup> <log base> [no]: behind, main at TIP, the deal job's log as given
+  fresh "$OLD" 4 "$1"
+  printf '%s' "$TIP" > "$ST/main-tip"
+  deal_log "$OLD" "$2" "${3:-}" > "$ST/joblog-90"
+  printf '%s\n' "$NEW" > "$ST/next-heads"
+  printf '%s' "$GREEN" > "$ST/rollup-after-update"
+}
+
+# Main has not moved since the run started: no update while it runs; once it passes, one update.
+# Between, every job listed has finished while the run itself has not (the gap before `suite`).
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n%s\n' ":" "printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"; $(run_end in_progress "")" \
+  "$(updates_then updates-at-pass); $(run_end completed success)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a behind head whose run tests main's tip is merged" "0" "$rc"
+check_eq "#5589 and is not updated while that run is going, its jobs all finished or not" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
+check "#5589 saying it waits for the run rather than cancel it" "so it is waited on rather than canceled by an update" "$out"
+check "#5589 naming the run" "https://github.com/acme/widget/actions/runs/5001" "$out"
+check_eq "#5589 once it passed, one update and no other" "1" "$(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the new head's run can stand on the one that passed" "its run passed with main at ${TIP:0:7}" "$out"
+check "#5589 merging the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
+check_eq "#5589 the log is read once for the run, not at every look" "1" "$(count gh-calls 'actions/jobs/90/logs')"
+
+# A real deal job's log is about 84 KB, with both lines near its start: lines found early in a log
+# far past a pipe's buffer are found, under the helper's own pipefail.
+run_world "$RUN_GOING" "$TIP"
+{ deal_log "$OLD" "$TIP"; for _ in $(seq 1 3000); do printf '2026-12-21T17:59:43.0000000Z %s\n' 'a later line of the job, of no interest to the helper at all'; done; } > "$ST/joblog-90"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(MWR_RUN_WAIT_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#5589 a log over 64 KB is read whole: its run is waited on, not updated past" "0" "$(cat "$ST/updates-at-sleep" 2>/dev/null)"
+check_not "#5589 and its tree line is never read as missing" "does not say it records its tree" "$out"
+[ "$(wc -c < "$ST/joblog-90")" -gt 196608 ] && ok || bad "#5589 control: the large log is not over three pipe buffers ($(wc -c < "$ST/joblog-90") bytes)"
+
+# The run fails while waited on: stopped on the failure as before, with no update.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n' ":" "printf '%s' '$RUN_FAILED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 the waited run failing stops it, with no update" "1 0" "$rc $(count gh-calls 'pr update-branch')"
+check "#5589 naming the failed job" "suites part 1 (https://github.com/acme/widget/actions/runs/5001/job/91)" "$out"
+check_eq "#5589 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+
+# The waited run ends canceled, which no failed job check counts: never said to have passed, and
+# updated as before.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n%s\n' ":" "printf '%s' '$RUN_CANCELED' > \"\$ST/rollup\"; $(run_end completed cancelled)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a waited run ending canceled is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying how it ended" "ended cancelled, not a pass, so the branch is updated now as before" "$out"
+check_not "#5589 and never that it passed" "its run passed" "$out"
+
+# A waited run GitHub will not answer for once its jobs end: not said to have passed either.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n' ":" "printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a waited run that cannot be read is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying whether it passed is not known" "so whether it passed is not known" "$out"
+check_not "#5589 and never that it passed" "its run passed" "$out"
+
+# Main moves while the run is waited on: the run no longer tests the tree an update makes, so the
+# head is updated as before (once main has settled), with that run still going.
+run_world "$RUN_GOING" "$TIP"
+printf '%s\n' "printf '%s' '$LATER_TIP' > \"\$ST/main-tip\"; printf 5 > \"\$ST/behind\"" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 main moving during the wait updates the head, then merges" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 having waited first" "so it is waited on rather than canceled by an update" "$out"
+check "#5589 and saying main moved past the run's base" "and main has moved to ${LATER_TIP:0:7} since" "$out"
+
+# The wait has a limit: past it the head is updated as before, and it says so.
+run_world "$RUN_GOING" "$TIP"
+out="$(MWR_RUN_WAIT_SECONDS=90 run 7 --squash)"; rc=$?
+check_eq "#5589 a run still going at the wait's limit is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the limit was reached and the update cancels the run" "the limit of 1m 30s (MWR_RUN_WAIT_SECONDS), so the branch is updated now as before, which cancels that run" "$out"
+check_eq "#5589 the update comes at the limit, not before" "1" "$(awk '$1 >= 1000090' "$ST/update-times" | wc -l | tr -d ' ')"
+
+# No job of the run has finished yet, so its base cannot be read: in a repository whose "tests"
+# workflow prints the tree line, a run of that workflow is waited on until one has, then as above.
+tree_workflow_on
+run_world "$RUN_QUEUED" "$TIP"
+printf '%s\n%s\n' "printf '%s' '$RUN_GOING' > \"\$ST/rollup\"" "$(updates_then updates-at-pass); printf '%s' '$RUN_PASSED' > \"\$ST/rollup\"; $(run_end completed success)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run with no job finished is waited on, then merged" "0" "$rc"
+check_eq "#5589 with no update before the run passed" "0" "$(cat "$ST/updates-at-pass" 2>/dev/null)"
+check "#5589 saying why it waits" "has not finished a job yet, so which tree it tests cannot be read yet" "$out"
+check_eq "#5589 and one update after" "1" "$(count gh-calls 'pr update-branch 7')"
+
+# That wait has its own limit, MWR_RUN_LEARN_SECONDS: past it the head is updated as before.
+run_world "$RUN_QUEUED" "$TIP"
+out="$(MWR_RUN_LEARN_SECONDS=60 run 7 --squash)"; rc=$?
+check_eq "#5589 a run with no job finished by the learn limit is updated past, then merged" "0 1" "$rc $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the learn limit was reached" "has not finished a job, so which tree it tests is not known, after 1m 00s of waiting, the limit of 1m 00s (MWR_RUN_LEARN_SECONDS), so the branch is updated now as before" "$out"
+check_eq "#5589 the update comes at the learn limit, not before" "1" "$(awk '$1 >= 1000060' "$ST/update-times" | wc -l | tr -d ' ')"
+
+# A run of another workflow, one that prints no tree line, never holds the update.
+run_world "$(jq -c '.[0].workflowName = "suites at a shifted clock"' <<<"$RUN_QUEUED")" "$TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a queued run of a workflow that records no tree is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check_not "#5589 and never waited on" "has not finished a job yet" "$out"
+tree_workflow_off
+
+# A repository none of whose workflows prints the tree line never waits for a run to finish a job.
+run_world "$RUN_QUEUED" "$TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a queued run in a repository that records no tree is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check_not "#5589 and never waited on there" "has not finished a job yet" "$out"
+
+# Controls: each is updated at once, as before, and says why.
+run_world "$RUN_GOING" "$EARLIER_TIP"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run testing an earlier main is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying main moved past the run's base" "and main has moved to ${TIP:0:7} since" "$out"
+check_not "#5589 and never that it waited" "waited on rather than canceled" "$out"
+
+run_world "$RUN_GOING" "$TIP" no
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run recording no tree to stand on is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying its log names no tree" "does not say it records its tree" "$out"
+
+run_world "$RUN_GOING" "$TIP"
+printf 'gh: Not Found (HTTP 404)\n' > "$ST/joblog-fails"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a run whose log cannot be read is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
+check "#5589 saying the log could not be read" "could not be read (gh: Not Found (HTTP 404)" "$out"
+
+# A log naming another head (an earlier run GitHub still lists) is never read as this head's.
+run_world "$RUN_GOING" "$TIP"
+deal_log "$NEWER" "$TIP" > "$ST/joblog-90"
+printf '%s\n' "$(updates_then updates-at-sleep)" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5589 a log naming another head is updated past at once" "1 1" "$(cat "$ST/updates-at-sleep" 2>/dev/null) $(count gh-calls 'pr update-branch 7')"
 
 
 # =================================================================================================
@@ -291,15 +555,20 @@ check_eq "#1700 and the typed key then merges" "0" "$rc"
 # waits on a clock (L290).
 fresh "$OLD" 0 "$GREEN"
 mkdir -p "$AI_REVIEW_STATE_DIR"; printf 'short' > "$AI_REVIEW_STATE_DIR/helper-keys.secret"
-RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; mkfifo "$RACE.reached" "$RACE.go"
-# B says "done" on the same fifo when it ends, so a B that never pauses cannot leave this waiting.
-( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; printf 'done\n' > "$RACE.reached" ) &
+RACE="$WORKDIR/race"; rm -f "$RACE.reached" "$RACE.go"; fifo_gate_make "$RACE.reached" "$RACE.go"
+# Both pipes are held before B starts, so neither side's open waits, and each wait here is bounded by
+# the hang ceiling and names its step (lib/fifo-gate.sh, claude-config#5000). B says "done" on the
+# same pipe when it ends, so a B that never pauses cannot leave this waiting.
+fifo_gate_hold 3 "$RACE.reached" "#1700 race: holding what B says"
+fifo_gate_hold 4 "$RACE.go" "#1700 race: holding B's gate"
+( AR_HELPER_SECRET_PAUSE="$RACE" present "PR_REVIEW_READ=bbbb2222 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash" > "$WORKDIR/race-b.out"; echo $? > "$WORKDIR/race-b.rc"; fifo_gate_say "$RACE.reached" "#1700 race: B saying it is done" done ) &
 race_b=$!
-read -r race_said < "$RACE.reached"
+fifo_gate_wait 3 "#1700 race: waiting for B to pause"; race_said="$FIFO_GATE_LINE"
 check_eq "#1700 race: the second gate is held after seeing the secret damaged" "reached" "$race_said"
 gate_out="$(present "PR_REVIEW_READ=aaaa1111 bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --squash")"; grc=$?
-if [ "$race_said" = reached ]; then printf 'go\n' > "$RACE.go"; read -r _ < "$RACE.reached"; fi
-wait "$race_b"
+if [ "$race_said" = reached ]; then fifo_gate_say 4 "#1700 race: letting B go" go; fifo_gate_wait 3 "#1700 race: waiting for B to end" || bad "#1700 race: B never said it was done"; fi
+fifo_gate_reap "$race_b" "#1700 race: waiting for B's run to end" || bad "#1700 race: B's run did not end cleanly"
+fifo_gate_drop 3 4
 check_eq "#1700 race: the first gate to replace the damaged secret records its key" "0" "$grc"
 check_eq "#1700 race: and so does the second" "0" "$(cat "$WORKDIR/race-b.rc" 2>/dev/null)"
 check_eq "#1700 race: the first gate's key still counts once the second has run" "yes" "$( (. "$DIR/lib/ai-review-common.sh" && ar_helper_key_typed aaaa1111) && echo yes || echo no)"
@@ -796,7 +1065,7 @@ check_eq "#2304 and GitHub was never asked" "0" "$(count gh-calls 'pr view')"
 # folder inside the checkout, every line, the exit line included, lands in the one file named.
 mkdir -p "$REPO/sub"; rm -f "$REPO/sub/rel.log" "$REPO/rel.log"
 fresh "$OLD" 0 "$GREEN"
-out="$( (cd "$REPO/sub" && bash "$HELPER" 7 --squash --log=rel.log 2>&1) )"; rc=$?
+out="$( (cd "$REPO/sub" && mwr_helper 7 --squash --log=rel.log 2>&1) )"; rc=$?
 check_eq "#2304 a relative --log run still merges" "0" "$rc"
 check "#2304 a relative --log keeps the start line where the caller named it" "merge-when-ready: started for #7" "$(cat "$REPO/sub/rel.log" 2>/dev/null)"
 check "#2304 a relative --log keeps the merge line there too, after the helper moves" "Merged #7 in acme/widget at ${OLD:0:7}" "$(cat "$REPO/sub/rel.log" 2>/dev/null)"
@@ -806,7 +1075,7 @@ rm -f "$REPO/sub/rel.log" "$REPO/rel.log"
 
 # A relative --log whose folder does not exist is refused, naming that folder, before anything runs.
 fresh "$OLD" 0 "$GREEN"
-out="$( (cd "$REPO/sub" && bash "$HELPER" 7 --squash --log=missing/d.log 2>&1) )"; rc=$?
+out="$( (cd "$REPO/sub" && mwr_helper 7 --squash --log=missing/d.log 2>&1) )"; rc=$?
 check_eq "#2304 a relative --log into a missing folder is refused" "64" "$rc"
 check "#2304 naming the folder that does not exist" "does not exist" "$out"
 check_eq "#2304 and GitHub was never asked for it" "0" "$(count gh-calls 'pr view')"
@@ -953,11 +1222,6 @@ check_eq "#1087 with no retry wait" "0" "$(count sleeps '^7$')"
 #     workflow file issue") while main's workflow was fine, and `gh run rerun` started each properly.
 #     Only that exact shape is re-run, once per head; a second such failure stops as before.
 # =================================================================================================
-NO_CHECKS='PR has NO checks at all.'
-fs_runs(){ # fs_runs <id> <status> <conclusion> <attempt>: the head's one tests run
-  jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --argjson a "$4" \
-    '{total_count:1,workflow_runs:[{id:$id,name:"tests",status:$s,conclusion:(if $c == "" then null else $c end),run_attempt:$a}]}'
-}
 
 # Failed with no jobs, re-run, then green: it carries on and merges.
 fresh "$OLD" 0 '[]'
@@ -1053,406 +1317,6 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#2537 a re-run GitHub refuses stops as before" "1" "$rc"
 check "#2537 naming GitHub's answer" "HTTP 403" "$out"
 check_eq "#2537 nothing was merged" "0" "$(count gh-calls 'pr merge')"
-
-# =================================================================================================
-# 9c. A head whose run GitHub has not created yet, or whose checks it has not listed yet, is waited
-#     on for a bounded time (claude-config#3254). On 2026-11-18 this helper updated #3242 at 14:36:13
-#     ET and stopped at 14:40:28 on block-red-merge.sh's "PR has NO checks at all": GitHub created
-#     the head's tests run (44382714174) at 14:40:29, 256 seconds after the update, one second after
-#     the stop, and the run went green. Over the 455 updates of 2026-11-08 to 11-18 GitHub created the
-#     run within 8 seconds for 95 in 100, and in up to 388 seconds for the rest (evidence in the
-#     issue's working notes). These sections run on the helper's own default waits, never the suite's
-#     zero, and every wait is crossed on the injected clock.
-# =================================================================================================
-# tick: run on every sleep, it moves GitHub along by the time since the update, as 2026-11-18 went:
-# nothing for created-at seconds, then the run in progress, then green after finished-at.
-lag_tick(){ # lag_tick <created-at> <finished-at>: writes the step every sleep runs
-  cat > "$ST/tick" <<EOT
-u="\$(head -1 "\$ST/update-times" 2>/dev/null)"; c=""; read -r c < "\$ST/clock"
-if [ -n "\$u" ] && [ \$(( c - u )) -ge $2 ]; then
-  printf '%s' '$GREEN' > "\$ST/rollup"; printf '%s' '$(fs_runs 44382714174 completed success 1)' > "\$ST/runs"; : > "\$ST/red-gate-deny"
-elif [ -n "\$u" ] && [ \$(( c - u )) -ge $1 ]; then
-  printf '%s' '$PENDING' > "\$ST/rollup"; printf '%s' '$(fs_runs 44382714174 in_progress '' 1)' > "\$ST/runs"
-fi
-EOT
-  local i; for i in $(seq 1 120); do printf '%s\n' '. "$ST/tick"'; done > "$ST/on-sleep"
-}
-elapsed_since_update(){ local c u; read -r c < "$ST/clock"; u="$(head -1 "$ST/update-times")"; printf '%s' "$(( c - u ))"; }
-
-# The 2026-11-18 stop, reproduced: the run is created 256 seconds after the update and finishes green.
-fresh "$OLD" 1 "$GREEN"
-printf '%s\n' "$NEW" > "$ST/next-heads"; printf '[]' > "$ST/rollup-after-update"
-printf '%s' "$NO_CHECKS" > "$ST/red-gate-deny"
-lag_tick 256 1156
-out="$(MWR_NO_CHECKS_GRACE_SECONDS= run 7 --squash)"; rc=$?
-check_eq "#3254 a run GitHub creates 256s after the update is waited for, and the head merges" "0" "$rc"
-check_not "#3254 it never stops on an empty check list GitHub has not filled yet" "PR has NO checks at all" "$out"
-check "#3254 the wait says no run has been created for the head yet" "no workflow run created for this head yet" "$out"
-check_eq "#3254 the checks gate was asked once, after the checks were green" "1" "$(grep -c 'gh pr merge' "$ST/red-gate-payloads" 2>/dev/null || echo 0)"
-check "#3254 pinned to the updated head" "--match-head-commit $NEW" "$(grep 'pr merge' "$ST/gh-calls")"
-
-# A head whose run never starts (Actions disabled, a workflow that will not parse): it still stops on
-# the checks gate's own refusal, once the bounded wait is spent and not long after.
-fresh "$OLD" 1 "$GREEN"
-printf '%s\n' "$NEW" > "$ST/next-heads"; printf '[]' > "$ST/rollup-after-update"
-printf '%s' "$NO_CHECKS" > "$ST/red-gate-deny"
-out="$(MWR_NO_CHECKS_GRACE_SECONDS= run 7 --squash)"; rc=$?
-check_eq "#3254 a head whose run never starts stops" "1" "$rc"
-check "#3254 on block-red-merge.sh's own refusal, naming why" "PR has NO checks at all" "$out"
-check_eq "#3254 nothing was merged" "0" "$(count gh-calls 'pr merge')"
-el="$(elapsed_since_update)"
-[ "$el" -ge 600 ] && ok || bad "#3254 it waited out the 10 minute wait for a run first (stopped ${el}s after the update)"
-[ "$el" -le 700 ] && ok || bad "#3254 and stopped soon after it (stopped ${el}s after the update)"
-
-# Checks reported late: the head's run has finished green, and GitHub has not listed its checks on
-# the pull request yet. Waited on, with no grace for a run to be created (the suite's zero).
-fresh "$OLD" 0 '[]'
-fs_runs 44382714174 completed success 1 > "$ST/runs"
-printf '%s' "$NO_CHECKS" > "$ST/red-gate-deny"
-printf '%s\n' : : : "printf '%s' '$GREEN' > \"\$ST/rollup\"; : > \"\$ST/red-gate-deny\"" > "$ST/on-sleep"
-out="$(run 7 --squash)"; rc=$?
-check_eq "#3254 a finished run whose checks GitHub lists late is waited for, then merges" "0" "$rc"
-check "#3254 saying GitHub has not listed the finished run's checks yet" "GitHub has not listed its checks" "$out"
-check_eq "#3254 the checks gate was asked once, after they were listed" "1" "$(grep -c 'gh pr merge' "$ST/red-gate-payloads" 2>/dev/null || echo 0)"
-
-# Checks never listed for a run that finished green: after a bounded wait it says so, naming the run,
-# and the checks gate decides on the empty list exactly as it did before this wait existed.
-fresh "$OLD" 0 '[]'
-fs_runs 44382714174 completed success 1 > "$ST/runs"
-printf '%s' "$NO_CHECKS" > "$ST/red-gate-deny"
-read -r t0 < "$ST/clock"
-out="$(run 7 --squash)"; rc=$?
-read -r t1 < "$ST/clock"
-check_eq "#3254 a finished run whose checks are never listed stops" "1" "$rc"
-check "#3254 naming the run and that GitHub listed no checks for it" "Head ${OLD:0:7}: workflow run tests finished, but GitHub has listed no checks on #7 after 5m" "$out"
-check "#3254 on the checks gate's own refusal" "PR has NO checks at all" "$out"
-check_eq "#3254 nothing was merged" "0" "$(count gh-calls 'pr merge')"
-check_eq "#3254 the gates were asked once, after the wait" "1" "$(grep -c 'gh pr merge' "$ST/red-gate-payloads" 2>/dev/null || echo 0)"
-[ $(( t1 - t0 )) -ge 300 ] && [ $(( t1 - t0 )) -le 400 ] && ok || bad "#3254 after the 5 minute wait for a listing and not long after ($(( t1 - t0 ))s)"
-
-# And where the checks gate allows an empty list (a repository with no pull request workflows, whose
-# head carries some other finished run), the wait changes nothing it decides: it still merges.
-fresh "$OLD" 0 '[]'
-fs_runs 44382714174 completed success 1 > "$ST/runs"
-out="$(run 7 --squash)"; rc=$?
-check_eq "#3254 control: an empty list the gate allows still merges after the wait" "0" "$rc"
-check_eq "#3254 control: exactly one merge" "1" "$(count gh-calls 'pr merge')"
-
-# Control: a run that FAILED, with an empty check list, is no listing delay: the gate decides at once.
-fresh "$OLD" 0 '[]'
-fs_runs 4209 completed failure 1 > "$ST/runs"; printf '3' > "$ST/jobs-4209"
-printf '%s' "$NO_CHECKS" > "$ST/red-gate-deny"
-out="$(run 7 --squash)"; rc=$?
-check_eq "#3254 control: a failed run with no checks listed stops as before" "1" "$rc"
-check_not "#3254 control: with no wait for a listing" "has not listed its checks" "$out"
-check "#3254 control: on the gate's own refusal" "PR has NO checks at all" "$out"
-
-# =================================================================================================
-# 10. The changelog record gate is asked too (claude-config#1178). Nine Slate pull requests merged
-#     through this helper between 2026-10-07 and 2026-10-12 with no changelog/* label: the helper
-#     asked only the checks and review gates, and the typed command that started it is not a merge
-#     the changelog gate recognises, so require-changelog-tag.sh saw none of them.
-# =================================================================================================
-fresh "$OLD" 0 "$GREEN"
-printf 'PR #7 carries no usable changelog record. It has no changelog/* label.' > "$ST/changelog-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 a refusal from the changelog record gate stops it" "1" "$rc"
-check "#1178 carrying that gate's own reason" "no changelog/* label" "$out"
-check "#1178 and naming the gate that refused" "require-changelog-tag.sh refused" "$out"
-check_eq "#1178 and nothing is merged past it" "0" "$(count gh-calls 'pr merge')"
-
-# Asked FIRST, before any wait: the record does not depend on the head or its checks, so a missing
-# label is known at once, and finding it after a twelve minute CI run and a lessons review costs
-# both (L667).
-fresh "$OLD" 0 "$PENDING"
-printf 'PR #7 carries no usable changelog record.' > "$ST/changelog-gate-deny"
-out="$(MWR_MAX_POLLS=3 run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 a missing record stops it before it waits on checks" "1" "$rc"
-check_eq "#1178 with no wait at all" "0" "$(count sleeps '^30$')"
-check_eq "#1178 and no lessons review started for a merge that cannot happen" "0" "$(count review-calls '^start')"
-
-# A run resumed after the merge landed reports it merged, not refused: the record is asked only of an
-# open pull request.
-fresh "$OLD" 0 "$GREEN"
-: > "$ST/merged"
-printf 'PR #7 carries no usable changelog record.' > "$ST/changelog-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 an already merged pull request is reported merged, whatever its record" "0" "$rc"
-check "#1178 in those words" "already merged" "$out"
-
-# And asked again at the merge, about the exact pinned command, because a label can be taken off
-# while the helper waits.
-fresh "$OLD" 0 "$GREEN"
-out="$(run 7 --repo acme/widget --squash --delete-branch)"; rc=$?
-check_eq "#1178 with a record the merge goes through" "0" "$rc"
-check "#1178 the changelog gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/changelog-gate-payloads" 2>/dev/null)"
-check "#1178 the merge line names every gate, not two" "every merge gate allows it" "$out"
-
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"; printf 'label removed' > \"\$ST/changelog-gate-deny\"" > "$ST/on-sleep"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 a record removed during the wait stops the merge" "1" "$rc"
-check "#1178 in the gate's words" "label removed" "$out"
-check_eq "#1178 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-
-# A gate that cannot be run is a refusal, never a pass (L98).
-fresh "$OLD" 0 "$GREEN"
-out="$(MWR_CHANGELOG_GATE="$WORKDIR/no-such-gate.sh" run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 a changelog gate that is not there stops it" "1" "$rc"
-check_eq "#1178 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-
-# The REAL gate decides, against a registry that gates acme/widget (L52).
-REG="$WORKDIR/repos.json"
-printf '%s\n' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01"}]}' > "$REG"
-fresh "$OLD" 0 "$GREEN"
-out="$(CHANGELOG_REGISTRY="$REG" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 the real require-changelog-tag.sh refuses an unlabelled pull request through the helper" "1" "$rc"
-check "#1178 its reason is shown" "carries no usable changelog record" "$out"
-check_eq "#1178 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-printf '%s' '[{"name":"changelog/technical"}]' > "$ST/labels"
-out="$(CHANGELOG_REGISTRY="$REG" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1178 control: the real gate lets a labelled pull request through the helper" "0" "$rc"
-
-# An announcement merges through the helper on an approval that was only ever in the session
-# (claude-config#3742 item 1). The helper hands every gate a payload naming no transcript and a
-# session id that is no session's, so the real gate can find his approval only on the record. His
-# answer gets there when he gives it: announce-answer-note.sh, the real hook, runs once the picker is
-# answered and notes it, and the gate's question reads it back from the session's own transcript.
-# No label command and no typed merge ran in between, which is what used to write an approval.
-REG_ANN="$WORKDIR/repos-announce.json"
-printf '%s\n' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01","announceChannel":"C0000TEST02"}]}' > "$REG_ANN"
-ANN_WORDING=$'@here\n**Handing a call back**\n\nYou can now hand a call back to the queue.'
-ANN_BODY=$'prose\n\n## Changelog\nAgents can now hand a call back to the queue.\n\n## Announcement\n'"$ANN_WORDING"$'\n\n## Testing\nran it'
-ANN_RECORD="$WORKDIR/announce-record"
-ann_fresh() { fresh "$OLD" 0 "$GREEN"; printf '%s' '[{"name":"changelog/announce"}]' > "$ST/labels"; printf '%s' "$ANN_BODY" > "$ST/body"; }
-ann_run() { CHANGELOG_REGISTRY="$REG_ANN" ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash; }
-if . "$DIR/lib/announce-approval-fixture.sh" 2>/dev/null && declare -F aaf_shown >/dev/null; then ok
-else bad "#3742 lib/announce-approval-fixture.sh is missing beside this suite, so no session could be built"; aaf_shown() { :; }; aaf_talk() { :; }; fi
-ann_fresh
-out="$(ann_run)"; rc=$?
-check_eq "#3742 control: an announcement nobody asked Dan about is refused through the helper" "1" "$rc"
-check "#3742 in the gate's words" "its announcement is not wording Dan approved" "$out"
-check_eq "#3742 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-# The session asks him: the file opened in front of him, the picker put, the hook on his answer, and
-# then his answer in the transcript, which Claude Code writes after the hook has run.
-ann_file="$(aaf_shown "$WORKDIR/announce-wording" "$WORKDIR/announce-talk.jsonl" "$ANN_WORDING")"
-ann_picker="$(aaf_talk "$WORKDIR/announce-talk.jsonl" put acme/widget "$ann_file")"
-noted="$(aaf_talk "$WORKDIR/announce-talk.jsonl" payload "$ann_picker" acme/widget "$ann_file" | ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" bash "$DIR/announce-answer-note.sh" 2>&1)"; rc=$?
-check_eq "#3742 the hook that notes his answer runs clean and says nothing" "0|" "$rc|$noted"
-aaf_talk "$WORKDIR/announce-talk.jsonl" answer "$ann_picker" acme/widget "$ann_file"
-ann_fresh
-out="$(ann_run)"; rc=$?
-check_eq "#3742 R2 still possible: an announcement he approved in the session merges through the helper, which names no session ($(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900))" "0" "$rc"
-check_eq "#3742 and it is merged" "1" "$(count gh-calls 'pr merge')"
-check "#3742 his approval is on the record, with pull request 7 as the one that used it" '"kind": "used"' "$(grep '"pr": 7' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
-check "#3742 as an approval of his, read back from the transcript" "\"picker\": \"$ann_picker\"" "$(grep '"kind": "approved"' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
-# The same route with his Not yet: the note is taken and approves nothing.
-ANN_RECORD="$WORKDIR/announce-record-notyet"
-ann_file="$(aaf_shown "$WORKDIR/announce-wording-notyet" "$WORKDIR/announce-talk-notyet.jsonl" "$ANN_WORDING")"
-ann_picker="$(aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" put acme/widget "$ann_file")"
-aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" payload "$ann_picker" acme/widget "$ann_file" | ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" bash "$DIR/announce-answer-note.sh" >/dev/null 2>&1
-aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" answer "$ann_picker" acme/widget "$ann_file" "Not yet"
-ann_fresh
-out="$(ann_run)"; rc=$?
-check_eq "#3742 R2: his Not yet, noted by the same hook, merges nothing through the helper" "1" "$rc"
-check_eq "#3742 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-
-# The design score gate (#1364) is asked at the merge as well: a pull request whose closing keywords
-# name a Match the settled design issue below 100% is not merged through the helper any more than
-# when typed.
-fresh "$OLD" 0 "$GREEN"
-printf 'Match the settled design is below 100%% on the code being merged.' > "$ST/design-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1364 a merge the design score gate refuses stops the helper" "1" "$rc"
-check "#1364 in the gate's words" "below 100% on the code being merged" "$out"
-check_eq "#1364 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1364 with the design score gate allowing it, the merge goes through" "0" "$rc"
-check "#1364 the design score gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/design-gate-payloads" 2>/dev/null)"
-
-# The verification run gate (#1529) is asked at the merge, about the exact pinned command: its
-# records are about a head, so a verdict read before the wait would be about a head that may move.
-fresh "$OLD" 0 "$GREEN"
-printf 'Refusing to merge PR #7 at 1111111 until every area it touches has a passing verification run there.' > "$ST/verify-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1529 a merge the verification run gate refuses stops the helper" "1" "$rc"
-check "#1529 in the gate's words" "has a passing verification run there" "$out"
-check "#1529 and the stop names the gate" "require-verification-run.sh refused" "$out"
-check_eq "#1529 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-printf 'Verification merge check, warn mode, so this merge is allowed. PR #7 would be refused in block mode.' > "$ST/verify-gate-context"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1529 a warn mode allow lets the merge through" "0" "$rc"
-check "#1529 the verification gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/verify-gate-payloads" 2>/dev/null)"
-check "#1529 and the warn verdict it hands back is shown in the log, not dropped" "would be refused in block mode" "$out"
-
-# The closing keyword gate (#1550) is asked once before the wait, since a body does not depend on the
-# head or its checks (L667), and again at the merge, about the exact pinned command, because the body
-# can be edited while this waits.
-fresh "$OLD" 0 "$PENDING"
-printf 'Refusing to merge PR #7: this body says otherwise about #4358.' > "$ST/closing-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1550 a body the closing keyword gate refuses stops the helper" "1" "$rc"
-check "#1550 in the gate's words, naming it" "check-closing-merge.sh refused the merge of #7 before any wait" "$out"
-check_eq "#1550 before any wait" "0" "$(count sleeps '.')"
-check_eq "#1550 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1550 with the closing keyword gate allowing it, the merge goes through" "0" "$rc"
-check "#1550 the closing keyword gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/closing-gate-payloads" 2>/dev/null)"
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"; printf 'body now says #4358 stays open' > \"\$ST/closing-gate-deny\"" > "$ST/on-sleep"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1550 a body edited during the wait stops the merge" "1" "$rc"
-check "#1550 in the gate's words" "body now says #4358 stays open" "$out"
-check_eq "#1550 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-
-# The work names gate (#1995) is asked at the same two moments, for the same reasons: a title, a
-# description and the commit messages do not depend on the head's checks, and can change while this
-# waits.
-fresh "$OLD" 0 "$PENDING"
-printf 'Refusing to merge PR #7: it names a work organisation. title:1: a work organisation name' > "$ST/work-names-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1995 a pull request the work names gate refuses stops the helper" "1" "$rc"
-check "#1995 in the gate's words, naming it" "check-work-names-merge.sh refused the merge of #7 before any wait" "$out"
-check_eq "#1995 before any wait" "0" "$(count sleeps '.')"
-check_eq "#1995 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1995 with the work names gate allowing it, the merge goes through" "0" "$rc"
-check "#1995 the work names gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/work-names-gate-payloads" 2>/dev/null)"
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"; printf 'title now names a work organisation' > \"\$ST/work-names-gate-deny\"" > "$ST/on-sleep"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#1995 a title edited during the wait stops the merge" "1" "$rc"
-check "#1995 in the gate's words" "title now names a work organisation" "$out"
-check_eq "#1995 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-
-# The lessons gate (#3343) is asked at the same two moments. Whether Dan has answered for the lesson
-# entries a pull request changes is known at once, so a merge waiting for him stops before a check
-# run and a lessons review are spent on it (L667); and a push while this waits can change an entry,
-# so it is asked again at the pinned merge. Its refusal is a decision: one ask, a stop, no retry.
-fresh "$OLD" 0 "$PENDING"
-printf 'Refusing to merge PR #7: it changes lesson entries in payload/LESSONS.md, and Dan has not answered the lesson picker for them.' > "$ST/lessons-gate-deny"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#3343 a pull request the lessons gate refuses stops the helper" "1" "$rc"
-check "#3343 in the gate's words, naming it" "lessons-merge-gate.sh refused the merge of #7 before any wait: Refusing to merge PR #7: it changes lesson entries" "$out"
-check_eq "#3343 before any wait" "0" "$(count sleeps '.')"
-check_eq "#3343 asked once, not again and again" "1" "$(grep -c 'tool_input' "$ST/lessons-gate-payloads" 2>/dev/null || true)"
-check_eq "#3343 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-fresh "$OLD" 0 "$GREEN"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#3343 with the lessons gate allowing it, the merge goes through" "0" "$rc"
-check "#3343 the lessons gate judges the exact pinned merge command" "gh pr merge 7 --repo acme/widget --squash --match-head-commit $OLD" "$(cat "$ST/lessons-gate-payloads" 2>/dev/null)"
-check_eq "#3343 asked before the wait and again at the merge" "2" "$(grep -c 'tool_input' "$ST/lessons-gate-payloads" 2>/dev/null || true)"
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"; printf 'an entry changed after Dan answered' > \"\$ST/lessons-gate-deny\"" > "$ST/on-sleep"
-out="$(run 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#3343 an entry changed during the wait stops the merge" "1" "$rc"
-check "#3343 in the gate's words" "lessons-merge-gate.sh refused the merge of #7 at ${OLD:0:7}: an entry changed after Dan answered" "$out"
-check_eq "#3343 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-# Every script this helper runs is named from the environment only under the test marker
-# (claude-config#2231 for the work names gate, #2317 for the rest): a script named there would stand
-# in for a merge gate, the lessons review or the worktree check on every merge this helper makes.
-# Outside a test run the installed one beside the helper is run instead. The real installed scripts
-# would reach GitHub and start a real lessons review, so these cases run a copy of the helper from a
-# folder of its own, whose installed scripts are stand ins that log their own name and then answer
-# as this suite's stubs do. Every setting names a decoy that logs and refuses, and outside a test run
-# no decoy may ever run.
-# The installed copy, its stand ins, the decoys and fake_in are lib/merge-when-ready-harness.sh's,
-# since section 20 (test-merge-when-ready-heads.sh) runs it too.
-for marker in "" 0; do
-  fresh "$OLD" 0 "$GREEN"
-  out="$(fake_in "$REPO" HOOK_TESTS_RUNNING="$marker" bash "$FAKE_HELPER" 7 --repo acme/widget --squash)"; rc=$?
-  check_eq "#2317 outside a test run (marker '$marker') no script named in the environment is run" "" "$(cat "$ST/decoys-asked" 2>/dev/null)"
-  check_eq "#2317 and the merge goes through the installed gates (marker '$marker')" "0" "$rc"
-  for g in block-red-merge.sh pr-review-gate.sh require-changelog-tag.sh design-score-gate.sh \
-           require-verification-run.sh check-closing-merge.sh check-work-names-merge.sh lessons-merge-gate.sh \
-           lib/pr-review.sh; do
-    check "#2317 outside a test run the installed $g is run (marker '$marker')" "$g" "$(cat "$ST/installed-asked" 2>/dev/null)"
-  done
-done
-# Control: under the marker each setting is still the test's own, so the seam the suite uses works.
-fresh "$OLD" 0 "$GREEN"
-out="$(fake_in "$REPO" HOOK_TESTS_RUNNING=1 bash "$FAKE_HELPER" 7 --repo acme/widget --squash)"; rc=$?
-check "#2317 control: under the test marker a script named in the environment is run" "ran" "$(cat "$ST/decoys-asked" 2>/dev/null)"
-check_eq "#2317 control: and its refusal stops the merge" "0" "$(count gh-calls 'pr merge')"
-# The wait and the clock (claude-config#2399): a head whose checks are pending makes the helper wait
-# once, and the queued step turns them green during that wait, so the run both sleeps and reads the
-# clock before it merges.
-for marker in "" 0; do
-  fresh "$OLD" 0 "$PENDING"
-  printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
-  out="$(fake_in "$REPO" HOOK_TESTS_RUNNING="$marker" bash "$FAKE_HELPER" 7 --repo acme/widget --squash)"; rc=$?
-  check_eq "#2399 outside a test run (marker '$marker') the merge goes through after its wait" "0" "$rc"
-  check_eq "#2399 outside a test run (marker '$marker') the sleep named in MWR_SLEEP is never run" "" "$(cat "$ST/decoy-sleeps" 2>/dev/null)"
-  check_eq "#2399 outside a test run (marker '$marker') the clock named in MWR_NOW is never read" "" "$(cat "$ST/decoy-nows" 2>/dev/null)"
-  check "#2399 outside a test run (marker '$marker') the sleep on the PATH does the wait" "30" "$(cat "$ST/path-sleeps" 2>/dev/null)"
-  check "#2399 outside a test run (marker '$marker') the date on the PATH is the clock" "read" "$(cat "$ST/path-dates" 2>/dev/null)"
-done
-# Control: under the marker both settings are the test's own, so the seam every case above uses works.
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
-out="$(fake_in "$REPO" HOOK_TESTS_RUNNING=1 MWR_RED_GATE="$STUBS/red-gate.sh" MWR_REVIEW_GATE="$STUBS/review-gate.sh" \
-  MWR_CHANGELOG_GATE="$STUBS/changelog-gate.sh" MWR_DESIGN_GATE="$STUBS/design-gate.sh" MWR_VERIFY_GATE="$STUBS/verify-gate.sh" \
-  MWR_CLOSING_GATE="$STUBS/closing-gate.sh" MWR_WORK_NAMES_GATE="$STUBS/work-names-gate.sh" MWR_REVIEW_LIB="$STUBS/pr-review.sh" \
-  MWR_LESSONS_GATE="$STUBS/lessons-gate.sh" MWR_WORKTREE_CHECK= bash "$FAKE_HELPER" 7 --repo acme/widget --squash)"; rc=$?
-check_eq "#2399 control: under the test marker the merge goes through after its wait" "0" "$rc"
-check "#2399 control: under the test marker the sleep named in MWR_SLEEP does the wait" "30" "$(cat "$ST/decoy-sleeps" 2>/dev/null)"
-check "#2399 control: under the test marker the clock named in MWR_NOW is read" "read" "$(cat "$ST/decoy-nows" 2>/dev/null)"
-check_eq "#2399 control: and the sleep on the PATH is not run" "" "$(cat "$ST/path-sleeps" 2>/dev/null)"
-
-# A read of the injected clock that gives no time is asked again (claude-config#2327). The clock is a
-# command the helper runs, so a read can come back empty when that command could not run (no process
-# to spare under load, a clock file a full disk left empty), and the helper read the real clock in
-# its place: one look at an epoch near 1.8 billion, against the suite's clock near a million, crossed
-# every deadline and line budget at once. Injected (2327 evidence), one empty read was enough to stop
-# the "three ahead" case below at its line budget with the line still moving. Here every fourth read
-# answers nothing, and the run must come out exactly as a run on a whole clock does.
-cat > "$BIN/gappy-now" <<'EOS'
-#!/usr/bin/env bash
-n=$(( $(cat "$ST/now-reads" 2>/dev/null || echo 0) + 1 )); printf '%s' "$n" > "$ST/now-reads"
-[ $(( n % 4 )) -eq 0 ] && exit 0
-cat "$ST/clock"
-EOS
-chmod +x "$BIN/gappy-now"
-fresh "$OLD" 0 "$PENDING"
-printf '%s\n' ':' ':' "printf '%s' '$GREEN' > \"\$ST/rollup\"" > "$ST/on-sleep"
-out="$(MWR_NOW="$BIN/gappy-now" MWR_DEADLINE_SECONDS=900 run 7 --squash)"; rc=$?
-check_eq "#2327 a clock read that answers nothing now and then does not stop the run" "0" "$rc"
-check "#2327 and the merge landed" "Merged #7 in acme/widget at ${OLD:0:7}" "$out"
-check_not "#2327 never out of time" "Out of time" "$out"
-check_eq "#2327 every elapsed figure it said is on the injected clock (none past the 90s it ran)" "" "$(grep -oE '^merge-when-ready: \[[^]]*\]' <<<"$out" | grep -vE '\[(0s|[0-9]{1,2}s|1m [0-9]{2}s)\]')"
-check_not "#2327 and it never said it read the real clock" "real clock" "$out"
-check "#2327 control: the clock did answer nothing on some reads" "yes" "$( [ "$(cat "$ST/now-reads" 2>/dev/null || echo 0)" -ge 4 ] && echo yes || echo no)"
-# A clock that never answers is said, naming the setting, rather than read past in silence (L11).
-printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/mute-now"; chmod +x "$BIN/mute-now"
-fresh "$OLD" 0 "$GREEN"
-out="$(MWR_NOW="$BIN/mute-now" run 7 --squash)"; rc=$?
-check "#2327 a clock that never answers is said, naming MWR_NOW" "the clock named in MWR_NOW ($BIN/mute-now) gave no time in 3 reads, so the real clock is read instead" "$out"
-
-# THE CLASS (L30, L96): the gates this helper asks must be every gate a typed merge meets. The list
-# here is written by hand, so it is checked against the hooks block: every PreToolUse Bash hook that
-# recognises a merge through the shared reader (mt_runs_merge or mt_is_pr_merge) must be asked, or
-# a merge through this helper skips it, which is exactly how the changelog gate was skipped.
-. "$DIR/lib/settings-file.sh"
-SETTINGS="$(hook_settings_file "$DIR/..")"
-if [ -z "$SETTINGS" ]; then
-  bad "#1178 neither settings.hooks.json nor settings.json beside $DIR, so the merge gates cannot be listed"
-else
-  typed_gates="$(jq -r '.hooks.PreToolUse[]? | select((.matcher // "") | test("(^|[|])Bash($|[|])")) | .hooks[]?.command' "$SETTINGS" \
-    | sed 's#.*/##' | sort -u | while IFS= read -r h; do
-        [ -f "$DIR/$h" ] && grep -Eq 'mt_runs_merge|mt_is_pr_merge' "$DIR/$h" && printf '%s\n' "$h"
-      done)"
-  helper_gates="$(grep -oE '\$MWR_HOOKS/[A-Za-z0-9_.-]+\.sh' "$HELPER" | sed 's#.*/##' | sort -u)"
-  # The control: the listing must find the gate this suite already proves the helper asks, or an
-  # empty listing would agree with anything (L98).
-  check "#1178 control: the hooks block lists block-red-merge.sh as a merge gate" "block-red-merge.sh" "$typed_gates"
-  missing="$(comm -23 <(printf '%s\n' "$typed_gates") <(printf '%s\n' "$helper_gates"))"
-  check_eq "#1178 every merge gate a typed merge meets is asked by merge-when-ready.sh" "" "$missing"
-fi
 
 echo
 mwr_harness_result

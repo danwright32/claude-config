@@ -62,7 +62,11 @@
 #             finding the merge helper by its file's name      merge a command runs through it, read as gh
 #             (merge-when-ready\.sh in a pattern, or the        reads it (#1251: scope-modes and is it live
 #             name ending a string); never a sentence that      each matched the name themselves, and took
-#             only names it                                     reading the file for running it)
+#             only names it                                     reading the file for running it). Whether a
+#                                                               line is the installed helper typed plainly:
+#                                                               plainHelperLine from the copy of
+#                                                               hooks/helperline.ts kept at
+#                                                               hooks/mod-kit/helperline.ts (#4920)
 #   goal-reader                                                 use $.modkit.goal({ transcript }), the one
 #             reading a transcript's /goal records by hand      reader of a session's /goal (#1252: scope
 #             (naming the goal_status record type as a          modes read it and the goal tracker did not,
@@ -122,6 +126,12 @@
 #             call's own arguments off by hand (a line         eight mods did it by hand in twelve places,
 #             naming both agentId and consent: a destructure   so a key the engine added had to be learned
 #             or a list of the keys)                            by every copy). One key read alone passes.
+#   api-merge                                                   apiMerges(api) and namesApiMerge(text) from
+#             reading a merge sent through GitHub's API by     the copy of hooks/apimerge.ts kept at
+#             hand: a pull request's merge address in a        hooks/mod-kit/apimerge.ts (#4788: so scope
+#             pattern (pulls\/...\/merge), or the merging      modes' overnight judge and the bigger is
+#             mutation's name (mergePullRequest)               better guard's merge hold read a merge
+#                                                               sent through the API one way)
 #   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
 #             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
 #             noun went unanswered: a pattern written in       failure is asked again, how often in one
@@ -255,7 +265,7 @@ PARTS=(
   "branch-reader|--show-current([^-[:alnum:]_]|\$)|--abbrev-ref|symbolic-ref|origin/HEAD|\\\\d\\{2,6\\}|\$.modkit.branch({ path }) (its branch, default branch, main working tree and issues)"
   "link-reader|github\\\\\\.com\\\\/[([]|\$.modkit.linkRepo({ link })"
   "dans-words|[\"'\`]composer[\"'\`]|\$.modkit.isDans({ origin })"
-  "merge-helper|merge-when-ready\\\\\\.sh|[\"'\`/]merge-when-ready\\.sh[\"'\`/)]|\$.modkit.mergeHelper(command)"
+  "merge-helper|merge-when-ready\\\\\\.sh|[\"'\`/]merge-when-ready\\.sh[\"'\`/)]|\$.modkit.mergeHelper(command) (whether a line is the installed helper typed plainly: plainHelperLine from the copy of hooks/helperline.ts kept at hooks/mod-kit/helperline.ts)"
   "goal-reader|[\"'\`]goal_status[\"'\`]|\$.modkit.goal({ transcript })"
   "typed-answer|typed answer was not recorded|\$.modkit.typedAnswer({ guard, typed, still, again })"
   "python-text|\\.repeat\\(3\\)|'\"\"\"'|\"'''\"|\\[fFtT\\]|\$.modkit.pythonText({ code })"
@@ -280,6 +290,9 @@ PARTS=(
   # both agentId and consent, as every copy did (a destructure, or a list of the keys). Reading one key
   # alone, such as whether a call came from a subagent, is another question and passes.
   "engine-keys|agentId.*consent|consent.*agentId|toolArgs (a key it takes off that is wanted, such as tool_use_id, read from the event itself) from the copy of hooks/toolargs.ts kept at hooks/mod-kit/toolargs.ts"
+  # #4788: a merge sent through GitHub's API read by hand, by the spellings scope-modes used: a
+  # pull request's merge address in a pattern (pulls\/...\/merge), or the merging mutation's name.
+  "api-merge|mergePullRequest|pulls\\\\/[^ ]*\\\\/merge|apiMerges(api) and namesApiMerge(text) from the copy of hooks/apimerge.ts kept at hooks/mod-kit/apimerge.ts"
 )
 
 n=0
@@ -344,6 +357,25 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
+  # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
+  # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
+  # last line lists the files under the rule; exit 1 is a file it could not read.
+  uncounted="$(python3 -I "$TS_SOURCE" uncounted-patterns "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$uncounted" != *$'counted\t'* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for patterns run without counted() (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = counted ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it runs a pattern without counted() was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at $what, so no test counts the steps it takes: write it on counted(...) where it runs, as every other pattern in that file is." ;;
+    esac
+  done <<< "$uncounted"
   [ "$name" = mod-kit ] && continue
   [ -d "$d/hooks" ] || continue
   sd="$stripped/$name/"

@@ -15,6 +15,8 @@ export type ScopeModesHeld = { id: string; label: string; prompt: string }
 export type ScopeModesTarget = { root: string; branch: string; isDefault: boolean; issues: number[]; pr: number | null; closes?: number[]; main?: string; repo?: string }
 /** A PR this session opened (a `gh pr create` by the session or any of its agents), in the repository its link names. */
 export type ScopeModesOpened = { repo: string; number: number; closes?: number[] }
+export type ScopeModesNightTree = { night: string; root: string }
+export type ScopeModesNightMerge = { night: string; repo: string; number: number }
 /**
  * A PR Dan himself chose to leave open (#917), from his answer to leave_pr_open: the repository and
  * number, the head commit it was on when he answered (a new push asks again), and why, as asked.
@@ -38,10 +40,13 @@ export type ScopeModesLeftAsIs = ScopeModesLeftOpen | ScopeModesLeftClosed
 /**
  * A branch Dan himself chose to leave as it is (#1074), from his answer to leave_branch: never
  * deleted here, a worktree on it kept, and the uncommitted `files` in the session's checkout on it
- * when he answered left uncommitted (a change to any other file asks again). Found by repository and
+ * that the question named left uncommitted. Where the question could only count them, `files` is
+ * empty and `unnamed` is that count: up to that many may stay uncommitted. The answer covers no
+ * other file and no more than that count: the finish check, which reads uncommitted files only
+ * while it holds no pull request for the session, waits on the rest. Found by repository and
  * branch; one per branch. The branch on GitHub is not covered: it holds no checkout.
  */
-export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; why: string }
+export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; unnamed?: number; why: string }
 /** A branch this session pushed into another by refspec (#2533): from the branch pushed, to the one it landed in. */
 export type ScopeModesPushedInto = { from: string; to: string }
 /**
@@ -72,7 +77,7 @@ export type ScopeModes = {
    */
   isAsleep: () => Promise<boolean>
   /**
-   * Notes something for Dan's morning report while asleep (#841), in the night's notes beside the
+   * Notes something for Dan's morning while asleep (#841), in the night's notes beside the
    * record, stamped with when and by which session. Answers whether it was noted: false while awake,
    * when nothing is written. Throws when the note could not be written, so the caller can say so.
    */
@@ -101,6 +106,8 @@ declare module 'claude-code' {
       target: ScopeModesTarget | null | { unreadable: string }
       /** The PRs this session opened, which winding down finishes when the session's own branch has none (#702). */
       opened: ScopeModesOpened[]
+      nightTrees: ScopeModesNightTree[]
+      nightMerges: ScopeModesNightMerge[]
       /**
        * The PRs Dan chose to leave as they are: open (#917), settled at that head, or closed without
        * merging, settled while closed, either by his answer to leave_pr_open (#1033) or by his own
@@ -154,17 +161,9 @@ declare module 'claude-code' {
        * the switch record's time once it took or wrote one. A record no newer is not taken again.
        */
       placeSeen: number
-      /**
-       * What this session would have handed Dan while asleep (#1284): each call held, delivered when
-       * sleep mode ends, its row and the call as made. Cleared once the session is asked to deliver them.
-       * One with `why` is a merge, deploy or push the night's lists refused (#1285), put to Dan as a picker.
-       */
       wakeHeld: { label: string; call: string; why?: string }[]
-      /**
-       * The night this session last saw asleep (#1285), so its minute puts its own morning to Dan
-       * once the record is gone: whether it worked that night, and whether it offers the night's
-       * proposals (the session that ended sleep does). Null once its morning went in.
-       */
+      morningPicker: unknown
+      morningRows: unknown
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null
       /**
        * The last morning this session put to Dan (#1383): its night's generation and the held calls
@@ -172,21 +171,30 @@ declare module 'claude-code' {
        * mark could not clear does not put that morning again. Null when none has gone in.
        */
       morningPut: { generation: string | null; calls: string[] } | null
-      /** Whether this session's morning turn left a picker unanswered, asked again with Dan's next message (#1285). */
+      hereDelivered: { generation: string; calls: string[] } | null
+      /**
+       * The night this session's own /wake-here wrote its awake mark for, by its generation (#4498),
+       * written before the mark: a session that reads as out of a night this does not name has a mark
+       * something else may have written. Null when /wake-here has written none.
+       */
+      markedHere: string | null
+      /** The night whose unexplained awake mark this session has put in the night's report, by its generation: once a night (#4498), across a reload. */
+      markReported: string | null
       morningUnanswered: boolean
+      /** The whole night's report this session's morning turn ended without reading, put to Dan with his next message (#4613); null once said. */
+      reportUnread: string | null
+      /**
+       * How many times the catch of the hook at a turn's end answered for a turn end the hook could
+       * not check (#3655), plus one for each run of those a judged turn end closed. It only grows,
+       * and an odd count means the last turn end was refused unchecked (hooks/cutstops.ts).
+       */
+      cutStops: number
       /** The night this session last asked Dan whether he is up, by its generation: once a night (#837), across a reload (#1703). */
       askedUp: string | null
       /** The repositories first met after sleep began that this session noted, as "generation:owner/name": once a night (#843), across a reload (#1703). */
       firstMet: string[]
-      /** The Chrome tabs this session created, by tab id, with the host each one's page was last seen on (#2064). */
-      browserTabs: Record<string, { host: string | null }>
-      /**
-       * What this session has read of its Chrome tab group beyond the tabs it created (#3099): every
-       * tab id a result's list of the group has named, the ones first named after its own action in a
-       * tab it created (which it may close while asleep, and nothing more), and whether the next list
-       * read is still the one following such an action. Null until a list has been read.
-       */
-      browserGroup: { seen: string[]; opened: string[]; watching: boolean } | null
+      /** The task ids of the Monitors this session's own calls started, newest last (#4580): only these are its own work in flight at a stop. */
+      ownMonitors: string[]
       /** The nights whose reminder to end sleep mode this session pinned on its card (#1283), by generation, across a reload (#1703). */
       pinnedHere: string[]
       /** The nights whose reminder this session took off its card (#1283), by generation, across a reload (#1703). */

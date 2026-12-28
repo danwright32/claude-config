@@ -6,6 +6,7 @@
 // behind it (L172, L36).
 
 import { ACTION } from './page.ts'
+import { counted } from './counted.ts'
 
 // Where a sentence, or a numbered or bulleted line, begins, so an imperative is one said to Dan
 // ("Click **Deploy**", "2. Choose **Carnegie Hall**"), not the word inside a sentence about code.
@@ -42,7 +43,7 @@ const REACH = 500
 // "waiting on you", #1680 for #863's other four.
 export const quotedOnLine = (before: string): boolean => {
   const line = before.slice(before.lastIndexOf('\n') + 1)
-  const count = (rx: RegExp) => (line.match(rx) ?? []).length
+  const count = (rx: RegExp) => (line.match(counted(rx)) ?? []).length
   return count(/"/g) % 2 === 1 || count(/“/g) > count(/”/g)
 }
 
@@ -50,21 +51,21 @@ export const quotedOnLine = (before: string): boolean => {
 const handsOverAStep = (plain: string, at: number, end: number): boolean => {
   const before = plain.slice(0, at)
   const after = plain.slice(end)
-  if (!LEADS.test(before) && !SAID_OF.test(before) && !(THING.test(before) && THING_NAMED.test(after))) return false
+  if (!counted(LEADS).test(before) && !counted(SAID_OF).test(before) && !(counted(THING).test(before) && counted(THING_NAMED).test(after))) return false
   if (quotedOnLine(before)) return false
   // Said of the steps card, which already shows Dan the step ("the card is the only thing still
   // waiting on you"); a heading's colon ends the sentence, so a list under it is not this sentence.
-  const sentenceEnd = after.search(/[.!?:\n]/)
-  const sentence = plain.slice(Math.max(before.search(/[^.!?:\n]*$/), 0), sentenceEnd < 0 ? plain.length : end + sentenceEnd)
-  if (/\bcard\b/i.test(sentence)) return false
+  const sentenceEnd = after.search(counted(/[.!?:\n]/))
+  const sentence = plain.slice(Math.max(before.search(counted(/[^.!?:\n]*$/)), 0), sentenceEnd < 0 ? plain.length : end + sentenceEnd)
+  if (counted(/\bcard\b/i).test(sentence)) return false
   const lineEnd = after.indexOf('\n')
   const restOfLine = lineEnd < 0 ? after : after.slice(0, lineEnd)
-  const from = lineEnd >= 0 && /:\s*(?:\*\*)?\s*$/.test(restOfLine) ? lineEnd + (after.slice(lineEnd).match(/^\s*/)?.[0].length ?? 0) : 0
-  const paragraphEnd = after.slice(from).search(/\n\s*\n/)
+  const from = lineEnd >= 0 && counted(/:\s*(?:\*\*)?\s*$/).test(restOfLine) ? lineEnd + (after.slice(lineEnd).match(counted(/^\s*/))?.[0].length ?? 0) : 0
+  const paragraphEnd = after.slice(from).search(counted(/\n\s*\n/))
   const until = Math.min(paragraphEnd < 0 ? after.length : from + paragraphEnd, REACH)
-  const said = plain.slice(Math.max(before.search(/[^.!?\n]*$/), 0), end + until)
-  const step = said.search(STEP)
-  const decision = said.search(DECISION)
+  const said = plain.slice(Math.max(before.search(counted(/[^.!?\n]*$/)), 0), end + until)
+  const step = said.search(counted(STEP))
+  const decision = said.search(counted(DECISION))
   return step >= 0 && (decision < 0 || step < decision)
 }
 
@@ -79,10 +80,10 @@ const APPROVED_DECISION = /^\s+(?:(?:the|this|that|a|an|your|my|its)\s+)?(?:[\w-
 const CLICK_DONE = /^\s+(?:on\s+)?(?:the\s+)?(?:\*\*|["\u201c`])?Done\b/
 const onceYouIsAStep = (plain: string, at: number, end: number): boolean => {
   if (quotedOnLine(plain.slice(0, at))) return false
-  const verb = plain.slice(at, end).split(/\s+/).at(-1) ?? ''
+  const verb = plain.slice(at, end).split(counted(/\s+/)).at(-1) ?? ''
   const after = plain.slice(end)
-  if (/^approved?$/i.test(verb) && APPROVED_DECISION.test(after)) return false
-  if (/^click(?:ed)?$/i.test(verb) && CLICK_DONE.test(after)) return false
+  if (counted(/^approved?$/i).test(verb) && counted(APPROVED_DECISION).test(after)) return false
+  if (counted(/^click(?:ed)?$/i).test(verb) && counted(CLICK_DONE).test(after)) return false
   return true
 }
 
@@ -92,7 +93,7 @@ const onceYouIsAStep = (plain: string, at: number, end: number): boolean => {
 const YOU_NEED_TO = /\byou(?:'ll| will)? need to (?:run|paste|apply|click|approve)\b/gi
 const LATER_NEED = /\b(?:before|when|whenever|if|until|after|in case)\s+$/i
 const youNeedToIsAStep = (plain: string, at: number): boolean =>
-  !quotedOnLine(plain.slice(0, at)) && !LATER_NEED.test(plain.slice(0, at))
+  !quotedOnLine(plain.slice(0, at)) && !counted(LATER_NEED).test(plain.slice(0, at))
 const NEEDS_YOU_TO = /\bneeds? you to (?:run|paste|apply|click|approve|enter|sign in|log in)\b/gi
 const YOUR_STEP = /\byour (?:manual )?step\b/gi
 const notQuoted = (plain: string, at: number): boolean => !quotedOnLine(plain.slice(0, at))
@@ -124,7 +125,7 @@ export const AFTER_REFUSAL: ReadonlyMap<string, RegExp> = new Map([
 // messages Claude wrote in this Mac's transcripts: 20 held two or more such lines, and every one of
 // the 20 was steps for Dan. "add", "update" and "run" are left out, since they lead Claude's own plans.
 const NUMBERED = new RegExp(String.raw`^[ \t]*(?:\d+[.)]|step \d+[.:])[ \t]+(?:\*\*)?${ACTION}\b`, 'gim')
-const numberedTwice = (plain: string): boolean => (plain.match(NUMBERED) ?? []).length >= 2
+const numberedTwice = (plain: string): boolean => (plain.match(counted(NUMBERED)) ?? []).length >= 2
 
 // #1955: a file edit handed to Dan that names no command, page or terminal ("Put allow or forbid in
 // the third column and save, then tell me."), told by how it closes: asking to be told, or saving.
@@ -150,13 +151,13 @@ export const LATER = /\b(?:before|when|whenever|if|until|after|once|in case)\s+(
 // down to "json with Cmd+S" and lost the "I" (lessons review of #1965 at 60730eb).
 export const sentenceStart = (before: string): number => {
   let start = 0
-  for (const m of before.matchAll(/[.!?](?=\s)|\n/g)) start = m.index + 1
+  for (const m of before.matchAll(counted(/[.!?](?=\s)|\n/g))) start = m.index + 1
   return start
 }
 export const dansNow = (plain: string, at: number): boolean => {
   const before = plain.slice(0, at)
   const sentence = before.slice(sentenceStart(before))
-  return !quotedOnLine(before) && !NOT_DANS.test(sentence) && !LATER.test(sentence)
+  return !quotedOnLine(before) && !counted(NOT_DANS).test(sentence) && !counted(LATER).test(sentence)
 }
 
 // What a phrase must also be, beyond being there, to count.
@@ -222,8 +223,8 @@ const NONE_NOW = /\b(?:none of (?:these|those|the|its|them|this page's|the page'
 /** Whether any of `texts` holds `sentence` said, not quoted. */
 const saysPlainly = (texts: readonly string[], sentence: RegExp): boolean =>
   texts.some(text => {
-    const plain = text.replace(/’/g, "'")
-    return [...plain.matchAll(sentence)].some(m => !quotedOnLine(plain.slice(0, m.index ?? 0)))
+    const plain = text.replace(counted(/’/g), "'")
+    return [...plain.matchAll(counted(sentence))].some(m => !quotedOnLine(plain.slice(0, m.index ?? 0)))
   })
 
 /** Whether any of `texts`, Claude's messages of the turn, says none of the steps are Dan's to do now. */
@@ -261,15 +262,15 @@ export const waitingPhrase = (text: string): string | null => phraseIn(text, PHR
 /** The earliest of `phrases` in `text` not negated or quoted, as written; null when there is none. */
 export const phraseIn = (text: string, phrases: readonly RegExp[]): string | null => {
   // A curly apostrophe is one character, as the straight one is, so positions stay the same.
-  const plain = text.replace(/’/g, "'")
+  const plain = text.replace(counted(/’/g), "'")
   let best: { at: number; phrase: string } | null = null
   for (const rx of phrases) {
-    for (const m of plain.matchAll(rx)) {
+    for (const m of plain.matchAll(counted(rx))) {
       const at = m.index ?? 0
       const before = plain.slice(0, at)
-      if (QUOTED.test(before)) continue
-      const clause = before.slice((BOUNDARY.exec(before)?.index ?? -1) + 1)
-      if (NEGATED.test(clause.trim().split(/\s+/).slice(-NEGATION_WORDS).join(' '))) continue
+      if (counted(QUOTED).test(before)) continue
+      const clause = before.slice((counted(BOUNDARY).exec(before)?.index ?? -1) + 1)
+      if (counted(NEGATED).test(clause.trim().split(counted(/\s+/)).slice(-NEGATION_WORDS).join(' '))) continue
       if (!(ALSO.get(rx)?.(plain, at, at + m[0].length) ?? true)) continue
       if (!best || at < best.at) best = { at, phrase: text.slice(at, at + m[0].length) }
       break

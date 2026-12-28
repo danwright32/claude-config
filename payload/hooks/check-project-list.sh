@@ -56,6 +56,21 @@
 #          (claude-config#2112), and that file is not here or lists nothing, so nothing could be
 #          checked. Its own code because its remedy, lib/write-project-list-local.sh, is nobody
 #          else's.
+# Exit 7 = this machine's block says its projects are kept in its own projects.local.txt and also
+#          lists a project in the shared file, which is public and loads on every Mac. Said with a
+#          count and never the entry, which may be a work repository's name.
+# Exit 8 = this machine's block names its own projects.local.txt and nothing in the Projects section
+#          imports it, so no session is given the list. The remedy is one import inside a sentence.
+# Exit 9 = this machine's projects.local.txt says it is not this machine's list
+#          (claude-config#4852): its "Mac:" line names another Mac, or its lines do not name one
+#          Mac. Nothing in it was checked.
+# Exit 10 = this machine's projects.local.txt is there and cannot be read, so nothing in it was
+#          checked. Its own code and sentence, because a file that cannot be opened is neither
+#          missing nor a list without a "Mac:" line, and its remedy is neither of theirs.
+#
+# It writes nothing. A projects.local.txt with no "Mac:" line is read as this machine's own, since
+# the sync never carries the file, and one line on stdout says the line is missing and that
+# lib/write-project-list-local.sh adds it; the exit code is whatever its entries give.
 #
 # Environment:
 #   PROJECT_LIST_FILE        read this file instead of the synced CLAUDE.md
@@ -133,7 +148,8 @@ fi
 
 # A machine whose entries are kept in its own file, because they must not appear in this one, which
 # is public (claude-config#2112: the work MacBook's projects are work repositories). Its block says
-# so with an import of that file inside a sentence, and the file sits beside the CLAUDE.md read.
+# so in a sentence naming that file, the section imports it once inside a sentence, and the file
+# sits beside the CLAUDE.md read.
 # Its absence is said plainly and given a code of its own (6): reading nothing and finding nothing
 # wrong are indistinguishable otherwise (L98), and the remedy, writing the file, is not the remedy
 # for any other outcome here (L11). So is a file that lists nothing, in a sentence of its own.
@@ -143,10 +159,47 @@ EOF
 then
   case "$FILE" in */*) file_dir="${FILE%/*}" ;; *) file_dir=. ;; esac
   LOCAL="${PROJECT_LIST_LOCAL_FILE:-${file_dir:-/}/$PL_LOCAL_NAME}"
+  # An entry in the shared file under a block kept locally is the list creeping back into the
+  # public file it left (a work name, on the work MacBook). Refused with a count, never the entry.
+  inline_count="$(printf '%s\n' "$mine" | grep -c '[^[:space:]]')"
+  if [ "$inline_count" -gt 0 ]; then
+    echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and $inline_count project(s) are also listed under $HOST in $FILE, which every Mac loads and which is public. Move each one into $LOCAL and delete it from $FILE." >&2
+    exit 7
+  fi
+  # Naming the file loads nothing: one import inside a sentence somewhere in the section does.
+  if ! pl_imports_local <<EOF
+$section
+EOF
+  then
+    echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and nothing in the Projects section of $FILE imports it, so no session on this Mac is told where its projects are. Add the import inside a sentence in that section, written as @$PL_LOCAL_NAME after a word, never at the start of a line." >&2
+    exit 8
+  fi
   if [ ! -f "$LOCAL" ]; then
     echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and that file is not on this Mac, so none of this Mac's projects were checked and no session here is told where they are. Write it from the last version of the list that held them with: bash ~/.claude/hooks/lib/write-project-list-local.sh" >&2
     exit 6
   fi
+  # A file that cannot be opened holds no line and no entry as far as a read can tell, so it is
+  # asked first: otherwise it is reported as a list with no Mac line that lists nothing.
+  if [ ! -r "$LOCAL" ]; then
+    echo "check-project-list: the list says $HOST keeps its projects in its own $LOCAL, and that file is on this Mac and cannot be read, so none of this Mac's projects were checked. Let this user read it with: chmod u+r \"$LOCAL\"" >&2
+    exit 10
+  fi
+  # Whose list the file says it is. One that names another Mac is not read as this Mac's; one that
+  # does not say is read as this Mac's and left as it is, since the sync never carries the file, so
+  # a list on this Mac was written on it.
+  list_mac="$(pl_list_mac < "$LOCAL" 2>/dev/null)"; mac_rc=$?
+  case "$mac_rc" in
+    0)
+      if [ "$list_mac" != "$HOST" ]; then
+        echo "check-project-list: $LOCAL says it lists the projects of $list_mac, and this Mac is $HOST, so it was not read as this Mac's list and none of this Mac's projects were checked. If its entries are this Mac's projects, change that line to \"$PL_MAC_KEY $HOST\"; if they are another Mac's, move the file away and write this Mac's own with: bash ~/.claude/hooks/lib/write-project-list-local.sh" >&2
+        exit 9
+      fi ;;
+    1)
+      echo "check-project-list: $LOCAL has no \"$PL_MAC_KEY\" line saying which Mac's projects it lists, so it was read as this Mac's own and left as it is. This adds the line \"$PL_MAC_KEY $HOST\" above everything it holds and changes nothing else: bash ~/.claude/hooks/lib/write-project-list-local.sh" ;;
+    *)
+      echo "check-project-list: the \"$PL_MAC_KEY\" lines of $LOCAL do not name one Mac, so whose list it is cannot be told and none of this Mac's projects were checked. Keep one such line: \"$PL_MAC_KEY $HOST\" where its entries are this Mac's projects." >&2
+      exit 9 ;;
+  esac
   local_paths="$(pl_entry_paths < "$LOCAL")"
   case "$local_paths" in
     *[![:space:]]*) ;;

@@ -263,6 +263,63 @@ lp_got="$(printf '%s\n' "$lp" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%
   || check "#2040 a wait on a loop variable answers for the list that loop walks, and for no other" "exit $lp_rc, got '$lp_got' where '8:background 11:background ' was wanted:
 $lp"
 
+# lib/fifo-gate.sh's fifo_gate_reap ends in `wait` on the pid it is given, so it answers for a kept
+# job as `wait` does (#5000), directly or through a loop, and only for the job it names.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped below
+  printf 'fifo_gate_reap "$b" "the job" || echo bad\n'                # 4
+  printf 'pids=""\n'                                                  # 5
+  printf 'for i in 1 2; do\n  sleep 1 &\n  pids="$pids $!"\ndone\n'   # 6-9 not: reaped through the loop below
+  printf 'for p in $pids; do fifo_gate_reap "$p" "each"; done\n'      # 10
+  printf 'sleep 2 &\nother=$!\n'                                      # 11-12 background: nothing reaps it
+  printf 'fifo_gate_reap "$b" "the first job again"\n'                # 13
+  printf 'echo fifo_gate_reap "$other"\n'                             # 14 an argument, no reap
+} > "$TMPROOT/probe-reap.sh"
+rp="$(printf 'probe-reap.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rp_rc=$?
+rp_got="$(printf '%s\n' "$rp" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rp_rc" = 1 ] && [ "$rp_got" = "11:background " ] \
+  && check "#5000 fifo_gate_reap answers for the kept job it names, as wait does, and for no other" ok \
+  || check "#5000 fifo_gate_reap answers for the kept job it names, as wait does, and for no other" "exit $rp_rc, got '$rp_got' where '11:background ' was wanted:
+$rp"
+# Only a reap's first argument is the pid it waits for: a job named in its step label is not waited
+# for, and a reap with no pid waits for nothing, so it is no bare wait.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped below
+  printf 'sleep 2 &\nrun=$!\n'                                        # 4-5 background: only in a step label
+  printf 'fifo_gate_reap "$b" "waiting for run $run"\n'               # 6
+  printf 'fifo_gate_reap\n'                                           # 7
+} > "$TMPROOT/probe-reap-label.sh"
+rl="$(printf 'probe-reap-label.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rl_rc=$?
+rl_got="$(printf '%s\n' "$rl" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rl_rc" = 1 ] && [ "$rl_got" = "4:background " ] \
+  && check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" ok \
+  || check "#5000 fifo_gate_reap waits only for its first argument, never a job named in its step label, and with none for nothing" "exit $rl_rc, got '$rl_got' where '4:background ' was wanted:
+$rl"
+# A setting given in front of a wait for that one command (HANG_S=5 fifo_gate_reap ...) leaves it
+# the command run, so it is still a wait (#5036). A wait that is an argument, or a name handed to
+# export, has no such standing whatever comes before it.
+{
+  printf '#!/usr/bin/env bash\n'                                      # 1
+  printf 'sleep 1 &\nb=$!\n'                                          # 2-3 not: reaped with a setting in front
+  printf 'HANG_S=5 fifo_gate_reap "$b" "the job"\n'                   # 4
+  printf 'sleep 1 &\nc=$!\n'                                          # 5-6 not: waited for with two in front
+  printf 'A=1 B="two words" wait "$c"\n'                              # 7
+  printf 'sleep 1 &\nd=$!\n'                                          # 8-9 not: after a test, a setting read from a command
+  printf 'if LIMIT="$(cat "$lim")" fifo_gate_reap "$d" "third"; then :; fi\n'   # 10
+  printf 'sleep 2 &\ne=$!\n'                                          # 11-12 background: the wait is an argument
+  printf 'echo A=1 wait "$e"\n'                                       # 13
+  printf 'sleep 2 &\nf=$!\n'                                          # 14-15 background: export is the command
+  printf 'export A=1 wait "$f"\n'                                     # 16
+} > "$TMPROOT/probe-reap-setting.sh"
+rs="$(printf 'probe-reap-setting.sh\n' | python3 "$SCAN" --root "$TMPROOT" --background)"; rs_rc=$?
+rs_got="$(printf '%s\n' "$rs" | awk -F': ' 'NF { split($1, p, ":"); printf "%s:%s ", p[2], $2 }')"
+[ "$rs_rc" = 1 ] && [ "$rs_got" = "11:background 14:background " ] \
+  && check "#5036 a wait or a reap with a setting in front of it is a wait, and a wait that is an argument is not" ok \
+  || check "#5036 a wait or a reap with a setting in front of it is a wait, and a wait that is an argument is not" "exit $rs_rc, got '$rs_got' where '11:background 14:background ' was wanted:
+$rs"
+
 # Fixture text against code, in files named as suites are, both ways (#1989). A suite that writes the
 # shape into a fixture for the scanner it tests, through a heredoc, a quoted string or a check whose
 # subject is a substitution, has no site; the same suite with the shape written as code has exactly

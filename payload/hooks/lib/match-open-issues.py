@@ -1,15 +1,6 @@
 #!/usr/bin/env python3
 """Annotate spooled findings with the open issue that already covers them.
 
-WHY. On 2026-09-01 eight read only agents audited every open issue in one repo against main. The
-SubagentStop harvest spooled their observations, another session's review offered them as fresh
-findings, and four were filed: each was a twin of the issue the agent had been READING, created
-minutes after the agents finished and closed as a duplicate within the hour. The harvest prompt
-deliberately covers agents whose job is finding problems, which is right, and it has no way to know
-the problem is already tracked. So every audit of the backlog refiles the backlog, across sessions,
-and the person answering the picker is not the one who dispatched the agents (claude-config#256,
-L333, L363).
-
 WHAT IT IS NOT. It does not decide anything. It puts the issue number beside the finding and lets
 the reader judge, which is the same refusal milestone-candidates.sh makes about relatedness: a
 matcher that ruled would be a word counter deciding what a reader can see for themselves
@@ -34,14 +25,38 @@ Usage:  match-open-issues.py <project dir> < findings.txt > annotated.txt
         match-open-issues.py --paths < issues.json > paths.json   (the area check's reader)
         match-open-issues.py --item <owner/repo or folder> < item.txt   (orchestrate's intake)
 """
+import hashlib
 import json
 import os
 import re
 import subprocess
 import io
 import sys
+import time
+
+# No bytecode cache beside the helper: this folder is carried by the sync (#2919).
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_allowance  # noqa: E402
 
 TIMEOUT = float(os.environ.get("CLAUDE_ISSUE_MATCH_TIMEOUT") or 20)
+# The review hook's deadline, as epoch seconds (#4357): that hook runs under a limit, and calls that
+# each wait up to TIMEOUT can outlast it. Set only by the review; item mode keeps its own ITEM_TIMEOUT.
+try:
+    DEADLINE = float(os.environ.get("CLAUDE_ISSUE_MATCH_DEADLINE") or 0)
+except ValueError:
+    DEADLINE = 0.0
+
+
+def budget():
+    """Seconds the next call may take: TIMEOUT, or what is left before DEADLINE when that is nearer.
+    0 once the deadline has passed."""
+    if not DEADLINE:
+        return TIMEOUT
+    return max(0.0, min(TIMEOUT, DEADLINE - time.time()))
+
+
+OUT_OF_TIME = "the review ran out of time before gh could answer"
 
 # A path with an extension, which is what a finding names when it names anything. The one reader of
 # the paths a text names: the area check mod (mods/area-check) asks it through `--paths` for every
@@ -118,7 +133,7 @@ def checkout_dir(project):
         return project, ""
     try:
         out = subprocess.run(["bash", helper, "checkout-dir", project],
-                             capture_output=True, text=True, timeout=TIMEOUT, errors="replace")
+                             capture_output=True, text=True, timeout=budget(), errors="replace")
     except Exception:
         return project, ""
     resolved = (out.stdout or "").strip()
@@ -135,7 +150,7 @@ def checkout_dir(project):
     # remedy, and the remedy here is the reader's to apply (L11).
     try:
         listed = subprocess.run(["bash", helper, "checkout-candidates", project],
-                                capture_output=True, text=True, timeout=TIMEOUT, errors="replace")
+                                capture_output=True, text=True, timeout=budget(), errors="replace")
         found = [c for c in (listed.stdout or "").split("\n") if c.strip()]
     except Exception:
         found = []
@@ -151,10 +166,15 @@ def gh_list(argv, cwd, timeout):
 
     `argv` is the whole command, "gh" first, the way every other hook writes the gh command it
     BUILDS: a list that starts at the subcommand is the shape word-position-scan.py refuses as a
-    hand written READING of one (claude-config#1188)."""
+    hand written READING of one (claude-config#1188).
+
+    It runs through the GitHub allowance helper (gh_allowance.py, #4841): a list held under the floor
+    kept for merges is `what went wrong` "held", its sentence as the error line."""
     try:
-        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
-                             timeout=timeout, errors="replace")
+        out = gh_allowance.run(argv[1:], exe=argv[0], cwd=cwd, timeout=timeout, errors="replace",
+                               stdin=subprocess.DEVNULL)
+    except gh_allowance.Stopped as exc:
+        return None, gh_allowance.STOP_EXIT, ["%s %s" % (gh_allowance.MARK, exc.said)], "held"
     except Exception as exc:
         return None, None, "", "could not be run (%s)" % type(exc).__name__
     if out.returncode != 0:
@@ -170,23 +190,101 @@ def gh_list(argv, cwd, timeout):
     return rows, 0, "", ""
 
 
+# THE REVIEW'S OPEN ISSUE LIST IS KEPT FOR A FEW MINUTES (#4478), because the gh call is most of what
+# a review with warm spool keys costs, and reviews come in runs. CLAUDE_ISSUE_LIST_CACHE_DIR
+# is set only by the review hook, so item mode and every other caller always ask gh. A list is used
+# only while it is younger than CLAUDE_ISSUE_LIST_CACHE_SECONDS and was read for the same checkout; one
+# that cannot be read, is of another version, or is dated in the future is a full lookup. Only a list
+# gh answered is kept, never a failure. The review's clear, the step that follows filing, removes every
+# kept list (issue-spool.sh, issue_spool_forget_issue_lists), so an issue filed through the review is
+# read at the next one; an issue filed any other way is read once the window has passed.
+ISSUE_LIST_VERSION = 1
+
+
+def issue_list_window():
+    try:
+        return float(os.environ.get("CLAUDE_ISSUE_LIST_CACHE_SECONDS") or 600)
+    except ValueError:
+        return 600.0
+
+
+def issue_list_path(where):
+    folder = os.environ.get("CLAUDE_ISSUE_LIST_CACHE_DIR") or ""
+    if not folder:
+        return ""
+    digest = hashlib.sha1(where.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return os.path.join(folder, "issues-%s.json" % digest)
+
+
+def cached_issue_list(where):
+    path = issue_list_path(where)
+    if not path:
+        return None
+    try:
+        # A kept list with a byte that is not UTF-8 raises, and is fetched again below.
+        with open(path, encoding="utf-8", errors="strict") as fh:
+            kept = json.load(fh)
+        age = time.time() - float(kept["fetched"])
+        if kept.get("version") != ISSUE_LIST_VERSION or kept.get("where") != where:
+            return None
+        if not 0 <= age < issue_list_window():
+            return None
+        rows = kept["issues"]
+        if not isinstance(rows, list):
+            return None
+        return [(int(n), str(t), str(b)) for n, t, b in rows]
+    except Exception:
+        return None
+
+
+def keep_issue_list(where, issues):
+    path = issue_list_path(where)
+    if not path:
+        return
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8", errors="replace") as fh:
+            json.dump({"version": ISSUE_LIST_VERSION, "where": where, "fetched": time.time(),
+                       "issues": [list(i) for i in issues]}, fh)
+        os.replace(tmp, path)
+    except OSError:
+        # Not kept costs the next review one lookup and nothing else.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def open_issues(project):
     """(issues, why it could not be read). Both empty means the repo genuinely has no open issue."""
     where, unresolved = checkout_dir(project)
     if unresolved:
         return [], unresolved
+    kept = cached_issue_list(where)
+    if kept is not None:
+        return kept, ""
+    left = budget()
+    if left <= 0:
+        return [], OUT_OF_TIME
     rows, _, err, wrong = gh_list(["gh", "issue", "list", "--state", "open", "--limit", "300",
-                                   "--json", "number,title,body"], where, TIMEOUT)
+                                   "--json", "number,title,body"], where, left)
     if wrong.startswith("could not be run"):
+        if DEADLINE and budget() <= 0:
+            return [], OUT_OF_TIME
         return [], "gh " + wrong
+    if wrong == "held":
+        return [], err[0]
     if wrong == "refused":
         return [], "gh refused: %s" % err
     if wrong == "empty":
         return [], "gh answered with nothing at all"
     if wrong:
         return [], "gh answered with something that is not the issue list"
-    return ([(r.get("number"), r.get("title") or "", r.get("body") or "")
-             for r in rows if isinstance(r, dict) and r.get("number")], "")
+    issues = [(r.get("number"), r.get("title") or "", r.get("body") or "")
+              for r in rows if isinstance(r, dict) and r.get("number")]
+    keep_issue_list(where, issues)
+    return issues, ""
 
 
 def words(text):
@@ -318,6 +416,8 @@ def item_read(kind, fields, extra, where, name):
                                   ["--state", "open", "--limit", str(ITEM_LIMIT), "--json", fields],
                                   where, ITEM_TIMEOUT)
     first = (err[0] if err else "").strip()
+    if wrong == "held":
+        return None, first
     if wrong == "refused" and "disabled issues" in first:
         return None, "%s has its issue tracker turned off (gh: %s)" % (name, first)
     if wrong == "refused":

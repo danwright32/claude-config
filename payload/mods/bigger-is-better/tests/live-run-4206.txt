@@ -1,0 +1,135 @@
+The record of nine real sessions, for docs/mods-design.md, "The watcher reads what a command
+changed (#4206)".
+
+Claude Code 2.1.335, headless (claude -p), each session a process of its own with a scratch home,
+only mod-kit and this mod loaded, one stand in for another server (a tool named save_note that
+takes the keys file and text and writes the file), and a scripted stand in for the model that
+sends each tool call. The repository is a scratch one made fresh for each session, on a branch
+named 12-faster-report with no pass, holding app.txt, other.txt, a notebook nb.ipynb, and two
+scripts: gen.sh (appends to app.txt and makes gen/deep/out.txt) and gen.py (makes
+made/by-python.txt). Beside the repository, outside it: change.sh (appends to other.txt), noop.sh
+(changes nothing), four.sh (makes four new files), many.sh (makes 6,000 new files), more.sh
+(makes 4,990 new files with names of about 110 characters) and deep.sh (makes 4,990 new files
+with names of about 615 characters). <scratch> stands for the scratch folder, the session id is
+left out of each line, and a file name longer than 60 characters is cut at 60 with "(cut here)".
+Sessions a to h started at 3:15 in the morning US Eastern time on 2026-12-03 and session i at
+3:17, with a load average of 7.2 to 7.9 on 18 cores.
+
+Between its calls each session ran a wait of two seconds (python3 -c with a program that only
+sleeps), which mod-kit's reader reads as only reading, so no reading follows it. Why the waits
+are there is the last part of this record.
+
+What each session sent, in order, a wait after each:
+  a. With app.txt changed and before.txt made before the session started: ls -la; cat app.txt |
+     grep one; git status --short; git log --oneline | head -3; then bash ../noop.sh.
+  b. ./gen.sh; bash ../change.sh; python3 gen.py; ./gen.sh again; ls -la.
+  c. The exempt tool (small mechanical edit), then bash ../four.sh.
+  d. The Agent tool, whose subagent ran ./gen.sh.
+  e. A Read of nb.ipynb, then NotebookEdit on it (input keys notebook_path, cell_id, new_source).
+  f. The other server's save_note with file naming <scratch>/repo/note-by-server.txt, then
+     bash ../noop.sh.
+  g. bash ../many.sh, then bash ../noop.sh.
+  h. bash ../more.sh, then bash ../noop.sh.
+  i. bash ../deep.sh, then bash ../noop.sh.
+
+What the lines show:
+  a. The four commands that only read wrote no line. The script that changed nothing was
+     followed by the checkout's first reading, which logged the two files changed before the
+     session, with first true.
+  b. Each script that names no file wrote a line of its own with the files it changed and made,
+     a new file by its own name. The second ./gen.sh, which appended again to a file already
+     logged, and ls -la wrote none.
+  c. The four new files a script made were counted against the exemption, which crossed its bar
+     of 3 files. No unseen-change line, since the pass covers them.
+  d. The subagent's script wrote a line carrying the subagent's id.
+  e. NotebookEdit was judged at the call, by its notebook_path, as a write with no pass.
+  f. The other server's tool wrote no line at its call. The file it made was logged at the
+     reading after the next script.
+  g. 6,000 new files are more than the 5,000 the guard follows: each reading wrote unjudged and
+     an error, and took no file as seen, so the second reading said the same.
+  h. 4,990 new files, 567,753 bytes of names, were read whole in one reading and logged in one
+     line, 70 ms after the call returned.
+  i. 4,990 new files, 3,092,693 bytes of names, were read whole and logged in one line, 81 ms
+     after the call returned. Claude Code did not cut a program's output at that size.
+
+Not seen in these sessions: the line the mod draws on the screen when a reading fails (the
+sessions had no screen), a reading of the mod's own that ran out of its time (what Claude Code
+answers a program that does is the part before the last of this record), and a list of names
+Claude Code cut short.
+
+step a
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:15:53.202Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:01.605Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":2,"made":1,"first":true,"files":["app.txt","before.txt"],"agent":null,"ms":51}
+step b
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:04.093Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:04.298Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":2,"made":1,"first":true,"files":["app.txt","gen/deep/out.txt"],"agent":null,"ms":58}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:06.323Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":1,"made":0,"first":false,"files":["other.txt"],"agent":null,"ms":20}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:08.407Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":1,"made":1,"first":false,"files":["made/by-python.txt"],"agent":null,"ms":24}
+step c
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:15.031Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"exemption-crossed","at":"2026-12-03T08:16:17.252Z","headless":true,"subject":"<scratch>/repo@12-faster-report","reason":"small mechanical edit","files":4,"lines":0,"bar":{"files":3,"lines":30}}
+  decisions.jsonl:
+  {"v":1,"kind":"exempt","at":"2026-12-03T08:16:15.119Z","headless":true,"reason":"small mechanical edit","why":"fixing one typo in the app text","kindOfWork":"upkeep","whatItIsFor":"config and tooling","subject":"<scratch>/repo@12-faster-report","lasting":true}
+step d
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:19.795Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:20.008Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":2,"made":1,"first":true,"files":["app.txt","gen/deep/out.txt"],"agent":"a5a4ac3149409d482","ms":55}
+step e
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:28.599Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"would-have-held","at":"2026-12-03T08:16:28.775Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"NotebookEdit","file":"nb.ipynb","why":"no-pass","agent":null,"ms":61}
+step f
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:31.326Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:33.547Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":1,"made":1,"first":true,"files":["note-by-server.txt"],"agent":null,"ms":58}
+step g
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:36.106Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unjudged","at":"2026-12-03T08:16:36.522Z","headless":true,"tool":"Bash","agent":null,"error":"git lists 6000 files as changed or new in <scratch>/repo, more than the 5000 the guard follows, so none of them was taken as seen: have git ignore what is generated there"}
+  {"v":1,"kind":"unjudged","at":"2026-12-03T08:16:38.546Z","headless":true,"tool":"Bash","agent":null,"error":"git lists 6000 files as changed or new in <scratch>/repo, more than the 5000 the guard follows, so none of them was taken as seen: have git ignore what is generated there"}
+  errors.jsonl:
+  {"v":1,"kind":"error","at":"2026-12-03T08:16:36.532Z","headless":true,"doing":"judge a Bash call it watched","error":"git lists 6000 files as changed or new in <scratch>/repo, more than the 5000 the guard follows, so none of them was taken as seen: have git ignore what is generated there"}
+  {"v":1,"kind":"error","at":"2026-12-03T08:16:38.555Z","headless":true,"doing":"judge a Bash call it watched","error":"git lists 6000 files as changed or new in <scratch>/repo, more than the 5000 the guard follows, so none of them was taken as seen: have git ignore what is generated there"}
+step h
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:16:41.305Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:16:41.723Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":4990,"made":4990,"first":true,"files":["more/a-long-enough-name-to-fill-the-listing-quickly-and-to-f(cut here)","more/a-long-enough-name-to-fill-the-listing-quickly-and-to-f(cut here)","more/a-long-enough-name-to-fill-the-listing-quickly-and-to-f(cut here)","more/a-long-enough-name-to-fill-the-listing-quickly-and-to-f(cut here)","more/a-long-enough-name-to-fill-the-listing-quickly-and-to-f(cut here)"],"agent":null,"ms":70}
+step i
+  events.jsonl:
+  {"v":1,"kind":"loaded","at":"2026-12-03T08:17:19.314Z","headless":true,"cwd":"<scratch>/repo"}
+  {"v":1,"kind":"unseen-change","at":"2026-12-03T08:17:19.858Z","headless":true,"subject":"<scratch>/repo@12-faster-report","tool":"Bash","why":"no-pass","count":4990,"made":4990,"first":true,"files":["deep/ddddddddddddddddddddddddddddddddddddddddddddddddddddddd(cut here)","deep/ddddddddddddddddddddddddddddddddddddddddddddddddddddddd(cut here)","deep/ddddddddddddddddddddddddddddddddddddddddddddddddddddddd(cut here)","deep/ddddddddddddddddddddddddddddddddddddddddddddddddddddddd(cut here)","deep/ddddddddddddddddddddddddddddddddddddddddddddddddddddddd(cut here)"],"agent":null,"ms":81}
+
+What Claude Code answers a program still running at its time limit
+
+A tenth headless session, at 3:24 the same morning with a load average of 7.8, loaded only a
+probe mod made for it. Before a Bash call ran, the probe ran four programs through
+$.process.run in the repository session i left, each with a time limit, and kept what came back:
+
+  program                                          limit      what came back                                        took
+  sleep 3                                          300 ms     rejected, "HooksError: timeout-probe:                 323 ms
+                                                              $.process.run(sleep) aborted: still running after
+                                                              300ms"
+  a shell that prints, then sleeps 3 seconds       300 ms     rejected the same way, naming sh; nothing of what     324 ms
+                                                              it had printed came back
+  the mod's git status, 4,990 new files            1 ms       rejected the same way, naming git and 1ms             23 ms
+  the same git status                              10,000 ms  exit 0, 3,092,693 bytes, cut short false              33 ms
+
+So a reading that runs out of its time rejects, with Claude Code's words for it, and hands back
+no part of a list.
+
+The same sessions without the waits
+
+Sessions a to h were first played at 3:11 the same morning with no wait between the calls and
+none after the last, and without the Read in e and the closing script in a. The stand in model
+answers in milliseconds and a headless session ends with its last answer: by Claude Code's own
+count the whole of session a, four commands, took 199 ms. Every command ran and changed what it
+changes (git status afterwards listed 4 entries after c, 2 after d, 1 after f, 6,000 after g and
+4,990 after h). One line was written across the eight sessions: in b, 67 ms after the first
+script returned, one unseen-change line with first true naming the files of all three scripts
+(app.txt, other.txt, gen/deep/out.txt, made/by-python.txt), which had all run by the time git
+answered. No other session wrote a line or an error: each ended before the reading its last
+command was followed by had been judged. In e the engine refused NotebookEdit on a notebook the
+session had not read, so nothing was changed there.

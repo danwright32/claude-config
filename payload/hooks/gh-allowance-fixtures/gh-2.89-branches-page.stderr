@@ -1,0 +1,61 @@
+* Request at 2026-12-10 16:22:39.103095 -0500 EST m=+0.467049834
+* Request to https://api.github.com/repos/danwright32/claude-config/branches?per_page=1
+> GET /repos/danwright32/claude-config/branches?per_page=1 HTTP/1.1
+> Host: api.github.com
+> Accept: */*
+> Authorization: token ████████████████████
+> Content-Type: application/json; charset=utf-8
+> Time-Zone: America/New_York
+> User-Agent: GitHub CLI 2.89.0
+> X-Github-Api-Version: 2022-11-28
+
+< HTTP/2.0 200 OK
+< Access-Control-Allow-Origin: *
+< Access-Control-Expose-Headers: ETag, Link, Location, Retry-After, X-GitHub-OTP, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Used, X-RateLimit-Resource, X-RateLimit-Reset, X-OAuth-Scopes, X-Accepted-OAuth-Scopes, X-Poll-Interval, X-GitHub-Media-Type, X-GitHub-SSO, X-GitHub-Request-Id, Deprecation, Sunset, Warning
+< Cache-Control: private, max-age=60, s-maxage=60
+< Content-Security-Policy: default-src 'none'
+< Content-Type: application/json; charset=utf-8
+< Date: Thu, 10 Dec 2026 21:22:39 GMT
+< Etag: W/"cbda7af87e7fdd7ebbc4e9ee077781eb57aaa49b3dbc3048fce136a6d2d30b00"
+< Link: <https://api.github.com/repositories/1277015047/branches?per_page=1&page=2>; rel="next", <https://api.github.com/repositories/1277015047/branches?per_page=1&page=89>; rel="last"
+< Referrer-Policy: origin-when-cross-origin, strict-origin-when-cross-origin
+< Server: github.com
+< Strict-Transport-Security: max-age=31536000; includeSubdomains; preload
+< Vary: Accept, Authorization, Cookie, X-GitHub-OTP,Accept-Encoding, Accept, X-Requested-With
+< X-Accepted-Oauth-Scopes: 
+< X-Content-Type-Options: nosniff
+< X-Frame-Options: deny
+< X-Github-Api-Version-Selected: 2022-11-28
+< X-Github-Edge-Region: iad
+< X-Github-Media-Type: github.v3; format=json
+< X-Github-Request-Id: DD43:38BAFC:AD7D6E:1EF96EE:6B1B181F
+< X-Oauth-Client-Id: 178c6fc778ccc68e1d6a
+< X-Oauth-Scopes: gist, read:org, repo, workflow
+< X-Ratelimit-Limit: 5000
+< X-Ratelimit-Remaining: 4898
+< X-Ratelimit-Reset: 1796939981
+< X-Ratelimit-Resource: core
+< X-Ratelimit-Used: 102
+< X-Xss-Protection: 0
+
+[
+  {
+    "name": "2160-hooks-location-other-routes",
+    "commit": {
+      "sha": "2fcf296bec64bb9290d39a9bcae416f78e375037",
+      "url": "https://api.github.com/repos/danwright32/claude-config/commits/2fcf296bec64bb9290d39a9bcae416f78e375037"
+    },
+    "protected": false,
+    "protection": {
+      "enabled": false,
+      "required_status_checks": {
+        "enforcement_level": "off",
+        "contexts": [],
+        "checks": []
+      }
+    },
+    "protection_url": "https://api.github.com/repos/danwright32/claude-config/branches/2160-hooks-location-other-routes/protection"
+  }
+]
+
+* Request took 485.100917ms

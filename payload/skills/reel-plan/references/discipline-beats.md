@@ -44,7 +44,7 @@ A note that applies to all of them: **the highest engagement material in perform
 
 ---
 
-## Play, spoken theatre
+## Play, spoken theater
 
 **Where the story lives.** In the exchange between two actors, and in the audience's stillness.
 
@@ -54,15 +54,15 @@ A note that applies to all of them: **the highest engagement material in perform
 
 **What goes wrong.** The dialogue. A camera microphone in a reverberant house will not give you an intelligible line, because reverb destroys consonants and leaves music intact. Pick the two or three lines that must be heard, and solve those specifically: get close, get a feed, or cut the line. Everything else rides on the bed.
 
-**The access you should ask for.** Professional theatre companies routinely hold a final dress rehearsal designated as a photo call: full costume, full tech, no audience. Photographers shoot it in preference to the performance. It is standard, it costs the company nothing, and asking for it is the single highest leverage thing a photographer new to theatre can do. Shoot the dress for the stage, and the performance for the room.
+**The access you should ask for.** Professional theater companies routinely hold a final dress rehearsal designated as a photo call: full costume, full tech, no audience. Photographers shoot it in preference to the performance. It is standard, it costs the company nothing, and asking for it is the single highest leverage thing a photographer new to theater can do. Shoot the dress for the stage, and the performance for the room.
 
 ---
 
-## Musical theatre
+## Musical theater
 
 **Hybrid grammar.** Get the running order and mark each block: song, dialogue, dance. Each block obeys its own grammar. Applying one grammar to the whole piece produces a reel that either loses every joke or has no lift.
 
-**Where the story lives.** In the theatre, in the transition from speech into song. **On a muted screen, nowhere**, because a person talking and a person singing look the same. This is the trap of the form, and it catches everyone.
+**Where the story lives.** In the theater, in the transition from speech into song. **On a muted screen, nowhere**, because a person talking and a person singing look the same. This is the trap of the form, and it catches everyone.
 
 Do not build a **vertical** cut around the moment speech becomes song. It is inaudible to most viewers there and invisible to all of them. Build it around whatever **moves** when the song starts: bodies changing shape, the company arriving together, the room reacting. The song is the cause. Find the visible effect and shoot that.
 

@@ -27,11 +27,18 @@
 # one implementation and no second one to drift (L107). This file decides only WHEN to speak, and
 # joins the two answers into one notice.
 #
+# It also STARTS the daily read of GitHub that check-trusted-paths.sh judges this Mac's auto mode
+# repository lines by (lib/automode_environment.py --read, claude-config#5337), detached and at
+# most once a day. The read is not waited for and its findings are not said here: the check reads
+# the record it keeps, so a line GitHub no longer agrees with is said on a prompt after the read.
+#
 # Environment:
 #   PROJECT_LIST_FILE       passed through: read this file instead of the synced CLAUDE.md
 #   PROJECT_LIST_HOST       passed through: judge as this machine instead of the real hostname
 #   TRUSTED_PATHS_SETTINGS_FILE  passed through to check-trusted-paths.sh: read this settings file
-#                           instead of this Mac's settings.json
+#                           instead of this Mac's settings.json. No daily read is started then.
+#   AUTOMODE_ENV_STATE_DIR  where the daily read keeps its records (default
+#                           CLAUDE_HOME/state/automode-environment), read by the check as well
 #   PROJECT_LIST_STATE_DIR  where the per session record is kept (default TMPDIR). A DIRECTORY, so
 #                           two sessions at once each get their own and neither is told about the
 #                           other's answer.
@@ -72,6 +79,45 @@ if [ -f "$TRUSTED" ]; then
     if [ -n "$answer" ]; then answer="$answer
 $out"; else answer="$out"; fi
   fi
+fi
+
+# The daily read of GitHub that check-trusted-paths.sh judges this Mac's repository lines by
+# (claude-config#5337). Started here, detached, and never waited for: the prompt has seconds and
+# the read is a network call. Once a day while reads work; after a try that failed, or a run that
+# died, again once the hour is up. What it finds is said by the check above on a later prompt,
+# from the record the read keeps, so this adds a line only when the read could not be started.
+start_daily_read() {
+  # A settings file the nudge is pointed at is not this Mac's own, so nothing is read for it.
+  [ -n "${TRUSTED_PATHS_SETTINGS_FILE:-}" ] && return 0
+  # A suite that named no home of its own would read GitHub for the real one.
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -z "${CLAUDE_HOME:-}${AUTOMODE_ENV_STATE_DIR:-}" ]; then return 0; fi
+  local state now said code
+  state="${AUTOMODE_ENV_STATE_DIR:-${CLAUDE_HOME:-$HOME/.claude}/state/automode-environment}"
+  [ -n "$(find "$state/reading.local.json" -mmin -1440 2>/dev/null)" ] && return 0
+  [ -n "$(find "$state/attempt.local.json" "$state/read.died" -mmin -60 2>/dev/null)" ] && return 0
+  if ! mkdir -p "$state" 2>/dev/null; then
+    printf 'automode-environment: could not make %s, so GitHub was not read for the auto mode lines on this Mac.\n' "$state"
+    return 0
+  fi
+  now="${AUTOMODE_ENV_NOW:-$(date +%s)}"
+  # Since when a read has been due. A read that works drops it, so the check can count the days
+  # one has been due with none that worked, a read that never starts included.
+  [ -s "$state/asked-since" ] || printf '%s\n' "$now" > "$state/asked-since" 2>/dev/null
+  if ! . "$DIR/lib/detached-start.sh" 2>/dev/null; then
+    printf 'automode-environment: %s could not be loaded, so GitHub was not read for the auto mode lines on this Mac.\n' "$DIR/lib/detached-start.sh"
+    return 0
+  fi
+  said="$(detached_start automode-environment "$state/read.lock" "$state/read.in-progress" "$state/read.died" \
+    "$state/read.log" "$now" AUTOMODE_ENV_READ \
+    python3 "$DIR/lib/automode_environment.py" --read --mark "$state/read.in-progress" 2>&1)"; code=$?
+  # 75 is a read already running, which is nothing to say.
+  [ "$code" -eq 2 ] && printf '%s\n' "$said"
+  return 0
+}
+out="$(start_daily_read)"
+if [ -n "$out" ]; then
+  if [ -n "$answer" ]; then answer="$answer
+$out"; else answer="$out"; fi
 fi
 
 # Nothing found by either check is nothing to say.

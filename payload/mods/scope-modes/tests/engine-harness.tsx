@@ -12,12 +12,18 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { git, pipeline, type Command } from './mod-kit/hooks/commands.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { GOAL_MARK, goalAt } from './mod-kit/hooks/goal.ts'
+import { GOAL_MARK, goalAt, goalReadEnd } from './mod-kit/hooks/goal.ts'
 import { ghArgs, mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { ghRepo, githubRepo, linkRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { branchAt } from './mod-kit/hooks/branch.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { isOwnDialog } from '../hooks/mod-kit/asked.ts'
+import { NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD } from '../hooks/mod-kit/openquestions.ts'
+import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
+
+// The line a before bed question carries under it, saying what it recommends or that it has none
+// (#4734). A test names a question by its words; askedFull holds it as Dan saw it.
+const RECOMMENDATION_LINE = new RegExp(`\\n(?:${RECOMMENDED_LEAD}|${NO_RECOMMENDATION_LEAD})[^\\n]*$`)
 
 // The three mods this one depends on, standing in (a mod cannot import another mod's files):
 // mod-kit's band, card and send retry, the status bar's setModes, and the session registry's list.
@@ -132,7 +138,12 @@ export const deps: { name: string; register: Register } = {
         ...built,
         modkit,
         statusbar: {
-          setModes: async ({ modes }: { modes: string[] }) => built.ui.log('MODES ' + JSON.stringify(modes)),
+          setModes: async ({ modes }: { modes: string[] }) => {
+            // A status bar loaded before it knew a label refuses the whole line, as the real one
+            // refuses a mode it does not list. Named by a plugin in the fold, bar-lacks-awake-here.
+            if (e.plugins.includes('bar-lacks-awake-here') && modes.includes('AWAKE HERE')) throw new Error('"AWAKE HERE" is not a scope mode; the modes are ASLEEP, NO BUILD, WINDING DOWN, AWAY')
+            return built.ui.log('MODES ' + JSON.stringify(modes))
+          },
           setMode: async () => undefined,
         },
         sessions: {
@@ -254,7 +265,7 @@ export const CURRENT = `${SLEEP}/current.json`
 // 17:00 UTC (EST).
 export const UNTIL = Date.UTC(1970, 0, 1, 17)
 export const asleepRecord = (extra: Record<string, unknown> = {}) =>
-  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/Downloads/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
+  JSON.stringify({ v: 1, generation: 'g0', since: T0 - 5 * MIN, until: UNTIL, night: '1969-12-31', bootTime: BOOT, report: `${'/Users'}/x/.claude/state/sleep/reports/g0/Sleep report 1969-12-31.md`, startedBy: { sessionId: 's9', cwd: '/other' }, workers: ['s9'], placeBefore: 'home', ...extra })
 // A night asleep with these per repository merge and deploy lists (#843).
 export const night = (repos: unknown) => ({ files: { [CURRENT]: asleepRecord({ repos }) } })
 
@@ -292,6 +303,20 @@ export type Opts = {
   gh?: Gh
   branchHere?: boolean
   branchOnGitHub?: boolean
+  /** The commit a branch is at here. GitHub answers 'abc' for it, so left out the two agree (#3966). */
+  branchTip?: string
+  /** How many commits a branch here holds that GitHub lacks, asked only when the two differ (#3966). */
+  ahead?: number
+  /** How many commits GitHub's copy of a branch holds that the branch here lacks, asked with `ahead` (#3966). */
+  behind?: number
+  /** False when GitHub's commit for a branch is not among this Mac's commits, so nothing can be counted from it (#3966). */
+  githubCommitHere?: false
+  /** Branches on this Mac beside the session's own, each listed when asked for by name (#3966). */
+  alsoHere?: string[]
+  /** GitHub cannot be asked about a branch: git's own words (#3966). */
+  lsRemoteFails?: string
+  /** Every reference GitHub holds. With it, a name asked for is matched as git matches it (#3966). */
+  githubRefs?: string[]
   worktrees?: string
   ask?: string
   /** The Mac's files beneath the sleep record (#840), by path; mv, ln and rm act on them. */
@@ -302,6 +327,8 @@ export type Opts = {
   session?: string | null
   /** A move or link of the sleep record that fails for a reason other than the file being gone. */
   mvFails?: string
+  /** A move into a path holding `path` fails with `error`, every other move going through. */
+  mvFailsTo?: { path: string; error: string }
   lnFails?: string
   notifyFails?: boolean
   /** The night's notes file cannot be appended to (#841): the shell's own words. */
@@ -334,10 +361,14 @@ export type Opts = {
   markerFails?: string
   /** The report script (#835) failing, by what it was asked to do (start, note, render), with its stderr. */
   reportFails?: Record<string, string>
+  /** The report script writes no whole night's report beside the notes (#4613). */
+  noNightReport?: boolean
   /** HOME stops reading once a note is written, so the final render's own setup throws. */
   homeGoneAfterNote?: boolean
   /** The session's GH_REPO, unset by default (#961). */
   ghRepoEnv?: string
+  /** The session's GH_HOST, unset by default (#4382). */
+  ghHostEnv?: string
   /** What this session's usage reads, or a read that throws. */
   usage?: { cost?: { usd: number }; rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[] } | { throws: string }
   /** /repo is a linked worktree rather than a primary checkout (#834). */
@@ -358,6 +389,8 @@ export type Opts = {
   claims?: string
   /** What `sleep-queue.sh work` prints for each issue, its branch tip and its worktree's checkout (#844, #1119). */
   work?: Record<number, string>
+  commits?: Record<string, number | 'unread'>
+  commitsFail?: string
   /** What pmset says this Mac is drawing power from (#844), or how it fails (#1545). */
   power?: 'ac' | 'battery' | { fails: string }
   /** Another session records the next power change, with this source, just before this one's ln of it (#1545). */
@@ -382,6 +415,8 @@ export type Opts = {
   stash?: string[] | { fails: string }
   /** Files that are there but cannot be read (#1123 lessons review). */
   unreadableFiles?: string[]
+  /** An rm naming a path containing `path` fails with these words, and removes nothing (#4377). */
+  rmFails?: { path: string; error: string }
   /**
    * Paths that are there and are no regular file (a fifo, a link to a device, #1765). A read of one,
    * or of any device, never answers, as the real one does, and resolves the world's readAttempted.
@@ -422,8 +457,10 @@ export type Opts = {
   claimsGate?: Promise<void>
   /** Which writes of the driver's counter fail, counted from 1 (#844). */
   driverWriteFails?: number[]
-  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws. */
+  /** Dan's answer to each before bed question about an issue (#836), by the question as the dialog shows it: null never answers, a promise answers when it settles, '__dismissed' throws, '__failed' answers with an error result. */
   issueAnswers?: Record<string, string | null | Promise<string>>
+  /** Dan's answer to each question of a picker of several, by the question's words; one not named is left without an answer (#4561). */
+  pickerAnswers?: Record<string, unknown>
   /** Each issue's labels as gh reads them (#836). */
   issueLabels?: Record<number, string[]>
   /** Each issue's body as gh issue view gives it (#1279: its Open questions section), by number. */
@@ -433,7 +470,7 @@ export type Opts = {
   /** gh issue edit failing, with its stderr (#1279: checking an answered question off). */
   editFails?: string
   /** This session's background agents as Claude Code lists them (#2511): none unless said, or a list that cannot be read. */
-  agents?: { id: string; status: string }[] | { throws: string }
+  agents?: { id: string; status: string; cwd?: string }[] | { throws: string }
   /** The job watcher's job list (#2511), none unless said, or a list it refuses. */
   jobs?: Record<string, unknown>[] | { throws: string }
   /** The running agents the job watcher judged quiet past twenty minutes (#2511), none unless said, or a refusal. */
@@ -443,7 +480,7 @@ export type Opts = {
   /** gh issue view failing for one issue, with its stderr, by number (#2585). */
   issueViewFailsOn?: Record<number, string>
   /** Each issue's comments as gh issue view gives them, oldest first, by number (#1812). */
-  issueComments?: Record<number, string[]>
+  issueComments?: Record<number, (string | { body: string; authorAssociation?: string })[]>
   /** gh issue comment failing on an issue, with its stderr (#836). */
   commentFails?: Record<number, string>
   /** ls of a folder failing for a reason other than the folder being absent (#836). */
@@ -458,8 +495,6 @@ export type Opts = {
   promptFails?: number
   /** #2132: mod-kit refuses the hold on scope-modes' reload with this, as an older or missing mod-kit would. */
   holdFails?: string
-  /** Opening the report in BBEdit failing (#837): the helper's words, and open -a BBEdit's. */
-  openFails?: { helper?: string; open?: string }
   /** `sleep-queue.sh release` refusing, with what it printed (#922: its answer can quote a worker's why). */
   releaseFails?: string
   /**
@@ -472,8 +507,14 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
-  /** Each session's /goal as its transcript records it (#1242), by session id: null for none, or a read that fails; DEFAULT_GOAL unless said. */
-  goals?: Record<string, string | null | { fails: string }>
+  /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
+  monitorNoTask?: string[]
+  /**
+   * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
+   * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
+   * unless said.
+   */
+  goals?: Record<string, string | null | { fails: string; then?: string | null }>
   /** A hook beneath blocks every Stop, as Claude Code's /goal hook does while its condition does not hold (#1242). */
   goalHookBlocks?: boolean
   /** The issues milestone-candidates.sh finds a proposal already is (#1389), by the title asked about: its CLOSE-MATCH. */
@@ -503,14 +544,6 @@ export type Opts = {
   existsFails?: string[]
   /** Folders whose listing fails (#1725). */
   listFails?: string[]
-  /**
-   * The project's CLAUDE.md as git show reads it from the default branch (#2064): by ref, origin/HEAD
-   * and origin/main, one not given failing as git does for a ref carrying no CLAUDE.md. Neither
-   * given is a repository whose default branch carries no CLAUDE.md.
-   */
-  committedClaudeMd?: { head?: string; main?: string }
-  /** git show's error when the committed CLAUDE.md cannot be read at all (#2146). */
-  committedClaudeMdUnreadable?: string
 }
 
 export const ok = (stdout = '') => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
@@ -535,11 +568,15 @@ export const world = (on: On, o: Opts = {}) => {
     sent: [] as { to: unknown; text: string }[],
     prompts: [] as string[],
     runs: [] as string[][],
+    /** The run id of each read made through the GitHub allowance floor, in order (#4886). */
+    allowanceRuns: [] as string[],
     /** Each time the wake check dated the installed LESSONS.md through $.fs.stat (#2016). */
     lessonsStats: 0,
     /** Every mv, ln and rm, in order, as the Mac saw them (#843). */
     fileOps: [] as string[][],
     asked: [] as string[],
+    /** Each question as the dialog showed it, with any line under it saying what it recommends (#4734). */
+    askedFull: [] as string[],
     /** The timeout each read of an issue's state was given, in order (#2585: /sleep reads while Dan waits). */
     issueViewTimeouts: [] as (number | undefined)[],
     /** The choices each question offered, in the order asked (#836). */
@@ -548,7 +585,10 @@ export const world = (on: On, o: Opts = {}) => {
     comments: [] as { repo: string; issue: string; body: string }[],
     edits: [] as { repo: string; issue: number; body: string }[],
     tools: [] as string[],
+    /** Each tool as the mod registered it: the description and input schema a session reads before it calls one. */
+    registered: [] as { name: string; description: string; inputSchema: unknown }[],
     logs: [] as string[],
+    drawn: [] as string[],
     files: { ...o.files } as Record<string, string>,
     fsWrites: [] as string[],
     notified: [] as string[],
@@ -571,11 +611,12 @@ export const world = (on: On, o: Opts = {}) => {
     released: [] as string[][],
     releasedBy: [] as string[],
     workAsked: [] as string[],
+    commitsAsked: [] as string[][],
     caffeinated: [] as string[],
     killed: [] as string[],
     /** How many times pmset was asked what the Mac draws from (#1545). */
     powerReads: 0,
-    /** Every opening of a file in BBEdit that succeeded, as run (#837). */
+    /** Every opening of a file in BBEdit, as run: nothing opens the night's report since #4613. */
     opened: [] as string[][],
     /** Every transcript whose goal was read (#1242). */
     goalReads: [] as string[],
@@ -600,7 +641,7 @@ export const world = (on: On, o: Opts = {}) => {
   // HOME, gone once `homeGoneAfterNote` has seen a note written: the only way left for the final render to throw.
   on('env.get', ($, e) => {
     const name = (e as unknown as { name: string }).name
-    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : undefined } as never
+    return { value: name === 'HOME' && !w.homeGone ? `${'/Users'}/x` : name === 'GH_REPO' ? w.o.ghRepoEnv : name === 'GH_HOST' ? w.o.ghHostEnv : undefined } as never
   })
   // The Mac's files, in memory, for the sleep record (#840). Every move and link is one step, as
   // rename and link are on the disk, so of two sessions moving one record exactly one succeeds.
@@ -663,7 +704,10 @@ export const world = (on: On, o: Opts = {}) => {
   // Each wake check read already moved on the engine's clock, so answering it moves it no further.
   const timed = new WeakSet<object>()
   on('process.run', function answer($, e) {
-    const argv = [...e.argv]
+    // A read through the allowance floor is answered, and recorded, as the gh command it runs.
+    const viaFloor = allowanceCall(e.argv)
+    if (viaFloor && !timed.has(e)) w.allowanceRuns.push(viaFloor.run)
+    const argv = viaFloor ? ['gh', ...viaFloor.words] : [...e.argv]
     const [cmd, ...a] = argv
     if (o.refuseFrom && argv.join(' ').includes(o.refuseFrom)) w.refusing = true
     if (w.refusing) return refused(`process.run(${cmd})`)
@@ -685,14 +729,6 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'sysctl' && ops[0] === 'kern.boottime') return o.boot === null ? fail(1, 'sysctl: unknown oid') : ok(`{ sec = ${o.boot ?? BOOT}, usec = 5 } Tue Oct  6 09:00:00 2026\n`)
     if (cmd === 'sysctl' && ops[0] === 'kern.bootsessionuuid') return o.session === null ? fail(1, 'sysctl: unknown oid') : ok(`${o.session ?? SESSION}\n`)
     if (cmd === 'mkdir') return ok()
-    // The project's CLAUDE.md on its default branch (#2064), never the working copy's.
-    if (cmd === 'git' && a[0] === '-C' && a[2] === 'show' && /^origin\/(?:HEAD|main):CLAUDE\.md$/.test(a[3] ?? '')) {
-      // Recorded here because this answer returns before the general record of runs below.
-      w.runs.push(argv)
-      if (o.committedClaudeMdUnreadable !== undefined) return fail(128, o.committedClaudeMdUnreadable)
-      const text = a[3]?.startsWith('origin/HEAD') ? o.committedClaudeMd?.head : o.committedClaudeMd?.main
-      return text === undefined ? fail(128, `fatal: path 'CLAUDE.md' does not exist in '${a[3]?.split(':')[0]}'`) : ok(text)
-    }
     // grep -o -E <pattern> <file> over the world's files (#1287: a session's title from its transcript).
     if (cmd === 'grep' && a[0] === '-o' && a[1] === '-E') {
       const file = a[3] as string
@@ -711,6 +747,7 @@ export const world = (on: On, o: Opts = {}) => {
       const [from, to] = ops as [string, string]
       if (!(from in w.files)) return fail(1, `mv: rename ${from} to ${to}: No such file or directory`)
       if (o.mvFails) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFails}`)
+      if (o.mvFailsTo && to.includes(o.mvFailsTo.path)) return fail(1, `mv: rename ${from} to ${to}: ${o.mvFailsTo.error}`)
       if (o.replacedBeforeMove && from.endsWith('/current.json')) {
         w.files[from] = o.replacedBeforeMove
         o.replacedBeforeMove = undefined
@@ -741,6 +778,8 @@ export const world = (on: On, o: Opts = {}) => {
       return ok()
     }
     if (cmd === 'rm') {
+      const rmFails = o.rmFails
+      if (rmFails && ops.some(f => f.includes(rmFails.path))) return fail(1, `rm: ${rmFails.error}`)
       for (const f of ops) for (const k of Object.keys(w.files)) if (k === f || (a.includes('-rf') && k.startsWith(`${f}/`))) delete w.files[k]
       return ok()
     }
@@ -769,30 +808,18 @@ export const world = (on: On, o: Opts = {}) => {
               had = null
             }
             if (!(at in w.files) || had) w.files[at] = JSON.stringify({ v: 1, generation: rec.generation, final: rest.includes('--final'), rows: had?.rows ?? [] })
+            // And the whole night's report beside it, which the morning reads (#4613).
+            if (!o.noNightReport) w.files[at.replace(/\.needs\.json$/, '.report.md')] = '# Sleep report\n'
           }
         } catch {
           // A record that is not JSON names no night.
         }
       }
-      // The final render leaves the report the record names on the disk (#837: wake opens it).
-      if (op === 'render' && rest.includes('--final')) {
-        try {
-          const rec = JSON.parse(w.files[arg('--record')] ?? '') as { report?: unknown }
-          if (typeof rec.report === 'string') w.files[rec.report] = '# Sleep report\n'
-        } catch {
-          // A record that is not JSON names no report.
-        }
-      }
       return ok()
     }
-    // Opening the night's report (#837): the BBEdit helper, then BBEdit by name.
-    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool') {
-      if (o.openFails?.helper) return fail(1, o.openFails.helper)
-      w.opened.push(argv)
-      return ok()
-    }
-    if (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit') {
-      if (o.openFails?.open) return fail(1, o.openFails.open)
+    // Nothing opens the night's report since #4613; an opening of a file in BBEdit is recorded, so a
+    // test can show none happened.
+    if (cmd === '/Applications/BBEdit.app/Contents/Helpers/bbedit_tool' || (cmd === 'open' && a[0] === '-a' && a[1] === 'BBEdit')) {
       w.opened.push(argv)
       return ok()
     }
@@ -840,7 +867,7 @@ export const world = (on: On, o: Opts = {}) => {
         if (under) return ok(JSON.stringify(under[1]))
         return ok(JSON.stringify(o.noRepo && input.path === '/repo' ? null : (input.path ?? null)))
       }
-      // A transcript's /goal (#1252), read by mod-kit's own reader asking this world's shell.
+      // A transcript's /goal (#1252), read by mod-kit's own reader, whose perl read this world answers.
       if (a[0] === 'goal' && o.goalReaderFails) return fail(1, 'mod-kit is not loaded')
       if (a[0] === 'goal') {
         const sh = async (argv: string[]) => ((await answer($, { ...e, argv })) as { value: { exitCode: number; stdout: string; stderr: string } }).value
@@ -877,6 +904,14 @@ export const world = (on: On, o: Opts = {}) => {
         w.workAsked.push(a.slice(2).join(' '))
         return ok(o.work?.[Number(a[3])] ?? 'branch\t\nworktree\t\n')
       }
+      if (a[1] === 'commits') {
+        const folders = a.slice(2)
+        w.commitsAsked.push(folders)
+        if (o.commitsFail) return fail(2, o.commitsFail)
+        const read = folders.flatMap(f => (o.commits?.[f] === undefined ? [] : [{ f, at: o.commits[f] }]))
+        const times = read.flatMap(x => (typeof x.at === 'number' ? [x.at] : []))
+        return ok([...read.filter(x => x.at === 'unread').map(x => `unread\t${x.f}\n`), ...(times.length ? [`commit\t${Math.max(...times)}\n`] : [])].join(''))
+      }
       if (a[1] === 'release') {
         w.released.push(a.slice(2))
         w.releasedBy.push(String(e.init?.env?.SLEEP_NOTE_BY_DRIVER))
@@ -884,15 +919,19 @@ export const world = (on: On, o: Opts = {}) => {
         return ok(`released\t${a[3]}\t${a[5]}\n`)
       }
     }
-    // A session's goal records, as the shell finds them in its transcript by their mark (#1242): the
-    // goal a test gives it, none (grep finds nothing and exits 1), or a read that fails.
-    if (cmd === 'bash' && a[0] === '-c' && a[3] === GOAL_MARK) {
-      w.goalReads.push(a[4] as string)
-      const id = String(a[4]).split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
-      const g = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
-      if (g === null || g === undefined) return fail(1)
+    // A session's goal records, as the reader finds them walking back through its transcript (#1242,
+    // #4381): the goal a test gives it, none (a whole read that found no record), or a read that
+    // fails, every time or only the first.
+    if (cmd === 'perl' && a[3] === '--' && a[4] === GOAL_MARK) {
+      const path = a[5] as string
+      const before = w.goalReads.filter(p => p === path).length
+      w.goalReads.push(path)
+      const id = path.split('/').pop()?.replace(/\.jsonl$/, '') ?? ''
+      const given = o.goals && id in o.goals ? o.goals[id] : DEFAULT_GOAL
+      const g = typeof given === 'object' && given !== null && given.then !== undefined && before > 0 ? given.then : given
+      if (g === null || g === undefined) return ok(`${goalReadEnd(4096, 'start')}\n`)
       if (typeof g === 'object') return fail(2, g.fails)
-      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n`)
+      return ok(`${JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, sentinel: true, condition: g } })}\n${goalReadEnd(4096, 'goal')}\n`)
     }
     if (cmd === 'pmset') {
       w.powerReads++
@@ -980,8 +1019,21 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'git' && a.includes('--show-current') && o.branches?.[a[1] as string] !== undefined) return ok(`${o.branches[a[1] as string]}\n`)
     if (cmd === 'git' && a.includes('--show-current')) return ok(`${o.branch ?? 'scope-modes-616'}\n`)
     if (cmd === 'git' && a.includes('symbolic-ref')) return ok(`origin/${o.defaultBranch ?? 'main'}\n`)
+    if (cmd === 'git' && a.includes('--list') && o.alsoHere?.includes(a[a.length - 1] as string)) return ok(`  ${a[a.length - 1]}\n`)
     if (cmd === 'git' && a.includes('--list')) return ok(o.branchHere === false ? '' : `  ${o.branch ?? 'scope-modes-616'}\n`)
-    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${o.branch ?? 'scope-modes-616'}\n`)
+    if (cmd === 'git' && a.includes('ls-remote') && o.lsRemoteFails) return fail(128, o.lsRemoteFails)
+    if (cmd === 'git' && a.includes('ls-remote') && o.githubRefs) {
+      // git matches the name asked against the tail of each reference: the whole of it, or from a slash.
+      const asked = a[a.length - 1] as string
+      const found = o.githubRefs.filter(ref => (!a.includes('--heads') || ref.startsWith('refs/heads/')) && (ref === asked || ref.endsWith(`/${asked}`)))
+      return found.length ? ok(found.map(ref => `abc\t${ref}\n`).join('')) : fail(2)
+    }
+    // Answered under the name asked for, as git does: a bare branch name, or its whole reference.
+    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${String(a[a.length - 1]).replace(/^refs\/heads\//, '')}\n`)
+    if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)
+    // git answers 1, and says nothing, for a commit that is not among this Mac's.
+    if (cmd === 'git' && a.includes('cat-file')) return o.githubCommitHere === false ? fail(1) : ok()
+    if (cmd === 'git' && a.includes('rev-list') && a.includes('--left-right')) return ok(`${o.ahead ?? 0}\t${o.behind ?? 0}\n`)
     if (cmd === 'git' && a.includes('worktree')) return ok(o.worktrees ?? `worktree /repo\nbranch refs/heads/main\n`)
     if (cmd === 'git' && a.includes('stash') && a.includes('show')) {
       const s = o.stash ?? []
@@ -1004,7 +1056,7 @@ export const world = (on: On, o: Opts = {}) => {
       return ok(o.linkedWorktree ? '/main/.git/worktrees/repo\n/main/.git\n' : '/repo/.git\n/repo/.git\n')
     }
     // The wake check's reads (#834): a quiet night unless a test gives one of them its own answer.
-    const said = o.night?.[argv.join(' ')]
+    const said = o.night?.[`GH_TOKEN=${e.init?.env?.GH_TOKEN} ${argv.join(' ')}`] ?? o.night?.[argv.join(' ')]
     if (said !== undefined) return typeof said === 'string' ? ok(said) : fail(1, said.fails)
     if (cmd === 'gh' && a[0] === 'api' && a[1] === 'user') {
       w.order.push('github')
@@ -1029,7 +1081,7 @@ export const world = (on: On, o: Opts = {}) => {
       if (a[0] === 'issue' && a[1] === 'view' && a.includes('state,labels')) w.issueViewTimeouts.push(e.init?.timeoutMs)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFails) return fail(1, o.issueViewFails)
       if (a[0] === 'issue' && a[1] === 'view' && o.issueViewFailsOn?.[Number(a[2])]) return fail(1, o.issueViewFailsOn[Number(a[2])] as string)
-      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(body => ({ body })), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
+      if (a[0] === 'issue' && a[1] === 'view') return ok(JSON.stringify({ state: gh.issues[Number(a[2])] ?? 'OPEN', labels: (o.issueLabels?.[Number(a[2])] ?? []).map(name => ({ name })), body: o.issueBodies?.[Number(a[2])] ?? 'The issue.\n\n## Open questions\n\nNone', comments: (o.issueComments?.[Number(a[2])] ?? []).map(c => (typeof c === 'string' ? { body: c } : c)), url: `https://github.com/o/r/${o.pullNumbers?.includes(Number(a[2])) ? 'pull' : 'issues'}/${a[2]}` }))
       // An issue's body written whole (#1279), from standard input.
       if (a[0] === 'issue' && a[1] === 'edit') {
         if (o.editFails) return fail(1, o.editFails)
@@ -1077,6 +1129,7 @@ export const world = (on: On, o: Opts = {}) => {
   })
   on('tool.register', ($, e) => {
     w.tools.push(String((e as { name?: string }).name))
+    w.registered.push(e as unknown as (typeof w.registered)[number])
     return { value: undefined } as never
   })
   let sends = 0
@@ -1117,6 +1170,7 @@ export const world = (on: On, o: Opts = {}) => {
   })
   on('ui.log', ($, e) => {
     w.logs.push(e.text)
+    if ((e as { to?: string }).to !== 'debug') w.drawn.push(e.text)
     const [tag, ...rest] = e.text.split(' ')
     const body = rest.join(' ')
     if (tag === 'CARD') w.cards.push(JSON.parse(body))
@@ -1132,7 +1186,8 @@ export const world = (on: On, o: Opts = {}) => {
     // $.ui.ask raises the AskUserQuestion dialog as a tool call; Dan answers it here.
     if (e.tool === 'AskUserQuestion') {
       const first = (e as unknown as { questions: { question: string; options?: unknown[] }[] }).questions[0]
-      const q = String(first?.question)
+      const full = String(first?.question)
+      const q = full.replace(RECOMMENDATION_LINE, '')
       // A question the mod asks through $.ui.ask: the engine gives its call a generated toolu_ id,
       // where a test's own call for Claude carries a short one of its own ('q1', 'p1').
       if (/^toolu_/.test(String((e as unknown as { tool_use_id?: unknown }).tool_use_id))) {
@@ -1140,14 +1195,21 @@ export const world = (on: On, o: Opts = {}) => {
         if (!w.holding.size) w.unheld.push(`ask ${q.slice(0, 60)}`)
       }
       w.asked.push(q)
+      w.askedFull.push(full)
       w.askedOptions.push((first?.options ?? []).map(x => (x && typeof x === 'object' ? String((x as { label?: unknown }).label) : String(x))))
+      if (o.pickerAnswers) {
+        const qs = (e as unknown as { questions: { question: string }[] }).questions
+        const given = o.pickerAnswers
+        return { result: { questions: qs, answers: Object.fromEntries(qs.filter(x => Object.prototype.hasOwnProperty.call(given, x.question)).map(x => [x.question, given[x.question]])) }, text: 'answered' } as never
+      }
       // A before bed question about an issue (#836), answered as the test says.
       if (o.issueAnswers && Object.prototype.hasOwnProperty.call(o.issueAnswers, q)) {
         const given = o.issueAnswers[q]
         const qs = (e as unknown as { questions: unknown[] }).questions
-        const reply = (a: string) => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })
+        const reply = (a: string) => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })
         if (given === null || given === undefined) return never() as never
         if (given === '__dismissed') throw new Error('the dialog was dismissed')
+        if (given === '__failed') return { isError: true, result: 'too many choices', text: 'too many choices' } as never
         if (typeof given === 'string') return reply(given) as never
         return given.then(reply) as never
       }
@@ -1155,19 +1217,26 @@ export const world = (on: On, o: Opts = {}) => {
       // An answer Dan gives only when the test lets it go: after the wait, as late as it likes (#843).
       if (q.endsWith('what may Claude do?') && o.repoAnswerLate) {
         const qs = (e as unknown as { questions: unknown[] }).questions
-        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [q]: a } }, text: `answered ${a}` })) as never
+        return o.repoAnswerLate.then(a => ({ result: { questions: qs, answers: { [full]: a } }, text: `answered ${a}` })) as never
       }
       if (q.endsWith('what may Claude do?') && o.repoAnswer === '__dismissed') throw new Error('the dialog was dismissed')
       if (q.endsWith('what may Claude do?') && o.repoAnswer !== undefined) {
         const a = o.repoAnswer
-        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: a } }, text: `answered ${a}` } as never
+        return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: a } }, text: `answered ${a}` } as never
       }
-      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [q]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
+      return { result: { questions: (e as unknown as { questions: unknown[] }).questions, answers: { [full]: o.ask ?? 'Yes' } }, text: `answered ${o.ask ?? 'Yes'}` } as never
     }
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
     w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
+    // can list it in a stop's background_tasks under that id.
+    if (e.tool === 'Monitor') {
+      const id = String((e as { tool_use_id?: unknown }).tool_use_id)
+      if (o.monitorNoTask?.includes(id)) return { result: {}, text: 'Monitor started' } as never
+      return { result: { taskId: id, timeoutMs: 1800000, persistent: false }, text: `Monitor started (task ${id}, expires in 30m unless the source ends first)` } as never
+    }
     // A branch started by switch or checkout moves the checkout onto it, unless the test says it fails (#1051).
     const started = /\bgit (?:switch -c|checkout -b) (\S+)/.exec(command ?? '')
     if (started && !o.switchFails) o.branch = started[1]

@@ -37,6 +37,53 @@ describe('ghArgs reads gh as pflag does', () => {
     expect([a.sub, a.act, a.positionals]).toEqual(['issue', 'comment', ['834']])
     expect(gh('gh api -X POST repos/o/r/issues -f title=x').positionals).toEqual(['repos/o/r/issues'])
   })
+  test("a redirect is the shell's, taken off wherever it stands before gh is handed its words (#5567)", () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words)
+    const merge = ghArgs(['gh', 'pr', 'merge', '5', '-R', 'o/r', '--squash'])
+    for (const line of [
+      'gh pr merge 5 -R o/r --squash 2>&1',
+      'gh pr merge 5 -R o/r --squash > /tmp/out 2>&1',
+      'gh pr merge 5 -R o/r --squash >/tmp/out',
+      'gh pr merge 5 -R o/r --squash >> /tmp/out',
+      'gh pr merge 5 -R o/r --squash &> /tmp/out',
+      'gh pr merge 5 -R o/r --squash 2>/dev/null',
+      'gh pr merge 5 -R o/r --squash 2> /dev/null',
+      'gh pr merge 5 -R o/r --squash < /dev/null',
+      'gh pr merge 2>&1 5 -R o/r --squash',
+      'gh pr 2>&1 merge 5 -R o/r --squash',
+      'gh pr > /tmp/out merge 5 -R o/r --squash',
+      'gh 2>&1 pr merge 5 -R o/r --squash',
+      'gh > /tmp/out pr merge 5 -R o/r --squash',
+    ])
+      expect({ line, read: read(line) }).toEqual({ line, read: merge })
+    expect(read('gh 2>&1 -R o/r pr merge 5')).toMatchObject({ sub: 'pr', act: 'merge', positionals: ['5'], named: 'o/r', unreadable: false })
+    expect(read('gh pr merge -- 5 2>&1')?.positionals).toEqual(['5'])
+    expect(read('gh pr merge --squash 2>&1')?.positionals).toEqual([])
+    expect(read("gh issue comment 5 --body-file - <<'EOF'\nhi\nEOF")).toMatchObject({ positionals: ['5'], flags: [{ name: '--body-file', value: '-' }] })
+    expect(read('gh api repos/o/r/pulls/5 2>&1')?.api).toMatchObject({ method: 'GET', endpoint: 'repos/o/r/pulls/5' })
+    expect(read('gh 2>&1 api -X DELETE repos/o/r/git/refs/heads/x')?.api).toMatchObject({ method: 'DELETE', endpoint: 'repos/o/r/git/refs/heads/x' })
+  })
+  test("a flag's own value that looks like a redirect stays its value (#5567)", () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words) as GhArgs
+    expect(flagOf(read('gh pr comment 5 --body ">" 2>&1'), '--body')).toBe('>')
+    expect(flagOf(read('gh pr comment 5 -b "> quoted line"'), '-b')).toBe('> quoted line')
+    expect(read('gh pr comment 5 --body ">" 2>&1').positionals).toEqual(['5'])
+  })
+  test('a word that may be a quoted argument hides neither itself nor the flag after it (#5567)', () => {
+    const read = (line: string) => ghArgs(pipeline(line)[0]!.words) as GhArgs
+    expect(hasFlag(read('gh pr merge ">" --admin --squash'), '--admin')).toBe(true)
+    expect(read('gh pr merge ">" --admin --squash').positionals).toEqual(['>'])
+    expect(hasFlag(read("gh pr merge '<' --auto"), '--auto')).toBe(true)
+    expect(read('gh pr merge --squash ">"').positionals).toEqual(['>'])
+    expect(read('gh issue close 5 --comment ">" -R o/r').named).toBe('o/r')
+    expect(read('gh pr merge 12>/tmp/out --squash').positionals).not.toEqual([])
+    expect(read('gh pr merge ">x" --squash').positionals).toEqual(['>x'])
+    expect(read('gh pr merge "&>x"').positionals).toEqual(['&>x'])
+    expect(read('gh pr merge ">" 2>&1').positionals).toEqual(['>'])
+    expect(read('gh pr merge ">" > /tmp/out').positionals).toEqual(['>'])
+    expect(read('gh pr merge ">"').positionals).toEqual(['>'])
+    expect(read('gh pr merge 12 --squash 2>/tmp/out').positionals).toEqual(['12'])
+  })
   test('only gh api carries an api reading', () => {
     expect(gh('gh pr view 5').api).toBeUndefined()
     expect(api('gh api repos/o/r/pulls/5').method).toBe('GET')
@@ -62,6 +109,10 @@ describe('the merge helper, read as the gh pr merge it runs', () => {
     expect(helperIn(`${H} https://github.com/O/Z/pull/3`).named).toBe('o/z')
     expect(helperIn('rtk bash merge-when-ready.sh 7 --repo=o/w').named).toBe('o/w')
     expect(helperIn('bash merge-when-ready.sh')).toMatchObject({ sub: 'pr', act: 'merge', positionals: [], unreadable: false })
+  })
+  test('a redirect on its line is never one of the words it is handed (#5567)', () => {
+    for (const line of [`bash ${H} 12 --repo o/r 2>&1`, `bash ${H} 2>&1 12 --repo o/r`, `bash ${H} 12 --repo o/r > /tmp/out 2>&1`, `${H} 12 --repo o/r 2>/dev/null`])
+      expect({ line, read: helperIn(line) }).toMatchObject({ line, read: { positionals: ['12'], named: 'o/r', unreadable: false } })
   })
   test('every way of running it is a run of it, its repository read from what it is handed', () => {
     const runs = [
@@ -261,6 +312,17 @@ describe('the repository a gh command names', () => {
     const a2 = gh('gh -R o/x api repos/o/r/pulls')
     expect([a2.named, a2.api?.endpoint]).toEqual(['o/x', 'repos/o/r/pulls'])
   })
+  test('the repository flag between the subcommand and the action is read with its value, which is never taken for the action (#4788)', () => {
+    for (const line of ['gh pr --repo other/x merge 34', 'gh pr -R other/x merge 34', 'gh pr --repo=other/x merge 34', 'gh pr -Rother/x merge 34']) {
+      const a = gh(line)
+      expect([line, a.sub, a.act, a.positionals, a.named, a.unreadable]).toEqual([line, 'pr', 'merge', ['34'], 'other/x', false])
+    }
+    const filled = gh('gh pr -R other/x $ACT 34')
+    expect([filled.act, filled.named, filled.unreadable]).toEqual(['$ACT', 'other/x', false])
+    // Any other flag there could pass its own value off as the action, so the call still cannot be read.
+    expect(gh('gh pr --body view close').unreadable).toBe(true)
+    expect(gh('gh pr -R other/x --body view close').unreadable).toBe(true)
+  })
   test('an unknown flag before the subcommand makes the repository unresolvable', () => {
     const a = gh('gh --frob x pr close 5')
     expect(a.named).toBeNull()
@@ -271,6 +333,22 @@ describe('the repository a gh command names', () => {
     expect(gh('gh issue comment https://github.com/my.org/x/issues/9 -b hi').named).toBe('my.org/x')
     // A link that names no repository gh could have is one that cannot be read, never none.
     expect(gh('gh pr ready https://github.com/o/.git/pull/5').named).toBeNull()
+  })
+  // A link standing where gh takes the pull request or issue names the repository gh acts on, so
+  // it wins over -R wherever the flag stands (measured on gh 2.88.1: `gh pr view <link> -R <other>`
+  // and `gh issue view <link> -R <other>` ask about the link's repository).
+  test('a link to a pull request or an issue wins over the repository flag, wherever the flag stands', () => {
+    expect(gh('gh pr merge https://github.com/acme/other/pull/4 -R acme/widget').named).toBe('acme/other')
+    expect(gh('gh pr -R acme/widget merge https://github.com/acme/other/pull/4').named).toBe('acme/other')
+    expect(gh('gh --repo acme/widget pr merge https://github.com/acme/other/pull/4 --squash').named).toBe('acme/other')
+    expect(gh('gh issue comment https://github.com/acme/other/issues/9 -R acme/widget -b hi').named).toBe('acme/other')
+    // A link that names no repository gh could have is one that cannot be read, never the flag's.
+    expect(gh('gh pr merge https://github.com/o/.git/pull/5 -R acme/widget').named).toBeNull()
+    // Still possible: a number is the flag's repository's, and only the word gh takes for the
+    // pull request or issue counts, on the two subcommands this was measured for.
+    expect(gh('gh pr merge 4 -R acme/widget').named).toBe('acme/widget')
+    expect(gh('gh pr comment 4 https://github.com/acme/other/pull/4 -R acme/widget').named).toBe('acme/widget')
+    expect(gh('gh release view https://github.com/acme/other/releases/tag/v1 -R acme/widget').named).toBe('acme/widget')
   })
   test('then, for gh repo, an owner/name positional', () => {
     expect(gh('gh repo delete other/x --yes').named).toBe('other/x')

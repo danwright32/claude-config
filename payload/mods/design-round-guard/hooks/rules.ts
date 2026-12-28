@@ -473,9 +473,10 @@ export const mentionedLookFiles = (text: string): string[] => {
 
 /**
  * How much of a text one reading takes before it pauses (#2948): 256 KB, about 5 ms of either name
- * reader. Measured 2026-11-15 on Claude Code 2.1.325, a hook reading for 7 s in stretches of 50 ms
- * with a `$.clock.now()` between them kept the hooks worker answering its heartbeat, where the same
- * 7 s in one stretch lost the worker (tests/test-large-git-apply-engine.sh holds both).
+ * reader. A hook reading past the heartbeat window (5 s on Claude Code 2.1.337, 20 s on 2.1.339) in
+ * stretches of 50 ms with a `$.clock.now()` between them kept the hooks worker answering its
+ * heartbeat, where one stretch past the window lost the worker (tests/test-large-git-apply-engine.sh
+ * holds both).
  */
 export const PIECE_CHARS = 256 * 1024
 
@@ -1790,6 +1791,7 @@ export const scriptUnreadable = (script: string, why: string): string => `${scri
 
 /** Why a script file named through a variable the command never sets could not be checked (#3214): where it is cannot be followed, so it was never opened. */
 export const scriptNeverSet = (script: string, v: string): string => scriptUnreadable(script, `the command never sets ${v}, so where the script is could not be followed`)
+export const scriptFolderGone = (script: string): string => scriptUnreadable(script, 'the command goes back to an earlier folder before it runs it (cd -, popd), so where the script is could not be followed')
 
 /**
  * The language a script file a command runs is read in for what its own code writes (#2847): python
@@ -1830,6 +1832,8 @@ export type RunCommand = {
   program?: unknown
   heredocs?: readonly { word: number; body: string; quoted: boolean; fd?: number; replaced?: true }[]
   folder?: string | null
+  second?: true
+  redirectsAlone?: true
   /** Why what it runs cannot be read from its words, as mod-kit says it (#3021); absent where it can. */
   unread?: string
   /** The settings written in front of it, as mod-kit gives them: where a git command names its repository by GIT_DIR or GIT_WORK_TREE (#3337). */
@@ -1845,6 +1849,7 @@ export type RunCommand = {
   behind?: readonly string[]
   xargs?: boolean
   found?: readonly string[]
+  substitution?: true
 }
 
 // The words the shell reads as its own grammar where a command begins, which no expansion ever is,
@@ -1941,6 +1946,84 @@ export const MODULES_MAX = 32
 /** How deep shell scripts running scripts are followed (#2855): the script a command runs, and those it runs in turn. */
 export const SHELL_DEPTH = 2
 
+const SYNTAX_CHECK_FLAGS = /^-[enux]+$/
+const SHELL_WORD = /^\/bin\/bash$/
+export const onlyChecksSyntax = (words: readonly string[], script: string): boolean => {
+  const at = words.indexOf(script, 1)
+  const flags = at < 0 ? [] : words.slice(1, at)
+  return SHELL_WORD.test(words[0] ?? '') && words.every(w => PLAIN_ELEMENT.test(w) || REDIRECT_WORD.test(w)) && flags.length > 0 && flags.every(f => SYNTAX_CHECK_FLAGS.test(f)) && flags.some(f => f.includes('n'))
+}
+
+const REDIRECT_WORD = /^(?:[0-9]*[<>]|&>)/
+export const staysQuiet = (words: readonly string[]): boolean => {
+  let outToNull = false
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i] as string
+    if (!REDIRECT_WORD.test(w)) continue
+    if (w === '2>&1' && outToNull) continue
+    if (words[i + 1] !== '/dev/null' || !/^(?:[12]?>>?|&>>?|>&)$/.test(w)) return false
+    if (!w.startsWith('2')) outToNull = true
+    i++
+  }
+  return true
+}
+
+const CARRIES_OTHERS = new Set([...RESERVED, '(', ')', 'exec', 'eval', 'source', '.', 'trap', 'command', 'builtin'])
+const carriesOthers = (c: RunCommand): boolean => {
+  const first = c.words[0] ?? ''
+  return CARRIES_OTHERS.has(first) || /^[0-9]*[<>&]/.test(first) || /\(\)$/.test(first) || (c.behind?.length ?? 0) > 0
+}
+
+const REAIMS = new Set([
+  ...['alias', 'unalias', 'source', '.', 'eval', 'trap', 'autoload', 'function', 'functions', 'unfunction', 'zcompile', 'enable', 'disable', 'zmodload', 'emulate'],
+  ...['unhash', 'set', 'setopt', 'unsetopt', 'shopt'],
+  ...['export', 'declare', 'typeset', 'local', 'private', 'readonly', 'float', 'integer', 'read', 'readarray', 'mapfile', 'getopts', 'getln', 'let', 'unset', 'vared'],
+  ...['print', 'printf', 'wait', 'zparseopts', 'zformat', 'zregexparse', 'zstyle', 'select', 'foreach', 'case', 'sched', 'fc', 'r', 'history'],
+  ...['builtin', 'command', 'exec', 'noglob', 'nocorrect', 'repeat', 'coproc', '-', 'compgen', 'complete', 'compopt', 'bind', 'test', 'jobs', 'zle', 'bindkey', 'pushln', 'nameref'],
+  ...['compctl', 'compcall', 'compadd', 'compset', 'comparguments', 'compdescribe', 'compfiles', 'compgroups', 'compquote', 'comptags', 'comptry', 'compvalues'],
+  ...['zpty', 'zftp', 'ztcp', 'zsocket', 'zstat', 'stat', 'strftime', 'zselect', 'zsystem', 'sysopen', 'sysread', 'sysseek', 'syswrite', 'syserror', 'zcurses', 'clone', 'getrandom'],
+  ...['pcre_compile', 'pcre_study', 'pcre_match', 'zgetattr', 'zsetattr', 'zdelattr', 'zlistattr', 'ztie', 'zuntie', 'zgdbmpath'],
+])
+const COUNTS = new Set(['shift', 'break', 'continue', 'return', 'exit', 'bye', 'logout'])
+const RUNS_BUILTINS = new Set(['builtin', 'command', 'exec'])
+const ENDS_A_LINE = '\n\r\u2028\u2029'
+export type Counted = { steps: number }
+export const subscriptIsLive = (word: string, counted?: Counted): boolean => {
+  let afterDollar = false
+  for (let i = 0; i < word.length; i++) {
+    if (counted) counted.steps++
+    const ch = word[i] as string
+    if (ch === '`' || (ch === '[' && afterDollar)) return true
+    if (ch === '$') afterDollar = true
+    else if (ENDS_A_LINE.includes(ch)) afterDollar = false
+  }
+  return false
+}
+const reaims = (c: RunCommand): boolean => {
+  const [first = '', name = '', third] = c.words
+  return (
+    c.unread !== undefined ||
+    (c.env?.length ?? 0) > 0 ||
+    (c.behind ?? []).some(b => RUNS_BUILTINS.has(b)) ||
+    !PLAIN_ELEMENT.test(first) ||
+    ASSIGNS.test(first) ||
+    first.startsWith('=') ||
+    REAIMS.has(first) ||
+    (COUNTS.has(first) && c.words.slice(1).some(w => !/^[0-9]+$/.test(w))) ||
+    (first === 'for' && !(third === 'in' && /^[a-z]$/.test(name))) ||
+    c.words.some((w, i) => /[(){}]/.test(w) || (subscriptIsLive(w) && c.unexpanded?.[i] !== true)) ||
+    (c.heredocs ?? []).some(h => !h.quoted && /[$`]/.test(h.body))
+  )
+}
+
+const unseenSender = (commands: readonly RunCommand[]): boolean => commands.some(d => d.pipedFrom !== undefined && !commands.some(c => d.pipedFrom?.length === c.words.length && c.words.every((w, i) => w === d.pipedFrom?.[i])))
+
+export const syntaxChecksStay = (commands: readonly RunCommand[], withSettings: readonly RunCommand[], text: string): ((c: RunCommand) => boolean) => {
+  const loud = (c: RunCommand): boolean => !staysQuiet(c.words) || commands.some(d => d.pipedFrom !== undefined && d.pipedFrom.length === c.words.length && d.pipedFrom.every((w, i) => w === c.words[i]))
+  const wide = text.includes('|&') || unseenSender(commands) || commands.some(c => carriesOthers(c) && loud(c)) || withSettings.some(reaims)
+  return c => !wide && !c.substitution && !c.behind?.length && !loud(c)
+}
+
 /**
  * The script file a command runs whose own text is read for what it writes (#2847, #2855), or
  * undefined: an interpreter's script operand (python's, node's, and a shell's, `bash x.sh`, which
@@ -1950,12 +2033,12 @@ export const SHELL_DEPTH = 2
  * the file's extension (scriptLanguage). Inline code and a script on standard input are programs,
  * read already as such.
  */
-export const scriptOf = (c: RunCommand): { word: string; shell?: true } | undefined => {
+export const scriptOf = (c: RunCommand, checkStays = false): { word: string; shell?: true } | undefined => {
   if (c.program !== undefined) return undefined
   if (c.script) {
     const word = c.script.stdin ? undefined : c.script.files[0]
     if (word === undefined) return undefined
-    if (c.language === undefined) return { word, shell: true }
+    if (c.language === undefined) return checkStays && onlyChecksSyntax(c.words, word) ? undefined : { word, shell: true }
     return c.language === 'python' || c.language === 'node' ? { word } : undefined
   }
   const [first, second] = c.words
@@ -1963,6 +2046,208 @@ export const scriptOf = (c: RunCommand): { word: string; shell?: true } | undefi
   if (c.language !== undefined || first === undefined) return undefined
   return /^\.\.?\//.test(first) || /\.(?:py|[cm]?js|[cm]?ts|sh|bash|zsh)$/i.test(first) ? { word: first } : undefined
 }
+export const checksSyntax = (c: RunCommand): boolean => scriptOf(c) !== undefined && scriptOf(c, true) === undefined
+
+export const FILLED_COMMAND = 'the command, with the words its loop gives filled in,'
+const NAMED_PIECES_MAX = 48
+export const NAMED_FOLDERS_MAX = 6
+export const NAMED_LOOKUPS_MAX = 256
+export const NAMED_SCRIPTS_MAX = 16
+const LEFT_STANDING = new Set(['noglob', 'nocorrect', '-', 'builtin', 'coproc'])
+const OPENS_A_LIST = new Set(['while', 'until', 'if', 'then', 'elif', 'else', 'do', '{', '(', '!', 'time'])
+const SHELL_PROGRAM = /^(?:.*\/)?(?:ba|z|da|k)?sh$/
+const SHELL_FILE = /\.(?:sh|bash|zsh|ksh)$/i
+const SHELL_FIRST_LINE = /^#![^\n]*\b(?:ba|z|da|k)?sh\b/
+const STARTUP_SETTING = /^(?:BASH_ENV|PROMPT_COMMAND)=./
+const STARTUP_OPTION = /^--(?:rcfile|init-file)(?:=|$)/
+const OWN_INPUT = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/self\/fd\/\d+)$/
+const REDIRECT_ALONE = /^\d*(?:<<<|<<-?|<>|>>|>\||[<>]&?|&>>?)$/
+const REDIRECT_JOINED = /^\d*[<>]/
+const SETS_A_VARIABLE = /(?:^|[\s;&|(])[A-Za-z_]\w*=/
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,.\/~<>&$\{\}-]+$/
+
+export const behindLeftStanding = (c: RunCommand): string | undefined => {
+  let from = 0
+  while (from < c.words.length && LEFT_STANDING.has(c.words[from] as string)) from++
+  if (from === 0 || from === c.words.length) return undefined
+  return c.words
+    .slice(from)
+    .map(word => (PLAIN_WORD.test(word) ? word : `'${word.split("'").join("'\\''")}'`))
+    .join(' ')
+}
+
+const runsAShell = (c: RunCommand): boolean => {
+  let at = 0
+  while (at < c.words.length) {
+    const word = c.words[at] as string
+    if (OPENS_A_LIST.has(word)) at++
+    else if (REDIRECT_ALONE.test(word)) at += 2
+    else if (REDIRECT_JOINED.test(word)) at++
+    else break
+  }
+  return at < c.words.length && SHELL_PROGRAM.test(c.words[at] as string) && !/^--(?:version|help)$/.test(c.words[at + 1] ?? '')
+}
+
+export const runsABareShell = (c: RunCommand): boolean => c.redirectsAlone !== true && c.program === undefined && !(c.script !== undefined && c.script.files.length > 0) && runsAShell(c)
+
+export const namesAStartupFile = (c: RunCommand): boolean => {
+  const option = c.words.findIndex(word => STARTUP_OPTION.test(word))
+  const operand = scriptOf(c)
+  return option >= 0 && runsAShell(c) && (operand === undefined || c.words.indexOf(operand.word) > option)
+}
+
+export const emulatesWithText = (c: RunCommand): boolean => c.words[0] === 'emulate' && c.words.includes('-c')
+
+export const setFromAValue = (word: string, command: string): boolean => {
+  const own = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))\//.exec(word)
+  const v = own?.[1] ?? own?.[2]
+  return v !== undefined && new RegExp(`(?:^|[\\s;&|(])${v}=(?:"[^"]*|[^\\s;&|()]*)[$\`]`).test(command)
+}
+export const fedUnreadably = (c: RunCommand): boolean => typeof c.program === 'object' && c.program !== null && 'unreadable' in c.program
+
+const startsFromAFile = (word: string, shellReadsIt: boolean): boolean => STARTUP_SETTING.test(word) || (/^ENV=./.test(word) && (shellReadsIt || /[.\/$`]/.test(word)))
+export const setsAStartupFile = (c: RunCommand): boolean => (c.env ?? []).some(word => startsFromAFile(word, runsAShell(c))) || c.words.some(word => startsFromAFile(word, false))
+
+const SHELL_SIGNS = /\$\{[#!]?(?:\w+(?:\[[^\]]*\])?|[@*])?(?::{0,2}[-=+?])?|\$[A-Za-z_]\w*|\$[^\s('"]|[\s'"`<>|&;(){}$]/
+export const namedPieces = (word: string): string[] =>
+  word
+    .split(SHELL_SIGNS)
+    .map(typed => typed.replace(/^(?:[A-Za-z_]\w*|--?[\w-]+)=/, '').replace(/\/+$/, ''))
+    .flatMap(named => (named.startsWith('/') ? [named, named.replace(/^\/+/, '')] : [named]))
+    .filter(piece => piece !== '' && piece !== '.' && piece !== '..' && piece.length <= 256 && !piece.startsWith('-') && !/[*?[\]!\\=,]/.test(piece))
+
+const CHECK_LETTERS = 'enux'
+const INLINE_BLANK = ' \t'
+const startsPlainCheck = (text: string, from: number, counted?: Counted): boolean => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
+  let i = from
+  while (i < text.length) {
+    const blanks = i
+    while (i < text.length && INLINE_BLANK.includes(text[i] as string)) {
+      step()
+      i++
+    }
+    if (i === blanks || text[i] !== '-') return false
+    step()
+    const letters = ++i
+    let holdsN = false
+    while (i < text.length && CHECK_LETTERS.includes(text[i] as string)) {
+      step()
+      if (text[i] === 'n') holdsN = true
+      i++
+    }
+    if (i === letters || i >= text.length || !INLINE_BLANK.includes(text[i] as string)) return false
+    if (holdsN) return true
+  }
+  return false
+}
+const LEADS_A_COMMAND = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time'])
+const HEREDOC_START = /<<(-?)[ \t]*((?:\\[^\n]|'[^']*'|"[^"]*"|[^ \t\n;&|<>()'"\\])+)/y
+const SHELL_BLANK = ' \t\n'
+const ENDS_A_COMMAND = ';&|()'
+const ENDS_A_WORD = `${SHELL_BLANK}${ENDS_A_COMMAND}<>`
+const readAt = (pattern: RegExp, text: string, at: number): RegExpExecArray | null => {
+  pattern.lastIndex = at
+  return pattern.exec(text)
+}
+export const checksRespelled = (command: string, counted?: Counted): string => {
+  const step = (): void => {
+    if (counted) counted.steps++
+  }
+  let out = ''
+  let atCommand = true
+  const bodies: { end: string; tabs: boolean }[] = []
+  const copyTo = (to: number, from: number): number => {
+    out += command.slice(from, to)
+    return to
+  }
+  for (let i = 0; i < command.length; ) {
+    step()
+    const at = i
+    const ch = command[i] as string
+    if (ch === '\n') {
+      i = copyTo(i + 1, i)
+      for (const body of bodies.splice(0)) {
+        while (i < command.length) {
+          step()
+          const stop = command.indexOf('\n', i)
+          const line = command.slice(i, stop < 0 ? command.length : stop)
+          i = copyTo(stop < 0 ? command.length : stop + 1, i)
+          if ((body.tabs ? line.replace(/^\t+/, '') : line) === body.end) break
+        }
+      }
+      atCommand = true
+    } else if (ch === ' ' || ch === '\t') i = copyTo(i + 1, i)
+    else if (ch === '\\' && command[i + 1] === '\n') i = copyTo(i + 2, i)
+    else if (ENDS_A_COMMAND.includes(ch)) {
+      i = copyTo(i + 1, i)
+      atCommand = true
+    } else if (ch === '#' && (i === 0 || SHELL_BLANK.includes(command[i - 1] as string) || ENDS_A_COMMAND.includes(command[i - 1] as string))) {
+      const stop = command.indexOf('\n', i)
+      i = copyTo(stop < 0 ? command.length : stop, i)
+    } else if (command.startsWith('<<<', i)) {
+      i = copyTo(i + 3, i)
+      atCommand = false
+    } else if (ch === '<' && readAt(HEREDOC_START, command, i)) {
+      const [all, tabs, word] = readAt(HEREDOC_START, command, i) as unknown as [string, string, string]
+      bodies.push({ end: word.replace(/['"\\]/g, ''), tabs: tabs === '-' })
+      i = copyTo(i + all.length, i)
+      atCommand = false
+    } else if (ch === '<' || ch === '>') {
+      i = copyTo(i + 1, i)
+      atCommand = false
+    } else {
+      const start = i
+      do {
+        step()
+        const c = command[i] as string
+        if (c === '\\') i += 2
+        else if (c === '$' && command[i + 1] === "'") {
+          i += 2
+          while (i < command.length && command[i] !== "'") {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
+          i++
+        } else if (c === "'") {
+          const stop = command.indexOf("'", i + 1)
+          i = stop < 0 ? command.length : stop + 1
+        } else if (c === '"') {
+          i++
+          while (i < command.length && command[i] !== '"') {
+            step()
+            i += command[i] === '\\' ? 2 : 1
+          }
+          i++
+        } else i++
+      } while (i < command.length && !ENDS_A_WORD.includes(command[i] as string))
+      i = Math.min(i, command.length)
+      const word = command.slice(start, i)
+      out += atCommand && word === 'bash' && startsPlainCheck(command, i, counted) ? '/bin/bash' : word
+      atCommand = atCommand && LEADS_A_COMMAND.has(word)
+    }
+    if (i <= at) throw new Error(`the respelling stopped moving at character ${at} of ${command.length}`)
+  }
+  return out
+}
+
+export const respelledChecks = (before: readonly RunCommand[], after: readonly RunCommand[]): string[] => {
+  if (before.length !== after.length) return []
+  const checks = new Set<string>()
+  for (const [i, a] of after.entries()) {
+    const b = before[i] as RunCommand
+    const restSame = b.words.length === a.words.length && b.words.every((w, j) => j === 0 || w === a.words[j]) && JSON.stringify(b.heredocs ?? []) === JSON.stringify(a.heredocs ?? [])
+    if (restSame && b.words[0] === a.words[0]) continue
+    if (!restSame || b.words[0] !== 'bash' || !checksSyntax(a)) return []
+    checks.add(a.words.join(' '))
+  }
+  return [...checks]
+}
+
+export const respellWay = (checks: readonly string[]): string =>
+  `${TRY_FIRST}send this command again with the check${checks.length === 1 ? '' : 's'} spelled ${listed(checks.map(c => `\`${c}\``))}: only \`/bin/bash -n\` is read as a syntax check that runs nothing, and sent that way this command runs unasked.`
 
 /**
  * Where the word a command names a script file by puts it (#2855): a word with no expansion as
@@ -2000,25 +2285,6 @@ export const scriptPath = (word: string, command: string, folder: string | undef
   return folder === undefined ? undefined : resolvePath(w, folder, home)
 }
 
-/**
- * The variable a command spells a script file's name through and never sets (#3214), for a script
- * scriptPath could not place: the first `$V`, `${V}` or `${V...}` in `word` whose name `command`
- * spells nowhere as a word of its own, or undefined. Only the environment can hold such a variable,
- * so the guard cannot find the script, and what it cannot find it cannot read: scriptsRunIn gives it
- * as unread, and the guard holds it as could not check. Until #3214 it was left out as a route that
- * cannot be judged precisely (#2855), and `python3 $N/gen.py`, gen.py writing app/page.tsx, ran
- * unasked.
- *
- * A command sets a variable only by spelling its name as a word of its own: at the start, or after
- * a space, `;`, `&`, `|`, `(`, a quote or a `{` no `$` opens, and before the end, a space, one of
- * those, `=`, `+`, `[` or `}` (`V=x`, `V+=x`, `export V`, `for V in`, `read -r V`, `printf -v V`,
- * `((V=1))`, `exec {V}>f`), or by a default it assigns (`${V:=x}`). A name it spells only in uses,
- * in a flag (`-V`), in a longer name or as a value (`x=V`) sets nothing. HOME and PWD are the
- * shell's own. A variable the command does spell so, set some way no reader here follows (a loop, a
- * command's output, two values), is left as before, not read and not held: over the 14 days to
- * 2026-11-18, of this Mac's 63,461 recorded Bash calls, 206 ran a script through one, against 1
- * through a variable the command never sets.
- */
 export const neverSetVariable = (word: string, command: string): string | undefined => {
   for (const m of word.matchAll(/\$(?:\{([A-Za-z_]\w*)|([A-Za-z_]\w*))/g)) {
     const v = (m[1] ?? m[2]) as string
@@ -2098,10 +2364,57 @@ export const importedFiles = (lang: 'python' | 'node', text: string, dir: string
   return out
 }
 
+const EARLIER_FOLDER = /^(?:-|~-(?:\/.*)?|\$(?:OLDPWD|\{OLDPWD\})(?:\/.*)?)$/
+const CD_OPTION = /^-[LPe@qs]+$/
+export const goesBack = (words: readonly string[]): boolean => {
+  const at = words[0] === 'builtin' || words[0] === 'command' ? 1 : 0
+  const name = words[at]
+  const args = words.slice(at + 1).filter(w => w !== '--' && !CD_OPTION.test(w))
+  return name === 'popd' || (name === 'cd' && args.length > 0 && EARLIER_FOLDER.test(args[0] as string))
+}
+
+export const LOOP_FILLS_MAX = 64
+export const ADDED_READS_MAX = 256
+export const ADDED_TEXT_MAX = 131_072
+const LOOP_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const LITERAL_LOOP_WORD = /^[A-Za-z0-9_./@%+,:=-]+$/
+const usesOf = (name: string): RegExp => new RegExp(`\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`, 'g')
+export type LoopFill = readonly (readonly [name: string, word: string])[]
+type LoopWords = ReadonlyMap<string, readonly string[]>
+const loopWordsOf = (commands: readonly { words: readonly string[] }[]): LoopWords => {
+  const values = new Map<string, string[]>()
+  for (const { words } of commands) {
+    const [lead, name, into, ...listed] = words
+    if (lead !== 'for' || into !== 'in' || name === undefined || !LOOP_NAME.test(name)) continue
+    values.set(name, [...new Set([...(values.get(name) ?? []), ...listed.filter(v => LITERAL_LOOP_WORD.test(v))])])
+  }
+  return values
+}
+export const loopFills = (commands: readonly { words: readonly string[] }[], c: { words: readonly string[]; unexpanded?: readonly boolean[]; env?: readonly string[] }): LoopFill[] => fillsOf(loopWordsOf(commands), c)
+const fillsOf = (values: LoopWords, c: { words: readonly string[]; unexpanded?: readonly boolean[]; env?: readonly string[] }): LoopFill[] => {
+  if (!values.size) return []
+  const live = (i: number): boolean => c.unexpanded?.[i] !== true
+  const used = [...values].filter(([name, listed]) => listed.length > 0 && (c.words.some((w, i) => live(i) && usesOf(name).test(w)) || (c.env ?? []).some(setting => usesOf(name).test(setting))))
+  if (!used.length || used.reduce((count, [, listed]) => count * listed.length, 1) > LOOP_FILLS_MAX) return []
+  let fills: (readonly [string, string])[][] = [[]]
+  for (const [name, listed] of used) fills = fills.flatMap(fill => listed.map(word => [...fill, [name, word] as const]))
+  return fills
+}
+export const filledLine = (line: string, fill: LoopFill): string => fill.reduce((text, [name, word]) => text.replace(usesOf(name), () => word), line)
+
+type TypedLine = { first: readonly RunCommand[]; stays: (c: RunCommand) => boolean }
+const stayedAsTyped = (typed: TypedLine, c: RunCommand): boolean => typed.first.some(was => was.words.length === c.words.length && was.words.every((w, i) => w === c.words[i]) && typed.stays(was))
+const fedScript = (c: RunCommand): { word: string; shell?: true } | undefined => {
+  const word = c.script?.stdin && c.program === undefined ? c.script.files[0] : undefined
+  if (word === undefined) return undefined
+  if (c.language === undefined) return { word, shell: true }
+  return c.language === 'python' || c.language === 'node' ? { word } : undefined
+}
+
 /** How the guard reaches the disk and mod-kit's reading of a command, for scriptsRunIn. */
 export type ScriptIo = {
   /** Each command a line runs, with the folder it runs in (mod-kit's pipeline, given `cwd`). */
-  pipeline: (command: string, cwd: string) => Promise<readonly RunCommand[]>
+  pipeline: (command: string, cwd: string, assignments?: boolean) => Promise<readonly RunCommand[]>
   /** The file's kind and size, a link followed; undefined where nothing is there. */
   stat: (path: string) => Promise<{ kind: string; size?: number } | undefined>
   /** The file's text; throws where it cannot be read. */
@@ -2111,7 +2424,7 @@ export type ScriptIo = {
 }
 
 /** A script file read for what its own code writes, or why one that is there could not be read. */
-export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }
+export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }) & { added?: true }
 
 /**
  * Each script file a command runs whose own text is read for what it writes (#2847, #2855), with its
@@ -2123,18 +2436,60 @@ export type ScriptRun = { word: string; path: string; lang: ScriptLang; folder: 
  *   SHELL_DEPTH, its variables read from its own text;
  * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
  * - a script the same command writes first from a heredoc, read as the text it writes.
+ * More readings are added after those, each script they reach marked `added` so that nothing lets
+ * a line run by it (#5762, #5759, #5755, #5800), and each read in turn until a round queues nothing
+ * more: every command mod-kit gives as a second reading; the command behind a word left standing
+ * in front (behindLeftStanding), read as a line of its own with what the line's earlier heredocs
+ * wrote; each shell script a line names where what the line runs cannot be tied down (named:
+ * NAMED_PIECES_MAX names, NAMED_FOLDERS_MAX folders, NAMED_LOOKUPS_MAX lookups, NAMED_SCRIPTS_MAX
+ * scripts a call); and the whole line read once more for each word a for loop writes out for a variable one
+ * of its commands holds (loopFills), with the word written in place of the variable wherever the
+ * line names it (filledLine). The filled line is read from its start as the same words typed
+ * are, so a cd back, a file written from a heredoc, a pipe and a redirect before or around the
+ * filled command count as they do there, and a file a shell, python or node is fed on its
+ * standard input there is read as the script it is (fedScript). A /bin/bash -n check stays a
+ * check in the filled line only where it stays one as the filled line is typed and the line as
+ * it was typed holds the same words as a check that stayed one (stayedAsTyped), as a loop
+ * mod-kit itself writes out does: a check only the filling spells is read as a run, which
+ * #5709's rows ask for, a check getting the verdict of the same line without its -n. Only the
+ * scripts the filled line runs are read from it: what its commands write themselves is read by
+ * mod-kit's write reader from the line as typed alone, but where a loop word that is an option
+ * stands where a shell takes its script in the command as typed, which makes the shell read a
+ * text: the filled line is then given whole as a shell text (FILLED_COMMAND). A command holding two loop variables is read for each pair of their words, up to
+ * LOOP_FILLS_MAX for one command, and a line is read once for one filling however many commands
+ * hold the variable, up to ADDED_READS_MAX readings and ADDED_TEXT_MAX characters of filled
+ * lines in all. The fillings of the command as typed are counted first, in the order its
+ * commands stand, then those of each script it runs, whose line is the script's whole text: each
+ * reading reads the whole line, so the characters bound what a long line or a long script costs
+ * (about 3 microseconds of processor time a character, measured 2026-12-26). Past any of the
+ * three the loop word is not filled in, and the first reading of the line stands alone.
  * A script the command names through a variable it never sets cannot be found, and since #3214 is
  * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
- * script named through a variable set another way (a loop, a command's output, two values), or by a
- * shell script the command runs through a variable that script's text never sets, a pattern or a
- * command's output, a relative name where the folder is unknown, one not there, one larger than
- * SCRIPT_MAX, and one run by its own name with no python, node or shell extension are not read.
+ * script named through a variable set another way (a command's output, two values), a pattern or
+ * a command's output, a relative name where the folder is unknown, and one not there where it
+ * was placed are not read by their path; in the command itself each makes the line one whose
+ * scripts are looked up by name (named). One a shell script the command runs names through a
+ * variable that script's text never sets, one larger than SCRIPT_MAX, and one run by its own name
+ * with no python, node or shell extension are not read. A
+ * relative name where the folder is unknown because the command went back to an earlier folder
+ * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
  * `word` says which file, and for a module or a script a shell script runs, which script brought it
  * in.
  */
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
+  const seconds: (() => Promise<void>)[] = []
+  type Fill = { text: number; read: () => Promise<void> }
+  const fills: Fill[] = []
+  const deeper: Fill[] = []
+  let adding = false
+  const give = (run: ScriptRun) => out.push(adding ? { ...run, added: true } : run)
+  type LooseLine = { line: string; at: string; cmds: readonly RunCommand[]; written: Map<string, string> }
+  const looseLines: LooseLine[] = []
+  let behindReads = 0
+  const looseRuns = new Map<string, boolean>()
+  const lostLines: LooseLine[] = []
   let modules = 0
   const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
   // The text of a file there to read, null for one not there or too large, or why it cannot be read.
@@ -2162,34 +2517,87 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
           if (text === null) continue
           seen.add(file)
           const word = `${relTo(file, dirOf(script.path))}, which ${script.word} imports,`
-          if (typeof text !== 'string') out.push({ word, unread: scriptUnreadable(word, text.unread) })
+          if (typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
           else if (modules++ < MODULES_MAX) {
-            out.push({ word, path: file, lang, folder: script.folder, text })
+            give({ word, path: file, lang, folder: script.folder, text })
             queue.push({ path: file, text })
           }
           break
         }
       }
   }
-  // `self`: the file `line` is the text of, for a variable naming its own folder (#2924).
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined) => {
-    // The text each file an earlier command in the line wrote from a heredoc now holds.
-    const written = new Map<string, string>()
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string> }) => {
+    const written = new Map<string, string>(from?.written ?? [])
     let files: readonly { word: string; path?: string }[] | undefined
-    for (const c of await io.pipeline(line, at)) {
-      const run = scriptOf(c)
+    const cmds = await io.pipeline(line, at)
+    const first = cmds.filter(c => !c.second)
+    const lineStays = depth === 1 && first.some(checksSyntax) ? syntaxChecksStay(first, (await io.pipeline(line, at, true)).filter(c => !c.second), line) : () => false
+    const firstStays = typed ? (c: RunCommand) => lineStays(c) && stayedAsTyped(typed, c) : lineStays
+    const stays = (c: RunCommand) => !c.second && firstStays(c)
+    const runOf = (c: RunCommand, checkStays = false) => scriptOf(c, checkStays) ?? (typed ? fedScript(c) : undefined)
+    const topLine = depth === 1 && via === undefined
+    const asLoose: readonly LooseLine[] = from && from.whole !== line ? from.loose : [...(from?.loose ?? []), { line, at, cmds, written: new Map() }]
+    const setLoose = (lines: LooseLine[]) => {
+      for (const one of asLoose) {
+        for (const [path, text] of written) one.written.set(path, text)
+        if (!lines.includes(one)) lines.push(one)
+      }
+    }
+    const loose = () => {
+      if (topLine) setLoose(looseLines)
+    }
+    const lostRun = (run: { word: string; shell?: true }) => {
+      if (!topLine || /[$`*?[]/.test(run.word)) return
+      looseRuns.set(run.word, looseRuns.get(run.word) === true || run.shell === true)
+      setLoose(lostLines)
+    }
+    const filledAs = new Map<string, { fedAText: boolean }>()
+    const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
+    let wentBack = from?.back === true
+    const read = async (c: RunCommand) => {
+      const run = runOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
-      const path = run ? scriptPath(run.word, line, folder, home, self) : undefined
+      const path = run ? scriptPath(run.word, from?.whole ?? line, folder, home, self) : undefined
+      const fillings = fillsOf(loops, c)
+      if (c.unread !== undefined || runsABareShell(c) || setsAStartupFile(c) || emulatesWithText(c) || fedUnreadably(c) || namesAStartupFile(c)) loose()
+      if (run && (OWN_INPUT.test(run.word) || c.xargs === true || c.found !== undefined || (path === undefined && fillings.length === 0))) loose()
+      if (goesBack(c.words)) wentBack = true
+      const lost = wentBack && via === undefined && folder === undefined ? runOf(c) : undefined
+      if (lost && !/[$`]/.test(lost.word) && scriptPath(lost.word, line, folder, home, self) === undefined && !seen.has(`\n${lost.word}`)) {
+        seen.add(`\n${lost.word}`)
+        give({ word: lost.word, unread: scriptFolderGone(lost.word) })
+      }
+      for (const fill of fillings) {
+        const filled = filledLine(line, fill)
+        const fedAText = topLine && run?.shell === true && fill.some(([name, word]) => word.startsWith('-') && usesOf(name).test(run.word))
+        const queued = filledAs.get(filled)
+        if (queued) {
+          queued.fedAText ||= fedAText
+          continue
+        }
+        const filling = { fedAText }
+        filledAs.set(filled, filling)
+        ;(depth === 1 ? fills : deeper).push({
+          text: filled.length,
+          read: async () => {
+            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose })
+            if (filling.fedAText && !seen.has(`\n\n${filled}`)) {
+              seen.add(`\n\n${filled}`)
+              give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
+            }
+          },
+        })
+      }
       // #3214: a script the command names through a variable it never sets cannot be found, so cannot
       // be read: given as unread, once for each spelling, for the guard to hold as could not check.
       // Only in the command itself (`via` undefined). One a shell script the command runs names so is
       // left as before, not read and not held: a file it sources, or whatever runs it, may set the
       // variable, and with the hold built there too this reading gave 156 of this Mac's 63,505 Bash
       // calls recorded over the 14 days to 2026-11-18 as unread, against 1 for the command itself.
-      const unset = run && path === undefined && via === undefined ? neverSetVariable(run.word, line) : undefined
+      const unset = run && path === undefined && via === undefined ? neverSetVariable(run.word, from?.whole ?? line) : undefined
       if (run && unset !== undefined && !seen.has(`${unset}\n${run.word}`)) {
         seen.add(`${unset}\n${run.word}`)
-        out.push({ word: run.word, unread: scriptNeverSet(run.word, unset) })
+        give({ word: run.word, unread: scriptNeverSet(run.word, unset) })
       }
       if (run && path !== undefined && !seen.has(path)) {
         seen.add(path)
@@ -2197,9 +2605,11 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         const made = written.get(path)
         const text = made ?? (await textOf(path))
         const lang: ScriptLang | undefined = run.shell ? 'shell' : (scriptLanguage(path, c.language) ?? (/\.(?:sh|bash|zsh)$/i.test(path) ? 'shell' : undefined))
-        if (text !== null && typeof text !== 'string') out.push({ word, unread: scriptUnreadable(word, text.unread) })
+        if (text === null && setFromAValue(run.word, from?.whole ?? line)) loose()
+        else if (text === null) lostRun(run)
+        if (text !== null && typeof text !== 'string') give({ word, unread: scriptUnreadable(word, text.unread) })
         else if (text !== null && lang) {
-          out.push({ word, path, lang, folder, text })
+          give({ word, path, lang, folder, text })
           if (lang === 'shell') {
             if (depth < SHELL_DEPTH) await visit(text, folder ?? UNPLACED, depth + 1, word, path)
           } else await imports(lang, { path, text, word, folder })
@@ -2210,8 +2620,119 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         if (made) written.set(made.path, made.text)
       }
     }
+    for (const c of cmds) {
+      if (c.second && !adding) seconds.push(() => read(c))
+      else await read(c)
+      const behind = behindLeftStanding(c)
+      if (behind !== undefined && behindReads++ < ADDED_READS_MAX) {
+        const back = wentBack
+        const made = new Map(written)
+        seconds.push(() => visit(behind, c.folder === null ? UNPLACED : (c.folder ?? at), depth, via, self, typed, { whole: from?.whole ?? line, loose: asLoose, back, written: made }))
+      } else if (behind !== undefined) loose()
+    }
+  }
+  const looked = new Set<string>()
+  let lookups = 0
+  let found = 0
+  const named = async () => {
+    const pieces = new Map<string, { run: boolean; shell: boolean }>()
+    const folders = new Set<string>([cwd])
+    const made = new Map<string, string>()
+    for (const { written } of [...lostLines, ...looseLines]) for (const [path, text] of written) made.set(path, text)
+    for (const [word, shell] of looseRuns) pieces.set(word, { run: true, shell })
+    for (const { at, cmds } of lostLines) {
+      folders.add(at)
+      for (const c of cmds) if (typeof c.folder === 'string') folders.add(c.folder)
+    }
+    for (const { line, at, cmds } of looseLines) {
+      folders.add(at)
+      for (const c of SETS_A_VARIABLE.test(line) ? await io.pipeline(line, at, true) : cmds) {
+        if (typeof c.folder === 'string') folders.add(c.folder)
+        for (const word of [...c.words, ...(c.env ?? []), ...(c.script?.files ?? [])]) for (const piece of namedPieces(word)) if (!pieces.has(piece)) pieces.set(piece, { run: false, shell: false })
+      }
+    }
+    const from = [...folders].filter(folder => folder !== UNPLACED && !folder.startsWith(`${UNPLACED}/`)).slice(0, NAMED_FOLDERS_MAX)
+    const likeliest = ([piece, as]: [string, { run: boolean }]): number => (as.run ? 0 : SHELL_FILE.test(piece) ? 1 : piece.includes('/') ? 2 : 3)
+    const names = [...pieces].sort((a, b) => likeliest(a) - likeliest(b)).slice(0, NAMED_PIECES_MAX)
+    const inside: { path: string; from: string }[] = []
+    const look = async (path: string, as: { run: boolean; shell: boolean }, folder: string, mayBeAFolder: boolean) => {
+      if (looked.has(path) || lookups >= NAMED_LOOKUPS_MAX || found >= NAMED_SCRIPTS_MAX) return
+      looked.add(path)
+      lookups++
+      const madeText = made.get(path)
+      let kind: { kind: string; size?: number } | undefined
+      try {
+        kind = madeText === undefined ? await io.stat(path) : { kind: 'file' }
+      } catch {
+        return
+      }
+      if (kind?.kind === 'dir' && mayBeAFolder) inside.push({ path, from: folder })
+      if (!kind || kind.kind !== 'file' || (kind.size ?? 0) > SCRIPT_MAX || seen.has(path)) return
+      const byName: ScriptLang | undefined = as.shell || SHELL_FILE.test(path) ? 'shell' : as.run ? scriptLanguage(path) : undefined
+      if (byName === undefined && /\.[^/]*$/.test(path.slice(path.lastIndexOf('/') + 1))) return
+      const word = `${relTo(path, cwd)}, which the command names and may run,`
+      let text: string
+      try {
+        text = madeText ?? (await io.read(path))
+      } catch (err) {
+        if (byName === undefined) return
+        seen.add(path)
+        found++
+        give({ word, unread: scriptUnreadable(word, err instanceof Error ? err.message : String(err)) })
+        return
+      }
+      const lang = byName ?? (SHELL_FIRST_LINE.test(text) ? 'shell' : undefined)
+      if (lang === undefined) return
+      seen.add(path)
+      found++
+      give({ word, path, lang, folder, text })
+      if (lang === 'shell') await visit(text, folder, 2, word, path)
+      else await imports(lang, { path, text, word, folder })
+    }
+    for (const [piece, as] of names) {
+      if (/^(\/|~(\/|$))/.test(piece)) await look(resolvePath(piece, '/', home), as, cwd, true)
+      else for (const folder of from) await look(resolvePath(piece, folder, home), as, folder, true)
+    }
+    for (const folder of inside.slice(0, NAMED_FOLDERS_MAX)) for (const [piece, as] of names) if (!/^(\/|~(\/|$))/.test(piece)) await look(resolvePath(piece, folder.path, home), as, folder.from, false)
   }
   await visit(command, cwd, 1, undefined, undefined)
+  adding = true
+  const queues = [fills, deeper].map(queue => ({ queue, next: 0 }))
+  let secondsRead = 0
+  let filledReads = 0
+  let filledText = 0
+  const drain = async (): Promise<boolean> => {
+    let read = false
+    for (let more = true; more; ) {
+      more = false
+      while (secondsRead < seconds.length) {
+        more = true
+        await (seconds[secondsRead++] as () => Promise<void>)()
+      }
+      for (const q of queues) {
+        while (q.next < q.queue.length && filledReads < ADDED_READS_MAX && filledText <= ADDED_TEXT_MAX) {
+          const fill = q.queue[q.next] as Fill
+          filledText += fill.text
+          if (filledText > ADDED_TEXT_MAX) break
+          q.next++
+          filledReads++
+          more = true
+          await fill.read()
+        }
+      }
+      read ||= more
+    }
+    return read
+  }
+  let namedFor = 0
+  for (;;) {
+    const read = await drain()
+    const loosened = looseLines.length + lostLines.length + looseRuns.size
+    if (loosened > namedFor) {
+      namedFor = loosened
+      await named()
+    } else if (!read) break
+  }
   return out
 }
 
@@ -2232,7 +2753,7 @@ export type ScriptReading = {
   changes: readonly { word: string; path?: string; does: string }[]
   unnamed: readonly { targets?: readonly string[]; onlyLoads?: true }[]
   byGit?: readonly { word: string; path?: string }[]
-  runs?: readonly { unknown?: true }[]
+  runs?: readonly { what?: string; unknown?: true; args?: readonly unknown[] }[]
 }
 
 const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPLACED && !p.startsWith(`${UNPLACED}/`)
@@ -2243,7 +2764,8 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * same, each reading a trap's text as the commands it runs (#3021). It cannot where every file its commands write, empty, stamp
  * or take away, and every file git changes, is one its own text names by a path the reader places, or
  * a temporary file or folder it made (`temp`, madeTemp); every program in it names every file it
- * writes, or only loads a module; it runs no other script and hands none its words; and nothing in
+ * writes, or only loads a module; it runs no other script and hands none its words, and no inline
+ * code its own text holds (`deno eval`); and nothing in
  * it runs text or a command a value decides (a command named by an expansion, eval, exec, alias,
  * the runners RUNS_LATER names, and any command mod-kit marks unread), and each file it sources is one the guard read and found the same
  * (`sourced`). An argument reaches a command only through `$1`, `$@` or a variable holding it, which
@@ -2256,7 +2778,7 @@ const placed = (p: string | undefined): boolean => p !== undefined && p !== UNPL
  * counting each as a route would hold every script handed a file, which is what #2924 ended.
  * One limit is left (#3416): a script that passes what it was handed on to such a program
  * (`mystery "$1"`) is not caught. The reader hands on only a word that spells a path, which `$1`
- * never does, and it gives `case`, `[[`, `exit`, `shift` and `basename` as programs it does not
+ * never does, and it gives `case`, `exit`, `shift` and `basename` as programs it does not
  * know as it does `mystery`, so reading each one handed `$1` as a route would hold nearly every
  * script again. Telling them apart takes a list of the shell's own words, which only Dan may add.
  */
@@ -2275,7 +2797,13 @@ export const argumentUnreached = (reading: ScriptReading, commands: readonly Run
   for (const f of [...reading.files, ...reading.changes.filter(c => c.does !== 'folder' && c.does !== 'mode'), ...(reading.byGit ?? [])])
     if (!placed(f.path) && !temp(f.word)) return `it writes ${f.word}`
   for (const u of reading.unnamed) if (!u.onlyLoads && !(u.targets && u.targets.every(placed))) return 'it runs a program whose writes are not all named'
-  if (reading.runs?.some(r => !r.unknown)) return 'it hands another script its words'
+  // Inline code is a word of the script's own text, so the shell writes what the script was handed
+  // into the code itself, with no word after it (#4332).
+  if (reading.runs?.some(r => !r.unknown && r.what?.startsWith('inline code'))) return 'it runs inline code, which may hold what it was handed'
+  // A run handed no word (#4332: a sourced file, already judged above by `sourced`, or a module or
+  // tool with nothing after it) hands the script none of its words. One whose words are not given is
+  // read as handing them on.
+  if (reading.runs?.some(r => !r.unknown && (r.args === undefined || r.args.length > 0))) return 'it hands another script its words'
   return undefined
 }
 
@@ -2387,7 +2915,11 @@ const OWN_MARK = 'zz3416'
 const OWN_OUTER = `${OWN_MARK}outer`
 const OWN_FEED = `${OWN_MARK}feed`
 const OWN_PROBE = `${OWN_MARK}probe`
-const OWN_PROBED = new RegExp(`^${OWN_PROBE}(\\d+)$`)
+// The command a probe writes just before its brace, which says what group that brace closes, and
+// one whole probe as it stands inside a word of a text that holds it as text (#3461).
+const OWN_BEFORE = `${OWN_MARK}before`
+const OWN_BEFORED = new RegExp(`^${OWN_BEFORE}(\\d+)$`)
+const OWN_WRITTEN = new RegExp(`\\n${OWN_BEFORE}\\d+\\n\\}\\n${OWN_PROBE}\\d+\\n${OWN_FEED}\\d+ \\| \\{\\n`, 'g')
 const OWN_NONE = `\${${OWN_MARK}none}`
 const OWN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const OWN_DEPTH = 3
@@ -2442,7 +2974,8 @@ const endsCommand = (text: string, at: number): boolean => {
   }
 }
 // The command a command's words run, past the shell's own words for running a builtin.
-const ranBy = (c: RunCommand): string => c.words.find(w => w !== 'builtin' && w !== 'command') ?? ''
+const ranAt = (c: RunCommand): number => c.words.findIndex(w => w !== 'builtin' && w !== 'command')
+const ranBy = (c: RunCommand): string => c.words[ranAt(c)] ?? ''
 // A command the shell itself runs: one behind `timeout`, `env`, `command`, a new shell, `xargs` or
 // `find` is a program of that name, which knows nothing of the script's functions.
 const plainCall = (c: RunCommand): boolean => !c.behind?.length && !c.xargs && !c.found?.length
@@ -2460,6 +2993,18 @@ const OWN_SETS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', '
 const sameWords = (a: readonly string[] | undefined, b: readonly string[]): boolean => a !== undefined && a.length === b.length && a.every((w, i) => w === b[i])
 const liveWord = (c: RunCommand, i: number): boolean => /[$`]/.test(c.words[i] ?? '') && !c.unexpanded?.[i]
 const safeWord = (word: string): string => word.replace(/[^A-Za-z0-9_@%+=:,./-]/g, '_')
+// A trap whose text the shell fills in (#3460): `trap "$LATER" DEBUG`, a substitution, typed text
+// joined to a value, or every word from one value (`trap "$@"`, `trap $SPEC`). What it runs later
+// is text nobody can read before then, as an eval's is. So it is one with a value in the word
+// where its text would stand, the first after `trap` and a typed `--`, which takes in every trap
+// mod-kit's pipeline marks unread (unreadOf asks the same word, and only of a trap with a signal
+// after it). A trap whose word there is typed is not one: its text is read as the commands it
+// runs (mod-kit's trapText), and `-`, '' or a signal's name there runs no text, whatever value
+// names the signal after it.
+const trapUnseen = (c: RunCommand): boolean => {
+  const o = ranAt(c)
+  return c.words[o] === 'trap' && liveWord(c, o + (c.words[o + 1] === '--' ? 2 : 1))
+}
 
 /**
  * Where a shell text defines the function `name`, as mod-kit's pipeline gives its commands: `braces`,
@@ -2585,9 +3130,15 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   subshell), before every call; one the script unsets, or a script holding an alias; a name the
  *   script and a file it reads in both define, or two such files, in a function's body as much as
  *   at the top (a function that would define the name again once it is called);
+ * - any name in a text whose reading for what stands at the top does not give back the commands
+ *   the text gives read plain (#3461, `probe`, where the places a probe is written are listed): a
+ *   probe written there changed how the text is read, so nothing in it is taken for the top;
  * - text that may run after the definition and that this reading cannot follow, wherever it is
  *   typed, since a function typed above the definition can be called below it: an eval anywhere in
- *   the script; a file the guard read, before the definition or after, that holds an eval, an
+ *   the script; a trap whose text the shell fills in (trapUnseen, #3460), anywhere in the script or
+ *   in a file the guard read, on any signal, since which signals fire and when is not followed (a
+ *   typed trap's text is read as the commands it runs, so it holds only where they do); a file the
+ *   guard read, before the definition or after, that holds an eval, an
  *   alias, an unset or a file it reads in itself; a file the guard did not read, unless it is read
  *   in above the definition at the top of the script as a command of its own, where it has ended
  *   before the definition. NOT told: a function such a file defined under another name, called
@@ -2595,8 +3146,8 @@ const wholeGroup = async (io: OwnCallIo, inner: string): Promise<readonly RunCom
  *   the definition", says what closing that was measured to cost);
  * - a helper from a file read in only sometimes (in a branch, a loop, a function, a subshell, after
  *   `&&`, in a pipe), read in twice, read in with words of its own, or from a file that may leave
- *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset or a file
- *   it reads in itself;
+ *   (`return`, `exit`) before the definition, or that holds an eval, an alias, an unset, a file it
+ *   reads in itself or a trap whose text the shell fills in;
  * - a file read in by a path the guard cannot work out, from outside the script's folder, or one
  *   the command or a script it runs writes (readInFile);
  * - a call behind a program that runs its words (`timeout 5 run f`, `env`, `command`, `xargs`,
@@ -2692,25 +3243,74 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
   // an inner pipe; in a substitution it is fed by nothing; in a quote or a heredoc it is no command.
   // `probe` is that reading for any places in a text: for each place that stands in no group, where
   // among the commands it gives the first command typed there is, and the pipe that feeds it.
-  const probe = async (t: string, places: readonly number[], assignments = false): Promise<{ cmds: readonly RunCommand[]; starts: Map<number, number> }> => {
+  //
+  // Where a probe is written, and why it changes nothing else there (#3461). The patterns that find
+  // the places read the text alone, so a place is any of these, and the probe is inert in each:
+  // - the start of a command, in a group of any kind or in none (a branch, a loop, a function, a
+  //   case's clause, a subshell, a substitution): the brace written in closes the group the place
+  //   stands in, and the one opened after it is closed by that group's own end, so the text's
+  //   commands are the same and each later one stands as deep as it did;
+  // - inside a quote, a heredoc's body or a case's pattern: what is written in is text there, no
+  //   command, and the commands are the ones the text gives without it;
+  // - after a `#` that may start a comment: not probed at all (maybeComment).
+  // Anywhere else a probe is not inert, and no pattern tells those places from these: it ends a
+  // heredoc that ends on `}`, starts a heredoc's body early on the line that opens it, and makes a
+  // command of the words after a separator a backslash escapes or a line a backslash carries on.
+  // So the reading is checked rather than the place, and gives up, with no place at the top,
+  // unless both hold:
+  // - its commands are the ones `plain` holds, the same text read with nothing written in, with
+  //   each probe's own four commands whole between them and nothing else added, lost or changed
+  //   (a word holding a probe as text, in a quote, is compared without it);
+  // - a place is at the top only where the command written just before its brace is fed by the
+  //   pipe this reading opened after the last place at the top, so the group that brace closes is
+  //   that one. A closing word the reader takes for the end of a group the text never opened
+  //   (`x=${y%;}`, a `fi` or `}` among the words of an array or of `[[ ]]`, loose text after an
+  //   `exit`) closes this reading's own group instead, and below it a place inside a function
+  //   would stand exactly where the top did.
+  const probe = async (t: string, places: readonly number[], plain: readonly RunCommand[], assignments = false): Promise<{ cmds: readonly RunCommand[]; starts: Map<number, number> }> => {
     let probed = `${OWN_OUTER} | {\n${OWN_FEED}0 | {\n`
     let from = 0
     places.forEach((at, i) => {
-      probed += `${t.slice(from, at)}\n}\n${OWN_PROBE}${i}\n${OWN_FEED}${i + 1} | {\n`
+      probed += `${t.slice(from, at)}\n${OWN_BEFORE}${i}\n}\n${OWN_PROBE}${i}\n${OWN_FEED}${i + 1} | {\n`
       from = at
     })
     const cmds = await io.pipeline(probed + t.slice(from), assignments)
+    const gaveUp = { cmds, starts: new Map<number, number>() }
+    if (!sameWords(cmds[0]?.words, [OWN_OUTER]) || !sameWords(cmds[1]?.words, [`${OWN_FEED}0`]) || !sameWords(cmds[1]?.pipedFrom, [OWN_OUTER])) return gaveUp
     const seen = new Map<number, number>()
     const starts = new Map<number, number>()
-    cmds.forEach((c, k) => {
-      const m = c.words.length === 1 ? OWN_PROBED.exec(c.words[0] as string) : null
-      const i = m ? Number(m[1]) : -1
-      if (!m || i >= places.length) return
+    // The feed whose group stands open at the top, and how many of the text's own commands are passed.
+    let open = 0
+    let own = 0
+    for (let k = 2; k < cmds.length; ) {
+      const c = cmds[k] as RunCommand
+      const m = c.words.length === 1 ? OWN_BEFORED.exec(c.words[0] as string) : null
+      if (!m) {
+        // One of the text's own commands: the next one `plain` holds, word for word.
+        if (
+          !sameWords(
+            plain[own]?.words,
+            c.words.map(w => (w.includes(OWN_MARK) ? w.replace(OWN_WRITTEN, '') : w)),
+          )
+        )
+          return gaveUp
+        own++
+        k++
+        continue
+      }
+      // A probe: the command before the brace, the brace, the probe, then the pipe opened after it,
+      // and what is typed at the place as the first command that pipe feeds.
+      const i = Number(m[1])
+      const [brace, mark, feed] = [cmds[k + 1], cmds[k + 2], cmds[k + 3]]
+      if (i >= places.length || !sameWords(brace?.words, ['}']) || !sameWords(mark?.words, [`${OWN_PROBE}${i}`]) || !sameWords(feed?.words, [`${OWN_FEED}${i + 1}`])) return gaveUp
       seen.set(i, (seen.get(i) ?? 0) + 1)
-      // The probe, then the pipe opened after it, then what is typed at the place as the first command it feeds.
-      const feed = cmds[k + 1]
-      if (sameWords(c.pipedFrom, [OWN_OUTER]) && sameWords(feed?.words, [`${OWN_FEED}${i + 1}`]) && sameWords(feed?.pipedFrom, [OWN_OUTER])) starts.set(i, k + 2)
-    })
+      if (sameWords(c.pipedFrom, [`${OWN_FEED}${open}`]) && sameWords(mark?.pipedFrom, [OWN_OUTER]) && sameWords(feed?.pipedFrom, [OWN_OUTER])) {
+        starts.set(i, k + 4)
+        open = i + 1
+      }
+      k += 4
+    }
+    if (own !== plain.length) return gaveUp
     for (const [i, n] of seen) if (n !== 1) starts.delete(i)
     return { cmds, starts }
   }
@@ -2733,6 +3333,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       const { cmds, starts } = await probe(
         u.text,
         all.map(p => p.at),
+        u.commands,
       )
       const defs: number[] = []
       const reads: { i: number; at: number }[] = []
@@ -2792,7 +3393,7 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
         if (!a || a.words.length !== 1 || a.env?.length || !liveWord(a, 0) || a.pipedFrom !== undefined || withoutOwnFolder(a.words[0] as string) !== `${v}=/own-folder`) return undefined
         const places = [...text.matchAll(new RegExp(`(?<![^\\n;&|(){}])[ \\t]*${v}=`, 'g'))].map(m => m.index as number).filter(at => !maybeComment(text, at))
         if (!places.length || places.length > OWN_TRIES) return undefined
-        const { cmds: read, starts } = await probe(text, places, true)
+        const { cmds: read, starts } = await probe(text, places, cmds, true)
         let tops = 0
         for (const [i, k] of starts) {
           // The commands of the idiom's own substitution come first, fed by no pipe, as the
@@ -2894,9 +3495,10 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
     const again = ownDefinitions(cmds, name)
     return again.braces.length > 0 || again.other > 0
   }
-  // What a file read in may not hold: text run as commands, a file it reads in itself (a file read
-  // in is followed one file deep, and no deeper), or a change to which function a name runs.
-  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)))
+  // What a file read in may not hold: text run as commands, now or later by a trap whose text the
+  // shell fills in (#3460), a file it reads in itself (a file read in is followed one file deep,
+  // and no deeper), or a change to which function a name runs.
+  const rereads = (cmds: readonly RunCommand[]): boolean => cmds.some(r => ['eval', 'source', '.', 'alias', 'unset'].includes(ranBy(r)) || trapUnseen(r))
   const found = new Map<string, Promise<Own | undefined>>()
   const find = async (name: string): Promise<Own | undefined> => {
     if (!OWN_NAME.test(name) || marked) return undefined
@@ -2904,6 +3506,9 @@ export const withoutOwnCalls = async (given: OwnCallIo, text: string, commands: 
       const first = ranBy(c)
       if (first === 'alias') return undefined
       if (first === 'unset' && c.words.slice(1).some(w => w === name || /[$`*?[\]{}]/.test(w))) return undefined
+      // A trap whose text the shell fills in holds every helper's calls, whatever its signal and
+      // wherever it is typed (#3460): which signals fire, and when, this reading does not follow.
+      if (trapUnseen(c)) return undefined
     }
     // Where the name is defined, and after which of the script's commands it is: by the script's
     // own text, or, where that defines it nowhere, by the one file read in that does (Dan,
@@ -3266,10 +3871,76 @@ type ModRead = {
   localsOf: (k: number, x: string) => readonly Local[]
   fnsNamed: (x: string) => readonly number[]
   topsNamed: (x: string) => readonly Statement[]
+  // The top level statement holding an offset, by a search.
+  statementAt: (i: number) => Statement | undefined
 }
 
-// One mod hook file as drawsChange reads it, or null for one its reader cannot follow.
+/**
+ * How much text the kept readings of mod files may hold between them (readMod), names included: two
+ * and a half mods of 765 KB of hook files. Past it the readings asked for longest ago are let go.
+ */
+export const READS_KEPT_CHARS = 2_000_000
+// Each reading kept, by its file's name and text, the one asked for longest ago first.
+const readsKept = new Map<string, ModRead | null>()
+let readsKeptChars = 0
+let readsMade = 0
+
+/** How many of a mod's files have been read whole since this module loaded, for a caller counting the files read in one stretch of plain code; a file whose reading is kept is not read again. */
+export const fileReads = (): number => readsMade
+
+// One mod hook file as drawsChange reads it, or null for one its reader cannot follow. The reading
+// depends on the file's name and text alone and nothing changes one once it is made, so it is kept
+// and answers every later question of the same file (#4591): judging one change reads the whole mod
+// several times over, and every file but the changed one is the same each time.
 const readMod = (f: ModFile): ModRead | null => {
+  const key = `${f.name}\n${f.text}`
+  const kept = readsKept.get(key)
+  if (kept !== undefined) {
+    // Asked for again, so the last to be let go.
+    readsKept.delete(key)
+    readsKept.set(key, kept)
+    return kept
+  }
+  const r = readWhole(f)
+  readsMade++
+  readsKept.set(key, r)
+  readsKeptChars += key.length
+  // The newest stays, though it alone holds more text than is kept.
+  for (const oldest of readsKept.keys()) {
+    if (readsKeptChars <= READS_KEPT_CHARS || oldest === key) break
+    readsKept.delete(oldest)
+    readsKeptChars -= oldest.length
+  }
+  return r
+}
+
+/**
+ * The files the rules here read to judge the mod hook file `name` changing between `texts` (each
+ * undefined for a file not there, which messageWords reads as one with no text) beside the mod's
+ * hook files in `files`.
+ */
+export const readWith = (files: readonly ModFile[], name: string, ...texts: (string | undefined)[]): ModFile[] => [
+  ...files.filter(f => f.name !== name),
+  ...texts.map(text => ({ name, text: text ?? '' })),
+]
+
+/**
+ * Reads each of `files` now, as every rule here that reads a mod will, awaiting `pause` after each
+ * one it reads (#4591); a file whose reading is kept costs no pause. The rules read a whole mod in
+ * one go, as plain code, and Claude Code replaces the hooks worker every mod shares when plain code
+ * runs 5 seconds without a wait that reaches the engine. So a caller reads the mod ahead through
+ * this, with a pause that reaches the engine, and the rule it then asks finds every reading kept:
+ * no stretch of plain code holds more than one file's reading. A `pause` that fails fails the reading.
+ */
+export const readEach = async (files: readonly ModFile[], pause: () => Promise<void>): Promise<void> => {
+  for (const f of files) {
+    const made = readsMade
+    readMod(f)
+    if (readsMade !== made) await pause()
+  }
+}
+
+const readWhole = (f: ModFile): ModRead | null => {
   const text = f.text
   const spans = sourceSpans(text, /\.(tsx|jsx)$/i.test(f.name))
   if (!spans) return null
@@ -4081,11 +4752,12 @@ const readMod = (f: ModFile): ModRead | null => {
     notText.push([from, to])
     for (const k of stringsInside(from, to)) notHeard.add((strings[k] as Span)[0])
   }
+  const messageStarts = new Set(messages.map(([s]) => s))
   for (const m of blank.matchAll(NOT_TEXT_CALL)) {
     const paren = (m.index as number) + m[0].length - 1
     const end = close.get(paren)
     // A notifier run is a message: its words are heard.
-    if (end === undefined || messages.some(([s]) => s === m.index)) continue
+    if (end === undefined || messageStarts.has(m.index as number)) continue
     let to = end
     // What replace puts in is text; only what it looks for is not.
     if (/replace(?:All)?\s*\($/.test(m[0])) {
@@ -4240,7 +4912,7 @@ const readMod = (f: ModFile): ModRead | null => {
   }
   const fnsNamed = (x: string): readonly number[] => fnsBy.get(x) ?? none
   const topsNamed = (x: string): readonly Statement[] => topsBy.get(x) ?? []
-  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed }
+  return { name: f.name, statements, imports, units, messages, stringsIn, code, refs, isTop: x => tops.has(x), refsAt, fns, locals, calls, args, ownParen, returns, cutCode, strings: spans.strings, text, around, localsOf, fnsNamed, topsNamed, statementAt }
 }
 
 /**
@@ -4538,19 +5210,18 @@ const messageReading = (others: readonly ModFile[], name: string, text: string):
   // Everything a call is handed of each top level function that sends a message, itself or through
   // another such function (the goal tracker's waitingOnYou, through notifySoon's promise, to
   // notify's terminal-notifier, which the values followed do not reach).
-  const fnsAt = r.statements.filter(s => s.name !== undefined && !s.isType)
+  // Found by walking once outward from the messages through each sender's call sites, so the cost
+  // grows with the file rather than with statements times senders (#4916).
   const sends = new Set<string>()
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const s of fnsAt) {
-      if (sends.has(s.name as string)) continue
-      const inS = (p: number) => s.from <= p && p < s.to
-      if (r.messages.some(([a]) => inS(a)) || [...sends].some(x => (r.calls.get(x) ?? []).some(inS))) {
-        sends.add(s.name as string)
-        grew = true
-      }
-    }
+  const queue: string[] = []
+  const reach = (p: number) => {
+    const s = r.statementAt(p)
+    if (s?.name === undefined || s.isType || sends.has(s.name)) return
+    sends.add(s.name)
+    queue.push(s.name)
   }
+  for (const [a] of r.messages) reach(a)
+  for (let x = queue.pop(); x !== undefined; x = queue.pop()) for (const p of r.calls.get(x) ?? []) reach(p)
   const spans: Span[] = [...d.parts, ...d.followed]
   for (const x of sends) for (const p of r.calls.get(x) ?? []) spans.push(...(r.args(p) ?? []))
   // Each wording once: the same words moved into a helper, or said from one more place, say
@@ -4833,6 +5504,27 @@ const leaveIt = (files: readonly string[]) =>
 // as unreadPutBack gives it, so the session is told why the whole file was judged.
 const unreadSaid = (unread: readonly string[]) => (unread.length ? `${unread.join(' ')} ` : '')
 
+/**
+ * The words a reason ends with where it gives a way on that is to be tried before Dan is asked
+ * anything (shipped.ts lineWriteWay): the way runs from these words to the reason's end.
+ */
+export const TRY_FIRST = 'Before asking Dan anything, '
+// A refusal's reasons with each such way taken out and given apart, once each, so the refusal
+// says it before the ways that ask Dan, where a reader meets it first.
+const triedFirst = (unread: readonly string[]): { reasons: string[]; ways: string[] } => {
+  const reasons: string[] = []
+  const ways: string[] = []
+  for (const u of unread) {
+    const at = u.indexOf(TRY_FIRST)
+    if (at < 0) reasons.push(u)
+    else {
+      if (at > 0) reasons.push(u.slice(0, at).trimEnd())
+      if (!ways.includes(u.slice(at))) ways.push(u.slice(at))
+    }
+  }
+  return { reasons, ways }
+}
+
 /** One file a git checkout or restore puts back that could not be read, and why (#1158). */
 export const unreadPutBack = (file: string, why: string): string =>
   `The design round guard could not read what git puts back in ${file} (${why}), so it judged the whole file as a look change rather than the lines it changes.`
@@ -4977,6 +5669,18 @@ export const groupsNothing = (command: string, read: readonly ReadCommand[]): bo
   }
   return (Object.keys(inWords) as (keyof typeof inWords)[]).every(k => inWords[k] === count(command, k))
 }
+
+/**
+ * Whether every command of a line stands where mod-kit's reader lists it (#3990), so the order of
+ * the list is the order the commands start in: each carries only marks that say nothing of where
+ * it runs (SAYS_NO_PLACE), or the folder the guard's own reading of the line places it in. A
+ * command the reader took from a shell's text, a here document or a here string is listed before
+ * the shell that runs it, and the shell the call runs in opens that shell's own redirect before
+ * either starts (`sh -c 'git merge x' > file`), so the list's order is not theirs. The reader's
+ * mark for such a command (`behind`) also stands on one behind a word it only looked past (`rtk`,
+ * `env`), which is read as one of them, and so is a command with a mark this rule has not read.
+ */
+export const listedAsRun = (read: readonly ReadCommand[]): boolean => read.every(c => Object.keys(c).every(mark => SAYS_NO_PLACE.has(mark) || mark === 'folder'))
 
 /**
  * Which of a plain line's commands (plainLine), by their place in it, run only once its last
@@ -5244,6 +5948,550 @@ export const gitMove = (git: { sub: string | undefined; args: readonly string[] 
   return undefined
 }
 
+// The words that only run the command written after them: zsh's noglob, nocorrect and `-`, and
+// `builtin`, which runs `command` and `eval`. mod-kit's reader names each as the program (#3496).
+const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'builtin', '-'])
+
+// rtk's subcommands that join their words with spaces and hand the text to `sh -c` (measured, rtk
+// 0.31.0). mod-kit's reader looks past `rtk` and `rtk proxy` and names these as the program.
+const RTK_RUNS_TEXT: ReadonlySet<string> = new Set(['err', 'test', 'summary'])
+
+/** One word as a shell reads it back whole, whatever it holds. */
+const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
+
+/**
+ * #3990: the text a command runs that its own words do not name as a program, for the guard to read
+ * a second time where it looks for a git move: the words after noglob, nocorrect, `-` or `builtin`,
+ * each as the one word it was, and after `coproc`, which runs them as a coprocess, with the brace a
+ * group opens with (mod-kit gives the group's later commands and its close as commands of their
+ * own); and the words after `rtk err`, `rtk test` or `rtk summary`, joined with spaces as rtk joins
+ * them for a new shell; and the words after `eval`, joined the same way and marked `evaled`: the
+ * shell reads that text again after filling in its values, so what it holds is known only as what
+ * it may run. Undefined for every other command, which is read as it stands.
+ */
+export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string; evaled?: true; joined?: true } | undefined => {
+  if (c.behind?.[c.behind.length - 1] === 'rtk' && RTK_RUNS_TEXT.has(c.words[0] ?? '')) {
+    const rest = c.words.slice(c.words[1] === '--' ? 2 : 1)
+    return rest.length ? { text: rest.join(' '), joined: true } : undefined
+  }
+  let i = 0
+  let coproc = false
+  for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) {
+    if (c.words[i] === 'coproc') coproc = true
+    // bash takes a `--` after builtin as the end of its options and runs the builtin after it.
+    if (c.words[i] === 'builtin' && c.words[i + 1] === '--') i++
+  }
+  // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
+  if (coproc && c.words[i + 1] === '{') i += 2
+  else if (coproc && c.words[i] === '{') i++
+  // zsh takes `{git merge x}` as a group with no space after its brace, and mod-kit gives the
+  // brace as part of the first word and the closing one as part of the last. zsh has no named
+  // coprocess, so a word before such a brace is the program and is left as read.
+  let rest = c.words.slice(i)
+  if (coproc && joinedBrace(rest[0])) {
+    const last = rest.length - 1
+    rest = rest.map((w, k) => (k === 0 ? w.slice(1) : w)).map((w, k) => (k === last && w.endsWith('}') ? w.slice(0, -1) : w))
+  }
+  if (rest[0] === 'eval') {
+    // eval takes one `--` as the end of its options, as rtk does.
+    const text = rest.slice(rest[1] === '--' ? 2 : 1)
+    return text.length ? { text: text.join(' '), evaled: true } : undefined
+  }
+  if (i === 0 || !rest.length) return undefined
+  return { text: rest.map(quotedWord).join(' ') }
+}
+const joinedBrace = (word: string | undefined): word is string => word !== undefined && word.length > 1 && word.startsWith('{')
+
+/** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
+export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
+
+/** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, the program setting it gives (givesGitProgram) where it is held for that, and why the guard did not read into it (deepUnread, handedUnread) where it did not. */
+export type HeldInText = { said: string; unknown?: string; program?: string; address?: true; unread?: string }
+/** What a refusal says of such a command: a move is one, and a word the guard does not know, a program setting or a command it did not read into is only that. */
+export const heldInText = (inner: HeldInText): string =>
+  `\`${inner.said}\`, ${inner.unread !== undefined ? inner.unread : inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
+/** Why the guard did not read into a command wrapped deeper than it reads, as heldInText says it. */
+export const deepUnread = (): string => `which names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX}), so the guard could not read which command that is`
+/** The same for a command whose text eval or rtk hands to a shell behind a word or a redirect the guard cannot read (textUnread). */
+export const handedUnread = (runner: string, word: string, redirect = false): string => `in which ${textUnread(runner, word, redirect)}`
+export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
+/** The way on where the command in eval's text is held for a program setting, which would hold it again written alone. */
+export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The same where the setting is held as an address (givesGitProgram), which was to run no command of its own. */
+export const EVAL_ADDRESS_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then.'
+/**
+ * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
+ * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
+ * backquote anywhere in it. That is a command substitution or backquotes, whose output is part of
+ * the text that runs (`c$(echo ommand)` is `command`); a value the shell fills in (`$g`,
+ * `git${empty}`); and a `$'...'` or `$"..."` word, which mod-kit hands on with its `$` and without
+ * its quotes, and which may come together only as the shell fills values in (`$d'git'` where d
+ * holds a dollar), so no text the guard reads shows it. Undefined for any other first word.
+ * mod-kit splits a `${...}` at a blank inside it, so the word is given through the word that
+ * closes it, as it was written.
+ */
+export const workedOutWord = (words: readonly string[]): string | undefined => {
+  let word = words[0]
+  if (word === undefined || !/[$`]/.test(word)) return undefined
+  const open = (s: string): boolean => (s.match(/\$\{/g) ?? []).length > (s.match(/\}/g) ?? []).length
+  for (let i = 1; i < words.length && open(word); i++) word += ` ${words[i]}`
+  return word
+}
+
+// The part this rule takes of what zsh reads as a parameter written without braces, after its
+// name: subscripts with no `]` inside them (`$x[1]`), then modifiers, each a colon and letters,
+// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text whose halves one character parts,
+// any but one outside the Basic Multilingual Plane (`(.)` takes one UTF-16 unit), which may hold
+// blanks and no backslash before that character, and which holds no line break, carriage return
+// or Unicode line or paragraph separator, since `.` takes none of them (`$1:s/a/b c/`,
+// `$x:gs.a.b.`). zsh takes more as part of the parameter, and git after any of it is not taken
+// by this pattern (#4041), though the word is still seen where a bracket or a delimiter stands
+// straight before it. Kinds found so far: a subscript that holds brackets (`$x[(r)[ab]]`,
+// `$x[y[1]]`, `$x[\]]`), a swap that quotes its delimiter with a backslash (`$1:s/a\/b/c/`), a
+// swap parted by a character outside that plane or holding any of those breaks, `:F` or `:W`
+// with a delimiter other than a colon or with more than letters and digits between its colons
+// (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), `f` or `w` straight before a swap (`$1:fs/a/b/`), a `g`
+// doubled before a swap (`$1:ggs/a/b/`), and, before all of this, a name with a letter outside
+// ASCII, which `\w` does not take.
+const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
+// The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
+// shell sets that are no name (`$*`, `$?`).
+const BEFORE_NAME = String.raw`\$[=~^]*`
+const SET_BY_SHELL = String.raw`[*@#?$!-]`
+const GIT_AS_WRITTEN = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\d+|${SET_BY_SHELL}|\w+(?=[:\[]))${AFTER_PARAMETER})git\b`)
+const GIT_IN_WORDS = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\w+|${SET_BY_SHELL})${AFTER_PARAMETER})git\b`)
+
+/**
+ * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
+ * git, or git straight after a parameter that may be empty, which is the word git to a shell
+ * wherever it is. That is a positional parameter (`$1git`), empty in a call that sets none, and
+ * in zsh a parameter with flags before its name (`$=1git`) or, after it, the subscripts and
+ * modifiers AFTER_PARAMETER takes (`$1:lgit`, `$x[1]:lgit`, `$?:s/0//:lgit`), which zsh reads as
+ * the parameter and bash as text. The subscripts and modifiers that pattern leaves are not taken.
+ * A name alone that ends in those letters (`$digit`) is a name. A flag that counts (`$#1`, `$+1`)
+ * leaves a digit before the word and is not taken.
+ */
+export const namesGit = (text: string): boolean => GIT_AS_WRITTEN.test(text)
+
+/**
+ * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
+ * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name of ASCII
+ * letters, digits and underscores is taken as the word too, with the same flags and the same
+ * subscripts and modifiers, and no others.
+ */
+export const wordsNameGit = (text: string): boolean => GIT_IN_WORDS.test(text)
+
+/**
+ * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the
+ * command goes on to name git or a word the shell fills in or works out: mod-kit names the
+ * redirect as the program, so the guard does not read the command after it. Undefined for a
+ * command that begins with none, and for one whose later words hold neither.
+ */
+export const redirectFirst = (words: readonly string[]): string | undefined => {
+  return redirectAt(words, 0) && words.slice(1).some(w => w.split('/').pop() === 'git' || w.includes('$') || w.includes('`')) ? words[0] : undefined
+}
+
+/**
+ * Why text that names git behind such a word or redirect is held (#3990), by who runs the text,
+ * and the way on. It says of the word only what the guard read: that it holds what a command
+ * prints, or a `$` the guard cannot tell a `$'...'` word from a value the shell fills in by.
+ */
+export const textUnread = (runner: string, word: string, redirect = false): string => {
+  const runs = runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`
+  if (redirect) return `${runs}, and that text names git and holds a command that begins with a redirect (\`${word}\`), which the guard does not read past, so it could not read which command that is`
+  const kind = word.includes('$(') || word.includes('`') ? 'it holds what a command prints' : "it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here"
+  return `${runs}, and that text names git behind a word the shell works out as it runs (\`${word}\`: ${kind}), so the guard could not read which command it runs`
+}
+export const TEXT_UNREAD_REMEDY = "Write the command the text runs plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for a word of it, and the guard reads it then."
+
+// #3990: the commands git ships, as git 2.51.1 lists them (`git --list-cmds=main,nohelpers`), but
+// for the one the check that no mod keeps its own branch reader forbids in a mod's code. git runs
+// its own command of a name before any alias of that name (measured with git 2.51.1: `git -c
+// alias.status=version status` is a status), so none of these is ever an alias. A name missing
+// here (the one left out, a command a later git adds) costs one question to git, and is held
+// where that question cannot be asked, so no refusal may say more of such a word than that the
+// guard does not know it.
+export const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
+  (
+    'add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
+  ).split(' '),
+)
+
+/**
+ * Whether git's settings may make a git command's first word another name for a command (#3990):
+ * a word git's settings can name an alias by (letters, digits and dashes) that is no command git
+ * ships. Any other first word (an option, a redirect, a value the shell fills in) is left as read.
+ */
+export const mayBeAlias = (sub: string | undefined): sub is string => sub !== undefined && /^[A-Za-z][A-Za-z0-9-]*$/.test(sub) && !GIT_OWN_COMMANDS.has(sub)
+
+/** How many names the guard follows from one alias to the next (#3990). */
+export const ALIAS_NAMES_MAX = 5
+
+/**
+ * An alias's value as the words git runs (#3990), split as git splits one (its split_cmdline):
+ * on blanks, with single and double quotes each holding a word together and a backslash taking
+ * the next character as written outside single quotes. Undefined where git refuses the value: a
+ * quote left open, or a backslash at its end.
+ */
+export const splitAlias = (value: string): string[] | undefined => {
+  const out: string[] = []
+  let word = ''
+  let begun = false
+  let quote = ''
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i] as string
+    if (quote === '' && /\s/.test(ch)) {
+      if (begun) out.push(word)
+      word = ''
+      begun = false
+    } else if (quote === '' && (ch === "'" || ch === '"')) {
+      quote = ch
+      begun = true
+    } else if (ch === quote) quote = ''
+    else {
+      if (ch === '\\' && quote !== "'" && ++i >= value.length) return undefined
+      word += value[i] as string
+      begun = true
+    }
+  }
+  if (quote !== '') return undefined
+  if (begun) out.push(word)
+  return out
+}
+
+// #3990: the settings whose value git runs as a program or a shell line, or that say which
+// program it finds or which transport that runs one it allows, in lower case: a setting of two
+// parts as written, and one with a middle part (a driver, a tool, a remote, an address) with `*`
+// in that part's place. git runs most of them from commands that are no move (core.fsmonitor on
+// any read of the index), so the program can be a move the guard never reads. The tools that run
+// as git commands read theirs from the same settings (git svn, git p4, whose port may be a
+// command to run, and git lfs, whose settings have two middle parts).
+const PROGRAM_SETTINGS: ReadonlySet<string> = new Set(
+  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path mergetool.*.layout difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook hook.*.command interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser instaweb.modulepath init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs help.browser web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update svn.authorsprog git-p4.port lfs.*.path lfs.*.clean lfs.*.smudge'.split(
+    ' ',
+  ),
+)
+// The sections every setting of which names a program or may: `pager.<command>`, and git send-email's.
+const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
+// #3990: the settings that hold an address git reaches, written the same way. The address is the
+// value, but for `url.<address>.insteadOf` and its kin, where it is the middle part. An address
+// names a program only where it names a transport that runs one (`ext::<command>`), and nearly
+// every ordinary one holds the word git, so alone these are judged by the address, never by that
+// word.
+const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*.pushurl', 'url.*.insteadof', 'url.*.pushinsteadof', 'submodule.*.url'])
+// #3990: what a setting does that has git run a program for an address which names no transport
+// itself, or undefined where it does none of that. Only the ext transport runs an address as a
+// command, so that is: a helper named for a remote (`remote.<name>.vcs`), the ext transport allowed
+// (`protocol.ext.allow`, or `protocol.allow` for every transport with no setting of its own, set
+// to `always` or `user`), and a `url.` setting whose base, which git puts in front of another
+// address, is an ext address (`ext:...`) or the transport's name alone (`ext`), for which the
+// address itself can supply the `::` from inside square brackets. The file, ssh, http and https
+// transports run no address as a command, and `never` allows nothing. `value` is undefined where
+// the guard could not read it, which is taken as allowing.
+const runsAddress = (key: string, value: string | undefined): string | undefined => {
+  const name = key.toLowerCase()
+  if (settingShape(key) === 'remote.*.vcs') return 'names a helper program for a remote'
+  if (name === 'protocol.ext.allow' || name === 'protocol.allow') {
+    if (value === undefined || value.includes('$') || value.includes('`')) return 'says whether the ext transport, which runs an address as a command, is allowed, in a value the guard could not read'
+    if (!/^(?:always|user)$/i.test(value)) return undefined
+    return name === 'protocol.allow' ? 'allows every transport with no setting of its own, among them ext, which runs an address as a command' : 'allows the ext transport, which runs an address as a command'
+  }
+  if (/^url\.ext(?::.*)?\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
+  return undefined
+}
+// An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none: a
+// network interface's name, which may hold a dash or a dot (`%br-lan`, `%eth0.100`). Its `::` names
+// no transport where the address stands as written: git reads a transport's name before a `::`
+// only at the start of the whole address. A `url.` setting whose base is `ext` can put that name
+// there, and the ext helper drops a first piece that begins `%G` or `%V`, so the command is then
+// what follows the bracket; runsAddress counts that base.
+const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%[\w.-]+)?\]/gi
+
+// A setting's name as the two lists above hold it.
+export const settingShape = (key: string): string => {
+  const parts = key.toLowerCase().split('.')
+  return parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.')
+}
+
+/** Whether a git setting's name is one whose value git runs as a program (#3990), whatever its capitals. */
+export const namesProgram = (key: string): boolean => PROGRAM_SECTIONS.has(key.toLowerCase().split('.')[0] as string) || PROGRAM_SETTINGS.has(settingShape(key))
+
+// The `-c` and `--config-env` settings among a git command's first `lead` words: the option, the
+// setting's name, and what follows the name's `=` (`rest`: the value for `-c`, a variable's name
+// for `--config-env`), which is undefined where the setting holds no `=`.
+export const settingsGiven = (words: readonly string[], lead: number): { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] => {
+  const out: { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] = []
+  for (let i = 1; i < lead; i++) {
+    const w = words[i] as string
+    const viaEnv = w === '--config-env' || w.startsWith('--config-env=')
+    if (w !== '-c' && !viaEnv) continue
+    const setting = w.startsWith('--config-env=') ? w.slice('--config-env='.length) : (words[i + 1] ?? '')
+    // git takes a `-c` name up to the first `=`, and a `--config-env` name up to the last.
+    const cut = viaEnv ? setting.lastIndexOf('=') : setting.indexOf('=')
+    out.push({ option: viaEnv ? '--config-env' : '-c', key: cut < 0 ? setting : setting.slice(0, cut), rest: cut < 0 ? undefined : setting.slice(cut + 1) })
+  }
+  return out
+}
+
+/**
+ * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
+ * or `--config-env` setting whose value git runs (namesProgram) where that value holds git, holds
+ * what a shell fills in or works out, or sits in a variable the command does not set, so the
+ * program may be a git command the guard never reads; the setting that names a remote's helper
+ * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
+ * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
+ * on the same command that has git run a program for an address (runsAddress), or beside a
+ * `GIT_ALLOW_PROTOCOL=` written in front of the command that lists the ext transport; and a setting
+ * whose own name it cannot read. `address` marks a reason that is about an address, which is no
+ * program and is told a way on of its own. Undefined where the command gives none of those: a
+ * program written out that names no git runs as it would from git's files, and so does an
+ * ordinary address with no such setting beside it. `lead` is how many of the command's words come before its
+ * subcommand; a `-c` after that is the subcommand's own option.
+ */
+export type ProgramGiven = { why: string; address?: true }
+export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): ProgramGiven | undefined => {
+  const held = (why: string, address = false): ProgramGiven => (address ? { why, address: true } : { why })
+  const filled = (s: string): boolean => s.includes('$') || s.includes('`')
+  const given = settingsGiven(words, lead)
+  // What a `--config-env` setting's variable holds, where the command sets it.
+  const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
+  // `GIT_ALLOW_PROTOCOL=` written in front of the command allows the transports it lists,
+  // parted by colons, whatever git's settings say. Taken in any capitals, and as allowing where
+  // a shell fills it in.
+  const allowList = fromEnv('GIT_ALLOW_PROTOCOL')
+  const allowedByEnv = allowList === undefined ? undefined : filled(allowList) ? runsAddress('protocol.ext.allow', undefined) : allowList.toLowerCase().split(':').includes('ext') ? runsAddress('protocol.ext.allow', 'always') : undefined
+  // The first thing on the command that has git run a program for an address, where it stands
+  // and what it does: a setting, or with none that variable.
+  const beside =
+    given.flatMap(s => {
+      const does = runsAddress(s.key, s.option === '-c' ? s.rest : fromEnv(s.rest ?? ''))
+      return does === undefined ? [] : [{ where: `${s.option} ${s.key}`, does }]
+    })[0] ?? (allowedByEnv === undefined ? undefined : { where: 'GIT_ALLOW_PROTOCOL', does: allowedByEnv })
+  for (const { option, key, rest } of given) {
+    const viaEnv = option === '--config-env'
+    // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
+    // settings all carry an address in their middle part.
+    if (filled(key) && /^url\./i.test(key)) return held(`gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true)
+    if (filled(key)) return held(`gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`)
+    const address = ADDRESS_SETTINGS.has(settingShape(key))
+    if ((!address && !namesProgram(key)) || (viaEnv && rest === undefined)) continue
+    // A layout is no program: git's vimdiff mergetool builds a line from it and hands that to eval.
+    const names = address ? 'an address for git to reach' : settingShape(key) === 'mergetool.*.layout' ? "a window layout, which git's mergetool puts into a line a shell evaluates" : 'a program for git to run'
+    const named = `gives git a setting of its own (${option} ${key}) that names ${names}`
+    let value = rest ?? ''
+    if (viaEnv) {
+      const set = fromEnv(value)
+      if (set === undefined) return held(`${named} from a variable (${value}) whose value the guard could not read`, address)
+      value = set
+    }
+    // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
+    if (filled(value)) return address ? held(`${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true) : held(`${named}, and the guard could not read which, because a shell fills that in as it runs`)
+    if (address) {
+      if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return held(`${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`, true)
+      // The address is the value, and for a `url.` setting the middle part of its name as well.
+      const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
+      if (beside !== undefined && parts.some(p => /\bgit\b/i.test(p)))
+        return held(`${named}, and the address holds git, and the same command ${beside.does} (${beside.where}), so git may run the address as a command, and that command may be a git command the guard does not read`, true)
+      continue
+    }
+    // git runs `git-remote-<value>` for the remote and hands it the remote's address.
+    if (settingShape(key) === 'remote.*.vcs') return held(`${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`)
+    // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    // Judged by the value alone: git runs no part of a setting's name (`filter.git-crypt.smudge`).
+    if (/\bgit\b/i.test(value)) return held(`${named}, and what it names holds git, so it may run a git command the guard does not read`)
+  }
+  return undefined
+}
+export const PROGRAM_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The way on for a setting held as an address, which was to run no command of its own. */
+export const ADDRESS_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and the guard reads it then.'
+
+/**
+ * How a git command gives git settings the guard does not read (#3990), from the words before its
+ * subcommand and the settings written in front of it: `-c`, `--config-env`, a GIT_CONFIG variable,
+ * or a home folder (HOME) or settings folder (XDG_CONFIG_HOME) of its own, the two places git
+ * looks for the person's settings. Undefined where it gives none.
+ */
+export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
+  // A setting written out in full that names no alias, no settings file to read in and nothing of
+  // git's help (which can run a near name) cannot change what a word means, and is no reason to
+  // hold, unless its value is a program git runs: the word may be an alias for a command that
+  // starts it.
+  const plain = (setting: string | undefined): boolean => {
+    const key = (setting ?? '').split('=')[0]?.toLowerCase() ?? ''
+    return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(key) && !['alias', 'include', 'includeif', 'help'].includes(key.split('.')[0] as string) && !namesProgram(key)
+  }
+  const option = lead.find((w, i) => ((w === '-c' || w === '--config-env') && !plain(lead[i + 1])) || (w.startsWith('--config-env=') && !plain(w.slice('--config-env='.length))))
+  if (option !== undefined) return `gives git a setting of its own (${option.startsWith('--') ? '--config-env' : '-c'}), which the guard does not read`
+  const name = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'HOME' || n === 'XDG_CONFIG_HOME')
+  return name === undefined ? undefined : `runs with ${name} set, which changes the settings git reads`
+}
+
+/**
+ * Why a git command is held for `--config-env` written with its setting as a word of its own
+ * (#3990): the guard holds that form whatever the command is and tells the session to write the
+ * setting in one word. mod-kit's git reader takes the setting as the option's value, so the hold
+ * rests on that decision and on no gap in the reading.
+ * `lead` is how many of the command's words come before the word that reader took for the git
+ * command, or all of them where it took none. Undefined where no such word stands among them;
+ * the one word form (`--config-env=<name>=<variable>`) is read as written.
+ */
+export const settingApart = (words: readonly string[], lead: number): string | undefined =>
+  words.slice(1, lead).includes('--config-env') ? 'gives git a setting through --config-env with the setting as a word of its own, a form the guard does not read, so it could not tell which git command this is' : undefined
+export const SETTING_APART_REMEDY = 'Write the setting in one word, --config-env=<name>=<variable>, and the guard reads the command then.'
+
+/**
+ * A redirect written before git's own command word (#3990), and the command's words without it.
+ * A shell takes a redirect anywhere in a command, and mod-kit's git reader takes the first word
+ * with no dash for the git command, so with a redirect there it takes the redirect, and the
+ * command the guard would judge is not the one git runs. `lead` is how many of a git command's
+ * words come before the word that reader took for the git command: the first redirect among the
+ * words up to and including that one is taken out, with the file it names. With no `lead` the
+ * command is one whose first word is no git, and every redirect it begins with is taken out.
+ * Undefined where no redirect stands there. A redirect that stands alone (`>`, `2>>`, `<`) takes
+ * the next word for its file, and any other (`2>&1`) is whole.
+ */
+export const redirectApart = (words: readonly string[], lead?: number): { rest: string[]; redirect: string } | undefined => {
+  const span = (i: number): number => {
+    const at = /^\{\w+\}$/.test(words[i] ?? '') ? i + 1 : i
+    return at - i + (REDIRECTS.test(words[at] ?? '') ? 2 : 1)
+  }
+  if (lead === undefined) {
+    let i = 0
+    while (redirectAt(words, i)) i += span(i)
+    return i === 0 ? undefined : { rest: words.slice(i), redirect: words[0] as string }
+  }
+  const at = words.findIndex((_, i) => i > 0 && i <= lead && redirectAt(words, i))
+  return at < 0 ? undefined : { rest: [...words.slice(0, at), ...words.slice(at + span(at))], redirect: words[at] as string }
+}
+/** Why a command is held for such a redirect: read without it, the command is one the guard judges, or one it could not read. */
+export const redirectApartSaid = (redirect: string): string =>
+  `puts a redirect (${redirect}) before git's own command word, where the guard does not read one, so it did not judge the command behind it, which may move committed work`
+/** How many redirects before git's own command word the guard reads past, one at a time; a command with more is held. */
+export const REDIRECTS_APART_MAX = 4
+/** A command's words as text a shell reads back as those same words. */
+export const wordsAsText = (words: readonly string[]): string => words.map(quotedWord).join(' ')
+export const REDIRECT_APART_REMEDY = "Write the redirect after the git command's own words (git status > file), and run a merge, a rebase or any other command that moves committed work with no redirect, as its own command, and the guard reads it then."
+
+/**
+ * A command mod-kit's reader cut in two at an input descriptor copied or closed (#3990), put back
+ * together, from the commands in order and the place of the first half. The reader ends a
+ * command at the `&` of `<&`, so `git <&- merge x` comes as `git <` and `- merge x`: a command
+ * whose last word is `<`, with a descriptor's number in front or none, and then one whose first
+ * word is the descriptor (`-`, a number, a number and `-`, or a word the shell fills in). A shell
+ * takes the redirect out and runs the rest as one command, which is `words`; `redirect` is the
+ * redirect as written, `said` the command as written, and `last` the place of its last half,
+ * since what follows may be cut again. Undefined for any other pair: a `<` a command is handed
+ * as a plain word (`git grep '<'`) has no descriptor after it.
+ */
+export const cutAtDescriptor = (commands: readonly { words: readonly string[] }[], i: number): { words: string[]; redirect: string; said: string; last: number } | undefined => {
+  const cut = (k: number): boolean => {
+    const words = commands[k]?.words ?? []
+    return /^\d*<$/.test(words[words.length - 1] ?? '') && /^(?:-|\d+-?|[$`].*)$/s.test(commands[k + 1]?.words[0] ?? '')
+  }
+  let last = i
+  while (cut(last)) last++
+  if (last === i) return undefined
+  const halves = commands.slice(i, last + 1).map(c => c.words)
+  const words = halves.flatMap((w, k) => w.slice(k === 0 ? 0 : 1, k === halves.length - 1 ? w.length : w.length - 1))
+  return { words, redirect: `${halves[0]?.[halves[0].length - 1]}&`, said: halves.map(w => w.join(' ')).join('&'), last }
+}
+/** Why a command is held for such a redirect: read as the one command it is, it is one the guard judges, or one it could not read. */
+export const redirectCutSaid = (redirect: string): string =>
+  `copies or closes an input descriptor (${redirect}) among its words, where the guard's reader ends a command, so it did not judge the command as git runs it, which may move committed work`
+export const REDIRECT_CUT_REMEDY = 'Write the command with no input descriptor copied or closed among its words (leave the <& and the word after it out), and run a merge, a rebase or any other command that moves committed work with no redirect, as its own command, and the guard reads it then.'
+// Whether the word at `i` is a redirect as mod-kit gives one, a word of its own: of output or of
+// input, a descriptor copied onto another (`2>&1`), or a descriptor the shell picks (`{fd}`)
+// with its redirect in the next word.
+const redirectAt = (words: readonly string[], i: number): boolean => /^(?:\d*|&)[<>]/.test(words[i] ?? '') || (/^\{\w+\}$/.test(words[i] ?? '') && /^[<>]/.test(words[i + 1] ?? ''))
+
+/** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
+export const aliasWord = (sub: string): string => `${sub} is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work`
+/**
+ * Why a git word the guard does not know is held behind a command after which it cannot ask git
+ * about the word (#3990). git ships commands the guard's list lacks, and nothing can change what
+ * one of those means, so this says of the word only that the guard does not know it.
+ */
+export const unknownWordAfter = (sub: string, before: string, writes: boolean): string =>
+  `${sub} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command${writes ? ' and writes a file, which may be one git reads its settings from' : ''}`
+
+// The files a redirect can name that are no file on disk, so a write to one makes no settings.
+const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
+
+/**
+ * Whether a command writes a file through a redirect (#3990), from its words as mod-kit gives
+ * them: a redirect that names a file is a word of its own (`>`, `>>`, `>|`, `&>`, `&>>`, `>&`,
+ * `>>&`, `<>`, with a number in front or none) and the file is the word after it. mod-kit gives
+ * the `!` or `|` zsh takes after one as a word or a pipe of its own, and the `<` and `>` of a
+ * numbered `<>` apart, so each of those reads as one of these. One descriptor copied onto another
+ * (`2>&1`, `>&2`) is one word and writes no file. A `>` the shell was handed as a plain word
+ * (`echo '>' x`) reads the same, which holds more and passes nothing.
+ */
+export const writesThroughRedirect = (words: readonly string[]): boolean => redirectWrites(words).length > 0
+/** The word each such redirect names its file by, in the order written; undefined where no word follows the redirect. */
+export const redirectWrites = (words: readonly string[]): (string | undefined)[] => words.flatMap((w, i) => (/^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? '') ? [words[i + 1]] : []))
+
+/**
+ * Whether a word names one file the guard can place on disk from the word alone: nothing a shell
+ * fills in, works out or matches against other names (`$`, a backquote, `*`, `?`, brackets,
+ * braces, a `~` that is not the home folder, a `=` it begins with), nothing it would take for
+ * part of the command line, and only printable ASCII, since a disk can take two spellings for one
+ * name. The home folder written as `~`, `$HOME` or `${HOME}` in front is read (resolvePath).
+ */
+export const namesOneFile = (word: string): boolean => {
+  const rest = word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, '')
+  return word !== '' && !/[$`*?[\]{}()<>|!\\~]/.test(rest) && !rest.startsWith('=') && !/[^\x20-\x7e]/.test(word)
+}
+
+/**
+ * The files a command leavesGitAlone takes as only reading writes by its own words (#3990), each
+ * by the word that names it, and undefined where no word follows the option: sort told where to
+ * put what it sorted (`-o`, `--output`, or a shortening of that), uniq given a second file,
+ * which it writes, and a git command that only reads told to send what it prints to a file
+ * (`--output`, which git takes whole and with no shortening, measured with git 2.51.1). Empty
+ * for a command that writes none. Read loosely, toward more files and never fewer: a letter `o`
+ * in a group of sort's short options is taken for `-o` though an option before it in the group
+ * may take it as its value, and every word of uniq's after its first file is taken for the one
+ * it writes, a long option's value written as a word of its own among them. The number after
+ * uniq's `-f`, `-s` or `-w` is no file, and after `--` every word of uniq's is one.
+ */
+export const readerWrites = (words: readonly string[], git: { sub: string | undefined; args: readonly string[] } | undefined): (string | undefined)[] => {
+  const name = (words[0] ?? '').split('/').pop() ?? ''
+  if (name === 'git') {
+    if (git?.sub === undefined || !GIT_READS_ONLY.has(git.sub)) return []
+    return git.args.flatMap((a, i) => (a === '--output' ? [git.args[i + 1]] : a.startsWith('--output=') ? [a.slice('--output='.length)] : []))
+  }
+  // The command's words with each redirect and the word after it taken out.
+  const own = words.filter((w, i) => !REDIRECTS.test(w) && !REDIRECTS.test(words[i - 1] ?? ''))
+  const files: (string | undefined)[] = []
+  if (name === 'sort')
+    for (let i = 1; i < own.length && own[i] !== '--'; i++) {
+      const w = own[i] as string
+      const long = /^(--o[a-z]*)(?:=(.*))?$/s.exec(w)
+      const short = /^-[A-Za-z]*?o(.*)$/s.exec(w)
+      if (long && '--output'.startsWith(long[1] as string)) files.push(long[2] ?? own[i + 1])
+      else if (!w.startsWith('--') && short) files.push(short[1] === '' ? own[i + 1] : short[1])
+    }
+  if (name === 'uniq') {
+    const named: string[] = []
+    let ended = false
+    for (let i = 1; i < own.length; i++) {
+      const w = own[i] as string
+      if (ended || w === '-' || !w.startsWith('-')) named.push(w)
+      else if (w === '--') ended = true
+      else if (/^-[A-Za-z]*[fsw]$/.test(w)) i++
+    }
+    files.push(...named.slice(1))
+  }
+  return files
+}
+// A redirect as mod-kit gives one, a word of its own: of output, of input, or a here document.
+const REDIRECTS = /^(?:\d*|&)(?:>>?&?\|?|<>|<<?<?-?|<&)$/
+export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
+
+/** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
+export const RUNS_BEHIND_MAX = 6
+
 /** One file a move changes in the working tree, by its path inside the checkout: written from `from`, or taken away. */
 export type MovedFile = { rel: string; from: string } | { rel: string; removes: true }
 
@@ -5398,10 +6646,11 @@ const heldAs = (files: readonly string[], unrecorded?: string): string =>
 const AS_UNRECORDED = 'as leaving the look unchanged, but its automatic pass could not be recorded'
 
 /** What the main session reads when a look changing edit is refused: the files, and the two ways on (plan point 3). */
-export const refusal = (id: string, files: readonly string[], subjects: readonly DesignRoundSubject[], unread: readonly string[] = [], unrecorded?: string): string => {
+export const refusal = (id: string, files: readonly string[], subjects: readonly DesignRoundSubject[], given: readonly string[] = [], unrecorded?: string): string => {
   const s = named(subjects)
+  const { reasons: unread, ways } = triedFirst(given)
   return (
-    `Blocked: ${heldAs(files, unrecorded)}, and ${s} has no design round Dan has settled, nor his word to skip one. Dan decides the look, so take one of these two ways on and no other. ` +
+    `Blocked: ${heldAs(files, unrecorded)}, and ${s} has no design round Dan has settled, nor his word to skip one. ${ways.length ? `${ways.join(' ')} If it is held then too, ` : ''}Dan decides the look, so take one of these two ways on and no other. ` +
     `1. Start /design-rounds; once Dan answers ${SETTLED_YES} to its closing question, "${SETTLED_QUESTION}", asked with metadata {"source": "${SETTLED_SOURCE}", "call": "${id}", "contract": ${CONTRACT}}, look changing edits on ${s} go through. ` +
     `2. Ask Dan one AskUserQuestion, with metadata {"source": "${SKIP_SOURCE}:${id}", "onScreen": "${ON_SCREEN_HINT}", "contract": ${CONTRACT}} and the question "${SKIP_QUESTION}"; the guard words the question and its answers itself, leading with your sentence and naming the file after it, and only his own choice of ${SKIP_YES} lets look changing edits on ${s} go ahead without a round, or his ${NOT_LOOK}, when the look does not change, lets this one edit through. ` +
     unreadSaid(unread) +
@@ -5413,17 +6662,19 @@ export const refusal = (id: string, files: readonly string[], subjects: readonly
 /** What a check with no call id reads ($.tool.check): the call would be refused, and making it says how to go on. */
 export const checked = (files: readonly string[], subjects: readonly DesignRoundSubject[], unread: readonly string[] = [], unrecorded?: string): string =>
   `Blocked: ${heldAs(files, unrecorded)}, and ${named(subjects)} has no design round Dan has settled, nor his word to skip one. ` +
-  unreadSaid(unread) +
+  unreadSaid([...triedFirst(unread).ways, ...triedFirst(unread).reasons]) +
   `Making the call itself is refused with the two ways on: /design-rounds, or asking Dan "${SKIP_QUESTION}". ${ROUND_FILES}`
 
 /** What a subagent reads: refused like the main session, never asking Dan itself (plan point 2). */
 export const agentRefusal = (files: readonly string[], subjects: readonly DesignRoundSubject[], id: string, unread: readonly string[] = [], unrecorded?: string): string => {
   const sentence = 'one plain sentence saying what on screen the change alters (which control or area, on which screen), or that nothing visible changes'
+  const { reasons, ways } = triedFirst(unread)
   return (
     `Blocked: ${heldAs(files, unrecorded)}, and ${named(subjects)} has no design round Dan has settled, nor his word to skip one. A subagent never asks Dan. ` +
-    unreadSaid(unread) +
-    `Stop this change and report it to the main session as waiting on Dan, with this line word for word: "${SKIP_SOURCE}:${id}", and ${sentence}, which the main session's question to Dan leads with. ` +
+    (ways.length ? `${ways.join(' ')} If it is held then too, stop` : `${unreadSaid(reasons)}Stop`) +
+    ` this change and report it to the main session as waiting on Dan, with this line word for word: "${SKIP_SOURCE}:${id}", and ${sentence}, which the main session's question to Dan leads with. ` +
     `The main session starts /design-rounds or asks Dan "${SKIP_QUESTION}", and once he answers, the change can be made again. ` +
+    (ways.length ? unreadSaid(reasons) : '') +
     `${ROUND_FILES} ` +
     leaveIt(files)
   )
@@ -5466,15 +6717,20 @@ export const unreadableCard = (files: readonly string[]) => ({
 /**
  * Failing closed when the issue or branch cannot be told (#978: "saying so"), or, with `unfollowed`
  * (#2847), when a file the call writes could not be followed, which until #2847 was worded as the
- * issue or branch it could not tell (L11).
+ * issue or branch it could not tell (L11). With `merge`, the files are what a git merge brings in:
+ * on a detached head that is told the way on (#3932), since a throwaway worktree has no issue's
+ * branch to check out, and on a named branch the guard can tell what the default branch holds.
  */
-export const unsure = (files: readonly string[], why: string, unfollowed = false): string =>
+export const unsure = (files: readonly string[], why: string, unfollowed = false, merge = false): string =>
   unfollowed
     ? `Blocked: ${UNFOLLOWED_LEAD} ${listed(files)} (${why}), so it cannot tell whether this call changes how the screen looks. ` +
       `Name each file the command writes where the guard can read it (a full path, or after a cd it can follow, never through a variable, a pattern or a command's output; a script readable, run from a folder it can follow) and try again, or ask Dan. ${ROUND_FILES}`
     : `Blocked: ${listed(files)} changes how the screen looks, and the design round guard could not tell which issue or branch it belongs to (${why}), so it cannot tell whether Dan settled its design or skipped design rounds for it. ` +
-      `Check out the issue's branch (a detached head names none) and try again, or ask Dan. ${ROUND_FILES}`
+      `Check out the issue's branch (a detached head names none) and try again, or ask Dan. ${merge && why === DETACHED_HEAD ? MERGE_ON_A_NAMED_BRANCH : ''}${ROUND_FILES}`
 const UNFOLLOWED_LEAD = 'the design round guard could not check where this call writes'
+// mod-kit's branch reader's own words for a detached head, the one reason it gives that a named branch cures.
+const DETACHED_HEAD = 'a detached head names no branch'
+const MERGE_ON_A_NAMED_BRANCH = 'To run this merge, put the worktree on a throwaway named branch first (`git switch -c <name>`) and run the merge there, where the guard can tell what the default branch already holds. '
 
 /** Failing closed when the record of Dan's answers cannot be read: never read as no answer, nor as one. */
 export const unreadable = (files: readonly string[], subjects: readonly DesignRoundSubject[], why: string): string =>
@@ -5497,15 +6753,21 @@ export const stale = (file: string): string =>
 // #2727: the words Claude Code fails a hook in when it heard nothing back in time, a missed heartbeat
 // of its hooks worker above all (#2726), or a hook timing out, each with its time, so a path or a
 // name in the failure that merely holds the word (`/w/timeout/page.tsx`) is no timeout.
-const TIMED_OUT = /\bno answer to a heartbeat within \d+ ?ms\b|\btimed out after \d+ ?m?s\b/i
+const WORKER_RESTARTED = /\bno answer to a heartbeat within \d+ ?ms\b/i
+const TIMED_OUT = /\btimed out after \d+ ?m?s\b/i
 /**
  * Why a call the guard could not check was stopped. A failure that was a timeout says so, and that it
  * is no refusal (#2727): the same call sent again is judged as any is, where a refusal would repeat.
+ * A missed heartbeat is no timeout of this guard's: Claude Code restarts the one hooks worker every
+ * mod shares and fails every hook in flight, whichever mod's hook held it, so the words say that and
+ * never that the guard timed out (#4591).
  */
 export const cannotCheck = (why: string): string =>
-  TIMED_OUT.test(why)
-    ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
-    : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
+  WORKER_RESTARTED.test(why)
+    ? `Blocked: the design round guard could not check this call because Claude Code restarted the hooks worker every mod shares, which a slow hook in any mod can cause (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps happening, tell Dan.`
+    : TIMED_OUT.test(why)
+      ? `Blocked: the design round guard could not check this call because it timed out (${why}), so it was stopped. This is not a refusal: try the same call again; if it keeps timing out, tell Dan.`
+      : `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`
 
 /**
  * A call the guard passes on its tool and input alone, before reading anything (#2726): not the

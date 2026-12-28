@@ -25,6 +25,9 @@
 #     for this suite to pass. Controls: a copy of the real file with the pushed object's fields
 #     reversed is still found and judged the same, and the loop with its brace and guard taken out
 #     is not found.
+# Run at the opening check whenever a branch changes a file under payload/mods, which this suite
+# reads whole without naming the file changed (lib/pr-opening-check.sh, claude-config#5482).
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -235,7 +238,7 @@ console.log(JSON.stringify({
   removedFound: loopRead.removedFound,
   border: real('goal-box', 'box.ts', "border: 'success'", "border: 'warning'"),
   frame: real('scope-modes', 'away.ts', "slot: 'held', frame: { kind: 'box' }", "slot: 'held', frame: { kind: 'left-rule' }"),
-  colour: real('handoff', 'handoff.ts', "color: 'warning', bold: true }, { text: input.title }", "color: 'error', bold: true }, { text: input.title }"),
+  colour: real('handoff', 'handoff.ts', "color: 'warning', bold: true, whole: true }, { text: input.title }", "color: 'error', bold: true, whole: true }, { text: input.title }"),
 }))
 console.log(JSON.stringify({
   divider: once(each) ? drawsChange(files, 'card.ts', card, card.replace(each, `${each}    if (i > 1) lines.push({ divider: true })\n`)) : 'missing',

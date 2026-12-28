@@ -93,7 +93,7 @@ if [ ! -d "$DIR/state-snapshot-probe" ]; then
   check "the probe mod is in tests/state-snapshot-probe" "it is missing"
   finish
 fi
-cp -R "$DIR/state-snapshot-probe" "$PROBE"
+cp -RL "$DIR/state-snapshot-probe" "$PROBE"
 git -C "$WORK/repo" init -q
 PROBE_LOG="$WORK/probe.log"
 : > "$PROBE_LOG"

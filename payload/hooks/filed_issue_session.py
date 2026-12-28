@@ -227,8 +227,10 @@ def main():
     command = (data.get("tool_input") or {}).get("command") or ""
     # The group's word only, never the action's: gh_issue_scan reads `gh issue new` as the create it
     # is (lib/shell-words.py GH_ACTION_ALIASES, claude-config#2411), and every other name of the
-    # issue group holds the word issue (test-gh-write-aliases.sh holds that).
-    if "issue" not in command:
+    # issue group holds the word issue (test-gh-write-aliases.sh holds that). Asked of the
+    # command as the shells run it: a pair of braces they expand makes the word in a command
+    # that holds it nowhere (`gh {-R=o/x,iss}ue create`).
+    if not isinstance(command, str) or "issue" not in scan.written_out(command):
         return 0
     line = gate.session_line()
     if not line:

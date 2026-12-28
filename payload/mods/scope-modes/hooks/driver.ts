@@ -2,8 +2,8 @@
 //
 // The overnight driver is the scope modes mod's classic.Stop and classic.StopFailure handlers for a
 // session the sleep record names in `workers`. Everything it decides is decided here, from recorded
-// state only (#839): the driver's own counter file, this session's notes, the commits on tonight's
-// sleep/ branches, the claim sleep-queue.sh holds (#842) and the usage reading. Never from the order
+// state only (#839): the driver's own counter file, this session's notes, its own commits and
+// merges (#5787), the claim sleep-queue.sh holds (#842) and the usage reading. Never from the order
 // of its own blocks or from what the model says it did, since after a compaction the model works
 // ahead of its blocks and answers them "already complete".
 //
@@ -19,9 +19,7 @@ const MIN = 60_000
 
 /** The limits, each one place (L428). */
 export const LIMITS = {
-  /** Blocks in a row with no new commit, claim or note before the circuit breaker lets the session stop. */
   breakerBlocks: 3,
-  /** Active minutes with no new commit, claim or note before the breaker trips. */
   breakerMs: 20 * MIN,
   /** Blocks one session may take in a night, whatever else holds. */
   nightCap: 120,
@@ -91,6 +89,7 @@ export type DriverRecord = {
   restDue?: boolean
   /** The background work the rest now running waits on, as counted (#2511); null or absent for none. */
   waitingOn?: string | null
+  workSeen?: number | null
 }
 
 export type DriverReading = { state: 'none' } | { state: 'ok'; record: DriverRecord } | { state: 'unreadable'; why: string }
@@ -117,7 +116,7 @@ export const readDriver = (text: string | null, generation: string, session: str
   const nums = [r.since, r.blocks, r.idleBlocks, r.progressAt, r.waitStep, r.claimFails]
   const numOrNull = (x: unknown) => x === null || isNum(x)
   const strOrNull = (x: unknown) => x === null || typeof x === 'string'
-  if (!nums.every(isNum) || !Array.isArray(r.waits) || !numOrNull(r.resumeAt) || !numOrNull(r.weeklyAt)) {
+  if (!nums.every(isNum) || !Array.isArray(r.waits) || !numOrNull(r.resumeAt) || !numOrNull(r.weeklyAt) || !(r.workSeen === undefined || numOrNull(r.workSeen))) {
     return { state: 'unreadable', why: "the driver's counter is missing a count" }
   }
   // Each wait's two ends, and every other field, so a damaged one never reads as sound (L50).
@@ -143,13 +142,6 @@ export const waitedIn = (waits: Wait[], from: number, to: number) =>
 /** Active time between two moments: waits on a limit do not count (M2, L737). */
 export const activeMs = (waits: Wait[], from: number, to: number) => Math.max(0, to - from - waitedIn(waits, from, to))
 
-/**
- * What progress reads as now: this session's own notes that are not bookkeeping, and the work on the
- * issue it holds as `sleep-queue.sh work` reads it, the tip of its sleep/ branch and the commits made
- * in its reserved worktree, whoever made them (#1119), never another worker's claim, whose commits
- * are not its own. Either reading missing makes the whole reading null, which counts as no
- * progress (a breaker that trips on an unreadable reading stops; one that resets on it loops).
- */
 export const progressOf = (notesText: string | null, self: string, refsText: string | null): string | null => {
   if (notesText === null || refsText === null) return null
   let notes = 0
@@ -292,6 +284,8 @@ export type StopDecision =
   | { kind: 'rest'; record: DriverRecord; notes: Note[]; why: string; reload: boolean; release?: undefined }
 
 export type StopInput = {
+  workAt?: number | null
+  workUnread?: string
   now: number
   self: string
   generation: string
@@ -363,6 +357,14 @@ const mins = (ms: number) => `${Math.round(ms / MIN)} minutes`
 /** Why a worker with no goal stops at once (#1242): no goal is no work, never anything open. */
 export const NO_GOAL_WHY = 'no goal was set for this session before bed, so it does no work tonight'
 
+const CLOCK_SLACK_MS = MIN
+const wholeSecond = (ms: number) => Math.floor(ms / 1000) * 1000
+const isNewWork = (d: Pick<DriverRecord, 'progressAt' | 'workSeen'>, workAt: number | null | undefined, now: number): workAt is number =>
+  typeof workAt === 'number' && workAt !== d.workSeen && wholeSecond(workAt) >= wholeSecond(d.progressAt) && workAt <= now + CLOCK_SLACK_MS
+
+export const seesProgress = (d: Pick<DriverRecord, 'fingerprint' | 'progressAt' | 'workSeen'>, fingerprint: string | null, workAt: number | null | undefined, now: number): boolean =>
+  (fingerprint !== null && fingerprint !== d.fingerprint) || isNewWork(d, workAt, now)
+
 /**
  * One Stop of an enrolled session while the Mac sleeps. Blocks to keep it working, or lets it stop
  * with a note saying why, or lets it rest. The order is the order of what matters most: an
@@ -385,11 +387,13 @@ export const decideStop = (i: StopInput): StopDecision => {
   d.restDue = false
   d.waitingOn = null
   if (i.weekly !== null) d.weeklyAt = now
-  const progressed = i.fingerprint !== null && i.fingerprint !== d.fingerprint
+  const progressed = seesProgress(d, i.fingerprint, i.workAt, now)
   if (progressed) {
-    d.fingerprint = i.fingerprint
+    d.fingerprint = i.fingerprint ?? d.fingerprint
     d.idleBlocks = 0
-    d.progressAt = now
+    const newWork = isNewWork(d, i.workAt, now) ? i.workAt : null
+    d.progressAt = newWork === null ? now : Math.max(now, newWork)
+    if (newWork !== null) d.workSeen = newWork
   }
   const claim = i.claim.state === 'held' ? i.claim.claim : null
   const where = claim ? { repo: claim.repo, issue: claim.issue } : i.repo ? { repo: i.repo } : {}
@@ -454,7 +458,7 @@ export const decideStop = (i: StopInput): StopDecision => {
   const idleMs = activeMs(d.waits, d.progressAt, now)
   const idle = progressed ? 0 : d.idleBlocks
   if (busy === null && (idle >= LIMITS.breakerBlocks || idleMs >= LIMITS.breakerMs)) {
-    const why = `circuit breaker: ${idle >= LIMITS.breakerBlocks ? `${idle} blocks in a row` : `${mins(idleMs)} of active time`} with no new commit, claim or note`
+    const why = `circuit breaker: ${idle >= LIMITS.breakerBlocks ? `${idle} blocks in a row` : `${mins(idleMs)} of active time`} with no new commit, merge, claim or note${i.workUnread ? ` (${i.workUnread})` : ''}`
     return stop(why, endEvery(i.claim, 'failed', why), claim ? [] : [{ kind: 'failed', ...where, text: why }])
   }
 
@@ -661,8 +665,8 @@ export const REST_RESUME = 'Sleep mode: this session rested so its mods could lo
 
 /**
  * The background work still working, counted (#2511): a subagent the job watcher has seen move in
- * the last twenty minutes, a job this session kept that has not stalled, and a Monitor Claude Code
- * lists as running with the stop (#2897), named by its tool. Null for none.
+ * the last twenty minutes, a job this session kept that has not stalled, and a Monitor this session
+ * started that Claude Code lists as running with the stop (#2897, #4580), named by its tool. Null for none.
  */
 export const busyWords = (subagents: number, keptJobs: number, monitors = 0): string | null => {
   const part = (n: number, one: string) => (n > 0 ? [`${n} ${one}${n === 1 ? '' : 's'}`] : [])
@@ -707,10 +711,10 @@ export const overnightRules = (self: string, rootPath: string, goal: string) => 
     'Work it test first, open a pull request, and follow the repository\'s own merge rules.',
     // #3330: a done note ends its writer's claim (sleep-queue.sh done-noted), so the rules say so.
     `When an issue is finished, or cannot be, end the claim with \`bash ~/.claude/hooks/lib/sleep-queue.sh release ${root} <issue> ${me} done|parked|failed "<why>"\` (it writes the note for the report), then claim the next of the goal's issues. A done note you write yourself with sleep_note naming the issue ends your claim on it as done too, so a finished issue is never left held and timed.`,
-    // #1771: a question is asked before bed in a dialog, so it carries the answers Dan picks from,
-    // shown in an example (a rule an example breaks is the one copied, L270), and sleep_note
-    // refuses one with fewer than two.
-    'Write anything for Dan with sleep_note from ~/.claude/hooks/lib/sleep.sh: a question about an issue (kind question, with repo as owner/name, issue as its number, text, and options as two or three answers Dan can pick, likeliest first (Yes and No for a yes or no question); sleep_note refuses one with fewer than two), which is asked before bed next time, as in `sleep_note \'{"kind":"question","repo":"owner/name","issue":<its number>,"text":"<the question>","options":["<an answer>","<another answer>"]}\'`; a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text); a lesson (kind lesson, with the rule word for word as its text); or anything noticed (kind finding). Proposed issues and lessons are offered to Dan in the morning; never file issues, add lessons or ask him.',
+    // #1771, #4734: a question is asked before bed in a dialog, so it is a real question carrying
+    // the answers Dan picks from and the one recommended with why, shown in an example (a rule an
+    // example breaks is the one copied, L270), and sleep_note refuses one without them.
+    'Write anything for Dan with sleep_note from ~/.claude/hooks/lib/sleep.sh: a question about an issue (kind question, with repo as owner/name, issue as its number, text as the question itself ending in a question mark, options as two or three answers Dan can pick that each say what picking it does, recommended as the one you think best, word for word, and reason as one line of why; where the choice is only Dan\'s preference, preference as true in place of recommended and reason; sleep_note refuses one missing any of these), which is asked before bed next time, as in `sleep_note \'{"kind":"question","repo":"owner/name","issue":<its number>,"text":"<the question>","options":["<the answer you recommend>","<another answer>"],"recommended":"<the answer you recommend>","reason":"<why, in one line>"}\'`; information that asks nothing is a finding, never a question; a proposed issue (kind issue, with repo as owner/name, title, priority as p0 to p4, labels as a list, milestone, and text); a lesson (kind lesson, with the rule word for word as its text); or anything noticed (kind finding). The morning session files the proposed issues worth filing and offers Dan the lessons; never file issues, add lessons or ask him.',
     `When the goal is met, \`next\` prints none, or nothing more toward it can be done tonight, write \`sleep_note '{"kind":"stopped","by":"${self}","text":"<why>"}'\` and stop.`,
     'What is done is judged from commits and notes, never from what you say, so commit and note as you go.',
   ].join(' ')

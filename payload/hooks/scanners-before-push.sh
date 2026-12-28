@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # scanners-before-push.sh
 # Claude Code PreToolUse(Bash) hook.
@@ -154,7 +155,8 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   exit 2
 }
 # shellcheck source=lib/suite-arms-check.sh
-{ . "$HOOK_DIR/lib/suite-arms-check.sh" 2>/dev/null && declare -F suite_arms_deadline >/dev/null; } || {
+{ . "$HOOK_DIR/lib/suite-arms-check.sh" 2>/dev/null && declare -F suite_arms_deadline >/dev/null \
+    && declare -F suite_git_before_arm >/dev/null; } || {
   payload="$(ps_read_payload)"
   case "$payload" in *SKIP_SCANNERS_CHECK=1*) exit 0 ;; esac
   case "$payload" in *push*) ;; *) exit 0 ;; esac
@@ -165,7 +167,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 180
+ps_both_readings "$payload" 640
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -175,9 +177,18 @@ cwd="${parsed#*$'\x1f'}"
 ps_is_git_push "$cmd" || exit 0
 ps_has_override "$cmd" SKIP_SCANNERS_CHECK && exit 0
 
-# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why it is what it is is
+# THE GATE'S OWN BUDGET for the wait on its scanners (claude-config#1881); why there is one is
 # written where the wait is, further down.
-_sc_budget_default=140
+#
+# TEN MINUTES (claude-config#4359). A push refused only because its scanners were still running
+# is sent again through every gate, with nothing found either time, so the push waits for them
+# and goes through once they finish clean. The wait is a signal and never a poll, so a push whose
+# scanners finish in two seconds waits two. The suite holds this budget and the registration's
+# timeout apart.
+#
+# WHAT A LONG WAIT COSTS. A scanner that fails beside one still running is said only when the
+# slow one finishes or the budget ends, so up to ten minutes after it failed.
+_sc_budget_default=600
 _sc_budget="${SCANNERS_BUDGET_SECONDS:-$_sc_budget_default}"
 if _wn_got="$(whole_above_zero "$_sc_budget")"; then _sc_budget="$_wn_got"; else
   # Unreadable is the default, never zero (which would refuse every push) and never no budget
@@ -206,18 +217,18 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 180 seconds (the registration), and its clock starts
+# WHERE IT STOPS. Claude Code's limit is 640 seconds (the registration), and its clock starts
 # before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
 # input is prepared and the shell spawned), while this gate's clock starts at its first line. So
 # the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
-# 160: the 20 seconds left of Claude Code's 180 are for whatever happened before the clock started,
+# 620: the 20 seconds left of Claude Code's 640 are for whatever happened before the clock started,
 # which the stop measures and says (its clock started N seconds after its process did), and for the
 # stop itself: on 2026-11-20, at a load average of about 70, the suite's case for this returned in 4
 # seconds against a stop at 4, and in 7 with its start held 3, so the stop costs under a second. The
 # suite fails if the cap ever reaches the declared timeout.
 #
 # A push it could not finish scanning stays refused: the stop exits 2, and passes nothing on.
-_sc_stop_cap=160
+_sc_stop_cap=620
 _sc_stop_grace=20
 # A test may shorten the grace, never lengthen it, and only under the hooks' test marker
 # (claude-config#2231): ending sooner can only refuse a push that would have been scanned.
@@ -244,13 +255,22 @@ _sc_etime_seconds(){
   else printf '%s' $(( 10#$d * 86400 + 10#$a * 60 + 10#$b )); fi
 }
 
+# What the run had said about the runs without a key it stopped or could not record (claude-config
+# #4809), from the file it keeps in the supervisor's folder, with builtins.
+_sc_stop_keyless_said(){   # $1 = the supervisor's folder
+  local l
+  [ -s "$1/keyless-said" ] || return 0
+  while IFS= read -r l; do echo "$l"; done < "$1/keyless-said"
+  echo ""
+}
+
 # The refusal at the stop, from builtins only.
 _sc_stop_refuse(){   # $1 = the supervisor's folder
   local phase="" before="" etime="" age lag
   read -r phase < "$1/phase" 2>/dev/null
   {
-    echo "PUSH BLOCKED: the whole tree scanners gate stopped itself after ${_sc_stop_at} seconds, before Claude Code's"
-    echo "own limit for it, so this push was not scanned and has not gone out."
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners gate stopped itself after ${_sc_stop_at}"
+    echo "seconds, before Claude Code's own limit for it, so this push was not scanned and has not gone out."
     echo ""
     echo "When it stopped it was ${phase:-starting its run}."
     if [ -f "$1/age" ] && { read -r before; read -r etime; } < "$1/age" 2>/dev/null \
@@ -272,6 +292,7 @@ _sc_stop_refuse(){   # $1 = the supervisor's folder
       echo "push of the same tree counts its result rather than starting it again."
     fi
     echo ""
+    _sc_stop_keyless_said "$1"
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -299,6 +320,7 @@ _sc_stop_refuse_no_code(){   # $1 = what bash gave for the run  $2 = the supervi
       echo "later push could count their result, so the next push starts them again."
     fi
     echo ""
+    _sc_stop_keyless_said "$2"
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
     if [ -s "$2/err" ]; then
@@ -417,9 +439,23 @@ _sc_supervise(){
   # there is none yet, the run's own pid (_sc_kill_run), and waits on the run and then on the
   # timer, each already killed. The signal is never put back to its default, under which one
   # already on its way would end this process before it had refused.
-  perl -e 'my ($end, $pid) = @ARGV; my $d = $end - time; sleep $d if $d > 0;
-    while (getppid() == $pid && kill("USR1", $pid)) { sleep 1 }' \
-    "$(( _sc_t0 + _sc_stop_at ))" "$$" </dev/null >/dev/null 2>&1 &
+  #
+  # A GATE KILLED OUTRIGHT stops nothing itself, and its run would go on to the end of its budget
+  # holding this Mac's turn at the scan, which is taken in the run's name, with nothing left to
+  # hear its answer (claude-config#4359). So the timer looks for this process four times a second
+  # while it waits, and once this process is no longer its parent it kills the run as
+  # _sc_kill_run does and ends itself. It signals the run's group only while the run's pid still
+  # leads one, and the pid alone only while that is still in this process's own group, where the
+  # run is until it has made its own, so a number that has gone to another process is neither. A
+  # scanner left running is in a session of its own and goes on, as at the stop.
+  perl -e 'my ($end, $pid, $run) = @ARGV;
+    sub gate_gone { return 0 if getppid() == $pid;
+      my $g = getpgrp($run);
+      if ($g == $run) { kill("-KILL", $run) } elsif ($g == getpgrp(0)) { kill("KILL", $run) }
+      exit 0 }
+    while (time < $end) { gate_gone(); select(undef, undef, undef, 0.25) }
+    while (1) { gate_gone(); last unless kill("USR1", $pid); sleep 1 }' \
+    "$(( _sc_t0 + _sc_stop_at ))" "$$" "$body" </dev/null >/dev/null 2>&1 &
   timer=$!
   _sc_sup_says "waiting for its run to finish"
   # Standard error closed on each wait, because bash reports a job it reaps after a kill ("Killed:
@@ -500,6 +536,14 @@ export SCANNERS_GATE_RUNNING=1
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+# The folder the command runs in, kept for the one reader below that resolves what a git add names.
+run_dir="$PWD"
+# Everything else below is read from the top of the repository, the marker first: looked for in a
+# subfolder the push was typed in, it is not there, and the whole gate stood down with nothing said
+# (claude-config#4050).
+repo_dir="$(git rev-parse --show-toplevel 2>/dev/null)" || repo_dir=""
+[ -n "$repo_dir" ] || hook_allow_notice "scanners-before-push: skipped. git could not name the top of the repository holding $run_dir, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
+cd "$repo_dir" 2>/dev/null || hook_allow_notice "scanners-before-push: skipped. $repo_dir, the top of the repository holding $run_dir, could not be entered, so whether this is the repository whose scanners run before a push could not be told, and nothing was scanned."
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0
@@ -651,8 +695,9 @@ _sc_take_turn(){
     _sc_phase "waiting its turn behind another push's scan: pid ${hpid:-?}, a push from $hlabel, scanning for $(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
     if _sc_budget_spent; then
       {
-        echo "PUSH BLOCKED: this push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan on this Mac, and"
-        echo "the gate's time ran out before that turn came, so this push was not scanned and has not gone out."
+        echo "PUSH BLOCKED: out of time, and not a finding. This push waited $(turn_dur $(( t - t0 ))) for its turn behind another push's scan"
+        echo "on this Mac, and the gate's time ran out before that turn came, so this push was not scanned and has"
+        echo "not gone out."
         echo ""
         printf 'The scan it waited behind: pid %s, a push from %s, scanning for %s' "${hpid:-?}" "$hlabel" "$(turn_dur $(( t - ${TURN_HEAD_SINCE:-$t} )))"
         if [ "$ahead" -eq 1 ]; then printf ', and 1 other push is waiting ahead of this one'
@@ -732,6 +777,12 @@ esac
 # git failed (pc_resolve 3, #2349), which once read as a push carrying nothing and let an unarmed
 # suite through.
 _sc_phase "reading which files this push changes, and whether each test suite among them arms its own deadline"
+# pc_resolve reads the paths a git add names where the shell stands, and they are written from the
+# folder the command runs in. It moves to the top itself before it returns.
+cd "$run_dir" 2>/dev/null || {
+  echo "PUSH BLOCKED: this gate could not go back to $run_dir, the folder this push was typed in, so the files the push carries were not listed and whether its test suites arm their own deadline was not judged. Nothing here is a finding about your change. Push again from a folder that still exists." >&2
+  exit 2
+}
 pc_resolve "$cmd"; _sc_pc_rc=$?
 if [ "$_sc_pc_rc" -eq 3 ]; then
   {
@@ -752,7 +803,7 @@ $PC_FILES
 EOF
 fi
 if [ -n "$_sc_new_suites" ]; then
-  _sc_unarmed=""; _sc_unread=""
+  _sc_unarmed=""; _sc_unread=""; _sc_git_early=""
   _sc_tree="$(pc_push_tree)"
   _sc_blob="$(mktemp "${TMPDIR:-/tmp}/scanners-suite.XXXXXXXX" 2>/dev/null)" || _sc_blob=""
   while IFS= read -r _f; do
@@ -767,11 +818,20 @@ if [ -n "$_sc_new_suites" ]; then
       1) _sc_unarmed="$_sc_unarmed  $_f"$'\n' ;;
       *) _sc_unread="$_sc_unread  $_f"$'\n' ;;
     esac
+    # And whether it runs git before it arms, the same library's answer the full suite asks
+    # (claude-config#5058). A suite already refused as unarmed is named once, there.
+    [ "$_sc_arm_rc" -eq 0 ] || continue
+    _sc_git_line="$(suite_git_before_arm "$_sc_blob")"
+    case $? in
+      0) _sc_git_early="$_sc_git_early  $_f line $_sc_git_line"$'\n' ;;
+      1) ;;
+      *) _sc_unread="$_sc_unread  $_f"$'\n' ;;
+    esac
   done <<EOF
 $_sc_new_suites
 EOF
   [ -n "$_sc_blob" ] && rm -f "$_sc_blob"
-  if [ -n "$_sc_unarmed" ] || [ -n "$_sc_unread" ]; then
+  if [ -n "$_sc_unarmed" ] || [ -n "$_sc_git_early" ] || [ -n "$_sc_unread" ]; then
     {
       if [ -n "$_sc_unarmed" ]; then
         echo "PUSH BLOCKED: test suites this push adds or changes $SUITE_ARMS_WHY (claude-config#465, #2330):"
@@ -781,8 +841,15 @@ EOF
         echo "to run when it is missing, then call suite_deadline_arm || exit \$?. test-suite-deadline.sh"
         echo "refuses the same suites in the full suite."
       fi
-      if [ -n "$_sc_unread" ]; then
+      if [ -n "$_sc_git_early" ]; then
         [ -n "$_sc_unarmed" ] && echo ""
+        echo "PUSH BLOCKED: test suites this push adds or changes $SUITE_GIT_BEFORE_ARM_WHY (claude-config#5058):"
+        printf '%s' "$_sc_git_early"
+        echo ""
+        echo "Move the arm above that line. test-suite-deadline.sh refuses the same suites in the full suite."
+      fi
+      if [ -n "$_sc_unread" ]; then
+        [ -n "$_sc_unarmed$_sc_git_early" ] && echo ""
         echo "PUSH BLOCKED: these test suites this push adds or changes could not be read from the tree it"
         echo "delivers, so whether they arm their own deadline was not judged (claude-config#2330):"
         printf '%s' "$_sc_unread"
@@ -934,15 +1001,34 @@ PROGS
   return 1
 }
 
+# A SUITE TOO SLOW FOR EVERY PUSH runs at the opening check only (claude-config#5161). It says so on
+# a line that begins with the mark, `OPENING_CHECK_ONLY="<its reason>"`, and is then never run here,
+# whatever else it reads: it is listed as `AT-OPENING <path>`, which lib/pr-opening-check.sh runs
+# before a pull request opens. A guard that adds under 10 seconds at the median, timed alone, runs
+# at every push; a slower one carries the mark (the 10 is a setting, not a measurement).
+# The mark is found by its own line, never a list kept by hand (L96), and a mark with no
+# reason is no mark. It is read from each suite's WHOLE TEXT, by one grep over every suite: a line
+# that begins with it cannot be a comment, and a line of a heredoc that begins with it counts like
+# any other, since this gate reads lines and not shell. That leans toward the opening check, which
+# costs nothing unseen: a suite so marked is still run before the pull request opens, and the floor
+# has to name it `AT-OPENING`, so where it runs is written in the change that put it there.
+_SC_OPENING_MARK='^[[:space:]]*OPENING_CHECK_ONLY=["'\'']?[^"'\''[:space:]]'
+_sc_opening_marked="$(printf '%s\n' "$suites" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -a -l -E "$_SC_OPENING_MARK" 2>/dev/null)" || true
+
 scanners=""
 walkers=""
+openers=""
 while IFS= read -r s; do
   [ -n "$s" ] || continue
   [ -f "$s" ] || continue
-  if _sc_lists_repo "$s"; then _sc_kind=scan
-  elif _sc_walks_checkout "$s"; then _sc_kind=walk
-  else continue
-  fi
+  case $'\n'"$_sc_opening_marked"$'\n' in
+    *$'\n'"$s"$'\n'*) _sc_kind=opening ;;
+    *)
+      if _sc_lists_repo "$s"; then _sc_kind=scan
+      elif _sc_walks_checkout "$s"; then _sc_kind=walk
+      else continue
+      fi ;;
+  esac
   # A suite that DRIVES this gate is not a subject of it. It matches the marker because its
   # fixtures have to contain one, and running it re-enters this gate once per fixture. Recognised
   # by the fact that it names this file, so a second suite written to test this gate later is
@@ -954,13 +1040,18 @@ while IFS= read -r s; do
   # the day a comment about this file was added there (claude-config#522).
   _code="$(_sc_code_lines "$s")"
   case "$_code" in *"$(basename "${BASH_SOURCE[0]}")"*) continue ;; esac
-  if [ "$_sc_kind" = scan ]; then scanners="$scanners$s"$'\n'; else walkers="$walkers$s"$'\n'; fi
+  case "$_sc_kind" in
+    scan) scanners="$scanners$s"$'\n' ;;
+    walk) walkers="$walkers$s"$'\n' ;;
+    *) openers="$openers$s"$'\n' ;;
+  esac
 done <<EOF
 $suites
 EOF
 
 scanners="${scanners%$'\n'}"
 walkers="${walkers%$'\n'}"
+openers="${openers%$'\n'}"
 if [ -z "$scanners" ]; then
   hook_allow_notice "scanners-before-push: found no scanner in this repository, which has the marker, so nothing was scanned before this push. That is not a clean run, it is an unmeasured one."
 fi
@@ -988,20 +1079,60 @@ _sc_by_section(){   # $1 = a suite -> 0 when its code reads SECTION_ONLY
 
 # What it WOULD run, without running any of it. This used to be answered after every scanner had
 # already run, so asking what the gate covers cost what the gate costs (L102).
+_sc_floor_file="$repo_dir/.claude/scanners-floor.txt"
+# WHAT THE FLOOR COMES TO AGAINST THE LISTING (claude-config#5161), said and never enforced here.
+# The floor names a suite as the listing prints it: a bare path for one every push runs, whole or
+# by section, and the listing's own line for a walker or a suite run at the opening check. So the
+# two are compared as the listing's lines, never as the suites chosen: a scanner run by section
+# with no scanning section is chosen, has no line and runs nothing, and the floor leaves it out.
+# This is the one comparison of the two there is. lib/pr-opening-check.sh asks for it on a clone of
+# the head before a pull request opens, and test-scanners-before-push.sh asks for it over the real
+# repository in CI, each with its listing in one call, so both read the same lines. What each does
+# with them is its own: both fail on a difference and on FLOOR-NOT-JUDGED, the row also holds the
+# count to a minimum it sets itself, and only the row judges a head whose opening check never
+# asked. A walker or an opening check suite the floor names bare comes out on both sides, which is
+# how the form is held (#3183).
+_sc_floor_against(){   # $1 = the listing, $2 = the floor file -> one FLOOR-EQUAL or FLOOR-NOT-JUDGED line, or a line for each difference
+  local listed named l
+  [ -f "$2" ] || { printf 'FLOOR-NOT-JUDGED this repository has no .claude/scanners-floor.txt\n'; return 0; }
+  named="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' "$2" 2>/dev/null | LC_ALL=C sort -u)"
+  [ -n "$named" ] || { printf 'FLOOR-NOT-JUDGED .claude/scanners-floor.txt names no suite\n'; return 0; }
+  listed="$(awk '$1 == "SUITE" || $1 == "SECTION" { print $2 } $1 == "WHEN-A-SUITE-CHANGES" || $1 == "AT-OPENING" { print $1 " " $2 }' <<< "$1" | LC_ALL=C sort -u)"
+  if [ "$listed" = "$named" ]; then
+    printf 'FLOOR-EQUAL %s\n' "$(grep -c . <<< "$listed")"
+    return 0
+  fi
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    case $'\n'"$named"$'\n' in *$'\n'"$l"$'\n'*) ;; *) printf 'FLOOR-UNNAMED %s\n' "$l" ;; esac
+  done <<< "$listed"
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    case $'\n'"$listed"$'\n' in *$'\n'"$l"$'\n'*) ;; *) printf 'FLOOR-UNSELECTED %s\n' "$l" ;; esac
+  done <<< "$named"
+}
 if [ "${SCANNERS_LIST:-}" = "1" ]; then
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    if _sc_by_section "$s"; then
-      scanning_sections "$s" | sed "s|^|SECTION $s |"
-    else
-      printf 'SUITE %s\n' "$s"
-    fi
-  done <<LIST
+  _sc_listing="$(
+    while IFS= read -r s; do
+      [ -n "$s" ] || continue
+      if _sc_by_section "$s"; then
+        scanning_sections "$s" | sed "s|^|SECTION $s |"
+      else
+        printf 'SUITE %s\n' "$s"
+      fi
+    done <<LIST
 $scanners
 LIST
-  # The walkers, whether or not this push changes a suite, so the listing shows the whole of what
-  # the gate can run; on a line of their own, since only a push changing a suite runs them.
-  [ -n "$walkers" ] && printf '%s\n' "$walkers" | sed 's|^|WHEN-A-SUITE-CHANGES |'
+    # The walkers, whether or not this push changes a suite, so the listing shows the whole of what
+    # the gate can run; on a line of their own, since only a push changing a suite runs them.
+    [ -n "$walkers" ] && printf '%s\n' "$walkers" | sed 's|^|WHEN-A-SUITE-CHANGES |'
+    # The suites a push never runs and the opening check does (claude-config#5161).
+    [ -n "$openers" ] && printf '%s\n' "$openers" | sed 's|^|AT-OPENING |'
+  )"
+  [ -z "$_sc_listing" ] || printf '%s\n' "$_sc_listing"
+  # Only when asked, after the listing: a gate older than this answers the same call with its
+  # listing alone, and a reader that finds no FLOOR- line knows the floor was not judged.
+  [ "${SCANNERS_FLOOR:-}" != "1" ] || _sc_floor_against "$_sc_listing" "$_sc_floor_file"
   exit 0
 fi
 
@@ -1022,8 +1153,9 @@ fi
 # list the suites themselves, one path per line as the selection prints them (a line ending in .sh),
 # and then every one listed must be selected, and one that is not is named. A suite selected and not
 # listed never blocks (adding a scanner never fails a push); the repository's own suite holds the
-# list equal to the selection, so it cannot drift low again. A file holding only a number is read as
-# the count it always was.
+# list equal to the selection, so it cannot drift low again, and since claude-config#5161 the
+# opening check holds it equal before a pull request opens, both by _sc_floor_against above. A file
+# holding only a number is read as the count it always was.
 #
 # The walkers are held to it too (claude-config#3183): one that stops being recognised drops out of
 # what a push changing a suite runs as silently as a scanner drops out of every push. Each is named
@@ -1033,14 +1165,16 @@ fi
 # not select and blocks every push until the sync installs this one (seen 2026-11-18 on the push of
 # this change), while its awk reads `WHEN-A-SUITE-CHANGES` as the first field and passes the line by.
 _sc_selected="$(printf '%s\n' "$scanners" | grep -c . || true)"
-_sc_floor_file="$repo_dir/.claude/scanners-floor.txt"
 _sc_floor=""
 _sc_floor_note=""
 _sc_named=""
 _sc_named_walkers=""
 [ -f "$_sc_floor_file" ] && _sc_named="$(awk '/^[[:space:]]*#/ { next } $1 ~ /[.]sh$/ { print $1 }' "$_sc_floor_file" 2>/dev/null)"
 [ -f "$_sc_floor_file" ] && _sc_named_walkers="$(awk '/^[[:space:]]*#/ { next } $1 == "WHEN-A-SUITE-CHANGES" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
-if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ]; then
+# The suites run at the opening check only (claude-config#5161), named in the listing's form too.
+_sc_named_openers=""
+[ -f "$_sc_floor_file" ] && _sc_named_openers="$(awk '/^[[:space:]]*#/ { next } $1 == "AT-OPENING" && $2 ~ /[.]sh$/ { print $2 }' "$_sc_floor_file" 2>/dev/null)"
+if [ -n "$_sc_named" ] || [ -n "$_sc_named_walkers" ] || [ -n "$_sc_named_openers" ]; then
   _sc_dropped=""
   while IFS= read -r _n; do
     [ -n "$_n" ] || continue
@@ -1054,6 +1188,12 @@ NAMED
     case $'\n'"$walkers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run when a push changes a suite)"$'\n' ;; esac
   done <<NAMED
 $_sc_named_walkers
+NAMED
+  while IFS= read -r _n; do
+    [ -n "$_n" ] || continue
+    case $'\n'"$openers"$'\n' in *$'\n'"$_n"$'\n'*) ;; *) _sc_dropped="$_sc_dropped$_n (run at the opening check)"$'\n' ;; esac
+  done <<NAMED
+$_sc_named_openers
 NAMED
   if [ -n "$_sc_dropped" ]; then
     {
@@ -1069,6 +1209,8 @@ NAMED
       echo "its own code runs lib/checkout-root.sh to find its checkout and walks it (os.walk, rglob, or"
       echo "a find that prunes .git), itself or through a program beside it that its code names. The"
       echo "helper's name inside text the suite hands to something else is not a run (#3662)."
+      echo "One run at the opening check has a line that begins with OPENING_CHECK_ONLY= and its"
+      echo "reason, and loses that place without it (#5161)."
       echo ""
       echo "If one was removed on purpose, take its line out of $_sc_floor_file in the same change."
       echo "If main has stopped selecting it since this branch was cut, bring main into this branch,"
@@ -1078,7 +1220,7 @@ NAMED
     } >&2
     exit 2
   fi
-  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" | grep -c .) named suites this repository records"
+  _sc_floor_note=", meeting the floor of $(printf '%s\n' "$_sc_named" "$_sc_named_walkers" "$_sc_named_openers" | grep -c .) named suites this repository records"
 elif [ -f "$_sc_floor_file" ]; then
   # The first line that is neither blank nor a comment, so the file can say what the number is for.
   _sc_floor="$(awk '/^[[:space:]]*#/ { next } NF { print $1; exit }' "$_sc_floor_file" 2>/dev/null)"
@@ -1124,7 +1266,7 @@ fi
 # reaches the line below that removes it, leaves nothing behind (claude-config#3357).
 _sc_work="$(mktemp -d "${_sc_work_parent:-${TMPDIR:-/tmp}}/scanners-before-push.XXXXXXXX")" || exit 0
 # The turn at the scan is given back on the same way out (claude-config#3536).
-trap '_sc_turn_leave; rm -rf "$_sc_work"' EXIT
+trap '_sc_turn_leave; rm -rf "$_sc_work"; [ -z "${_sc_unkeyed_rec:-}" ] || rm -f "$_sc_unkeyed_rec"' EXIT
 _sc_n=0
 
 # SKIPPING A SCANNER WHOSE INPUTS HAVE NOT CHANGED (claude-config#531). Measured 2026-09-21: the
@@ -1379,6 +1521,94 @@ _sc_run_stop(){   # $1 = a run's folder
   kill -KILL -- "-$p" 2>/dev/null
   return 0
 }
+# EVERY SCANNER THIS GATE STARTS HAS A RUN KEY (claude-config#4809). A run with a key for what it
+# reads is kept in the state folder under that key, where the next push finds it. A run without one
+# is this gate run's own to stop, at the budget or at the hard stop, and a gate killed outright stops
+# neither: its timer ends its run, but each scanner leads a session of its own and went on, beside
+# every later push's scanners, adding to the load that had the gate killed. So each one is recorded
+# in the state folder too, under a run key naming this gate run: its pid and start time, then each
+# run's folder, written before that run starts so a kill between the two leaves none unrecorded. The
+# record goes on the way out with the work folder (the EXIT trap), and the next push stops the runs
+# under the record of a gate run that has gone (_sc_reap_unkeyed) before it starts any of its own.
+_sc_unkeyed_dir="$_sc_state_dir/unkeyed"
+_sc_unkeyed_rec=""
+_sc_reaped_note=""
+_sc_unrecorded=0
+# A run that could not be recorded is still started, since a missing record must not refuse the
+# push, and every way out that speaks says so (_sc_keyless_said).
+_sc_unkeyed_note(){   # $1 = the folder of a run without a key, before the run is started
+  local startc=""
+  if [ -z "$_sc_unkeyed_rec" ]; then
+    mkdir -p "$_sc_unkeyed_dir" 2>/dev/null
+    # The start in merge-turn.sh's fixed form, which turn_alive reads back. Without that library a
+    # record names the pid alone, and turn_alive then judges it by the pid.
+    command -v turn_proc_start >/dev/null 2>&1 && startc="$(turn_proc_start "$$" c)"
+    if printf 'owner %s\nstartc %s\n' "$$" "$startc" > "$_sc_unkeyed_dir/$$.${_sc_work##*/}" 2>/dev/null; then
+      _sc_unkeyed_rec="$_sc_unkeyed_dir/$$.${_sc_work##*/}"
+    fi
+  fi
+  if [ -z "$_sc_unkeyed_rec" ] || ! printf 'run %s\n' "$1" >> "$_sc_unkeyed_rec" 2>/dev/null; then
+    _sc_unrecorded=$(( _sc_unrecorded + 1 ))
+    _sc_keyless_tell
+  fi
+  return 0
+}
+# What this run says about the runs without a key it stopped or could not record, on every way out
+# that speaks. Kept in the supervisor's folder too, where its refusal at the hard stop reads it.
+_sc_keyless_said(){
+  [ -z "$_sc_reaped_note" ] || printf '%s\n' "$_sc_reaped_note"
+  [ "$_sc_unrecorded" -eq 0 ] || printf 'scanners-before-push: %s scanner run(s) without a key could not be recorded in %s, so a gate killed before it stopped them would leave them running, and no later push would stop them (claude-config#4809).\n' "$_sc_unrecorded" "$_sc_unkeyed_dir"
+  return 0
+}
+_sc_keyless_tell(){
+  [ -n "${_sc_work_parent:-}" ] || return 0
+  _sc_keyless_said > "$_sc_work_parent/keyless-said" 2>/dev/null
+  return 0
+}
+_sc_keyless_block(){   # the same as a paragraph of a refusal, or nothing
+  local s
+  s="$(_sc_keyless_said)"
+  [ -n "$s" ] || return 0
+  printf '%s\n\n' "$s"
+}
+# A gate run is judged gone only on evidence (turn_alive: no such process, or its pid now running
+# with another start time), so the runs of a gate still going are never touched. Each run is stopped
+# by its recorded pid's group, and only while that pid is still the run (_sc_run_stop); one that has
+# written its exit code has finished, and its pid may be another process's, so it is left. Without
+# merge-turn.sh nothing can judge a gate run gone, so nothing is stopped and every record is kept.
+_sc_reap_unkeyed(){
+  local rec key val owner startc runs rd n=0
+  command -v turn_alive >/dev/null 2>&1 || return 0
+  for rec in "$_sc_unkeyed_dir"/*; do
+    [ -f "$rec" ] || continue
+    [ "$rec" = "$_sc_unkeyed_rec" ] && continue
+    owner=""; startc=""; runs=""
+    while read -r key val; do
+      case "$key" in
+        owner) owner="$val" ;;
+        startc) startc="$val" ;;
+        run) runs="$runs$val"$'\n' ;;
+      esac
+    done < "$rec"
+    case "$owner" in ''|*[!0-9]*) continue ;; esac
+    turn_alive "$owner" "" "$startc" && continue
+    while IFS= read -r rd; do
+      [ -n "$rd" ] || continue
+      [ -f "$rd/rc" ] && continue
+      _sc_run_alive "$rd" || continue
+      _sc_run_stop "$rd"
+      n=$(( n + 1 ))
+    done <<RUNS
+$runs
+RUNS
+    rm -f "$rec"
+  done
+  if [ "$n" -gt 0 ]; then
+    _sc_reaped_note="scanners-before-push: stopped $n scanner(s) an earlier push had started without a key and left running when it was killed, before starting this push's own (claude-config#4809)."
+    _sc_keyless_tell
+  fi
+  return 0
+}
 _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it cannot be read
   perl -e 'my @s = stat(shift) or exit 1; print time - $s[9]' "$1" 2>/dev/null
 }
@@ -1390,8 +1620,61 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 # over. It is held only while the runs are looked at and one is started, which is milliseconds, so
 # five seconds is a deadline nobody waits out unless something is wrong, and then this push refuses
 # rather than starting a second copy.
+#
+# The deadline can be set by a test (L524), so a suite whose cases each wait it out does not spend
+# five seconds on every one. Like the poll delay above it is honored only under the hooks' test
+# marker, which no real push carries, so a real push always waits five seconds. And it is honored
+# only as one, two, three or four seconds: a shorter wait can only refuse a push sooner, while a
+# longer one could carry a push past a lock that five seconds stops it at. The refusals say the
+# seconds that were waited.
+_sc_pidlock_wait=5
+if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+  case "${SCANNERS_PIDLOCK_WAIT_SECONDS:-}" in
+    [1-4]) _sc_pidlock_wait="$SCANNERS_PIDLOCK_WAIT_SECONDS" ;;
+  esac
+fi
+_sc_pidlock_waited(){ if [ "$_sc_pidlock_wait" = 1 ]; then printf '1 second'; else printf '%s seconds' "$_sc_pidlock_wait"; fi; }
 _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
-  take_pid_lock "$1" 5
+  take_pid_lock "$1" "$_sc_pidlock_wait"
+}
+# What a refusal adds when the take failed and no push was seen holding the lock, so that such a
+# lock is never said to be another push's (claude-config#3601): what was found, and the step that
+# frees it. Nothing when the holder was seen running. Only this gate takes these locks, so the step
+# for a holder that could not be read asks whether the process is one. The lock is only read here,
+# never removed: which pushes are refused does not depend on these words.
+_sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed on it
+  local holder alive=0
+  if [ -n "${PID_LOCK_UNREAD:-}" ]; then
+    printf '%s To free it, %s' \
+      "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "$(pid_lock_remove_words "$1")")"
+    return 0
+  fi
+  # ONE look, the library's: asked as two, a lock its holder let go of between them reads as empty,
+  # and the words below would be said of a lock the next push then holds. A missing lock and
+  # anything else are not an empty file.
+  if pid_lock_is_empty_file "$1"; then
+    # lib/pid-lock.sh links the lock from a file that already holds the taker's number, so a push
+    # is never between making its lock and writing into it.
+    printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %q' "$1"
+    return 0
+  fi
+  # Anything that is no file is not read for a holder.
+  holder=""
+  [ ! -f "$1" ] || holder="$(cat "$1" 2>/dev/null || true)"
+  case "$holder" in
+    ''|*[!0-9]*)
+      # The look above does not follow a symbolic link and the read does, so a link with no number
+      # behind it is neither an empty file nor a lock anybody was seen holding. No push makes one:
+      # lib/pid-lock.sh makes its lock as a file. rm removes a link and never what it points to.
+      [ ! -L "$1" ] || printf 'It is a symbolic link with no process number behind it, which no push makes: a push'"'"'s lock is a file that holds its process number. So no push holds it. Removing a link removes the link alone, never what it points to. Remove it with  rm %q' "$1"
+      return 0 ;;
+  esac
+  pid_running "$holder" || alive=$?
+  if [ "$alive" -eq 1 ] && [ -d "$1.break" ]; then
+    printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %q.break' \
+      "$holder" "$1" "$1"
+  fi
+  return 0
 }
 
 # Starts the run for an index, in its folder, and waits on it. Called with the slot's lock held.
@@ -1404,6 +1687,7 @@ _sc_launch(){        # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$_sc_key" > "$rd/input"
   printf '%s' "$_sc_checkout" > "$rd/checkout"
   date +%s > "$rd/started"
+  [ -n "$_sc_detach" ] || _sc_unkeyed_note "$rd"
   perl -e "$_SC_LAUNCHER" "$_SC_RUN" "$rd" "$s" "$sec" "$2" "$(cat "$_sc_work/$1.last")" </dev/null >/dev/null 2>&1
   _sc_watch "$1"
 }
@@ -1449,9 +1733,11 @@ _sc_claim(){   # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$rd" > "$_sc_work/$1.dir"
   lock="$_sc_runs/$slot-pidlock"
   if ! _sc_lock "$lock"; then
-    # Another push is deciding about this very scanner right now. Nothing is started, so there is
-    # never a second copy, and the scanner is reported as not finished, which refuses this push.
-    : > "$_sc_work/$1.busy"
+    # Another push is deciding about this very scanner right now, or the lock could not be taken
+    # for another reason. Nothing is started, so there is never a second copy, and the scanner is
+    # reported as not finished, which refuses this push. The mark holds what to say when no push
+    # was seen holding the lock.
+    _sc_lock_unread_words "$lock" > "$_sc_work/$1.busy"
     return 0
   fi
   for other in "$_sc_runs/$slot".*; do
@@ -1487,7 +1773,7 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
     || : > "$_sc_work/$1.lockline"
   if [ -z "$_sc_detach" ]; then _sc_launch "$1" "$2"; return 0; fi
   lock="$_sc_runs/$(_sc_slot "$1")-pidlock"
-  _sc_lock "$lock" || { : > "$_sc_work/$1.busy"; return 0; }
+  _sc_lock "$lock" || { _sc_lock_unread_words "$lock" > "$_sc_work/$1.busy"; return 0; }
   _sc_launch "$1" "$2"
   rm -f "$lock"
 }
@@ -1502,8 +1788,8 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
 #
 # So the gate stops ITSELF first, at a budget below the declared timeout, stops waiting, and refuses
 # the push saying its scanners have not finished. Those still running are left running in the
-# background (above, where runs are started) and counted by the next push of the same input. 140
-# seconds by default (150 until claude-config#3357); the suite fails if this default ever reaches
+# background (above, where runs are started) and counted by the next push of the same input. 600
+# seconds by default (see _sc_budget_default); the suite fails if this default ever reaches
 # the declared timeout. The registration also carries onFailure "block", so a gate that overruns
 # even its own budget is a blocked push, never a passed one; but Claude Code then says only "timed
 # out", which on 2026-11-20 is all four refused pushes said. So this budget bounds the WAIT, and the
@@ -1626,6 +1912,8 @@ $walkers
 EOF
 fi
 
+_sc_phase "stopping any scanners an earlier push started without a key and left running when it was killed"
+_sc_reap_unkeyed
 _sc_phase "deciding about each scanner's run, which waits up to 5 seconds for each scanner another push is deciding about at the same moment"
 _sc_i=1
 while [ "$_sc_i" -le "$_sc_n" ]; do
@@ -1647,7 +1935,7 @@ _sc_wait_bounded 2>/dev/null
 #
 # The deadline is counted in ATTEMPTS, so an injected sleep (SCANNERS_SLEEP, for the tests) cannot
 # turn it into a spin (L524, L704). 90 seconds by default, a setting: the bound that matters is the
-# gate's own budget, 140 seconds (150 until #3357, see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
+# gate's own budget, 600 seconds (see _sc_budget_default) (#1881), which the wait is spent out of and stops at, and a run
 # of every scanner was measured at 15 to 18 seconds on 2026-09-21, so a wait of 90 plus a rerun fits
 # inside it on a quiet machine. On a busy one the budget, not this wait, decides, and a rerun it
 # cuts short is refused as out of time.
@@ -1770,6 +2058,7 @@ INFLIGHT
     echo "Retry the push when that run finishes. The line above names the process holding the lock"
     echo "and, when it is an orphan of a run that was killed, the command that ends it."
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -1839,8 +2128,13 @@ while [ "$_sc_i" -le "$_sc_n" ]; do
     [ -n "$_sc_sec" ] && _sc_label="$_sc_s, section \"$_sc_sec\""
     if [ -f "$_sc_work/$_sc_i.busy" ]; then
       _sc_lockname="$_sc_runs/$(_sc_slot "$_sc_i")-pidlock"
-      unfinished="$unfinished    $_sc_label: another push held its lock for 5 seconds while starting or reading it; if this repeats, delete $_sc_lockname (and $_sc_lockname.break if it is there)
+      if [ -s "$_sc_work/$_sc_i.busy" ]; then
+        unfinished="$unfinished    $_sc_label: its lock, $_sc_lockname, was not taken in $(_sc_pidlock_waited) while starting or reading it. $(cat "$_sc_work/$_sc_i.busy")
 "
+      else
+        unfinished="$unfinished    $_sc_label: another push held its lock for $(_sc_pidlock_waited) while starting or reading it; if this repeats, $(pid_lock_remove_words "$_sc_lockname")
+"
+      fi
     elif [ -n "$_sc_detach" ]; then
       _sc_for="$(_sc_run_age "$_sc_rdir")"
       _sc_last="$(cat "$(cat "$_sc_work/$_sc_i.last" 2>/dev/null)" 2>/dev/null)"
@@ -1925,6 +2219,10 @@ _sc_record_merge(){   # -> 0 once the tree's file holds every pass it held and t
 _sc_record_unwritten=""
 if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_passed_now" ]; then
   _sc_record_why=""
+  # What follows the sentence when the lock was not taken: said after it, so the step that frees
+  # the lock is never read as the reason a retry runs the scanners again. It ends the line with no
+  # full stop, since it can end on a command to copy, and a full stop there is copied with it.
+  _sc_record_step=""
   if [ -z "$_sc_have_pidlock" ]; then
     _sc_record_why="the record is written only under the lock lib/pid-lock.sh gives, and it could not be loaded"
   elif ! mkdir -p "$_sc_record_dir" 2>/dev/null; then
@@ -1935,12 +2233,19 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
       0)
         _sc_record_merge || _sc_record_why="$_sc_passed_file could not be read or written"
         rm -f "$_sc_record_dir/pidlock" ;;
-      1) _sc_record_why="another push held its lock for 5 seconds; if this repeats, delete $_sc_record_dir/pidlock (and $_sc_record_dir/pidlock.break if it is there)" ;;
+      1) _sc_record_step="$(_sc_lock_unread_words "$_sc_record_dir/pidlock")"
+         if [ -n "$_sc_record_step" ]; then
+           _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in $(_sc_pidlock_waited)"
+           _sc_record_step=" $_sc_record_step"
+         else
+           _sc_record_why="another push held its lock for $(_sc_pidlock_waited)"
+           _sc_record_step=" If this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
+         fi ;;
       *) _sc_record_why="its lock could not be taken in $_sc_record_dir" ;;
     esac
   fi
   [ -n "$_sc_record_why" ] \
-    && _sc_record_unwritten="The scanners that passed were not remembered, because $_sc_record_why, so a retry runs them again."
+    && _sc_record_unwritten="The scanners that passed were not remembered, because $_sc_record_why, so a retry runs them again.$_sc_record_step"
   # A push that goes through says it in its systemMessage, before the line saying what it covered
   # (#1931): on stderr alone, which Claude Code discards on exit 0, it reached nobody. A refused one
   # says it in its refusal, below.
@@ -2057,6 +2362,7 @@ if [ -z "$failed" ] && [ -n "$unmeasured" ]; then
     echo "Retry the push. If it says this again, run the scanner directly to see the whole of it:"
     echo "    bash <the suite named above>"
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -2067,10 +2373,14 @@ fi
 # success branch below, which would otherwise count the stopped runs among those that "passed".
 if [ -z "$failed" ] && [ -n "$unfinished" ]; then
   {
-    echo "PUSH BLOCKED: the whole tree scanners did not finish in ${_sc_budget} seconds, so this push was not scanned."
+    # Time that ran out is said first and apart from a finding (claude-config#4359): a reader who
+    # takes this for a failing scanner goes looking for something to fix where nothing failed.
+    echo "PUSH BLOCKED: out of time, and not a finding. The whole tree scanners did not finish in ${_sc_budget} seconds,"
+    echo "the longest this push waits for them, so this push was not scanned."
     echo ""
     _sc_unfinished_note
     echo ""
+    _sc_keyless_block
     echo "OVERRIDE, this one push: SKIP_SCANNERS_CHECK=1 <your original git push command>"
     echo "Explain to the user first why skipping is legitimate. Never override silently."
   } >&2
@@ -2101,6 +2411,8 @@ if [ -z "$failed" ]; then
   # The turn at the scan, when there was a wait or a holder passed over, said first (#3536).
   _sc_turn_said_line=""
   [ -n "$_sc_turn_note" ] && _sc_turn_said_line="${_sc_turn_note}"$'\n'
+  _sc_turn_said_line="${_sc_turn_said_line}$(_sc_keyless_said)"
+  [ -n "$_sc_reaped_note" ] || [ "$_sc_unrecorded" -gt 0 ] && _sc_turn_said_line="${_sc_turn_said_line}"$'\n'
   hook_allow_notice "${_sc_turn_said_line}${_sc_unremembered}${_sc_bg}${_sc_covered}"
 fi
 
@@ -2129,6 +2441,7 @@ fi
   echo "Reproduce any of them directly:"
   echo "    bash <the suite named above>"
   echo ""
+  _sc_keyless_block
   echo "OVERRIDE: if this is genuinely a false positive, re-run with:"
   echo "    SKIP_SCANNERS_CHECK=1 <your original git push command>"
   echo "BEFORE overriding you MUST explain to the user, in plain non-technical"

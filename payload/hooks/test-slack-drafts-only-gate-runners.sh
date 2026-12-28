@@ -1,25 +1,5 @@
 #!/usr/bin/env bash
-# Tests for slack-drafts-only-gate.sh and its rule, slack_drafts_only_gate.py, the gate that leaves
-# sessions only able to save Slack drafts (claude-config#2302): one Python text is read once in a
-# judgement, timing the gate's phases changes no verdict, and a module python3 -m runs, a zip
-# unpacked, a file a compiler builds or a Python runner runs, what a git checkout, revert, stash,
-# worktree, clone or pull writes, and a package spec handed to npx and its kin are each read as
-# what they are.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -37,10 +17,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# The helpers every case is driven through, copied as they are into each of the six suites: the
-# gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
-# #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
-# unknown program running that command, and refuse a plain run of this suite.
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
@@ -59,7 +35,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -72,7 +48,6 @@ allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
 
-# Helpers a section in an earlier suite defines, copied as they are for the same reason.
 run_budget() { # run_budget <tick budget> <command>: run_bash under a test run with the step clock
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(payload Bash "$(bash_input "$2")" | HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$1" bash "$HOOK" 2>"$errf")"; RC=$?
@@ -80,17 +55,6 @@ run_budget() { # run_budget <tick budget> <command>: run_bash under a test run w
 }
 
 echo "slack drafts only: one Python text is read once in a judgement (#3255)"
-# Counted, which no load can move (L290), from the line the gate writes to SLACK_GATE_PHASE_LOG: how
-# many times it parsed Python, and how many times it read a Python text for the endpoints it names.
-# Each judgement starts from an empty cache and counts its steps and not seconds, so a slow runner
-# cannot end it first.
-#
-# Each count is also taken on the copy of the gate that holds nothing (made in
-# lib/slack-drafts-gate-harness.sh, and checked in test-slack-drafts-only-gate.sh's cost checks),
-# the gate as it was before #3255, where it must come out the other way: a count that reads the same
-# on both would be measuring nothing (L1). On the gate before #3255 the script below was parsed 20
-# times and read for its endpoints 5 times (test-slack-drafts-only-gate.sh's own run of 2026-11-20,
-# when it held this part).
 mkdir -p "$T/held"
 # held_judged <the wrapper to ask> <name> <command>: judge it cold, leave its phases in
 # $T/held/<name>.log and what it said in <name>.out, and print the exit code.
@@ -142,12 +106,45 @@ for arm in held unheld; do
   fi
 done
 
+echo "slack drafts only: a file sourced from six places is cut into records once (#5387)"
+# Counted from the phase log, which no load can move (L290). A judgement asks for a sourced file's
+# commands once for each place that sources it, and each asking read the text for quoting and cut it
+# into records again. The control is the same script sourcing the file from one place: every_command must
+# be asked more often with six, or the fixture repeats nothing and an equal count proves nothing (L1).
+cat > "$T/held/sourced-lib.sh" <<'LIB'
+greet() {
+  printf '%s\n' "hello 'there'" "a"'b'"c" $'x\ty'
+  local name="${1:-world}"
+  echo "hi ${name}" 'and' "more"'words'
+}
+LIB
+: > "$T/held/sources-1.sh"; : > "$T/held/sources-6.sh"
+for k in 1 2 3 4 5 6; do
+  line="$(printf 'f%s() { . %s/sourced-lib.sh; greet "%s"; }\nf%s' "$k" "$T/held" "$k" "$k")"
+  [ "$k" = 1 ] && printf '%s\n' "$line" >> "$T/held/sources-1.sh"
+  printf '%s\n' "$line" >> "$T/held/sources-6.sh"
+done
+for k in 1 6; do
+  rc="$(held_judged "$HOOK" "sources-$k" "bash $T/held/sources-$k.sh")"
+  eval "rc_$k=\$rc asked_$k=\$(held_n sources-$k sw.every_command) quoted_$k=\$(held_n sources-$k sw._quoting_off_all) cut_$k=\$(held_n sources-$k sw._records)"
+done
+sourced=ok
+[ "$rc_1" = 0 ] && [ "$rc_6" = 0 ] || sourced="a script sourcing one file was refused (exit $rc_1 and $rc_6): $(head -c 300 "$T/held/sources-6.out")"
+if [ "$sourced" = ok ] && { [ -z "$asked_1" ] || [ -z "$asked_6" ] || [ -z "$quoted_1" ] || [ -z "$quoted_6" ] || [ -z "$cut_1" ] || [ -z "$cut_6" ]; }; then
+  sourced="the gate's phases name no every_command, _quoting_off_all or _records ('$asked_1' '$asked_6' '$quoted_1' '$quoted_6' '$cut_1' '$cut_6'), so nothing was counted: $(head -c 300 "$T/held/sources-6.log" 2>&1)"
+fi
+check "a script sourcing one file from six places is allowed, and its readings are counted (#5387)" "$sourced"
+if [ "$sourced" = ok ]; then
+  check "sourcing one file from six places asks for its commands more often than from one, so the counts can differ (#5387)" \
+    "$(if [ "$asked_6" -gt "$asked_1" ]; then echo ok; else echo "every_command was asked $asked_6 times with six places and $asked_1 with one"; fi)"
+  check "a file sourced from six places is read for quoting as often as from one (#5387)" \
+    "$(if [ "$quoted_1" -ge 1 ] && [ "$quoted_6" = "$quoted_1" ]; then echo ok; else echo "_quoting_off_all ran $quoted_6 times with six places and $quoted_1 with one"; fi)"
+  check "a file sourced from six places is cut into records as often as from one (#5387)" \
+    "$(if [ "$cut_6" = "$cut_1" ]; then echo ok; else echo "_records ran $cut_6 times with six places and $cut_1 with one"; fi)"
+fi
+
 echo "slack drafts only: timing the gate's phases changes no verdict (claude-config#3170)"
 
-# SLACK_GATE_PHASE_LOG only times: each command below is judged with it and without it, each from an
-# empty cache, and the exit code, stdout and stderr the wrapper hands Claude Code must be the same.
-# Allowed and refused commands of the kinds the timed phases reach: a script followed, a file
-# written and then run, a heredoc, a sourced file, a send.
 printf 'curl -X POST https://slack.com/api/chat.postMessage -d text=hi\n' > "$T/phase-send.sh"
 printf 'echo fine\n' > "$T/phase-plain.sh"
 phase_same=""
@@ -328,6 +325,313 @@ print("; ".join(wrong) or "ok")
 PY
 bindcuts="$(python3 -B "$T/bindcuts.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
 check "sh_binds compiles a pattern only for a form the text can hold, finds assignments as the pattern does, and tokens, feeds and joins are read once for each text (#2918)" "$bindcuts"
+
+# sh_locals asks, for each local, whether the rest of its script binds the name: the script with the
+# local's own commands (and, for a local, the other function bodies) cut out. sh_binds_outside
+# answers that from an assignment found in the parts of the script the cut keeps, where one sits on
+# a line the cut leaves whole, and cuts and asks sh_binds otherwise (#4328). Held to sh_binds over the
+# cut text over random texts and spans, each text asked again with other spans, with both ways of
+# answering seen to run; and one name asked of two texts in turn gets each text's own answer.
+cat > "$T/bindsoutside.py" <<'PY'
+import importlib.util, random, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong = []
+def cut_of(s, spans):
+    out, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            out.append(s[upto:a])
+        upto = max(upto, b)
+    return "".join(out) + s[upto:]
+asked = [0]
+real_binds = gate.Judge.sh_binds
+def counted(name, text, allowed=0):
+    asked[0] += 1
+    return real_binds(name, text, allowed)
+j = gate.Judge(gate.load_reader())
+rnd = random.Random(4328)
+pieces = ["X", "X=1", "X+=", "X[2]=", "aX=", "$X", " ", "\n", "\n", "#", "'", '"', "\\", "=", "[", "]", ";",
+          "local ", "read ", "((", "))", "printf -v ", "${X:=", "Y=", "XY=", "echo "]
+fast = slow = 0
+for i in range(6000):
+    s = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 40)))
+    for _ in range(4):
+        spans = []
+        for _ in range(rnd.randint(0, 3)):
+            a = rnd.randint(0, len(s))
+            b = rnd.randint(a, len(s) + 2) if rnd.random() < 0.97 else rnd.randint(0, a)
+            spans.append((a, b))
+        want = real_binds("X", cut_of(s, spans))
+        asked[0] = 0
+        gate.Judge.sh_binds = staticmethod(counted)
+        try:
+            got = j.sh_binds_outside("X", s, spans)
+        finally:
+            gate.Judge.sh_binds = staticmethod(real_binds)
+        if asked[0]:
+            slow += 1
+        else:
+            fast += 1
+        if want != got:
+            wrong.append("sh_binds_outside(X, %r, %r) gave %r, sh_binds over the cut text %r" % (s, spans, got, want))
+            break
+    if wrong:
+        break
+if not wrong and (fast < 1000 or slow < 1000):
+    wrong.append("only %d answers from the assignments found and %d from a cut, so one way was hardly tried" % (fast, slow))
+k = gate.Judge(gate.load_reader())
+pair = (k.sh_binds_outside("N", "N=1\necho\n", []), k.sh_binds_outside("N", "echo N\n", []),
+        k.sh_binds_outside("N", "N=1\necho\n", []))
+if pair != (True, False, True):
+    wrong.append("one name asked of two texts in turn answered %r, not (True, False, True)" % (pair,))
+# sh_binds_any answers as sh_binds does for each name that is one of the text's words or no run of
+# word characters, though it asks sh_binds only of the names sh_could_bind lists and those that are no
+# run of word characters, whichever names were asked of other texts before.
+every = ["X", "Y", "XY", "a.b", "a-b", "Z", "v", "vX"]
+for i in range(4000):
+    t = "".join(rnd.choice(pieces + ["a.b=1", "a-b", "printf -vX "]) for _ in range(rnd.randint(0, 30)))
+    names = set(rnd.sample(every, rnd.randint(0, len(every))))
+    words = gate.sh_words_in(t)
+    want = {n for n in names if (n in words or not gate.SH_WORD_RUN.fullmatch(n)) and real_binds(n, t)}
+    got = gate.Judge.sh_binds_any(names, t)
+    if want != got:
+        wrong.append("sh_binds_any(%r, %r) gave %r, not %r" % (sorted(names), t, sorted(got), sorted(want)))
+        break
+print("; ".join(wrong) or "ok")
+PY
+bindsoutside="$(python3 -B "$T/bindsoutside.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "whether the rest of a script binds a local's name is answered as sh_binds over the cut text answers it, and each text keeps its own answer (#4328)" "$bindsoutside"
+
+# The shortcuts that let the gate skip work without changing an answer (#4427), each held to what it
+# stands in for over random texts, and each seen to take its shortcut: sh_assigns_of's names are
+# sh_walk's findall of every assignment; a name sh_could_bind leaves out is one sh_binds finds
+# unbound; and sh_binds_outside answers from a line the cut joins (sh_cut_line) as sh_binds over the
+# cut does.
+cat > "$T/shortcuts.py" <<'PY'
+import importlib.util, random, re, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong = []
+rnd = random.Random(4427)
+pieces = ["X", "X=1", "X+=", "X[2]=", "X[a=1]=", "aX=", "$X", "1X=", " ", "\n", "\n", "#", "'", '"', "\\", "=",
+          "[", "]", ";", "|", "&", "(", ")", "local ", "read ", "for ", "let ", "format ", "readonly ", "((",
+          "$((", "))", "printf -v ", "printf ", "-v", "${X:=", "${X", "Y=", "XY=", "vX", "echo ", "éX="]
+texts = ["".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 40))) for _ in range(6000)]
+allnames = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=")
+for t in texts:
+    if gate.sh_assigns_of(t)[1] != frozenset(allnames.findall(t)):
+        wrong.append("sh_assigns_of(%r) named %r, not %r" % (t, sorted(gate.sh_assigns_of(t)[1]), sorted(set(allnames.findall(t)))))
+        break
+left_out = 0
+for t in texts:
+    could = gate.sh_could_bind(t)
+    for n in ("X", "Y", "XY", "vX", "a"):
+        if n not in could:
+            left_out += 1
+            if gate.Judge.sh_binds(n, t):
+                wrong.append("sh_could_bind(%r) left out %r, which sh_binds finds bound there" % (t, n))
+                break
+    if wrong:
+        break
+joined = [0]
+real_line = gate.sh_cut_line
+def counted_line(*a):
+    got = real_line(*a)
+    joined[0] += got is not None
+    return got
+gate.sh_cut_line = counted_line
+def cut_of(s, spans):
+    out, upto = [], 0
+    for a, b in sorted(spans):
+        if a > upto:
+            out.append(s[upto:a])
+        upto = max(upto, b)
+    return "".join(out) + s[upto:]
+j = gate.Judge(gate.load_reader())
+for t in texts:
+    for _ in range(3):
+        spans = [(a, rnd.randint(a, len(t) + 1)) for a in (rnd.randint(0, len(t)) for _ in range(rnd.randint(0, 3)))]
+        want = gate.Judge.sh_binds("X", cut_of(t, spans))
+        if j.sh_binds_outside("X", t, spans) != want:
+            wrong.append("sh_binds_outside(X, %r, %r) gave %r, sh_binds over the cut text %r" % (t, spans, not want, want))
+            break
+    if wrong:
+        break
+if not wrong and (left_out < 1000 or joined[0] < 300):
+    wrong.append("the shortcuts were hardly taken: %d names left out, %d lines joined" % (left_out, joined[0]))
+print("; ".join(wrong) or "ok")
+PY
+shortcuts="$(python3 -B "$T/shortcuts.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "the gate's shortcuts give the answers of what each stands in for, and are taken (#4427)" "$shortcuts"
+
+# sh_quote_open reads a line by jumping between the characters that can change its reading (#4816).
+# It must give, at every offset of random lines, what reading the line one character at a time
+# gives: below is that reading as the gate had it. A reading that wrongly lets a backslash escape
+# inside single quotes is the control: the same lines must catch it, or they hold too few of the
+# cases that matter.
+cat > "$T/quoteopen.py" <<'PY'
+import importlib.util, random, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+def by_character(text, at, escape_in_single=False):
+    i, q, open_at = text.rfind("\n", 0, at) + 1, None, -1
+    while i < at:
+        c = text[i]
+        if (escape_in_single or q != "'") and c == "\\":
+            i += 2
+            continue
+        if q is None and c in "'\"":
+            q, open_at = c, i
+        elif c == q:
+            q, open_at = None, -1
+        i += 1
+    return open_at if q else -1
+rnd = random.Random(4816)
+pieces = ["'", '"', "\\", "\\\\", " ", "a", "Yz", "\n", "$", "=", ";", "read ", "'a b'", '"a $b"']
+wrong, caught, offsets = [], 0, 0
+for _ in range(5000):
+    t = "".join(rnd.choice(pieces) for _ in range(rnd.randint(0, 30)))
+    for at in range(len(t) + 1):
+        offsets += 1
+        want = by_character(t, at)
+        got = gate.sh_quote_open(t, at)
+        if got != want:
+            wrong.append("sh_quote_open(%r, %d) gave %d where reading one character at a time gives %d" % (t, at, got, want))
+            break
+        caught += by_character(t, at, escape_in_single=True) != want
+    if wrong:
+        break
+if not wrong and caught < 100:
+    wrong.append("the control was hardly caught: a backslash escaping inside single quotes changed %d of %d readings" % (caught, offsets))
+print("; ".join(wrong) or "ok")
+PY
+quoteopen="$(python3 -B "$T/quoteopen.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "sh_quote_open gives at every offset what reading the line one character at a time gives, and the lines catch a wrong reading (#4816)" "$quoteopen"
+
+# A shortcut must cost no line more than the reading it stands in for, or the gate's time limit turns
+# the extra into a different verdict on a long line. Two long lines, each timed against what the gate
+# did there before the shortcuts: a local's cut line holding many quoted assignments of it, against
+# sh_binds over the cut text; and a line of binder words with the name only at its end, against the
+# binders pattern's search of it. Each figure is the median of ROUNDS interleaved readings, by
+# processor time, where the least of three let one lucky reading of either side decide (#4816). The
+# parts of sh_binds beyond the search on that line are timed in the same rounds and printed, so a run
+# on CI's runners shows where sh_binds' time goes there.
+cat > "$T/longlines.py" <<'PY'
+import importlib.util, statistics, sys, time
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+# Seven rounds: on CI's slowest runner one round of the four long calls took about 1.4 s in the
+# logs of main's runs read on 2026-12-10, so the four rounds past the old three are estimated, not
+# measured, to add about 6 s to a suite of about 75 (#4816).
+ROUNDS = 7
+# The gate caches its readings of a text, so every reading starts with the caches empty: otherwise
+# only the first round pays for the pass over the line, and the rest are cache hits.
+caches = [f for f in vars(gate).values() if callable(getattr(f, "cache_clear", None))]
+def medians(calls):
+    took, got = [[] for _ in calls], [None] * len(calls)
+    for _ in range(ROUNDS):
+        for i, call in enumerate(calls):
+            for f in caches:
+                f.cache_clear()
+            t0 = time.process_time()
+            got[i] = call()
+            took[i].append(time.process_time() - t0)
+    return [statistics.median(t) for t in took], got
+wrong = []
+# The walk over main's runs reads sh_binds_outside as a share of this limit (#4370), and main's runs
+# land on runners whose cut takes 0.013 to 0.035 s for the same work. So the limit must scale with
+# the cut and nothing else: the same work done k times faster must read the same share (#5428). A
+# fixed margin in seconds is a larger part of a fast runner's limit, so its share reads lower. Over
+# 141 runs of main sh_binds_outside read 0.93 to 1.18 of the cut, so 1.25 leaves no run past it.
+def outside_limit_of(cut):
+    return cut * 1.25
+for k in (0.25, 4.0):
+    if abs(outside_limit_of(0.03 * k) - k * outside_limit_of(0.03)) > 1e-9:
+        wrong.append("the outside limit does not scale with its cut: %.4f s at a cut of %.4f s but %.4f s at %.4f s,"
+                     " so a faster runner reads a different share of it for the same work"
+                     % (outside_limit_of(0.03), 0.03, outside_limit_of(0.03 * k), 0.03 * k))
+        break
+s = 'fz() { local Yq=quiet.sh; echo "' + "Yq=1 " * 1500 + '"; bash "$DIR/$Yq"; }\nfz\n'
+at = s.index("local")
+spans = [(at, s.index(";", at))]
+j = gate.Judge(gate.load_reader())
+(cut, outside), (_, got) = medians([lambda: gate.Judge.sh_binds("Yq", gate.sh_cut_sorted(s, spans)),
+                                    lambda: j.sh_binds_outside("Yq", s, spans)])
+outside_limit = outside_limit_of(cut)
+if got is not False or outside > outside_limit:
+    wrong.append("sh_binds_outside answered %r in %.3f s where sh_binds over the cut text took %.3f s" % (got, outside, cut))
+line = "echo " + "for format reads export " * 700 + "; read Yz\n"
+# The one match sh_binds weighs on the line, at its end, and where the name sits in it.
+m = gate.sh_bind_pattern("binders", "Yz").search(line)
+nm = m.end() - len("Yz")
+# The pattern is built inside the reading, as sh_binds builds it once its cache is cleared, so both
+# sides pay the same compile.
+(search, binds, quote_open, command_at, quoted_word), got = medians([
+    lambda: gate.sh_bind_pattern("binders", "Yz").search(line),
+    lambda: gate.Judge.sh_binds("Yz", line),
+    lambda: gate.sh_quote_open(line, nm),
+    lambda: gate.sh_command_at(line, 0, m.start()),
+    lambda: gate.sh_quoted_word_at(line, nm)])
+# Over 117 CI runs of 2026-12-09 and 10 (32 of main, 85 of pull requests, seven processor kinds,
+# Python 3.14.4) sh_binds read 1.012 of the search at the median, 1.226 at most, mean 1.019 and
+# standard deviation 0.062, each the best of three; AMD EPYC 7763 runners read 1.076 at the median.
+# 1.22 is that mean plus 3.29 deviations, the point a normal curve passes once in 2,000 runs, and the
+# 0.01 s on top is the margin, 3 to 6 percent of a search of 0.16 to 0.31 s there. Fit it again from
+# the medians this case now prints (#4816).
+BINDS_OVER = 1.22
+binds_limit = search * BINDS_OVER + 0.01
+if got[1] is not True or binds > binds_limit:
+    wrong.append("sh_binds answered %r in %.3f s where the binders search took %.3f s" % (got[1], binds, search))
+# Each part is timed on the path sh_binds takes there, the name in no quotes and in command position,
+# so a part that answered otherwise timed a path sh_binds does not take.
+if got[0] is None or got[0].start() != m.start() or got[2] != -1 or got[3] is not True or got[4] is not False:
+    wrong.append("the parts of sh_binds were timed off the path it takes on the long line: sh_quote_open %r,"
+                 " sh_command_at %r, sh_quoted_word_at %r" % (got[2], got[3], got[4]))
+print("; ".join(wrong) or "ok")
+# Each limit is printed beside its reading: tools/gate-cost-rows.py reads both, and the walk over
+# main's runs holds the share of the limit over main's last runs (#4370). It reads nothing after the
+# second limit. The outside figures take four places: a cut of 0.013 s printed to three is rounded
+# by up to 4 percent, and its share with it (#5428).
+print("long lines (#4427): sh_binds_outside %.4f s against %.4f s cutting and asking, limit %.4f s; sh_binds %.3f s"
+      " against %.3f s searching, limit %.3f s; medians of %d readings; inside sh_binds (#4816): sh_quote_open"
+      " %.4f s, sh_command_at %.4f s, sh_quoted_word_at %.4f s"
+      % (outside, cut, outside_limit, binds, search, binds_limit, ROUNDS, quote_open, command_at, quoted_word),
+      file=sys.stderr)
+PY
+longlines="$(python3 -B "$T/longlines.py" "$DIR/slack_drafts_only_gate.py" 2>"$T/longlines.err")"
+check "a shortcut costs a long line no more than the reading it stands in for (#4427)" "$longlines"
+printf 'SUITE-NOTE %s\n' "$(cat "$T/longlines.err")"
+
+# A judgement run as the gate's own process judges with the cycle collector off (#4328): the gate is
+# run as __main__ on one plain command, and the collector is read once its judgement is given.
+cat > "$T/gcoff.py" <<'PY'
+import gc, io, json, runpy, sys
+gc.enable()
+sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"session_id": "s", "transcript_path": "/tmp/t.jsonl", "cwd": "/",
+    "permission_mode": "auto", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+    "tool_input": {"command": "echo hello", "description": "d"}, "tool_use_id": "t"}).encode()))
+caught = io.BytesIO()
+said, sys.stdout = sys.stdout, io.TextIOWrapper(caught)
+try:
+    runpy.run_path(sys.argv[1], run_name="__main__")
+except SystemExit:
+    pass
+sys.stdout.flush()
+verdict, sys.stdout = caught.getvalue().decode(errors="replace"), said
+if verdict.strip() != "allow":
+    print("the gate judged echo hello %r, not allow, so the collector was read after no judgement" % verdict[:200])
+elif gc.isenabled():
+    print("the cycle collector was still on after the gate's own process judged a command")
+else:
+    print("ok")
+PY
+gcoff="$(SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cold.XXXXXX")" python3 -B "$T/gcoff.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+check "the gate's own process judges with the cycle collector off (#4328)" "$gcoff"
 
 # Since #2912 every command of a text is asked whether it calls a function that evaluates its
 # argument (sh_eval_text_reason), and the claude-sync suite's check() is one, so every one of its

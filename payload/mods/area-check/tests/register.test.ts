@@ -2,7 +2,8 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, SWEEP_MS, UNREAD_TTL_MS } from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
-import { APP, ERRORS, HOME, ISSUES, KIT, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
+import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
+import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
 
 // What mod-kit's reader of a shell command ($.modkit.writes) answered for each command these tests
 // send, measured from the real reader with cwd /w/app (#2142). The world answers $.modkit.writes
@@ -89,37 +90,50 @@ const WRITES: Record<string, unknown> = {
   // a script quoted search terms, plain words, and words it cannot read.
   'bash check.sh src/': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'src/', path: '/w/app/src' }] }] },
   "for t in \"*push*\" 'gate'; do bash check.sh --like \"$t\"; done": { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '*push*', folder: '/w/app', quoted: true }, { word: '$t', path: '/w/app/gate' }] }] },
-  'for t in "a" "b"; do bash check.sh --like "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t', path: '/w/app/a' }, { word: '$t', path: '/w/app/b' }] }] },
+  // A shell in a loop over plain words is read once for each word, so each is a run of its own (#4329).
+  'for t in "a" "b"; do bash check.sh --like "$t"; done': {
+    files: [],
+    changes: [],
+    unnamed: [],
+    runs: [
+      { what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'a', path: '/w/app/a' }] },
+      { what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: 'b', path: '/w/app/b' }] },
+    ],
+  },
   'for t in $(cat list); do bash check.sh "$t"; done': { files: [], changes: [], unnamed: [], runs: [{ what: 'a bash script file', script: 'check.sh', path: '/w/app/check.sh', args: [{ word: '$t' }] }] },
   // #2823: a test runner handed folders, the same with an update flag or an output option, and a runner
-  // beside a redirect, tee, cp, sed -i or a python heredoc.
-  "npx vitest run src/ src/lib src/big.test.ts | grep -v \"^ok\" | tail -20": {"files":[],"changes":[],"unnamed":[]},
-  "npx jest src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "python3 -m pytest src/ src/lib -q": {"files":[],"changes":[],"unnamed":[]},
-  "python3 -m unittest src/big_test.py src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "bun test src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "node --test src/ src/lib": {"files":[],"changes":[],"unnamed":[]},
-  "npx vitest run -u src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
-  "npx vitest run --update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
-  "npx jest --updateSnapshot src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "python3 -m pytest --snapshot-update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "bun test --update-snapshots src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "npx vitest run src/ --outputFile=src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run src/ --outputFile.junit src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run --outputFile.junit=src/big.ts src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "node --test --test-reporter-destination=src/big.ts src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
-  "npx vitest run src/ > src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
-  "python3 -m pytest src/ 2>&1 | tee src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[]},
-  "node --test src/ src/lib >> src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
-  "npx vitest run src/ && cp /tmp/big.ts src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","sources":["/tmp/big.ts"],"mayBeFolder":true}],"changes":[],"unnamed":[]},
-  "npx vitest run src/ && sed -i '' 's/a/b/' src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","edits":true}],"changes":[],"unnamed":[]},
-  "npx vitest run src/ && python3 - <<'EOF'\nopen('src/big.ts', 'w').write('x')\nEOF": {"files":[],"changes":[],"unnamed":[{"what":"a python3 script on standard input","words":["python3","-","<<EOF"],"inputs":[],"targets":["/w/app/src/big.ts"],"program":"open('src/big.ts', 'w').write('x')","folder":"/w/app"}]},
+  // beside a redirect, tee, cp, sed -i or a python heredoc. Since #4332 each run is handed every word
+  // (`args`), and carries what its flags alone say it changes (`tests`), which the area check judges.
+  "npx vitest run src/ src/lib src/big.test.ts | grep -v \"^ok\" | tail -20": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"},{"word":"src/big.test.ts","path":"/w/app/src/big.test.ts"}],"tests":[]}]},
+  "npx jest src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "python3 -m pytest src/ src/lib -q": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "python3 -m unittest src/big_test.py src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"unittest","tool":true,"args":[{"word":"src/big_test.py","path":"/w/app/src/big_test.py"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "bun test src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "node --test src/ src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}]},
+  "npx vitest run -u src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
+  "npx vitest run --update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}]}]},
+  "npx jest --updateSnapshot src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"jest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "python3 -m pytest --snapshot-update src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "bun test --update-snapshots src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner bun test","script":"bun test","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/","path":"/w/app/src"}]}]},
+  "npx vitest run src/ --outputFile=src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run src/ --outputFile.junit src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run --outputFile.junit=src/big.ts src/lib": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/big.ts","path":"/w/app/src/big.ts"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "node --test --test-reporter-destination=src/big.ts src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"},{"word":"src/","path":"/w/app/src"}],"tests":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx vitest run src/ > src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
+  "python3 -m pytest src/ 2>&1 | tee src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"pytest","tool":true,"args":[{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "node --test src/ src/lib >> src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}],"changes":[],"unnamed":[],"runs":[{"what":"the test runner node --test","script":"node --test","tool":true,"args":[{"word":"src/","path":"/w/app/src"},{"word":"src/lib","path":"/w/app/src/lib"}],"tests":[]}],"stdout":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]},
+  "npx vitest run src/ && cp /tmp/big.ts src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","sources":["/tmp/big.ts"],"mayBeFolder":true}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "npx vitest run src/ && sed -i '' 's/a/b/' src/big.ts": {"files":[{"word":"src/big.ts","path":"/w/app/src/big.ts","edits":true}],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  "npx vitest run src/ && python3 - <<'EOF'\nopen('src/big.ts', 'w').write('x')\nEOF": {"files":[],"changes":[],"unnamed":[{"what":"a python3 script on standard input","words":["python3","-","<<EOF"],"inputs":[],"targets":["/w/app/src/big.ts"],"program":"open('src/big.ts', 'w').write('x')","folder":"/w/app"}],"runs":[{"what":"a tool run through npx","script":"vitest","tool":true,"args":[{"word":"run","path":"/w/app/run"},{"word":"src/","path":"/w/app/src"}],"tests":[]}]},
+  // #4332: a module or tool that is no test runner, handed a held file, is judged by every word.
+  "python3 -m mytool src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"mytool","tool":true,"args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "npx tsx gen.ts src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a tool run through npx","script":"tsx","tool":true,"args":[{"word":"gen.ts","path":"/w/app/gen.ts"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   // #3323: a program the reader does not know handed a held file, a folder or words that are no file; a form of a
   // listed one that runs a program; the listed ones reading the same file; an unpack into a folder, one naming a
   // member, and a listing. Measured from the reader on 2026-11-21.
   "prettier --write src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"prettier","tool":true,"unknown":true,"why":"prettier is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If prettier only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "mystery src/": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"mystery","tool":true,"unknown":true,"why":"mystery is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If mystery only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/","path":"/w/app/src"}]}]},
-  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a program the write reader does not know","script":"[[","tool":true,"unknown":true,"why":"[[ is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs","remedy":"To only read a file, use a program the mods know only reads (cat, grep, head, tail, wc, diff and the others listed under \"The programs that only read\" in claude-config's docs/mods-design.md). If [[ only reads too, ask Dan to add it to that list: only he may.","args":[{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
+  "[[ -f src/big.ts ]]": {"files":[],"changes":[],"unnamed":[]},
   "rg --pre ./tool x src/big.ts": {"files":[],"changes":[],"unnamed":[],"runs":[{"what":"rg with --pre, which runs a program on each file","script":"rg","tool":true,"unknown":true,"why":"rg with --pre runs a program on each file","remedy":"Without --pre, rg only reads.","args":[{"word":"./tool","path":"/w/app/tool"},{"word":"x","path":"/w/app/x"},{"word":"src/big.ts","path":"/w/app/src/big.ts"}]}]},
   "cat src/big.ts": {"files":[],"changes":[],"unnamed":[]},
   "grep -n x src/big.ts": {"files":[],"changes":[],"unnamed":[]},
@@ -306,6 +320,44 @@ test('#3321: a restructure question Dan could not read as written is refused bef
   expect(w.store[QKEY]).toMatchObject({ state: 'answered', answer: 'Proceed anyway' })
 })
 
+// #4512: the question is the hook's own, but a fact it carries can hold text set in columns by runs
+// of spaces, here the first line of what a failing gh printed. The phone app shows a question in a
+// font where spaces line nothing up, so it is asked redrawn, and his answer comes back under the
+// question the dialog was handed. Each fact reaches the question as one line, so the redraw here is
+// one space for each run; labeled lines from rows are mod-kit's tests/shown.test.ts.
+test('#4512: a restructure question holding text set in columns by runs of spaces is asked redrawn, and the answer to the redrawn question is recorded', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.gh = () => ({ exitCode: 1, stdout: '', stderr: `${'HTTP 502'.padEnd(12)}${'Bad Gateway'.padEnd(15)}api.github.com\n` })
+  const big = `${APP}/src/big.ts`
+  expect(refusal(await edit($ as never, w, big))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question).toBe(
+    'Restructure src/big.ts before this work? src/big.ts is among the fastest growing large files in dan/app. Its open issues could not be read (HTTP 502 Bad Gateway api.github.com), so its growth alone decided.',
+  )
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+  expect(Object.values(w.store).filter(v => (v as { state?: string }).state === 'answered')).toMatchObject([{ answer: 'Proceed anyway' }])
+  expect((await edit($ as never, w, big, {}, 'c2')).result).toBe('done')
+})
+
+test('#4512: a held file whose name holds a run of spaces is asked about by that exact name, never closed up', KIT, async ($, on) => {
+  const w = world($, on)
+  const rel = 'src/my  big.ts'
+  w.ctl.tracked = `${TRACKED}\n${rel}`
+  w.ctl.numstat = ['\x1efix: stop the crash (#3)', `900\t100\t${rel}`, '\x1eSmall change', '10\t2\tsrc/lib/slack.ts'].join('\n')
+  w.ctl.lines = `origin/main:${rel}:2400\n`
+  w.files[`${APP}/${rel}`] = 'x'
+  expect(refusal(await edit($ as never, w, `${APP}/${rel}`))).toContain('The area check held this Edit')
+  await decide($ as never, { call: 'c1', decision: 'restructure' })
+  w.ctl.answer = 'Proceed anyway'
+  const q = await askDan($ as never, 'c1')
+  expect(w.asked.length).toBe(1)
+  expect(w.asked[0]?.question.startsWith(`Restructure ${rel} before this work? ${rel} is`)).toBe(true)
+  expect(said(q)).toContain('Dan chose Proceed anyway')
+})
+
 test('a question no edit is held under, or one a subagent tries to ask, is refused', KIT, async ($, on) => {
   const w = world($, on)
   expect(refusal(await askDan($ as never, 'zz'))).toContain('No edit is held under zz')
@@ -404,6 +456,18 @@ test('asleep, restructure notes the question for the morning, one note per issue
   expect(said(d)).toContain('asleep')
   expect(w.notes).toEqual([expect.objectContaining({ kind: 'question', repo: 'dan/app', issue: 41 })])
   expect(w.asked).toEqual([])
+  expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
+})
+
+test('asleep, a note the writer refuses loses no question: it is said, and Dan is asked the way he is when no note was written (#4734)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.asleep = true
+  w.ctl.noteFails = true
+  await edit($ as never, w, SLACK)
+  const d = await decide($ as never, { call: 'c1', decision: 'restructure' })
+  expect(said(d)).toContain('Ask Dan now')
+  expect(w.logs.join('\n')).toContain('could not note the question whether to restructure src/lib/slack.ts first')
+  expect(w.logs.join('\n')).toContain('sleep_note: not written')
   expect(w.store[QKEY]).toMatchObject({ state: 'pending' })
 })
 
@@ -587,18 +651,224 @@ test("a later edit sharing an issue read that ran out of the first edit's time r
   expect(y).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', issues: { state: 'read' } })
 })
 
-test('its own failure lets the edit through, is kept in a separate error file, and is said once a session in a dim line', KIT, async ($, on) => {
+// An edit the check could not judge is held, never let through (#4469). One such failure is
+// a mod-kit reader left unanswered on a busy session, in Claude Code's words for that silence:
+const SILENT = '$.modkit.branch: mod-kit did not answer within 10000ms'
+const unjudgedIn = (w: ReturnType<typeof world>) => w.records(LOG).filter(r => r.kind === 'unjudged')
+
+test('its own failure holds the edit, kept in a separate error file and said once a session; sent again once the check answers, it is judged as any edit is', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 1
+  w.ctl.branchError = SILENT
+  expect(refusal(await edit($ as never, w, SLACK))).toBe(`The area check could not judge this Edit to src/lib/slack.ts (${SILENT}), so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.`)
+  expect(w.passed).toEqual([])
+  expect(w.records(ERRORS)).toEqual([expect.objectContaining({ kind: 'error', session: 's1', path: SLACK, error: SILENT })])
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge src/lib/slack.ts (${SILENT}), so it held the edit; the error is kept in ~/.claude-area-check/errors.jsonl.`])
+  expect(w.cards).toEqual([expect.objectContaining({ toolUseId: 'c1', guard: 'Area check', reason: `The area check could not judge this Edit to src/lib/slack.ts (${SILENT}). Nothing was decided about it.` })])
+  // The check answers now: the same edit is judged, and held for what the area's facts say.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held' })
+  expect(w.passed).toEqual([])
+})
+
+test('a second failure in a row offers the decision as well as the wait; decided, the edit goes through once, on record, and the failure after it is held again', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.branchThrows = true
-  const r = await edit($ as never, w, SLACK)
-  await edit($ as never, w, `${APP}/src/big.ts`, {}, 'c2')
-  expect(r.result).toBe('done')
-  expect(w.passed.length).toBe(2)
-  expect(w.records(ERRORS).length).toBe(2)
-  expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', path: SLACK, error: 'git could not be asked' })
-  expect(w.logs.filter(l => l.includes('area check')).length).toBe(1)
-  expect(w.logs[0]).toBe('The area check could not look at src/lib/slack.ts (git could not be asked), so the edit went ahead unchecked; the error is kept in ~/.claude-area-check/errors.jsonl.')
+  w.ctl.branchError = SILENT
+  await edit($ as never, w, SLACK)
+  // One failure offers no decision, and one sent anyway is refused.
+  expect(refusal(await decide($ as never, { call: 'c1', decision: 'proceed', reason: REASON }))).toContain('No edit of yours is held under c1')
+  const second = refusal(await edit($ as never, w, SLACK, {}, 'c2'))
+  expect(second).toContain('The area check could not judge this Edit to src/lib/slack.ts a second time')
+  expect(second).toContain('mcp__area-check__decide with {"call": "c2", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}')
+  expect(w.passed).toEqual([])
+  // Only proceed, with a real reason, and only by whoever was held.
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'fold', issue: 41 }))).toBe('This Edit to src/lib/slack.ts could not be judged, so there is nothing to fold a fix into or restructure: decide proceed with a reason, or wait a minute and send it again, unchanged.')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: 'n/a' }))).toContain('is a placeholder')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'a1' }))).toContain('No edit of yours is held under c2')
+  expect(w.passed).toEqual([])
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Edit to src/lib/slack.ts goes ahead once without being judged. Send it again, unchanged.')
+  expect((await edit($ as never, w, SLACK, {}, 'c3')).result).toBe('done')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ v: 1, kind: 'unjudged', session: 's1', agent: null, path: SLACK, why: SILENT, decision: 'proceed', reason: REASON, times: 2 })])
+  // The pass is spent: the next failure is held as a first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
 })
+
+test('a decision taken while the check was failing is dropped once the check answers, so the edit is judged', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 2
+  await edit($ as never, w, SLACK)
+  await edit($ as never, w, SLACK, {}, 'c2')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toContain('The area check held this Edit')
+  // The check fails again later: the earlier decision does not let that edit through.
+  w.ctl.branchThrows = true
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('a subagent\'s edit that could not be judged is held for it, counted for it and decided by it alone', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK, { agentId: 'a1' })
+  // The main session's failure on the same file is its own first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'm1'))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'a1' }, 'c2'))).toContain('a second time')
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }))).toContain('No edit of yours is held under c2')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'a1' })
+  expect((await edit($ as never, w, SLACK, { agentId: 'a1' }, 'c3')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'a1', path: SLACK, decision: 'proceed' })])
+  expect(w.passed.length).toBe(1)
+})
+
+test('a failure long after the last one is a first failure again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK)
+  await w.clock.advance(RETRY_WINDOW_MS)
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('so it is held: nothing was decided about it')
+})
+
+test('a checkout whose branch git failed to read holds the edit', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('The area check could not judge this Edit to src/lib/slack.ts (git could not read the branch: aborted: still running after 3000ms), so it is held')
+  expect(refusal(await bash($ as never, w, 'echo hi > "$OUT/big.ts"'))).toContain('The area check could not judge this Bash command (git could not read the branch: aborted: still running after 3000ms), so it is held')
+  expect(w.passed).toEqual([])
+})
+
+test('a command held because the file it writes could not be judged is said as that, and never as the shell reader failing', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  w.ctl.branchError = SILENT
+  expect(refusal(await bash($ as never, w, "sed -i '' 's/a/b/' src/lib/slack.ts"))).toContain(`The area check could not judge this Bash command (${SILENT}), so it is held`)
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual([`The area check could not judge a shell command (${SILENT}), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl.`])
+})
+
+const FIND_SED = "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"
+
+test('a command reaching a folder whose files could not be listed twice in a row is offered the decision, and decided, goes through once', KIT, async ($, on) => {
+  const w = world($, on)
+  // The folder itself passes by rule (it is no source file); listing what is under it is what fails.
+  w.ctl.branchSays = { root: APP, main: null, unreadable: 'git could not list its worktrees: aborted' }
+  expect(refusal(await bash($ as never, w, FIND_SED))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await bash($ as never, w, FIND_SED, {}, 'f2'))).toContain('The area check could not judge this Bash command a second time')
+  expect((await decide($ as never, { call: 'f2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
+  expect((await bash($ as never, w, FIND_SED, {}, 'f3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${FIND_SED}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', decision: 'proceed', reason: REASON, times: 2 })])
+})
+
+test('a file under a folder that is judged after all drops the decision taken while it could not be', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  await bash($ as never, w, SRC_SCRIPT)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g2'))).toContain('a second time')
+  await decide($ as never, { call: 'g2', decision: 'proceed', reason: REASON })
+  // The looks answer now: the folder's files are judged, and held for what the facts say.
+  w.ctl.existsFails.splice(0)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g3'))).toContain('The area check held')
+  // The looks fail again: the decision taken earlier lets nothing through.
+  w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK, `${APP}/src/pay/stripe.ts`)
+  expect(refusal(await bash($ as never, w, SRC_SCRIPT, {}, 'g4'))).toContain('could not judge')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('in a checkout whose branch git failed to read, a file that is neither source nor test passes by rule, as it does anywhere', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not read the branch: aborted: still running after 3000ms' }
+  expect((await edit($ as never, w, `${APP}/docs/x.md`)).result).toBe('done')
+  expect(w.records(ERRORS)).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test('a detached head is a state of the checkout, not a failure: the edit passes, said in the log', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchSays = { root: APP, main: APP, unreadable: 'a detached head names no branch', isDetached: true }
+  expect((await edit($ as never, w, SLACK)).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ path: 'src/lib/slack.ts', why: 'a detached head names no branch' })])
+  expect(w.records(ERRORS)).toEqual([])
+})
+
+// The mod's own store refusing its reads and writes while `down()` says so: every key of it, or the
+// list of calls not judged alone.
+const storeDown = (on: Parameters<typeof world>[1], down: () => boolean, key?: string) => {
+  const refused = (e: unknown) => down() && (e as { plugin?: string }).plugin === 'area-check' && (key === undefined || (e as { key?: string }).key === key)
+  on('state.get', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  on('state.set', async ($, e, next) => (refused(e) ? ({ deny: 'state store unavailable' } as never) : next(e)))
+}
+
+test('with its store down, a call the check could not judge still reaches the decision: held, held again with the decision offered, then let through once on a reason, on record', KIT, async ($, on) => {
+  const w = world($, on)
+  storeDown(on, () => true)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it. Send it again, unchanged')
+  const second = refusal(await edit($ as never, w, SLACK, {}, 'c2'))
+  expect(second).toContain('The area check could not judge this Edit to src/lib/slack.ts a second time')
+  expect(second).toContain('mcp__area-check__decide with {"call": "c2", "decision": "proceed", "reason": "<why this change adds no structural problem to the file>"}')
+  expect(w.passed).toEqual([])
+  expect(refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: 'n/a' }))).toContain('is a placeholder')
+  expect((await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Edit to src/lib/slack.ts goes ahead once without being judged. Send it again, unchanged.')
+  expect((await edit($ as never, w, SLACK, {}, 'c3')).result).toBe('done')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: SLACK, decision: 'proceed', reason: REASON, times: 2 })])
+  // The pass is spent: the next failure is held as a first one.
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([`Edit ${SLACK}`])
+})
+
+test('a count kept while the store was down carries over once the store answers again', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = true
+  let down = true
+  storeDown(on, () => down)
+  expect(refusal(await edit($ as never, w, SLACK))).toContain('so it is held: nothing was decided about it')
+  down = false
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
+  expect(w.passed).toEqual([])
+})
+
+test('a decision taken while the list could not be kept is dropped once the check answers, as one in the store is', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.branchThrows = 2
+  storeDown(on, () => true, 'unjudged')
+  await edit($ as never, w, SLACK)
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c2'))).toContain('a second time')
+  await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON })
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c3'))).toContain('The area check held this Edit')
+  w.ctl.branchThrows = true
+  expect(refusal(await edit($ as never, w, SLACK, {}, 'c4'))).toContain('so it is held: nothing was decided about it')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+// The count behind "no edit passes unjudged" (#4469): the ways this world can make the check fail
+// while it judges, each sent as the call it fails. A way added to the world is added here.
+const SRC_SCRIPT = 'python3 rewrite.py src/'
+const FAULTS: [string, (w: ReturnType<typeof world>) => void, 'edit' | string][] = [
+  ['mod-kit\'s branch reader left unanswered, for an edit', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, 'edit'],
+  ['mod-kit\'s branch reader left unanswered, for a command naming the file', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+  ['mod-kit\'s branch reader left unanswered, for a command whose file cannot be named', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, 'echo hi > "$OUT/big.ts"'],
+  ['mod-kit\'s branch reader left unanswered, for a command reaching a folder', w => { w.ctl.branchThrows = true; w.ctl.branchError = SILENT }, "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"],
+  ['mod-kit\'s shell reader left unanswered', w => { w.ctl.writesThrows = true }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+  ['a branch git failed to read, for an edit', w => { w.ctl.branchSays = { root: APP, main: APP, unreadable: 'git could not list its worktrees: aborted' } }, 'edit'],
+  ['a branch git failed to read, for a command reaching a folder', w => { w.ctl.branchSays = { root: APP, main: null, unreadable: 'git could not list its worktrees: aborted' } }, "find src -name '*.ts' -exec sed -i '' 's/a/b/' {} +"],
+  ['the look for the edited file refused', w => { w.ctl.existsFails.push(SLACK) }, 'edit'],
+  ['the look for every file under a folder refused', w => { w.ctl.existsFails.push(`${APP}/src/big.ts`, SLACK) }, SRC_SCRIPT],
+  ['the session\'s folder unreadable', w => { w.ctl.cwdThrows = true }, "sed -i '' 's/a/b/' src/lib/slack.ts"],
+]
+for (const [name, plant, send] of FAULTS) {
+  test(`a check that fails holds the call: ${name}`, KIT, async ($, on) => {
+    const w = world($, on)
+    plant(w)
+    const r = send === 'edit' ? await edit($ as never, w, SLACK) : await bash($ as never, w, send)
+    expect(w.passed).toEqual([])
+    expect(refusal(r)).toContain('could not')
+  })
+}
 
 test('a log that cannot be written is an error of its own, kept in the error file, and the hold still stands', KIT, async ($, on) => {
   const w = world($, on)
@@ -697,7 +967,6 @@ const MAIN_WRITES: Record<string, unknown> = {
   'swiftc -o out App/Main.swift': MAIN_NOTHING,
   'prettier --write src/big.ts': MAIN_NOTHING,
   'mystery src/': MAIN_NOTHING,
-  '[[ -f src/big.ts ]]': MAIN_NOTHING,
   'rg --pre ./tool x src/big.ts': MAIN_NOTHING,
   "sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
   "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts": MAIN_SLACK,
@@ -725,7 +994,7 @@ test('a command with a program the write reader does not know gets the verdict i
       errors: w.records(ERRORS).length - from.errors,
     }
   }
-  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', '[[ -f src/big.ts ]]', 'rg --pre ./tool x src/big.ts']
+  const unknown = ['gh pr view 5 --json state', 'claude plugin test src', 'swiftc -o out App/Main.swift', 'prettier --write src/big.ts', 'mystery src/', 'rg --pre ./tool x src/big.ts']
   // Controls, so the comparison is seen to carry a hold: a write the reader named before #3323 is
   // held with either reader, alone and beside a program the reader does not know.
   const writes = ["sed -i '' 's/a/b/' src/lib/slack.ts", "prettier --write src/big.ts && sed -i '' 's/a/b/' src/lib/slack.ts"]
@@ -752,8 +1021,8 @@ test('a program the write reader does not know, or one that only reads, costs no
   for (const [i, c] of commands.entries()) expect({ c, result: (await bash($ as never, w, c, {}, `w${i}`)).result }).toEqual({ c, result: 'done' })
   expect(w.judged().length).toBe(0)
   expect(w.records(ERRORS)).toEqual([])
-  // Control: a write of the same file is still looked up, so the failed look is said.
-  expect((await bash($ as never, w, 'truncate -s 0 src/big.ts', {}, 'w99')).result).toBe('done')
+  // Control: a write of the same file is still looked up, so the failed look is said and holds it (#4469).
+  expect(refusal(await bash($ as never, w, 'truncate -s 0 src/big.ts', {}, 'w99'))).toContain('The area check could not judge this Bash command (git could not be asked)')
   expect(w.records(ERRORS).length).toBe(1)
 })
 
@@ -1078,7 +1347,7 @@ test('a script handed a folder holding held files is held once, naming each, and
   ])
 })
 
-test('a file under a folder whose judging throws is passed and kept in the error file, and the rest are still held once (#2920)', KIT, async ($, on) => {
+test('a file under a folder whose judging throws is kept in the error file, the rest are still held once (#2920), and the command is then held for the file not judged (#4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.existsFails.push(`${APP}/src/big.ts`)
   const why = refusal(await bash($ as never, w, SCRIPT_SRC))
@@ -1086,13 +1355,19 @@ test('a file under a folder whose judging throws is passed and kept in the error
   expect(why).not.toContain('also holds')
   expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', path: `${APP}/src/big.ts` })
   await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON })
-  expect((await bash($ as never, w, SCRIPT_SRC, {}, 'b2')).result).toBe('done')
+  // The held file is decided; the one whose judging throws still is not judged, so the command waits.
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC, {}, 'b2'))).toContain('The area check could not judge this Bash command (')
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC, {}, 'b3'))).toContain('a second time')
+  await decide($ as never, { call: 'b3', decision: 'proceed', reason: REASON })
+  expect((await bash($ as never, w, SCRIPT_SRC, {}, 'b4')).result).toBe('done')
+  expect(w.passed.length).toBe(1)
 })
 
-test('a folder every one of whose files throws while judged holds nothing, each kept in the error file (#2920)', KIT, async ($, on) => {
+test('a folder every one of whose files throws while judged holds the command, each kept in the error file (#2920, #4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.existsFails.push(`${APP}/src/big.ts`, `${APP}/src/lib/slack.ts`)
-  expect((await bash($ as never, w, SCRIPT_SRC)).result).toBe('done')
+  expect(refusal(await bash($ as never, w, SCRIPT_SRC))).toContain('The area check could not judge this Bash command (')
+  expect(w.passed).toEqual([])
   expect(w.records(ERRORS).map(x => x.path)).toEqual([`${APP}/src/big.ts`, `${APP}/src/lib/slack.ts`])
 })
 
@@ -1584,12 +1859,21 @@ test("a subagent's shell write is held for itself, where its loop is known", KIT
   expect(w.judged()[0]).toMatchObject({ agent: 'a1', decision: 'held', path: 'src/lib/slack.ts' })
 })
 
-test('a reader that fails lets the command through, kept in the error file and said once', KIT, async ($, on) => {
+test('a reader that fails holds the command, kept in the error file and said once; failing again, the command can be decided, and another command counts for itself (#4469)', KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.writesThrows = true
-  expect((await bash($ as never, w, SED)).result).toBe('done')
+  expect(refusal(await bash($ as never, w, SED))).toBe('The area check could not judge this Bash command (the command could not be read), so it is held: nothing was decided about it. Send it again, unchanged, and the check judges it then.')
+  expect(w.passed).toEqual([])
   expect(w.records(ERRORS)[0]).toMatchObject({ kind: 'error', session: 's1', error: 'the command could not be read' })
-  expect(w.logs.filter(l => l.includes('area check'))).toEqual(["The area check could not read what a shell command writes (the command could not be read), so it went ahead unchecked; the error is kept in ~/.claude-area-check/errors.jsonl."])
+  expect(w.logs.filter(l => l.includes('area check'))).toEqual(["The area check could not read what a shell command writes (the command could not be read), so it held the command; the error is kept in ~/.claude-area-check/errors.jsonl."])
+  expect(refusal(await bash($ as never, w, 'npm test', {}, 'n1'))).toContain('so it is held: nothing was decided about it')
+  expect(refusal(await bash($ as never, w, SED, {}, 'b2'))).toContain('The area check could not judge this Bash command a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON })).result).toBe('Recorded: this Bash command goes ahead once without being judged. Send it again, unchanged.')
+  expect((await bash($ as never, w, SED, {}, 'b3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  // The command is on record by its hash, never its words, which can carry a secret.
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ kind: 'unjudged', path: '/w/app', why: 'the command could not be read', decision: 'proceed', reason: REASON, commandKey: expect.stringMatching(/^shell:[0-9a-f]{64}$/) })])
+  expect(JSON.stringify(unjudgedIn(w))).not.toContain(SED)
 })
 
 // #2636: the end of turn review's clear line names the project folder only as the project whose spool
@@ -1689,6 +1973,19 @@ test('a test runner that really writes a held file is still held: a flag that up
   expect(held).toEqual(writers.map(c => `${c}: held`))
 })
 
+// #4332: the test run exemption reads mod-kit's `tests`, which only a test runner's run carries, so a
+// module or tool that is no test runner is still judged by every word it is handed.
+test('a module or tool that is no test runner, handed a held file, is held (#4332)', KIT, async ($, on) => {
+  const w = world($, on)
+  const commands = ['python3 -m mytool src/big.ts', 'npx tsx gen.ts src/big.ts']
+  const held: string[] = []
+  for (const [i, command] of commands.entries()) {
+    const r = await bash($ as never, w, command, {}, `b${i + 1}`)
+    held.push(r.result === 'done' ? `${command}: ran` : `${command}: ${/which writes src\/big\.ts\./.test(refusal(r)) ? 'held' : refusal(r)}`)
+  }
+  expect(held).toEqual(commands.map(c => `${c}: held`))
+})
+
 // #3856: a script in the session's notes folder, handed a checkout to read and a scratch folder to
 // write into, is held for the checkout. Its text is read, and its one write is named by what it is
 // handed, which the reader of a python or node program does not follow to the argument that names
@@ -1700,7 +1997,9 @@ const MEASURE_TS = "import { readdirSync, writeFileSync } from 'node:fs'\nimport
 const PLANT_PY = "import os, sys\nopen(os.path.join(sys.argv[1], 'gen', 'f1.ts'), 'a').write('x')\n"
 const COUNT = `python3 -I -B ${NOTES}/count.py plant /scratch/s1/planted ${APP} /scratch/s1/work`
 const MEASURE_RUN = `node ${NOTES}/measure.ts ${APP} /scratch/s1/measured`
-const handBackFor = (id: string) => ` If your brief does not let you decide a hold on a command, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
+const noToolFor = (id: string) =>
+  ` If you have no ${DECIDE_TOOL} tool, and one ToolSearch for it finds none, none of that is yours to do: this hold is then final for this command. Do not send it again, and do not reach the same end with another command or tool. Go on with the work that does not need it, and report in your hand back the id of this call (${id}), the command as you sent it and the reason above.`
+const handBackFor = (id: string) => ` This hold is not a refusal, and it is yours to decide unless your brief keeps holds on commands for the main session. If it does, neither decide this one nor send the command another way: stop and hand back to the main session the command as you sent it, the id of this call (${id}) and the reason above. The main session can read what the command runs, then run it itself and decide the hold on its own call, or tell you that this one is yours to decide.`
 const notesWorld = ($: unknown, on: Parameters<typeof world>[1]) => {
   const w = genWorld($, on, 26)
   w.ctl.folders.push(APP)
@@ -1718,7 +2017,7 @@ test("a subagent's script handed a checkout to read and a scratch folder to writ
   for (const [i, command] of [COUNT, MEASURE_RUN].entries()) {
     const why = refusal(await bash($ as never, w, command, { agentId: 'a1' }, `b${i + 1}`))
     expect(why).toContain('The area check held this Bash command')
-    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}`)).toBe(true)
+    expect(why.endsWith(`Then send the Bash command again, unchanged.${handBackFor(`b${i + 1}`)}${noToolFor(`b${i + 1}`)}`)).toBe(true)
   }
   expect(heldForCheckout(w)).toEqual([[APP, 'held'], [APP, 'held']])
   // The hold is still the agent's own to decide where its brief lets it, and the command then runs.
@@ -1756,7 +2055,287 @@ test("a subagent's script that may write into the checkout it is handed, or cann
   for (const [i, [what, command]] of HANDED_A_CHECKOUT.entries()) {
     const r = await bash($ as never, w, command, { agentId: 'a1' }, `s${i + 1}`)
     const why = r.result === 'done' ? 'ran' : refusal(r)
-    held.push(why.includes('The area check held this Bash command') && why.endsWith(handBackFor(`s${i + 1}`)) ? `held: ${what}` : `${what}: ${why}`)
+    held.push(why.includes('The area check held this Bash command') && why.endsWith(`${handBackFor(`s${i + 1}`)}${noToolFor(`s${i + 1}`)}`) ? `held: ${what}` : `${what}: ${why}`)
   }
   expect(held).toEqual(HANDED_A_CHECKOUT.map(([what]) => `held: ${what}`))
+})
+
+const decidedBy = (w: ReturnType<typeof world>) => w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.decision, x.reason ?? x.issue, x.call])
+
+test("a reader's proceed on a held command is logged with its reason and its agent type, in the record a builder's decision is logged in, and the command then runs (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  const why = refusal(await bash($ as never, w, SED, { agentId: 'r1' }))
+  expect(why).toContain('The area check held this Bash command')
+  expect(why.endsWith(noToolFor('b1'))).toBe(true)
+  const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(d.deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1']])
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b3')
+  await decide($ as never, { call: 'b3', decision: 'fold', issue: 41 }, { agentId: 'k1' })
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b1'], ['k1', 'builder', 'fold', 41, 'b3']])
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.v, x.kind, x.path, 'agentTypeUnread' in x])).toEqual([[3, 'decided', 'src/lib/slack.ts', false], [3, 'decided', 'src/lib/slack.ts', false]])
+})
+
+test("a reader's fold or restructure is refused, records nothing, asks Dan nothing and leaves the command held, and its proceed is then taken (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  for (const input of [{ decision: 'fold', issue: 41 }, { decision: 'restructure' }]) {
+    const no = refusal(await decide($ as never, { call: 'b1', ...input }, { agentId: 'r1' }))
+    expect(no).toContain('A reader changes nothing in a repository')
+    expect(no).toContain('its only decision is proceed')
+    expect(no).toContain('report in your hand back the id of this call (b1), the command as you sent it and the reason it was held')
+  }
+  expect(decidedBy(w)).toEqual([])
+  expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect(decidedBy(w)).toEqual([['r1', 'reader', 'proceed', REASON, 'b2']])
+})
+
+test("a reader's proceed never lets its held edit of a file in a repository through, where a builder's does (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }))).toContain('The area check held this Edit')
+  const no = refusal(await decide($ as never, { call: 'c1', decision: 'proceed', reason: REASON }, { agentId: 'r1' }))
+  expect(no).toContain('A reader changes nothing in a repository, and this Edit would change src/lib/slack.ts there, so no decision of yours lets it through')
+  expect(no).toContain('report in your hand back the id of this call (c1), the edit as you sent it and the reason it was held')
+  expect(decidedBy(w)).toEqual([])
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2'))).toContain('The area check held this Edit')
+  expect(w.passed).toEqual([])
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c3')
+  expect((await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c4')).result).toBe('done')
+  expect(decidedBy(w)).toEqual([['k1', 'builder', 'proceed', REASON, 'c3']])
+})
+
+const onceOf = (w: ReturnType<typeof world>) => w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.path, x.once])
+
+test("a reader's proceed lets that one command through once and clears nothing: its later Write to the file it named is still held, and so is the same command sent a third time (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  const d = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(said(d)).toContain('Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there. Another held file the command writes would hold it again. Send the Bash command again yourself, unchanged.')
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c1'))).toContain('The area check held this Edit')
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b3'))).toContain('The area check held this Bash command')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true]])
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b4')
+  await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c2')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true], ['k1', 'src/lib/slack.ts', undefined]])
+})
+
+test("a reader's proceed on a command whose file cannot be named lets it through once, where a builder's clears that command for good (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  expect(refusal(await bash($ as never, w, BUILT, { agentId: 'r1' }))).toContain('The area check held this Bash command')
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, BUILT, { agentId: 'r1' }, 'b2')).result).toBe('done')
+  expect(refusal(await bash($ as never, w, BUILT, { agentId: 'r1' }, 'b3'))).toContain('The area check held this Bash command')
+  await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b4')
+  await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect((await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b5')).result).toBe('done')
+  expect((await bash($ as never, w, BUILT, { agentId: 'k1' }, 'b6')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['r1', '$OUT/big.ts', true], ['k1', '$OUT/big.ts', undefined]])
+})
+
+test("a reader's proceed asks for no line in the branch's pull request, where a builder's on the same file does (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  const pr = 'gh pr create --title "Feature" --body "Adds the feature"'
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, pr, {}, 'p1'))).toBe('')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b2')
+  await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'k1' })
+  expect(refusal(await bash($ as never, w, pr, {}, 'p2'))).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+})
+
+test("a proceed by an agent whose type cannot be read asks for its line in the branch's pull request, since it may be a builder's (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  const pr = 'gh pr create --title "Feature" --body "Adds the feature"'
+  await bash($ as never, w, SED, { agentId: 'u1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'u1' })).deny).toBe(undefined)
+  expect(onceOf(w)).toEqual([['u1', 'src/lib/slack.ts', true]])
+  expect(refusal(await bash($ as never, w, pr, {}, 'p1'))).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+})
+
+const UNREAD_TYPE = (why: string) => `The area check could not read which type of agent you are (${why}), so it holds you to the rule for a reader. A reader changes nothing in a repository`
+
+test('an agent whose type cannot be read is held to the rule for a reader, told why, and its one proceed on a command is recorded with the type marked unread (#5706)', KIT, async ($, on) => {
+  const w = world($, on)
+  await bash($ as never, w, SED, { agentId: 'u1' })
+  const fold = refusal(await decide($ as never, { call: 'b1', decision: 'fold', issue: 41 }, { agentId: 'u1' }))
+  expect(fold).toContain(`${UNREAD_TYPE('Claude Code lists no type for this agent')}, so it has nothing to fold a fix into and no file to restructure: its only decision is proceed`)
+  expect(refusal(await decide($ as never, { call: 'b1', decision: 'restructure' }, { agentId: 'u1' }))).toContain(UNREAD_TYPE('Claude Code lists no type for this agent'))
+  expect(w.records().filter(x => x.kind === 'decided')).toEqual([])
+  expect(Object.keys(w.store).filter(k => k.startsWith('question:'))).toEqual([])
+  const taken = await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'u1' })
+  expect(taken.deny).toBe(undefined)
+  expect(said(taken)).toContain('The area check could not read which type of agent you are (Claude Code lists no type for this agent), so it holds you to the rule for a reader. Recorded: the next send of this command is not held for src/lib/slack.ts, and nothing is cleared for a later write there.')
+  expect((await bash($ as never, w, SED, { agentId: 'u1' }, 'b2')).result).toBe('done')
+  w.ctl.agentsFail = 'the agent list could not be read'
+  await edit($ as never, w, SLACK, { agentId: 'u2' }, 'c1')
+  for (const input of [{ decision: 'proceed', reason: REASON }, { decision: 'fold', issue: 41 }, { decision: 'restructure' }]) {
+    const no = refusal(await decide($ as never, { call: 'c1', ...input }, { agentId: 'u2' }))
+    expect(no).toContain(`${UNREAD_TYPE('the agent list could not be read')}, and this Edit would change src/lib/slack.ts there, so no decision of yours lets it through`)
+  }
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'u2' }, 'c2'))).toContain('The area check held this Edit')
+  w.ctl.agentsFail = undefined
+  await edit($ as never, w, SLACK, {}, 'c3')
+  expect((await decide($ as never, { call: 'c3', decision: 'proceed', reason: REASON })).deny).toBe(undefined)
+  expect(w.records().filter(x => x.kind === 'decided').map(x => [x.agent, x.agentType, x.agentTypeUnread, x.once, 'agentType' in x])).toEqual([
+    ['u1', null, 'Claude Code lists no type for this agent', true, true],
+    [null, undefined, undefined, undefined, false],
+  ])
+})
+
+test("a reader's proceed never lets an edit the check could not judge through, and the edit stays held, where a builder's is let through once (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  w.ctl.branchThrows = true
+  await edit($ as never, w, SLACK, { agentId: 'r1' })
+  await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c2')
+  const no = refusal(await decide($ as never, { call: 'c2', decision: 'proceed', reason: REASON }, { agentId: 'r1' }))
+  expect(no).toBe('A reader changes nothing in a repository, and this Edit to src/lib/slack.ts could not be judged, so no decision of yours lets it through: wait a minute and send it again, unchanged, and the check judges it then. While it stays held, go on with the work that does not need it, and report in your hand back the id of this call (c2), the call as you sent it and the reason it was held.')
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c3'))).toContain('3 times in a row')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c4')
+  await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c5')
+  expect((await decide($ as never, { call: 'c5', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await edit($ as never, w, SLACK, { agentId: 'k1' }, 'c6')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'k1', agentType: 'builder', path: SLACK, decision: 'proceed', reason: REASON })])
+})
+
+test("a reader's proceed on a command the check could not judge is taken, and logged with its agent type when the pass is spent (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  w.ctl.writesThrows = true
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  w.ctl.agentsFail = 'the agent list could not be read'
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b3')).result).toBe('done')
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'r1', agentType: 'reader', decision: 'proceed', reason: REASON })])
+})
+
+const OTHER = "awk 1 src/lib/slack.ts > src/lib/slack.ts"
+
+test("a reader's proceed on a command the check could not judge is spent by that command alone: its Edit of the file the command named stays held, and so does another command naming that file (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', r2: 'reader', r3: 'reader' }
+  w.ctl.branchThrows = true
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('a second time')
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  expect(refusal(await edit($ as never, w, SLACK, { agentId: 'r1' }, 'c1'))).toContain('The area check could not judge this Edit to src/lib/slack.ts 3 times in a row')
+  await bash($ as never, w, SED, { agentId: 'r2' }, 'b3')
+  await bash($ as never, w, SED, { agentId: 'r2' }, 'b4')
+  expect((await decide($ as never, { call: 'b4', decision: 'proceed', reason: REASON }, { agentId: 'r2' })).deny).toBe(undefined)
+  expect(refusal(await bash($ as never, w, OTHER, { agentId: 'r2' }, 'b5'))).toContain('The area check could not judge this Bash command 3 times in a row')
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+  await bash($ as never, w, SED, { agentId: 'r3' }, 'b6')
+  await bash($ as never, w, SED, { agentId: 'r3' }, 'b7')
+  expect((await decide($ as never, { call: 'b7', decision: 'proceed', reason: REASON }, { agentId: 'r3' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, SED, { agentId: 'r3' }, 'b8')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(unjudgedIn(w)).toEqual([expect.objectContaining({ agent: 'r3', agentType: 'reader', decision: 'proceed', reason: REASON })])
+})
+
+test("an edit that could not be judged once, then a command naming its file, lets a reader or an agent of unread type decide the command and never passes the edit (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  w.ctl.branchThrows = true
+  for (const agentId of ['r1', 'u1']) {
+    await edit($ as never, w, SLACK, { agentId }, `${agentId}c1`)
+    expect(refusal(await bash($ as never, w, SED, { agentId }, `${agentId}b2`))).toContain('a second time')
+    expect((await decide($ as never, { call: `${agentId}b2`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect(refusal(await edit($ as never, w, SLACK, { agentId }, `${agentId}c3`))).toContain('The area check could not judge this Edit to src/lib/slack.ts 3 times in a row')
+  }
+  expect(w.passed).toEqual([])
+  expect(unjudgedIn(w)).toEqual([])
+})
+
+test("Dan is not offered Fold in on the hold of a reader, or of an agent whose type cannot be read, since neither can fold, and is on a builder's (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader', k1: 'builder' }
+  w.ctl.answer = 'afk'
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  await askDan($ as never, 'b1')
+  await bash($ as never, w, SED, { agentId: 'u1' }, 'b2')
+  await askDan($ as never, 'b2')
+  await bash($ as never, w, SED, { agentId: 'k1' }, 'b3')
+  await askDan($ as never, 'b3')
+  expect(w.asked.map(q => q.options.map(o => o.label))).toEqual([
+    ['Restructure first', 'Proceed anyway'],
+    ['Restructure first', 'Proceed anyway'],
+    ['Restructure first', 'Proceed anyway', 'Fold in'],
+  ])
+})
+
+const TWO = "sed -i '' 's/a/b/' src/lib/slack.ts src/big.ts"
+const PR = 'gh pr create --title "Feature" --body "Adds the feature"'
+
+test("a proceed by a reader, or by an agent whose type cannot be read, covers only the held file its hold listed: a second held file the command writes holds the command again, each file gets its own record, and the unread type owes a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  for (const [n, agentId] of ['r1', 'u1'].entries()) {
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}1`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect((await decide($ as never, { call: `${agentId}1`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}2`))).toContain('The area check held this Bash command, which writes src/big.ts')
+    expect(w.passed.length).toBe(n)
+    expect((await decide($ as never, { call: `${agentId}2`, decision: 'proceed', reason: REASON }, { agentId })).deny).toBe(undefined)
+    expect((await bash($ as never, w, TWO, { agentId }, `${agentId}3`)).result).toBe('done')
+    expect(refusal(await bash($ as never, w, TWO, { agentId }, `${agentId}4`))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+    expect(refusal(await edit($ as never, w, SLACK, { agentId }, `${agentId}5`))).toContain('The area check held this Edit')
+  }
+  expect(w.passed).toEqual([`Bash ${TWO}`, `Bash ${TWO}`])
+  expect(onceOf(w)).toEqual([
+    ['r1', 'src/lib/slack.ts', true],
+    ['r1', 'src/big.ts', true],
+    ['u1', 'src/lib/slack.ts', true],
+    ['u1', 'src/big.ts', true],
+  ])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/lib/slack.ts: proceed, ${REASON}`)
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a builder's command over two held files is held for each in turn, and owes a record and a pull request line for each (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { k1: 'builder' }
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect(refusal(await bash($ as never, w, TWO, { agentId: 'k1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/big.ts')
+  expect(w.passed).toEqual([])
+  expect((await decide($ as never, { call: 'b2', decision: 'proceed', reason: REASON }, { agentId: 'k1' })).deny).toBe(undefined)
+  expect((await bash($ as never, w, TWO, { agentId: 'k1' }, 'b3')).result).toBe('done')
+  expect(onceOf(w)).toEqual([['k1', 'src/lib/slack.ts', undefined], ['k1', 'src/big.ts', undefined]])
+  const owed = refusal(await bash($ as never, w, PR, {}, 'p1'))
+  expect(owed).toContain('the description lacks the area check line for 2 files')
+  expect(owed).toContain(`Area check: src/big.ts: proceed, ${REASON}`)
+})
+
+test("a pass whose spending write does not land lets nothing run: the command is judged again with no pass and held, and the pass still buys one run once the store writes (#5706)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.agents = { r1: 'reader' }
+  let refusing = false
+  on('state.set', async (_$, e, next) => (refusing && (e as { plugin?: string; key?: string }).plugin === 'area-check' && (e as { key?: string }).key === 'judged' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await bash($ as never, w, SED, { agentId: 'r1' })
+  expect((await decide($ as never, { call: 'b1', decision: 'proceed', reason: REASON }, { agentId: 'r1' })).deny).toBe(undefined)
+  refusing = true
+  expect(refusal(await bash($ as never, w, SED, { agentId: 'r1' }, 'b2'))).toContain('The area check held this Bash command, which writes src/lib/slack.ts')
+  expect(w.passed).toEqual([])
+  refusing = false
+  expect((await bash($ as never, w, SED, { agentId: 'r1' }, 'b3')).result).toBe('done')
+  expect(w.passed).toEqual([`Bash ${SED}`])
+  expect(onceOf(w)).toEqual([['r1', 'src/lib/slack.ts', true]])
 })

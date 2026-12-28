@@ -236,7 +236,7 @@ check "the BSD stand in refuses -c with nothing on stdout" "$([ "$b_crc" -ne 0 ]
 check "and answers -f with the format" "$(eq "$(PATH="$BSDBIN:$PATH" $BSD %m "$TMP/files/plain")" "$WANT_PLAIN")"
 
 # The readers, lifted out of the files that hold them, so it is the shipped code that runs.
-SYNC="$ROOT/claude-sync"; CST="$ROOT/tests/test-claude-sync.sh"; EGRESS="$ROOT/payload/skills/bug-bash/egress-setup.sh"
+SYNC="$ROOT/claude-sync"; CST="$ROOT/tests/claude-sync-suite-helpers.sh"; EGRESS="$ROOT/payload/skills/bug-bash/egress-setup.sh"
 sed -n '/^_file_mtime(){/,/^}/p' "$RAT" > "$TMP/rat.sh"
 sed -n '/^file_mtime(){/,/^}/p;/^file_mtimes(){/,/^}/p' "$SYNC" > "$TMP/sync.sh"
 sed -n '/^_suite_mtime(){/,/^}/p' "$CST" > "$TMP/cst.sh"
@@ -247,7 +247,7 @@ egress_line="$(grep -m1 'read -r owner mode <<<' "$EGRESS")"
 } > "$TMP/egress.sh"
 check "run-all-tests.sh's mtime reader was found" "$(grep -q '^_file_mtime(){' "$TMP/rat.sh" && echo ok || echo "not found")"
 check "claude-sync's two mtime readers were found" "$(grep -q '^file_mtime(){' "$TMP/sync.sh" && grep -q '^file_mtimes(){' "$TMP/sync.sh" && echo ok || echo "not found")"
-check "test-claude-sync.sh's own mtime reader was found" "$(grep -q '^_suite_mtime(){' "$TMP/cst.sh" && echo ok || echo "not found")"
+check "the claude-sync suites' own mtime reader was found" "$(grep -q '^_suite_mtime(){' "$TMP/cst.sh" && echo ok || echo "not found")"
 check "egress-setup.sh's owner and mode read was found" "$([ -n "$egress_line" ] && echo ok || echo "not found")"
 
 # Runs <function> <args> from <definitions> with <bin> first on PATH (none for the real stat),

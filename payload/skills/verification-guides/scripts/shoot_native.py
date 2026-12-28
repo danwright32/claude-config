@@ -10,8 +10,11 @@ native screen is an offscreen test in the project's own test build, and the fram
 A project whose drive helper also drives its checks dispatches `screenshot-native` here and handles
 the rest itself; any other first argument exits 2.
 
-It runs the run's `commands.native_shot` (from areas.json in VERIFICATION_RECEIPT_DIR, the copy the
-run uses for every other command) with /bin/sh in VERIFICATION_WORKTREE, handing the test what to
+It runs the run's `commands.native_shot` with /bin/sh in VERIFICATION_WORKTREE. The command reaches
+it in VERIFICATION_NATIVE_SHOT, which run_session.py drive sets from the run's own copy of
+areas.json, the copy the run uses for every other command. That copy is in the run's own folder,
+which no drive helper can read, and the receipt folder is the served app's to write in, so no file
+there is ever read for the command (claude-config#5598). It hands the test what to
 draw in the environment, each name both bare (swift test passes it through) and with the
 TEST_RUNNER_ prefix (xcodebuild passes a test only those, and strips the prefix):
 
@@ -41,6 +44,7 @@ run builds the test target in a fresh worktree), after which its process group i
 Exit codes: 0 saved, 1 not shot, 2 usage.
 """
 
+import errno
 import math
 import os
 import re
@@ -65,6 +69,8 @@ FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.png\Z")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # ASCII digits only: str.isdigit() is also true for a superscript, which int() then refuses.
 WHOLE_RE = re.compile(r"[0-9]{1,9}")
+ROWS_MOST = 1 << 10
+PNG_HEAD = 24
 
 
 class Usage(Exception):
@@ -98,18 +104,13 @@ def parse_shot(argv, env):
             "name": name, "rdir": rdir, "worktree": wt, "out": os.path.join(rdir, name)}
 
 
-def shot_command(rdir):
-    """commands.native_shot from the areas.json this run uses, or Usage."""
-    try:
-        with open(os.path.join(rdir, "areas.json"), errors="strict") as f:
-            doc = v.parse_areas(f.read())
-    except (OSError, UnicodeDecodeError) as e:
-        raise Usage("the run's areas.json in %s could not be read: %s" % (rdir, e))
-    except v.VerificationError as e:
-        raise Usage("the run's areas.json is not valid: %s" % "; ".join(m for _, m in e.problems))
-    cmd = doc["commands"].get("native_shot")
+def shot_command(env):
+    cmd = env.get(v.NATIVE_SHOT_ENV)
     if not cmd:
-        raise Usage("the run's areas.json has no commands.native_shot, the command that runs the offscreen test")
+        raise Usage("%s is unset, so nothing names the command that runs the offscreen test: either the run's"
+                    " areas.json has no commands.native_shot, or this was not run through run_session.py drive,"
+                    " which hands that command over from the run's own copy of areas.json, or the run was started"
+                    " before drive handed it over, in which case start a new head run" % v.NATIVE_SHOT_ENV)
     return cmd
 
 
@@ -127,13 +128,12 @@ def timeout_s(env):
 
 
 def png_size(path):
-    """(width, height) in pixels from a PNG's header, or None when the file is not a PNG."""
     try:
         with open(path, "rb") as f:
-            head = f.read(24)
+            head = v.read_capped(f, path, PNG_HEAD, "start")
     except OSError:
         return None
-    if len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
+    if len(head) < PNG_HEAD or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
         return None
     return struct.unpack(">II", head[16:24])
 
@@ -147,11 +147,11 @@ def _remove(path):
 
 def _tail(path):
     try:
-        with open(path, errors="replace") as f:
-            lines = f.read().splitlines()
+        with open(path, "rb") as f:
+            lines = v.read_capped(f, path, v.QUOTED_LOG_MOST, "end").decode("utf-8", "replace").splitlines()
     except OSError:
         return "(no output was kept)"
-    return "\n".join(lines[-LOG_TAIL:]) or "(it printed nothing)"
+    return v.quoted("\n".join(lines[-LOG_TAIL:]), v.QUOTED_LOG_MOST, end=True) or "(it printed nothing)"
 
 
 def _group_alive(pgid):
@@ -234,9 +234,12 @@ def _judge(o, rc, rows_file, log):
                 " at the width asked" % (size[0], o["width"], ", ".join(str(k) for k in SCALES)))
     if o["min_rows"]:
         try:
-            with open(rows_file, errors="strict") as f:
-                text = f.read().strip()
-        except (OSError, UnicodeDecodeError):
+            with open(rows_file, "rb") as f:
+                text = v.read_capped(f, rows_file, ROWS_MOST).decode("utf-8", errors="strict").strip()
+        except (OSError, UnicodeDecodeError) as e:
+            if getattr(e, "errno", None) == errno.EFBIG:
+                return ("frame %s wrote more to VERIFICATION_SHOT_ROWS_FILE than a row count needs (%s): the test must"
+                        " write only the whole number of rows it drew" % (o["frame"], e.strerror))
             return ("frame %s reported no row count, and the screen is shot at %d rows or more: the test must"
                     " write the rows it drew to VERIFICATION_SHOT_ROWS_FILE" % (o["frame"], o["min_rows"]))
         if not WHOLE_RE.fullmatch(text):
@@ -251,7 +254,7 @@ def main(argv, env=None):
     env = dict(os.environ if env is None else env)
     try:
         o = parse_shot(argv, env)
-        cmd = shot_command(o["rdir"])
+        cmd = shot_command(env)
         deadline = timeout_s(env)
     except Usage as e:
         print("shoot_native: %s" % e, file=sys.stderr)

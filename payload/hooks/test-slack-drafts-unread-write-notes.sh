@@ -639,15 +639,8 @@ check "#3884 with the switch off the judge keeps nothing of a text given up on, 
 
 echo "  what a path may also hold reaches a judgement only through the readers listed"
 
-# What this gate notes beyond the write written last (what a path may also hold, and which paths a
-# text given up on touched) reaches a judgement through made_from or dir_from, which pick one
-# thing, and through nothing else. So each function that names one of those notes, or calls a
-# reader handing them on with nothing picked, is listed below, and any other fails this scan of
-# the gate's source and of every file in lib beside it. The switch is held the same way: each
-# function listed for it must still ask it, the mark of a text given up on is read by read_roughly
-# alone, and main() must judge with the switch off before anything else.
 cat > "$T/readers.py" <<'PY'
-import ast, os, sys
+import ast, os, re, sys
 hooks = sys.argv[1]
 # The notes themselves, then the readers that hand them on with nothing picked: each with the
 # functions that may name it.
@@ -675,9 +668,19 @@ ONLY = {
     "crude": {"line", "read_roughly"},
     "PY_PATH_UNREAD": {None, "exported_path", "path_unread", "resolve_py"},
 }
-files = [os.path.join(hooks, "slack_drafts_only_gate.py")]
-files += sorted(os.path.join(hooks, "lib", f) for f in os.listdir(os.path.join(hooks, "lib")) if f.endswith(".py"))
+gate = os.path.join(hooks, "slack_drafts_only_gate.py")
+loaded_by_the_gate = set(re.findall(r'load_lib\(\s*"[^"]+",\s*"([^"]+\.py)"', open(gate, encoding="utf-8").read()))
+HANDED_NO_JUDGE = {"shell-words.py"}
+files = [gate] + sorted(os.path.join(hooks, "lib", f) for f in loaded_by_the_gate - HANDED_NO_JUDGE)
 seen, faults, asks, judges = set(), [], set(), []
+faults += ["the gate no longer loads %s, so the scan leaves out a file that is not there" % f
+           for f in sorted(HANDED_NO_JUDGE - loaded_by_the_gate)]
+
+
+def is_reader(node):
+    return (isinstance(node, ast.Name) and node.id == "sw") or (isinstance(node, ast.Attribute) and node.attr == "sw")
+
+
 for path in files:
     def walk(node, owner):
         for child in ast.iter_child_nodes(node):
@@ -698,6 +701,11 @@ for path in files:
                         ", ".join(sorted(MAY[name]))))
             if isinstance(child, ast.Attribute) and child.attr == "plain":
                 asks.add(owner)
+            if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) and is_reader(child.func.value) \
+                    and any(isinstance(a, ast.Name) and a.id == "self"
+                            for a in child.args + [k.value for k in child.keywords]):
+                faults.append("%s line %d: %s hands the judge to the reader, which this scan does not read" % (
+                    os.path.relpath(path, hooks), child.lineno, owner or "code in no function"))
             # The mark is a string, the key it is kept under; the entry is a name.
             only = "crude" if isinstance(child, ast.Constant) and child.value == "crude" else \
                 "PY_PATH_UNREAD" if isinstance(child, ast.Name) and child.id == "PY_PATH_UNREAD" else None

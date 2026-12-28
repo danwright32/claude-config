@@ -4,21 +4,6 @@
 # not code it runs, which word is the code is read from each program's own options, and a file
 # copied, written by printf, echo, tee or curl, or written by a program, and run in the same command
 # is judged by what it holds, or refused where that cannot be worked out.
-#
-# test-slack-drafts-only-gate.sh held every check of the gate, 2,633 of them, until on 2026-11-24 it
-# ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners in three runs of four,
-# each time stopping the config sync between the two Macs: one piece held against a fixed deadline
-# had grown to most of it (L315). Its sections are now six suites, each a run of them in their
-# order, dealt by their own measured cost (claude-config#3575): -scripts, -written-files,
-# -file-arguments, test-slack-drafts-only-gate.sh itself (the gate as a whole: /nudge, a payload it
-# cannot read, its time budget, a crash, its wiring and its cost), -runners and -tools-cache. Every
-# check is as it was, and a comment saying "above" or "below" means in whichever of the six holds it.
-#
-# The world they all run in (the gate under test, the throwaway folder and its judgement cache, the
-# result line, and the fixtures one section makes and a section in another suite reads) is
-# lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper functions
-# are the one thing each holds a copy of, below, because the gate reads functions only where they
-# are called.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -36,10 +21,6 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 
-# The helpers every case is driven through, copied as they are into each of the six suites: the
-# gate knows a shell function only where the text calling it defines it (lib/unknown-program.py,
-# #3304), so with these in a sourced file it would read `run_bash "<a command that posts>"` as an
-# unknown program running that command, and refuse a plain run of this suite.
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
@@ -58,7 +39,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
@@ -572,8 +553,6 @@ for tree in posts quiet; do
   printf '%s\n' '#!/bin/bash' "$SV_ROOT" 'go() { . "$ROOT/lib/x.sh"; }' \
     "mk() { local top='ROOT=/elsewhere'; printf '%s\\n' 'ROOT=\"\$(pwd)\"' 'read ROOT' >/dev/null; }" 'mk' 'go' \
     > "$T/sv/$tree/quotedset.sh"
-  # test-scanners-before-push.sh: lib/hang-wait.sh sourced where the walk does not reach, and its
-  # waits on written out conditions, bind nothing the script's own values depend on.
   printf '%s\n' '#!/bin/bash' "$SV_ROOT" 'go() { . "$ROOT/lib/x.sh"; }' \
     "waits() { . \"$DIR/lib/hang-wait.sh\"; hang_wait '[ -d \"\$ROOT\" ]'; }" 'go' > "$T/sv/$tree/hwunfollowed.sh"
 done

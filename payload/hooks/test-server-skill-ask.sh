@@ -248,6 +248,22 @@ says "the refusal says not to reach the same end another way" "$r" 'another way'
 expect "asleep, a local skill passes untouched" none "$(skill next-issue)" "$ASLEEP"
 expect "asleep, an installed plugin's skill passes untouched" none "$(skill kit:brainstorming)" "$ASLEEP"
 
+echo "in a session Dan took out of the night with /wake-here a server's skill is asked about again, and in no other (claude-config#4437)"
+# The same asleep record, with the mark of the session that left beside it: s1, the payload's own, or another's.
+left_record() {  # left_record <name> <session that left> -> the record's path
+  mkdir -p "$WORK/$1/awake/g-test"
+  cp "$ASLEEP" "$WORK/$1/current.json"
+  printf '{"v":1,"generation":"g-test","session":"%s","at":%s}\n' "$2" "$NOW_MS" > "$WORK/$1/awake/g-test/$2.json"
+  printf '%s' "$WORK/$1/current.json"
+}
+LEFT="$(left_record left s1)"
+OTHER_LEFT="$(left_record other-left s2)"
+CLAUDE_SLEEP_RECORD="$LEFT" bash -c '. "$1" && sleep_active' _ "$DIR/lib/sleep.sh" >/dev/null 2>&1 \
+  && check "the record a session left still reads as asleep for the Mac (the control)" ok \
+  || check "the record a session left still reads as asleep for the Mac (the control)" "sleep_active says awake, so the cases below prove nothing"
+expect "in the session that left the night, a server's skill is asked about" ask "$(skill claude_ai_Docs:pdf)" "$LEFT"
+expect "with only another session out of the night, it is still refused" deny "$(skill claude_ai_Docs:pdf)" "$OTHER_LEFT"
+
 # --- 4. what it cannot read ---------------------------------------------------------------------------
 echo "a Skill call it cannot read is asked about, and a call that is not a Skill call is not its business"
 expect "a Skill call naming no skill is asked about" ask "$(payload Skill '{}')"

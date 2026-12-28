@@ -24,7 +24,10 @@
 #   * the emulation prints what this Mac's sed prints for every program it accepts;
 #   * an error inside either reading refuses the call (seen to fail against a copy of the gate
 #     that swallowed the error, on 2026-11-22);
-#   * a script read once and found clean is read again when it is handed other words.
+#   * a script read once and found clean is read again when it is handed other words;
+#   * a function of a program's name counts wherever a text defines it, in the middle of a line
+#     or inside a string a shell is handed, and a script kept as clean is read again under a text
+#     that says otherwise of the programs it runs (claude-config#4623).
 #
 # The last section holds the words of a refusal #3395 left as it was: a script handed a file that
 # only names the send call is refused as a check that could not be made, never as a post found
@@ -759,6 +762,113 @@ refused "#3440 a function named echo, whose output is run, is refused"
 run_path40 ".:$PATH" "cat $CR" "$M";               unsure "cat where the session's PATH holds the folder itself"
 run_path40 "$PATH:" "cp calm.sh run.sh; bash run.sh" "$M"; unsure "cp where the session's PATH ends with an empty entry"
 run_path40 ".:$PATH" "echo 'echo ok' > run.sh; bash run.sh" "$M"; still "echo where the session's PATH holds the folder itself"
+
+echo "slack drafts only: a function of a program's name counts wherever the text defines it (claude-config#4623)"
+# A command inside a `bash -c` string is judged under the text of the line that holds the string,
+# so a function the string defines sits in the middle of a line there, as one typed after a
+# semicolon does. The function's own body is harmless, so each refusal below is the gate saying cat
+# is not certain to be the system's own. copy.sh writes a script with cat and runs it; a script on
+# disk does not say what wrote a file, so those refusals name only the file.
+FN='cat() { command cat "$@"; }'
+own_cat() { # own_cat <what>: refused for the script cat wrote, as a check that could not be made
+  refused "#4623 $1 is refused"
+  says "#4623 $1: as a check that could not be made" "REFUSED: $UNREAD"
+  says "#4623 $1: for the script its cat wrote" "is written earlier in this command"
+}
+plain23() { allowed "#4623 $1 still passes"; }
+run ". ./copy.sh" "$M";                             plain23 "a sourced file that runs what its cat wrote"
+run "$FN"$'\n'". ./copy.sh" "$M";                   own_cat "that file sourced after a function named cat on a line of its own"
+run "bash -c '. ./copy.sh'" "$M";                   plain23 "the file sourced inside a bash -c string"
+run "bash -c '$FN; . ./copy.sh'" "$M";              own_cat "a function named cat defined in the bash -c string that sources the file"
+run "sh -c '$FN; . ./copy.sh'" "$M";                own_cat "the same in an sh -c string"
+run "true; . ./copy.sh" "$M";                       plain23 "the file sourced after a semicolon"
+run ". ./copy.sh; $FN; . ./copy.sh" "$M";           own_cat "a function named cat defined after a semicolon, between two sourcings of the file,"
+run "true && $FN && . ./copy.sh" "$M";              own_cat "a function named cat defined after &&"
+run "false || $FN; . ./copy.sh" "$M";               own_cat "a function named cat defined after ||"
+run "{ $FN; . ./copy.sh; }" "$M";                   own_cat "a function named cat defined after an opening brace"
+run "($FN; . ./copy.sh)" "$M";                      own_cat "a function named cat defined after an opening parenthesis"
+run "if true; then $FN; fi; . ./copy.sh" "$M";      own_cat "a function named cat defined after then"
+run "eval '$FN'; . ./copy.sh" "$M";                 own_cat "a function named cat defined in a string eval is handed"
+run "true; cat  ( ) { command cat \"\$@\"; }; . ./copy.sh" "$M"
+own_cat "a function named cat defined after a semicolon with spaces before and inside its brackets"
+# In the line that was typed, the refusal says what made cat uncertain.
+run "bash -c 'cat $CR'" "$M";                       plain23 "cat by its bare name inside a bash -c string"
+run "bash -c '$FN; cat $CR'" "$M"
+own_cat "a function named cat defined in the bash -c string whose cat writes the script"
+says "#4623 that refusal names the function" "this command defines a function or an alias named cat"
+run "true; $FN; cat $CR" "$M"
+own_cat "a function named cat defined after a semicolon, in front of the cat that writes the script,"
+says "#4623 that refusal names the function too" "this command defines a function or an alias named cat"
+says "#4623 and says where such a name counts" "cat() written anywhere in the command counts, inside a string too"
+
+echo "slack drafts only: a script kept as clean is read again under a text that shadows what it runs (claude-config#4623)"
+# A script run by a variable is kept as clean once read (script(), #2678). Whether its cat or sed
+# is the system's own turns on the texts that run it, so the kept answer serves only a text that
+# says the same of those programs. A copy of the gate that writes down each script it reads the
+# text of: a script served from what was kept is not written down again.
+mkdir -p "$T/counting23"
+cp "$HOOK" "$T/counting23/slack-drafts-only-gate.sh"
+ln -s "$DIR/lib" "$T/counting23/lib"
+cat > "$T/counting23/slack_drafts_only_gate.py" <<'PY'
+import importlib.util, os
+spec = importlib.util.spec_from_file_location("gate", os.environ["REAL_GATE_4623"])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+real_body = gate.Judge.script_body
+def counted_body(self, word, path, real, *a, **k):
+    with open(os.environ["READS_4623"], "a") as f:
+        f.write(os.path.basename(real) + "\n")
+    return real_body(self, word, path, real, *a, **k)
+gate.Judge.script_body = counted_body
+gate.main()
+PY
+run_reads() { # run_reads <command>: judged from $M by the counting copy, from an empty cache of its own
+  local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
+  rm -f "$T/reads23"
+  OUT="$(payload Bash "$(bash_input "$1")" "$M" | SLACK_GATE_CACHE_DIR="$(mktemp -d "$T/cache23.XXXXXX")" \
+    READS_4623="$T/reads23" REAL_GATE_4623="$DIR/slack_drafts_only_gate.py" bash "$T/counting23/slack-drafts-only-gate.sh" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+# read_times <case> <script> <times>: the last counted run read that script's text that many times.
+# "no counted" where the run left no count at all, so a run that judged nothing is not a count of 0.
+read_times() {
+  local got="no counted"
+  [ ! -f "$T/reads23" ] || got="$(grep -c -x -- "$2" "$T/reads23")"
+  if [ "$got" = "$3" ]; then check "#4623 $1" ok; else check "#4623 $1" "$2 was read $got times, not $3"; fi
+}
+printf '%s\n' 'cat calm.sh | bash' > "$M/feeds.sh"
+printf '%s\n' "sed 's/ok/fine/' calm.sh | bash" > "$M/feeds-sed.sh"
+printf '%s\n' 'L=./feeds.sh' 'bash "$L"' > "$M/by-var.sh"
+printf '%s\n' 'true' 'L=./feeds.sh' 'bash "$L"' > "$M/by-var-too.sh"
+printf '%s\n' "$FN" 'export -f cat' 'L=./feeds.sh' 'bash "$L"' > "$M/by-var-own-cat.sh"
+printf '%s\n' 'shopt -s expand_aliases' 'alias cat=./cat' 'L=./feeds.sh' 'bash "$L"' > "$M/by-var-alias.sh"
+printf '%s\n' 'L=./feeds-sed.sh' 'bash "$L"' > "$M/by-var-sed.sh"
+printf '%s\n' "export PATH=$M/bin:\$PATH" 'L=./feeds-sed.sh' 'bash "$L"' > "$M/by-var-path.sh"
+run_reads "bash by-var.sh"
+allowed "#4623 a script that runs, by a variable, a file piping what cat prints into a shell passes"
+read_times "and that file's text is read once" feeds.sh 1
+run_reads "bash by-var.sh; bash by-var-too.sh"
+allowed "#4623 two scripts that run that file by a variable, neither with a function or PATH, pass"
+read_times "and the file is still read once for the two" feeds.sh 1
+run_reads "bash by-var.sh; bash by-var-own-cat.sh"
+read_times "after the plain script, one that exports a function named cat has the file read again" feeds.sh 2
+run_reads "bash by-var.sh; bash by-var-alias.sh"
+read_times "after the plain script, one that makes cat an alias has the file read again" feeds.sh 2
+run_reads "bash by-var-sed.sh; bash by-var-path.sh"
+read_times "after the plain script, one that exports PATH has the file its sed feeds read again" feeds-sed.sh 2
+# What the shadowing changes in a script on disk is a file its cat writes and then runs, and a
+# write turns the kept answers off for the rest of the call, so the refusal here does not depend on
+# the key of the kept answers. Held so that it stays refused whatever serves the answer.
+printf '%s\n' 'L=./copy.sh' 'bash "$L"' > "$M/by-var-copy.sh"
+printf '%s\n' "$FN" 'export -f cat' 'L=./copy.sh' 'bash "$L"' > "$M/by-var-copy-own-cat.sh"
+run "bash by-var-copy.sh" "$M";                     plain23 "a script that runs, by a variable, a file that runs what its cat wrote"
+run "bash by-var-copy.sh; bash by-var-copy-own-cat.sh" "$M"
+own_cat "that script, then one that exports a function named cat and runs the same file,"
+# A name written `name()` in the middle of a line counts in text that is only printed or handed to
+# a case, as the commands of this suite are. This suite writes files with cat and holds cat, sed
+# and echo written that way, so running it is the measure that a session still can.
+run "bash $(basename "$0")" "$DIR"
+allowed "#4623 this suite, which holds functions named cat, sed and echo in the commands of its cases, is not refused when a session runs it"
 
 echo "slack drafts only: an error inside either reading refuses the call (claude-config#3395)"
 # A copy of the gate whose two readings raise when the command holds a marker word. A reading that

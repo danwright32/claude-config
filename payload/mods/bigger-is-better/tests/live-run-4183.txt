@@ -1,0 +1,49 @@
+The record of one real session, for docs/mods-design.md, "A settled design binds its pick (#4183)".
+
+Run from commit ac73bc900852b779c56cfbd272fa921944a01050: mod-kit, this mod and the design rounds
+skill's reader (design_file.py) were taken from that commit with git archive, unchanged. Claude
+Code 2.1.335, interactive, in a window of 80 columns by 24 rows, with a scratch home holding only
+its settings, its state file and the reader at .claude/skills/design-rounds/design_file.py, where
+the tool looks for it. Only mod-kit and this mod were loaded (--plugin-dir), with a scripted stand
+in for the model that sends each tool call. The repository is a scratch one on the branch
+42-late-orders. <scratch> stands for the scratch folder, and the session id is left out.
+
+What each step sent, in order:
+  1. The offer tool with two versions, then the picker it worded; Bigger was chosen on screen.
+  2. Between steps, outside the session: make-settled.py at the same commit wrote
+     <scratch>/design/late-orders.html from a spec whose "howFar" was
+     {"offer": "toolu_4f2c16c846354e8eb273", "chose": "ambitious"}, the offer step 1 stored.
+  3. The design tool, with that file as "design" and <scratch>/repo/app.txt as "path".
+  4. A Write to <scratch>/repo/app.txt, the job's first change.
+
+The tools the engine sent the stand in model on every request, of this mod's (19 tools in all):
+  mcp__bigger-is-better__claim, cover, design, dispatch, exempt, offer
+
+What the design tool returned (step 3), as the expanded transcript shows it:
+  Changes to 42-late-orders in repo are now built under offer toolu_4f2c16c846354e8eb273, the
+  bigger version, and Dan was shown a line saying so. It lasts until the guard sees this branch's
+  pull request merge. The pick was read from the settled design at <scratch>/desig..., which
+  records that Dan chose the ambitious direction.
+
+The line drawn on screen under it:
+  bigger-is-better: Building under your pick, the bigger version (chosen just now): Precompute
+  the report nightly and serve it from a table. For 42-late-orders in repo, offer
+  toolu_4f2c16c846354e8eb273.
+
+The decisions file, one line per write, each cut to its kind and the fields that bind:
+  offered          offer toolu_4f2c16c846354e8eb273, kindOfWork "visual design"
+  picked           offer toolu_4f2c16c846354e8eb273, picked "bigger"
+  claimed          offer toolu_4f2c16c846354e8eb273, subject <scratch>/repo@42-late-orders,
+                   picked "bigger"
+  design-settled   offer toolu_4f2c16c846354e8eb273, chose "ambitious", picked "bigger",
+                   design <scratch>/design/late-orders.html
+
+The events file held one line, "loaded", for the whole session: the first change of step 4 left
+no would-have-held line, because the pass the design tool wrote covered it.
+
+What this shows: the engine registers the design tool; the tool ran the reader through its process
+call, since the pick it bound was read from the sealed file and only the reader can read it there;
+and the claim's line is drawn on screen.
+
+What it does not show: a refusal on the real engine (a file with no record, one naming the other
+direction, an offer still waiting). Those are held by tests/design.test.ts in the test harness.

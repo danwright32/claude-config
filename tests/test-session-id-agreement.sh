@@ -99,7 +99,7 @@ if [ ! -d "$DIR/session-id-probe" ]; then
   check "the probe mod is in tests/session-id-probe" "it is missing"
   finish
 fi
-cp -R "$DIR/session-id-probe" "$PROBE"
+cp -RL "$DIR/session-id-probe" "$PROBE"
 mkdir -p "$PROBE/hooks/mod-kit"
 cp "$ROOT/payload/mods/mod-kit/hooks/ghpoll.ts" "$PROBE/hooks/mod-kit/ghpoll.ts"
 python3 "$ROOT/payload/hooks/lib/install-hook-libs.py" "$ROOT/payload/hooks/lib" "$HOME/.claude/hooks/lib" gh-poll.sh >/dev/null \

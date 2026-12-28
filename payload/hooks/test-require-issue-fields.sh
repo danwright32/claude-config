@@ -103,6 +103,28 @@ denies "#1188 behind env with a setting"        "env GH_TOKEN=x gh issue create 
 denies "#1188 behind sudo"                      "sudo gh issue create --title \"T\" $P $C"
 allows "#1188 -R in front, all three present"   "gh -R o/x issue create --title \"T\" $ALL"
 allows "#1188 its --help files nothing"         "gh -R o/x issue create --help"
+# A pair of braces both shells expand makes the word issue in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as gh -R=o/xue issue create, and the labels
+# of the fourth as --label=priority-p2 --label=bug.
+denies "#5178 issue made by a pair of braces, no milestone"  "gh {-R=o/x,iss}ue create --title \"T\" $P $C"
+denies "#5178 control: the command that pair makes, typed"   "gh -R=o/xue issue create --title \"T\" $P $C"
+allows "#5178 issue made by a pair, all three present"       "gh {-R=o/x,iss}ue create --title \"T\" $ALL"
+allows "#5178 both labels made by one pair"                  "gh issue create --title \"T\" $M --label={priority-p2,bug} $Q"
+denies "#5178 a pair that makes one label and a stray word"  "gh issue create --title \"T\" $M --label {priority-p2,bug} $Q"
+allows "#5178 control: a pair among another command's words" "ls issues/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$TMP_DIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$TMP_DIR/bp-$bp_how"
+  HOOK="$TMP_DIR/bp-$bp_how/require-issue-fields.sh"
+  # The gate reads on for any quote, so the command asked here holds none and names no priority.
+  denies "#5178 issue made by a pair of braces in a command with no quote, no milestone, with lib/brace-pair.sh $bp_how" "gh {-R=o/x,iss}ue create --title T $C"
+  allows "#5178 control: a pair among another command's words, with lib/brace-pair.sh $bp_how" "ls issues/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 denies "empty milestone value"        "gh issue create --title \"T\" --milestone \"\" $P $C"
 denies "milestone flag with no value" "gh issue create --title \"T\" $P $C --milestone"
 denies "milestone followed by a flag" "gh issue create --title \"T\" --milestone $P $C"
@@ -130,7 +152,6 @@ denies "a level only in the title"    "gh issue create --title \"priority-p1 thi
 denies "a level only in the body"     "gh issue create --title \"T\" --body \"should be priority-p1\" $M $C"
 says   "names the priority rule"      "a priority label" "gh issue create --title \"T\" $M $C"
 says   "priority fix shows the scale" "broken now, drop everything" "gh issue create --title \"T\" $M $C"
-says   "priority fix says who picks"  "AskUserQuestion" "gh issue create --title \"T\" $M $C"
 says   "priority fix names the helper" "ensure-priority-labels.sh" "gh issue create --title \"T\" $M $C"
 says   "priority fix retires severity" "sev-*" "gh issue create --title \"T\" $M $C"
 
@@ -156,6 +177,7 @@ says   "category fix says not fixed"  "not a fixed list" "gh issue create --titl
 says   "all four named together"      "a milestone, a priority label, a category label, an Open questions section" 'gh issue create --title "T"'
 says   "counts one issue"             "file 1 issue" 'gh issue create --title "T"'
 says   "counts two issues"            "file 2 issues" 'gh issue create --title "A" && gh issue create --title "B"'
+says   "says the session picks the level"  "YOU PICK IT, whoever noticed" 'gh issue create --title "T"'
 says   "lists all four overrides"     "SKIP_MILESTONE_CHECK=1 / SKIP_PRIORITY_CHECK=1 / SKIP_CATEGORY_CHECK=1 / SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" 'gh issue create --title "T"'
 says   "points at the shared rule"    "NAMING.md" 'gh issue create --title "T"'
 says   "only the failing override"    "SKIP_CATEGORY_CHECK=1 <the same command>" "gh issue create --title \"T\" $M $P $Q"
@@ -363,12 +385,17 @@ rules_n="$(python3 -B -c "
 import importlib.util, os
 s = importlib.util.spec_from_file_location('g', '$DIR/issue_field_gate.py')
 m = importlib.util.module_from_spec(s); os.environ['GATE_DIR'] = '$DIR'; s.loader.exec_module(m)
-print(len(m.RULES))
+want = ['a milestone', 'a priority label', 'a category label', 'an Open questions section',
+        'choices and a recommended answer on each open question', 'a body file it can read']
+names = [r['name'] for r in m.RULES]
+print('ok' if names == want else 'missing: %s; not expected: %s; in the table, in order: %s' % (
+    [n for n in want if n not in names] or 'none', [n for n in names if n not in want] or 'none', names))
 print(all(set(r) >= {'name','check','fix','override'} for r in m.RULES))
 ")"
-# A fifth since #1416: a body file the gate can read.
-if [[ "$(printf '%s' "$rules_n" | awk 'NR <= 1')" = "5" ]]; then pass=$((pass + 1)); else
-  fail=$((fail + 1)); echo "FAIL: expected 5 rules in the table, got $(printf '%s' "$rules_n" | awk 'NR <= 1')"; fi
+# The rules by name, in the order their fixes are listed, so a rule that goes missing is named. A
+# body file the gate can read came with #1416, what each open question carries with #4757.
+if [[ "$(printf '%s' "$rules_n" | awk 'NR <= 1')" = "ok" ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: the rules in the table are not the ones expected: $(printf '%s' "$rules_n" | awk 'NR <= 1')"; fi
 if [[ "$(printf '%s' "$rules_n" | tail -1)" = "True" ]]; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: every rule needs a name, check, fix and override"; fi
 
@@ -417,7 +444,7 @@ None\" $M $P $C"
 allows "#1279 a section listing questions passes, at any heading level" "gh issue create --title t --body \"b
 
 ### Open questions
-- [ ] Keep the old flag?\" $M $P $C"
+- [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.\" $M $P $C"
 denies "#1279 a heading that only starts with the words is another section (lessons review)" "gh issue create --title t --body \"b
 
 ## Open questions about the API
@@ -519,6 +546,281 @@ denies "#1320 and a body ending in a fence still needs its milestone" "gh issue 
 allows "#1320 a section in a later argument, after a body ending in a fence, is still found in the parsed arguments" "gh issue create --title t --body \$'b\\n\`\`\`\\nx\\n\`\`\`' --body \"## Open questions
 
 None\" $M $P $C"
+
+# ---------------------------------------------------------------------------
+# What each open question carries (#4757). /sleep asks the open items of the section in a dialog
+# before the night, so a new issue's item that asks a question names the answers Dan can pick, the
+# one recommended and one line of why: the shape sleep_note's writer holds a noted question to
+# (#4734), judged by that writer's own check. An open item that states something or records a
+# decision already made is refused too (#5177): /sleep asks only questions, so such a line would
+# sit in the section unasked. Only a create is judged.
+# ---------------------------------------------------------------------------
+WHOLE='Rename the parser? (choices: Rename it tonight / Leave it as it is) Recommended: Leave it as it is, since two branches still import it.'
+# qcreate <the section's lines>: a create complete but for what its section holds.
+qcreate() { printf 'gh issue create --title t --body "b\n\n## Open questions\n\n%s" %s %s %s' "$1" "$M" "$P" "$C"; }
+allows "#4757 an item naming its choices, the recommended one and why passes" "$(qcreate "- [ ] $WHOLE")"
+allows "#4757 and so does a numbered one" "$(qcreate "1. $WHOLE")"
+allows "#4757 a reason ending in a closing parenthesis is read with its choices" "$(qcreate '- [ ] Keep the old flag? (choices: Keep it on / Turn it off) Recommended: Keep it on, since it fits (see #5)')"
+denies "#4757 a question with no choices is refused" "$(qcreate '- [ ] Keep the old flag?')"
+says "#4757 naming what is missing" "choices and a recommended answer on each open question" "$(qcreate '- [ ] Keep the old flag?')"
+says "#4757 quoting the line" "Keep the old flag?" "$(qcreate '- [ ] Keep the old flag?')"
+says "#4757 saying what the line needs" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Keep the old flag?')"
+says "#4757 and how to write it, with an example" "Recommended: Keep it for old reports, since nothing reads the new format yet." "$(qcreate '- [ ] Keep the old flag?')"
+omits "#4757 a section that is there is not called missing" "missing an Open questions section" "$(qcreate '- [ ] Keep the old flag?')"
+denies "#4757 a numbered question with no choices is refused" "$(qcreate '1. Keep the old flag?')"
+denies "#4757 choices with no recommended answer are refused" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy)')"
+says "#4757 saying to name the recommended one" "Recommended: <one of the choices>, since <why>" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy)')"
+omits "#4757 and not asking for choices it has" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy)')"
+denies "#4757 a recommended answer that is none of the choices is refused" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy) Recommended: The medium copy, since it reads best.')"
+says "#4757 saying it must be one of them" "word for word" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy) Recommended: The medium copy, since it reads best.')"
+denies "#4757 a recommended answer with no reason is refused" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy) Recommended: The short copy.')"
+says "#4757 saying to give one" ", since <one line of why>" "$(qcreate '- [ ] Which copy? (choices: The short copy / The long copy) Recommended: The short copy.')"
+denies "#4757 choices of one word, which say nothing of what picking them does, are refused" "$(qcreate '- [ ] Merge it tonight? (choices: Yes / No) Recommended: Yes, since it is green.')"
+says "#4757 saying what a choice must say" "say what happens if Dan picks it" "$(qcreate '- [ ] Merge it tonight? (choices: Yes / No) Recommended: Yes, since it is green.')"
+denies "#4757 one lacking item among whole ones is refused" "$(qcreate "- [ ] $WHOLE
+- [ ] Which copy?")"
+says "#4757 naming the one that lacks" "Which copy?" "$(qcreate "- [ ] $WHOLE
+- [ ] Which copy?")"
+omits "#4757 and never the whole one" "Rename the parser?" "$(qcreate "- [ ] $WHOLE
+- [ ] Which copy?")"
+# #5177. The first two lines are the ones /sleep asked on 2026-12-14 with nothing to pick, in the
+# words claude-config#5177 quotes them by: a line stating a cause is not known, and a line recording
+# a decision Dan had already made.
+STATED='Where X comes from ... is not established.'
+DECIDED='Decided by Dan on 2026-12-14 (offer ..., the bigger version): yes, a weekly check is built in this issue'
+denies "#5177 a new open item that states something and asks nothing is refused" "$(qcreate "- [ ] $STATED")"
+says "#5177 quoting the line" "$STATED" "$(qcreate "- [ ] $STATED")"
+says "#5177 saying it asks nothing" "it states something and asks nothing" "$(qcreate "- [ ] $STATED")"
+says "#5177 and what to write instead: the question, or the line out of the section" "Write it as the question Dan must answer, ending in a question mark, with its choices and the recommended one, or move it into the issue's own text above the section" "$(qcreate "- [ ] $STATED")"
+denies "#5177 a numbered one too" "$(qcreate '1. This waits for pull request 12.')"
+denies "#5177 and one given choices, which still asks nothing" "$(qcreate '- [ ] Whether to trim by age or by count. (choices: Trim it by age / Trim it by count) Recommended: Trim it by age, since old rows matter least.')"
+denies "#5177 a new open item that records a decision already made is refused" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 quoting the line" "Decided by Dan on 2026-12-14" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 saying it is a decision, not an open question" "it records a decision already made, which is no open question" "$(qcreate "- [ ] $DECIDED")"
+says "#5177 and what to write instead" "Write the decision in the issue's own text above the section, and keep the section for what Dan has still to decide" "$(qcreate "- [ ] $DECIDED")"
+omits "#5177 a decision is never told to become a question" "it states something and asks nothing" "$(qcreate "- [ ] $DECIDED")"
+denies "#5177 a decision that quotes the question it settled is a decision still" "$(qcreate '- [ ] Decided: Rename the parser? No, it stays.')"
+omits "#5177 and is not asked for choices" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Decided: Rename the parser? No, it stays.')"
+denies "#5177 a statement among whole questions is refused" "$(qcreate "- [ ] $WHOLE
+- [ ] $STATED")"
+omits "#5177 and the whole question beside it is not named" "Rename the parser?" "$(qcreate "- [ ] $WHOLE
+- [ ] $STATED")"
+allows "#5177 None written as an item is none, not a statement" "$(qcreate '- None')"
+allows "#5177 with a box and a period too" "$(qcreate '- [ ] None.')"
+# A line saying there are no open questions is none however it is worded. "None for this phase." is
+# how sessions have written it; a statement that only opens None of, or No, is a statement still.
+allows "#5177 None with what it is none for is none" "$(qcreate '- [ ] None for this phase.')"
+allows "#5177 None yet" "$(qcreate '- None yet.')"
+allows "#5177 None in bold" "$(qcreate '- **None**')"
+allows "#5177 N/A" "$(qcreate '- N/A')"
+allows "#5177 None with its reason after a colon" "$(qcreate '- None: the fix has one way to go.')"
+allows "#5177 No open questions, as a sentence" "$(qcreate '- No open questions.')"
+denies "#5177 a statement that opens None of is a statement still" "$(qcreate '- [ ] None of the three caps is measured.')"
+denies "#5177 and so is one that opens No" "$(qcreate '- [ ] No batch holding a close has ever run on this Mac, so what its result carries is not measured.')"
+# A decision is one wherever its sentence stands on the line: after the question it settled, or
+# after a whole question's recommendation.
+QW='(choices: Keep it on / Turn it off) Recommended: Keep it on, since nothing reads the new one.'
+denies "#5177 a decision written after its question is a decision" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+says "#5177 and is told so" "it records a decision already made, which is no open question" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+omits "#5177 not asked for the choices of a question" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] Keep the old flag? Decided by Dan on 2026-12-14: yes')"
+denies "#5177 a whole question with the decision after its recommendation is a decision" "$(qcreate "- [ ] Keep the old flag? $QW Decided by Dan 2026-12-14: Keep it on.")"
+says "#5177 and is told so too" "it records a decision already made, which is no open question" "$(qcreate "- [ ] Keep the old flag? $QW Decided by Dan 2026-12-14: Keep it on.")"
+allows "#5177 a question whose choices open Decided by is a question" "$(qcreate '- [ ] Who picks the default? (choices: Decided by Dan each time / Decided by the team once) Recommended: Decided by Dan each time, since it changes weekly.')"
+# A question mark closed by an italic mark, or followed by a colon and the question's context,
+# still ends its sentence.
+allows "#5177 a question in italics is a question" "$(qcreate "- [ ] _Keep the old flag?_ $QW")"
+allows "#5177 and so is one whose context follows a colon" "$(qcreate "- [ ] Keep the old flag?: two reports read it $QW")"
+denies "#5177 an italic question still needs its choices" "$(qcreate '- [ ] _Keep the old flag?_')"
+says "#5177 and is asked for them, as a question" "(choices: <an answer> / <another answer>)" "$(qcreate '- [ ] _Keep the old flag?_')"
+omits "#5177 never told it asks nothing" "it states something and asks nothing" "$(qcreate '- [ ] _Keep the old flag?_')"
+# /sleep reads every bullet as an item of its own, whatever its indent, and only an item's own
+# line. A refusal that comes of either says so, or it reads as a rule against a sub bullet of context.
+denies "#5177 a bullet indented under a question is an item of its own, and a statement" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+says "#5177 and the refusal says it is read as an item of its own" "it is indented under another item, and /sleep reads every bullet as an item of its own" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+says "#5177 and where its words can go" "put its words on the line of the item above it" "$(qcreate "- [ ] $WHOLE
+  - Context: two branches still import it.")"
+omits "#5177 a statement at the section's own indent is not called indented" "indented under another item" "$(qcreate "- [ ] $STATED")"
+allows "#5177 a whole question indented under another is asked as its own, so it passes" "$(qcreate "- [ ] $WHOLE
+  - [ ] Keep the old flag? $QW")"
+denies "#5177 a question on the line under its item's own line is not read" "$(qcreate "- [ ] The export flag is read by two reports.
+  Keep the old flag? $QW")"
+says "#5177 and the refusal says only the item's own line is read" "/sleep reads only an item's own line, and this one goes on under it" "$(qcreate "- [ ] The export flag is read by two reports.
+  Keep the old flag? $QW")"
+omits "#5177 a statement of one line is not told so" "goes on under it" "$(qcreate "- [ ] $STATED")"
+allows "#5177 a decision already checked off is no open item" "$(qcreate "- [x] $DECIDED")"
+allows "#5177 the refusal has the section's own visible override" "SKIP_OPEN_QUESTIONS_CHECK=1 $(qcreate "- [ ] $STATED")"
+allows "#5177 a statement in an edit of an issue's body is never judged" "gh issue edit 5 --body \"b
+
+## Open questions
+
+- [ ] $STATED\""
+STF="$TMP_DIR/q-stated.md"
+printf 'b\n\n## Open questions\n\n- [ ] %s\n' "$STATED" > "$STF"
+denies "#5177 a statement in a body file is refused" "gh issue create --title t --body-file $STF $M $P $C"
+says "#5177 quoting the file's line" "$STATED" "gh issue create --title t --body-file $STF $M $P $C"
+allows "#4757 an item already answered is not judged" "$(qcreate '- [x] Keep the old flag? (answered 2026-12-01 ET: Yes)')"
+denies "#4757 a question written as a paragraph, which /sleep never asks, is refused" "$(qcreate 'Should the guard refuse it?')"
+says "#4757 saying it is no item" "is not an item" "$(qcreate 'Should the guard refuse it?')"
+allows "#4757 a paragraph that asks nothing passes" "$(qcreate 'This waits for pull request 12.')"
+allows "#4757 a line continuing a whole item is part of that item" "$(qcreate "- [ ] $WHOLE
+  Did anybody object? Nobody did.")"
+allows "#4757 a question under a later heading is outside the section" "$(qcreate 'None
+
+## Notes
+
+- Is this the right place?
+Is it?')"
+allows "#4757 a whole item in a heredoc body passes" "gh issue create --title t $M $P $C --body \"\$(cat <<'EOF'
+b
+
+## Open questions
+
+1. $WHOLE
+EOF
+)\""
+denies "#4757 a question with no choices in a heredoc body is refused" "gh issue create --title t $M $P $C --body \"\$(cat <<'EOF'
+b
+
+## Open questions
+
+1. Keep the old flag?
+EOF
+)\""
+denies "#4757 and in an ANSI quoted body" "gh issue create --title t --body \$'b\\n\\n## Open questions\\n\\n- [ ] Keep the old flag?' $M $P $C"
+allows "#4757 a whole item in an ANSI quoted body passes" "gh issue create --title t --body \$'b\\n\\n## Open questions\\n\\n- [ ] $WHOLE' $M $P $C"
+QLF="$TMP_DIR/q-lines.md"
+printf 'b\n\n## Open questions\n\n- [ ] Keep the old flag?\n' > "$QLF"
+denies "#4757 a body file whose question has no choices is refused" "gh issue create --title t --body-file $QLF $M $P $C"
+printf 'b\n\n## Open questions\n\n1. %s\n\n```\n- [ ] Keep the old flag?\n```\n' "$WHOLE" > "$QLF"
+allows "#4757 a body file with a whole item passes, a fenced example of a bare one being code" "gh issue create --title t --body-file $QLF $M $P $C"
+QWF="$TMP_DIR/q-written-by-the-command.md"
+denies "#4757 a body file the command writes is judged from the command" "cat > $QWF <<'EOF'
+b
+
+## Open questions
+
+- [ ] Keep the old flag?
+EOF
+gh issue create --title \"Is it right?\" --body-file $QWF $M $P $C"
+allows "#4757 and passes with a whole item, whatever the rest of the command asks" "cat > $QWF <<'EOF'
+b
+
+## Open questions
+
+- [ ] $WHOLE
+EOF
+gh issue create --title \"Is it right?\" --body-file $QWF $M $P $C
+echo \"Did it file?\""
+denies "#4757 a body in a variable is judged from the command" "BODY=\"b
+
+## Open questions
+
+- [ ] Keep the old flag?\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+allows "#4757 and passes with a whole item" "BODY=\"b
+
+## Open questions
+
+- [ ] $WHOLE\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+# A section the section rule finds is one this rule reads or says it cannot: it never passes a
+# create as if the section held no question because of how the command spells the body.
+denies "#4757 a body in a variable that opens with the heading is judged too" "BODY=\"## Open questions
+
+- [ ] Keep the old flag?\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+allows "#4757 and passes with a whole item" "BODY=\"## Open questions
+
+- [ ] $WHOLE\"
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+allows "#4757 and with None" "BODY='## Open questions
+
+None'
+gh issue create --title t --body \"\$BODY\" $M $P $C"
+denies "#4757 a section spelled so the lines under it cannot be read is refused, never passed unread" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+says "#4757 saying the gate could not read it" "could not read the lines under" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+says "#4757 and how to write the body so it can" "on a line of its own" "echo \"## Open questions\" > $QWF; echo \"- [ ] Keep the old flag?\" >> $QWF
+gh issue create --title t --body-file $QWF $M $P $C"
+omits "#4757 a section it read is never called unread" "could not read the lines under" "$(qcreate '- [ ] Keep the old flag?')"
+says "#4757 of two creates, only the one whose question lacks is counted" "would file 1 issue " "$(qcreate "- [ ] $WHOLE") && $(qcreate '- [ ] Keep the old flag?')"
+allows "#4757 the rule has the section's own visible override" "SKIP_OPEN_QUESTIONS_CHECK=1 $(qcreate '- [ ] Keep the old flag?')"
+denies "#4757 and that override waives nothing else" "SKIP_OPEN_QUESTIONS_CHECK=1 gh issue create --title t --body \"## Open questions
+
+- [ ] Keep the old flag?\" $M $C"
+says "#4757 the override named is the section's" "SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" "$(qcreate '- [ ] Keep the old flag?')"
+# Two creates in one command can fail one Open questions rule each: one whose body file holds a
+# question with no choices, one with no section. The override the two rules share is named once.
+QTF="$TMP_DIR/q-two-creates.md"
+printf 'b\n\n## Open questions\n\n- [ ] Keep the old flag?\n' > "$QTF"
+QTWO="gh issue create --title t --body-file $QTF $M $P $C && gh issue create --title t --body b $M $P $C"
+says "#4757 two creates can fail the two Open questions rules between them" "missing choices and a recommended answer on each open question, an Open questions section." "$QTWO"
+omits "#4757 and are told the one override the rules share once" "SKIP_OPEN_QUESTIONS_CHECK=1 / SKIP_OPEN_QUESTIONS_CHECK=1" "$QTWO"
+says "#4757 and are still told it" "SKIP_OPEN_QUESTIONS_CHECK=1 <the same command>" "$QTWO"
+# Only a create is judged: an old issue's body is edited as it is, and a comment is no issue.
+allows "#4757 an edit of an issue's body is never judged" "gh issue edit 5 --body \"b
+
+## Open questions
+
+- [ ] Keep the old flag?\""
+allows "#4757 nor a comment" "gh issue comment 5 --body \"## Open questions
+
+- [ ] Keep the old flag?\""
+allows "#4757 nor a pull request" "gh pr create --title t --body \"## Open questions
+
+- [ ] Keep the old flag?\""
+says "#4757 a create with no section is told the whole shape at once" "Recommended: <one of the choices>, since <why>" "gh issue create --title t --body b $M $P $C"
+
+# The items of a section, on the one committed set of cases mod-kit's reader is held to as well
+# (mods/mod-kit/tests/openquestions-item-fixtures.ts, L26). The count first, so a set read as empty
+# cannot pass.
+ITEM_FIXTURES="$DIR/../mods/mod-kit/tests/openquestions-item-fixtures.ts"
+item_out="$(sed -n '/^export const ITEM_FIXTURES = /,/^]/p' "$ITEM_FIXTURES" | sed '1s/^export const ITEM_FIXTURES = //' |
+  GATE="$DIR/issue_field_gate.py" python3 -c '
+import importlib.util, json, os, sys
+s = importlib.util.spec_from_file_location("gate", os.environ["GATE"])
+g = importlib.util.module_from_spec(s)
+s.loader.exec_module(g)
+cases = json.load(sys.stdin)
+print("COUNT %d" % len(cases))
+for c in cases:
+    got = g.open_items(c["body"])
+    print("%s %s (got %s, expected %s)" % ("ok" if got == c["items"] else "BAD", c["name"], json.dumps(got), json.dumps(c["items"])))
+' 2>&1)"
+item_count="$(printf '%s\n' "$item_out" | sed -n 's/^COUNT //p')"
+item_cases="$(grep -c '"name":' "$ITEM_FIXTURES")"
+if [[ "${item_cases:-0}" -gt 0 && "${item_count:-}" == "$item_cases" ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #4757 all ${item_cases:-0} shared item cases were read (got ${item_count:-none}: $item_out)"; fi
+# And every one read was decided: a reader that stops part way prints fewer verdicts than cases.
+item_decided="$(printf '%s\n' "$item_out" | grep -c -E '^(ok|BAD) ')"
+if [[ "$item_decided" == "${item_cases:-0}" ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #4757 all ${item_cases:-0} shared item cases were decided (got $item_decided: $item_out)"; fi
+while IFS= read -r line; do
+  case "$line" in
+    ok\ *) pass=$((pass + 1)) ;;
+    BAD\ *) fail=$((fail + 1)); echo "FAIL: #4757 shared item case: ${line#BAD }" ;;
+  esac
+done <<<"$item_out"
+
+# The check a question is held to is sleep_note's own (lib/sleep-report.py). Without that file the
+# gate cannot judge a question, and says so rather than passing it or failing whole; a create with
+# no question to judge never needs it.
+NOLIB="$TMP_DIR/no-sleep-report"
+mkdir -p "$NOLIB"
+cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$NOLIB/"
+cp -RL "$DIR/lib" "$NOLIB/lib"
+rm "$NOLIB/lib/sleep-report.py"
+nolib() { printf '%s' "$1" | python3 -c 'import sys, json; json.dump({"tool_name": "Bash", "tool_input": {"command": sys.stdin.read()}}, sys.stdout)' \
+  | env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_BRIDGE_SESSION_ID bash "$NOLIB/require-issue-fields.sh" 2>&1; }
+nolib_out="$(nolib "$(qcreate "- [ ] $WHOLE")")"
+if [[ "$nolib_out" == *'"deny"'* && "$nolib_out" == *"lib/sleep-report.py"* && "$nolib_out" != *"DID NOT RUN"* ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #4757 without lib/sleep-report.py a question is refused, naming the file (got: ${nolib_out:-<silence>})"; fi
+nolib_out="$(nolib "gh issue create --title t --body b $ALL")"
+if [[ -z "$nolib_out" ]]; then pass=$((pass + 1)); else
+  fail=$((fail + 1)); echo "FAIL: #4757 without lib/sleep-report.py a create with no question still passes in silence (got: $nolib_out)"; fi
 
 # ---------------------------------------------------------------------------
 # The session that filed it (claude-config#536). Three sessions worked one repo on 2026-09-21 and
@@ -964,7 +1266,7 @@ missing_gate() {
   local copy="$TMP_DIR/missing-$2" path_for="$PATH" out
   mkdir -p "$copy"
   cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$copy/"
-  cp -R "$DIR/lib" "$copy/lib"
+  cp -RL "$DIR/lib" "$copy/lib"
   if [ "$2" = python3 ]; then
     # jq stays, so the payload is parsed and the screen is reached: without jq and python3 the
     # payload goes unparsed and never gets that far.
@@ -992,7 +1294,7 @@ missing_gate "#3690 with gh_issue_scan.py missing, uptime; date still says the g
 SW_COPY="$TMP_DIR/missing-shell-words"
 mkdir -p "$SW_COPY"
 cp "$HOOK" "$DIR/issue_field_gate.py" "$DIR/gh_issue_scan.py" "$SW_COPY/"
-cp -R "$DIR/lib" "$SW_COPY/lib"
+cp -RL "$DIR/lib" "$SW_COPY/lib"
 rm "$SW_COPY/lib/shell-words.py"
 : > "$SHIM3690/log"
 sw_out="$(printf '{"tool_input":{"command":"uptime; date"}}' \

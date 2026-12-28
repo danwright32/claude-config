@@ -183,7 +183,14 @@ case "$own" in ''|0) ;; *) record ok; exit 0 ;; esac
 secs="$(whole_above_zero "${FRESH_WORKTREE_FETCH_SECONDS:-10}" 2>/dev/null)" || secs=10
 bounded_run "$secs" env GIT_TERMINAL_PROMPT=0 git -C "$top" fetch --quiet origin "$branch"
 if [ "$BOUNDED_RC" -ne 0 ]; then
-  case "$BOUNDED_RC" in 124) why="it took longer than $secs seconds" ;; *) why="$(printf '%s' "$BOUNDED_OUT" | tr '\n' ' ' | cut -c1-200)" ;; esac
+  case "$BOUNDED_RC" in
+    124) why="it took longer than $secs seconds" ;;
+    # Nothing was run. What bounded_run says then begins with the whole path of the library it could
+    # not load and ends with which one that is, so the END is what is kept: the first 200 characters
+    # of a long path hold no name (claude-config#3935).
+    125) why="${BOUNDED_OUT//$'\n'/ }"; [ "${#why}" -le 200 ] || why="...${why:$((${#why} - 197))}" ;;
+    *) why="$(printf '%s' "$BOUNDED_OUT" | tr '\n' ' ' | cut -c1-200)" ;;
+  esac
   behind="$(count "HEAD..$base")"
   own="$(count "$base..HEAD")"
   if [ -n "$behind" ] && [ "$behind" != 0 ] && [ "$own" = 0 ]; then

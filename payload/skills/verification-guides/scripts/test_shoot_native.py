@@ -20,14 +20,22 @@ sys.dont_write_bytecode = True  # a module beside this one is carried by the syn
 sys.path.insert(0, HERE)
 
 import shoot_native as n  # noqa: E402
+import children  # noqa: E402
+
+sys.path.append(os.path.join(HERE, "..", "..", "..", "hooks", "lib"))
+import wall_yardstick as wy  # noqa: E402
+
+tearDownModule = children.end_of_suite
 
 ARGS = ["screenshot-native", "AppHostedTests/VerificationScreens", "invoice-list", "1440", "dark",
         "invoices__list__head__1440__dark.png", "13"]
 
 # The stand in for the project's offscreen test. MODE picks what it does; it always records the
-# environment and working folder it was given, so the hand over itself is asserted.
+# environment and working folder it was given, so the hand over itself is asserted. Its first word
+# is the suite's mark, which it hands on to the child it starts, so one left running fails the suite.
 STUB = r'''
 import json, os, struct, sys, time, zlib
+mark = sys.argv.pop(1)
 mode = sys.argv[1]
 env = {k: v for k, v in os.environ.items() if "VERIFICATION_SHOT" in k}
 with open(os.path.join(os.environ["STUB_SPY"], "seen.json"), "w") as f:
@@ -52,7 +60,8 @@ if mode == "stubborn":
     # A child that ignores SIGTERM, as a test runner mid build can, left behind its parent.
     import subprocess
     child = subprocess.Popen([sys.executable, "-c",
-                              "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
+                              "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
+                              mark])
     open(os.path.join(os.environ["STUB_SPY"], "child.pid"), "w").write(str(child.pid))
     time.sleep(60); sys.exit(0)
 if mode == "notpng":
@@ -65,6 +74,10 @@ if mode == "rows":
     open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w").write(sys.argv[2])
 if mode == "ok":
     open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w").write("13\n")
+if mode == "hugerows":
+    with open(os.environ["VERIFICATION_SHOT_ROWS_FILE"], "w") as f:
+        f.write("13")
+        f.truncate(int(sys.argv[2]))
 '''
 
 
@@ -93,14 +106,14 @@ class Base(unittest.TestCase):
                "areas": [{"name": "invoices", "guide": "g/invoices.md", "owns": ["**"],
                           "screens": [{"name": "list", "test": "AppHostedTests/VerificationScreens",
                                        "frame": "invoice-list", "seed": "demo", "min_rows": 13}]}]}
-        if command is not None:
-            doc["commands"]["native_shot"] = command
-        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
-            json.dump(doc, f)
+        doc["commands"]["native_shot"] = command
+        return doc
+
+    def command(self, *mode):
+        return "%s %s %s %s" % (sys.executable, self.stub, children.mark(), " ".join(mode))
 
     def run_mode(self, *mode, args=ARGS, env=None):
-        self.areas("%s %s %s" % (sys.executable, self.stub, " ".join(mode)))
-        return n.main(args, dict(self.env, **(env or {})))
+        return n.main(args, dict(self.env, VERIFICATION_NATIVE_SHOT=self.command(*mode), **(env or {})))
 
     def out(self):
         return os.path.join(self.rdir, ARGS[5])
@@ -144,8 +157,11 @@ class Contract(Base):
         self.assertIn("run_session.py drive", str(e.exception))
 
     def test_a_run_whose_areas_json_names_no_shot_command_is_a_usage_fault(self):
-        self.areas(None)
-        self.assertEqual(n.main(ARGS, self.env), 2)
+        for env in (self.env, dict(self.env, VERIFICATION_NATIVE_SHOT="")):
+            said, _ = unread(lambda: n.main(ARGS, env), 2)
+            self.assertIn("commands.native_shot", said)
+            self.assertIn("start a new head run", said)
+            self.assertIn("run_session.py drive", said)
 
     def test_the_png_reader_gives_the_size_and_refuses_what_is_not_one(self):
         path = os.path.join(self.tmp.name, "a.png")
@@ -157,8 +173,66 @@ class Contract(Base):
         self.assertIsNone(n.png_size(path))
         self.assertIsNone(n.png_size(os.path.join(self.tmp.name, "absent.png")))
 
+    def test_an_areas_json_in_the_receipt_folder_is_never_what_names_the_command(self):
+        path = os.path.join(self.rdir, "areas.json")
+
+        def another_command():
+            with open(path, "w") as f:
+                json.dump(self.areas(self.command("fail")), f)
+
+        def a_folder():
+            os.remove(path)
+            os.mkdir(path)
+        for what, leave in (("another command", another_command), ("a folder", a_folder)):
+            with self.subTest(left=what):
+                leave()
+                self.assertEqual(self.run_mode("ok"), 0)
+                self.assertIsNotNone(n.png_size(self.out()))
+
+    def test_the_helper_opens_no_areas_json(self):
+        import builtins
+        from unittest import mock
+        opened, plain, low = [], open, os.open
+
+        def spied(real):
+            def spy(path, *a, **k):
+                opened.append(path)
+                return real(path, *a, **k)
+            return spy
+        with open(os.path.join(self.rdir, "areas.json"), "w") as f:
+            json.dump(self.areas(self.command("fail")), f)
+        with mock.patch.object(builtins, "open", spied(plain)), mock.patch.object(os, "open", spied(low)):
+            self.assertEqual(self.run_mode("ok"), 0)
+        self.assertTrue(opened, "the spies saw nothing the helper opened, so they prove nothing")
+        self.assertEqual([p for p in opened if "areas.json" in str(p)], [])
+
+
+def unread(call, code):
+    import contextlib
+    import io
+    import tracemalloc
+    err = io.StringIO()
+    tracemalloc.start()
+    try:
+        with contextlib.redirect_stderr(err):
+            got = call()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    if got != code:
+        raise AssertionError("exited %r, not %r: %s" % (got, code, err.getvalue()))
+    return err.getvalue(), peak
+
 
 class Shooting(Base):
+    def test_a_row_count_past_the_most_one_may_be_is_refused_by_its_size_unread(self):
+        size = 64 << 20
+        said, peak = unread(lambda: self.run_mode("hugerows", str(size)), 1)
+        self.assertIn("VERIFICATION_SHOT_ROWS_FILE", said)
+        self.assertIn(str(size), said)
+        self.assertLess(peak, size // 8, "the row count was read into memory: peak %d bytes" % peak)
+        self.assertFalse(os.path.exists(self.out()))
+
     def test_a_test_that_draws_the_frame_at_its_count_is_saved(self):
         self.assertEqual(self.run_mode("ok"), 0)
         self.assertEqual(n.png_size(self.out())[0], 2880)
@@ -220,9 +294,10 @@ class Shooting(Base):
         self.assertEqual(self.run_mode("wide", args=argv), 0)
 
     def test_a_test_that_runs_past_its_deadline_is_stopped_and_not_shot(self):
-        started = time.monotonic()
+        started = wy.begin("shoot-native-deadline")
         self.assertEqual(self.run_mode("sleep", env={"SHOOT_NATIVE_TIMEOUT_S": "0.5"}), 1)
-        self.assertLess(time.monotonic() - started, 20, "the stub sleeps 60 s; the deadline stopped it")
+        ok, said = wy.within(started, 20, 60, "a test stopped at its deadline")
+        self.assertTrue(ok, "the stub sleeps 60 s; the deadline stopped it: " + said)
         self.assertFalse(os.path.exists(self.out()))
 
     def test_a_deadline_that_is_not_a_number_is_a_usage_fault(self):
@@ -262,13 +337,16 @@ class BothEnds(Base):
         rdir = v.receipt_dir(rid, home)
         os.makedirs(os.path.join(rdir, "worktree"))
         self.rdir, self.wt = rdir, os.path.join(rdir, "worktree")
-        self.areas("%s %s ok" % (sys.executable, self.stub))
-        with open(os.path.join(rdir, "areas.json")) as f:
-            areas = v.parse_areas(f.read())
-        with open(os.path.join(rdir, "receipt.json"), "w") as f:
-            json.dump({"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
-                       "head_sha": "1" * 40, "areas": ["invoices"]}, f)
-        env = dict(self.env, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=self.wt)
+        areas = v.parse_areas(json.dumps(self.areas(self.command("ok"))))
+        import egress
+        # The run's own record and the copy its runner leaves beside it: shoot goes by the first.
+        os.makedirs(egress.kept_folder(rdir))
+        for folder in (egress.kept_folder(rdir), rdir):
+            with open(os.path.join(folder, "receipt.json"), "w") as f:
+                json.dump({"schema": "verification-receipt/1", "receipt_id": rid, "machine": v.machine_name(),
+                           "head_sha": "1" * 40, "areas": ["invoices"]}, f)
+        env = dict(self.env, VERIFICATION_RECEIPT_DIR=rdir, VERIFICATION_WORKTREE=self.wt,
+                   VERIFICATION_NATIVE_SHOT=areas["commands"]["native_shot"])
 
         class Exit:
             def __init__(self, code):

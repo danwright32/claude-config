@@ -49,7 +49,9 @@ case "$1 $2" in
          fi ;;
     esac
     exit 0 ;;
-  "api --paginate")
+  # The milestone list, asked a page at a time by the allowance helper (gh-allowance.sh), which
+  # hands gh no --paginate; this answer logs no next page, so it is the whole list.
+  "api repos/acme/widgets/milestones?state=all&per_page=100")
     [ -n "${FAKE_MILESTONES_FAIL:-}" ] && { echo "gh: HTTP 502 reading milestones" >&2; exit 1; }
     cat "$FAKE_MILESTONES"; exit 0 ;;
   "label list")
@@ -87,15 +89,25 @@ mkdir -p "$TMP/project/src/deep"
 git -C "$TMP/project" init -q
 export GH_CALLS="$TMP/gh-calls" GH_ISSUE_ARGS="$TMP/issue-args"
 
-post() { # post <cwd> <args...>: runs the script with the fake gh, fresh logs each time
+. "$DIR/../milestone/work-names-fixture.sh" || {
+  echo "FAIL: $(basename "$0"): skills/milestone/work-names-fixture.sh is missing, so nothing here could answer the work name check ensure-milestone.sh makes before it creates the catch-all."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+wnf_setup "$TMP/wn"
+
+post() {
   local where="$1"; shift
   : > "$GH_CALLS"; : > "$GH_ISSUE_ARGS"
-  out="$(cd "$where" && PATH="$TMP/bin:$PATH" bash "$POST" "$@" 2>"$TMP/err")"; rc=$?
+  out="$(cd "$where" && PATH="$WNF_BIN:$TMP/bin:$PATH" bash "$POST" "$@" 2>"$TMP/err")"; rc=$?
   err="$(cat "$TMP/err")"
   calls="$(cat "$GH_CALLS")"
   issue="$(cat "$GH_ISSUE_ARGS")"
 }
 export FAKE_MILESTONES="$TMP/milestones.json" FAKE_LABELS="$TMP/labels.json"
+# The allowance helper's stop and its notes are this suite's own, never left in the shared folder.
+export GH_ALLOWANCE_STATE_DIR="$TMP/allowance"; mkdir -p "$GH_ALLOWANCE_STATE_DIR"
+unset GHA_RUN GH_ALLOWANCE_FLOOR 2>/dev/null || true
 
 # --- a Discussion, when the repository has them ----------------------------------------------
 FAKE_DISCUSSIONS=on post "$TMP/project" acme/widgets "Search plan" "$TMP/body.md" "Search relevance"

@@ -709,11 +709,52 @@ ps_is_git_commit() { ps__runs_git_sub "$1" commit; }
 # about, so the cd it reads is the one in force for the add (claude-config#1017).
 ps_is_git_add() { ps__runs_git_sub "$1" add; }
 
+# A pair of braces the shells expand can make a word in a command whose text does not hold it
+# (`git pu{sh,sh} origin x`, claude-config#5178), and the shared reader writes such a pair out as
+# a command of its own, whose text holds the word. A quote or a backslash inside a word does the
+# same (`git pu"s"h origin x`, claude-config#5179), and the reader writes that word plain. So a
+# question that leaves on a command's text before any reading reads on a command that holds
+# either. Which text holds one is lib/brace-pair.sh's to say, the one test every hook asks. With
+# it not loadable, the stand in on its load line reads on every command holding a brace that could
+# open a pair and, where lib/shell-words.py is there to write a word plain, every command holding
+# a single quote, a backslash or a double quote.
+ps__may_build() {   # $1 = command
+  # Asked as a command: one that opens with a brace and a quote would otherwise be read as a
+  # payload, where a single backslash in front of n, r, t or u is the payload's own.
+  bp_holds_pair "$1" command
+}
+
+# For a question that is a pattern over a command's text and has no reading behind it: the text of
+# every command the reader gives for a command holding such a pair, one to a line, into PS__BUILT,
+# so the pattern asked of it finds the word the pair makes where the command's own text holds none.
+# Returns 1, with PS__BUILT empty, for a command that holds no pair and where nothing read the
+# command: with no reader nothing writes a pair out.
+PS__BUILT=""
+ps__built_text() {   # $1 = command
+  local rc i end
+  PS__BUILT=""
+  ps__may_build "$1" || return 1
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 1
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    PS__BUILT+="${PS__R_TEXT[$i]}"$'\n'
+    i=$((i + 1))
+  done
+  [ -n "$PS__BUILT" ]
+}
+
 ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
   local cmd="$1" sub="$2" seg rc i end
+  # Held by name from here: bash 3.2 copies a function's arguments for every function it calls,
+  # and one is called for each command of a long script.
+  set --
   # Most commands never mention it, and this runs before every Bash call, so they leave here
-  # without starting anything.
-  case "$cmd" in *"$sub"*) ;; *) return 1 ;; esac
+  # without starting anything. One that holds a pair of braces may still run it (ps__may_build):
+  # the command the pair makes is then a record below whose text holds the subcommand. With no
+  # reader nothing writes a pair out, and such a command is one the crude cut cannot read
+  # (ps__crude_unread).
+  case "$cmd" in *"$sub"*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # Split where the SHELL would, outside quotes and heredoc bodies (claude-config#532). The old
   # split cut on every separator in the text, so a push quoted inside an argument (an issue body, a
   # commit message) started a segment of its own and read as a push. Read whole, once, in THIS shell
@@ -732,6 +773,7 @@ ps__runs_git_sub() {   # $1 = command, $2 = the git subcommand
     done
     return 1
   fi
+  ps__unread "$cmd" && return 0
   local loop_input; loop_input="$(ps__crude_cut "$cmd")" || true
   while IFS= read -r seg; do
     case "$seg" in *"$sub"*) ps_runs_git "$seg" "$sub" && return 0 ;; esac
@@ -743,10 +785,67 @@ LOOP_INPUT
 
 # The cut every reader falls back to when nothing can read the command (no python3, no
 # lib/shell-words.py, or a reader that crashed): one segment per line, cut at every separator, quotes
-# and heredoc bodies included. It can only see MORE commands than are there, the direction a gate
-# that must not miss a push or a merge needs (L42). One cut for both libraries (claude-config#1040).
+# and heredoc bodies included. Where the command is plain text (ps__crude_unread) it can only see
+# MORE commands than are there, the direction a gate that must not miss a push or a merge needs
+# (L42). One cut for both libraries (claude-config#1040).
 ps__crude_cut() {   # $1 = command
   printf '%s\n' "$1" | sed -E 's/(&&|\|\||;|\|)/\n/g'
+}
+
+# WITH NO READER, THE COMMANDS THE CRUDE CUT CANNOT READ (claude-config#5347).
+#
+# The crude cut parts a command at ; | && and || and its words at blanks, and takes each word as
+# written. The shell does the same only where every character of the command is plain: a letter, a
+# digit, a space, a line break, one of _ . / : = , @ + % ^ ~ - or one of those four separators.
+# Every other character is one the shell reads and the cut does not. A quote or a backslash joins
+# words, hides a separator or leaves a word (`git pu"s"h`). A redirection stands among git's words
+# (`git -C >/dev/null . push`). A brace, a $ or a backtick makes words the text does not hold. A
+# lone &, a bracket or a # parts or drops what the cut keeps whole, and so does a tab, which some
+# patterns of this file do not take for a blank. A word that opens with = is a program's path in
+# zsh. Which of these hides a git command from the cut is a list with no end, so none of it is
+# read: where no reader is there and the command can run git, the question asked about it is
+# answered yes (ps__runs_git_sub), and lib/merge-target.sh refuses it by name, saying what is
+# missing (mt__push_route_read).
+#
+# The rule looks for git in the text itself: the word, cut by quotes or backslashes or not
+# (`g"i"t`), or a $, a backtick or a brace, which can make the word out of text that does not
+# hold it. A command also runs git through a file it runs, whose text is not the command's:
+# lib/merge-target.sh reads those (mt__crude_names). A program named by a pattern
+# (`/usr/bin/g?t`) is found by no reading. The word is looked for where a path or a line could end in it: with no letter,
+# digit, _ . or - in front of it and no letter, digit or _ behind it, so .gitignore and
+# github.com name none.
+#
+# One comment is plain by its place: a first line that opens with #! and holds, behind those two
+# characters, only letters, digits, spaces and _ . / -. With no separator in it the crude cut keeps
+# it as one piece that opens with #, which every crude reading passes over or takes for a command
+# of its own, so it is set aside and the lines under it are judged alone. Every other comment
+# stays a character the cut cannot read, as its end is a matter of quotes and backslashes.
+#
+# Asked only where the reader was asked and could not answer (ps__unread). A command that never
+# reaches the reader (ps__runs_git_sub leaves first on a text that holds neither the subcommand
+# nor a pair) is not asked this either, as it is not read where there is one.
+PS__CRUDE_ODD=$'*[!A-Za-z0-9_./:=,@+%^~;|& \n-]*'
+PS__CRUDE_ODD_RE=$'(^|[^&])&([^&]|$)|(^|[ \n;|&])='
+PS__CRUDE_NAME_RE=$'(^|[^A-Za-z0-9_.-])g["\'\\\\\n]*i["\'\\\\\n]*t([^A-Za-z0-9_]|$)'
+PS__CRUDE_FIRST_RE=$'^#![A-Za-z0-9_./ -]*(\n|$)'
+PS__CRUDE_TEXT=""
+# Is the text other than plain? PS__CRUDE_TEXT is the text less a plain #! first line, which is
+# what every test of this kind judges.
+ps__crude_odd() {   # $1 = a command, or a script's text
+  PS__CRUDE_TEXT="$1"
+  # The first line is matched from the text's start and cut by its length: a pattern that cuts at
+  # a line break takes time that grows with the square of a long text holding none.
+  case "$1" in
+    '#!'*) if [[ "$1" =~ $PS__CRUDE_FIRST_RE ]]; then PS__CRUDE_TEXT="${1:${#BASH_REMATCH[0]}}"; fi ;;
+  esac
+  # shellcheck disable=SC2254  # the pattern is meant to be one
+  case "$PS__CRUDE_TEXT" in $PS__CRUDE_ODD) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_ODD_RE ]]
+}
+ps__crude_unread() {   # $1 = a command, or a script's text
+  ps__crude_odd "$1" || return 1
+  case "$PS__CRUDE_TEXT" in *'$'*|*'`'*|*'{'*) return 0 ;; esac
+  [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_NAME_RE ]]
 }
 
 # ---- the one reading of a command (claude-config#1017, #1040) ----
@@ -768,6 +867,7 @@ ps__crude_cut() {   # $1 = command
 # past leading reserved words (then, do, {, !, time) and assignments, as written; PS__R_ASSIGNS, those
 # assignments, one per line, outer quotes removed; PS__R_TOOL, the gh or git subcommand it runs as gh
 # and git themselves find it (shell-words.py tool_field, read by ps_runs_gh and ps_runs_git), or else
+# git's name in capitals, which no question here answers for (capitals_field, claude-config#5456), or else
 # the subcommand of rtk's own it runs, `rtk init` (rtk_field, read by ps_runs_at rtk, claude-config#1468);
 # PS__R_WRAP, empty for a command that hands no string to a shell or eval and runs no script file by
 # its path or by source (those are `direct` and `source`, below), else the wrapper's name
@@ -776,84 +876,579 @@ ps__crude_cut() {   # $1 = command
 # wrapped, claude-config#1478), so the wrapper's record is a container, never an action of its own
 # (ps__action_records). A script file run by its path or sourced is `direct` or `source` with 0x1d and
 # the reason (claude-config#1623): unreadable, but holding no records, so it is the command itself and
-# stays an action. A command that read on its own is exactly
+# stays an action; PS__R_AT, the place among PS__R_WORDS of the word that is the command's own name,
+# counted from 0, so the words before it are the settings, runners and runners' options in front of
+# the program (shell-words.py name_place), or empty when the reader gives none, and a caller then
+# has no reading of which words stand in front; PS__R_MOVE, what the command does to the folder
+# commands run in that the reading does not follow (shell-words.py folder_moves, claude-config#5300),
+# as marks with 0x1d between them and empty for nearly every command, PS__R_DIR being the cd in
+# force whatever this holds. A command that read on its own is exactly
 # that one command (no substitution in it) is kept as a reading of its own as well, so a question
 # about one command of the line, the push itself, is answered with no second start.
 # Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
 # caller's folder (claude-config#1104, test-lib-self-locate.sh).
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
+# shellcheck source=brace-pair.sh
+{ . "$_PS_LIB/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 PS_SHELL_WORDS="$_PS_LIB/shell-words.py"
+PS_GIT_PINNED=(-c core.quotePath=false -c color.ui=false -c color.diff=false -c color.grep=false
+  -c diff.relative=false -c diff.noprefix=false -c diff.mnemonicPrefix=false -c diff.srcPrefix=a/ -c diff.dstPrefix=b/
+  -c diff.suppressBlankEmpty=false -c diff.renames=true -c diff.algorithm=myers -c diff.indentHeuristic=true
+  -c diff.context=3 -c diff.interHunkContext=0 -c diff.submodule=short -c diff.ignoreSubmodules=untracked
+  -c diff.autoRefreshIndex=true -c diff.orderFile=/dev/null -c submodule.recurse=false
+  -c grep.fullName=false -c grep.patternType=default -c grep.extendedRegexp=false -c grep.lineNumber=false -c grep.column=false
+  -c log.showSignature=false)
+ps_git_read() { git "${PS_GIT_PINNED[@]}" "$@"; }
 PS__M_ENV=""
 PS__HIT=0
 PS__REC=0
+case "${PS__M_GEN-}" in ''|*[!0-9]*) PS__M_GEN=0 ;; esac
+PS__M_GEN=$((PS__M_GEN + 1))
 PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
 PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
-# How many readings are kept before they are all dropped, which bounds what a lookup compares.
+PS__R_AT=(); PS__R_MOVE=()
+# Where each reading is, for a lookup. PS__M_LEN lists, by the length of a text, the places in
+# PS__M_KEY of the texts that long, in the order they were kept: one append to keep a reading and
+# a short list to compare. A list that has grown long is moved into the lists by number, which
+# list the places by a number worked out from the text itself (ps__key), and its length is marked
+# in PS__M_KEYED: from then on a text that long is kept and found by its number. So a lookup
+# compares a bounded number of texts however many are kept, where a script whose lines are all one
+# length cost the square of its length, and a reading whose length is rare never pays for a number,
+# which costs more than comparing a short list. Either way the first kept of a text answers.
+PS__M_LEN=(); PS__M_KEYED=()
+# The lists by number stand in 64 arrays whose names are written out here, PS__M_AT_00 to
+# PS__M_AT_77: a number's list in the array its last two digits in base eight name, the last of
+# them first, at the place twice the number names. Never in one array: bash 3.2 walks an array
+# from its head to read or to set a place, so one array holding every number cost a walk of them
+# all for each text filed and each text looked up. And never in arrays whose names are worked
+# out as the shell runs: a file that sets a name it does not spell out is read by the Slack
+# drafts gate as able to set any name, so every script that sources this one loses its own names
+# in that gate's reading and is refused (tests/test-hang-wait-suites-gate.sh). Code that
+# reaches these arrays must name each one written out, never by a name put together as the
+# shell runs.
+# A list by number can grow long too: texts of one length that differ only in the characters
+# ps__key leaves out share a number, and a lookup compared every one of them. Such a list is
+# moved once more, into lists by a finer number worked out from those characters as well
+# (ps__key2), its number is marked 1 in PS__M_SPLIT, and the length of the text looked up is
+# marked 2 in PS__M_KEYED: from then on a text of that number and that length is kept and found
+# by its finer number. The lookups read PS__M_SPLIT only for a length marked 2, so a text of that
+# number and of another length, kept before the list was moved, is not found afterwards: its
+# place went to the finer lists with the rest, and its own length still sends the lookup to the
+# number's list. Such a lookup answers as for a text never kept, and its caller reads the text
+# again: that costs the reading, and no text is answered with another's, since every lookup
+# compares the text itself. Two lengths meet under one number only by a chance in the number's
+# whole range. A number not marked never pays for the finer one. The
+# lists by the finer number stand in the same arrays as the lists by number, PS__M_FINER places
+# on, which is past every place a list by number can have, with the same odd and even places.
+PS__M_SPLIT=()
+PS__M_FINER=4294967296
+# How long a list by length or by number may grow, in the characters of its places, before it
+# is moved.
+PS__M_LIST=600
+# The number ps__key last worked out and the text it was for. The number of no text at all is 0,
+# so the two start out true of each other.
+PS__K=0
+PS__K_FOR=""
+# The finer number ps__key2 last worked out and the text it was for, true of each other as above.
+PS__K2=0
+PS__K2_FOR=""
+# How many readings were asked for and kept before they are all dropped. The readings a command's
+# reading brings with it (each command that is alone) are not counted: a long script brings
+# thousands, and counting them dropped the script's own reading at the next text asked about, so
+# every command of the script was then read again with a start of its own.
 PS__M_MAX=256
+PS__M_ASKED=0
 
 ps__forget() {
-  PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=()
+  PS__M_GEN=$((PS__M_GEN + 1))
+  PS__M_KEY=(); PS__M_RC=(); PS__M_FIRST=(); PS__M_COUNT=(); PS__M_LEN=(); PS__M_KEYED=(); PS__M_ASKED=0
+  PS__M_SPLIT=()
+  unset PS__M_AT_00 PS__M_AT_01 PS__M_AT_02 PS__M_AT_03 PS__M_AT_04 PS__M_AT_05 PS__M_AT_06 PS__M_AT_07 \
+    PS__M_AT_10 PS__M_AT_11 PS__M_AT_12 PS__M_AT_13 PS__M_AT_14 PS__M_AT_15 PS__M_AT_16 PS__M_AT_17 \
+    PS__M_AT_20 PS__M_AT_21 PS__M_AT_22 PS__M_AT_23 PS__M_AT_24 PS__M_AT_25 PS__M_AT_26 PS__M_AT_27 \
+    PS__M_AT_30 PS__M_AT_31 PS__M_AT_32 PS__M_AT_33 PS__M_AT_34 PS__M_AT_35 PS__M_AT_36 PS__M_AT_37 \
+    PS__M_AT_40 PS__M_AT_41 PS__M_AT_42 PS__M_AT_43 PS__M_AT_44 PS__M_AT_45 PS__M_AT_46 PS__M_AT_47 \
+    PS__M_AT_50 PS__M_AT_51 PS__M_AT_52 PS__M_AT_53 PS__M_AT_54 PS__M_AT_55 PS__M_AT_56 PS__M_AT_57 \
+    PS__M_AT_60 PS__M_AT_61 PS__M_AT_62 PS__M_AT_63 PS__M_AT_64 PS__M_AT_65 PS__M_AT_66 PS__M_AT_67 \
+    PS__M_AT_70 PS__M_AT_71 PS__M_AT_72 PS__M_AT_73 PS__M_AT_74 PS__M_AT_75 PS__M_AT_76 PS__M_AT_77
   PS__R_DIR=(); PS__R_TEXT=(); PS__R_WORDS=(); PS__R_GITDIR=(); PS__R_CMD=(); PS__R_ASSIGNS=(); PS__R_TOOL=(); PS__R_WRAP=()
+  PS__R_AT=(); PS__R_MOVE=()
+}
+
+# Sets PS__K to the number the readings of a text are filed under. The number is made
+# of the text's length and of its letters, digits, @ and _, in the slice of thirty bytes each
+# stands in: those of the whole text up to 240 bytes, and of a longer one's first and last 120.
+# Every other character is taken out before the number is worked out, so two commands of one
+# length that differ only in such a character (`&&` for `||`, a dash for a dot) share a number,
+# as two that differ in a letter may by chance. Texts that share a number are filed in one list
+# and told apart by the lookup, which compares the texts themselves, so each is still answered
+# with its own reading.
+# Worked out sixty bytes to a step with no loop over the characters: what is left of a slice once
+# everything but letters, digits, @ and _ is taken out is a number arithmetic reads in base 64,
+# whose digits those are. In the C locale, where the classes are ranges of bytes and nothing else
+# can stay in a slice, and a slice at a time, because bash 3.2 tries every end for each place a
+# pattern substitution matches, the square of what it is handed.
+ps__key() {   # $1 = text
+  [ "$1" != "$PS__K_FOR" ] || return 0
+  local LC_ALL=C
+  local n=${#1} i=0 h a b s
+  if [ "$n" -gt 240 ]; then s="${1:0:120}${1:$((n - 120))}"; else s="$1"; fi
+  h=$n; n=${#s}
+  while [ "$i" -lt "$n" ]; do
+    a="${s:i:30}"; a="${a//[!0-9a-zA-Z@_]/}000000000000000000000000000000"
+    b="${s:i+30:30}"; b="${b//[!0-9a-zA-Z@_]/}000000000000000000000000000000"
+    h=$(( ((((((h * 1000003 + 64#${a:0:10}) % 2147483647 * 1000003 + 64#${a:10:10}) % 2147483647 * 1000003 + 64#${a:20:10}) % 2147483647 * 1000003 + 64#${b:0:10}) % 2147483647 * 1000003 + 64#${b:10:10}) % 2147483647 * 1000003 + 64#${b:20:10}) % 2147483647 ))
+    i=$((i + 60))
+  done
+  PS__K=$h; PS__K_FOR="$1"
+}
+
+# Sets PS__K2 to the finer number a text is filed under once its ps__key number is marked
+# (PS__M_SPLIT): that number carried on through the characters ps__key takes out, in the order
+# they stand, each by its byte. Of the same bytes as ps__key reads: the whole text up to 240, a
+# longer one's first and last 120. Two texts that share a finer number are still told apart by
+# the lookup, which compares the texts themselves.
+# The characters are taken out a slice at a time, as in ps__key, and read twelve to a step:
+# printf writes the bytes of twelve as one sum for arithmetic to work out, a byte above 127
+# masked to what it is, and nothing where the characters have run out.
+ps__key2() {   # $1 = text
+  [ "$1" != "$PS__K2_FOR" ] || return 0
+  ps__key "$1"
+  local LC_ALL=C
+  local n=${#1} i=0 h=$PS__K s q="" c
+  if [ "$n" -gt 240 ]; then s="${1:0:120}${1:$((n - 120))}"; else s="$1"; fi
+  n=${#s}
+  while [ "$i" -lt "$n" ]; do c="${s:i:30}"; q+="${c//[0-9a-zA-Z@_]/}"; i=$((i + 30)); done
+  n=${#q}; i=0
+  while [ "$i" -lt "$n" ]; do
+    printf -v c '((h*1000003+(%d&255)*16777216+(%d&255)*65536+(%d&255)*256+(%d&255))%%2147483647*1000003+(%d&255)*16777216+(%d&255)*65536+(%d&255)*256+(%d&255))%%2147483647*1000003+(%d&255)*16777216+(%d&255)*65536+(%d&255)*256+(%d&255)' \
+      "'${q:i:1}" "'${q:i+1:1}" "'${q:i+2:1}" "'${q:i+3:1}" "'${q:i+4:1}" "'${q:i+5:1}" "'${q:i+6:1}" "'${q:i+7:1}" "'${q:i+8:1}" "'${q:i+9:1}" "'${q:i+10:1}" "'${q:i+11:1}"
+    h=$(( ($c) % 2147483647 ))
+    i=$((i + 12))
+  done
+  PS__K2=$h; PS__K2_FOR="$1"
+}
+
+# Appends a place to the list that stands at $1 among the lists by number, twice a number for a
+# reading's list and one more for a record's, PS__M_FINER more for a list by the finer number.
+# The array is picked by a case in a case with each name written out, never by a name worked
+# out as the shell runs (the lists by number, above, say why).
+ps__lists_add() {   # $1 = the list's place  $2 = the place to append
+  case $(($1 >> 1 & 7)) in
+    0) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_00[$1]+=" $2" ;; 1) PS__M_AT_01[$1]+=" $2" ;; 2) PS__M_AT_02[$1]+=" $2" ;; 3) PS__M_AT_03[$1]+=" $2" ;;
+      4) PS__M_AT_04[$1]+=" $2" ;; 5) PS__M_AT_05[$1]+=" $2" ;; 6) PS__M_AT_06[$1]+=" $2" ;; 7) PS__M_AT_07[$1]+=" $2" ;;
+    esac ;;
+    1) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_10[$1]+=" $2" ;; 1) PS__M_AT_11[$1]+=" $2" ;; 2) PS__M_AT_12[$1]+=" $2" ;; 3) PS__M_AT_13[$1]+=" $2" ;;
+      4) PS__M_AT_14[$1]+=" $2" ;; 5) PS__M_AT_15[$1]+=" $2" ;; 6) PS__M_AT_16[$1]+=" $2" ;; 7) PS__M_AT_17[$1]+=" $2" ;;
+    esac ;;
+    2) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_20[$1]+=" $2" ;; 1) PS__M_AT_21[$1]+=" $2" ;; 2) PS__M_AT_22[$1]+=" $2" ;; 3) PS__M_AT_23[$1]+=" $2" ;;
+      4) PS__M_AT_24[$1]+=" $2" ;; 5) PS__M_AT_25[$1]+=" $2" ;; 6) PS__M_AT_26[$1]+=" $2" ;; 7) PS__M_AT_27[$1]+=" $2" ;;
+    esac ;;
+    3) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_30[$1]+=" $2" ;; 1) PS__M_AT_31[$1]+=" $2" ;; 2) PS__M_AT_32[$1]+=" $2" ;; 3) PS__M_AT_33[$1]+=" $2" ;;
+      4) PS__M_AT_34[$1]+=" $2" ;; 5) PS__M_AT_35[$1]+=" $2" ;; 6) PS__M_AT_36[$1]+=" $2" ;; 7) PS__M_AT_37[$1]+=" $2" ;;
+    esac ;;
+    4) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_40[$1]+=" $2" ;; 1) PS__M_AT_41[$1]+=" $2" ;; 2) PS__M_AT_42[$1]+=" $2" ;; 3) PS__M_AT_43[$1]+=" $2" ;;
+      4) PS__M_AT_44[$1]+=" $2" ;; 5) PS__M_AT_45[$1]+=" $2" ;; 6) PS__M_AT_46[$1]+=" $2" ;; 7) PS__M_AT_47[$1]+=" $2" ;;
+    esac ;;
+    5) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_50[$1]+=" $2" ;; 1) PS__M_AT_51[$1]+=" $2" ;; 2) PS__M_AT_52[$1]+=" $2" ;; 3) PS__M_AT_53[$1]+=" $2" ;;
+      4) PS__M_AT_54[$1]+=" $2" ;; 5) PS__M_AT_55[$1]+=" $2" ;; 6) PS__M_AT_56[$1]+=" $2" ;; 7) PS__M_AT_57[$1]+=" $2" ;;
+    esac ;;
+    6) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_60[$1]+=" $2" ;; 1) PS__M_AT_61[$1]+=" $2" ;; 2) PS__M_AT_62[$1]+=" $2" ;; 3) PS__M_AT_63[$1]+=" $2" ;;
+      4) PS__M_AT_64[$1]+=" $2" ;; 5) PS__M_AT_65[$1]+=" $2" ;; 6) PS__M_AT_66[$1]+=" $2" ;; 7) PS__M_AT_67[$1]+=" $2" ;;
+    esac ;;
+    7) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_70[$1]+=" $2" ;; 1) PS__M_AT_71[$1]+=" $2" ;; 2) PS__M_AT_72[$1]+=" $2" ;; 3) PS__M_AT_73[$1]+=" $2" ;;
+      4) PS__M_AT_74[$1]+=" $2" ;; 5) PS__M_AT_75[$1]+=" $2" ;; 6) PS__M_AT_76[$1]+=" $2" ;; 7) PS__M_AT_77[$1]+=" $2" ;;
+    esac ;;
+  esac
+}
+
+# Sets PS__FILED to the list that stands at $1, empty where none does.
+ps__lists_get() {   # $1 = the list's place
+  case $(($1 >> 1 & 7)) in
+    0) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_00[$1]-}" ;; 1) PS__FILED="${PS__M_AT_01[$1]-}" ;; 2) PS__FILED="${PS__M_AT_02[$1]-}" ;; 3) PS__FILED="${PS__M_AT_03[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_04[$1]-}" ;; 5) PS__FILED="${PS__M_AT_05[$1]-}" ;; 6) PS__FILED="${PS__M_AT_06[$1]-}" ;; 7) PS__FILED="${PS__M_AT_07[$1]-}" ;;
+    esac ;;
+    1) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_10[$1]-}" ;; 1) PS__FILED="${PS__M_AT_11[$1]-}" ;; 2) PS__FILED="${PS__M_AT_12[$1]-}" ;; 3) PS__FILED="${PS__M_AT_13[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_14[$1]-}" ;; 5) PS__FILED="${PS__M_AT_15[$1]-}" ;; 6) PS__FILED="${PS__M_AT_16[$1]-}" ;; 7) PS__FILED="${PS__M_AT_17[$1]-}" ;;
+    esac ;;
+    2) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_20[$1]-}" ;; 1) PS__FILED="${PS__M_AT_21[$1]-}" ;; 2) PS__FILED="${PS__M_AT_22[$1]-}" ;; 3) PS__FILED="${PS__M_AT_23[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_24[$1]-}" ;; 5) PS__FILED="${PS__M_AT_25[$1]-}" ;; 6) PS__FILED="${PS__M_AT_26[$1]-}" ;; 7) PS__FILED="${PS__M_AT_27[$1]-}" ;;
+    esac ;;
+    3) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_30[$1]-}" ;; 1) PS__FILED="${PS__M_AT_31[$1]-}" ;; 2) PS__FILED="${PS__M_AT_32[$1]-}" ;; 3) PS__FILED="${PS__M_AT_33[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_34[$1]-}" ;; 5) PS__FILED="${PS__M_AT_35[$1]-}" ;; 6) PS__FILED="${PS__M_AT_36[$1]-}" ;; 7) PS__FILED="${PS__M_AT_37[$1]-}" ;;
+    esac ;;
+    4) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_40[$1]-}" ;; 1) PS__FILED="${PS__M_AT_41[$1]-}" ;; 2) PS__FILED="${PS__M_AT_42[$1]-}" ;; 3) PS__FILED="${PS__M_AT_43[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_44[$1]-}" ;; 5) PS__FILED="${PS__M_AT_45[$1]-}" ;; 6) PS__FILED="${PS__M_AT_46[$1]-}" ;; 7) PS__FILED="${PS__M_AT_47[$1]-}" ;;
+    esac ;;
+    5) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_50[$1]-}" ;; 1) PS__FILED="${PS__M_AT_51[$1]-}" ;; 2) PS__FILED="${PS__M_AT_52[$1]-}" ;; 3) PS__FILED="${PS__M_AT_53[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_54[$1]-}" ;; 5) PS__FILED="${PS__M_AT_55[$1]-}" ;; 6) PS__FILED="${PS__M_AT_56[$1]-}" ;; 7) PS__FILED="${PS__M_AT_57[$1]-}" ;;
+    esac ;;
+    6) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_60[$1]-}" ;; 1) PS__FILED="${PS__M_AT_61[$1]-}" ;; 2) PS__FILED="${PS__M_AT_62[$1]-}" ;; 3) PS__FILED="${PS__M_AT_63[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_64[$1]-}" ;; 5) PS__FILED="${PS__M_AT_65[$1]-}" ;; 6) PS__FILED="${PS__M_AT_66[$1]-}" ;; 7) PS__FILED="${PS__M_AT_67[$1]-}" ;;
+    esac ;;
+    7) case $(($1 >> 4 & 7)) in
+      0) PS__FILED="${PS__M_AT_70[$1]-}" ;; 1) PS__FILED="${PS__M_AT_71[$1]-}" ;; 2) PS__FILED="${PS__M_AT_72[$1]-}" ;; 3) PS__FILED="${PS__M_AT_73[$1]-}" ;;
+      4) PS__FILED="${PS__M_AT_74[$1]-}" ;; 5) PS__FILED="${PS__M_AT_75[$1]-}" ;; 6) PS__FILED="${PS__M_AT_76[$1]-}" ;; 7) PS__FILED="${PS__M_AT_77[$1]-}" ;;
+    esac ;;
+  esac
+}
+
+# Empties the list that stands at $1.
+ps__lists_empty() {   # $1 = the list's place
+  case $(($1 >> 1 & 7)) in
+    0) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_00[$1]="" ;; 1) PS__M_AT_01[$1]="" ;; 2) PS__M_AT_02[$1]="" ;; 3) PS__M_AT_03[$1]="" ;;
+      4) PS__M_AT_04[$1]="" ;; 5) PS__M_AT_05[$1]="" ;; 6) PS__M_AT_06[$1]="" ;; 7) PS__M_AT_07[$1]="" ;;
+    esac ;;
+    1) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_10[$1]="" ;; 1) PS__M_AT_11[$1]="" ;; 2) PS__M_AT_12[$1]="" ;; 3) PS__M_AT_13[$1]="" ;;
+      4) PS__M_AT_14[$1]="" ;; 5) PS__M_AT_15[$1]="" ;; 6) PS__M_AT_16[$1]="" ;; 7) PS__M_AT_17[$1]="" ;;
+    esac ;;
+    2) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_20[$1]="" ;; 1) PS__M_AT_21[$1]="" ;; 2) PS__M_AT_22[$1]="" ;; 3) PS__M_AT_23[$1]="" ;;
+      4) PS__M_AT_24[$1]="" ;; 5) PS__M_AT_25[$1]="" ;; 6) PS__M_AT_26[$1]="" ;; 7) PS__M_AT_27[$1]="" ;;
+    esac ;;
+    3) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_30[$1]="" ;; 1) PS__M_AT_31[$1]="" ;; 2) PS__M_AT_32[$1]="" ;; 3) PS__M_AT_33[$1]="" ;;
+      4) PS__M_AT_34[$1]="" ;; 5) PS__M_AT_35[$1]="" ;; 6) PS__M_AT_36[$1]="" ;; 7) PS__M_AT_37[$1]="" ;;
+    esac ;;
+    4) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_40[$1]="" ;; 1) PS__M_AT_41[$1]="" ;; 2) PS__M_AT_42[$1]="" ;; 3) PS__M_AT_43[$1]="" ;;
+      4) PS__M_AT_44[$1]="" ;; 5) PS__M_AT_45[$1]="" ;; 6) PS__M_AT_46[$1]="" ;; 7) PS__M_AT_47[$1]="" ;;
+    esac ;;
+    5) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_50[$1]="" ;; 1) PS__M_AT_51[$1]="" ;; 2) PS__M_AT_52[$1]="" ;; 3) PS__M_AT_53[$1]="" ;;
+      4) PS__M_AT_54[$1]="" ;; 5) PS__M_AT_55[$1]="" ;; 6) PS__M_AT_56[$1]="" ;; 7) PS__M_AT_57[$1]="" ;;
+    esac ;;
+    6) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_60[$1]="" ;; 1) PS__M_AT_61[$1]="" ;; 2) PS__M_AT_62[$1]="" ;; 3) PS__M_AT_63[$1]="" ;;
+      4) PS__M_AT_64[$1]="" ;; 5) PS__M_AT_65[$1]="" ;; 6) PS__M_AT_66[$1]="" ;; 7) PS__M_AT_67[$1]="" ;;
+    esac ;;
+    7) case $(($1 >> 4 & 7)) in
+      0) PS__M_AT_70[$1]="" ;; 1) PS__M_AT_71[$1]="" ;; 2) PS__M_AT_72[$1]="" ;; 3) PS__M_AT_73[$1]="" ;;
+      4) PS__M_AT_74[$1]="" ;; 5) PS__M_AT_75[$1]="" ;; 6) PS__M_AT_76[$1]="" ;; 7) PS__M_AT_77[$1]="" ;;
+    esac ;;
+  esac
+}
+
+# Files a text at one place where a lookup will find it: a reading's text by its place in
+# PS__M_KEY, for ps__held, or, with $3 set to 1, a record's text by its place in PS__R_TEXT, for
+# ps__record_of. The two kinds share the lists and never a list: a reading's lists stand at the
+# even places of PS__M_LEN, PS__M_KEYED and the lists by number (twice the length, twice the number) and a
+# record's at the odd ones. Called once the text is at its place, since moving a long list works
+# the number of every text in it.
+ps__file() {   # $1 = text  $2 = its place  $3 = 1 for a record's text, nothing for a reading's
+  local IFS=$' \t\n' rec="${3:-0}" len k at
+  len=$(( ${#1} * 2 + rec ))
+  case "${PS__M_KEYED[$len]-}" in
+    1) ps__key "$1"; ps__lists_add "$((PS__K * 2 + rec))" "$2"; return 0 ;;
+    2) ps__key "$1"; at=$((PS__K * 2 + rec))
+      if [ -n "${PS__M_SPLIT[$at]-}" ]; then ps__key2 "$1"; at=$((PS__M_FINER + PS__K2 * 2 + rec)); fi
+      ps__lists_add "$at" "$2"; return 0 ;;
+  esac
+  PS__M_LEN[$len]+=" $2"
+  [ "${#PS__M_LEN[$len]}" -gt "$PS__M_LIST" ] || return 0
+  for k in ${PS__M_LEN[$len]}; do
+    if [ "$rec" = 1 ]; then ps__key "${PS__R_TEXT[$k]}"; else ps__key "${PS__M_KEY[$k]}"; fi
+    ps__lists_add "$((PS__K * 2 + rec))" "$k"
+  done
+  PS__M_LEN[$len]=""; PS__M_KEYED[$len]=1
+}
+
+# The places filed for a text, in the order they were filed, into PS__FILED.
+PS__FILED=""
+ps__filed() {   # $1 = text  $2 = 1 for the records, 0 for the readings
+  local len=$(( ${#1} * 2 + $2 )) at
+  case "${PS__M_KEYED[$len]-}" in
+    '') PS__FILED="${PS__M_LEN[$len]-}" ;;
+    1) ps__key "$1"; ps__lists_get "$((PS__K * 2 + $2))" ;;
+    *) ps__key "$1"; at=$((PS__K * 2 + $2))
+      if [ -n "${PS__M_SPLIT[$at]-}" ]; then ps__key2 "$1"; at=$((PS__M_FINER + PS__K2 * 2 + $2)); fi
+      ps__lists_get "$at" ;;
+  esac
+}
+
+# Moves the list a text's number has into lists by the finer number, and sets PS__FILED to what
+# is then filed for the text. Asked by a lookup, never by the filing: only where the first text
+# filed under a number is not the one looked up and the list is long (PS__M_LIST), so a number
+# whose texts are few, or are one command written many times over, never pays for the finer
+# number. The number is marked in PS__M_SPLIT and its length in PS__M_KEYED (2), where the
+# filing and the lookups look for the mark. A list by the finer number that is long itself
+# stays as it is and is compared whole.
+ps__split() {   # $1 = text  $2 = 1 for the records, 0 for the readings
+  local IFS=$' \t\n' len=$(( ${#1} * 2 + $2 )) at k
+  [ -n "${PS__M_KEYED[$len]-}" ] || return 0
+  ps__key "$1"; at=$((PS__K * 2 + $2))
+  [ -z "${PS__M_SPLIT[$at]-}" ] || return 0
+  ps__lists_get "$at"
+  for k in $PS__FILED; do
+    if [ "$2" = 1 ]; then ps__key2 "${PS__R_TEXT[$k]}"; else ps__key2 "${PS__M_KEY[$k]}"; fi
+    ps__lists_add "$((PS__M_FINER + PS__K2 * 2 + $2))" "$k"
+  done
+  ps__lists_empty "$at"; PS__M_SPLIT[$at]=1; PS__M_KEYED[$len]=2
+  ps__key2 "$1"; ps__lists_get "$((PS__M_FINER + PS__K2 * 2 + $2))"
+}
+
+# Points PS__HIT at the first reading kept of exactly this text, or fails, leaving PS__HIT as it
+# was, when none is held.
+ps__held() {   # $1 = text
+  local IFS=$' \t\n' k
+  ps__filed "$1" 0
+  # The first text filed is nearly always the one: tried alone, so the lookup that finds it
+  # there costs what it always did.
+  for k in $PS__FILED; do
+    if [ "${PS__M_KEY[$k]}" = "$1" ]; then PS__HIT=$k; return 0; fi
+    break
+  done
+  [ "${#PS__FILED}" -le "$PS__M_LIST" ] || ps__split "$1" 0
+  for k in $PS__FILED; do
+    if [ "${PS__M_KEY[$k]}" = "$1" ]; then PS__HIT=$k; return 0; fi
+  done
+  return 1
 }
 
 # Reads $1 unless this shell already holds its reading, and points PS__HIT at it. Returns 0 for a
 # reading that can be trusted, 3 for one taken from the crude cut at every separator because a quote
 # or substitution never closed (its records are kept all the same), and 1 when nothing could read it:
 # no python3, no lib/shell-words.py, or a reader that failed or printed nothing for a command that is
-# not blank. Never call it in a command substitution where the answer matters: what it keeps would
-# stay in the subshell.
+# not blank. Which of the four is left in PS__READ_NONE (python3, file, failed, empty), and the
+# command the reader last failed on in PS__READ_FAILED, since a failed reading is not kept. Never
+# call it in a command substitution where the answer matters: what it keeps would stay in the
+# subshell.
+PS__READ_NONE=""; PS__READ_FAILED=""
 ps__read() {   # $1 = command
-  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k n out rc rec dir text words gitdir alone first count cmd assigns tool wrap
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" k out rc
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
-  n=${#PS__M_KEY[@]}
-  k=0
-  while [ "$k" -lt "$n" ]; do
-    if [ "${PS__M_KEY[$k]}" = "$1" ]; then PS__HIT=$k; return "${PS__M_RC[$k]}"; fi
-    k=$((k + 1))
-  done
-  command -v python3 >/dev/null 2>&1 || return 1
-  [ -f "$PS_SHELL_WORDS" ] || return 1
+  if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
+  command -v python3 >/dev/null 2>&1 || { PS__READ_NONE=python3; return 1; }
+  [ -f "$PS_SHELL_WORDS" ] || { PS__READ_NONE=file; return 1; }
   # The command goes in on stdin, never the environment, which a heredoc commit message can outgrow.
   out="$(printf '%s' "$1" | python3 "$PS_SHELL_WORDS" read 2>/dev/null)"; rc=$?
-  case "$rc" in 0|3) ;; *) return 1 ;; esac
+  case "$rc" in 0|3) ;; *) PS__READ_NONE=failed; PS__READ_FAILED="$1"; return 1 ;; esac
   # A reader that printed nothing for a command holding words has not read it: answering "it runs
   # nothing" would stand every gate down on a reader's crash (L42, L490).
-  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) return 1 ;; esac; fi
-  [ "$n" -lt "$PS__M_MAX" ] || { ps__forget; n=0; }
-  first=${#PS__R_TEXT[@]}; count=0
-  local -a alone_at=()
+  if [ -z "$out" ]; then case "$1" in *[![:space:]]*) PS__READ_NONE=empty; return 1 ;; esac; fi
+  [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
+  PS__M_ASKED=$((PS__M_ASKED + 1))
+  ps__keep "$1" "$rc" "$out"
+}
+
+# Asked right after ps__read answered 1 for $1: is the command one the crude cut cannot read
+# either (ps__crude_unread)? Never where the reader ran and printed nothing (empty), as it does
+# for a command that is all comment: the crude cut goes on reading that one.
+ps__unread() {   # $1 = the command ps__read was just asked
+  [ "$PS__READ_NONE" != empty ] && ps__crude_unread "$1"
+}
+
+# Why ps__read gave nothing, as a clause into PS__NO_READ_WHY, and what puts it right, as the
+# opening of a sentence, into PS__NO_READ_FIX. Asked where ps__unread said yes.
+PS__NO_READ_WHY=""; PS__NO_READ_FIX=""
+ps__no_read_why() {
+  case "$PS__READ_NONE" in
+    python3) PS__NO_READ_WHY="python3 is not on PATH"; PS__NO_READ_FIX="Install python3" ;;
+    file) PS__NO_READ_WHY="$PS_SHELL_WORDS is missing"
+      PS__NO_READ_FIX="Install the hooks again with claude-sync pull, which restores lib/shell-words.py," ;;
+    # Set by lib/merge-target.sh where the reader read the command and python3 then failed on
+    # the scripts it runs.
+    step) PS__NO_READ_WHY="python3 failed while reading what the command runs"
+      PS__NO_READ_FIX="See that python3 runs (python3 --version)" ;;
+    *) PS__NO_READ_WHY="lib/shell-words.py, which reads a command's words, failed on it"
+      PS__NO_READ_FIX="Write it in plain words, with none of those characters," ;;
+  esac
+}
+
+# Keeps one reading: the command, the exit code the reader gave it and what the reader printed for
+# it. The one place a reading is put in the store, for a command read alone (ps__read) and for
+# commands read several to a start (ps__read_each), so the two keep the same reading for the same
+# text. Points PS__HIT at it and returns the exit code.
+ps__keep() {   # $1 = command  $2 = the reader's exit code for it  $3 = what the reader printed for it
+  local IFS=$' \t\n' whole=${#1} rc="$2" out="$3" k n rec dir text words gitdir alone first count cmd assigns tool wrap at move r j v
+  # Every element kept here is set by its place, the next one past the end, and never appended
+  # with +=: in bash 3.2 an append costs a walk of the whole array, so keeping the records of a
+  # script cost the square of its length, and setting the place past the end costs the same
+  # however much is held. The lists are never thinned, so the count of one is its next place.
+  n=${#PS__M_KEY[@]}; first=${#PS__R_TEXT[@]}; count=0; r=$first; j=0
+  local -a a_text=() a_words=() a_gitdir=() a_cmd=() a_assigns=() a_tool=() a_wrap=() a_at=() a_move=()
+  # The command and its reading are held by name from here and no longer as arguments: bash 3.2
+  # copies a function's arguments for every function it calls, and one is called for each record.
+  local all="$1"; set --
   while IFS= read -r -d $'\x1e' rec; do
     # Split by read, never by pattern removal, which tries every prefix of a 26 KB command.
-    IFS=$'\x1c' read -r -d '' dir text words gitdir alone cmd assigns tool wrap <<< "$rec"
+    # The reader writes the field after the place, move, only for a command that has one, so the
+    # place is the last field of nearly every record.
+    move=""
+    IFS=$'\x1c' read -r -d '' dir text words gitdir alone cmd assigns tool wrap at move <<< "$rec"
+    case "$move" in *$'\n') move="${move%$'\n'}" ;; esac
     # The last field takes read's trailing newline. Each is tested before anything is removed: a
     # pattern removal that matches nowhere tries every position, and bash 3.2 measures the rest of
     # the string at each, so on a field as long as the command (a commit's words hold its whole
     # message) the cost grew with the square of the length: measured on 2026-11-16 on the personal
     # MacBook, 2 seconds at 79 KB, 5 at 159 KB, 19 at 319 KB, and a 1.6 MB command was not read
     # inside 60 (claude-config#3111). A case reads the field once.
+    case "$at" in *$'\n') at="${at%$'\n'}" ;; esac
     case "$wrap" in *$'\n') wrap="${wrap%$'\n'}" ;; esac
     case "$tool" in *$'\n') tool="${tool%$'\n'}" ;; esac
     case "$assigns" in *$'\n') assigns="${assigns%$'\n'}" ;; esac
-    PS__R_DIR+=("$dir"); PS__R_TEXT+=("$text"); PS__R_WORDS+=("$words"); PS__R_GITDIR+=("$gitdir")
-    PS__R_CMD+=("$cmd"); PS__R_ASSIGNS+=("$assigns"); PS__R_TOOL+=("$tool"); PS__R_WRAP+=("$wrap")
-    [ "$alone" = 1 ] && [ "$text" != "$1" ] && alone_at+=($((first + count)))
+    # A place is a number or nothing. Anything else is a reader that printed some other record, and
+    # is kept as no place, which a caller reads as the words in front not being told.
+    case "$at" in *[!0-9]*) at="" ;; esac
+    PS__R_DIR[$r]="$dir"; PS__R_TEXT[$r]="$text"; PS__R_WORDS[$r]="$words"; PS__R_GITDIR[$r]="$gitdir"
+    PS__R_CMD[$r]="$cmd"; PS__R_ASSIGNS[$r]="$assigns"; PS__R_TOOL[$r]="$tool"; PS__R_WRAP[$r]="$wrap"
+    PS__R_AT[$r]="$at"; PS__R_MOVE[$r]="$move"
+    # Filed for ps__record_of. The copies made below of the commands that are alone are not: each
+    # stands after the record it copies, and the lowest index is the one that answers.
+    ps__file "$text" "$r" 1
+    r=$((r + 1))
+    # The lengths are compared first: writing out the whole command once for every record cost
+    # the square of a long script's length.
+    if [ "$alone" = 1 ] && { [ "${#text}" -ne "$whole" ] || [ "$text" != "$all" ]; }; then
+      a_text[$j]="$text"; a_words[$j]="$words"; a_gitdir[$j]="$gitdir"; a_cmd[$j]="$cmd"; a_assigns[$j]="$assigns"
+      a_tool[$j]="$tool"; a_wrap[$j]="$wrap"; a_at[$j]="$at"; a_move[$j]="$move"; j=$((j + 1))
+    fi
     count=$((count + 1))
   done <<LOOP_INPUT
 $out
 LOOP_INPUT
-  PS__M_KEY+=("$1"); PS__M_RC+=("$rc"); PS__M_FIRST+=("$first"); PS__M_COUNT+=("$count")
+  PS__M_KEY[$n]="$all"; PS__M_RC[$n]="$rc"; PS__M_FIRST[$n]="$first"; PS__M_COUNT[$n]="$count"
+  ps__file "$all" "$n"
   PS__HIT=$n
   # Each command that is alone is its own reading too: one record, in no directory of its own.
-  for k in ${alone_at[@]+"${alone_at[@]}"}; do
-    PS__R_DIR+=(""); PS__R_TEXT+=("${PS__R_TEXT[$k]}")
-    PS__R_WORDS+=("${PS__R_WORDS[$k]}"); PS__R_GITDIR+=("${PS__R_GITDIR[$k]}")
-    PS__R_CMD+=("${PS__R_CMD[$k]}"); PS__R_ASSIGNS+=("${PS__R_ASSIGNS[$k]}"); PS__R_TOOL+=("${PS__R_TOOL[$k]}")
-    PS__R_WRAP+=("${PS__R_WRAP[$k]}")
-    PS__M_KEY+=("${PS__R_TEXT[$k]}"); PS__M_RC+=(0)
-    PS__M_FIRST+=($((${#PS__R_TEXT[@]} - 1))); PS__M_COUNT+=(1)
-  done
+  # Their fields were set aside as they were read and are walked a whole list at a time, one list
+  # after another: taking each back out of a list by its place walks to that place, in the bash
+  # 3.2 this Mac runs, once for every field of every such command.
+  if [ "$j" -gt 0 ]; then
+    k=$r; n=$((n + 1))
+    for v in "${a_text[@]}"; do
+      PS__R_DIR[$k]=""; PS__R_TEXT[$k]="$v"
+      PS__M_KEY[$n]="$v"; PS__M_RC[$n]=0; PS__M_FIRST[$n]="$k"; PS__M_COUNT[$n]=1
+      k=$((k + 1)); n=$((n + 1))
+    done
+    k=$r; for v in "${a_words[@]}"; do PS__R_WORDS[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_gitdir[@]}"; do PS__R_GITDIR[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_cmd[@]}"; do PS__R_CMD[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_assigns[@]}"; do PS__R_ASSIGNS[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_tool[@]}"; do PS__R_TOOL[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_wrap[@]}"; do PS__R_WRAP[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_at[@]}"; do PS__R_AT[$k]="$v"; k=$((k + 1)); done
+    k=$r; for v in "${a_move[@]}"; do PS__R_MOVE[$k]="$v"; k=$((k + 1)); done
+    n=$((n - j))
+    for v in "${a_text[@]}"; do ps__file "$v" "$n"; n=$((n + 1)); done
+  fi
   return "$rc"
+}
+
+# Reads, in ONE start of the reader, every command handed in that this shell holds no reading of,
+# and keeps each as ps__read would have (lib/shell-words.py read-each gives each command the
+# reading its read mode gives it alone). It answers nothing: a command it could not read, a reader
+# that failed or is missing, or an answer that is not whole leaves that command without a reading,
+# and ps__read then reads it with a start of its own and gives the answer it always gave. The
+# commands kept here count as one reading asked for (PS__M_MAX), as the commands one reading
+# brings with it do. PS__HIT is left on whichever was kept last.
+ps__read_each() {   # $@ = commands
+  local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" IFS=$' \t\n' t k h held out rec one="" rc=0 left=0 i=-1 n
+  local -a need=() heads=() all=("$@")
+  # The commands are held as a list from here and no longer as arguments: bash 3.2 copies a
+  # function's arguments for every function it calls, and one is called for each command.
+  set --
+  if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
+  held=$PS__HIT
+  for t in ${all[@]+"${all[@]}"}; do
+    ps__held "$t" || need[${#need[@]}]="$t"
+  done
+  PS__HIT=$held
+  n=${#need[@]}
+  [ "$n" -gt 0 ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  [ -f "$PS_SHELL_WORDS" ] || return 0
+  out="$(printf '%s\x1e' "${need[@]}" | python3 "$PS_SHELL_WORDS" read-each "$n" 2>/dev/null)" || return 0
+  [ "$PS__M_ASKED" -lt "$PS__M_MAX" ] || ps__forget
+  PS__M_ASKED=$((PS__M_ASKED + 1))
+  while IFS= read -r -d $'\x1e' rec; do
+    if [ "$i" -lt 0 ]; then
+      # The first piece says, for each command in turn, its exit code and how many pieces follow.
+      read -r -a heads <<< "$rec"
+      [ "${#heads[@]}" -eq "$n" ] || return 0
+      for h in "${heads[@]}"; do
+        case "$h" in x) ;; [03]:*[!0-9]*|[03]:) return 0 ;; [03]:*) ;; *) return 0 ;; esac
+      done
+      i=0
+    elif [ "$i" -lt "$n" ]; then
+      one+="$rec"$'\x1e'; left=$((left - 1))
+      [ "$left" -eq 0 ] || continue
+      ps__keep_unheld "${need[$i]}" "$rc" "$one"
+      i=$((i + 1))
+    fi
+    # On to the next command that has pieces to take. One with none is kept as it stands.
+    while [ "$i" -lt "$n" ]; do
+      h="${heads[$i]}"
+      if [ "$h" != x ]; then
+        rc="${h%%:*}"; left="${h#*:}"; one=""
+        [ "$left" -eq 0 ] || break
+        ps__keep_unheld "${need[$i]}" "$rc" ""
+      fi
+      i=$((i + 1))
+    done
+  done <<LOOP_INPUT
+$out
+LOOP_INPUT
+  return 0
+}
+
+# ps__keep for one command of ps__read_each, unless a reading of it is held already (a command
+# handed in twice), or the reader printed nothing for a command holding words, which is no reading
+# of it (ps__read says why).
+ps__keep_unheld() {   # the arguments of ps__keep
+  local IFS=$' \t\n' k
+  if [ -z "$3" ]; then case "$1" in *[![:space:]]*) return 0 ;; esac; fi
+  k=$PS__HIT
+  if ps__held "$1"; then PS__HIT=$k; return 0; fi
+  ps__keep "$1" "$2" "$3" || :
+}
+
+# Before a script's text is asked where its pushes run (ps_repo_dir): every command of it that
+# names a push and is in no reading yet, read in one start. ps__action_records asks ps_is_git_push
+# of each command, in a subshell that keeps nothing, and a command holding a substitution is not
+# among the readings the script's own reading brings, so each cost a start of the reader. The
+# commands taken here are among the ones it asks about: the same wrappers left out, and only a
+# command whose text holds the word: ps__runs_git_sub reads no other but one whose braces may
+# make it, which costs a start of its own. Only one that holds a
+# substitution is taken: a command with no substitution is among the readings the script's own
+# reading brings, or costs the start it always did. ps__read_each asks of each command taken
+# whether a reading of it is held, one lookup (ps__held) for each.
+ps_read_pushes_ahead() {   # $1 = command
+  local rc i end text
+  local -a texts=()
+  ps__read "$1"; rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  while [ "$i" -lt "$end" ]; do
+    text="${PS__R_TEXT[$i]}"
+    case "${PS__R_WRAP[$i]}" in
+      ''|direct$'\x1d'*|source$'\x1d'*)
+        case "$text" in
+          *push*) case "$text" in *'$('*|*'`'*|*'<('*|*'>('*) texts[${#texts[@]}]="$text" ;; esac ;;
+        esac ;;
+    esac
+    i=$((i + 1))
+  done
+  [ "${#texts[@]}" -eq 0 ] || ps__read_each "${texts[@]}"
+  return 0
 }
 
 # Does the command hold a wrapper whose command cannot be read (claude-config#1478)? A shell's -c
@@ -882,12 +1477,22 @@ ps_unreadable() {   # $1 = command
 # Sets PS__REC to the index of a record whose text is exactly $1, in any reading this shell holds,
 # and fails when there is none. A question about one command handed in as text (ps__runs_tool,
 # ps_git_c_target) answers from the reading that command came from rather than asking python again.
+#
+# The record with the lowest index answers, as when every record kept was walked for each command
+# asked about, which cost a script the square of its pushes. Each record's text is filed as it is
+# kept (ps__keep, ps__file), lowest index first, so only the few filed beside it are compared.
 ps__record_of() {   # $1 = one command's text
-  local i=0 n=${#PS__R_TEXT[@]}
+  local IFS=$' \t\n' k
   [ "${PS__M_ENV}" = "$PATH"$'\x1f'"$PS_SHELL_WORDS" ] || return 1
-  while [ "$i" -lt "$n" ]; do
-    if [ "${PS__R_TEXT[$i]}" = "$1" ]; then PS__REC=$i; return 0; fi
-    i=$((i + 1))
+  ps__filed "$1" 1
+  # The first filed alone, then a long list moved by the finer number, as in ps__held.
+  for k in $PS__FILED; do
+    if [ "${PS__R_TEXT[$k]}" = "$1" ]; then PS__REC=$k; return 0; fi
+    break
+  done
+  [ "${#PS__FILED}" -le "$PS__M_LIST" ] || ps__split "$1" 1
+  for k in $PS__FILED; do
+    if [ "${PS__R_TEXT[$k]}" = "$1" ]; then PS__REC=$k; return 0; fi
   done
   return 1
 }
@@ -939,10 +1544,12 @@ ps__segment_is_push() { ps_runs_git "$1" push; }
 # how a session scopes a call to one of Dan's accounts; `rtk` in front is the same command.
 # The cheap tests look for the group's word, pr, never the action's: ps_runs_gh reads `gh pr new` as
 # the create it is (lib/shell-words.py GH_ACTION_ALIASES, claude-config#2411), and every other name of
-# the pr group holds the word pr (test-gh-write-aliases.sh holds that).
+# the pr group holds the word pr (test-gh-write-aliases.sh holds that). A pair of braces can make
+# that word in a command whose text holds none (`gh {--repo=o/x,p}r create`), so one that holds a
+# pair is read on, as ps__runs_git_sub reads on for a git subcommand.
 ps_is_gh_pr_create() {   # $1 = command
   local cmd="$1" seg i end
-  case "$cmd" in *pr*) ;; *) return 1 ;; esac
+  case "$cmd" in *pr*) ;; *) ps__may_build "$cmd" || return 1 ;; esac
   # The one reading, in this shell, so each command's words are the ones it holds (#1040).
   if ps__read "$cmd" || [ "$?" -eq 3 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -1121,9 +1728,13 @@ ps_repo_dir() {
 # action alone (claude-config#1062). Exit 2, with the reason on stderr, when any one of them names a
 # directory that cannot be used or nothing here can read the command; exit 1 when no action has a
 # repository at all. Two actions in one work tree are one line, the first's directory.
+# How many answers ps_repo_dirs keeps while it reads one command.
+PS__DIRS_KEPT=16
 ps_repo_dirs() {
   local cmd="$1" cwd="${2:-}" pred="${3:-ps_is_git_push}" recs rec rc names=0 d drc
   local -a found=()
+  # Held by name from here, never as arguments, which bash 3.2 copies for every function called.
+  set --
   # Read here first, so the subshell below and every question after it find the reading (#1040).
   ps__read "$cmd" || :
   recs="$(ps__action_records "$cmd" "$pred")"; rc=$?
@@ -1142,12 +1753,42 @@ ps_repo_dirs() {
     if [ -n "$cwd" ] && ps__is_worktree "$cwd"; then printf '%s\n' "$cwd"; return 0; fi
     return 1
   fi
+  # One question for each pair of directories an action names, never one for each action. Where
+  # an action runs is a matter of the cd in force for it and of its own git -C alone
+  # (ps__record_dir), and a script pushes from one folder on every line: asked afresh for each,
+  # every push cost two starts of git and three subshells. So an action naming the pair an
+  # earlier one named is given that one's answer, and its directory, found already, is not found
+  # again: the first of a work tree is the one printed either way. No more than PS__DIRS_KEPT
+  # answers are kept, so looking one up stays short; an action past them is asked as before.
+  local key one k hit
+  local -a keys=() hits=()
+  # A command typed with a pair of braces and the command the shells make of it are one action,
+  # which runs where the command made says (`git {-C,<dir>} push` pushes in <dir> alone), so the
+  # typed one is taken out first. Only a command holding such a pair is gathered for that.
+  if ps__may_build "$cmd"; then
+    while IFS= read -r -d $'\x1e' rec; do hits[${#hits[@]}]="$rec"; done <<< "$recs"
+    if [ "${#hits[@]}" -gt 1 ]; then
+      ps__fold_built
+      recs=""
+      for rec in "${hits[@]}"; do recs+="$rec"$'\x1e'; done
+    fi
+  fi
   while IFS= read -r -d $'\x1e' rec; do
+    one="${rec#*$'\x1f'}"
+    ps__git_c "$one"
+    key="${rec%%$'\x1f'*}"$'\x1f'"$PS__GIT_C"
+    hit=-1; k=0
+    for one in ${keys[@]+"${keys[@]}"}; do
+      if [ "$one" = "$key" ]; then hit=$k; break; fi
+      k=$((k + 1))
+    done
+    if [ "$hit" -ge 0 ]; then continue; fi
     d="$(ps__record_dir "$rec" "$cwd")"; drc=$?
     # 2: this action names a directory that cannot be used, said on stderr already. 1: it names none
     # and the session directory is no repository, so git refuses that one itself.
     [ "$drc" -eq 2 ] && return 2
-    [ "$drc" -eq 0 ] && [ -n "$d" ] && found+=("$d")
+    if [ "$k" -lt "$PS__DIRS_KEPT" ]; then keys[$k]="$key"; fi
+    [ "$drc" -eq 0 ] && [ -n "$d" ] && found[${#found[@]}]="$d"
   done <<< "$recs"
   [ "${#found[@]}" -gt 0 ] || return 1
   # Told apart by work tree top level, asked only when there is more than one to tell apart, so the
@@ -1278,32 +1919,124 @@ ps__action_records() {   # $1 = command  $2 = the action's predicate
   # reads its own command, and a reading can drop the ones it holds (PS__M_MAX).
   ps__read "$1"; rc=$?
   [ "$rc" -eq 1 ] && return 2
-  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
+  # The command is not asked for again, and bash 3.2 copies a function's arguments for every
+  # function it calls: the predicate is called for each command of a long script.
+  set --
+  # Each set by its place, never appended: an append walks the whole list in bash 3.2.
+  i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); j=0
   while [ "$i" -lt "$end" ]; do
-    dirs+=("${PS__R_DIR[$i]}"); texts+=("${PS__R_TEXT[$i]}"); wraps+=("${PS__R_WRAP[$i]}"); i=$((i + 1))
+    dirs[$j]="${PS__R_DIR[$i]}"; texts[$j]="${PS__R_TEXT[$i]}"; wraps[$j]="${PS__R_WRAP[$i]}"; i=$((i + 1)); j=$((j + 1))
   done
   [ "${#texts[@]}" -gt 0 ] || return 1
+  # The commands emptied ahead of being asked about (bared, and known for each that is), how many
+  # the next start takes, and what one start is handed and answers.
+  local total=${#texts[@]} ahead=1 tried p k n m q got piece
+  local -a bared=() known=() ask=() at=() heads=() pieces=() reads=()
   j=0
-  while [ "$j" -lt "${#texts[@]}" ]; do
-    text="${texts[$j]}"; j=$((j + 1))
+  while [ "$j" -lt "$total" ]; do
+    text="${texts[$j]}"; p=$j; j=$((j + 1))
     # A wrapper (`bash -c '...'`, eval) holds its commands as records of their own after it, each in
     # the directory it runs in; the wrapper itself is not a second action (claude-config#1478). A
     # script run by its path or sourced (`direct`, `source`, claude-config#1623) holds no records:
     # it is the command itself, so a repo's merge tool run as `./scripts/merge-when-green.sh 7`
     # stays the merge every merge gate reads it as.
-    case "${wraps[$((j - 1))]}" in ''|direct$'\x1d'*|source$'\x1d'*) ;; *) continue ;; esac
+    case "${wraps[$p]}" in ''|direct$'\x1d'*|source$'\x1d'*) ;; *) continue ;; esac
     "$pred" "$text" </dev/null || continue
     case "$text" in
       *'$('*|*'`'*)
-        if b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" bare 2>/dev/null)" \
+        # A script can hold an action with a substitution on every line, and a start of the
+        # reader for each is most of what reading the script costs. So the first is emptied with
+        # a start of its own, as one command's always was, and each one after it that is not
+        # emptied yet is emptied along with the commands after it that hold a substitution, in
+        # one start (lib/shell-words.py bare-each), twice as many each time: the starts stay few
+        # however many lines there are, and a script with one such action among many lines that
+        # only hold a substitution empties few of them. The commands emptied are then read in
+        # one start (ps__read_each), since the predicate reads each. Each is still asked about
+        # in its turn, in the order the commands stand. A start that fails, or answers for
+        # other than it was handed, has nothing taken from it and is the last tried: every
+        # command from there on is emptied with a start of its own.
+        tried=0; [ -n "${known[$p]-}" ] || tried=1
+        if [ "$tried" = 1 ] && [ "$ahead" -gt 1 ]; then
+          ask=(); at=(); k=$p; n=0
+          while [ "$k" -lt "$total" ] && [ "$n" -lt "$ahead" ]; do
+            case "${wraps[$k]}" in
+              ''|direct$'\x1d'*|source$'\x1d'*)
+                case "${texts[$k]}" in *'$('*|*'`'*) ask[$n]="${texts[$k]}"; at[$n]=$k; n=$((n + 1)) ;; esac ;;
+            esac
+            k=$((k + 1))
+          done
+          if [ "$n" -gt 1 ]; then
+            heads=(); pieces=(); m=-1
+            got="$(printf '%s\x1e' "${ask[@]}" | python3 "$PS_SHELL_WORDS" bare-each "$n" 2>/dev/null)" || got=""
+            while IFS= read -r -d $'\x1e' piece; do
+              if [ "$m" -lt 0 ]; then read -r -a heads <<< "$piece"; m=0
+              else pieces[$m]="$piece"; m=$((m + 1)); fi
+            done <<LOOP_INPUT
+$got
+LOOP_INPUT
+            q=0
+            for k in ${heads[@]+"${heads[@]}"}; do
+              case "$k" in b) q=$((q + 1)) ;; x) ;; *) q=-1; break ;; esac
+            done
+            if [ "${#heads[@]}" -eq "$n" ] && [ "$q" -eq "$m" ]; then
+              reads=(); k=0; q=0
+              while [ "$k" -lt "$n" ]; do
+                if [ "${heads[$k]}" = b ]; then
+                  bared[${at[$k]}]="${pieces[$q]}"; known[${at[$k]}]=1
+                  [ -z "${pieces[$q]}" ] || reads[${#reads[@]}]="${pieces[$q]}"
+                  q=$((q + 1))
+                fi
+                k=$((k + 1))
+              done
+              [ "${#reads[@]}" -eq 0 ] || ps__read_each "${reads[@]}"
+            else
+              ahead=0
+            fi
+          fi
+        fi
+        [ "$tried" = 0 ] || [ "$ahead" -ge "$total" ] || ahead=$((ahead * 2))
+        if [ -n "${known[$p]-}" ]; then
+          b="${bared[$p]}"
+          if ! "$pred" "$b" </dev/null; then continue; fi
+        elif b="$(printf '%s' "$text" | python3 "$PS_SHELL_WORDS" bare 2>/dev/null)" \
           && ! "$pred" "$b" </dev/null; then
           continue
         fi ;;
     esac
-    out+="${dirs[$((j - 1))]}"$'\x1f'"$text"$'\x1e'
+    out+="${dirs[$p]}"$'\x1f'"$text"$'\x1e'
   done
   [ -n "$out" ] || return 1
   printf '%s' "$out"
+}
+
+# A command typed with a pair of braces the reader writes out is a record, and the command the
+# shell makes of it is the record after it: one action, listed twice by ps__action_records. The
+# typed one is taken out of the caller's hits (each a record as ps__action_records prints it,
+# without its 0x1e) where the hit after it, in the same cd, is a command that stands after the
+# typed one in the typed one's own reading, so the action is counted once, as the command the
+# shell runs. A command of one of its substitutions stands before it there and is another
+# command, which the shell runs as well. Braces nothing writes out make no such record, and that
+# command stays in the count as typed.
+ps__fold_built() {  # reads and sets the caller's hits
+  local j=0 n="${#hits[@]}" t u i end same after
+  local -a kept=()
+  while [ "$j" -lt "$n" ]; do
+    t="${hits[$j]#*$'\x1f'}"; same=0
+    if [ $((j + 1)) -lt "$n" ] && [ "${hits[$j]%%$'\x1f'*}" = "${hits[$((j + 1))]%%$'\x1f'*}" ] && ps__may_build "$t"; then
+      u="${hits[$((j + 1))]#*$'\x1f'}"
+      if [ "$u" != "$t" ] && { ps__read "$t"; [ $? -ne 1 ]; }; then
+        i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT])); after=0
+        while [ "$i" -lt "$end" ]; do
+          if [ "$after" = 1 ] && [ "${PS__R_TEXT[$i]}" = "$u" ]; then same=1; break; fi
+          [ "${PS__R_TEXT[$i]}" = "$t" ] && after=1
+          i=$((i + 1))
+        done
+      fi
+    fi
+    [ "$same" = 1 ] || kept[${#kept[@]}]="${hits[$j]}"
+    j=$((j + 1))
+  done
+  hits=("${kept[@]}")
 }
 
 # The FIRST such record, without its 0x1e, for ps_cd_target. Only mt_repo_dir reads that, and every
@@ -1331,6 +2064,17 @@ ps_git_c_target() {   # $1 = one command; prints the path, or nothing
   command -v python3 >/dev/null 2>&1 || return 0
   [ -f "$PS_SHELL_WORDS" ] || return 0
   printf '%s' "$1" | python3 "$PS_SHELL_WORDS" gitdir 2>/dev/null
+}
+
+# ps_git_c_target into PS__GIT_C, for a caller asking about many commands: with no subshell for a
+# command of a reading this shell holds. PS__REC is left as it was, as a subshell would leave it.
+# A record with no command names no directory, and nothing is asked about it.
+PS__GIT_C=""
+ps__git_c() {   # $1 = one command
+  local was="$PS__REC"
+  if [ -z "$1" ]; then PS__GIT_C=""; return 0; fi
+  if ps__record_of "$1"; then PS__GIT_C="${PS__R_GITDIR[$PS__REC]}"; PS__REC="$was"; return 0; fi
+  PS__GIT_C="$(ps_git_c_target "$1")"
 }
 
 # The command is handed to grep as a here-string in the three questions below, never piped from
@@ -1364,8 +2108,27 @@ ps_commit_in_chain() {
   # commit, so no gate folded the pending commit in and it went out unread. Either spelling may be
   # the last word of its command, so what closes the brackets, or a separator, may follow it with no
   # space between: `(git commit)`, `git commit;git push`.
-  local runs_git='(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+'
-  grep -Eq "$runs_git"'(commit|merge[[:space:]]+--continue)([[:space:];&|"'"'"')`]|$)' <<< "$1"
+  #
+  # A pair of braces can make either spelling in a command whose text holds neither
+  # (`git {-cx.y=comm,comm}it -m x`), so the pattern is asked of the commands the reader writes
+  # such a pair out as too (ps__built_text).
+  ps__commit_in_text "$1" && return 0
+  ps__built_text "$1" && ps__commit_in_text "$PS__BUILT"
+}
+# How a git and the subcommand it runs may be written, for the patterns below that find a commit
+# or an add in a command's text. A word quoted whole is the word to the shells (`"git" add -A`,
+# `git 'commit' -a`, `$'git' add -A`, claude-config#5179), so a quote may close the git and open
+# the subcommand, and a backslash may stand in front of either (`\git add -A`, `git \commit -a`),
+# which the shells take out. Every such pattern is built from these, so an add and a commit are
+# read alike. A word cut by quoting inside it is not theirs to find: ps__may_build asks for the
+# reader, which reads it plain.
+PS__WORD_CLOSES_RE='["'"'"']?'              # the quote that closes a word quoted whole
+PS__WORD_OPENS_RE='([$]?["'"'"']|\\)?'      # the quote, dollar quote or backslash in front of a word
+# From the git to where its subcommand starts: a path and rtk in front, then the words between.
+PS__RUNS_GIT_RE='([^[:space:]]*/)?(rtk[[:space:]]+)?\\?git'"$PS__WORD_CLOSES_RE"'([[:space:]]+[^[:space:]]+)*[[:space:]]+'"$PS__WORD_OPENS_RE"
+ps__commit_in_text() {   # $1 = text
+  local starts='(^|[[:space:];&|"'"'"'(`])' ends='([[:space:];&|"'"'"')`]|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}(commit|merge${PS__WORD_CLOSES_RE}[[:space:]]+${PS__WORD_OPENS_RE}--continue)${ends}" <<< "$1"
 }
 
 # Does the command stage with a git add, and does its commit stage for itself with -a? Two
@@ -1380,8 +2143,10 @@ ps_commit_in_chain() {
 # a substitution with the word add straight after it, and a git whose subcommand, past its own
 # options, is a variable or a substitution in a command that names add anywhere, alone or as a
 # value. Not any $ beside any add, which hands the parser every heredoc whose prose says add.
+# A git or an add quoted whole, or behind a backslash, is found as a commit's is: PS__RUNS_GIT_RE.
 ps__git_add_in_chain() {
-  grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]"'"'"')`]|$)' <<< "$1" && return 0
+  local starts='(^|[[:space:];&|"'"'"'(`])' ends='([[:space:]"'"'"')`]|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}add${ends}" <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|(`])"?(\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?|\$\([^)]*\)|`[^`]*`)"?[[:space:]]+add([[:space:];&|)`]|$)' <<< "$1" && return 0
   grep -Eq '(^|[[:space:];&|"'"'"'(`])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^Cc[:space:]][^[:space:]]*))*[[:space:]]+"?[$`]' <<< "$1" \
     && grep -Eq '(^|[[:space:];&|"'"'"'(`=])add([[:space:];&|"'"'"')`]|$)' <<< "$1"
@@ -1392,10 +2157,20 @@ ps__git_add_in_chain() {
 # add the parser finds being run; measured over 6,597 real commands, letting them reach that rule
 # too refused 40 that stage nothing, most of them a script run beside a heredoc whose prose says add.
 ps__git_names_add() {
-  grep -Eq '(^|[[:space:];&|"'"'"'])([^[:space:]]*/)?(rtk[[:space:]]+)?git([[:space:]]+[^[:space:]]+)*[[:space:]]+add([[:space:]"'"'"']|$)' <<< "$1"
+  local starts='(^|[[:space:];&|"'"'"'])' ends='([[:space:]"'"'"']|$)'
+  grep -Eq "${starts}${PS__RUNS_GIT_RE}add${ends}" <<< "$1"
 }
+# A pair of braces can make the -a, or the commit it stands behind, in a command whose text holds
+# neither (`git commit -{a,m} x`), so the pattern is asked of what the reader writes the pair out as
+# too (ps__built_text).
 ps__commit_stages_all() {
-  grep -Eq 'git[[:space:]][^&|;]*commit[[:space:]][^&|;]*-[A-Za-z]*a' <<< "$1"
+  ps__stages_all_in_text "$1" && return 0
+  ps__built_text "$1" && ps__stages_all_in_text "$PS__BUILT"
+}
+# Whatever opens a word quoted whole is taken by the runs of any character here, so the quote
+# that closes the git or the commit is the one thing to allow for.
+ps__stages_all_in_text() {   # $1 = text
+  grep -Eq "git${PS__WORD_CLOSES_RE}[[:space:]][^&|;]*commit${PS__WORD_CLOSES_RE}[[:space:]][^&|;]*-[A-Za-z]*a" <<< "$1"
 }
 
 # What the git adds in a command stage, read before any of it runs. The one parser behind
@@ -1682,8 +2457,11 @@ else:
 ps_add_scope() {   # $1 = command
   local out="" named="" p
   # The pattern is a cheap filter only: the parser decides, so an add named inside a message
-  # (`git commit -m "fix git add"`) is not taken for one.
-  if ps__git_add_in_chain "$1"; then
+  # (`git commit -m "fix git add"`) is not taken for one. A pair of braces can make the add in a
+  # command the pattern finds none in (`git a{dd,dd} -A`), and the parser is handed the command
+  # the reader writes such a pair out as, so a command holding a pair goes to the parser too, where
+  # there is one: with no python3 nothing writes a pair out, and no answer would read as UNKNOWN.
+  if ps__git_add_in_chain "$1" || { ps__may_build "$1" && ! ps_reader_missing python3; }; then
     out="$(ps__read_adds "$1" scope)"
     # No answer at all (python missing or dead) is the same as an add nobody can account for.
     [ -n "$out" ] || out="UNKNOWN"
@@ -1696,8 +2474,12 @@ ps_add_scope() {   # $1 = command
   esac
   # The paths a commit names itself, `git commit <paths>`, which it takes from the files with no add
   # (claude-config#3111). They join whatever the adds take: under ALL they are in it already, and
-  # paths nobody can read from the command (a list in a file) make the whole answer UNKNOWN.
-  case "$1" in *commit*) named="$(ps__commit_paths "$1")" ;; esac
+  # paths nobody can read from the command (a list in a file) make the whole answer UNKNOWN. A
+  # command whose text holds no commit can still run one a pair of braces makes (ps__may_build).
+  case "$1" in
+    *commit*) named="$(ps__commit_paths "$1")" ;;
+    *) if ps__may_build "$1"; then named="$(ps__commit_paths "$1")"; fi ;;
+  esac
   case "$named" in
     '') ;;
     UNKNOWN*) [ "$out" = ALL ] || out=UNKNOWN ;;
@@ -1876,10 +2658,14 @@ LOOP_INPUT
 # only adds that take everything are in a script, PS_ADD_SCRIPT_DIR is set to the directory the
 # first of them inside a repository runs in, its own git -C counted (claude-config#3234), and
 # PS_ADD_SCRIPT to that script's path; both are empty otherwise.
+#
+# A command the cheap filter finds no add in is still handed to the parser when it holds a pair of
+# braces (ps__may_build): the pair can make the add (`git a{dd,dd} -A`), and the parser reads the
+# command the reader writes it out as.
 ps_add_takes_all() {   # $1 = command  $2 = the session directory, to read the scripts it runs
   local out
   PS_ADD_SCRIPT_DIR=""; PS_ADD_SCRIPT=""
-  ps__git_add_in_chain "$1" || [ -n "${2:-}" ] || return 1
+  ps__git_add_in_chain "$1" || [ -n "${2:-}" ] || ps__may_build "$1" || return 1
   out="$(ps__read_adds "$1" takes "${2:-}")"
   [ "${out%%$'\n'*}" = "yes" ] || return 1
   case "$out" in
@@ -1923,15 +2709,15 @@ LOOP_INPUT
   printf '%s\n' "$verdict"
   {
     if [ "$verdict" = WIDENED ] || [ "$kind" = ALL ]; then
-      git diff --name-only 2>/dev/null
-      git ls-files --others --exclude-standard --full-name -- ':/' 2>/dev/null
+      ps_git_read diff --name-only 2>/dev/null
+      ps_git_read ls-files --others --exclude-standard --full-name -- ':/' 2>/dev/null
     else
       case "$kind" in
         TRACKED)
-          git diff --name-only 2>/dev/null
+          ps_git_read diff --name-only 2>/dev/null
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            ps_git_read ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
@@ -1939,8 +2725,8 @@ LOOP_INPUT
         PATHS)
           while IFS= read -r pth; do
             [ -n "$pth" ] || continue
-            git diff --name-only -- "$pth" 2>/dev/null
-            git ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
+            ps_git_read diff --name-only -- "$pth" 2>/dev/null
+            ps_git_read ls-files --others --exclude-standard --full-name -- "$pth" 2>/dev/null
           done <<LOOP_INPUT
 $paths
 LOOP_INPUT
@@ -1948,6 +2734,23 @@ LOOP_INPUT
       esac
     fi
   } | awk 'NF && !seen[$0]++'
+}
+
+# ps_pending_files read in the folder the command runs in, for a hook that stands somewhere else
+# (the top of the repository): the paths a git add names are written from that folder. Prints
+# nothing and fails when the folder cannot be entered. ps_pending_files always prints its verdict
+# line, so an empty answer is a reading that did not happen, and the caller refuses or says it
+# skipped, never taking it for a commit that carries nothing beyond the index.
+ps_pending_files_in() {   # $1 = the folder the command runs in  $2 = command
+  ( cd "$1" 2>/dev/null && ps_pending_files "$2" )
+}
+
+# The folder the command runs in as git names it from the top of the repository, for the same hook:
+# nothing for the top itself, otherwise a path ending in a slash. Fails when the folder cannot be
+# entered or git cannot answer. Nothing printed is also the answer for the top, so the caller tests
+# the exit code, or a folder it could not name reads as a push typed at the top.
+ps_folder_from_top() {   # $1 = the folder the command runs in
+  ( cd "$1" 2>/dev/null && git rev-parse --show-prefix 2>/dev/null )
 }
 
 # ---- where a push's range starts: the contract (claude-config#441) ----
@@ -2232,8 +3035,12 @@ ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository direct
 # PS_NO otherwise.
 ps_unread_commit_route() {   # $1 = the command
   local cmd="$1" rc i end seg sub found="" loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in *rebase*|*cherry-pick*|*revert*|*merge*|*pull*|*am*) ;; *) return "$PS_NO" ;; esac
+  # A pair of braces can make the push or the route in a command whose text holds neither word, and
+  # the reading below holds the command the pair is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in *rebase*|*cherry-pick*|*revert*|*merge*|*pull*|*am*) ;; *) return "$PS_NO" ;; esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2349,12 +3156,16 @@ ps__commit_route() {
 # pop`) and returns 0; returns PS_NO otherwise. A move is named ahead of a staging route.
 ps_unread_move_or_stage() {   # $1 = the command
   local cmd="$1" rc i end seg sub move="" stage="" taken=0 loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in
-    *checkout*|*switch*|*reset*|*update-ref*|*symbolic-ref*|*bisect*|*filter-branch*|*--abort*) ;;
-    *stash*|*apply*|*[[:space:]]rm*|*[[:space:]]mv*|*restore*|*read-tree*|*update-index*) ;;
-    *) return "$PS_NO" ;;
-  esac
+  # The words are looked for only in a command that holds no pair of braces: a pair can make any
+  # of them, and the reading below holds the command it is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in
+      *checkout*|*switch*|*reset*|*update-ref*|*symbolic-ref*|*bisect*|*filter-branch*|*--abort*) ;;
+      *stash*|*apply*|*[[:space:]]rm*|*[[:space:]]mv*|*restore*|*read-tree*|*update-index*) ;;
+      *) return "$PS_NO" ;;
+    esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2539,8 +3350,12 @@ ps__move_or_stage() {
 # PS_NO otherwise.
 ps_unread_write() {   # $1 = the command
   local cmd="$1" rc i end seg prog wrote="" stale="" taken=0 loop_input
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
-  case "$cmd" in *commit*|*merge*) ;; *) return "$PS_NO" ;; esac
+  # The words are looked for only in a command that holds no pair of braces: a pair can make the
+  # push or the commit, and the reading below holds the command it is written out as (ps__may_build).
+  if ! ps__may_build "$cmd"; then
+    case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+    case "$cmd" in *commit*|*merge*) ;; *) return "$PS_NO" ;; esac
+  fi
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2784,7 +3599,9 @@ ps_unread_push_source() {   # $1 = the command  $2 = the repository directory th
 ps__walk_pushes() {   # $1 = the command  $2 = the repository directory  $3 = the judge
   local cmd="$1" dir="$2" judge="$3" rc i end seg sub loop_input
   PS__SRC_MADE=" "; PS__SRC_MADE_CUR=" "; PS__SRC_MOVED=" "; PS__SRC_COMMITTED=0
-  case "$cmd" in *push*) ;; *) return "$PS_NO" ;; esac
+  # A command whose text holds no push can still run one a pair of braces makes, and the reading
+  # below holds the command the pair is written out as (ps__may_build).
+  case "$cmd" in *push*) ;; *) ps__may_build "$cmd" || return "$PS_NO" ;; esac
   ps__read "$cmd"; rc=$?
   if [ "$rc" -ne 1 ]; then
     i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
@@ -2985,9 +3802,21 @@ ps__names_head() {   # $1 = the source as written
 # written), PS__PW_DRY and PS__PW_DEL (1 for a dry run or --delete), PS__PW_WIDE (--all,
 # --branches, --mirror or --tags, or empty). One reading, so the questions cannot disagree about
 # which word is the remote and which a refspec (claude-config#3338).
-PS__PW_REMOTE=""; PS__PW_DRY=0; PS__PW_DEL=0; PS__PW_WIDE=""; PS__PW_SPECS=()
+#
+# A dry run, --delete and --tags alone are the options that make a push send no commit, and a
+# caller passes such a push unjudged, so each is read as git reads it or not at all
+# (claude-config#3772). The last of an option and its --no- form decides: `--dry-run
+# --no-dry-run` is a real push. And the push's options are sure (PS__PW_SURE) only when every one
+# of them is written out in full and is one git push has, and no word of the push is the shell's
+# to fill in: git takes any cut short spelling that fits one option (`--no-dry`), a long option
+# this reading does not know may take the word after it as its value, and a variable, a
+# substitution, a brace or a pattern can become `--no-dry-run` as the command runs. A push whose
+# options are not sure is no dry run and no deletion here, and PS__PW_SURE says so to a caller
+# that passes a push of tags alone.
+PS__PW_REMOTE=""; PS__PW_DRY=0; PS__PW_DEL=0; PS__PW_WIDE=""; PS__PW_SURE=1; PS__PW_SPECS=()
 ps__push_words() {
-  local a c skip=0 n=0 dry=0 del=0 wide="" remote="" part=""
+  local a c o skip=0 n=0 dry=0 del=0 wide="" remote="" part="" sure=1 ended=0
+  local all=0 mirror=0 tags=0 brace='\{[^}]*(,|\.\.)[^}]*\}'
   local -a specs=()
   for a in ${PS_RUN_ARGS[@]+"${PS_RUN_ARGS[@]}"}; do
     # A substitution written with no quotes round it arrives cut at its spaces, `$(git`,
@@ -3001,18 +3830,46 @@ ps__push_words() {
     else
       case "$a" in *'$('*) if ps__bracket_open "$a"; then part="$a"; continue; fi ;; esac
     fi
+    # A word the shell fills in may hold an option once the command runs, or the end of a value
+    # and an option after it, wherever it stands in front of a `--`. The spellings of the branch
+    # checked out are a branch's name, which opens with no dash.
+    if [ "$ended" = 0 ] && ! ps__names_head "$a"; then
+      case "$a" in
+        *'$'*|*'`'*|*'*'*|*'?'*|*'['*) sure=0 ;;
+        *'{'*) if [[ "$a" =~ $brace ]]; then sure=0; fi ;;
+      esac
+    fi
     if [ "$skip" = 1 ]; then skip=0; continue; fi
     # What closes a subshell or ends the command is the crude cut's, never the word's; a
     # substitution the reader handed over whole keeps its own bracket.
     case "$a" in *'$('*|*'`'*) ;; *) ps__word_end "$a"; a="$PS__WORD" ;; esac
     [ -n "$a" ] || continue
-    case "$a" in
+    if [ "$ended" = 1 ]; then
+      if [ "$n" = 0 ]; then remote="$a"; else specs+=("$a"); fi; n=$((n + 1))
+      continue
+    fi
+    # The crude cut leaves a word's quotes on it, and a quoted option is an option to git.
+    o="${a//[\"\'\\]/}"
+    case "$o" in
+      --) ended=1 ;;
       --dry-run) dry=1 ;;
+      --no-dry-run) dry=0 ;;
       --delete) del=1 ;;
-      --all|--branches|--mirror) wide="$a" ;;
-      --tags) [ -n "$wide" ] || wide="$a" ;;
-      -o|--push-option|--repo|--receive-pack|--exec) skip=1 ;;
-      --*) ;;
+      --no-delete) del=0 ;;
+      --all|--branches) all=1; wide="$o" ;;
+      --no-all|--no-branches) all=0 ;;
+      --mirror) mirror=1 ;;
+      --no-mirror) mirror=0 ;;
+      --tags) tags=1 ;;
+      --no-tags) tags=0 ;;
+      -o|--push-option|--repo|--receive-pack|--exec|--recurse-submodules) skip=1 ;;
+      --verbose|--no-verbose|--quiet|--no-quiet|--porcelain|--no-porcelain|--force|--no-force) ;;
+      --force-with-lease|--no-force-with-lease|--force-if-includes|--no-force-if-includes) ;;
+      --thin|--no-thin|--set-upstream|--no-set-upstream|--progress|--no-progress|--prune|--no-prune) ;;
+      --verify|--no-verify|--follow-tags|--no-follow-tags|--signed|--no-signed|--atomic|--no-atomic) ;;
+      --ipv4|--ipv6|--no-recurse-submodules) ;;
+      --repo=*|--receive-pack=*|--exec=*|--push-option=*|--force-with-lease=*|--recurse-submodules=*|--signed=*) ;;
+      --*) sure=0 ;;
       -?*)
         # git push's short options are f, u, q, v, 4, 6, n (dry run), d (delete) and o, whose
         # value is the rest of the word, or the next word when o ends the cluster. Only the letters
@@ -3021,22 +3878,29 @@ ps__push_words() {
         # only when it is the FIRST o and nothing follows it: a value glued on that itself ends in o
         # (-oecho) is the value, and taking the next word for it as well read the remote as the
         # value and the branch as the remote, so what the push sends went unread (claude-config#3133).
-        c="${a#-}"
+        c="${o#-}"
         case "$c" in
           *o*)
             # The letters before the first o, and whether anything follows that o, counted from them
             # rather than by a second pattern removal.
             c="${c%%o*}"
-            [ "${#a}" -eq $((${#c} + 2)) ] && skip=1 ;;
+            [ "${#o}" -eq $((${#c} + 2)) ] && skip=1 ;;
         esac
+        case "$c" in *[!fuqv46nd]*) sure=0 ;; esac
         case "$c" in *n*) dry=1 ;; esac
         case "$c" in *d*) del=1 ;; esac ;;
       *) if [ "$n" = 0 ]; then remote="$a"; else specs+=("$a"); fi; n=$((n + 1)) ;;
     esac
   done
   # A substitution that never closed took every word after it: what the push names is in there.
-  [ -z "$part" ] || specs+=("$part")
-  PS__PW_REMOTE="$remote"; PS__PW_DRY="$dry"; PS__PW_DEL="$del"; PS__PW_WIDE="$wide"
+  [ -z "$part" ] || { specs+=("$part"); sure=0; }
+  [ "$sure" = 1 ] || { dry=0; del=0; }
+  # --mirror sends every ref, --all and --branches every branch, --tags the tags beside them.
+  if [ "$mirror" = 1 ]; then wide=--mirror
+  elif [ "$all" = 1 ]; then :
+  elif [ "$tags" = 1 ]; then wide=--tags
+  else wide=""; fi
+  PS__PW_REMOTE="$remote"; PS__PW_DRY="$dry"; PS__PW_DEL="$del"; PS__PW_WIDE="$wide"; PS__PW_SURE="$sure"
   PS__PW_SPECS=(${specs[@]+"${specs[@]}"})
 }
 

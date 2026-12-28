@@ -5,6 +5,14 @@
 # reads fixtures (and is asserted to have been called, L143), and a `gh` first on PATH fails the
 # suite if anything calls it at all (L2). The claim race is real: several claimers are started at
 # once against one issue and exactly one may own it.
+#
+# The line below keeps every push and fetch of this suite on this machine, which lets a run of this
+# file alone by path past the merge gates (claude-config#4989). So nothing here may name a program
+# for git to start, rewrite an address or name an ssh program: the gates then refuse the run. The
+# fetch that hangs hangs in git's own program on the far side, and the check that a fetch goes
+# through the ssh program sleep_worktree names lives in test-sleep-queue-ssh.sh, which the runner
+# runs (claude-config#5376).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -15,6 +23,19 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+# The one pipe here (the far HEAD of the fetch that hangs) is made by lib/fifo-gate.sh, whose keeper
+# ends any wait left at it by the hang ceiling lib/hang-wait.sh gives.
+. "$DIR/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's pipe would have no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 LIB="$DIR/lib/sleep-queue.sh"
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -35,7 +56,7 @@ mkdir -p "$HOME/.claude/state/sleep" "$HOME/.claude/state/sessions"
 # Any real gh is unreachable: a gh first on PATH records the call and fails.
 mkdir -p "$WORK/bin"
 cat > "$WORK/bin/gh" <<EOF
-#!/bin/sh
+#!/bin/bash
 echo "\$*" >> "$WORK/gh-called"
 exit 97
 EOF
@@ -48,7 +69,7 @@ cat > "$WORK/source.sh" <<EOF
 #!/bin/sh
 echo "\$*" >> "$WORK/source.log"
 [ -f "$FX/fail-\$1" ] && { cat "$FX/fail-\$1" >&2; exit 1; }
-[ -f "$FX/hang-\$1" ] && { date +%s > "$FX/hang.started"; echo \$\$ > "$FX/hang.pid"; exec sleep 30; }
+[ -f "$FX/hang-\$1" ] && { echo \$\$ > "$FX/hang.pid"; exec sleep 30; }
 case "\$1" in
   accounts) cat "$FX/accounts" ;;
   issues) cat "$FX/issues.json" ;;
@@ -67,16 +88,17 @@ export SLEEP_QUEUE_SOURCE="$WORK/source.sh"
 NOW="$(date +%s)000"
 export SLEEP_NOW_MS="$NOW"
 
-# The repository the night works in: a clone of a local bare repository whose origin reads as a
-# GitHub one, so its slug is danwright32/demo and a fetch still never leaves this folder.
-git -c init.defaultBranch=main init -q --bare "$WORK/demo.git"
+# The repository the night works in: a clone of a local bare repository kept under a folder path
+# that reads as a GitHub address (github.com/danwright32/demo.git), so its slug is danwright32/demo
+# with no rewrite of the address, and a fetch never leaves this folder.
+DEMO="$WORK/github.com/danwright32/demo.git"
+git -c init.defaultBranch=main init -q --bare "$DEMO"
 git -c init.defaultBranch=main init -q "$WORK/seed"
 git -C "$WORK/seed" -c user.email=t@t -c user.name=t commit -q --allow-empty -m first
-git -C "$WORK/seed" push -q "$WORK/demo.git" HEAD:main
-git clone -q "$WORK/demo.git" "$WORK/repo"
-git -C "$WORK/repo" config remote.origin.url https://github.com/danwright32/demo.git
-git -C "$WORK/repo" config url."$WORK/demo.git".insteadOf https://github.com/danwright32/demo.git
+git -C "$WORK/seed" push -q "$DEMO" HEAD:main
+git clone -q "$DEMO" "$WORK/repo"
 ROOT="$WORK/repo"
+check_eq "the origin is a folder whose path reads as the GitHub repository" "danwright32/demo" "$(python3 "$DIR/lib/sleep-queue.py" slug "$(git -C "$ROOT" config remote.origin.url)")"
 
 # This boot by sleep.sh's sleep_boot_of, the one shell rule, held to the mod's BOOT_FIXTURES and to
 # the mod's own reading of the live sysctl by test-sleep-state.sh.
@@ -124,7 +146,7 @@ printf 'main\nfix-14-thing\nrelease-2026-10-07\nv5-hotfix\nbump-1.5.7\n' > "$FX/
 mkdir -p "$HOME/.claude/state/sleep/unanswered"
 printf 'danwright32/demo#15\n' > "$HOME/.claude/state/sleep/unanswered/g1"
 # An open session on issue 16: its own checkout of the same repository, on a branch naming it.
-git clone -q "$WORK/demo.git" "$WORK/other"
+git clone -q "$DEMO" "$WORK/other"
 git -C "$WORK/other" config remote.origin.url git@github.com:danwright32/demo.git
 git -C "$WORK/other" checkout -q -b work-16
 session other-1 "$((NOW - 1000))" null "$WORK/other"
@@ -210,14 +232,8 @@ check_has "with what the source said" "HTTP 502 from api.github.com" "$out"
 rm -f "$FX/fail-prs"
 
 # ---- deadlines ----
-# A hang check gives its stand-in a 2s deadline (a setting, not measured), and on a busy machine the
-# stand-in may not even have started by then: it is stopped before it can say it ran, and the check
-# reads that as never ran (#950). So each hang check names the file its stand-in writes on starting,
-# SLEEP_DEADLINE_FROM, and the deadline counts from that file appearing: the check measures the
-# deadline, not the scheduler (L290). Each stand-in records when it started, then its pid, then
-# only waits.
-hang_stub(){ # path prefix: a stand-in writing prefix.started and prefix.pid, then hanging
-  printf '#!/bin/sh\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' "$2" "$2" > "$1"
+hang_stub(){
+  printf '#!/bin/sh\necho $$ > "%s.pid"\nexec sleep 30\n' "$2" > "$1"
   chmod +x "$1"
 }
 ran_and_stopped(){ # prefix: whether its stand-in wrote its pid, and whether that process is gone
@@ -225,15 +241,7 @@ ran_and_stopped(){ # prefix: whether its stand-in wrote its pid, and whether tha
   hp="$(cat "$1.pid" 2>/dev/null)"
   printf '%s %s\n' "$([ -n "$hp" ] && echo ran || echo never)" "$([ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && echo running || echo stopped)"
 }
-inside_hang(){ # prefix end: yes when end came well before the stand-in's 30s hang, counted from its start
-  local s
-  s="$(cat "$1.started" 2>/dev/null)"
-  [ -n "$s" ] || { echo "no, it never started"; return; }
-  [ $(($2 - s)) -lt 15 ] && echo yes || echo "no, $(($2 - s))s after it started"
-}
-# A stand-in that takes 2s to say it started (its own sleep, not measured), as one on a loaded
-# machine does.
-printf '#!/bin/sh\nsleep 2\ndate +%%s > "%s.started"\necho $$ > "%s.pid"\nexec sleep 30\n' "$WORK/slow" "$WORK/slow" > "$WORK/bin/slow-start"
+printf '#!/bin/sh\nsleep 2\necho $$ > "%s.pid"\nexec sleep 30\n' "$WORK/slow" > "$WORK/bin/slow-start"
 chmod +x "$WORK/bin/slow-start"
 # The control (L1): counted from launch, a 1s deadline (set here, not measured) stops it before it
 # can say it ran, which is the flake. And the seam is off unless a test sets it.
@@ -241,19 +249,20 @@ out="$(_sq_deadline 1 "$WORK/bin/slow-start" 2>&1)"; rc=$?
 check_eq "counted from launch, a deadline shorter than the start stops the stand-in" 142 "$rc"
 check_eq "before it ever says it ran" "never stopped" "$(ran_and_stopped "$WORK/slow")"
 # Counted from the start it reports, the same deadline lets it run, then stops it.
-rm -f "$WORK/slow.pid" "$WORK/slow.started"
+rm -f "$WORK/slow.pid"
+wall_begin slow-start-from-reported-start
 out="$(SLEEP_DEADLINE_FROM="$WORK/slow.pid" _sq_deadline 1 "$WORK/bin/slow-start" 2>&1)"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 check_eq "counted from the reported start, it is still stopped at its deadline" 142 "$rc"
 check_has "saying so" "took longer than 1s and was stopped" "$out"
 check_eq "after it ran, and it is stopped" "ran stopped" "$(ran_and_stopped "$WORK/slow")"
-check_eq "well inside its hang" yes "$(inside_hang "$WORK/slow" "$t1")"
+check_eq "well inside its hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 # A command that finishes without ever writing the file is not held for it.
-t0=$(date +%s)
+wall_begin deadline-file-never-written
 out="$(SLEEP_DEADLINE_FROM="$WORK/never-written" _sq_deadline 30 sh -c 'exit 5' 2>&1)"; rc=$?
-t1=$(date +%s)
+wall_within 1 20; held_rc=$?
 check_eq "a command ending before it writes the file keeps its own exit" 5 "$rc"
-check_eq "and is not held for the file" yes "$([ $((t1 - t0)) -lt 10 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "and is not held for the file" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 # One that hangs and never writes it still meets a deadline, armed once the wait for the start ends
 # (SLEEP_DEADLINE_FROM_WAIT, 20s unless set, a setting and not measured), and says why it counted
 # from then (L110, L11).
@@ -263,24 +272,55 @@ check_has "saying it never said it had started" "never said it had started withi
 
 # A read from GitHub that hangs is stopped at its deadline and refuses the queue, saying so (L110).
 touch "$FX/hang-prs"
+wall_begin hung-github-read
 out="$(SLEEP_DEADLINE_FROM="$FX/hang.pid" SLEEP_GH_TIMEOUT=2 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 rm -f "$FX/hang-prs"
 check_eq "a hung GitHub read refuses the queue" 3 "$rc"
 check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-check_eq "well inside the hang" yes "$(inside_hang "$FX/hang" "$t1")"
+check_eq "well inside the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 check_eq "the hung read really ran, and is stopped with it" "ran stopped" "$(ran_and_stopped "$FX/hang")"
 
 # The real gh path (no injected source) with a stand-in gh that hangs: the very first call is
 # stopped at the deadline and named as that, never read as no account seeing the repository.
 mkdir -p "$WORK/hangbin"
 hang_stub "$WORK/hangbin/gh" "$WORK/hanggh"
+wall_begin hung-gh-stand-in
 out="$(PATH="$WORK/hangbin:$PATH" SLEEP_QUEUE_SOURCE= SLEEP_DEADLINE_FROM="$WORK/hanggh.pid" SLEEP_GH_TIMEOUT=2 sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
-t1=$(date +%s)
+wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
 check_eq "a hung gh refuses the queue" 3 "$rc"
 check_has "named as GitHub not answering in time" "GitHub did not answer within 2s" "$out"
-check_eq "within one deadline, not the hang" yes "$(inside_hang "$WORK/hanggh" "$t1")"
+check_eq "within one deadline, not the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
 check_eq "the stand-in gh really ran, and is stopped" "ran stopped" "$(ran_and_stopped "$WORK/hanggh")"
+
+# The real gh path under the GitHub allowance floor (#4841): the answer that leaves the allowance
+# under it is the last call made, and the reads after it fail saying they stopped for the allowance,
+# so the queue is refused for that reason, never offered from what was read.
+mkdir -p "$WORK/floorbin" "$WORK/allowance"
+cat > "$WORK/floorbin/gh" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$WORK/floor-calls"
+. "$DIR/gh-allowance-fixtures/fake-log.sh" && gha_fake_log graphql 200
+case "\$1 \$2" in
+  "repo view") echo '{"nameWithOwner":"danwright32/claude-config"}' ;;
+  *) echo '{}' ;;
+esac
+EOF
+chmod +x "$WORK/floorbin/gh"
+out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4841 under the allowance floor the queue is refused" 3 "$rc"
+check_has "#4841 ... saying it stopped for the allowance" "STOPPED FOR THE GITHUB ALLOWANCE" "$out"
+# gh's words about the accounts signed in on this Mac ask GitHub nothing, so they still run.
+check_eq "#4841 ... after the one call to GitHub that read it" 1 "$(grep -c -v '^auth ' "$WORK/floor-calls")"
+# A run already stopped when the queue is asked for: the read that finds an account is held, and
+# that is the reason given, with the allowance left, never that no account is signed in.
+: > "$WORK/floor-calls"
+out="$(PATH="$WORK/floorbin:$PATH" SLEEP_QUEUE_SOURCE= GHA_RUN=floor-case GH_ALLOWANCE_STATE_DIR="$WORK/allowance" sleep_queue "$ROOT" s1 "${GOAL[@]}")"; rc=$?
+check_eq "#4841 a run already under the floor is refused" 3 "$rc"
+check_has "#4841 ... as held by the allowance floor" "the GitHub allowance floor held the read" "$out"
+check_has "#4841 ... with the allowance left" "200 of 5000" "$out"
+check_not "#4841 ... never as no account signed in" "no signed in GitHub account" "$out"
+check_eq "#4841 ... and GitHub is asked nothing" 0 "$(grep -c . "$WORK/floor-calls")"
 
 # The goal's issues, in the goal's order, still judged by every exclusion but priority.
 printf '{"number":12,"title":"Theirs","labels":[],"author":{"login":"somebody-else"},"state":"OPEN"}' > "$FX/issue-12.json"
@@ -400,11 +440,11 @@ check_eq "the control's claimers all met at the barrier too" "8 in-time" "$(met 
 # writes, so a night with the variable set to anything else never waits (#944).
 mkdir -p "$WORK/not-a-barrier"
 session s0 "$((NOW - 1000))" null
-t0=$(date +%s)
+wall_begin no-parties-barrier
 out="$(SLEEP_CLAIM_BARRIER="$WORK/not-a-barrier" sleep_claim "$ROOT" 42 s0)"
-t1=$(date +%s)
+wall_within 5 20; held_rc=$?
 check_has "a folder with no parties file is no barrier, and the claim goes ahead" "$(printf 'claimed\t42\t')" "$out"
-check_eq "without waiting" yes "$([ $((t1 - t0)) -lt 5 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "without waiting" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and nothing is written into that folder" "" "$(ls -A "$WORK/not-a-barrier")"
 b="$(barrier 43 x)"
 out="$(SLEEP_CLAIM_BARRIER="$b" sleep_claim "$ROOT" 43 s0)"
@@ -413,11 +453,11 @@ check_eq "and it records no arrival" "0 in-time" "$(met 43)"
 # A claimer waiting for parties that never come carries on at the barrier's deadline (L110) and
 # leaves a mark the race's met check fails on, so a broken barrier is a red, never a hang.
 b="$(barrier 44 2)"; printf '1\n' > "$b/deadline"
-t0=$(date +%s)
+wall_begin barrier-short-of-parties
 out="$(SLEEP_CLAIM_BARRIER="$b" sleep_claim "$ROOT" 44 s0)"
-t1=$(date +%s)
+wall_within 10 20; held_rc=$?
 check_has "a barrier short of parties lets its claimer go at the deadline" "$(printf 'claimed\t44\t')" "$out"
-check_eq "within a few seconds of it" yes "$([ $((t1 - t0)) -lt 10 ] && echo yes || echo "no, $((t1 - t0))s")"
+check_eq "within a few seconds of it" yes "$([ "$held_rc" = 0 ] && echo yes || echo "no, $WALL_SAID")"
 check_eq "and says it timed out" "1 timed-out" "$(met 44)"
 
 out="$(sleep_claim "$ROOT" 9 s1)"; rc=$?
@@ -518,7 +558,7 @@ git -C "$ROOT" config remote.origin.url https://github.com/danwright32/demo/
 check_has "an origin ending in a slash is the same repository" "$(printf 'claimed\t30\t')" "$(sleep_claim "$ROOT" 30 s2)"
 check_eq "and the python reader agrees" "danwright32/demo" "$(python3 "$DIR/lib/sleep-queue.py" slug https://github.com/danwright32/demo/)"
 check_eq "a slug that would climb out of the claims folder is no slug" 1 "$(python3 "$DIR/lib/sleep-queue.py" slug https://github.com/danwright32/.. >/dev/null; echo $?)"
-git -C "$ROOT" config remote.origin.url https://github.com/danwright32/demo.git
+git -C "$ROOT" config remote.origin.url "$DEMO"
 
 # Not asleep: no claim is made, and nothing is written.
 awake
@@ -554,10 +594,10 @@ check_eq "the primary checkout is left on its branch" "main" "$(git -C "$ROOT" b
 out="$(sleep_next "$ROOT" s2 "${GOAL[@]}")"
 check_has "a second worker gets the next issue" "$(printf 'claimed\t3\t')" "$out"
 # A fetch that fails just now gives the issue back for a later pass, never ends it for the night.
-mv "$WORK/demo.git" "$WORK/demo.git.aside"
+mv "$DEMO" "$DEMO.aside"
 session s9 "$((NOW - 1000))" null
 out="$(sleep_next "$ROOT" s9 "${GOAL[@]}")"; rc=$?
-mv "$WORK/demo.git.aside" "$WORK/demo.git"
+mv "$DEMO.aside" "$DEMO"
 check_eq "with no fetch possible, nothing is started" 1 "$rc"
 check_has "the issue is given back, saying so" "$(printf 'skip\t5\tclaimed but could not start (given back for a later pass): git fetch')" "$out"
 check_has "its claim ends unstarted" '"kind": "unstarted"' "$(cat "$HOME/.claude/state/sleep/claims/g1/danwright32__demo/5/2" 2>/dev/null)"
@@ -566,22 +606,41 @@ check_has "so a later pass claims it again, with no attempt spent" "$(printf 'ne
 out="$( sleep_claim(){ printf 'not-claimed\t%s\theld: session zz holds it\n' "$2"; return 1; }; sleep_next "$ROOT" s9 "${GOAL[@]}" )"
 check_has "a claim lost after the queue is a skip line with its reason" "$(printf 'skip\t5\tnot claimed: held: session zz holds it')" "$out"
 # A repository whose git folder lives elsewhere still gets its worktree beside its checkout.
-git clone -q --separate-git-dir "$WORK/sep.git" "$WORK/demo.git" "$WORK/seprepo"
+git clone -q --separate-git-dir "$WORK/sep.git" "$DEMO" "$WORK/seprepo"
 check_eq "a separate git folder puts the worktree beside the checkout" "$WORK/seprepo/.claude/worktrees/sleep-31" "$(sleep_worktree "$WORK/seprepo" 31 2>&1)"
-# A fetch that hangs is stopped at its deadline and gives the issue back (L110). The remote is an
-# ssh one whose ssh is a script that only waits, so nothing leaves this machine.
-git clone -q "$WORK/demo.git" "$WORK/hangrepo"
-git -C "$WORK/hangrepo" config remote.origin.url git@github.com:danwright32/demo.git
-hang_stub "$WORK/bin/hang-ssh" "$WORK/hang"
-# Its deadline counts from the ssh saying it started, as the hang checks above do (#950).
-out="$(GIT_SSH_COMMAND="$WORK/bin/hang-ssh" SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
-t1=$(date +%s)
-check_eq "a hung fetch gives the issue back" 2 "$rc"
-check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
-check_eq "and returns well inside the hang" yes "$(inside_hang "$WORK/hang" "$t1")"
-ras="$(ran_and_stopped "$WORK/hang")"
-check_eq "the hung fetch's ssh really ran" ran "${ras% *}"
-check_eq "and is stopped with it, not left running" stopped "${ras#* }"
+# A fetch that hangs is stopped at its deadline and gives the issue back (L110). The remote is a
+# local repository whose HEAD is a FIFO, so git's own upload-pack on the far side blocks reading it
+# as a far side that stops answering does, and nothing leaves this machine. The writer is the
+# FIFO's other end: its open returns only once the far side opens HEAD, when it records that it
+# started (the deadline counts from then, #950), then it feeds a byte every 0.2s, at most 150, which
+# never ends the read (git 2.51.1 stopped reading a FIFO HEAD at 255 bytes and not at 254, measured
+# 2026-12-19), until a write finds no reader, which says the far side is gone. It ends by itself
+# within 40s whatever happens (its pace, count and limit are settings, not measurements).
+git clone -q --bare "$DEMO" "$WORK/hangsrc.git"
+git clone -q "$WORK/hangsrc.git" "$WORK/hangrepo"
+# The pipe is unheld: the writer's open has to wait for the far side's, which is how the writer
+# knows the far side started, and a held pipe would let it through at once.
+rm "$WORK/hangsrc.git/HEAD"
+if fifo_gate_make --unheld "$WORK/hangsrc.git/HEAD"; then
+  perl -MPOSIX -e '$SIG{PIPE} = "IGNORE"; alarm 40; my ($fifo, $p) = @ARGV;
+    sub put { open(my $o, ">", "$p.$_[0]") or POSIX::_exit(1); print $o "$_[1]\n"; close $o }
+    open(my $f, ">", $fifo) or POSIX::_exit(1);
+    put("started", time); put("pid", $$);
+    select((select($f), $| = 1)[0]);
+    for (1 .. 150) { print $f "x" or do { put("end", "gone"); POSIX::_exit(0) }; select(undef, undef, undef, 0.2) }
+    put("end", "still reading"); POSIX::_exit(0)' "$WORK/hangsrc.git/HEAD" "$WORK/hang" & writer=$!
+  wall_begin hung-fetch
+  out="$(SLEEP_DEADLINE_FROM="$WORK/hang.pid" SLEEP_FETCH_TIMEOUT=2 sleep_worktree "$WORK/hangrepo" 33 2>&1)"; rc=$?
+  wall_within 15 30; hang_rc=$?; hang_said="$WALL_SAID"
+  check_eq "a hung fetch gives the issue back" 2 "$rc"
+  check_has "saying it was stopped at its deadline" "took longer than 2s and was stopped" "$out"
+  check_eq "and returns well inside the hang" yes "$([ "$hang_rc" = 0 ] && echo yes || echo "no, $hang_said")"
+  check_eq "the far side of the hung fetch really ran" yes "$([ -s "$WORK/hang.started" ] && echo yes || echo "no, nothing opened the far HEAD")"
+  wait "$writer"
+  check_eq "and is stopped with it, not left running" gone "$(cat "$WORK/hang.end" 2>/dev/null)"
+else
+  fail=$((fail + 1)); echo "FAIL: no pipe could be made for the far HEAD, so a fetch that hangs was not tested"
+fi
 git init -q --bare "$WORK/bare.git"
 out="$(sleep_worktree "$WORK/bare.git" 32 2>&1)"; rc=$?
 check_eq "a bare repository is refused for good" 1 "$rc"
@@ -665,7 +724,7 @@ check_has "the same reading" "$(printf 'worktree\t1')" "$out"
 # closed by a merged pull request, the holder's release of done lands over that end, so the
 # report shows the issue done rather than failed. Only then, and only for the session that held it.
 sleep_claim "$ROOT" 42 s10 >/dev/null
-SLEEP_NOTE_BY_DRIVER=1 sleep_release "$ROOT" 42 s10 failed "circuit breaker: 22 minutes of active time with no new commit, claim or note" >/dev/null
+SLEEP_NOTE_BY_DRIVER=1 sleep_release "$ROOT" 42 s10 failed "circuit breaker: 22 minutes of active time with no new commit, merge, claim or note" >/dev/null
 printf '1111\n' > "$FX/closer-42"
 out="$(sleep_release "$ROOT" 42 s10 done "merged PR #1111")"; rc=$?
 check_eq "done lands over the breaker's failed once a merged pull request closed the issue" 0 "$rc"

@@ -117,6 +117,17 @@ test('his answer counts for the one pull request the words he read name, the ans
   expect(one('Leave PR #711 closed?', 'Leave it closed', ['Leave it closed', 'Reopen it'])).toEqual([])
 })
 
+test('the close answer /next-issue offers for an old pull request is recorded whatever else its question names (#5207)', () => {
+  // The question carries the helper's ASK STACKED and ASK HELD sentences, which name other pull
+  // requests; the answer is the ASK CLOSE line's words (skills/next-issue/old-pull-requests.py offer).
+  const question = 'Pull request 81, "Third in the stack", 8 days old: it is a draft. It is stacked on pull request 71, "Trap runs variable text", which has to merge first. Its description says why it is held: "Held until PR #3489 merges, then #12." 2 more wait. What should happen to it?'
+  const offered = labels('Merge it once green', 'Close pull request 81 unmerged', 'Leave it open')
+  expect(closeDecisions(picker(question, offered), answered(question, 'Close pull request 81 unmerged'))).toEqual([{ pr: { number: 81 }, answer: 'Close pull request 81 unmerged', unless: [] }])
+  // The unnumbered answer under that question names no one pull request, so it is never recorded.
+  const unnumbered = labels('Merge it once green', 'Close it unmerged', 'Leave it open')
+  expect(closeDecisions(picker(question, unnumbered), answered(question, 'Close it unmerged'))).toEqual([])
+})
+
 test('nothing a session can write for itself, and nothing he did not pick, is read as his decision', () => {
   // The call carrying its own answers: only the dialog's answer is his.
   expect(closeDecisions({ ...picker(), answers: { [SIGN_OFF]: CLOSE_IT } }, answered(SIGN_OFF, CLOSE_IT))).toEqual([])
@@ -564,7 +575,7 @@ test('a pick that cannot be recorded, and one not kept, are said where the sessi
   expect(leftByChoice({ state: 'CLOSED' }, NOT_KEPT_3749)).toBe(false)
   const said = outstanding(reading('CLOSED', NOT_KEPT_3749))
   expect(said).toEqual([
-    'PR #3749 was closed without merging: reopen it (gh pr reopen 3749) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said. Dan answered "3.79.1 Close it unmerged (Recommended)" in a picker naming it, but that answer is not kept as his choice to close it: its picker also named #3692, which is a PR too, so which one he chose to close is not on record',
+    'PR #3749 was closed without merging: reopen it (gh pr reopen 3749) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, with the answer you recommend and why) only when he said earlier that another PR superseded it, passing his words as dan_said. Dan answered "3.79.1 Close it unmerged (Recommended)" in a picker naming it, but that answer is not kept as his choice to close it: its picker also named #3692, which is a PR too, so which one he chose to close is not on record',
   ])
   // With no answer of his at all, the same pull request is sent back in the plain words, as before.
   expect(outstanding(reading('CLOSED', undefined))).toEqual([said[0]?.split(' Dan answered')[0]?.replace(/\.$/, '')])

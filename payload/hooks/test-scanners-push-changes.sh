@@ -1,0 +1,396 @@
+#!/usr/bin/env bash
+export GIT_ALLOW_PROTOCOL=file
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+H="$DIR/scanners-before-push.sh"
+. "$DIR/lib/scanners-suite-harness.sh" || {
+  echo "FAIL: $(basename "$0"): lib/scanners-suite-harness.sh is missing, so there are no fixtures or gate calls to run the cases with. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
+pub_repo(){
+  local r; r="$(mkrepo "$1")"; git init -q --bare "$TMPROOT/$1-remote.git"
+  add_scanner "$r" alpha 0; printf 'readme\n' > "$r/README.md"; printf '%s' "$r"
+}
+pub_publish(){
+  commit_all "$1"; git -C "$1" branch -M main
+  git -C "$1" remote add origin "$TMPROOT/$(basename "$1")-remote.git"
+  git -C "$1" push -q origin main >/dev/null 2>&1; git -C "$1" fetch -q origin >/dev/null 2>&1
+}
+pub_branch(){ git -C "$1" checkout -q main; git -C "$1" checkout -q -B "$2"; }
+WN_BROKEN="$TMPROOT/wn-registry-broken.js"
+printf 'console.log("not json")\n' > "$WN_BROKEN"
+wn_commit(){ git -C "$1" commit -q --allow-empty -m "$2" >/dev/null 2>&1; }
+WNB="$TMPROOT/wn-remote.git"; git init -q --bare "$WNB"
+RW="$(mkrepo wnames)"; add_scanner "$RW" alpha 0; commit_all "$RW"
+wn_commit "$RW" "Old history
+
+quoted Acme-HQ/widget#1 before the scan existed"
+git -C "$RW" branch -M main; git -C "$RW" remote add origin "$WNB"
+git -C "$RW" push -q origin main >/dev/null 2>&1; git -C "$RW" fetch -q origin >/dev/null 2>&1
+git -C "$RW" checkout -q -b feature
+wn_commit "$RW" "Add the reader
+
+refs widget#3"
+out="$(wn_fire "$RW" "git push -u origin feature")"; rc=$?
+[ "$rc" -eq 0 ] && check "#1995 (control) a branch whose new commits are clean is let through, the published one naming it is not judged" ok \
+  || check "#1995 (control) a branch whose new commits are clean is let through, the published one naming it is not judged" "exit=$rc out=$out"
+wn_commit "$RW" "Quote the refusal
+
+it named acme-hq/widget#4 in the fixture"
+named="$(git -C "$RW" rev-parse --short HEAD)"
+out="$(wn_fire "$RW" "git push -u origin feature")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "commit $named:3: a work organisation name" <<< "$out" \
+  && check "#1995 a new commit whose message names a work organisation stops the push, naming the commit and line" ok \
+  || check "#1995 a new commit whose message names a work organisation stops the push, naming the commit and line" "exit=$rc out=$out"
+grep -q -F "never write owner/name#123 or name#123" <<< "$out" \
+  && check "#2111 and the refusal carries the message check's own remedy" ok \
+  || check "#2111 and the refusal carries the message check's own remedy" "out=$out"
+grep -q -F "git reset --soft" <<< "$out" \
+  && check "#1995 and says how to reword a commit nobody has pushed" ok \
+  || check "#1995 and says how to reword a commit nobody has pushed" "out=$out"
+grep -q -i "acme-hq" <<< "$out" \
+  && check "#1995 and never repeats the name" "out=$out" \
+  || check "#1995 and never repeats the name" ok
+grep -q "scanner alpha ran" <<< "$out" \
+  && check "#1995 a refusal over a message comes before any scanner suite is spent" "out=$out" \
+  || check "#1995 a refusal over a message comes before any scanner suite is spent" ok
+git -C "$RW" push -q -u origin feature >/dev/null 2>&1
+wn_commit "$RW" "Follow up
+
+refs widget#5"
+out="$(wn_fire "$RW" "git push")"; rc=$?
+[ "$rc" -eq 0 ] && check "#1995 a commit already on the upstream is not judged again, only what the push adds" ok \
+  || check "#1995 a commit already on the upstream is not judged again, only what the push adds" "exit=$rc out=$out"
+wn_commit "$RW" "Copy the fixture
+
+from the Halcyon checkout"
+named="$(git -C "$RW" rev-parse --short HEAD)"
+out="$(wn_fire "$RW" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "commit $named:3: a work repository or owner name" <<< "$out" \
+  && check "#2111 a new commit whose message names a listed work repository stops the push" ok \
+  || check "#2111 a new commit whose message names a listed work repository stops the push" "exit=$rc out=$out"
+grep -q -F "names a work organisation or repository" <<< "$out" \
+  && check "#2111 and the refusal says repository" ok \
+  || check "#2111 and the refusal says repository" "out=$out"
+grep -q -i "halcyon" <<< "$out" \
+  && check "#2111 and never repeats the repository" "out=$out" \
+  || check "#2111 and never repeats the repository" ok
+git -C "$RW" reset -q --hard HEAD~1
+out="$(WN_FAKE_LIST="$TMPROOT/wn-no-such-list.json" wn_fire "$RW" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "could not judge" <<< "$out" && grep -q -F "work repository list" <<< "$out" \
+  && check "#2111 a work repository list that cannot be read stops the push, saying which" ok \
+  || check "#2111 a work repository list that cannot be read stops the push, saying which" "exit=$rc out=$out"
+RN="$(mkrepo wnames-noremote)"; add_scanner "$RN" alpha 0; commit_all "$RN"
+wn_commit "$RN" "First
+
+from ACME-HQ/widget#6"
+out="$(wn_fire "$RN" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "commit $(git -C "$RN" rev-parse --short HEAD):3:" <<< "$out" \
+  && check "#1995 with no remote to compare against, every commit is judged, never none" ok \
+  || check "#1995 with no remote to compare against, every commit is judged, never none" "exit=$rc out=$out"
+RC2="$(mkrepo wnames-chain)"; add_scanner "$RC2" alpha 0; commit_all "$RC2"
+out="$(wn_fire "$RC2" "git commit -q --allow-empty -m next && git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "not written yet" <<< "$out" \
+  && check "#1995 a push chained after its commit is refused, saying the message could not be read yet" ok \
+  || check "#1995 a push chained after its commit is refused, saying the message could not be read yet" "exit=$rc out=$out"
+out="$(wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "could not judge" <<< "$out" \
+  && check "#1995 messages the scanner could not judge stop the push, saying so" ok \
+  || check "#1995 messages the scanner could not judge stop the push, saying so" "exit=$rc out=$out"
+WN_NOLIB="$TMPROOT/wn-nolib-hooks"; mkdir -p "$WN_NOLIB/lib"
+cp "$H" "$WN_NOLIB/scanners-before-push.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh whole-number.sh >/dev/null \
+  || check "#2204 push-scope.sh and whole-number.sh could be installed with what they source" "the install refused"
+out="$(H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "wn-nolib-hooks/lib/work-names-messages.sh, which reads the messages" <<< "$out" \
+  && check "#1995 a gate that cannot load the message reader refuses the push, naming the file" ok \
+  || check "#1995 a gate that cannot load the message reader refuses the push, naming the file" "exit=$rc out=$out"
+
+DLB="$TMPROOT/dl-remote.git"; git init -q --bare "$DLB"
+RD="$(mkrepo deadline)"; add_scanner "$RD" alpha 0
+printf '#!/usr/bin/env bash\necho old\n' > "$RD/tests/test-old.sh"
+printf 'readme\n' > "$RD/README.md"
+commit_all "$RD"
+git -C "$RD" branch -M main; git -C "$RD" remote add origin "$DLB"
+git -C "$RD" push -q origin main >/dev/null 2>&1; git -C "$RD" fetch -q origin >/dev/null 2>&1
+dl_branch(){ git -C "$RD" checkout -q main; git -C "$RD" checkout -q -B "$1"; }
+dl_armed(){ printf '#!/usr/bin/env bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\necho %s\n' "$2" > "$1"; }
+DL_WHY="do not source lib/suite-deadline.sh and call suite_deadline_arm"
+dl_branch docs; printf 'more\n' >> "$RD/README.md"; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin docs")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "1 whole tree scan(s) passed" <<< "$out" && ! grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#2330 (control) a push touching no test suite is let through, the unarmed one already published not judged" ok \
+  || check "#2330 (control) a push touching no test suite is let through, the unarmed one already published not judged" "exit=$rc out=$out"
+dl_branch add-unarmed; printf '#!/usr/bin/env bash\necho new\n' > "$RD/payload/hooks/test-new.sh"; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-unarmed")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-new.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#2330 a push adding a suite that does not arm its deadline is refused, naming the suite" ok \
+  || check "#2330 a push adding a suite that does not arm its deadline is refused, naming the suite" "exit=$rc out=$out"
+grep -q -F "tests/test-old.sh" <<< "$out" \
+  && check "#2330 and names only the suites the push adds, never one already published" "out=$out" \
+  || check "#2330 and names only the suites the push adds, never one already published" ok
+grep -q -F "scan(s) passed" <<< "$out" \
+  && check "#2330 and refuses before any scanner suite is spent" "out=$out" \
+  || check "#2330 and refuses before any scanner suite is spent" ok
+dl_branch add-armed; dl_armed "$RD/tests/test-armed.sh" armed; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#2330 a push adding a suite that arms its deadline is let through" ok \
+  || check "#2330 a push adding a suite that arms its deadline is let through" "exit=$rc out=$out"
+DL_GIT_WHY="before they call suite_deadline_arm"
+dl_branch add-git-early
+printf '#!/usr/bin/env bash\ngit init -q fx\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\n' > "$RD/tests/test-git-early.sh"
+commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-git-early")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-git-early.sh line 2" <<< "$out" && grep -q -F "$DL_GIT_WHY" <<< "$out" \
+  && check "#5058 a push adding a suite that runs git before it arms is refused, naming the suite and line" ok \
+  || check "#5058 a push adding a suite that runs git before it arms is refused, naming the suite and line" "exit=$rc out=$out"
+dl_branch add-git-late
+printf '#!/usr/bin/env bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || exit 1\nsuite_deadline_arm || exit $?\ngit init -q fx\n' > "$RD/tests/test-git-late.sh"
+commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin add-git-late")"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q -F "$DL_GIT_WHY" <<< "$out" \
+  && check "#5058 a push adding a suite that runs git only after it arms is let through" ok \
+  || check "#5058 a push adding a suite that runs git only after it arms is let through" "exit=$rc out=$out"
+dl_branch change-old; printf 'echo changed\n' >> "$RD/tests/test-old.sh"; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin change-old")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-old.sh" <<< "$out" \
+  && check "#2330 a push changing a suite that does not arm its deadline is refused, naming it" ok \
+  || check "#2330 a push changing a suite that does not arm its deadline is refused, naming it" "exit=$rc out=$out"
+dl_branch tree-only; printf '#!/usr/bin/env bash\necho late\n' > "$RD/tests/test-late.sh"; commit_all "$RD"
+dl_armed "$RD/tests/test-late.sh" late
+out="$(wn_fire "$RD" "git push -u origin tree-only")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-late.sh" <<< "$out" \
+  && check "#2330 the suite is judged as the push delivers it, not as the working copy holds it" ok \
+  || check "#2330 the suite is judged as the push delivers it, not as the working copy holds it" "exit=$rc out=$out"
+git -C "$RD" checkout -q -- tests/test-late.sh
+dl_branch comment-only; printf '#!/usr/bin/env bash\n# . lib/suite-deadline.sh\n# suite_deadline_arm\n' > "$RD/tests/test-talk.sh"; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin comment-only")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-talk.sh" <<< "$out" \
+  && check "#2330 a suite that only mentions the deadline in comments is refused, as the full suite refuses it" ok \
+  || check "#2330 a suite that only mentions the deadline in comments is refused, as the full suite refuses it" "exit=$rc out=$out"
+dl_branch del-unarmed; git -C "$RD" rm -q tests/test-old.sh; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin del-unarmed")"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q -F "tests/test-old.sh" <<< "$out" && ! grep -q -F "could not be read from the tree" <<< "$out" \
+  && check "#2330 a push that only deletes an unarmed suite is let through, the deleted suite not judged" ok \
+  || check "#2330 a push that only deletes an unarmed suite is let through, the deleted suite not judged" "exit=$rc out=$out"
+git -C "$RD" checkout -q main; dl_armed "$RD/tests/test-keep.sh" keep; commit_all "$RD"
+git -C "$RD" push -q origin main >/dev/null 2>&1; git -C "$RD" fetch -q origin >/dev/null 2>&1
+dl_branch del-armed; git -C "$RD" rm -q tests/test-keep.sh; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin del-armed")"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q -F "tests/test-keep.sh" <<< "$out" && ! grep -q -F "could not be read from the tree" <<< "$out" \
+  && check "#2330 a push that only deletes an armed suite is let through, the deleted suite not judged" ok \
+  || check "#2330 a push that only deletes an armed suite is let through, the deleted suite not judged" "exit=$rc out=$out"
+dl_branch rename-unarmed; git -C "$RD" mv tests/test-old.sh tests/test-renamed.sh; commit_all "$RD"
+out="$(wn_fire "$RD" "git push -u origin rename-unarmed")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "tests/test-renamed.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+  && ! grep -q -F "tests/test-old.sh" <<< "$out" && ! grep -q -F "could not be read from the tree" <<< "$out" \
+  && check "#2330 a push renaming an unarmed suite is refused under its new name, the old name not read" ok \
+  || check "#2330 a push renaming an unarmed suite is refused under its new name, the old name not read" "exit=$rc out=$out"
+. "$DIR/lib/test_failing_git_listing.sh" || check "#2349 lib/test_failing_git_listing.sh loads" "it is missing"
+DL_GITFAIL="$TMPROOT/dl-gitfail"
+failing_git_listing "$DL_GITFAIL" committed || check "#2349 the failing git listing stand in is written" "it could not be"
+dl_branch list-fails; printf '#!/usr/bin/env bash\necho new\n' > "$RD/payload/hooks/test-new.sh"; commit_all "$RD"
+out="$(PATH="$DL_GITFAIL:$PATH" wn_fire "$RD" "git push -u origin list-fails")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "could not list the files this push carries" <<< "$out" && ! grep -q -F "scan(s) passed" <<< "$out" \
+  && check "#2349 a push whose file listing git failed is refused, saying the listing failed, before any scanner" ok \
+  || check "#2349 a push whose file listing git failed is refused, saying the listing failed, before any scanner" "exit=$rc out=$out"
+DL_NOLIB="$TMPROOT/dl-nolib-hooks"; mkdir -p "$DL_NOLIB/lib"
+cp "$H" "$DL_NOLIB/scanners-before-push.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DL_NOLIB/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh >/dev/null \
+  || check "#2330 the gate's other libraries could be installed for the missing check case" "the install refused"
+rm -f "$DL_NOLIB/lib/suite-arms-check.sh"
+dl_branch docs
+out="$(H="$DL_NOLIB/scanners-before-push.sh" wn_fire "$RD" "git push -u origin docs")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "dl-nolib-hooks/lib/suite-arms-check.sh" <<< "$out" \
+  && check "#2330 a gate that cannot load the shared deadline check refuses the push, naming the file" ok \
+  || check "#2330 a gate that cannot load the shared deadline check refuses the push, naming the file" "exit=$rc out=$out"
+git -C "$RD" checkout -q main
+
+add_walker(){
+  local f="$1/payload/hooks/test-$2.sh"
+  printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null)"\n' > "$f"
+  if [ "$3" = named ]; then
+    printf 'import os\nfor b, d, n in os.walk("."):\n    pass\n' > "$1/payload/hooks/walk-$2.py"
+    printf 'python3 "$DIR/walk-%s.py" >/dev/null 2>&1\n' "$2" >> "$f"
+  else
+    printf 'python3 - <<PY\nimport os\nfor b, d, n in os.walk("."):\n    pass\nPY\n' >> "$f"
+  fi
+  printf 'echo "walker %s ran"\nexit 1\n' "$2" >> "$f"
+  chmod +x "$f"
+}
+RW="$(pub_repo walkers)"
+add_walker "$RW" needles named
+add_walker "$RW" inwalk inline
+printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\necho "rootonly ran"\nexit 1\n' > "$RW/payload/hooks/test-rootonly.sh"
+printf '#!/usr/bin/env bash\npython3 -c "import os; list(os.walk(\\"/tmp/x\\"))"\necho "walkonly ran"\nexit 1\n' > "$RW/payload/hooks/test-walkonly.sh"
+printf '#!/usr/bin/env bash\n# lib/checkout-root.sh\n# os.walk(\necho "commented ran"\nexit 1\n' > "$RW/payload/hooks/test-commented.sh"
+printf '#!/usr/bin/env bash\nROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\nfind "$ROOT" \\( -name .git -o -name worktrees \\) -prune -o -type f -name "test-*.sh" -print >/dev/null\necho "findwalk ran"\nexit 1\n' > "$RW/payload/hooks/test-findwalk.sh"
+printf '#!/usr/bin/env bash\nROOT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\nfind "$STATE" -name "*.txt" -type f >/dev/null\necho "findscratch ran"\nexit 1\n' > "$RW/payload/hooks/test-findscratch.sh"
+dl_armed "$RW/tests/test-published.sh" published
+pub_publish "$RW"
+_wl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RW" | SCANNERS_LIST=1 bash "$H" 2>&1)"
+grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-needles.sh' <<< "$_wl" \
+  && grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-inwalk.sh' <<< "$_wl" \
+  && check "#3183 the listing names each walker, through a program it names and inline, as run when a suite changes" ok \
+  || check "#3183 the listing names each walker, through a program it names and inline, as run when a suite changes" "got=$_wl"
+grep -q -x 'WHEN-A-SUITE-CHANGES payload/hooks/test-findwalk.sh' <<< "$_wl" \
+  && check "#3183 and a walker whose walk is a find over the checkout, pruning .git" ok \
+  || check "#3183 and a walker whose walk is a find over the checkout, pruning .git" "got=$_wl"
+grep -q -E 'test-(rootonly|walkonly|commented|findscratch)[.]sh' <<< "$_wl" \
+  && check "#3183 and none that only finds its checkout, only walks, names both in comments, or finds in a scratch folder" "got=$_wl" \
+  || check "#3183 and none that only finds its checkout, only walks, names both in comments, or finds in a scratch folder" ok
+grep -q -E '^SUITE payload/hooks/test-(needles|inwalk)[.]sh$' <<< "$_wl" \
+  && check "#3183 and never lists a walker among the scanners every push runs" "got=$_wl" \
+  || check "#3183 and never lists a walker among the scanners every push runs" ok
+pub_branch "$RW" docs; printf 'more\n' >> "$RW/README.md"; commit_all "$RW"
+out="$(wn_fire "$RW" "git push -u origin docs")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "1 whole tree scan(s) passed" <<< "$out" \
+  && check "#3183 (control) a push changing no suite runs no walker" ok \
+  || check "#3183 (control) a push changing no suite runs no walker" "exit=$rc out=$out"
+pub_branch "$RW" add-suite; dl_armed "$RW/tests/test-added.sh" added; commit_all "$RW"
+out="$(wn_fire "$RW" "git push -u origin add-suite")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-needles.sh" <<< "$out" && grep -q -F "payload/hooks/test-inwalk.sh" <<< "$out" \
+  && grep -q -F "payload/hooks/test-findwalk.sh" <<< "$out" \
+  && check "#3183 a push adding a suite runs every walker, and one failing refuses it by name" ok \
+  || check "#3183 a push adding a suite runs every walker, and one failing refuses it by name" "exit=$rc out=$out"
+grep -q -E 'test-(rootonly|walkonly|commented|findscratch)[.]sh' <<< "$out" \
+  && check "#3183 and runs none of the controls" "out=$out" \
+  || check "#3183 and runs none of the controls" ok
+pub_branch "$RW" change-suite; printf 'echo more\n' >> "$RW/tests/test-published.sh"; commit_all "$RW"
+out="$(wn_fire "$RW" "git push -u origin change-suite")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-needles.sh" <<< "$out" \
+  && check "#3183 a push changing a published suite runs the walkers too" ok \
+  || check "#3183 a push changing a published suite runs the walkers too" "exit=$rc out=$out"
+git -C "$RW" checkout -q main
+RFW="$(mkrepo floorwalk)"; add_scanner "$RFW" alpha 0
+printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\npython3 - <<PY\nimport os\nfor b, d, n in os.walk("."):\n    pass\nPY\nexit 0\n' > "$RFW/payload/hooks/test-pwalk.sh"
+chmod +x "$RFW/payload/hooks/test-pwalk.sh"
+mkdir -p "$RFW/.claude"
+printf '# the whole tree scanners this repo expects\npayload/hooks/test-alpha.sh\nWHEN-A-SUITE-CHANGES payload/hooks/test-pwalk.sh\n' > "$RFW/.claude/scanners-floor.txt"
+commit_all "$RFW"
+out="$(fire "$RFW" "git push")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "floor of 2" <<< "$out" \
+  && check "#3183 a floor naming a walker the gate selects lets the push through" ok \
+  || check "#3183 a floor naming a walker the gate selects lets the push through" "exit=$rc out=$out"
+printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\nexit 0\n' > "$RFW/payload/hooks/test-pwalk.sh"; commit_all "$RFW"
+out="$(fire "$RFW" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-pwalk.sh" <<< "$out" \
+  && check "#3183 a named walker that stops walking the checkout blocks the push, naming it" ok \
+  || check "#3183 a named walker that stops walking the checkout blocks the push, naming it" "exit=$rc out=$out"
+grep -q -F "its own code runs lib/checkout-root.sh" <<< "$out" \
+  && check "#3662 the refusal says a walker is a suite whose own code runs the helper" ok \
+  || check "#3662 the refusal says a walker is a suite whose own code runs the helper" "exit=$rc out=$out"
+grep -q -F "bring main into this branch" <<< "$out" \
+  && check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" ok \
+  || check "#3662 and tells a branch cut before main stopped selecting a suite to bring main in" "exit=$rc out=$out"
+RWP="$(pub_repo walkpass)"
+printf '#!/usr/bin/env bash\nREPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/..")"\npython3 - <<PY\nimport os\nfor b, d, n in os.walk("."):\n    pass\nPY\nexit 0\n' > "$RWP/payload/hooks/test-pwalk.sh"
+chmod +x "$RWP/payload/hooks/test-pwalk.sh"
+pub_publish "$RWP"
+pub_branch "$RWP" add-suite; dl_armed "$RWP/tests/test-added.sh" added; commit_all "$RWP"
+WPSTATE="$TMPROOT/walkpass-state"
+out="$(SCANNERS_STATE_DIR="$WPSTATE" wn_fire "$RWP" "git push -u origin add-suite")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "1 of those walk the checkout" <<< "$out" \
+  && check "#3183 a push adding a suite says the walker it ran" ok \
+  || check "#3183 a push adding a suite says the walker it ran" "exit=$rc out=$out"
+out="$(SCANNERS_STATE_DIR="$WPSTATE" wn_fire "$RWP" "git push -u origin add-suite")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "nothing was scanned" <<< "$out" && ! grep -q -F "walk the checkout" <<< "$out" \
+  && check "#3183 and a retry that skipped it, having passed on this tree, does not say it was included" ok \
+  || check "#3183 and a retry that skipped it, having passed on this tree, does not say it was included" "exit=$rc out=$out"
+git -C "$RWP" checkout -q main
+
+RK="$(mkrepo kinds)"; mkdir -p "$RK/payload/hooks/lib"
+printf 'import os\nfor b, d, n in os.walk("."):\n    pass\n' > "$RK/payload/hooks/kwalk-beside.py"
+printf 'import pathlib\nfor p in pathlib.Path(".").rglob("*.sh"):\n    pass\n' > "$RK/payload/hooks/lib/kwalk-inlib.py"
+kind(){
+  local f="$RK/payload/hooks/test-k-$1.sh"; shift
+  { printf '#!/usr/bin/env bash\n'; printf '%s\n' "$@"; printf 'exit 0\n'; } > "$f"; chmod +x "$f"
+}
+K_RUN='REPO="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"'
+K_WALK='python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$REPO"'
+kind oswalk "$K_RUN" "$K_WALK"
+kind rglob "$K_RUN" 'python3 -c "import pathlib, sys; list(pathlib.Path(sys.argv[1]).rglob(sys.argv[2]))" "$REPO" "*.sh"'
+kind find "$K_RUN" 'find "$REPO" \( -name .git -o -name worktrees \) -prune -o -type f -print >/dev/null'
+kind beside "$K_RUN" 'SCAN="$DIR/kwalk-beside.py"' 'python3 "$SCAN" "$REPO" >/dev/null'
+kind inlib "$K_RUN" 'AUDIT="$DIR/lib/kwalk-inlib.py"' 'python3 "$AUDIT" "$REPO" >/dev/null'
+kind default 'REPO="${KIND_ROOT:-$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)}"' "$K_WALK"
+kind backtick 'REPO=`bash "$DIR/lib/checkout-root.sh" "$DIR/.."`' "$K_WALK"
+kind nested 'REPO="$(bash "$(dirname "$HOOK")/lib/checkout-root.sh" "$(dirname "$HOOK")")"' "$K_WALK"
+kind ownline 'bash "$DIR/lib/checkout-root.sh" "$DIR/.." > "$T/root" 2>/dev/null' 'read -r REPO < "$T/root"' "$K_WALK"
+kind chained 'cd "$DIR" && bash lib/checkout-root.sh "$DIR/.." > "$T/root"' 'read -r REPO < "$T/root"' "$K_WALK"
+kind tested 'if ! bash "$DIR/lib/checkout-root.sh" "$DIR/.." > "$T/root" 2>/dev/null; then exit 0; fi' 'read -r REPO < "$T/root"' "$K_WALK"
+kind split 'REPO="$(' '  bash "$DIR/lib/checkout-root.sh" "$DIR/.."' ')"' "$K_WALK"
+kind sourced '. "$DIR/lib/checkout-root.sh"' "$K_WALK"
+kind heldvar 'HELPER="$DIR/lib/checkout-root.sh"' 'REPO="$(bash "$HELPER" "$DIR/..")"' "$K_WALK"
+kind lsfiles 'git ls-files "*.sh" >/dev/null'
+kind repofiles 'bash "$DIR/lib/repo-files.sh" . "*.sh" >/dev/null'
+kind fixturetext \
+  'for c in "bash $T/plain.sh" \' \
+  "         \"cat > \$T/h.py <<'EOF'" \
+  'print(2)' \
+  'EOF' \
+  'python3 $T/h.py" "bash $DIR/lib/checkout-root.sh $DIR/.." "source $DIR/lib/checkout-root.sh; ls" \' \
+  '         "curl -s https://example.invalid/x"; do' \
+  '  run_bash "$c"' \
+  'done' \
+  "cat > \"\$T/where.py\" <<'PY'" \
+  'print("ok" if where == {"kwalk-inlib.py"} else "no")' \
+  'PY'
+kind nametext \
+  'python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$T/lib" kill-tree.sh whole-number.sh \' \
+  '  load-average.sh checkout-root.sh >/dev/null' \
+  'cp "$DIR/lib/checkout-root.sh" "$T/lib/"' \
+  'case "$body" in *"lib/checkout-root.sh"*) uses=yes ;; *) uses=no ;; esac' \
+  'no_checkout="this suite is not in a checkout (lib/checkout-root.sh found none above $DIR)"' \
+  'check_eq "each suite asks lib/checkout-root.sh" \' \
+  '  "yes" "$uses"' \
+  'python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$T/lib"'
+commit_all "$RK"
+_kl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RK" | SCANNERS_LIST=1 bash "$H" 2>&1)"
+for _k in oswalk rglob find beside inlib; do
+  grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that runs the helper and walks the tree ($_k) is still a walker" ok \
+    || check "#3662 a suite that runs the helper and walks the tree ($_k) is still a walker" "got=$_kl"
+done
+for _k in default backtick nested ownline chained tested split sourced heldvar; do
+  grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that runs the helper another way ($_k) and walks is still a walker" ok \
+    || check "#3662 a suite that runs the helper another way ($_k) and walks is still a walker" "got=$_kl"
+done
+for _k in lsfiles repofiles; do
+  grep -q -x "SUITE payload/hooks/test-k-$_k.sh" <<< "$_kl" \
+    && check "#3662 a suite that lists the repository's files ($_k) is still a scanner every push runs" ok \
+    || check "#3662 a suite that lists the repository's files ($_k) is still a scanner every push runs" "got=$_kl"
+done
+grep -q 'test-k-fixturetext[.]sh' <<< "$_kl" \
+  && check "#3662 a suite naming the helper only in a command it hands another gate is not taken for a walker" "got=$_kl" \
+  || check "#3662 a suite naming the helper only in a command it hands another gate is not taken for a walker" ok
+grep -q 'test-k-nametext[.]sh' <<< "$_kl" \
+  && check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" "got=$_kl" \
+  || check "#3662 nor one naming it only as a file to copy, in a pattern and in messages, while walking a scratch folder" ok
+[ "$(grep -c 'test-k-' <<< "$_kl")" -eq 16 ] \
+  && check "#3662 and the listing those were read from names all 16 stand ins that read the tree" ok \
+  || check "#3662 and the listing those were read from names all 16 stand ins that read the tree" "got=$_kl"
+
+RG="$(pub_repo retired-guard)"
+pub_publish "$RG"
+pub_branch "$RG" stale; mkdir -p "$RG/payload/mods/slack-alert-guard/hooks"
+printf 'export const x = 1\n' > "$RG/payload/mods/slack-alert-guard/hooks/x.ts"; commit_all "$RG"
+out="$(wn_fire "$RG" "git push -u origin stale")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "1 whole tree scan(s) passed" <<< "$out" \
+  && check "#3160 a push carrying a file in the retired guard's folder runs no guard suite and is judged by the scanners alone" ok \
+  || check "#3160 a push carrying a file in the retired guard's folder runs no guard suite and is judged by the scanners alone" "exit=$rc out=$out"
+git -C "$RG" checkout -q main
+
+scanners_harness_result

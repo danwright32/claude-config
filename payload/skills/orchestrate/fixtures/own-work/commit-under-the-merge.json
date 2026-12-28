@@ -1,0 +1,17 @@
+{
+  "committer": {
+    "date": "2026-12-08T08:02:15Z",
+    "email": "builder@example.com",
+    "name": "A Builder"
+  },
+  "parents": [
+    {
+      "sha": "033de155ee247793a3de40ed8afe49a49472ce72"
+    }
+  ],
+  "sha": "95a143316efd2e635752d3798cc76540d222e095",
+  "verification": {
+    "reason": "unsigned",
+    "verified": false
+  }
+}

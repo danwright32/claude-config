@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # db-write-ask.sh
 # Claude Code PreToolUse(Bash|Edit|Write|MultiEdit|mcp__.*)
@@ -21,8 +22,14 @@
 #     shell, which #2521 left unasked. lib/db-write-calls.py says which calls those are and which
 #     statements they carry (an MCP tool whose name or input marks it as running SQL or applying a
 #     migration; psql, mysql, mariadb, sqlite3 and the Supabase CLI's db and migration subcommands
-#     in a Bash command, however wrapped), and each statement goes to the same one predicate. Its
-#     header holds the rules and the tool names and counts they were calibrated on.
+#     in a Bash command, however wrapped, but for psql in a local test database,
+#     lib/local-test-db.py), and each statement goes to the same one predicate. Its header holds
+#     the rules and the tool names and counts they were calibrated on.
+#     One tool is judged by rules of its own: the claude.ai Snowflake connection's sql_exec_tool,
+#     whose role can only read (#5307). The predicate's Snowflake rules let a function call and a
+#     write word inside a string pass there, which its other rules ask about, since nearly every
+#     read through that connection holds one. Every other Snowflake connection keeps the other
+#     rules (lib/sql-read-only.py, 3 under WHAT IS READ ONLY).
 #   - Since #2632, the Supabase tools that change a database with no statement in the call, which
 #     nothing above could see: merge_branch, reset_branch, rebase_branch, delete_branch,
 #     create_branch, create_project, pause_project and restore_project, on any Supabase server,
@@ -138,9 +145,6 @@
 set -uo pipefail
 
 payload="$(cat 2>/dev/null || true)"
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
-case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
-HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 # Every word this hook prints is built by lib/hook-notice.sh, valid whatever the statement holds
 # (#1906). Without the library it still asks, keeping only characters that need no escaping.
@@ -292,13 +296,46 @@ case "$payload" in
         if payload_match "$payload" "$bash_tool"; then commit_call=1; fi ;;
     esac ;;
 esac
-[ "$db_call$sf_call$commit_call" != 000 ] || exit 0
+# A word cut by quoting holds none of the words above and runs the client all the same (`ps\ql`,
+# `mon"go"sh`, and `"p"sql`, which holds sql and is no client's name to the classifier), since the
+# shells take the quoting out first (claude-config#5179). So a Bash call holding one is read, with
+# the quoting off. Which payload holds one is lib/brace-pair.sh's to say, asked only of a payload
+# holding a quote or a backslash and the word Bash. This hook's folder is cut from its path here,
+# with no subshell and outside the case: the Slack drafts gate reads this file when a command
+# runs it, and works out a sourced path only from a name the script sets plainly before it.
+split_call=0
+case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
+case "$payload" in
+  *'"Bash"'*)
+    case "$payload" in
+      *[\'\\]*)
+        # shellcheck source=lib/brace-pair.sh
+        { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+        declare -F bp_holds_split >/dev/null || bp_holds_split() { bp_holds_pair "$@"; }
+        if bp_holds_split "$payload" && payload_match "$payload" '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'; then split_call=1; fi ;;
+    esac ;;
+esac
+[ "$db_call$sf_call$commit_call$split_call" != 0000 ] || exit 0
+
+# Its own folder as a full path, cut from its path in bash and never by dirname
+# (claude-config#2081, #2130). Made full below the screen, since that costs a subshell and nothing
+# above this line needs more than the cut.
+HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 
 load_notice
 
-# Cleaned by the shared reader before python3 parses it (claude-config#1944). Without the library
-# the payload is read as it came, and python3 is looked for directly.
-if . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null; then
+# Cleaned by the shared reader before python3 parses it (claude-config#1944). The reader's cleaning
+# hands back, as it came, any payload not holding the escape below, and loading the reader is the
+# costliest step before python3, so it is loaded only for a payload it would change
+# (claude-config#4362; test-db-write-ask.sh holds this arm to the reader's own). Without the
+# library the payload is read as it came, and python3 is looked for directly.
+reader=unloaded
+case "$payload" in
+  *'\u'[dD][89abcdefABCDEF]*)
+    # shellcheck source=lib/push-scope.sh
+    . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && reader=loaded ;;
+esac
+if [ "$reader" = loaded ]; then
   payload="$(ps_clean_payload "$payload")"
 else
   ps_reader_missing() { ! command -v "$1" >/dev/null 2>&1; }
@@ -312,6 +349,7 @@ fi
 if ps_reader_missing python3; then
   [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because python3 is not on PATH, and it is what classifies a statement as read only, so nothing could be. Install python3 (claude-config#2521)"
   [ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because python3 is not on PATH, so whether it adds a project to a test project list could not be told. Install python3 (claude-config#3023)"
+  [ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because python3 is not on PATH, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told. Install python3 (claude-config#5179)"
   exit 0
 fi
 
@@ -353,7 +391,12 @@ else:
 
 # -S: the hook uses the standard library only, and the site module was 5.2 ms of every start
 # (the personal MacBook, 2026-11-15, claude-config#3023).
-out="$(printf '%s' "$payload" | python3 -I -B -S -c '
+#
+# classify <how>: the classifier's verdict by one reading of the payload. <how> is 1 for a Bash
+# call read with the quoting off, typed for the same call read a second time as typed, and 0 for
+# every other call.
+classify() {
+  printf '%s' "$payload" | python3 -I -B -S -c '
 import atexit, importlib.util, json, os, re, sys
 sys.stdout.reconfigure(errors="replace")
 
@@ -470,6 +513,28 @@ def refuse(why, how, issue):
                              + how + ", then send the command again (claude-config#" + issue + ")")
           + "\x1f" + plain(sf_notice(), *UNKEPT))
 
+def standing(database):
+    if database is None or os.environ.get("DB_STANDING_OFF") == "1":
+        return None
+    try:
+        with open(sys.argv[1] + "/lib/standing-answers.json", "rb") as f:
+            entry = json.loads(f.read().decode("utf-8", "strict"))["databases"][database]
+        said_on = entry["on"]
+        return said_on if entry["said"].strip() and re.fullmatch(r"\d{4}-\d{2}-\d{2}", said_on) else None
+    except Exception:
+        return None
+
+def readable(statement):
+    return isinstance(statement, str) and bool(statement.strip())
+
+def settle(database, approve=True):
+    said_on = standing(database)
+    if said_on is None:
+        return
+    if approve:
+        release("db-write-ask.sh lets this through: Dan gave a standing answer for " + database + " on " + said_on)
+    sys.exit()
+
 try:
     d = json.loads(raw)
 except Exception:
@@ -481,7 +546,42 @@ tool = d.get("tool_name") if isinstance(d, dict) else None
 # commit check needs this library to take a redirection out of a command and, since #3472, to read
 # the command a second time, so it is loaded in the commit check and not before: a call that is
 # neither still pays nothing for it (7 ms a load, the personal MacBook, 2026-11-15, claude-config#3023).
-COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"]
+# A Bash call the screen found a word cut by quoting in (the third argument) is read with the
+# quoting off, as the shells run it (claude-config#5179): every test below, of a word or by the
+# reader, is of that text. Such a call is read past the commit check whatever the screen found.
+# Where the quoting could not be taken off, the command is read as typed, and asked about below
+# where it then names no client, since the quoting may be what hides one.
+SPLIT = tool == "Bash" and sys.argv[3:4] == ["1"]
+# A call that reading asks nothing about is read a second time (the third argument is then
+# "typed") with every word as typed but one that is a dollar quote whole, and the hook asks where
+# either reading asks. Written plain, `psql"x"` is the word psqlx, so a line this hook cannot
+# read, and asks about for the client it names as typed, would name none. Every reader loaded for
+# that reading is put inside its as_typed for the life of the process. A reader that has none
+# reads as it always does, and the second reading then says what the first said.
+TYPED = tool == "Bash" and sys.argv[3:4] == ["typed"]
+def reader():
+    lib, why = part("shell_words_shared", "shell-words.py")
+    typed = getattr(lib, "as_typed", None) if TYPED else None
+    if callable(typed):
+        typed().__enter__()
+    return lib, why
+split_sw, split_failed = None, None
+if SPLIT and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"].get("command"), str):
+    split_sw, split_failed = reader()
+    try:
+        d["tool_input"]["command"] = split_sw.quoting_off(d["tool_input"]["command"])
+    except Exception as e:
+        split_failed = split_failed or "lib/shell-words.py beside the hook could not take the quoting off (" + type(e).__name__ + ")"
+        split_sw = None
+if TYPED and isinstance(d.get("tool_input"), dict) and isinstance(d["tool_input"].get("command"), str):
+    split_sw, _ = reader()
+    if callable(getattr(split_sw, "as_typed", None)):
+        try:
+            d["tool_input"]["command"] = split_sw.quoting_off(d["tool_input"]["command"])
+        except Exception:
+            # The command stays as typed, a dollar quote included: the reading that asks the most.
+            pass
+COMMIT_ONLY = tool == "Bash" and sys.argv[2:3] == ["0"] and not SPLIT
 calls, calls_why = None, None
 def load_calls():
     global calls, calls_why
@@ -545,7 +645,7 @@ if tool == "Bash":
     bcmd = bti.get("command") if isinstance(bti, dict) else None
     if isinstance(bcmd, str) and ("supabase-test-projects" in bcmd.lower() or "commit" in bcmd):
         ap, ap_why = part("db_apply_approval_shared", "db-apply-approval.py")
-        bsw, bsw_why = part("shell_words_shared", "shell-words.py")
+        bsw, bsw_why = reader()
         def strip(s, found=None):
             # Every redirection strip_redirects takes out holds < or >, so text holding neither
             # is its own answer (test-db-write-ask-approved-lines.sh holds that of the library).
@@ -623,8 +723,11 @@ def said(q):
     return "Statement: " + (shown or "(empty)")
 
 stmt = said(query)
+covered_database = calls.standing_tool_database(tool) if calls is not None else None
 
 if tool == DB_MIGRATION:
+    if readable(query):
+        settle(covered_database)
     ask("apply_migration always changes the database, on " + where + ". " + stmt)
 
 # The one predicate for read only, which read-only-query-allow.sh approves by.
@@ -635,7 +738,19 @@ if tool == DB_SQL:
     ok, why = ro.read_only_approval(tool, ti)
     if ok:
         sys.exit()
+    if readable(query):
+        settle(covered_database)
     ask("execute_sql is not provably read only (" + why + "), on " + where + ". " + stmt)
+# The Snowflake connection whose role can only read is judged by the predicate too, under its
+# Snowflake rules, so what read-only-query-allow.sh approves there is not asked about. Without the
+# predicate, or with a copy that does not know the tool, the call goes on to the rules below.
+if ro is not None and tool == getattr(ro, "SNOWFLAKE_TOOL", None):
+    ok, why = ro.read_only_approval(tool, ti)
+    if ok:
+        sys.exit()
+    if isinstance(ti, dict) and readable(ti.get("sql")):
+        settle(covered_database)
+    ask(tool + " is not provably read only (" + why + "). " + said(ti.get("sql") if isinstance(ti, dict) else None), "2536")
 
 # Any other database tool, and a database client in a Bash command (claude-config#2536). Which
 # calls those are is lib/db-write-calls.py; whether a statement is read only stays the predicate.
@@ -655,8 +770,11 @@ if tool == "Bash":
                 "call could not be classified as read only", "2536")
         sys.exit()
     if not calls.CLIENT_WORD.search(command):
+        if split_failed is not None:
+            ask(split_failed + ", and a word of the command is written with a quote or a backslash inside it, so "
+                "whether it names a database client could not be told", "5179", "command")
         sys.exit()
-    sw, sw_why = part("shell_words_shared", "shell-words.py")
+    sw, sw_why = (split_sw, None) if split_sw is not None else reader()
     if sw is None:
         ask(sw_why + ", so the command, which names a database client, could not be read", "2536")
     cwd = d.get("cwd")
@@ -719,7 +837,12 @@ if tool == "Bash":
         if not kept:
             release("db-write-ask.sh lets this through: " + "; ".join(released) + " (claude-config#2763)")
         found = kept
-    shown = [why + ("" if s is None else ". " + said(s)) for why, s in found[:FINDINGS_SHOWN]]
+    uncovered = [f for f in found if standing(calls.standing_run_database(f, command)) is None]
+    if not uncovered:
+        whole = not SPLIT and calls.whole_supabase_write(command, found, sw, cwd if isinstance(cwd, str) else "")
+        settle(calls.standing_run_database(found[0], command), whole)
+    found = uncovered + [f for f in found if f not in uncovered]
+    shown =[why + ("" if s is None else ". " + said(s)) for why, s in found[:FINDINGS_SHOWN]]
     more = len(found) - len(shown)
     # An edge function deploy is not a database call, so the question says which of the two the
     # command holds, or both, and names the issue behind each (claude-config#2660).
@@ -739,9 +862,11 @@ if tool == "Bash":
 try:
     change = calls.supabase_change(tool, ti)
 except Exception as e:
+    covered_database = None
     change = (tool + " could not be read (" + type(e).__name__ + "), so whether it changes a database "
               "could not be told")
 if change is not None:
+    settle(covered_database, approve=False)
     ask(change, "2632")
 
 # A Supabase edge function deploy with JWT verification off, which publishes a function the
@@ -764,12 +889,34 @@ except Exception as e:
 if found is None:
     sys.exit()
 why, s = found
+if readable(s):
+    settle(covered_database)
+elif tool in calls.ALWAYS_ASKED:
+    settle(covered_database, approve=False)
 ask(why + (", on " + where if isinstance(project, str) and project else "")
     + ("" if s is None else ". " + said(s)), "2536")
-' "$HOOK_DIR" "$db_call" 2>/dev/null)"
+' "$HOOK_DIR" "$db_call" "$1" 2>/dev/null
+}
+out="$(classify "$split_call")"
 rc=$?
 
 US=$'\x1f'
+# The second reading, of a call the first asks nothing about and refuses nothing of. It is made
+# only where the screen found a word this hook reads a command for, since a call it found none in
+# was never read as typed. A classifier that fails there, or says anything that is no verdict,
+# is answered below as one that failed.
+if [ "$rc" -eq 0 ] && [ "$split_call" = 1 ] && [ "$db_call$sf_call$commit_call" != 000 ]; then
+  case "$out" in
+    "ask$US"*|"deny$US"*) ;;
+    *)
+      typed="$(classify typed)" || rc=1
+      case "$typed" in
+        "ask$US"*|"deny$US"*) [ "$rc" -eq 0 ] && out="$typed" ;;
+        ''|"note$US"*|"allow$US"*|"pass$US"*) ;;
+        *) rc=1 ;;
+      esac ;;
+  esac
+fi
 if [ "$rc" -eq 0 ]; then
   case "$out" in
     '') exit 0 ;;
@@ -811,4 +958,5 @@ fi
 # screen let through as a database call, by the raw text, since nothing parsed it.
 [ "$db_call" = 1 ] && hook_ask_json "db-write-ask.sh asks before this database call because its classifier (python3) failed, so the statement could not be classified as read only (claude-config#2521)"
 [ "$db_call$commit_call" = 01 ] && hook_ask_json "db-write-ask.sh asks before this commit because its classifier (python3) failed, so whether it adds a project to a test project list could not be told (claude-config#2989)"
+[ "$db_call$commit_call$split_call" = 001 ] && hook_ask_json "db-write-ask.sh asks before this command because its classifier (python3) failed, and a word of the command is written with a quote or a backslash inside it, so whether it names a database client could not be told (claude-config#5179)"
 exit 0

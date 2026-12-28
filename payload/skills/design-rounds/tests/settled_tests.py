@@ -112,6 +112,9 @@ check("a picture chrome draws the window as the background, the slot where it sa
 
 
 # --- make-settled ----------------------------------------------------------------------------------
+NO_ROUND = "A fixture design, with no further direction to take it in"
+
+
 def spec(**changes):
     s = {
         "title": "Team capacity",
@@ -127,6 +130,8 @@ def spec(**changes):
         ],
         "exceptions": [],
         "idioms": ["the hover state, which a picture cannot hold"],
+        # A spec with no how far record is refused, so every spec here says it had no such round.
+        "howFar": {"none": NO_ROUND},
     }
     for k, v in changes.items():
         if v is None:
@@ -388,6 +393,80 @@ check("an edited page sealed again passes, so the seal proves unchanged since se
 rc, said = sealed_check(src, args=())
 check("run with no flag it says how it is run, exit 2", rc == 2 and "--sealed" in said, said)
 
+# --- the how far to go round (claude-config#4183) ------------------------------------------------------
+# A design has one round whose single variable is how far to go, and its choice is the pick the bigger
+# is better guard keeps for the job. The settled design records which direction Dan chose and under
+# which offer, or why it had no such round, and design_file.py --how-far is the one reader of that.
+WARNS = "records no how far to go round"
+rc, out, plain = make("how-far-absent", spec(howFar=None))
+check("a spec that gives no how far to go round and no reason is refused, writing nothing, in words that say what to give",
+      rc == 2 and not os.path.exists(plain) and '"howFar"' in out and '{"none": "<the reason>"}' in out
+      and "refuses the first change" in out and "warning" not in out, out)
+# A design settled before the how far round existed is still read. The saved page is what
+# make-settled.py at 806b73606, which had no how far round, wrote for spec() with no record and these
+# same files. It names no folder, clock or Chrome, so a page written now is compared with it exactly.
+with open(os.path.join(HERE, "settled-before-how-far.html"), "rb") as _fh:
+    BEFORE = _fh.read().decode("utf-8")
+rc, said = sealed_check(BEFORE)
+check("a design settled before the how far round existed still reads as a settled design, sealed as written", rc == 0, said)
+rc, out, chosen = make("how-far-chosen", spec(howFar={"offer": "o-7f3", "chose": "ambitious"}))
+chosen_src = open(chosen, encoding="utf-8").read() if os.path.isfile(chosen) else ""
+check("a design that records the round is written with no warning", rc == 0 and "warning" not in out and WARNS not in out, out)
+check("its page says which direction Dan chose and under which offer, in a block of its own",
+      "Dan chose the ambitious direction" in text_of(chosen_src) and "o-7f3" in text_of(chosen_src)
+      and chosen_src.count('id="how-far"') == 1, text_of(chosen_src)[:600])
+_said = re.search(r'<p class="dr-meta">How far to go:.*?</p>\n', chosen_src)
+_block = re.search(r'<script type="application/json" id="how-far">.*?</script>\n', chosen_src, re.S)
+_unsealed = lambda t: t[:t.rstrip("\n").rfind("\n") + 1]  # noqa: E731
+check("the record adds one sentence and one block to the page, and nothing else on it differs from a page without one",
+      bool(_said and _block) and _unsealed(chosen_src) != _unsealed(BEFORE)
+      and _unsealed(chosen_src).replace(_said.group(0), "").replace(_block.group(0), "") == _unsealed(BEFORE),
+      "sentence: %r\nblock: %r" % (_said and _said.group(0), _block and _block.group(0)))
+check("and still never carries the switcher's chooser", "picker" not in chosen_src and "dr-tabs" not in chosen_src)
+rc, said = sealed_check(chosen_src)
+check("a design carrying the record is sealed like any other", rc == 0, said)
+rc, said = sealed_check(chosen_src, args=("--how-far",))
+check("design_file.py --how-far gives the record of a sealed design, as one line of JSON",
+      rc == 0 and said == '{"chose": "ambitious", "offer": "o-7f3"}\n', said)
+rc, out, expected = make("how-far-expected", spec(howFar={"offer": "o-7f3", "chose": "expected"}))
+rc2, said = sealed_check(open(expected, encoding="utf-8").read() if os.path.isfile(expected) else "", args=("--how-far",))
+check("the expected direction is recorded the same way",
+      rc == 0 and rc2 == 0 and json.loads(said) == {"offer": "o-7f3", "chose": "expected"}, out + said)
+REASON = "One confirmation line, with no further direction to take it in"
+rc, out, reasoned = make("how-far-none", spec(howFar={"none": REASON}))
+reasoned_src = open(reasoned, encoding="utf-8").read() if os.path.isfile(reasoned) else ""
+check("a design with no such round and a recorded reason is written with no warning, and shows the reason",
+      rc == 0 and "warning" not in out and REASON in text_of(reasoned_src), out)
+rc, said = sealed_check(reasoned_src, args=("--how-far",))
+check("and --how-far gives the reason", rc == 0 and json.loads(said) == {"none": REASON}, said)
+rc, said = sealed_check(BEFORE, args=("--how-far",))
+check("--how-far on a design settled before the round existed, which has no record, says it has none, exit 1", rc == 1 and WARNS in said and "{" not in said, said)
+rc, said = sealed_check(chosen_src.replace("calls open", "calls waiting"), args=("--how-far",))
+check("--how-far reads no record from a design edited since it was sealed", rc == 1 and "not sealed" in said and "o-7f3" not in said, said)
+swapped = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace('"chose": "ambitious"', '"chose": "further"')
+rc, said = sealed_check(design_file.seal(swapped), args=("--how-far",))
+check("--how-far refuses a record naming a direction that is neither, even sealed again",
+      rc == 1 and "expected" in said and "ambitious" in said and '"further"' in said, said)
+doubled = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace(
+    "<script>", '<script type="application/json" id="how-far">{"none": "A second record of it"}</script>\n<script>', 1)
+rc, said = sealed_check(design_file.seal(doubled), args=("--how-far",))
+check("and a design carrying two records", rc == 1 and "2 how-far blocks" in said, said)
+for n, (label, value, needle) in enumerate([
+    ("a how far record that is a list", [], "object"),
+    ("an empty how far record", {}, '"offer"'),
+    ("one naming an offer and no direction", {"offer": "o-7f3"}, '"chose"'),
+    ("one naming a direction that is neither", {"offer": "o-7f3", "chose": "bigger"}, "expected"),
+    ("one whose offer is not an offer's id", {"offer": "the second one", "chose": "expected"}, "id"),
+    ("one whose offer id ends in a newline", {"offer": "o-7f3\n", "chose": "expected"}, "id"),
+    ("one naming a direction and no offer", {"chose": "expected"}, '"offer"'),
+    ("a reason of one word", {"none": "none"}, "reason"),
+    ("a reason that is blank", {"none": "   "}, "reason"),
+    ("a reason beside a chosen direction", {"offer": "o-7f3", "chose": "expected", "none": REASON}, "keep one"),
+    ("a field the record has no place for", {"offer": "o-7f3", "chose": "expected", "round": 2}, '"round"'),
+]):
+    rc, out, path = make("how-far-bad-%d" % n, spec(howFar=value))
+    check("%s is refused, writing nothing" % label, rc == 2 and needle in out and not os.path.exists(path), out)
+
 # --- a design whose frames were captured from different pages (claude-config#1474) -------------------
 # Bidspoke's lead validation design (bidspoke#2590) had its panel captured in edit mode and its
 # card in view mode, so it was split into two settled files. Each frame now names the captured page it
@@ -479,7 +558,7 @@ for kind, words in [("document", "A document, with no product page around it."),
     check("a design declaring itself %s is written and says so" % kind,
           rc == 0 and words in open(path, encoding="utf-8").read(), out)
 for n, (label, s, needle) in enumerate([
-    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, terminal"),
+    ("a kind that is not allowed", spec(chrome=None, screen="postcard"), "email, document, new-product, slack, terminal"),
     ("a kind beside a captured page", spec(screen="email"), "keep one"),
     ("no kind and no captured page", spec(chrome=None), "email, document, new-product"),
 ]):
@@ -495,6 +574,74 @@ try:
     check("an unknown kind is refused by the drawing too", False, "accepted")
 except chrome_frame.ChromeError as err:
     check("an unknown kind is refused by the drawing too, naming the allowed ones", "email, document, new-product" in str(err), str(err))
+
+# --- a design of a Slack message: a named kind, drawn by the shared drawing (claude-config#3971) ---
+# Its rounds name "screen": "slack" and the project whose CLAUDE.md records the app that posts, so its
+# settled design does too, and every frame carries the one drawing the rounds were drawn with.
+os.makedirs(os.path.join(T, "harbor"))
+write(os.path.join("harbor", "CLAUDE.md"), "# Harbor\n\n## Slack apps\n\n- Harbor Alerts\n")
+
+
+def slack_spec(name, **variant_changes):
+    """A Slack design of two frames, an alert and its recovery, each frame's variant saying what its
+    message is and carrying the payload, as a round's tab does (claude-config#5091). variant_changes
+    are laid over the named frame's variant, None taking a field out."""
+    frames = [
+        {"id": "f1", "title": "The alert", "width": 1000,
+         "variant": {"kind": "alert", "urgent": False, "message": {"text": (
+             "*The nightly export stopped at the copy step and 3 files were not written*\n"
+             "<https://example.com/runs/41|View run 41>")}}},
+        {"id": "f2", "title": "Its recovery", "width": 1000,
+         "variant": {"kind": "recovery", "message": {"text": "*Recovered: the nightly export wrote all 40 files*"}}},
+    ]
+    for frame in frames:
+        if frame["id"] == name:
+            for k, v in variant_changes.items():
+                if v is None:
+                    frame["variant"].pop(k, None)
+                else:
+                    frame["variant"][k] = v
+    return spec(chrome=None, screen="slack", project=os.path.join(T, "harbor"), frames=frames)
+
+
+rc, out, slack_path = make("slack-design", slack_spec(None))
+ssrc = open(slack_path, encoding="utf-8").read() if os.path.exists(slack_path) else ""
+check("a design declaring itself a Slack message is written", rc == 0, out)
+check("and says the kind and who it is sent as",
+      "A Slack message, with no product page around it. Sent as Harbor Alerts" in html_unescape(ssrc), ssrc[:1500])
+fm = re.search(r'<script type="application/json" id="design-frames">(.*?)</script>', ssrc, re.S)
+check("its frames block records the kind for the score", fm is not None and json.loads(fm.group(1)).get("kind") == "slack",
+      fm.group(1) if fm else ssrc[-800:])
+check("its frames carry the shared drawing and the app, ahead of the builder",
+      "var SlackMock = " in ssrc and "SlackMock.app = " in ssrc
+      and ssrc.find("var SlackMock = ") < ssrc.find("SlackMock.app = ") < ssrc.rfind("function buildScreen"),
+      "the drawing at %d, the app at %d, the builder at %d" % (
+          ssrc.find("var SlackMock = "), ssrc.find("SlackMock.app = "), ssrc.rfind("function buildScreen")))
+# The drawing draws only a text it was handed, so each frame carries the texts that were judged.
+# The page carries each frame's document as a JSON string, so the line is read through one.
+handed = re.search(r'SlackMock\.checked = (\[.*?\]);\\nObject\.freeze\(SlackMock\.checked\);\\nObject\.freeze\(SlackMock\);', ssrc)
+check("its frames hand the drawing each frame's judged text, ahead of the builder, and no other",
+      handed is not None
+      and json.loads(json.loads('"%s"' % handed.group(1))) == [f["variant"]["message"]["text"] for f in slack_spec(None)["frames"]]
+      and ssrc.find("SlackMock.app = ") < ssrc.find("SlackMock.checked = ") < ssrc.rfind("function buildScreen"),
+      handed.group(0) if handed else "no SlackMock.checked line: the app at %d" % ssrc.find("SlackMock.app = "))
+rc, out, path = make("slack-reply", slack_spec("f1", reply={"text": "The nightly export is back."}))
+check("a Slack design with a frame carrying a second message beside its own is refused, naming the frame and the field",
+      rc == 2 and "frame f1" in out and '"reply"' in out and not os.path.exists(path), out)
+rc, out, path = make("slack-no-project", spec(chrome=None, screen="slack"))
+check("a Slack design naming no project is refused, writing nothing",
+      rc == 2 and '"project"' in out and not os.path.exists(path), out)
+# Each frame's message passes the slack-alerts checker or nothing is written (claude-config#5091), by
+# the one reading a round's tabs get (chrome_frame.slack_wording, held in full by test-slack-round.sh).
+rc, out, path = make("slack-failing", slack_spec("f2", message={"text": "The nightly export is back."}))
+check("a Slack design with a frame whose message fails the checker is refused, naming the frame and the rule",
+      rc == 2 and "frame f2" in out and "recovery-opening" in out and "frame f1" not in out, out)
+check("and nothing is written", not os.path.exists(path), path)
+rc, out, path = make("slack-no-kind", slack_spec("f1", kind=None))
+check("a Slack design with a frame that does not say what kind of post it is is refused, writing nothing",
+      rc == 2 and "frame f1" in out and '"kind"' in out and not os.path.exists(path), out)
+sdoc = chrome_frame.frame_document(chrome_frame.no_page("email"), BUILDER, "", {"day": "Tue"}, {"open": {"Tue": 42}})
+check("a design of another kind carries no Slack drawing", "SlackMock" not in sdoc, sdoc[:400])
 
 # --- a design drawn in the shared terminal, a Claude Code mod's screen (claude-config#1413) -----------
 # The terminal is itself a mod's chrome, so a mod's settled design names it in "screen" as its rounds
@@ -1383,6 +1530,183 @@ run(opts).then(function (doc) { return {doc: doc}; }, function (e) { return {thr
           r.get("refused") == [] and other + "brand.woff2" in r.get("fetched", [])
           and re.search(r'@font-face[^}]*url\("data:', r.get("doc", "")) is not None and other + "brand" not in r.get("doc", "")
           and "NOT inlined" not in first_comment(r.get("doc")), first_comment(r.get("doc")) or shown)
+
+    os.makedirs(os.path.join(T, "css"), exist_ok=True)
+    write("css/borders.css", """/* a comment holding a brace } and a quote " and </style> */
+:root { --line: rgb(1, 2, 3); --other: rgb(9, 8, 7); --w: 3px; --tw-ring-inset: ; }
+@layer reset, base;
+#section { border: 1px solid var(--line); border-bottom: none; }
+#tab { border: 0 solid var(--line); /* the underline } */ border-bottom-width: var(--w); }
+#strong { border: var(--w) solid var(--line) !important; border-left-width: 0 !important; }
+#pad { padding: var(--w); padding-left: 9px; }
+#whole { border: var(--w) dashed var(--other); }
+#pic { border: var(--w) solid var(--line); border-top-width: 1px; background: url("../mark.svg"); }
+.twin { border: 2px solid var(--line); border-top-width: 5px; }
+.twin { border: 4px dotted var(--other); border-top-width: 5px; }
+.w-\\[\\"x\\{\\"\\] { border: var(--w) solid var(--line); border-right-style: dotted; }
+#quoted::before { content: "} a: ; {"; border: var(--w) solid var(--line); border-right-width: 1px; }
+@media screen { @supports (display: grid) { #media { border: var(--w) solid var(--line); border-left-width: 0; } } }
+@media print { #media { border: 9px solid var(--other); border-left-width: 8px; } }
+@layer base { #layer { border: var(--w) solid var(--line); border-left-width: 0; } }
+#nest { color: rgb(4, 5, 6); & b { border: var(--w) solid var(--line); border-left-width: 0; } }
+@keyframes drawn { from, to { border: var(--w) solid var(--line); border-left-width: 1px; } }
+#moving { animation: drawn 1s infinite paused; }
+#removed { border: var(--w) solid var(--line); border-left-width: 0; }
+""")
+    write("css/unclosed.css", "#section { border: var(--w) solid var(--line); border-left-width: 0")
+    write("css/imported.css", "#imported { border: 3px solid rgb(1, 2, 3); border-left-width: 0; }\n")
+    write("css/twins.css", ".twin { border: 2px solid var(--line); border-top-width: 5px; }\n"
+                           ".twin { border: 4px dotted var(--other); border-top-width: 5px; }\n")
+    BORDER_BODY = "".join(
+        "<p %s><b>x</b></p>" % attr for attr in
+        ['id="section"', 'id="tab"', 'id="strong"', 'id="pad"', 'id="whole"', 'id="pic"', 'id="twin" class="twin"',
+         "id=\"escaped\" class='w-[\"x{\"]'", 'id="quoted"', 'id="media"', 'id="layer"', 'id="nest"', 'id="moving"',
+         'id="removed"', 'id="imported"', 'id="inline"', 'id="added"', 'id="speedy"'])
+    BORDER_IDS = re.findall(r'id="([a-z]+)"', BORDER_BODY)
+
+    def border_run(name, head, script, options):
+        write(name, """<!doctype html><html lang="en"><head><meta charset="utf-8">%s</head><body>%s
+<script>
+var holdKey = location.pathname.slice(1);
+document.write('<iframe title="hold" src="/hold?' + holdKey + '"></iframe>');
+var refused = [], fetched = [], realFetch = window.fetch;
+document.addEventListener("securitypolicyviolation", function (e) { refused.push(e.violatedDirective + " " + e.blockedURI); });
+window.fetch = function (url) { fetched.push(String(url)); return realFetch.apply(this, arguments); };
+var ids = %s;
+function drawn(doc) {
+  var out = {};
+  ids.forEach(function (id) {
+    var el = doc.getElementById(id);
+    [["", el, null], [" b", el.querySelector("b"), null], ["::before", el, "::before"]].forEach(function (t) {
+      var style = doc.defaultView.getComputedStyle(t[1], t[2]);
+      [].forEach.call(style, function (p) {
+        if (p !== "background-image" && /^(border|padding|background|outline|color|content)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
+      });
+    });
+  });
+  return out;
+}
+var said = false;
+function say(r) {
+  if (said) return; said = true;
+  r.fetched = fetched;
+  var pre = document.createElement("pre"); pre.id = "PROBE"; pre.textContent = JSON.stringify(r); document.body.append(pre);
+  realFetch("/release?" + holdKey);
+}
+setTimeout(function () { say({stalled: "the capture had not settled after 30 s"}); }, 30000);
+var run = (%s);
+window.addEventListener("DOMContentLoaded", function () {
+  refused.length = 0;
+  %s
+  run(%s).then(function (doc) {
+    setTimeout(function () {
+      var byCapture = refused.slice(), frame = document.createElement("iframe");
+      frame.onload = function () { say({doc: doc, refused: byCapture, live: drawn(document), captured: drawn(frame.contentDocument)}); };
+      frame.srcdoc = doc.replace(/<iframe title="hold"[^>]*><\\/iframe>/, "");
+      document.body.append(frame);
+    }, 100);
+  }).catch(function (e) { say({threw: String(e && e.stack || e)}); });
+});
+</script></body></html>""" % (head, BORDER_BODY, json.dumps(BORDER_IDS), snippet, script, json.dumps(options)))
+        proc = subprocess.run(["bash", HEADLESS_DOM, "--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", own + name],
+                              capture_output=True, text=True,
+                              env=dict(os.environ, HEADLESS_DOM_CHROME=TEST_CHROME, HEADLESS_DOM_DEADLINE="60"))
+        m = re.search(r'<pre id="PROBE">(.*?)</pre>', proc.stdout, re.S)
+        try:
+            got = json.loads(html_unescape(m.group(1))) if m and proc.returncode == 0 else {}
+        except ValueError:
+            got = {}
+        return got, (repr(got)[:900] if got else proc.stdout[-600:] + proc.stderr[-300:])
+
+    def drawn_apart(got, *ids):
+        live, capd = got.get("live", {}), got.get("captured", {})
+        return ["%s: live %s, captured %s" % (k, live[k], capd.get(k)) for k in sorted(live)
+                if live[k] != capd.get(k) and re.split(r"[ :]", k)[0] in ids]
+
+    LINKED = '<link rel="stylesheet" href="css/borders.css">'
+    got, shown = border_run("borders.html", '<style>@import url("css/imported.css"); '
+                            '#inline { border: var(--w) solid var(--line); border-left-width: 0; }</style>'
+                            + LINKED + "<style></style>", """
+  var own = document.styleSheets[0], linked = document.styleSheets[1], empty = document.styleSheets[2];
+  own.insertRule("#added { border: 2px solid rgb(7, 7, 7); }", own.cssRules.length);
+  empty.insertRule("#speedy { border: 3px solid rgb(6, 6, 6); }", 0);
+  linked.deleteRule([].findIndex.call(linked.cssRules, function (r) { return r.selectorText === "#removed"; }));
+""", {"csp": ""})
+    live = got.get("live", {})
+    note = first_comment(got.get("doc"))
+    WIDTHS = {"section": "1px", "strong": "3px", "pic": "1px", "twin": "5px", "escaped": "3px", "quoted::before": "3px",
+              "media": "3px", "layer": "3px", "nest b": "3px", "moving": "3px", "imported": "3px", "inline": "3px",
+              "added": "2px", "speedy": "3px", "removed": "0px"}
+    seen_widths = {k: live.get(k + " border-top-width") for k in WIDTHS}
+    check("#5754 the live page draws every border this compares, so an unstyled page cannot pass",
+          seen_widths == WIDTHS and live.get("tab border-bottom-width") == "3px", repr(seen_widths) + "\n" + shown)
+    for what, ids in (
+            ("a section rule and a tab underline set through a variable, with one side set apart", ("section", "tab")),
+            ("an important border, a padding and a border beside a picture, set through a variable", ("strong", "pad", "pic")),
+            ("two rules the browser reads back as the same text, from two different variables", ("twin",)),
+            ("an escaped class name and a string that both hold a brace", ("escaped", "quoted")),
+            ("a border inside @media, @supports, @layer, a nested rule and @keyframes", ("media", "layer", "nest", "moving")),
+            ("a border in the page's own <style> element", ("inline",)),
+            ("what was kept before: a whole border, an imported stylesheet, rules a script added, and one it removed left out",
+             ("whole", "imported", "added", "speedy", "removed"))):
+        apart = drawn_apart(got, *ids)
+        check("#5754 the capture draws the same as the live page: " + what, bool(live) and not apart, "\n".join(apart) or shown)
+    check("#5754 a capture that kept every border names none, an empty custom property included",
+          "every stylesheet, font and image inlined" in note and "NOT inlined" not in note, note or shown)
+    check("#5754 the picture a repaired rule names is still inlined, read from the stylesheet's own folder",
+          own + "mark.svg" in got.get("fetched", []) and "../mark.svg" not in got.get("doc", ""), shown)
+    check("#5754 no comment from the stylesheet's source is carried into the capture",
+          "a comment holding" not in got.get("doc", "a comment holding"), shown)
+
+    got, shown = border_run("borders-by-script.html", LINKED + "<style></style>", """
+  var linked = document.styleSheets[0], empty = document.styleSheets[1];
+  empty.insertRule("#speedy { border: var(--w) solid var(--line); border-left-width: 0; }", 0);
+  empty.insertRule("@media screen { #added { padding: var(--w); padding-left: 1px; } }", 1);
+  [].find.call(linked.cssRules, function (r) { return r.selectorText === "#section"; }).style.borderLeftWidth = "7px";
+""", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a rule a script wrote, still read back empty, is named in the first comment with its properties and why",
+          "NOT inlined" in note and "#speedy" in note and "border-top-width" in note and "an inline stylesheet" in note
+          and "@media screen #added" in note and "padding-top" in note and "#section" in note
+          and own + "css/borders.css" in note and "source" in note, note or shown)
+    check("#5754 and only the rules still empty are named, the rest of that stylesheet being kept",
+          bool(got.get("live")) and "#tab" not in note and "#media" not in note and "--tw-ring-inset" not in note
+          and not drawn_apart(got, "tab", "media", "twin"), note or shown)
+
+    got, shown = border_run("borders-no-csp.html", LINKED, "", {})
+    note = first_comment(got.get("doc"))
+    check("#5754 given no csp, the stylesheet's source is not read, and each rule left empty is named with why",
+          got.get("fetched") == [] and "#section" in note and "#tab" in note and "@keyframes drawn" in note
+          and "border-top-width" in note and "no csp given" in note and "#whole" not in note, note or shown)
+
+    got, shown = border_run("borders-twins.html", '<link rel="stylesheet" href="css/twins.css">',
+                            "document.styleSheets[0].deleteRule(0);", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a rule that could be either of two source rules is named, never given the wrong one's border",
+          ".twin" in note and "border-left-width" in note and "solid var(--line)" not in got.get("doc", "solid var(--line)"),
+          note or shown)
+
+    got, shown = border_run("borders-unclosed.html", '<link rel="stylesheet" href="css/unclosed.css">'
+                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; } #tab { border: 5px solid; }</style>", "", {"csp": ""})
+    note = first_comment(got.get("doc"))
+    check("#5754 a source rule its file never closed is named, and never swallows the rules after it",
+          "#section" in note and got.get("captured", {}).get("tab border-top-width") == "5px"
+          and not drawn_apart(got, "tab"), note or shown)
+
+    STRICT = "style-src 'self'; connect-src 'self'"
+    _Policed.HEADERS["borders-strict.html"] = STRICT
+    got, shown = border_run("borders-strict.html", LINKED, "", {"csp": STRICT})
+    check("#5754 under a policy that allows no inline style, the repair is made and trips no refusal",
+          "border: 1px solid var(--line)" in got.get("doc", "") and "NOT inlined" not in first_comment(got.get("doc"))
+          and got.get("refused") == [], repr(got.get("refused")) + "\n" + shown)
+
+    RELEASE_ONLY = "connect-src %srelease" % own
+    _Policed.HEADERS["borders-refused.html"] = RELEASE_ONLY
+    got, shown = border_run("borders-refused.html", LINKED, "", {"csp": RELEASE_ONLY})
+    note = first_comment(got.get("doc"))
+    check("#5754 where the policy does not allow reading the stylesheet's source, it is never read and its rules are named",
+          got.get("fetched") == [] and got.get("refused") == [] and "#section" in note and "border-top-width" in note
+          and "does not allow" in note, note or shown)
     policed.shutdown()
     font_host.shutdown()
 

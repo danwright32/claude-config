@@ -16,6 +16,9 @@
 #
 # The functions under test are taken out of the real files rather than restated,
 # so this cannot pass against a copy that has drifted.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -27,6 +30,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 LIB="$DIR/lib/push-scope.sh"
 GATE="$DIR/require-tests-before-push.sh"
 
@@ -282,11 +286,12 @@ OUT="$( ps_unparsed_refuse '' demo-gate.sh - "a push" '*git push*' 2>&1 )"; RC=$
 # half: the cleaning runs only when the text could hold one, and then once over the whole text.
 big="$(python3 -c 'import json; print(json.dumps({"tool_input": {"command": "echo x", "content": "a\\\\b \ud800 " * 20000}}))')"
 for big_path in "$PATH" "$SCOPE_TOOLS/jq-only" "$SCOPE_TOOLS/py-only"; do
-  t0=$SECONDS
+  wall_begin "big-payload-${big_path##*/}"
   big_out="$(PATH="$big_path" ps_parse_payload "$big" raw 2>/dev/null)"
-  [ "${big_out%%$'\x1f'*}" = "echo x" ] && [ $((SECONDS - t0)) -le 5 ] \
-    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" ok \
-    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds" "took $((SECONDS - t0))s, got [${big_out:0:80}]"
+  wall_within 5; big_rc=$?
+  [ "${big_out%%$'\x1f'*}" = "echo x" ] && [ "$big_rc" = 0 ] \
+    && check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" ok \
+    || check "#1944 ($big_path) a payload of 20,000 escaped backslashes and 20,000 lone escapes is read within 5 seconds of a quiet Mac's work" "$WALL_SAID, got [${big_out:0:80}]"
 done
 rm -rf "$SCOPE_TOOLS"
 
@@ -394,43 +399,57 @@ git init -q "$BR/empty" 2>/dev/null
 #
 # The CONTROL is the same command short: every answer must be yes there too, so a failure below is
 # the size and not a pattern that never matched (L159).
-#
-# INSIDE A BOUND (claude-config#3111). ps_add_scope came to walk the one reading of the command for
-# the paths a commit names, and ps__read took a trailing newline off three fields of every record
-# by pattern removal. Only the last field holds one. On the other two nothing matched, so bash 3.2
-# tried every position and measured the rest of the string at each, and the cost grew with the
-# square of the command: 2 seconds at 79 KB, 5 at 159 KB, 19 at 319 KB, and the 1.6 MB command here
-# held this suite until it was stopped. The words of a commit had the same fault where a message is
-# glued to its option (--message=...), in the trim that takes a closing bracket off a word. A
-# reading that never returns is a hook that times out, and what the gate would have said is never
-# said (L98).
-#
-# So what walks the reading is asked in a shell of its own, under the same pipefail and under a
-# bound, and a return of the fault fails here rather than holding the suite to its wall clock. The
-# bounds are settings, sized from what each question was measured to take on the personal MacBook
-# on 2026-11-16, with room for a loaded machine (L290). What a push sends and what a command writes
-# took 9 seconds on the 1.6 MB command and get 60, where the fault kept both past 60. What a commit
-# takes took 37 to 54 seconds, 28 of them the reading of the adds (ps__read_adds), which #3111
-# did not touch, and gets 240, where the fault kept it past 240. #3125 made that reading linear and
-# bounds it on its own, below; 240 is left as it was.
 # shellcheck source=lib/bounded-run.sh
 . "$DIR/lib/bounded-run.sh" || { echo "FAIL: cannot source $DIR/lib/bounded-run.sh"; exit 1; }
 LONG_BOUND=60
 LONG_BOUND_ADDS=240
-# The reading of the adds grew with the square of the command too (claude-config#3125): python's
-# shlex builds a word a character at a time, and a heredoc message is one word as long as itself.
-# Measured on the personal MacBook on 2026-11-16, one run each: 0.5, 1.1, 3.1, 8.2 and 34 seconds as
-# the command doubled from 99 KB to 1.6 MB, and 2.1 seconds at 1.6 MB once it read with
-# shell-words.py's splitter (4.2 at 3.3 MB). The bound is a setting with room for a loaded machine
-# (L290), and the fault, at 34 seconds, is past it.
 LONG_BOUND_READ_ADDS=15
+LONG_CLOCK="$(wall_deadline 300)"
+long_bounded() {
+  local limit="$1"; shift
+  rm -f "$BR/long-cpu"
+  bounded_run "$LONG_CLOCK" perl -e '
+    my ($limit, $into) = splice(@ARGV, 0, 2);
+    my $status = system("bash", "-c", "ulimit -t $limit; exec \"\$@\"", "limited", @ARGV);
+    my (undef, undef, $user, $system) = times;
+    open(my $file, ">", $into) or exit 126;
+    printf {$file} "%d", 1000 * ($user + $system);
+    close($file) or exit 126;
+    exit($status & 127 ? 128 + ($status & 127) : $status >> 8);' "$limit" "$BR/long-cpu" "$@"
+  LONG_CPU="$(cat "$BR/long-cpu" 2>/dev/null)"
+  if [ "$BOUNDED_RC" = 124 ]; then
+    LONG_SAID="still running after ${LONG_CLOCK}s by the clock"
+  elif [ -z "$LONG_CPU" ]; then
+    LONG_SAID="exit $BOUNDED_RC, and its processor time could not be read"
+    BOUNDED_RC=126
+  else
+    LONG_SAID="exit $BOUNDED_RC after ${LONG_CPU}ms of processor time, against a limit of ${limit}s"
+    [ "$LONG_CPU" -le $((limit * 1000)) ] || BOUNDED_RC=152
+  fi
+}
 # shellcheck disable=SC2016  # the child shell expands these, not this one
 LONG_ASK='set -uo pipefail; . "$1" || exit 9; cmd="$(cat "$2")"; "$3" "$cmd" "$4" | tr "\n" "|"'
-long_within() { # long_within <seconds> <function> <command> <expected answer, lines joined by |> <description>
+long_bounded 1 bash -c 'sleep 3; echo waited'
+[ "$BOUNDED_RC" = 0 ] && [ "$BOUNDED_OUT" = waited ] \
+  && check "#5738 a reading that waits longer than its limit on a busy machine is not failed for the wait" ok \
+  || check "#5738 a reading that waits longer than its limit on a busy machine is not failed for the wait" "$LONG_SAID"
+long_bounded 1 bash -c 'while :; do :; done'
+[ "$BOUNDED_RC" != 0 ] && case "$LONG_SAID" in *"of processor time, against a limit of 1s"*) true ;; *) false ;; esac \
+  && check "#5738 one process that works past its limit is failed, for the work it did" ok \
+  || check "#5738 one process that works past its limit is failed, for the work it did" "$LONG_SAID"
+long_bounded 1 bash -c 'for n in 1 2 3 4; do perl -e "1 while (times)[0] < 0.6"; done'
+[ "$BOUNDED_RC" != 0 ] && case "$LONG_SAID" in *"of processor time, against a limit of 1s"*) true ;; *) false ;; esac \
+  && check "#5738 several processes each inside the limit are failed when their work adds up past it" ok \
+  || check "#5738 several processes each inside the limit are failed when their work adds up past it" "$LONG_SAID"
+LONG_CLOCK=2 long_bounded 60 sleep 30
+[ "$BOUNDED_RC" = 124 ] && [ "$LONG_SAID" = "still running after 2s by the clock" ] \
+  && check "#5738 a reading that never returns is still ended by the clock" ok \
+  || check "#5738 a reading that never returns is still ended by the clock" "exit $BOUNDED_RC, $LONG_SAID"
+long_within() {
   printf '%s' "$3" > "$BR/long-cmd.txt"
-  bounded_run "$1" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
+  long_bounded "$1" bash -c "$LONG_ASK" long "$LIB" "$BR/long-cmd.txt" "$2" "$BR/r"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "$4" ]; then check "$5" ok
-  else check "$5" "exit $BOUNDED_RC inside ${1}s over ${#3} bytes, answer [${BOUNDED_OUT:0:60}]"; fi
+  else check "$5" "$LONG_SAID, over ${#3} bytes, answer [${BOUNDED_OUT:0:60}]"; fi
 }
 LONG_TAIL="$(awk 'BEGIN{for(i=0;i<40000;i++) print "filler line of a long heredoc body " i}')"
 for size in short long; do
@@ -446,21 +465,16 @@ EOF
   ps_commit_in_chain "$long_cmd" \
     && check "a $size command still has its commit seen" ok \
     || check "a $size command still has its commit seen" "read as absent over ${#long_cmd} bytes"
-  # The whole answer, asked in a shell of its own under the same pipefail and inside a bound: see
-  # long_within, above.
   long_within "$LONG_BOUND_ADDS" ps_add_scope "$long_cmd" "TRACKED|a.txt" \
     "a $size command still has its add and its -a seen, inside the bound (#403, #3111)"
-  # The reading of the adds on its own, under a bound of its own (claude-config#3125): see
-  # LONG_BOUND_READ_ADDS, above. Asked in a shell of its own as long_within asks, with the question
-  # named, which long_within's last argument (a repository directory) is not.
   printf '%s' "$long_cmd" > "$BR/long-cmd.txt"
   # shellcheck disable=SC2016  # the child shell expands these, not this one
-  bounded_run "$LONG_BOUND_READ_ADDS" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
+  long_bounded "$LONG_BOUND_READ_ADDS" bash -c 'set -uo pipefail; . "$1" || exit 9; ps__read_adds "$(cat "$2")" scope | tr "\n" "|"' \
     long "$LIB" "$BR/long-cmd.txt"
   if [ "$BOUNDED_RC" = 0 ] && [ "${BOUNDED_OUT%|}" = "PATHS|a.txt" ]; then
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s" ok
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s of processor time" ok
   else
-    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s" "exit $BOUNDED_RC over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
+    check "#3125 a $size command's adds are read inside ${LONG_BOUND_READ_ADDS}s of processor time" "$LONG_SAID, over ${#long_cmd} bytes, answer [${BOUNDED_OUT:0:60}]"
   fi
   # What a push gate asks of a commit and a push in one command (claude-config#3111, #3112, #3113),
   # each with something to say, so a question that came back early with nothing does not pass.
@@ -495,10 +509,10 @@ ps__word_end "$w;tail)"; printf "%s|" "${#PS__WORD}"
 ps__word_end ");$w"; printf "%s|" "${#PS__WORD}"
 ps__word_end "$w"; printf "%s" "${#PS__WORD}"'
 printf '%s' "$LONG_TAIL" > "$BR/long-word.txt"
-bounded_run "$LONG_BOUND" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
+long_bounded "$LONG_BOUND" bash -c "$LONG_TRIM" long "$LIB" "$BR/long-word.txt"
 [ "$BOUNDED_RC" = 0 ] && [ "$BOUNDED_OUT" = "${#LONG_TAIL}|${#LONG_TAIL}|0|${#LONG_TAIL}" ] \
   && check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" ok \
-  || check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" "exit $BOUNDED_RC, lengths [${BOUNDED_OUT:0:60}]"
+  || check "#3111 a word of ${#LONG_TAIL} bytes is trimmed at its first closing mark inside the bound" "$LONG_SAID, lengths [${BOUNDED_OUT:0:60}]"
 
 # ---------------------------------------------------------------------------
 # Every ps_ function is defined exactly once (claude-config#440). ps_base_ref was written twice and
@@ -878,6 +892,40 @@ got="$(ps_repo_dirs "cd $T && git push" "$S")"; rc=$?
 got="$(ps_repo_dirs "cd $T && git push; cd $RD/no-such-dir && git push" "$S" 2>/dev/null)"; rc=$?
 [ "$rc" -eq 2 ] && [ -z "$got" ] && check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" ok \
   || check "#1062 ps_repo_dirs refuses when any one directory cannot be resolved" "rc=$rc got [$got]"
+# A command typed with a pair of braces and the command the shells make of it are one push, in
+# the repository the command made names (claude-config#5178): both shells run git -C <O> push.
+want_repo "git -C $O push" "$O" \
+  "#5178 control: a push naming a repository with git -C resolves to it"
+want_repo "git {-C,$O} push" "$O" \
+  "#5178 a push whose git -C a pair of braces makes resolves to the repository the shells push from"
+want_repo "git {-C,$O} push; git -C $O push" "$O" \
+  "#5178 and beside a second push in that repository it is still that one"
+want_repo "cd $T && git {-C,$O} push" "$O" \
+  "#5178 and behind a cd it is the repository the pair names, as for the plain push"
+want_repo "cd $T && git -C $O push" "$O" \
+  "#5178 control: a plain git -C push behind a cd resolves to the repository it names"
+want_repo "git -C $T {-C,$O} push" "$O" \
+  "#5178 and a second git -C a pair makes composes with the first as git composes them"
+spans "git {-C,$O} push; cd $T && git push" \
+  "#5178 two pushes in two repositories are still refused where one holds a pair that makes its git -C"
+spans "cd $T && git push origin fe{at,at}; cd $O && git push" \
+  "#5178 and where one holds a pair among its other words"
+# ps__fold_built takes a typed command out only for the command its own braces make, which stands
+# after it in its reading. A substitution's command stands before it and is another command.
+hits=("$S"$'\x1f''gh pr merge 7 --squash --subject "{a,b} $(gh pr merge 8 --squash)"' "$S"$'\x1f''gh pr merge 8 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 a later command that a typed one's substitution also runs is not what its braces make" ok \
+  || check "#5178 a later command that a typed one's substitution also runs is not what its braces make" "kept ${#hits[@]} of 2"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$S"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 1 ] && [ "${hits[0]#*$'\x1f'}" = 'gh pr merge merge 7 --squash' ] \
+  && check "#5178 control: a typed command and the command its braces make are counted once, as the one made" ok \
+  || check "#5178 control: a typed command and the command its braces make are counted once, as the one made" "kept ${#hits[@]}: [${hits[0]#*$'\x1f'}]"
+hits=("$S"$'\x1f''gh pr mer{ge,ge} 7 --squash' "$T"$'\x1f''gh pr merge merge 7 --squash')
+ps__fold_built
+[ "${#hits[@]}" -eq 2 ] && check "#5178 control: the same two commands in two directories stay two" ok \
+  || check "#5178 control: the same two commands in two directories stay two" "kept ${#hits[@]} of 2"
+unset hits
 
 # With lib/shell-words.py missing, a command that names a directory is REFUSED by name, never judged
 # in the session directory (lessons review of #1017, L490): a reader that cannot run reads no cd,
@@ -941,8 +989,8 @@ else check "#1017 reading an add leaves no shell-words bytecode beside it" ok; f
 # loader's own setting is measured (L322). The copy holds no bytecode before a run, so anything
 # there afterwards was written by it.
 PYC2353="$RD/pyc2353"; mkdir -p "$PYC2353/snippets"
-cp -R "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
-pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$@"; }
+cp -RL "$DIR/lib" "$PYC2353/lib" && find "$PYC2353/lib" -name __pycache__ -type d -prune -exec rm -rf {} +
+pyc2353_run() { env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX -- "$@"; }
 # Only the runner's own bytecode counts: the probe below loads ai-review-placement.py itself.
 pyc2353_left() { find "$PYC2353/lib" -name 'ai-review-run*.pyc' -print | tr '\n' ' '; }
 # The probe loads the placement with bytecode off, then turns it back on, so what is measured is
@@ -1458,6 +1506,37 @@ got="$( cd "$PF/sub" && ps_pending_files "git add new.txt && git commit -qm x" |
 [ "$got" = "EXACT|sub/new.txt" ] \
   && check "#457 a pending file named from a subdirectory comes back relative to the root" ok \
   || check "#457 a pending file named from a subdirectory comes back relative to the root" "got [$got]"
+# A hook that stands at the top of the repository asks for the list in the folder the command runs
+# in, through ps_pending_files_in (claude-config#4050). It is the same list. A folder that cannot be
+# entered gives no line at all and a failure: ps_pending_files always prints its verdict, so the
+# empty answer cannot be taken for a commit that carries nothing beyond the index.
+got="$( cd "$PF" && ps_pending_files_in "$PF/sub" "git add new.txt && git commit -qm x" 2>&1 | tr '\n' '|' | sed 's/|$//' )"
+[ "$got" = "EXACT|sub/new.txt" ] \
+  && check "#4050 ps_pending_files_in reads the add's paths in the folder it is handed" ok \
+  || check "#4050 ps_pending_files_in reads the add's paths in the folder it is handed" "got [$got]"
+got="$( cd "$PF" && ps_pending_files_in "$PF/no-such-folder" "git add new.txt && git commit -qm x" 2>/dev/null; printf 'rc=%s' "$?" )"
+case "$got" in
+  rc=0|rc=127) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+  rc=*) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" ok ;;
+  *) check "#4050 ps_pending_files_in fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+esac
+# The same hook names the folder the command runs in as git names it from the top, through
+# ps_folder_from_top: nothing at the top, a path ending in a slash below it, and a failure for a
+# folder that cannot be entered, since nothing printed is also the answer for the top.
+got="$( cd "$PF" && { out="$(ps_folder_from_top "$PF/sub" 2>&1)"; printf '%s|rc=%s' "$out" "$?"; } )"
+[ "$got" = "sub/|rc=0" ] \
+  && check "#4050 ps_folder_from_top names a folder from the top, ending in a slash" ok \
+  || check "#4050 ps_folder_from_top names a folder from the top, ending in a slash" "got [$got]"
+got="$( cd "$PF/sub" && { out="$(ps_folder_from_top "$PF" 2>&1)"; printf '%s|rc=%s' "$out" "$?"; } )"
+[ "$got" = "|rc=0" ] \
+  && check "#4050 ps_folder_from_top prints nothing for the top and succeeds" ok \
+  || check "#4050 ps_folder_from_top prints nothing for the top and succeeds" "got [$got]"
+got="$( cd "$PF" && { out="$(ps_folder_from_top "$PF/no-such-folder" 2>/dev/null)"; printf '%s|rc=%s' "$out" "$?"; } )"
+case "$got" in
+  "|rc=0"|"|rc=127") check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+  "|rc="*) check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" ok ;;
+  *) check "#4050 ps_folder_from_top fails, printing nothing, for a folder that cannot be entered" "got [$got]" ;;
+esac
 
 # And no hook keeps its own copy of the parser. Derived from the hooks on disk, not from a list of
 # the two that had one, so a third copy is caught the day it is written (L96, L613).
@@ -1545,6 +1624,177 @@ got="$(PATH="$CNT/bin:$PATH" bash -c '. "$1"; ps_is_git_push "git push" && print
 got="$(bash -c '. "$1"; ps_is_git_push "cd $2 && git push" >/dev/null; PS_SHELL_WORDS=/nonexistent/shell-words.py; ps_repo_dir "cd $2 && git push" "$3"' _ "$LIB" "$T" "$S" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && check "#1040 a reading is not reused once the reader it came from is gone" ok \
   || check "#1040 a reading is not reused once the reader it came from is gone" "rc=$rc said [$got]"
+# A pair of braces the shells expand makes the subcommand in a command whose text holds none
+# (claude-config#5178). bash and zsh make of each braced command below the plain one beside it,
+# and the question that says yes to the plain one must say yes to the braced one.
+BUILT=(
+  'ps_is_git_push|push|git push push origin x|git pu{sh,sh} origin x'
+  'ps_is_git_push|push|git -cx.y=push push origin x|git {-cx.y=pu,pu}sh origin x'
+  'ps_is_git_commit|commit|git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x'
+  'ps_is_git_add|add|git -cx.y=add add -A|git {-cx.y=a,a}dd -A'
+)
+for row in "${BUILT[@]}"; do
+  IFS='|' read -r pred sub plain braced <<ROW
+$row
+ROW
+  case "$braced" in
+    *"$sub"*) check "#5178 control: [$braced] holds no $sub" "it holds the word, so it does not test a pair that makes it" ;;
+    *) check "#5178 control: [$braced] holds no $sub" ok ;;
+  esac
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    made="$("$sh" -c "echo $braced")"
+    [ "$made" = "$plain" ] && check "#5178 control: $sh makes [$plain] of [$braced]" ok \
+      || check "#5178 control: $sh makes [$plain] of [$braced]" "it makes [$made]"
+  done
+  if counted "$pred" "$plain"; then check "#5178 control: $pred sees the plain $plain" ok; else check "#5178 control: $pred sees the plain $plain" "not seen"; fi
+  if counted "$pred" "$braced"; then check "#5178 $pred sees the $sub a pair of braces makes: $braced" ok
+  else check "#5178 $pred sees the $sub a pair of braces makes: $braced" "not seen"; fi
+  n="$(starts)"
+  [ "$n" -eq 1 ] && check "#5178 and reads it in one start: $braced" ok || check "#5178 and reads it in one start: $braced" "$n starts"
+done
+if counted ps_is_git_push 'ls a/{b,c} && git pu{sh,sh} origin x'; then check "#5178 ps_is_git_push sees the push a pair makes behind another command" ok
+else check "#5178 ps_is_git_push sees the push a pair makes behind another command" "not seen"; fi
+for row in "ps_is_git_push|ls src/{a,b}" "ps_is_git_commit|ls src/{a,b}" "ps_is_git_add|ls src/{a,b}" \
+           "ps_is_git_push|git {status,-s}" "ps_is_git_push|git pu{ll,ll} origin main" "ps_is_git_push|echo git pu{sh,sh} origin x" \
+           "ps_is_git_push|git commit -m '{pu,pu}sh'" "ps_is_git_commit|git log --grep={comm,comm}it" \
+           "ps_is_git_add|git commit -m x src/{a,a}dd.txt"; do
+  pred="${row%%|*}"; c="${row#*|}"
+  if counted "$pred" "$c"; then check "#5178 control: $pred says no to braces that make none: $c" "it said yes"
+  else check "#5178 control: $pred says no to braces that make none: $c" ok; fi
+done
+# A brace that is no pair the shells expand starts nothing, as a command with no brace does.
+for c in "ls -la" "awk '{print \$1, \$2}' notes.txt" "git stash show stash@{0}" "echo {1 .. 3}"; do
+  counted ps_is_git_push "$c"
+  n="$(starts)"
+  [ "$n" -eq 0 ] && check "#5178 control: no reader starts for a command with no pair and no push: $c" ok \
+    || check "#5178 control: no reader starts for a command with no pair and no push: $c" "$n starts"
+done
+# A range makes a word as a list does (`git pus{h..h}`, claude-config#5456), so it is read, in one
+# start, and one that makes only arguments is still no push.
+if counted ps_is_git_push "echo {1..3}"; then check "#5456 a range that makes only arguments is no push: echo {1..3}" "it said yes"
+else check "#5456 a range that makes only arguments is no push: echo {1..3}" ok; fi
+n="$(starts)"
+[ "$n" -eq 1 ] && check "#5456 a command with a range is read in one start: echo {1..3}" ok \
+  || check "#5456 a command with a range is read in one start: echo {1..3}" "$n starts"
+# With no reader the crude cut reads a command where every character of it is plain, and answers
+# yes for any other that can run git: one that holds the word git, cut by quotes or not, or a $, a
+# backtick or a brace (claude-config#5347). Each row: the answer with no reader, the answer with
+# one, the question, the command. A command that holds neither the subcommand nor a pair never
+# reaches a reader, and is answered no either way.
+noreader() {  # noreader <predicate> <command> ; y or n, asked with no reader to load
+  ( PS_SHELL_WORDS=/nonexistent/shell-words.py; "$1" "$2" && printf y || printf n )
+}
+while IFS='|' read -r want with pred c; do
+  [ -n "$pred" ] || continue
+  got="$(noreader "$pred" "$c")"
+  [ "$got" = "$want" ] && check "#5347 with no reader $pred answers $want: $c" ok \
+    || check "#5347 with no reader $pred answers $want: $c" "answered [$got]"
+  got="$("$pred" "$c" && printf y || printf n)"
+  [ "$got" = "$with" ] && check "#5347 control: with a reader $pred answers $with: $c" ok \
+    || check "#5347 control: with a reader $pred answers $with: $c" "answered [$got]"
+done <<'ROWS'
+y|y|ps_is_git_push|git push origin x
+y|y|ps_is_git_push|cd w && git -C . push origin x
+n|n|ps_is_git_push|git status; ls push
+n|n|ps_is_git_push|git fetch origin
+y|y|ps_is_git_push|git pu{sh,sh} origin x
+y|y|ps_is_git_push|git pu"s"h origin x
+y|y|ps_is_git_push|g"i"t push origin x
+y|y|ps_is_git_push|git pu\sh origin x
+y|y|ps_is_git_push|git push>/dev/null origin x
+y|y|ps_is_git_push|git>/dev/null push origin x
+y|y|ps_is_git_push|git -c x="a|b" push origin x
+y|y|ps_is_git_push|git -c {a.b=c,push} origin x
+y|y|ps_is_git_push|(git push origin x)
+y|y|ps_is_git_push|git push origin x &
+y|y|ps_is_git_commit|git commit -m "x"
+y|y|ps_is_git_commit|git comm"i"t -m x
+y|y|ps_is_git_add|git a"d"d .
+y|y|ps_is_git_add|git add . > /dev/null
+y|n|ps_is_git_push|git commit -m "say push"
+y|n|ps_is_git_push|echo $HOME push
+y|n|ps_is_git_push|git {status,-s}
+y|n|ps_is_git_commit|echo `date` commit
+y|n|ps_is_git_add|ls src/{a,b}
+n|n|ps_is_git_push|echo "we push"
+n|n|ps_is_git_push|cat .gitignore > x.txt; echo push
+n|n|ps_is_git_push|curl -s "https://github.com/o/r" | grep push
+n|n|ps_is_git_push|echo $HOME
+n|n|ps_is_git_commit|git log --format="%h"
+ROWS
+# The other questions that look for a word in a command's text before they read it, each asked of
+# a command in which a pair of braces makes that word and of the plain command the shells make of
+# it: the two answers must be the same one, and the plain one's must be a yes, so the row cannot
+# pass on two noes. Each row is the question, the word, what stands in front, the plain command,
+# the braced one, what stands behind, and the question's second argument. Only the braced command
+# alone is handed to a shell, behind echo, and never one that holds a separator: a row's whole
+# line is text for the question and is run by nothing.
+answer() {  # answer <question> <command> [<argument>]: its exit code and what it printed, in a fresh shell
+  local out rc
+  if [ -n "${3:-}" ]; then out="$(bash -c '. "$1"; shift; "$@"' _ "$LIB" "$1" "$2" "$3" 2>&1)"; rc=$?
+  else out="$(bash -c '. "$1"; shift; "$@"' _ "$LIB" "$1" "$2" 2>&1)"; rc=$?; fi
+  printf '%s [%s]' "$rc" "$out"
+}
+TWINS=(
+  'ps_commit_in_chain|commit||git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x| && git push|'
+  'ps_commit_in_chain|merge||git -cx.y=merge merge --continue|git {-cx.y=mer,mer}ge --continue||'
+  'ps_add_takes_all|add||git add add -A|git a{dd,dd} -A||'
+  'ps_add_takes_all|add||git -cx.y=add add -A|git {-cx.y=a,a}dd -A||'
+  'ps_add_scope|add||git -cx.y=add add -A|git {-cx.y=a,a}dd -A| && git commit -m x|'
+  'ps_add_scope| -a||git commit -a -m x|git commit -{a,m} x||'
+  'ps_add_scope|commit||git -cx.y=commit commit a.txt -m x|git {-cx.y=comm,comm}it a.txt -m x||'
+  'ps_is_gh_pr_create|pr||gh --repo=o/xr pr create|gh {--repo=o/x,p}r create||'
+  'ps_unread_commit_route|push|git rebase main && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_commit_route|rebase||git -cx.y=rebase rebase main|git {-cx.y=reba,reba}se main| && git push|'
+  'ps_unread_move_or_stage|push|git checkout other && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_move_or_stage|checkout||git -cx.y=checkout checkout other|git {-cx.y=check,check}out other| && git push|'
+  'ps_unread_write|push|cp a b && git add b && git commit -m x && |git -cx.y=push push|git {-cx.y=pu,pu}sh||'
+  'ps_unread_write|commit|cp a b && git add b && |git -cx.y=commit commit -m x|git {-cx.y=comm,comm}it -m x| && git push|'
+  "ps_unread_push_source|push||git -cx.y=push push origin no-such-5178|git {-cx.y=pu,pu}sh origin no-such-5178||$CNT/repo"
+)
+# A push's source is judged only in a repository that holds a commit.
+git init -q "$CNT/repo" 2>/dev/null
+git -C "$CNT/repo" -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m one >/dev/null 2>&1
+for row in "${TWINS[@]}"; do
+  IFS='|' read -r pred word lead plain braced tail arg <<ROW
+$row
+ROW
+  case "$braced" in
+    *[\;\&\|\<\>\$\`\(\)]*) check "#5178 control: [$braced] is one command with nothing a shell runs beside it" "it holds a separator or a substitution"; continue ;;
+  esac
+  case "$lead$braced$tail" in
+    *"$word"*) check "#5178 control: [$lead$braced$tail] holds no [$word]" "it holds the word, so it does not test a pair that makes it" ;;
+    *) check "#5178 control: [$lead$braced$tail] holds no [$word]" ok ;;
+  esac
+  for sh in bash zsh; do
+    command -v "$sh" >/dev/null 2>&1 || continue
+    made="$("$sh" -c "echo $braced")"
+    [ "$made" = "$plain" ] && check "#5178 control: $sh makes [$plain] of [$braced]" ok \
+      || check "#5178 control: $sh makes [$plain] of [$braced]" "it makes [$made]"
+  done
+  want="$(answer "$pred" "$lead$plain$tail" "$arg")"
+  case "$want" in
+    "0 [INDEX]"|[!0]*) check "#5178 control: $pred answers yes for the plain $lead$plain$tail" "it answered $want" ;;
+    *) check "#5178 control: $pred answers yes for the plain $lead$plain$tail" ok ;;
+  esac
+  got="$(answer "$pred" "$lead$braced$tail" "$arg")"
+  [ "$got" = "$want" ] && check "#5178 $pred answers for the $word a pair of braces makes as for the plain one: $lead$braced$tail" ok \
+    || check "#5178 $pred answers for the $word a pair of braces makes as for the plain one: $lead$braced$tail" "it answered $got, and $want for the plain one"
+done
+# Braces that make none of it change no answer: each question says of them what it says of the
+# same command with the braces written out by hand.
+for row in 'ls src/{a,b}|ls src/a src/b' 'echo git a{dd,dd} -A|echo git add add -A' \
+           'echo git {-cx.y=pu,pu}sh && git status|echo git -cx.y=push push && git status' \
+           "git commit -m '{a,a}dd -A' && git push|git commit -m 'add -A' && git push" \
+           'git log --grep={comm,comm}it|git log --grep=commit --grep=commit'; do
+  braced="${row%%|*}"; plain="${row#*|}"
+  for pred in ps_commit_in_chain ps_add_takes_all ps_add_scope ps_is_gh_pr_create ps_unread_commit_route ps_unread_move_or_stage ps_unread_write ps_add_scope_unreadable; do
+    want="$(answer "$pred" "$plain")"; got="$(answer "$pred" "$braced")"
+    [ "$got" = "$want" ] && check "#5178 control: $pred answers for braces that make none of it as for the plain one: $braced" ok \
+      || check "#5178 control: $pred answers for braces that make none of it as for the plain one: $braced" "it answered $got, and $want for [$plain]"
+  done
+done
 rm -rf "$CNT"
 
 rm -rf "$RD" "$MB"
@@ -1627,6 +1877,13 @@ else check "with python3 present the add is read" ok; fi
 if nopy_lib ps_add_scope_unreadable "git push" >/dev/null 2>&1; then
   check "a command with no add is not blamed on the missing reader" "it was reported anyway"
 else check "a command with no add is not blamed on the missing reader" ok; fi
+# Nor is a command whose braces nothing here can write out: with no reader a pair makes no add, as
+# it makes no push, so a path in braces is not refused as an add nothing could read (#5178).
+for c in 'ls src/{a,b}' 'cp notes/{a,b}.txt out/'; do
+  if nopy_lib ps_add_scope_unreadable "$c" >/dev/null 2>&1; then
+    check "#5178 control: braces that make no add are not blamed on the missing reader: $c" "it was reported"
+  else check "#5178 control: braces that make no add are not blamed on the missing reader: $c" ok; fi
+done
 
 rm -rf "$NOPY_ROOT"
 
@@ -1733,7 +1990,9 @@ rm -rf "$WR"
 # slice rather than unset "PS_RUN_ARGS[$_last]", whose subscript the Slack drafts gate cannot follow
 # (#2465). Two arguments either way, the second without the newline, and no empty third.
 for f in "$(printf 'git\035push\035\035a b\037c\037')" "$(printf 'git\035push\035\035a b\037c')"; do
-  r="$(bash -c '. "$1"; ps__tool_field "$2" git push ""; printf "%s|%s|%s" "${#PS_RUN_ARGS[@]}" "${PS_RUN_ARGS[0]}" "${PS_RUN_ARGS[1]}"' _ "$LIB" "$f")"
+  # The tool and its subcommand are handed in: written out in the string, they are git's own
+  # words handed to a function no gate reads, and a run of this file by its path is refused.
+  r="$(bash -c '. "$1"; ps__tool_field "$2" "$3" "$4" ""; printf "%s|%s|%s" "${#PS_RUN_ARGS[@]}" "${PS_RUN_ARGS[0]}" "${PS_RUN_ARGS[1]}"' _ "$LIB" "$f" git push)"
   check "#2465 a field's arguments are read whole, with no empty last one (a field of ${#f} bytes)" \
     "$([ "$r" = "2|a b|c" ] && echo ok || echo "got [$r]")"
 done
@@ -2505,6 +2764,7 @@ git push origin $BRANCH:feat|unresolved $BRANCH
 git push origin "$(cat branch.txt)"|unresolved $(cat branch.txt)
 git push origin $(cat branch.txt)|unresolved $(cat branch.txt)
 git push origin $(cat branch.txt):feat|unresolved $(cat branch.txt)
+git push -n origin $(cat branch.txt)|unresolved $(cat branch.txt)
 git push origin $(echo other|unresolved $(echo other
 git push origin nosuch|unresolved nosuch
 git push origin tag nosuch|unresolved nosuch
@@ -2549,7 +2809,6 @@ git push --follow-tags origin feat
 git push origin "$(git branch --show-current)"
 git push -u origin $(git rev-parse --abbrev-ref HEAD)
 git push origin $(git branch --show-current)
-git push -n origin $(cat branch.txt)
 git push origin "$(git symbolic-ref --short HEAD)"
 git push origin --delete other
 git push -d origin other

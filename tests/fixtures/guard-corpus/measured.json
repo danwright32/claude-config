@@ -1,0 +1,36 @@
+{
+  "window": {
+    "from": "2026-11-17",
+    "to": "2026-12-17"
+  },
+  "found": {
+    "secret": 147,
+    "memory": 228,
+    "collision": 77,
+    "area": 6310
+  },
+  "in_set": {
+    "secret": 146,
+    "memory": 228,
+    "collision": 77,
+    "area": 100
+  },
+  "today": {
+    "secret": {
+      "reads": 38,
+      "pass": 37
+    },
+    "memory": {
+      "reads": 45,
+      "pass": 23
+    },
+    "collision": {
+      "reads": 0,
+      "pass": 0
+    },
+    "area": {
+      "reads": 0,
+      "pass": 0
+    }
+  }
+}

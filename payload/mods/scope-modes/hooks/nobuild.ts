@@ -1,4 +1,5 @@
 import type { ModKitCommand, ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { graphqlCall, graphqlWords, operations } from './mod-kit/apimerge.ts'
 import { clientRefusal, sqlRefusal } from './sql.ts'
 
 // No build (#616): what Claude may and may not do while it is on, as the spec agreed with Dan.
@@ -18,9 +19,36 @@ import { clientRefusal, sqlRefusal } from './sql.ts'
  * and its gh readings (#961): `gh`, `$.modkit.gh`'s reading of the words it runs gh with (ghWords),
  * and `mergeHelper`, `$.modkit.mergeHelper`'s reading of the `gh pr merge` the merge helper runs,
  * which mod-kit alone finds (#1251). Each is read once per command, beside the pipeline, and absent
- * where the command runs neither.
+ * where the command runs neither. `ghRepoSet` is the repository GH_REPO, written in front of a gh
+ * command, gives it (#4873), as `$.modkit.ghRepo` reads one: absent where none is written, null
+ * where one is and which repository it gives gh cannot be told (ghRepoWritten).
  */
-export type Cmd = ModKitCommand & { git?: { sub?: string; args: string[]; dir?: string }; gh?: ModKitGh; mergeHelper?: ModKitGh }
+export type Cmd = ModKitCommand & { git?: { sub?: string; args: string[]; dir?: string }; gh?: ModKitGh; mergeHelper?: ModKitGh; ghRepoSet?: string | null }
+
+/**
+ * The GH_REPO a command's own settings give it, as written, for the one reader of a repository to
+ * read: undefined where they give none, null where what reaches gh cannot be told. That is one
+ * written GH_REPO+=, an empty value (what a variable never filled in leaves), one the shell fills in as the command
+ * runs, and any setting on a command run behind a word other than rtk: the reader gives the
+ * settings and the words a command stands behind with no order between them, so behind env, sudo
+ * or a shell a setting that reaches gh and one that word takes away read alike.
+ */
+export const ghRepoWritten = (c: ModKitCommand): string | null | undefined => {
+  // GH_REPO+= adds to whatever GH_REPO holds in the session, which the command does not show.
+  if ((c.env ?? []).some(e => e.startsWith('GH_REPO+='))) return null
+  const set = (c.env ?? []).filter(e => e.startsWith('GH_REPO=')).pop()
+  if (set === undefined) return undefined
+  const value = set.slice('GH_REPO='.length)
+  if (!value || /[$`]/.test(value) || value.startsWith('~') || (c.behind ?? []).some(b => b !== 'rtk')) return null
+  return value
+}
+
+/**
+ * Whether GH_HOST+= stands among a command's own settings. It adds to whatever GH_HOST holds in the
+ * session, which the command does not show, and gh sends every call that names no host of its own
+ * to the host GH_HOST names, so where such a command reaches cannot be told.
+ */
+export const ghHostAdded = (c: ModKitCommand): boolean => (c.env ?? []).some(e => e.startsWith('GH_HOST+='))
 
 /** The words a command runs gh with, any npx or bunx before it (and a flag of theirs) taken off; undefined when it runs no gh. */
 export const ghWords = (words: readonly string[]): string[] | undefined => {
@@ -71,51 +99,6 @@ const gitRefusal = (g: { sub?: string; args: string[] }): boolean => {
   return false
 }
 
-// Every operation and fragment a GraphQL document defines, each with its top level fields (in a
-// mutation, the changes it makes) and whether it spreads a fragment there, whose fields this guard
-// cannot see. Every one is judged, never only the first (lessons review of #714): a query first
-// and a mutation after it is run by naming the mutation in operationName. Strings and comments are
-// skipped, so a brace inside an argument's text is not read as structure.
-type Operation = { kind: string; fields: string[]; spreads: boolean }
-export const operations = (doc: string): Operation[] => {
-  const out: Operation[] = []
-  let depth = 0
-  let parens = 0
-  let pending: string | undefined
-  let op: Operation | undefined
-  const ident = (i: number) => (/^[A-Za-z_][A-Za-z0-9_]*/.exec(doc.slice(i)) as RegExpExecArray)[0]
-  for (let i = 0; i < doc.length; i++) {
-    const c = doc[i] as string
-    if (c === '"') {
-      for (i++; i < doc.length && doc[i] !== '"'; i++) if (doc[i] === '\\') i++
-    } else if (c === '#') {
-      while (i < doc.length && doc[i] !== '\n') i++
-    } else if (c === '{') {
-      // A document's shorthand `{ ... }` is a query.
-      if (depth === 0) out.push((op = { kind: pending ?? 'query', fields: [], spreads: false }))
-      pending = undefined
-      depth++
-    } else if (c === '}') depth--
-    else if (c === '(') parens++
-    else if (c === ')') parens--
-    else if (c === '.' && doc.startsWith('...', i)) {
-      if (depth === 1 && op) op.spreads = true
-      i += 2
-      // The fragment's name, or `on Type`, belongs to the spread, never a field.
-      const after = /^\s*(?:on\s+)?[A-Za-z_][A-Za-z0-9_]*/.exec(doc.slice(i + 1))
-      if (after) i += after[0].length
-    } else if (c === '@' && /[A-Za-z_]/.test(doc[i + 1] ?? '')) {
-      i += ident(i + 1).length
-    } else if (/[A-Za-z_]/.test(c)) {
-      const word = ident(i)
-      i += word.length - 1
-      if (depth === 0 && parens === 0 && ['query', 'mutation', 'subscription', 'fragment'].includes(word)) pending = word
-      // An alias (`a: createIssue`) names the field after it.
-      else if (depth === 1 && parens === 0 && op && !/^\s*:/.test(doc.slice(i + 1))) op.fields.push(word)
-    }
-  }
-  return out
-}
 // Issue, milestone and label work is all allowed, through GraphQL too; a pull request is not.
 const ISSUE_WORK = (field: string) => /issue|label|milestone/i.test(field) && !/pullrequest/i.test(field)
 const graphqlRefusal = (query: string | null): string | undefined => {
@@ -153,7 +136,12 @@ const ghRefusal = (gh: ModKitGh | undefined): string | undefined => {
     if (!gh.api) return 'call the GitHub API in a way that could not be read'
     const { method, endpoint, query } = gh.api
     // GraphQL is always a POST, so a read is told from a change by the document it sends (#702).
-    if (endpoint === 'graphql') return graphqlRefusal(query)
+    const graphql = graphqlCall(gh.api)
+    if (graphql) {
+      const refusal = graphqlRefusal(query)
+      if (refusal) return graphqlWords(graphql, endpoint)(refusal)
+      if (graphql === 'sure') return undefined
+    }
     if (method === 'GET') return undefined
     // Issue, milestone and label work is all allowed, through the API too.
     if (endpoint && /(?:^|\/)(?:issues|milestones|labels)(?:\/|$|\?)/.test(endpoint) && !/\/pulls(?:\/|$)/.test(endpoint)) return undefined

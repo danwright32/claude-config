@@ -162,6 +162,19 @@ check "#1082 a listed first merge is still synced when a second follows" called_
 check "#1082 and the unlisted second merge asks for nothing" eval '[ "$(grep -c merges "$FAKE_API_LOG")" = 1 ]'
 rm -f "$FIXTURE/pr-acme_widget.json" "$FIXTURE/pr-studio-partner_website.json"
 
+# --- A merge behind a cd nothing can read is in no repository this can name (claude-config#5151) ---
+# The session stands in a listed checkout, whose dev must not be synced for a merge that ran in
+# some other folder.
+pr "$TP" MERGED main
+fire "$FIXTURE/tp" 'cd "$GONE_5151" && gh pr merge 7 --squash'
+check "#5151 a merge behind a cd to a variable syncs nothing in the session's repository" no_call
+check "#5151 and says the sync did not run" holds "$OUT" "was NOT merged into dev"
+check "#5151 saying why" holds "$OUT" "behind a cd that could not be read"
+fire "$FIXTURE/tp" "cd $FIXTURE/no-such-folder && gh pr merge 7 -R $TP --squash"
+check "#5151 control: a merge naming its listed repository behind a cd to a folder that is not there is still synced" called_merge
+fire "$FIXTURE/other" "cd $FIXTURE/tp && gh pr merge 7 --squash"
+check "#5151 control: a merge behind a cd that can be read is synced where it ran" called_merge
+
 # --- The list is this Mac's own file (claude-config#1568) ---
 # Control: the cases above synced because the repository is on this Mac's list, not for any other
 # reason. Taken off it, the same merge asks for nothing.

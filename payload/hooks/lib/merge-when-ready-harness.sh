@@ -6,10 +6,8 @@
 # test-merge-when-ready.sh held every check of the helper, 1,600 of them, until it ran past
 # run-all-tests.sh's 1,200 second wall limit on GitHub's runners on 2026-11-24 (exit 124), which
 # stopped the config sync between the two Macs: one piece held against a fixed deadline had grown to
-# most of it (L315). Its sections are now six suites, each dealt to a part by its own measured cost:
-# test-merge-when-ready.sh (the documentation checks and sections 1 to 10), -heads (11 to 21),
-# -turn (22 to 26b), -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep
-# mode, once section 34). Every suite runs the helper in the same world, so that world is here, once,
+# most of it (L315). Its checks are in the suites that source this file, each dealt to a part by its
+# own measured cost (claude-config#3572, #4519). Every suite runs the helper in the same world, so that world is here, once,
 # and no suite holds a copy of it (L613): a second copy of the fake gh would let them drift apart
 # until a check in one passed against a GitHub the others no longer described.
 #
@@ -151,6 +149,8 @@ case "$*" in
     if [ -e "$ST/merged" ]; then fail_read readback; else fail_read view; fi
     state=OPEN; [ -e "$ST/merged" ] && state=MERGED
     ms=CLEAN; [ "$(rd behind)" != 0 ] && ms=BEHIND
+    # merge-state holds another mergeStateStatus, as GitHub shows one its rules block (#4317).
+    [ -s "$ST/merge-state" ] && ms="$(rd merge-state)"
     # labels holds the pull request's labels as JSON, for the changelog record gate (#1178).
     lb="$(rd labels)"
     # cross holds true when the pull request's branch lives in a fork (claude-config#1337).
@@ -160,7 +160,11 @@ case "$*" in
     # base-ref names the branch the pull request is based on, main when unset (claude-config#3118).
     br="$(rd base-ref)"
     # review-decision holds what GitHub reads the pull request's reviews as (claude-config#3534):
-    # empty when unset, as GitHub answers where no rule asks for a review.
+    # empty when unset, as GitHub answers where no rule asks for a review. It is in an answer only
+    # when the --json list names reviewDecision, as gh prints it, and review-absent holds how many
+    # such answers still leave it out, one spent by each, as an answer missing it (claude-config#4868).
+    # review-next holds decisions, one per line, each spent by one such answer in place of
+    # review-decision, as a decision GitHub shows for a moment (claude-config#4868).
     # author holds who opened the pull request, as gh prints it (claude-config#3571): a person as
     # {id, is_bot: false, login, name} and a bot as {is_bot: true, login: "app/<name>"}, measured
     # with gh 2.89 on 2026-11-25 on two pull requests a person opened and one a bot opened. Unset,
@@ -171,10 +175,31 @@ case "$*" in
     case "$*" in *"--json "*author*) asked=true ;; esac
     # body holds the pull request's description, empty when unset: an announcement's post is read
     # from it by the changelog record gate (claude-config#3742).
-    jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$(rd review-decision)" \
-      --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" \
-      '{number:7,state:$s,headRefOid:$h,headRefName:"feat/x",baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",reviewDecision:$rv,url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
-       + (if $asked then {author:$au} else {} end)'
+    # head-ref names the pull request's branch, feat/x when unset (claude-config#4770).
+    # The merge commit and the time of the merge, in an answer whose --json list names mergeCommit
+    # (claude-config#4770), as gh 2.89 printed them on 2026-12-09 for a merged pull request
+    # ({"oid": <commit>} and a UTC time) and null for an open one. merge-commit holds the commit, a
+    # stand in when unset, and the word none makes GitHub answer null for a merged pull request.
+    mc="$(rd merge-commit)"; mcasked=false
+    case "$*" in *"--json "*mergeCommit*) mcasked=true ;; esac
+    rvasked=false; case "$*" in *"--json "*reviewDecision*) rvasked=true ;; esac
+    ra="$(rd review-absent)"
+    if [ "$rvasked" = true ] && [ "${ra:-0}" -gt 0 ]; then printf '%s' "$(( ra - 1 ))" > "$ST/review-absent"; rvasked=false; fi
+    rv="$(rd review-decision)"
+    if [ "$rvasked" = true ] && nx="$(pop review-next)"; then rv="$nx"; fi
+    # draft makes the pull request a draft (claude-config#5018). gh prints isDraft only when the
+    # --json list names it, so an answer that was not asked for it leaves it out.
+    dr=false; [ -e "$ST/draft" ] && dr=true
+    drasked=false; case "$*" in *"--json "*isDraft*) drasked=true ;; esac
+    jq -nc --arg h "$(rd head)" --arg s "$state" --arg ms "$ms" --argjson r "$(rd rollup)" --argjson l "${lb:-[]}" --argjson x "${cx:-false}" --arg fo "${fo:-acme}" --arg br "${br:-main}" --arg rv "$rv" \
+      --argjson au "$au" --argjson asked "$asked" --arg body "$(rd body)" --arg hr "$(rd head-ref)" \
+      --arg mc "${mc:-4444444444444444444444444444444444444444}" --argjson mcasked "$mcasked" --argjson rvasked "$rvasked" --argjson dr "$dr" --argjson drasked "$drasked" \
+      '{number:7,state:$s,headRefOid:$h,headRefName:(if $hr == "" then "feat/x" else $hr end),baseRefName:$br,isCrossRepository:$x,headRepositoryOwner:{login:$fo},headRepository:{name:"widget"},statusCheckRollup:$r,mergeStateStatus:$ms,mergeable:"MERGEABLE",url:"https://github.com/acme/widget/pull/7",labels:$l,body:$body}
+       + (if $asked then {author:$au} else {} end)
+       + (if $rvasked then {reviewDecision:$rv} else {} end)
+       + (if $drasked then {isDraft:$dr} else {} end)
+       + (if $mcasked then {mergeCommit: (if $s == "MERGED" and $mc != "none" then {oid: $mc} else null end),
+                            mergedAt: (if $s == "MERGED" then "2026-12-09T03:15:20Z" else null end)} else {} end)'
     ;;
   # A fork's branch, read from the fork (claude-config#1458): fork-tip, or the head when unset.
   "api repos/someone/widget/git/ref/heads/feat/x"*)
@@ -246,11 +271,32 @@ case "$*" in
     fi
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
     ;;
+  # The files the pull request changes (claude-config#4317): changed-files holds their names, one
+  # per line, none when unset, as one page of GitHub's answer.
+  "api repos/acme/widget/pulls/7/files"*)
+    fail_read pr-files
+    jq -Rnc '[inputs | select(. != "") | {filename: .}]' "$ST/changed-files" 2>/dev/null || echo '[]'
+    ;;
+  # One workflow's runs on a branch (claude-config#4777): wfruns-<workflow id> holds GitHub's answer,
+  # none when unset.
+  "api repos/acme/widget/actions/workflows/"*"/runs"*)
+    fail_read wfruns
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/workflows/([0-9]+)/runs.*#\1#p')"
+    if [ -s "$ST/wfruns-$id" ]; then cat "$ST/wfruns-$id"; else printf '%s\n' '{"total_count":0,"workflow_runs":[]}'; fi ;;
+  # The repository's workflows as GitHub lists them, with each one's state (claude-config#4317):
+  # wf-states holds GitHub's answer, none when unset.
+  "api repos/acme/widget/actions/workflows"*)
+    fail_read wf-states
+    if [ -s "$ST/wf-states" ]; then cat "$ST/wf-states"; else echo '{"total_count":0,"workflows":[]}'; fi
+    ;;
   # One stacked pull request read on its own (claude-config#2431): based on feat/x while stacked
   # lists it, and on main once it has been moved.
   "api repos/acme/widget/pulls/"*)
     fail_read pull
     n="$(printf '%s\n' "$*" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
+    # A pull request a case wrote out in full is answered as written: merged or not, its merge
+    # commit and its description, which the night's record of deploys reads (claude-config#4920).
+    [ -s "$ST/pull-$n.json" ] && { cat "$ST/pull-$n.json"; exit 0; }
     b=main; grep -qx "$n" "$ST/stacked" 2>/dev/null && b=feat/x
     printf '{"number":%s,"base":{"ref":"%s"}}\n' "$n" "$b"
     ;;
@@ -310,8 +356,14 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/jobs"*)
     fail_read jobs
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/jobs.*#\1#p')"
-    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714).
-    if [ -s "$ST/jobsjson-$id" ]; then cat "$ST/jobsjson-$id"; exit 0; fi
+    # jobsjson-<id> holds GitHub's whole answer, a recorded one, for the runner queue (#2714). Cut to
+    # the page asked for (per_page), as GitHub answers, so a run with more jobs than one page holds is
+    # read as the helper really reads it (#4355).
+    if [ -s "$ST/jobsjson-$id" ]; then
+      pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+      [ -n "$pp" ] && jq -c --argjson n "$pp" '.jobs |= .[0:$n]' "$ST/jobsjson-$id" 2>/dev/null || cat "$ST/jobsjson-$id"
+      exit 0
+    fi
     n="$(rd "jobs-$id")"
     printf '{"total_count":%s,"jobs":[]}\n' "${n:-1}"
     ;;
@@ -327,7 +379,11 @@ case "$*" in
   "api repos/acme/widget/actions/runs/"*"/artifacts"*)
     fail_read runartifacts
     id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+)/artifacts.*#\1#p')"
-    if [ -s "$ST/artifactsjson-$id" ]; then cat "$ST/artifactsjson-$id"; else printf '%s\n' '{"total_count":0,"artifacts":[]}'; fi
+    # Cut to the page asked for (per_page), as GitHub answers (#4355).
+    pp="$(printf '%s\n' "$*" | sed -nE 's/.*[?&]per_page=([0-9]+).*/\1/p')"
+    if [ ! -s "$ST/artifactsjson-$id" ]; then printf '%s\n' '{"total_count":0,"artifacts":[]}'
+    elif [ -n "$pp" ] && jq -c --argjson n "$pp" '.artifacts |= .[0:$n]' "$ST/artifactsjson-$id" 2>/dev/null; then :
+    else cat "$ST/artifactsjson-$id"; fi
     ;;
   # The annotations of one check run (claude-config#3312): annotations-<id> holds GitHub's answer,
   # none when unset, and annotations-fails makes a read fail.
@@ -335,6 +391,64 @@ case "$*" in
     fail_read annotations
     id="$(printf '%s\n' "$*" | sed -nE 's#.*check-runs/([0-9]+)/annotations.*#\1#p')"
     if [ -s "$ST/annotations-$id" ]; then cat "$ST/annotations-$id"; else echo '[]'; fi
+    ;;
+  # The head's workflows folder and its files (claude-config#4317): wf is a folder holding each
+  # workflow file by name, and with none the folder is not there, a 404 as GitHub answers. A file is
+  # answered raw, as the raw media type asks. wf-list and wf-file name the reads to make fail.
+  "api repos/acme/widget/contents/.github/workflows?"*)
+    fail_read wf-list
+    [ -d "$ST/wf" ] || { printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    ls "$ST/wf" | jq -Rnc '[inputs | {name: ., path: (".github/workflows/" + .), type: "file"}]'
+    ;;
+  "api repos/acme/widget/contents/.github/workflows/"*)
+    fail_read wf-file
+    f="$(printf '%s\n' "$*" | sed -nE 's#.*contents/\.github/workflows/([^? ]+).*#\1#p')"
+    [ -f "$ST/wf/$f" ] && { cat "$ST/wf/$f"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1
+    ;;
+  # The merge line's switch (claude-config#4770): switch holds the file as the raw media type gives
+  # it, and with none GitHub answers 404, as it does for every repository never switched on.
+  # switch-fails and switch-down make the read fail, and switch-asked records which account asked.
+  # With switch-hangs GitHub never answers (claude-config#4839): the call writes its pid to
+  # switch-hung-pid and waits on switch-hangs itself, a pipe the suite made with fifo_gate_make
+  # (lib/fifo-gate.sh) that nothing writes to, until whatever bounds the call stops it.
+  "api repos/acme/widget/contents/.claude/merge-ahead.json"*)
+    who >> "$ST/switch-asked"; echo >> "$ST/switch-asked"
+    if [ -e "$ST/switch-hangs" ]; then
+      printf '%s\n' "$$" > "$ST/switch-hung-pid"
+      read -r _ < "$ST/switch-hangs"
+    fi
+    fail_read switch
+    [ -e "$ST/switch" ] && { cat "$ST/switch"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # Whether the repository opens its pull requests as drafts that wait for their turn
+  # (claude-config#5018, lib/drafts_until_turn.py): dut holds the file as the raw media type gives
+  # it, and with none GitHub answers 404. dut-fails and dut-down make the read fail.
+  "api repos/acme/widget/contents/.claude/drafts-until-turn.json"*)
+    fail_read dut
+    [ -s "$ST/dut-noise" ] && cat "$ST/dut-noise" >&2
+    [ -e "$ST/dut" ] && { cat "$ST/dut"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'
+    echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  # Marking the pull request ready for review (claude-config#5018): it is no longer a draft, and the
+  # run that a draft skipped starts, as GitHub starts one on ready_for_review: rollup-after-ready and
+  # runs-after-ready, when set, are what the checks and the runs then show. ready-fails and
+  # ready-down make it fail, and ready-unseen accepts it while GitHub goes on showing a draft.
+  "pr ready"*)
+    fail_read ready
+    printf '%s\n' "$(rd clock)" >> "$ST/ready-times"
+    [ -e "$ST/ready-unseen" ] && exit 0
+    rm -f "$ST/draft"
+    [ -e "$ST/rollup-after-ready" ] && cp "$ST/rollup-after-ready" "$ST/rollup"
+    [ -e "$ST/runs-after-ready" ] && cp "$ST/runs-after-ready" "$ST/runs"
+    printf '%s\n' 'Pull request acme/widget#7 is marked as "ready for review"'
+    ;;
+  # The branches under merge-line/ (claude-config#4770): line-refs holds GitHub's answer, none when
+  # unset, and line-refs-fails and line-refs-down make the read fail.
+  "api repos/acme/widget/git/matching-refs/heads/merge-line/"*)
+    fail_read line-refs
+    if [ -s "$ST/line-refs" ]; then cat "$ST/line-refs"; else echo '[]'; fi
     ;;
   # Whether the head's tree holds the tool that says what the checks did not test (claude-config#3312):
   # has-untested-tool makes it there, and otherwise GitHub answers 404, as it does for any repository
@@ -358,6 +472,13 @@ case "$*" in
     fail_read rerun
     if [ -s "$ST/on-rerun" ]; then s="$(cat "$ST/on-rerun")"; : > "$ST/on-rerun"; eval "$s"; fi
     ;;
+  # One workflow run read on its own (claude-config#4777): runjson-<id> holds GitHub's answer, and
+  # with none it is GitHub's 404 for a run it does not have.
+  "api repos/acme/widget/actions/runs/"[0-9]*)
+    fail_read run
+    id="$(printf '%s\n' "$*" | sed -nE 's#.*actions/runs/([0-9]+).*#\1#p')"
+    [ -s "$ST/runjson-$id" ] && { cat "$ST/runjson-$id"; exit 0; }
+    printf '%s\n' '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   # The repository's runs created in a window, read to count the jobs running while one waited for a
   # runner (claude-config#2714): pool-runs holds GitHub's answer.
   "api repos/acme/widget/actions/runs?created="*)
@@ -396,8 +517,13 @@ case "$*" in
     fi
     nh="$(head -1 "$ST/next-heads")"; tail -n +2 "$ST/next-heads" > "$ST/next-heads.tmp"; mv "$ST/next-heads.tmp" "$ST/next-heads"
     printf '%s' "$nh" > "$ST/head"; printf '0' > "$ST/behind"; cat "$ST/rollup-after-update" > "$ST/rollup"
+    # on-update: a step run once when an update is made, as GitHub dropping the approvals it had
+    # (claude-config#4868).
+    if [ -s "$ST/on-update" ]; then s="$(cat "$ST/on-update")"; : > "$ST/on-update"; eval "$s"; fi
     ;;
   "pr merge"*)
+    # on-merge: a step run once when the merge is asked for, to read this Mac's state at that moment.
+    if [ -s "$ST/on-merge" ]; then s="$(cat "$ST/on-merge")"; : > "$ST/on-merge"; eval "$s"; fi
     # gh refuses a merge naming no method when nothing can ask which (claude-config#1476).
     case " $* " in *" --squash "*|*" -s "*|*" --merge "*|*" -m "*|*" --rebase "*|*" -r "*) ;;
       *) echo "--merge, --rebase, or --squash required when not running interactively" >&2; exit 1 ;;
@@ -447,6 +573,22 @@ case "$*" in
     # A merge that landed with nothing to complain about exits 0, as gh does. Without this the test
     # above was the script's last command, so every merge exited 1 (claude-config#2687).
     exit 0
+    ;;
+  # What reported on a merge commit (claude-config#4920): its check runs and its statuses, each as a
+  # case wrote it, or nothing having reported where it wrote none.
+  "api repos/acme/widget/commits/"*"/check-runs"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-check-runs" ]; then cat "$ST/commit-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
+    ;;
+  "api repos/acme/widget/commits/"*"/status"*)
+    fail_read commit-checks
+    if [ -s "$ST/commit-status" ]; then cat "$ST/commit-status"; else printf '{"state":"pending","total_count":0,"statuses":[]}\n'; fi
+    ;;
+  # The checks of one workflow run, read beside a skipped deploy check (claude-config#4920): as a
+  # case wrote them, or a run listing none where it wrote none.
+  "api repos/acme/widget/check-suites/"*"/check-runs"*)
+    fail_read suite-checks
+    if [ -s "$ST/suite-check-runs" ]; then cat "$ST/suite-check-runs"; else printf '{"total_count":0,"check_runs":[]}\n'; fi
     ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 3 ;;
 esac
@@ -503,6 +645,23 @@ export MWR_TURN_DIR="$WORKDIR/turns"
 # And the phase each run publishes for tools/load-window.sh (claude-config#1676), so a run here is
 # never read as one of this Mac's helpers.
 export MWR_PHASE_DIR="$WORKDIR/phases"
+# And the timing record each run appends at its end (claude-config#4769), so no case writes to this
+# Mac's own record of merge timings, emptied by fresh() like the turn.
+export MWR_TIMINGS_DIR="$WORKDIR/timings"
+# And the record of passes past a red the pull request did not cause (claude-config#4777), emptied by
+# fresh() too, so no case reads or spends this Mac's own.
+export MWR_UNTOUCHED_DIR="$WORKDIR/untouched"
+# And the merge line's state (claude-config#4770): its breaker, its record of switch reads and the
+# merged ledger, emptied by fresh() too, so no case reads this Mac's own OFF file or breaker. What the
+# helper notes in the issue spool goes to a spool of this world's own, emptied the same way.
+export MWR_LINE_DIR="$WORKDIR/line"
+export CLAUDE_ISSUE_SPOOL_DIR="$WORKDIR/spool"
+export MWR_SHARED_TURN_DIR="$WORKDIR/shared-turns"
+export SHARED_TURN_HOST=test-mac
+# The bound on one run of the line's script is on the real clock, which the injected one does not
+# move, so it is set past anything a loaded machine takes to start a script: no case is decided by
+# how fast this one is. The case about the bound itself sets its own.
+export MWR_LINE_TIMEOUT_SECONDS=600
 # And the record of refused sign ins (claude-config#1626), so the refusals this suite fakes are never
 # counted as this Mac's, on the suite's own clock.
 export MT_SIGNIN_LEDGER_DIR="$WORKDIR/gh-signin"
@@ -531,11 +690,9 @@ export MWR_WORK_NAMES_GATE="$STUBS/work-names-gate.sh"
 # as it does inside a full run.
 export HOOK_TESTS_RUNNING=1
 
-# --- git with no network and no Mac's own settings ------------------------------------------------
-# A conflicted update is now merged locally when only README.md's mods table rows conflict
-# (claude-config#1867), and that fetches from the checkout's origin. Every GitHub address is pointed
-# at a folder that does not exist, so a section that reaches it fails at once rather than going to
-# the network, and section 27 points acme/widget at a local bare repository of its own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH GIT_NAMESPACE GIT_CONFIG_PARAMETERS \
+  GIT_CONFIG_COUNT
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL="$WORKDIR/gitconfig"
 printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n[url "%s/offline/"]\n\tinsteadOf = https://github.com/\n' "$WORKDIR" > "$GIT_CONFIG_GLOBAL"
@@ -544,18 +701,81 @@ printf '[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n
 REPO="$(cd "$WORKDIR" && pwd -P)/widget"
 git init -q "$REPO"
 git -C "$REPO" remote add origin https://github.com/acme/widget.git
+git init -q --bare "$WORKDIR/offline/acme/widget.git"
 
 fresh(){ # fresh <head> <behind> <rollup>
-  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR"; mkdir -p "$ST"
+  rm -rf "$ST" "$GH_POLL_STATE_DIR" "$MWR_TURN_DIR" "$AI_REVIEW_STATE_DIR" "$MWR_PHASE_DIR" "$MWR_TIMINGS_DIR" "$MWR_UNTOUCHED_DIR" "$MWR_LINE_DIR" "$CLAUDE_ISSUE_SPOOL_DIR" "$MWR_SHARED_TURN_DIR" "$WORKDIR/offline/acme/widget.git/refs/merge-turn"; mkdir -p "$ST"
   printf '%s' "$1" > "$ST/head"; printf '%s' "$2" > "$ST/behind"; printf '%s' "$3" > "$ST/rollup"
   printf '%s' "$PENDING" > "$ST/rollup-after-update"
   : > "$ST/next-heads"; : > "$ST/on-sleep"; : > "$ST/stacked"
   printf '1000000' > "$ST/clock"; printf 'm0' > "$ST/main-tip"
 }
-run(){ (cd "$REPO" && bash "$HELPER" "$@" 2>&1); }
+run(){ (cd "$REPO" && mwr_helper "$@" 2>&1); }
+# mwr_helper <arguments>: bash "$HELPER" <arguments>, as every run of the helper a suite makes is
+# started, so each is in the record below; a suite's own way of running it (another checkout, other
+# settings) calls this in place of bash "$HELPER".
+mwr_helper(){ (
+  bash "$HELPER" "$@"; mwr_rc=$?
+  [ -z "${MWR_RUN_COSTS:-}" ] || mwr_run_cost
+  exit "$mwr_rc"
+) }
+# What each helper run costs, by section (claude-config#4519). With MWR_RUN_COSTS naming a file,
+# mwr_helper appends one line a run: the suite, the line of it the run was asked from (the outermost call, so a
+# run made inside a suite's own function is placed where that function was called), the section
+# that line is in ("head" before the first), and the CPU milliseconds the helper and everything it
+# started took, user then system. Read through the shell's own times, taken before anything else
+# is started, so nothing but the helper run is in them.
+mwr_run_cost(){
+  local tf="$WORKDIR/times.$RANDOM$RANDOM" n=${#FUNCNAME[@]} u s um us file line sec
+  times > "$tf"
+  { read -r _; read -r u s; } < "$tf"; rm -f "$tf"
+  ms_of(){ local m="${1%%m*}" x="${1#*m}"; x="${x%s}"; printf '%s' $(( m * 60000 + 10#${x/./} )); }
+  um="$(ms_of "$u")"; us="$(ms_of "$s")"
+  file="${BASH_SOURCE[$((n - 1))]}"; line="${BASH_LINENO[$((n - 2))]}"
+  sec="$(awk -v n="$line" 'NR > n { exit } /^# [0-9]+[a-z]*\. / { s = $2 } END { sub(/\.$/, "", s); print (s == "" ? "head" : s) }' "$file")"
+  printf '%s %s %s %s %s\n' "${file##*/}" "$line" "$sec" "$um" "$us" >> "$MWR_RUN_COSTS"
+}
+# How many shells and programs one helper run starts (claude-config#4519): process starts are most
+# of what a run costs, and unlike seconds they are the same on a busy Mac as on a quiet one.
+# mwr_starts <helper arguments> runs the helper once from the checkout, as run does, and prints
+# "<shells> <programs>": the shells it forked, counted by merge-when-ready-fixtures/count-starts.sh
+# (read through BASH_ENV), and the programs it started, counted by a shim for every program on the
+# PATH, put first on it. A program a shim starts runs with the count off, so what the fake gh or a
+# stub gate starts is theirs, not the helper's. The run's output is left in $ST/starts-out, its
+# exit in $ST/starts-rc and every counted line in $WORKDIR/starts.log. MWR_STARTS_PROFILE=1 adds a
+# line for every command, with its file and line, to lay each start against the code that made it.
+# mwr_starts_of <script> <arguments> counts another script the same way, for the counter's control.
+mwr_starts(){ mwr_starts_of "$HELPER" "$@"; }
+mwr_starts_of(){
+  local script="$1" shims="$WORKDIR/starts-shims" log="$WORKDIR/starts.log" sh; shift
+  [ -d "$shims" ] || mwr_starts_shims "$shims" || return 1
+  # The helper's own shell is started by its path: through the shim, the shim's shell would read
+  # BASH_ENV in its place.
+  sh="$(command -v bash)" || return 1
+  : > "$log"
+  ( cd "$REPO" && PATH="$shims:$PATH" MWR_STARTS_LOG="$log" BASH_ENV="$DIR/merge-when-ready-fixtures/count-starts.sh" \
+      "$sh" "$script" "$@" > "$ST/starts-out" 2>&1; printf '%s' "$?" > "$ST/starts-rc" )
+  printf '%s %s\n' "$(grep -c '^S' "$log")" "$(grep -c '^P' "$log")"
+}
+mwr_starts_shims(){ # mwr_starts_shims <folder>: a counting shim for each program the PATH finds first
+  local d f n IFS=:
+  mkdir -p "$1" || return 1
+  for d in $PATH; do
+    for f in "$d"/*; do
+      n="${f##*/}"
+      { [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$1/$n" ]; } || continue
+      printf '#!/bin/bash\n[ -n "${MWR_STARTS_OFF:-}" ] || printf '\''P %%s\\n'\'' %q >> "$MWR_STARTS_LOG"\nexport MWR_STARTS_OFF=1\nexec %q "$@"\n' "$n" "$f" > "$1/$n" || return 1
+    done
+  done
+  chmod +x "$1"/* || return 1
+}
 # What Claude Code does before a Bash call runs: the REAL lessons review gate reads the command as
-# typed (claude-config#1673). Prints what it said; exits as it did.
-present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | bash "$DIR/pr-review-gate.sh" 2>&1; }
+# typed (claude-config#1673). Prints what it said; exits as it did. The gate reads the script file a
+# command runs, and a session names the helper as ~/.claude/hooks/lib, so the gate is given a home
+# whose hooks are the ones under test: this machine's own home may hold another copy, or none.
+GATE_HOME="$WORKDIR/gate-home"
+mkdir -p "$GATE_HOME/.claude" && ln -s "$DIR" "$GATE_HOME/.claude/hooks"
+present(){ jq -nc --arg c "$1" --arg d "$REPO" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' | HOME="$GATE_HOME" bash "$DIR/pr-review-gate.sh" 2>&1; }
 count(){ if [ -f "$ST/$1" ]; then grep -c -- "$2" "$ST/$1"; else echo 0; fi; }
 
 # GitHub's own words for two answers several suites give the helper: its "Something went wrong" to a
@@ -610,15 +830,37 @@ turn_open "\$1" && turn_join "\$2" "\$(cat "\$ST/clock")"
 EOS
 chmod +x "$BIN/take-turn"
 # leave <pr>: the step that ends that pull request's place in line, whichever ticket it has.
-leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head"; done' "$1"; }
+leave(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do grep -qx "pr %s" "$f" && rm -f "$f" "$f.head" "$f.updated"; done' "$1"; }
+# hint <pr> <head>: the step by which that pull request's run, holding the turn, says the head it has
+# brought up to date with main (lib/merge-turn.sh's turn_hint_write, claude-config#4772).
+hint(){ printf 'for f in "$MWR_TURN_DIR"/acme/widget/[0-9]*; do case "${f##*/}" in *.*) continue ;; esac; grep -qx "pr %s" "$f" && echo %s > "$f.updated"; done' "$1" "$2"; }
 # An installed copy of the helper, whose installed scripts are stand ins, and fake_in, which runs a
 # command outside a test run with every setting naming a decoy (sections 10 and 20).
 FAKE_HOOKS="$WORKDIR/installed-hooks"
 mkdir -p "$FAKE_HOOKS"
-cp -R "$DIR/lib" "$FAKE_HOOKS/lib"
+# -L: run from a folder of links, "$DIR/lib" is a link, and BSD cp -R copies the link itself, so the
+# stand ins below were written into the real lib (claude-config#5173).
+cp -RL "$DIR/lib" "$FAKE_HOOKS/lib"
 FAKE_HELPER="$FAKE_HOOKS/lib/merge-when-ready.sh"
+FAKE_HOOKS_REAL="$(cd "$FAKE_HOOKS" && pwd -P)"
 installed(){ # installed <path inside the fake hooks folder> <the script it hands to>
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s" >> "$ST/installed-asked"\nexec bash "%s" "$@"\n' "$1" "$2" > "$FAKE_HOOKS/$1"
+  # A stand in is written only where its path resolves inside this copy: through a link it would
+  # overwrite whatever the link points at, which is the real checkout's file (claude-config#5173).
+  local at="$FAKE_HOOKS/$1" parent
+  # Empty, the test below would accept every absolute path.
+  if [ -z "$FAKE_HOOKS_REAL" ] || [ ! -d "$FAKE_HOOKS_REAL" ]; then
+    echo "merge-when-ready-harness: refusing to write the stand in $at: could not read where the installed copy $FAKE_HOOKS is, so whether the stand in stays inside it cannot be told" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 2
+  fi
+  parent="$(cd "${at%/*}" 2>/dev/null && pwd -P)"
+  case "$parent/" in "$FAKE_HOOKS_REAL"/*) ;; *) parent="" ;; esac
+  if [ -z "$parent" ] || [ -L "$at" ]; then
+    echo "merge-when-ready-harness: refusing to write the stand in $at: it resolves outside the installed copy $FAKE_HOOKS_REAL, so it would overwrite a real file" >&2
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 2
+  fi
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s" >> "$ST/installed-asked"\nexec bash "%s" "$@"\n' "$1" "$2" > "$at"
 }
 installed block-red-merge.sh "$STUBS/red-gate.sh"
 installed pr-review-gate.sh "$STUBS/review-gate.sh"
@@ -654,5 +896,11 @@ fake_in(){
     MWR_DESIGN_GATE="$DECOY" MWR_VERIFY_GATE="$DECOY" MWR_CLOSING_GATE="$DECOY" MWR_WORK_NAMES_GATE="$DECOY" \
     MWR_REVIEW_LIB="$DECOY" MWR_WORKTREE_CHECK="$DECOY" MWR_SLEEP="$DECOY_SLEEP" MWR_NOW="$DECOY_NOW" \
     MWR_LESSONS_GATE="$DECOY" PATH="$CLOCKBIN:$PATH" "$@" 2>&1)
+}
+# The checks gate's words for a head with no checks, and the head's one tests run (sections 9b and 9c).
+NO_CHECKS='PR has NO checks at all.'
+fs_runs(){ # fs_runs <id> <status> <conclusion> <attempt>: the head's one tests run
+  jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --argjson a "$4" \
+    '{total_count:1,workflow_runs:[{id:$id,name:"tests",status:$s,conclusion:(if $c == "" then null else $c end),run_attempt:$a}]}'
 }
 }

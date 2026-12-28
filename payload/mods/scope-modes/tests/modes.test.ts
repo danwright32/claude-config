@@ -11,8 +11,22 @@ const MODES = Object.keys(MODE_DEF) as Mode[]
 // from the one definition the mode's own note is built from (L41).
 describe('the acknowledgement of a mode switch (#1055)', () => {
   // #1086, Dan 2026-10-12: sleep and wake get the same acknowledgement as the other modes.
-  test('every mode scope-modes switches has a definition: the scope modes, both places, sleep and waking', () => {
-    expect([...MODES].sort()).toEqual(['NO BUILD', 'WINDING DOWN', 'away', 'home', 'sleep', 'wake'])
+  test('every mode scope-modes switches has a definition: the scope modes, both places, sleep, waking, and one session waking alone', () => {
+    expect([...MODES].sort()).toEqual(['NO BUILD', 'WINDING DOWN', 'away', 'home', 'sleep', 'wake', 'wake-here'])
+  })
+
+  // #4613: Dan never reads the night's report, so no mode tells him of one.
+  test('no mode says anything is kept for a report Dan opens', () => {
+    for (const mode of MODES) expect(`${MODE_DEF[mode].will} ${MODE_DEF[mode].willNot}`).not.toMatch(/report/i)
+  })
+
+  // #4437: one session out of the night is no end of sleep mode, so its acknowledgement never says
+  // sleep mode is off, and says how the night still ends.
+  test('one session waking alone opens with that session being out, never with sleep mode being off', () => {
+    expect(ackOn('wake-here')).toBe(`${ACK_LEAD} "This session is out of sleep mode. ${modeDoes('wake-here')}"`)
+    expect(ackOn('wake-here')).not.toContain('Sleep mode is off')
+    expect(modeDoes('wake-here')).toContain('while every other session on this Mac sleeps on')
+    expect(modeDoes('wake-here')).toContain('Sleep mode itself still ends at noon ET, and /wake or "I\'m up" ends it sooner for every session.')
   })
 
   test("names the mode, then says what it will and will not do, in its definition's own words", () => {

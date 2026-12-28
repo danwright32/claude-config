@@ -6,6 +6,9 @@
 # its own git commands, rather than stubbing git. A stub would only ever confirm
 # this file's guess at what git prints (LESSONS.md L52).
 
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run (lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -1184,6 +1187,21 @@ git -C "$M" update-ref -d refs/remotes/origin/main >/dev/null 2>&1
 out=$(run_hook "git push" "$M")
 assert_contains "#3054 with no default branch known main's line is scanned as before" 'L5' "$out"
 assert_contains "#3054 and the advice says why the merge was not set apart" "could not be told from the branch's" "$out"
+
+# A git that cannot name the top of the repository: the advisory says it did not run. Passing over
+# the push with nothing said reads the same as a push with nothing to advise on (#4050).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/test_push_hook_git.sh"
+topless_git "$WORK/topless-git"
+R=$(make_repo topless 'try {
+  await send()
+} catch (e) {
+  return []
+}' src/send.ts)
+out=$(run_hook "git push" "$R")
+assert_contains "#4050 control: with the real git the push is advised on" 'L11' "$out"
+out=$(run_hook "git push" "$R" PATH="$WORK/topless-git:$PATH")
+assert_contains "#4050 a top git cannot name is said, never passed over in silence" 'could not find the top of the repository' "$out"
+assert_absent "#4050 and no advice is given on a push that was not read" 'L11' "$out"
 
 echo "passed: $PASS, failed: $FAIL"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$PASS" "$FAIL"

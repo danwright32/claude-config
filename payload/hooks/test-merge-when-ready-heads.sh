@@ -7,12 +7,12 @@
 #
 # test-merge-when-ready.sh ran past run-all-tests.sh's 1,200 second wall limit on GitHub's runners
 # on 2026-11-24 (exit 124), which stopped the config sync between the two Macs: one piece held
-# against a fixed deadline had grown to most of it (L315). Its sections are now six suites, each
-# dealt to a part by its own measured cost (claude-config#3572): test-merge-when-ready.sh (its
-# documentation checks and sections 1 to 10), -heads (11 to 21), -turn (22 to 26b), -line (27 to
-# 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is as it was,
-# and each section keeps its number, so "section N" in a comment names the section of that number
-# in whichever of the six holds it.
+# against a fixed deadline had grown to most of it (L315). Its sections are now seven suites, each
+# dealt to a part by its own measured cost (claude-config#3572, #4519): test-merge-when-ready.sh (its
+# documentation checks and sections 1 to 9b), -ci (9c to 10), -heads (11 to 21), -turn (22 to 26b),
+# -line (27 to 30), -untested (31 to 33) and -bypass (the bypass merge and sleep mode). Every check is
+# as it was, and each section keeps its number, so "section N" in a comment names the section of that
+# number in whichever of the seven holds it.
 #
 # The world they run in (the fake gh, the injected clock and sleep, the stub gates and review
 # checker, the checkout, the counters and the result line) is lib/merge-when-ready-harness.sh, the
@@ -704,6 +704,10 @@ check "#1476 default: at two minutes" "[2m 00s] Head ${OLD:0:7}: waiting" "$(gre
 #     that landed into a failure.
 # =================================================================================================
 G(){ git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+# The check reads where each open session is working (#4516): from an empty registry of its own, so
+# no session on this Mac is read and none is open here.
+export CLAUDE_SESSION_REGISTRY_DIR="$WORKDIR/sessions" CLAUDE_PROJECTS_DIR="$WORKDIR/projects"
+mkdir -p "$CLAUDE_SESSION_REGISTRY_DIR" "$CLAUDE_PROJECTS_DIR"
 WREPO="$(cd "$WORKDIR" && pwd -P)/wtrepo"
 G init -q -b main "$WREPO"
 G -C "$WREPO" remote add origin https://github.com/acme/widget.git
@@ -717,7 +721,7 @@ wt_fresh(){ # a fresh state, and a fresh agent worktree on feat/x whose head the
   G -C "$WREPO" worktree add -q -b feat/x "$AGENT" >/dev/null 2>&1
   printf 'feat/x\t%s\t7\n' "$(G -C "$AGENT" rev-parse HEAD)" > "$ST/merged-list"
 }
-wrun(){ (cd "$WREPO" && bash "$HELPER" "$@" 2>&1); }
+wrun(){ (cd "$WREPO" && mwr_helper "$@" 2>&1); }
 there(){ [ -d "$AGENT" ] && echo yes || echo no; }
 CAN_SEE_USE=0
 { command -v lsof >/dev/null 2>&1 || [ -d /proc/self/cwd ]; } && CAN_SEE_USE=1
@@ -786,13 +790,13 @@ fi
 # The caller's own folder: an agent merging from inside its worktree keeps it, and says the sweep
 # will take it, rather than deleting the floor under itself.
 wt_fresh
-out="$(cd "$AGENT" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$AGENT" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a merge run from inside the worktree succeeds" "0" "$rc"
 check_eq "#1521 the caller's own worktree is never removed" "yes" "$(there)"
 check "#1521 saying it is the folder the merge was run from, left to the sweep" "is the folder this merge was run from" "$out"
 check "#1521 and naming the sweep that takes it later" "stale worktree sweep" "$out"
 mkdir -p "$AGENT/sub"
-out="$(cd "$AGENT/sub" && bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$AGENT/sub" && mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 so is one run from a folder inside it" "yes" "$(there)"
 rmdir "$AGENT/sub"
 
@@ -805,12 +809,12 @@ check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 check "#1521 saying it could not be judged" "could not read the merged pull requests" "$out"
 wt_fresh
 printf '#!/usr/bin/env bash\necho "line 3: syntax error" >&2\nexit 3\n' > "$WORKDIR/broken-check.sh"
-out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/broken-check.sh" bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/broken-check.sh" mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a check that breaks still leaves the merge at exit 0" "0" "$rc"
 check "#1521 and says the check broke, with what it said" "syntax error" "$out"
 check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 wt_fresh
-out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/not-there.sh" bash "$HELPER" 7 --squash 2>&1)"; rc=$?
+out="$(cd "$WREPO" && MWR_WORKTREE_CHECK="$WORKDIR/not-there.sh" mwr_helper 7 --squash 2>&1)"; rc=$?
 check_eq "#1521 a check that is missing still leaves the merge at exit 0" "0" "$rc"
 check_eq "#1521 and the worktree is kept" "yes" "$(there)"
 # Outside a test run the worktree check named in the environment is never run (claude-config#2317):

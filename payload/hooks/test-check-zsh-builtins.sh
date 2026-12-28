@@ -39,7 +39,10 @@ command -v python3 >/dev/null 2>&1 || { echo "test-check-zsh-builtins: python3 i
 # (shadowed for log, tied_assignment for #2347) made to never fire.
 LOOSE="$WORKDIR/loose"; mkdir -p "$LOOSE/lib"
 cp "$HOOK" "$DIR/zsh_builtin_gate.py" "$LOOSE/"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LOOSE/lib" push-scope.sh shell-words.py || bad "#2147 the hook helpers could not be installed into $LOOSE/lib"
+# lib/unsure-reading.py and lib/db-write-calls.py are loaded by their paths for the judge's second
+# reading (claude-config#3472), so each is named: without them the judge cannot ask, and hands every
+# command to the crude reading, which no loosened predicate reaches.
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$LOOSE/lib" push-scope.sh shell-words.py unsure-reading.py db-write-calls.py || bad "#2147 the hook helpers could not be installed into $LOOSE/lib"
 # Both predicates are loosened, each checked to have been found, since one that matched nothing would
 # leave its half of the looser runs proving nothing (L100).
 loosened="$(python3 - "$LOOSE/zsh_builtin_gate.py" <<'PY'
@@ -88,6 +91,23 @@ refused "piped to wc, the control that exposed it" "log show --last 2m | wc -l" 
 refused "errors hidden and piped to tail" "log show --last 1m 2>/dev/null | tail -5" "/usr/bin/log show"
 refused "after cd &&" "cd /tmp && log show --last 1m" "/usr/bin/log show"
 refused "after a semicolon" "true; log show" "/usr/bin/log show"
+# A pair of braces both shells expand makes the word log in a command that holds it nowhere
+# (claude-config#5178): they run the first of these as log log show --last 1m.
+refused "#5178 log made by a pair of braces" "lo{g,g} show --last 1m" "/usr/bin/log log"
+refused "#5178 control: the command that pair makes, typed plain" "log log show --last 1m" "/usr/bin/log log"
+allowed "#5178 control: a pair that makes no builtin" "ls src/{a,b}"
+# The same calls where lib/brace-pair.sh is gone, and where it was cut short above its code and
+# so defines nothing: the load line's stand in answers, and the gate decides as it does with the
+# library. A copy that could not be made is removed, so its rows fail.
+. "$DIR/lib/hooks-without.sh"
+KEPT_HOOK="$HOOK"
+for bp_how in gone cut; do
+  hooks_without "$WORKDIR/bp-$bp_how" brace-pair.sh "$bp_how" || rm -rf "$WORKDIR/bp-$bp_how"
+  HOOK="$WORKDIR/bp-$bp_how/check-zsh-builtins.sh"
+  refused "#5178 log made by a pair of braces, with lib/brace-pair.sh $bp_how" "lo{g,g} show --last 1m" "/usr/bin/log log"
+  allowed "#5178 control: a pair that makes no builtin, with lib/brace-pair.sh $bp_how" "ls src/{a,b}"
+done
+HOOK="$KEPT_HOOK"
 refused "after ||" "false || log show" "/usr/bin/log show"
 refused "in a subshell" "(log show --last 1m)" "/usr/bin/log show"
 refused "in a group" "{ log show; }" "/usr/bin/log show"
@@ -95,6 +115,7 @@ refused "in a command substitution" 'echo "$(log show --last 1m)"' "/usr/bin/log
 refused "in a backquote substitution" 'x=`log show`' "/usr/bin/log show"
 refused "in a substitution in an unquoted heredoc body" $'cat <<EOF\n$(log show)\nEOF' "/usr/bin/log show"
 refused "behind an assignment" "FOO=1 log show" "/usr/bin/log show"
+refused "#4873 behind a setting written NAME+=value" "FOO+=1 log show" "/usr/bin/log show"
 refused "behind a leading redirection" "2>/dev/null log show" "/usr/bin/log show"
 refused "inside if" "if true; then log show; fi" "/usr/bin/log show"
 refused "inside a for loop" "for i in 1; do log show; done" "/usr/bin/log show"
@@ -147,6 +168,13 @@ allowed "a grep pattern" 'grep -n "log show" notes.md'
 allowed "a commit message" 'git commit -m "Refuse a bare log show"'
 allowed "a quoted heredoc body" $'cat <<\'EOF\'\nlog show\nEOF'
 allowed "an unquoted heredoc body is text too" $'cat <<EOF\nlog show\nEOF'
+# The judge reads a command plainly, then again with the reading that stops where the reader is
+# unsure (lib/unsure-reading.py). The second reading must reach the reader itself, not what the
+# first one made of the same text (#5387): this heredoc's end marker follows a line ending in a
+# backslash, so the reader cannot find its end.
+judge $'$(cat <<EOF\nx\\\nEOF\n'
+check_eq "#5387 a heredoc the reader cannot find the end of, read a second time, is still blocked as unchecked" "2" "$rc"
+check "#5387 and the block names the heredoc it could not read" "opens a heredoc the shared reader cannot find the end of" "$out"
 allowed "a word that only starts with log" "logger hello"
 allowed "a word that only ends with log" "blog show"
 allowed "an ordinary command" "ls -la"

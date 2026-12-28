@@ -1,4 +1,5 @@
 #!/bin/bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 # PreToolUse gate: refuse deleting a branch on GitHub while an open pull request is based on it
 # (claude-config#1723).
 #
@@ -64,23 +65,28 @@
 payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 
 payload="$(cat)"
-# Every Bash call passes through here, and nearly none can delete a branch: answer those at once,
-# before anything is loaded. What can: a DELETE method, a --delete or --delete-branch, a short flag
-# cluster holding d (git push -d, gh pr merge -sd), or a refspec that is a bare :branch, or any
-# GraphQL call, whose deleteRef can sit in a query file the command only names (#1758). A backslash
-# closes a word too: in a tool input sent as one JSON string the command's last word is followed by
-# an escaped quote, and a bare :branch there passed unread (claude-config#2057). A word written
-# across a backslash and line break is in the payload in two pieces, so a payload that holds that
-# pair, by any way JSON spells it, is not answered here (claude-config#3739).
 fast_re='(^|[[:space:]"'"'"'])(-[A-Za-z]*d|\+?:[A-Za-z0-9_./-]+)([[:space:]"'"'"'\\]|$)'
+case "${BASH_SOURCE[0]}" in */*) BP_DIR="${BASH_SOURCE[0]%/*}" ;; *) BP_DIR=. ;; esac
+# shellcheck source=lib/brace-pair.sh
+{ . "$BP_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
 # The method is matched in any case (gh api -X delete deletes just the same), and so is --delete.
+# pair_only: the payload names no delete and is read for its pair alone.
+pair_only=""
 shopt -s nocasematch
 case "$payload" in
   *delete*|*graphql*) ;;
   *'\\\n'*|*'\\\u000'[aA]*|*'\u005'[cC]*) ;;
-  *) payload_match "$payload" "$fast_re" || exit 0 ;;
+  *) if ! payload_match "$payload" "$fast_re"; then bp_holds_pair "$payload" || exit 0; pair_only=1; fi ;;
 esac
 shopt -u nocasematch
+# names_delete <a command's text>: the test above for a delete's words, asked of one command.
+names_delete() {
+  local r=1
+  shopt -s nocasematch
+  case "$1" in *delete*|*graphql*) r=0 ;; *) payload_match "$1" "$fast_re" && r=0 ;; esac
+  shopt -u nocasematch
+  return $r
+}
 
 # The crude reading used only when the real one cannot run: does the payload LOOK like a delete?
 # The system grep stops matching at a byte that is not UTF-8 under a UTF-8 locale, as =~ does, so it
@@ -109,8 +115,6 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 . "$HOOK_DIR/lib/stacked-prs.sh" 2>/dev/null || cannot_read "$HOOK_DIR/lib/stacked-prs.sh, which lists them, could not be loaded"
 command -v python3 >/dev/null 2>&1 || cannot_read "python3 is not on PATH, and the command's words are read with it"
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned before anything
-# parses it: a lone surrogate escape made jq read nothing (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
@@ -121,9 +125,11 @@ cwd="${parsed#*$'\x1f'}"
 [ -n "$cmd" ] || exit 0
 ps_has_override "$cmd" SKIP_STACKED_CHECK && exit 0
 
+read_crudely=0
 ps__read "$cmd"
 case $? in
-  0|3) ;;
+  0) ;;
+  3) read_crudely=1 ;;
   *)
     [ -f "$PS_SHELL_WORDS" ] && cannot_read "$PS_SHELL_WORDS could not read the command"
     cannot_read "$PS_SHELL_WORDS, the reader of the command, is missing" ;;
@@ -151,6 +157,10 @@ record_context() {   # $1 = record index
       # gh asks another host altogether; the pull requests on github.com say nothing about it.
       GH_HOST=*) [ "${line#GH_HOST=}" = github.com ] || rec_unread="$line" ;;
       GH_REPO=*) rec_repo_env="${line#GH_REPO=}" ;;
+      # Added to with +=, each holds the session's value with the addition after it, which is not
+      # read here: unread, and the repository as the value the shell would work out.
+      GH_TOKEN+=*|GITHUB_TOKEN+=*|GH_HOST+=*) rec_unread="$line" ;;
+      GH_REPO+=*) rec_repo_env="\${GH_REPO}${line#GH_REPO+=}" ;;
     esac
   done <<< "${PS__R_ASSIGNS[$i]}"
   # gh reads GH_TOKEN first, then GITHUB_TOKEN.
@@ -679,7 +689,12 @@ judge_target() {   # $1 = a target
 i="${PS__M_FIRST[$PS__HIT]}"; end=$((i + PS__M_COUNT[PS__HIT]))
 while [ "$i" -lt "$end" ]; do
   targets=()
-  if ps_runs_at gh "$i" api; then
+  # A payload read for its pair alone names a delete in no command but one the pair makes, so a
+  # command naming none is not judged, as the first test answers for it typed plain. Judged, a
+  # push that deletes nothing would be refused wherever its remote cannot be told.
+  if [ -n "$pair_only" ] && ! names_delete "${PS__R_TEXT[$i]}"; then
+    :
+  elif ps_runs_at gh "$i" api; then
     record_context "$i"; api_target
   elif ps_runs_at git "$i" push; then
     record_context "$i"; push_target
@@ -689,6 +704,12 @@ while [ "$i" -lt "$end" ]; do
   if [ "${#targets[@]}" -gt 0 ]; then for t in "${targets[@]}"; do judge_target "$t"; done; fi
   i=$((i + 1))
 done
+# A reading only the crude cut could make may leave out a command the line hands a shell, so a
+# delete it found none of is judged by the words the call holds (claude-config#4507).
+if [ -z "$refusals" ] && [ "$read_crudely" = 1 ] && looks_like_delete; then
+  echo "BLOCKED: this command looks like it deletes a branch on GitHub, and only a crude cut can read it (it hands a shell commands made as the line runs or deeper than the reader follows, or it holds a quote that never closes), so which branch it deletes, and whether an open pull request is based on that branch (and would be closed by deleting it), cannot be told (claude-config#1723). Run the delete as a command of its own, written out in the command line. If this refusal is wrong, say so and add SKIP_STACKED_CHECK=1 to that one command." >&2
+  exit 2
+fi
 [ -n "$refusals" ] || exit 0
 printf '%s' "$refusals" >&2
 exit 2

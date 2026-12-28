@@ -33,6 +33,18 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+# README.md is one of the repository's own files, as the repository lists them: a README the
+# repository does not carry would be read here and ship nowhere.
+# Asking through lib/repo-files.sh is also what makes scanners-before-push.sh run this suite before
+# a push: that gate picks a suite by a line of its code listing the repository's files, so taking
+# this check out takes the suite out of the gate, and a long line is found by CI alone
+# (claude-config#5136).
+if listed="$(bash "$ROOT/payload/hooks/lib/repo-files.sh" "$ROOT" '*.md' 2>&1)" && grep -q -x -F 'README.md' <<< "$listed"; then
+  pass=$((pass + 1)); echo "PASS: the repository lists README.md as one of its own files"
+else
+  fail=$((fail + 1)); echo "FAIL: the repository does not list README.md as one of its own files (lib/repo-files.sh said: $(sed -n '1,3p' <<< "${listed:-nothing}"))"
+fi
+
 # The check can see a long line, and passes a line exactly at the limit.
 printf 'short\n%0201d\n' 0 > "$tmp/over"
 printf 'short\n%0200d\n' 0 > "$tmp/at"

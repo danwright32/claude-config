@@ -19,8 +19,9 @@ odds, not a confirmed bug: write the test.
 
 Agree the areas of the app (from its navigation) and the personas below, then state the agent count
 (explorers no more at a time than the session's agent cap, the `[Agent cap]` line at session
-start, plus one verifier per area) and that every agent run is paid. Get a
-go ahead with **AskUserQuestion** before dispatching anything.
+start, plus one verifier per area), that every agent run is paid, and that confirmed bugs are filed
+as issues, except one that "In a public repository" in NAMING.md holds back. Get a go
+ahead with **AskUserQuestion** before dispatching anything.
 
 Personas, one per explorer charter: a first time visitor; someone checking numbers and copy;
 someone typing odd input (emoji, very long, empty, pasted whitespace); someone reloading or going
@@ -37,7 +38,7 @@ Back mid flow; someone driving error paths (offline, expired session, double sub
        bash ~/.claude/skills/bug-bash/target-guard.sh "<url>"
 
    It prints `LOCAL <url>`, or refuses a host that is not this machine (real users), a redirect off
-   it, or a dev server it recognises (Next.js, Vite and what serves through it, webpack's): a first
+   it, or a dev server it recognizes (Next.js, Vite and what serves through it, webpack's): a first
    compile reads as a dead link. Against a deployment Dan names, only ever run it with
    `--read-only`, behind the read only proxy, which refuses every request that could change
    something and every WebSocket, outside the browser, and behind the egress rule, which refuses
@@ -61,7 +62,7 @@ Back mid flow; someone driving error paths (offline, expired session, double sub
    with `readOnly: true`, and every finding is at most a risk. `<run dir>/proxy/requests.log`
    lists what was forwarded and refused. Stop the proxy (the `pid` in proxy.json) when the run
    ends: it takes the egress rule away as it stops. Until then Dan's own browser cannot reach that
-   site either (nor, on a shared hosting address, its neighbours there); a rule left by a proxy
+   site either (nor, on a shared hosting address, its neighbors there); a rule left by a proxy
    killed outright is removed by the next egress call of any kind.
    If a site ever seems blocked on this Mac, Dan runs `bash ~/.claude/skills/bug-bash/egress.sh status`: it removes a rule whose run has ended and says whether one is still loaded, and for whom.
 
@@ -132,9 +133,12 @@ number of agent runs dispatched (explorers, merge, verifiers), then:
     python3 ~/.claude/skills/bug-bash/report.py "<findings.json>"
 
 It refuses a confirmed finding missing any of its three pieces of evidence, and prints confirmed
-bugs, then unverifiable risks, then rejections grouped by reason, then the cost. Give Dan that
-report, then offer to file the confirmed bugs as issues (each naming its quarantined test) with
-**AskUserQuestion**.
+bugs, then unverifiable risks, then rejections grouped by reason, then the cost. File the
+confirmed bugs as issues yourself (each naming its quarantined test) by the rules in
+`~/.claude/skills/milestone/NAMING.md`, each with the label `bug-bash` (create it when the repository
+lacks it), after dropping what "Already filed, or already turned down" in that file says to drop for
+that label. Then give Dan that report with what you filed listed under
+"Decided for you". "In a public repository" in that file says which bug waits for him instead.
 
 ## Rationalizations
 

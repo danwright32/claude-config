@@ -12,9 +12,8 @@
 #   1. What the hook decides, on payloads built by hand in the shape Claude Code sends a PreToolUse
 #      hook (session_id, hook_event_name, tool_name, tool_input). No connector is ever called: the
 #      hook reads a name and prints a decision. Awake it asks; while Dan is asleep it refuses, since
-#      sleep mode answers a session's own permission prompts yes for any server that is not a
-#      claude.ai connector (measured in the code on 2026-11-26), so an ask alone would be approved
-#      with nobody there. What it cannot read it asks about.
+#      sleep mode answers a session's own permission prompts yes for every connector call it does
+#      not itself refuse (#4583), so an ask alone would be approved with nobody there. What it cannot read it asks about.
 #
 #   2. That it is wired: registered under PreToolUse for every MCP tool, to block when it fails.
 #
@@ -234,6 +233,24 @@ says "the refusal says not to reach the same end another way" "$r" 'another way'
 expect "asleep, a read passes untouched" none "$(payload mcp__plugin_betterstack_betterstack__list_monitors)" "$ASLEEP"
 expect "asleep, a name it cannot read on Regal is refused" deny "$(payload mcp__regal)" "$ASLEEP"
 
+echo "in a session Dan took out of the night with /wake-here the call is asked about again, and in no other (claude-config#4437)"
+# The same asleep record, with the mark of the session that left beside it: s1, the payload's own, or another's.
+left_record() {  # left_record <name> <session that left> -> the record's path
+  mkdir -p "$WORK/$1/awake/g-test"
+  cp "$ASLEEP" "$WORK/$1/current.json"
+  printf '{"v":1,"generation":"g-test","session":"%s","at":%s}\n' "$2" "$NOW_MS" > "$WORK/$1/awake/g-test/$2.json"
+  printf '%s' "$WORK/$1/current.json"
+}
+LEFT="$(left_record left s1)"
+OTHER_LEFT="$(left_record other-left s2)"
+CLAUDE_SLEEP_RECORD="$LEFT" bash -c '. "$1" && sleep_active' _ "$DIR/lib/sleep.sh" >/dev/null 2>&1 \
+  && check "the record a session left still reads as asleep for the Mac (the control)" ok \
+  || check "the record a session left still reads as asleep for the Mac (the control)" "sleep_active says awake, so the cases below prove nothing"
+for t in mcp__plugin_betterstack_betterstack__delete_monitor "${REGAL}update-journey"; do
+  expect "in the session that left the night, $t is asked about" ask "$(payload "$t" '{"id": "m1"}')" "$LEFT"
+  expect "with only another session out of the night, $t is still refused" deny "$(payload "$t" '{"id": "m1"}')" "$OTHER_LEFT"
+done
+
 echo "with a library or python3 gone it still stops the call, saying what is missing"
 # The hook and the four files it loads, in a folder of their own with one taken away.
 copy_without() {  # copy_without <name> <file under lib to leave out, or -> -> the copied hook's path
@@ -253,7 +270,7 @@ for lib in hook-notice.sh push-scope.sh sleep.sh connector-changes.py; do
   H="$(copy_without "no-$lib" "$lib")"
   r="$(run "$H" "$(payload "${REGAL}delete-team" '{"teamId": "t1"}')")"
   # With lib/sleep.sh gone nothing says whether Dan is asleep, and at night sleep mode answers a
-  # question yes for a server that is not a claude.ai connector: so that one is refused, not asked.
+  # question yes for any connector call it does not itself refuse: so it is refused, not asked.
   case "$lib" in sleep.sh) want=deny ;; *) want=ask ;; esac
   [ "$(decision "$r")" = "$want rc=0" ] && check "with lib/$lib gone, a Regal delete is still stopped ($want)" ok || check "with lib/$lib gone, a Regal delete is still stopped ($want)" "$(decision "$r"): ${r:0:200}"
   case "$lib" in

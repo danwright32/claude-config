@@ -1,9 +1,10 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
+import { actsOf, addAnswer, dirsOf, HOLD_MERGES, isListed, judgeNight, MAY_DEPLOY, MERGE_NO_DEPLOY, nightRepos, pinnedFormOf, policyOf, readMarker, readRepoLists, refusalOf, repoQuestion, type Place, type Scripts, type Where } from '../hooks/mergedeploy.ts'
 import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import type { Cmd } from '../hooks/nobuild.ts'
 import { API_MERGE_CASES } from './api-merge-cases.ts'
+import { MAYBE_ADDRESSES, MERGE_DOCUMENT, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
 import { mergeHelperArgs } from './mod-kit/hooks/gh.ts'
 import { GH_REPO_FIXTURES } from './mod-kit/tests/gh-fixtures.ts'
 import { readCommands } from './read.ts'
@@ -55,6 +56,233 @@ describe('the lists file of this Mac, read', () => {
     const bad = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":false,"adminMerge":true}],"mayDeploy":[]}')
     expect('why' in bad && bad.why).toBe('mods/sleep-repos.local.json gives o/r an adminMerge this reader does not know (only "green-pinned")')
   })
+  test('deployingMerge on a mergeOnly entry is read only as "green-pinned" and only where a merge deploys, is off when unsaid, and reaches the night and its policy (#4920)', () => {
+    const r = readRepoLists('{"v":1,"mergeOnly":[{"repo":"o/r","mergeDeploys":true,"deployingMerge":"green-pinned","deployChecks":["Deploy app"]},{"repo":"o/q","mergeDeploys":true}],"mayDeploy":[]}')
+    expect('lists' in r && r.lists.mergeOnly).toEqual([
+      { repo: 'o/r', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] },
+      { repo: 'o/q', mergeDeploys: true },
+    ])
+    const night = nightRepos(r, [])
+    expect(policyOf(night, 'O/R')).toEqual({ kind: 'merge-only', repo: 'O/R', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] })
+    expect(policyOf(night, 'o/q')).toEqual({ kind: 'merge-only', repo: 'o/q', mergeDeploys: true })
+    const why = (entry: string) => {
+      const b = readRepoLists(`{"v":1,"mergeOnly":[${entry}],"mayDeploy":[]}`)
+      return 'why' in b ? b.why : 'read'
+    }
+    expect(why('{"repo":"o/r","mergeDeploys":true,"deployingMerge":true}')).toBe('mods/sleep-repos.local.json gives o/r a deployingMerge this reader does not know (only "green-pinned")')
+    const misplaced = 'mods/sleep-repos.local.json gives o/r a deployingMerge, which is only for an entry that says a merge there deploys ("mergeDeploys": true)'
+    expect(why('{"repo":"o/r","mergeDeploys":false,"deployingMerge":"green-pinned"}')).toBe(misplaced)
+    expect(why('{"repo":"o/r","deployingMerge":"green-pinned"}')).toBe(misplaced)
+    // A record read back from disk opts in only by the exact value, and only where a merge deploys.
+    const stored = (entry: Record<string, unknown>) => policyOf({ mayDeploy: [], mergeOnly: [entry], closed: [] }, 'o/r')
+    expect(stored({ repo: 'o/r', mergeDeploys: true, deployingMerge: 'always' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: true })
+    expect(stored({ repo: 'o/r', mergeDeploys: false, deployingMerge: 'green-pinned' })).toEqual({ kind: 'merge-only', repo: 'o/r', mergeDeploys: false })
+  })
+})
+
+describe('a merge that deploys, in a repository whose entry lets one run overnight (#4920)', () => {
+  const night = nightRepos(readRepoLists(JSON.stringify({ v: 1, mergeOnly: [{ repo: 'o/live', mergeDeploys: true, deployingMerge: 'green-pinned', deployChecks: ['Deploy app'] }, { repo: 'o/held', mergeDeploys: true }], mayDeploy: [] })), [])
+  const judged = (command: string, own = 'o/live', home?: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })), home, command)
+  const SHA = 'a'.repeat(40)
+  const INSTALLED = '~/.claude/hooks/lib/merge-when-ready.sh'
+  const SOMEONE = `${'/Users'}/someone`
+  const HOW = 'a merge in o/live deploys, so overnight it is merged only by the merge helper installed in ~/.claude, typed plainly (bash ~/.claude/hooks/lib/merge-when-ready.sh <number> and its flags but --log; nothing in front of bash but cd <folder> &&, the folder written in letters, digits and . _ - / with ~/ allowed at its start, or wholly in quotes where spaces are allowed and ~ is not; nothing after the flags but 2>&1, and no pipe, which hides how the helper ended), or as an admin merge pinned to its head commit (gh pr merge with --admin, --squash and --match-head-commit)'
+  test('the installed merge helper and a typed admin merge are the two forms let through, each to the judge that holds it to its checks', () => {
+    for (const run of [
+      `bash ${INSTALLED} 12 --repo o/live --squash`,
+      `rtk bash ${INSTALLED} 12 --repo o/live`,
+      `bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `bash "\${HOME}/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `${INSTALLED} 12 --repo o/live`,
+      // A change of folder before it sets nothing the helper reads.
+      `cd ${SOMEONE}/checkout && bash ${INSTALLED} 12 --repo o/live`,
+      `cd ~/Apps/project && rtk bash ${INSTALLED} 12 --repo o/live`,
+      `cd "${SOMEONE}/My Project" && bash ${INSTALLED} 12 --repo o/live`,
+      `cd '${SOMEONE}/My Project' && bash ${INSTALLED} 12 --repo o/live`,
+      `/bin/bash ${INSTALLED} 12 --repo=o/live --first --squash --delete-branch`,
+      `bash ${INSTALLED} -R o/live -s -d 12`,
+      `bash ${INSTALLED} 12 --repo o/live --merge`,
+      `bash ${INSTALLED} 12 --repo o/live -m`,
+      `bash ${INSTALLED} 12 --repo o/live --rebase`,
+      `bash ${INSTALLED} 12 --repo o/live -r`,
+      // Joining the two streams keeps the helper's own exit, and a tab parts words as a space does.
+      `bash ${INSTALLED} 12 --repo o/live 2>&1`,
+      `bash\t${INSTALLED}\t12 --repo o/live`,
+      `bash ${INSTALLED} 12 --repo o/live\n`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: undefined })
+    // The home folder's own path counts once the caller has read which folder that is.
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)).toBeUndefined()
+    expect(judged(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', `${SOMEONE}/`)).toBeUndefined()
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
+    expect(judged(`gh pr merge 12 -R o/live --admin --squash --match-head-commit ${SHA}`, 'o/other')).toBeUndefined()
+  })
+  test('every other merge there is refused, and told the two forms that are not', () => {
+    for (const run of [
+      'gh pr merge 12 --squash',
+      'gh pr merge 12 --squash --auto',
+      `gh pr merge 12 --squash --match-head-commit ${SHA}`,
+      'gh api -X PUT repos/o/live/pulls/12/merge',
+      'bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash /opt/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      // A checkout's copy does not pass by carrying the installed path as an argument.
+      `bash payload/hooks/lib/merge-when-ready.sh 12 --repo o/live --body ${INSTALLED}`,
+      `bash -c 'payload/hooks/lib/merge-when-ready.sh 12 --repo o/live'`,
+      // A project's own .claude folder is a checkout, and a home folder nobody read is not known.
+      'bash ./.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      `bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+    expect(judged(`bash ${SOMEONE}/Apps/project/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`, 'o/live', SOMEONE)?.why).toBe(HOW)
+    expect(judged('gh pr merge 12 --squash')?.deny).toBe(`Blocked overnight: this would merge a PR, and ${HOW}. Send it in one of those two forms; if it is still refused, leave the green PR open and write a note for the morning report saying what is waiting and why, and carry on with other work.`)
+  })
+  test('the helper counts only run by itself or handed to bash, with no setting in the line and nothing but a change of folder before it', () => {
+    for (const run of [
+      // Text eval runs is a plain merge, whatever word follows it, and a sourced file runs in the session's own shell.
+      `eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      `eval gh pr merge 12 --squash --body ${INSTALLED}`,
+      `builtin eval 'gh pr merge 12 --squash --body' ${INSTALLED}`,
+      'eval "gh pr merge 12 --squash"',
+      `source ${INSTALLED} 12 --repo o/live`,
+      // A setting can swap the gates the helper asks, the programs it finds, or the folder `~` and $HOME name.
+      `HOOK_TESTS_RUNNING=1 MWR_RED_GATE=/usr/bin/true bash ${INSTALLED} 12 --repo o/live`,
+      `PATH=/tmp/fake:$PATH bash ${INSTALLED} 12 --repo o/live`,
+      `BASH_ENV=/tmp/other.sh bash ${INSTALLED} 12 --repo o/live`,
+      `env HOME=/tmp/x bash ${INSTALLED} 12 --repo o/live`,
+      `HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live`,
+      `export HOME=/tmp/x && bash "$HOME/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `(HOME=/tmp/x; bash ${INSTALLED} 12 --repo o/live)`,
+      // A word between the shell and the helper may be a file the shell reads first.
+      `bash --rcfile /tmp/other.sh ${INSTALLED} 12 --repo o/live`,
+      // Behind any word but rtk, and after any command but a change of folder, what the helper is run with is not shown.
+      `sudo bash ${INSTALLED} 12 --repo o/live`,
+      `bash -c '${INSTALLED} 12 --repo o/live'`,
+      `gh() { true; }; bash ${INSTALLED} 12 --repo o/live`,
+      `git fetch && bash ${INSTALLED} 12 --repo o/live`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('the helper counts only in a line of plain words: a folder change, the helper and its flags, and the two streams joined', () => {
+    const RUN = `bash ${INSTALLED} 12 --repo o/live`
+    for (const run of [
+      // A variable can be set inside an expansion, with no NAME= anywhere: in the folder, a flag or a redirect.
+      `cd \${HOME::=/tmp/x} && ${RUN}`,
+      `cd \${PATH::=/tmp/fake:/usr/bin:/bin} && ${RUN}`,
+      `cd $(( HOME = 1 )) && ${RUN}`,
+      `cd $[ PATH = 1 ] && /bin/${RUN}`,
+      `cd \${(e)HOME::=/tmp/x} && ${RUN}`,
+      `cd /tmp(e:HOME=/tmp/x:) && ${RUN}`,
+      `${RUN} \${HOME::=/tmp/x}`,
+      `${RUN} 2>\${HOME::=/tmp/x}/log`,
+      `cd /tmp 2>\${PATH::=/tmp/fake} && ${RUN}`,
+      // Double quotes do not stop one, and a folder word the shell rewrites is not the folder written.
+      `cd "\${HOME::=/tmp/x}" && ${RUN}`,
+      `cd "/tmp/$(HOME=/tmp/x)" && ${RUN}`,
+      `cd '/tmp/a$b' && ${RUN}`,
+      `cd =bash && ${RUN}`,
+      `cd ~root/x && ${RUN}`,
+      `cd /tmp/a~b && ${RUN}`,
+      // After a `;` or `||` the helper runs where the folder change failed, in a folder the line does not name.
+      `cd ${SOMEONE}/checkout; ${RUN}`,
+      `cd ${SOMEONE}/checkout || ${RUN}`,
+      // The shell, rtk and cd are those words exactly, never a program a folder was chosen for, and the helper is written for bash.
+      `/tmp/fake/${RUN}`,
+      `./sh ${INSTALLED} 12 --repo o/live`,
+      `sh ${INSTALLED} 12 --repo o/live`,
+      `zsh ${INSTALLED} 12 --repo o/live`,
+      `/tmp/fake/rtk ${RUN}`,
+      `rtk proxy ${RUN}`,
+      `rtk rtk ${RUN}`,
+      `/tmp/evil/cd && ${RUN}`,
+      `./cd && ${RUN}`,
+      // A quoted or escaped ~ or $HOME names a folder of the folder the line is run in.
+      `cd /tmp/x && bash "~/.claude/hooks/lib/merge-when-ready.sh" 12 --repo o/live`,
+      `cd /tmp/x && bash "~"/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash \\~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      `cd /tmp/x && bash '$HOME/.claude/hooks/lib/merge-when-ready.sh' 12 --repo o/live`,
+      `cd /tmp/x && bash \\$HOME/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/live`,
+      // A redirect on the folder change can empty a gate the helper asks.
+      `cd /tmp > ~/.claude/hooks/block-red-merge.sh && ${RUN}`,
+      `cd /tmp >| ${INSTALLED} && ${RUN}`,
+      // So can the helper's own flag for a file to write, and a word that is no flag of its is not one to guess at.
+      `${RUN} --log=${INSTALLED}`,
+      `${RUN} --log /tmp/merge.log`,
+      `${RUN} --admin`,
+      `${RUN} HOME=/tmp/x`,
+      // Anything else in front of the helper, after its flags or around it is outside the form, harmless or not.
+      `timeout 900 ${RUN}`,
+      `time ${RUN}`,
+      `(cd /tmp/x && ${RUN})`,
+      `{ ${RUN}; }`,
+      `${RUN}; echo "exit=$?"`,
+      `${RUN} &`,
+      `${RUN} | tee /tmp/merge.log`,
+      `${RUN} > /tmp/merge.log 2>&1`,
+      // A pipe reports its last program's exit, so the session is told 0 however the helper ended.
+      `${RUN} 2>&1 | tail -20`,
+      `${RUN} 2>&1|tail -n 20`,
+      `${RUN} 2>&1 | tail -5 > /tmp/merge.log`,
+      `${RUN} | cat`,
+      `${RUN} 2>&1 2>&1`,
+      `${RUN} 2>&1 --squash`,
+      `bash ${INSTALLED} 12 --repo "o/live"`,
+      `${RUN} <<< x`,
+      `${RUN} --log="/tmp/my log"`,
+      `cd /tmp/x\n${RUN}`,
+      `cd /tmp/x && cd /tmp/y && ${RUN}`,
+      `cd - && ${RUN}`,
+      `cd && ${RUN}`,
+    ])
+      expect({ run, refused: judged(run)?.why }).toEqual({ run, refused: HOW })
+  })
+  test('the line as written is matched to the letter, and a helper command that could not be read never counts', () => {
+    const RUN = `bash ${INSTALLED} 12 --repo o/live`
+    const read = cmds(RUN)[0]!
+    const form = (raw: string, home?: string) => pinnedFormOf(read, home, raw)
+    expect(form(RUN)).toBe('helper')
+    for (const raw of [
+      // Only a space or a tab parts two words.
+      `bash\u00a0${INSTALLED} 12 --repo o/live`,
+      `bash ${INSTALLED}\u00a012 --repo o/live`,
+      `bash ${INSTALLED}\r12 --repo o/live`,
+      `bash ${INSTALLED} 12 --repo o/live\n\n`,
+      `bash ${INSTALLED} 12 --repo o/live\r\n`,
+      // The installed path is that path, each dot a dot.
+      'bash ~/xclaude/hooks/lib/merge-when-ready.sh 12 --repo o/live',
+      'bash ~/.claude/hooks/lib/merge-when-readyxsh 12 --repo o/live',
+      // A repository's name is plain letters, with no room for an expansion that sets a variable.
+      `${RUN}\${HOME::=/tmp/x}`,
+      `bash ${INSTALLED} 12 --repo=o/live$(x)`,
+      `bash ${INSTALLED} 12 --repo=o/li\`x\`ve`,
+    ])
+      expect({ raw, form: form(raw) }).toEqual({ raw, form: undefined })
+    // A home folder counts by its own path only where that path is whole, from the root, and plain words.
+    expect(form(`bash ${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh 12`, SOMEONE)).toBe('helper')
+    expect(form(`bash "${SOMEONE}/.claude/hooks/lib/merge-when-ready.sh" 12`, SOMEONE)).toBe('helper')
+    expect(form(`bash "${SOMEONE} x/.claude/hooks/lib/merge-when-ready.sh" 12`, `${SOMEONE} x`)).toBeUndefined()
+    expect(form(`bash ${SOMEONE}+x/.claude/hooks/lib/merge-when-ready.sh 12`, `${SOMEONE}+x`)).toBeUndefined()
+    expect(form('bash ./.claude/hooks/lib/merge-when-ready.sh 12', '.')).toBeUndefined()
+    expect(form('bash home/.claude/hooks/lib/merge-when-ready.sh 12', 'home')).toBeUndefined()
+    expect(pinnedFormOf({ ...read, mergeHelper: { ...read.mergeHelper!, unreadable: true } }, undefined, RUN)).toBeUndefined()
+  })
+  test('a caller that does not hand over the line as written gets no helper form, and the admin form as before', () => {
+    const blind = (command: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own: 'o/live' })))
+    expect(blind(`bash ${INSTALLED} 12 --repo o/live`)?.why).toBe(HOW)
+    expect(blind(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`)).toBeUndefined()
+  })
+  test('a repository whose entry does not say so still holds every merge, in either form', () => {
+    const held = 'a merge in o/held deploys, so it is never merged overnight'
+    expect(judged(`bash ${INSTALLED} 12 --repo o/held`, 'o/held')?.why).toBe(held)
+    expect(judged(`gh pr merge 12 --admin --squash --match-head-commit ${SHA}`, 'o/held')?.why).toBe(held)
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/held'))).toBe(held)
+  })
+  test('a deploy typed there is still refused: the setting lets a merge deploy, and nothing else', () => {
+    expect(judged('npx wrangler deploy')?.why).toBe('o/live may merge overnight but never deploy')
+    expect(judged('gh workflow run deploy.yml')?.why).toBe('o/live may merge overnight but never deploy')
+  })
+  test('asked with no form, as a caller that knows only the act asks, the merge is refused', () => {
+    expect(refusalOf({ kind: 'merge', what: 'merge a PR' }, policyOf(night, 'o/live'))).toBe(HOW)
+  })
 })
 
 describe('a bedtime answer, added to the lists file of this Mac', () => {
@@ -80,6 +308,10 @@ describe('a marker, read', () => {
     expect(readMarker('{"owner":"s1","at":5,"nonce":"n"}')).toEqual({ owner: 's1', at: 5, nonce: 'n' })
     expect(readMarker('g7')).toEqual({ unreadable: 'it is not JSON' })
     expect(readMarker('{"owner":"s1"}')).toEqual({ unreadable: 'it names no owner, time and nonce' })
+  })
+  test("a marker's own time comes back when it is a number, and is left out otherwise, so an older marker is judged as before (#5176)", () => {
+    expect(readMarker('{"owner":"s1","at":5,"nonce":"n","until":9}')).toEqual({ owner: 's1', at: 5, nonce: 'n', until: 9 })
+    expect(readMarker('{"owner":"s1","at":5,"nonce":"n","until":"soon"}')).toEqual({ owner: 's1', at: 5, nonce: 'n' })
   })
 })
 
@@ -184,6 +416,30 @@ describe('an owner whose every repository waits overnight (waitOwners)', () => {
   })
 })
 
+describe('the ways the night closes a repository (#4382)', () => {
+  const OWNED = JSON.stringify({
+    v: 1,
+    waitOwners: ['Studio-Partner'],
+    mergeOnly: [{ repo: 'Acme-Corp/storefront', mergeDeploys: true }, { repo: 'o/merges-quietly', mergeDeploys: false }, { repo: 'o/twice', mergeDeploys: false }],
+    mayDeploy: ['o/deploys', 'Studio-Partner/listed', 'o/twice', 'o/unanswered'],
+  })
+  const night = nightRepos(readRepoLists(OWNED), [{ repo: 'o/unanswered', why: 'the before bed question about o/unanswered was not answered' }])
+  test("every way the night closes a repository gives the lists' own reason", () => {
+    const why = (n: unknown, repo: string) => {
+      const p = policyOf(n, repo)
+      return p.kind === 'closed' ? p.why : 'open'
+    }
+    expect(why(night, 'o/deploys')).toBe('open')
+    expect(why(night, 'acme-corp/storefront')).toBe('open')
+    expect(why(night, 'o/new')).toBe('o/new is on neither list in mods/sleep-repos.local.json')
+    expect(why(night, 'o/unanswered')).toBe('the before bed question about o/unanswered was not answered')
+    expect(why(night, 'o/twice')).toBe('o/twice is on both lists in mods/sleep-repos.local.json')
+    expect(why(night, 'studio-partner/listed')).toBe('every repository owned by Studio-Partner waits overnight (waitOwners in mods/sleep-repos.local.json)')
+    expect(why(nightRepos(readRepoLists('{'), []), 'o/deploys')).toBe('mods/sleep-repos.local.json is not JSON')
+    expect(why(undefined, 'o/deploys')).toBe('the sleep record carries no merge and deploy lists')
+  })
+})
+
 describe('what a command does, by effect', () => {
   // #961: the repository a merge names, by gh and by the merge helper, on the table every reading
   // of a repository gh spells is pinned on (null is one that cannot be told, closed).
@@ -247,7 +503,7 @@ describe('what a command does, by effect', () => {
   // #1251: the merge helper is found by mod-kit's reading alone, so the judge reads that reading,
   // never the command's words. A command with no helper reading runs no helper the judge can see: the
   // #961 decision for the helper is kept where the reading is asked, a reading mod-kit cannot give
-  // refusing the call (register.test.tsx, "a merge helper reading mod-kit cannot give").
+  // refusing the call (register-night.test.tsx, "a merge helper reading mod-kit cannot give").
   test('the merge helper is a merge wherever mod-kit finds it, never by the mod matching its name itself (#1251)', () => {
     const [run] = readCommands('bash ./run-it.sh 12 --repo o/r')
     const found = { ...(run as Cmd), mergeHelper: mergeHelperArgs({ words: ['merge-when-ready.sh', '12', '--repo', 'o/r'] }) as ModKitGh }
@@ -327,6 +583,96 @@ describe('what a command does, by effect', () => {
       /^Blocked overnight: this would run a command that may run merge-when-ready\.sh, which cannot be read, and which repository this reaches could not be told, so tonight it neither merges nor deploys\. Leave the green PR open/,
     )
   })
+  // A shell in a loop over words written out is read once for each word (#4329), so the loop is
+  // judged by what each word runs and is held only where one of them merges, deploys, pushes or
+  // cannot be read.
+  const unreadMerge = (command: string) => acts(command).some(a => a.kind === 'merge' && a.repo === null && /cannot (?:be read|follow)/.test(a.what))
+  const PROBE = "cat > /s/probe.sh <<'EOF'\nprintf '%s\\n' \"${LC_ALL:-unset}\"\nlocale\nEOF\n"
+  test('a loop over suites or commands written out, each run by a shell the line names, is no merge', () => {
+    const run = [
+      // Test suites run by `bash $t` behind a cd into a worktree.
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh tests/test-gamma.sh; do bash $t 2>&1 | tail -3; done',
+      'cd /w/tree && for t in payload/hooks/test-alpha.sh payload/hooks/test-beta.sh; do echo "== $t"; bash $t 2>&1 | tail -2; done',
+      'cd /w/tree && for t in tests/test-alpha.sh tests/test-beta.sh; do bash "$t" > /dev/null 2>&1 || echo "FAIL $t"; done',
+      // Three suites by name under one folder.
+      'for s in test-alpha.sh test-beta.sh test-gamma.sh; do bash payload/hooks/$s; done',
+      // A fixed list of make, python and npm targets in a scratch project, under a PATH of stubs.
+      'cd /s/project && for c in "make test" "python3 -m pytest -q" "npm test"; do PATH=/s/stubs:/usr/bin:/bin sh -c "$c"; done',
+      // A heredoc writing a probe script, then two bash paths running it.
+      `${PROBE}for b in /bin/bash /opt/homebrew/bin/bash; do $b /s/probe.sh; done`,
+    ]
+    for (const command of run) expect({ command, acts: acts(command) }).toEqual({ command, acts: [] })
+  })
+  test('a command the reader cannot read for anything but a loop over words written out is still held', () => {
+    const held = [
+      // A program named by a variable the line sets, which is no loop.
+      'cd /w/tree && C=./claude-sync; $C lesson L1',
+      // A shell handed text that sources a library a value names: no loop, and it cannot be read.
+      `PATH=/s/links:/usr/bin:/bin bash -c '. "$LIB"; lib_one; lib_two'`,
+      // A loop over fixed strings piped to a reader, then a descriptor a value names.
+      `for s in "one" "two words"; do printf '%s\\n' "$s"; done | python3 /s/reader.py; cat <&\${COPROC[0]}`,
+    ]
+    for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
+  })
+  test('what such a loop really merges, deploys or pushes is judged as the merge, deploy or push it is', () => {
+    const helper = { kind: 'merge', what: 'merge a PR with merge-when-ready.sh', repo: 'o/r' }
+    // A value that is the merge helper, or a path to it, beside one that is a suite.
+    expect(acts('for t in tests/test-alpha.sh /opt/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for t in test-alpha.sh merge-when-ready.sh; do bash payload/hooks/lib/$t 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for t in merge-when-ready.sh; do bash "$t" 12 --repo o/r; done')).toEqual([helper])
+    expect(acts('for c in "make test" "bash /opt/hooks/lib/merge-when-ready.sh 12 --repo o/r"; do sh -c "$c"; done')).toEqual([helper])
+    expect(acts('for c in "make test" "gh pr merge 12 --squash -R o/x"; do sh -c "$c"; done')).toEqual([{ kind: 'merge', what: 'merge a PR', repo: 'o/x' }])
+    expect(kinds('for c in "make test" "npx wrangler deploy"; do sh -c "$c"; done')).toEqual(['deploy'])
+    expect(kinds('for c in "make test" "git push origin main"; do sh -c "$c"; done')).toEqual(['push-default'])
+    // A path to it the shell fills in is no word written out, so it cannot be read.
+    expect(unreadMerge('for t in tests/test-alpha.sh ~/.claude/hooks/lib/merge-when-ready.sh; do bash $t 12 --repo o/r; done')).toBe(true)
+  })
+  test('a loop whose values the line does not write out, or whose variable anything else may set, is still held', () => {
+    const held = [
+      // A substitution, a pattern, the arguments, a file's lines.
+      'for t in $(ls tests); do bash $t; done',
+      'for t in tests/test-*.sh; do bash $t; done',
+      'for t in "$@"; do bash "$t"; done',
+      'for t in $(cat list.txt); do bash $t; done',
+      'for c in "make test" "$(cat cmd.txt)"; do sh -c "$c"; done',
+      // A variable set anywhere but by such a loop.
+      'bash $t',
+      't=tests/test-alpha.sh; bash $t',
+      'while read t; do bash $t; done < list.txt',
+      'for t in tests/test-alpha.sh; do :; done; bash $t',
+      // The loop's variable set again in its body.
+      'for t in tests/test-alpha.sh tests/test-beta.sh; do read t < list.txt; bash $t; done',
+      // A value holding a space written bare: bash cuts it into words and zsh does not.
+      'for c in "make test" "npm test"; do sh -c $c; done',
+      // Any other value the shell fills in on the line, which may name the variable to a builtin.
+      'for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; echo "rc=$?"; done',
+      'cd "$W" && for t in tests/test-alpha.sh tests/test-beta.sh; do bash $t; done',
+      // Text the shell of the line runs, behind a word that only runs the builtin after it.
+      `for t in tests/test-alpha.sh; do noglob eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do nocorrect eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do - eval 'eval "$Y"'; bash $t; done`,
+      `for t in tests/test-alpha.sh; do emulate -L sh -c 'eval "$Y"'; bash $t; done`,
+      `for b in /bin/bash; do noglob eval 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      `for b in /bin/bash; do emulate sh -c 'eval "$Y"'; $b tests/test-alpha.sh; done`,
+      // A name the shell keeps for itself, which decides where it finds the program.
+      'for PATH in /s/dir; do bash $PATH; done',
+      'for path in tests/test-alpha.sh tests/test-beta.sh; do bash $path; done',
+      // A file run as commands of this shell, after a word zsh lets a command follow.
+      'for t in tests/test-alpha.sh; do if { true } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do while { false } . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } builtin . ./env.sh; bash $t; done',
+      'for t in tests/test-alpha.sh; do if { true } typeset -i n=u; bash $t; done',
+      'for b in /bin/bash; do if { true } . ./env.sh; $b tests/test-alpha.sh; done',
+      // Text a builtin keeps and runs, which names the variable or runs a file.
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 'read t < list.txt'; zstyle -s :x y out; bash $t; done`,
+      `zstyle -e :x y 'read t < list.txt'; for t in tests/test-alpha.sh; do zstyle -t :x y; bash $t; done`,
+      `for t in tests/test-alpha.sh; do mapfile -c 1 -C 'printf -v t %.0s%s' arr < list.txt; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y '. ./env.sh'; zstyle -s :x y out; bash $t; done`,
+      `for t in tests/test-alpha.sh; do zstyle -e :x y 's\${u}ource ./env.sh'; zstyle -s :x y out; bash $t; done`,
+    ]
+    for (const command of held) expect({ command, held: unreadMerge(command) }).toEqual({ command, held: true })
+  })
   // #1181: the daytime merge gates read this same table (payload/hooks/test-merge-target.sh), so a
   // route one recogniser judges a merge and the other does not fails a suite (L450).
   test('every route in the table the merge gates share is judged as the table says (#1181)', () => {
@@ -337,14 +683,184 @@ describe('what a command does, by effect', () => {
     expect(API_MERGE_CASES.filter(c => c.gates !== undefined && !c.why).map(c => c.command)).toEqual([])
   })
   // #1186: and the repository each merge is about, where the table names one: every merge act the
-  // mod reads from the row is about that repository, or about one that cannot be told (null).
+  // mod reads from the row is about that repository, about one that cannot be told (null), or
+  // about none of its own (the empty name), which the judge then reads as the folder's.
   test('every merge in the shared table that names a repository is about that repository (#1186)', () => {
-    const withRepo = API_MERGE_CASES.filter(c => c.repo !== undefined)
+    const withRepo = API_MERGE_CASES.filter(c => c.merge && c.repo !== undefined)
     expect(withRepo.length).toBeGreaterThan(10)
     const wrong = withRepo
-      .map(c => ({ command: c.command, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
-      .filter((r, i) => r.repos.length === 0 || r.repos.some(x => x !== withRepo[i]?.repo))
+      .map(c => ({ command: c.command, want: c.repo === '' ? undefined : c.repo, repos: acts(c.command).filter(a => a.kind === 'merge').map(a => a.repo) }))
+      .filter(r => r.repos.length === 0 || r.repos.some(x => x !== r.want))
     expect(wrong).toEqual([])
+  })
+  // A merge row that names neither a repository nor a reason holds neither recogniser to where
+  // the merge lands, so every merge row names the one or gives the other.
+  test('every merge in the shared table names its repository or says why it can name none (#4873)', () => {
+    const silent = (rows: typeof API_MERGE_CASES) => rows.filter(c => (c.merge || c.gates) && c.repo === undefined && c.gatesRepo === undefined && !c.why).map(c => c.command)
+    expect(silent(API_MERGE_CASES)).toEqual([])
+    // The control: the check does fail on a merge row that says nothing.
+    expect(silent([{ command: 'gh pr merge 7', merge: true }])).toEqual(['gh pr merge 7'])
+    // Where the gates are held to another repository than the mod, the row says why.
+    expect(API_MERGE_CASES.filter(c => c.gatesRepo !== undefined && !c.why).map(c => c.command)).toEqual([])
+  })
+  // #4873: gh merges in the repository GH_REPO names when the command names none (measured on gh
+  // 2.88.1), so a merge with it written in front is judged by that repository's night, never by
+  // the folder's.
+  describe('GH_REPO written in front of a merge (#4873)', () => {
+    const night = { mayDeploy: ['o/open'], mergeOnly: [], closed: [] }
+    const judged = (command: string, own: string) => judgeNight(night, cmds(command), cmds(command).map(() => ({ ...ON_BRANCH, own })))
+    const UNTOLD = /which repository this reaches could not be told/
+    test('the merge is judged as the repository GH_REPO names, in a folder of another', () => {
+      expect(judged('gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge 12', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged("GH_REPO=o/shut gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'", 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: a merge GH_REPO sends to a repository open tonight, typed in a closed one's folder.
+      expect(judged('GH_REPO=o/open gh pr merge 12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=github.com/O/Open rtk gh pr merge 12', 'o/shut')).toBeUndefined()
+    })
+    test('what the command names itself still wins over GH_REPO', () => {
+      expect(judged('GH_REPO=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh pr merge https://github.com/o/open/pull/12', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/shut gh api -X PUT repos/o/open/pulls/12/merge', 'o/shut')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a GH_REPO that cannot be read, or that may not reach gh, is a repository that cannot be told', () => {
+      for (const command of [
+        'GH_REPO="$R" gh pr merge 12',
+        'GH_REPO=$(cat repo) gh pr merge 12',
+        'GH_REPO= gh pr merge 12',
+        'GH_REPO=nonsense gh pr merge 12',
+        'GH_REPO=~/open gh pr merge 12',
+        'GH_REPO=o/open sudo gh pr merge 12',
+        'GH_REPO=o/open env -u GH_REPO gh pr merge 12',
+        'env GH_REPO=o/open gh pr merge 12',
+        "GH_REPO=o/open bash -c 'gh pr merge 12'",
+        "GH_REPO=nonsense gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+    })
+    test('a GraphQL merge, which GH_REPO does not move, is judged as it was', () => {
+      const merge = `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`
+      expect(judged(`GH_REPO=o/shut ${merge}`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/open ${merge}`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+    })
+    test('a workflow run with GH_REPO in front, whose reach was not measured, is one that cannot be told', () => {
+      expect(judged('gh workflow run deploy.yml', 'o/open')).toBeUndefined()
+      expect(judged('GH_REPO=o/open gh workflow run deploy.yml', 'o/open')?.deny).toMatch(UNTOLD)
+    })
+    // The shell runs a command with NAME+=value in front of it, the value added to the name's.
+    test('a merge behind a setting written NAME+=value is judged as a merge', () => {
+      expect(judged('NOTE+=x gh pr merge 12', 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x rtk gh pr merge 12 -R o/shut', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged('NOTE+=x env gh api -X PUT repos/o/shut/pulls/12/merge', 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the same merge in a repository open tonight.
+      expect(judged('NOTE+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    test('a merge behind GH_REPO+=, which adds to a GH_REPO the command does not show, is one that cannot be told', () => {
+      for (const command of [
+        'GH_REPO+=o/open gh pr merge 12',
+        'GH_REPO=o/open GH_REPO+=x gh pr merge 12',
+        'GH_REPO+=o/open rtk gh pr merge 12',
+        "GH_REPO+=o/open gh api -X PUT 'repos/{owner}/{repo}/pulls/12/merge'",
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: what the command names itself wins over it.
+      expect(judged('GH_REPO+=o/shut gh pr merge 12 -R o/open', 'o/shut')).toBeUndefined()
+    })
+    test('a merge behind GH_HOST+=, which adds to a GH_HOST the command does not show, is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        'GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x gh pr merge 12 -R o/open',
+        'GH_HOST=github.com GH_HOST+=x gh pr merge 12',
+        'GH_HOST+=x rtk gh pr merge 12',
+        'GH_HOST+=x gh api -X PUT repos/o/open/pulls/12/merge',
+        `GH_HOST+=x gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged('GH_HOST=github.com gh pr merge 12', 'o/open')).toBeUndefined()
+      expect(judged('GH_HOSTS+=x gh pr merge 12', 'o/open')).toBeUndefined()
+    })
+    const HELPER = '~/.claude/hooks/lib/merge-when-ready.sh'
+    // The helper hands gh the host of the session with every call, as any gh command does, so with
+    // GH_HOST+= in front of it the repository it names is one on a host that cannot be told.
+    test('the merge helper behind GH_HOST+= is one that cannot be told, whatever repository it names', () => {
+      for (const command of [
+        `GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x bash ${HELPER} 12 --repo o/open`,
+        `GH_HOST=github.com GH_HOST+=x bash ${HELPER} 12`,
+        `GH_HOST+=x ${HELPER} 12 --squash`,
+        `NOTE=a GH_HOST+=x zsh ${HELPER} https://github.com/o/open/pull/12`,
+      ])
+        expect({ command, deny: judged(command, 'o/open')?.deny ?? 'allowed' }).toEqual({ command, deny: expect.stringMatching(UNTOLD) })
+      // Still possible: GH_HOST written with = is a setting like any other, and so is a name that only starts the same.
+      expect(judged(`GH_HOST=github.com bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_HOSTS+=x bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+    })
+    // The helper names its repository to gh on every call it makes: the one its --repo gives, else
+    // the origin of the folder it runs in. A repository a gh command names wins over GH_REPO, so
+    // GH_REPO in front of the helper moves nothing, and judging the helper by it would pass a merge
+    // into a repository closed tonight.
+    test('GH_REPO in front of the merge helper moves nothing: it is judged by the repository it names, else by the folder', () => {
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO=o/open bash ${HELPER} 12 --repo o/shut`, 'o/open')?.deny).toMatch(/o\/shut is on neither list/)
+      expect(judged(`GH_REPO+=o/open bash ${HELPER} 12`, 'o/shut')?.deny).toMatch(/o\/shut is on neither list/)
+      // Still possible: the helper's own repository open tonight, whatever GH_REPO says.
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12`, 'o/open')).toBeUndefined()
+      expect(judged(`GH_REPO=o/shut bash ${HELPER} 12 --repo o/open`, 'o/shut')).toBeUndefined()
+    })
+  })
+  // #4788: the reading of a merge sent through the API is mod-kit's, which takes whatever stands
+  // where the pull request's number does. The row is the mod's own: what the daytime gates answer
+  // for this spelling is not measured, and the shared table holds both recognisers to its rows.
+  test('a merge sent to a pull request whose number the shell fills in is a merge (#4788)', () => {
+    expect(kinds('gh api -X PUT repos/acme/widget/pulls/$N/merge')).toContain('merge')
+    expect(kinds('gh api -X PUT "repos/acme/widget/pulls/$(cat n)/merge"')).toContain('merge')
+    // Asking whether one can be merged sends nothing.
+    expect(kinds('gh api repos/acme/widget/pulls/$N/merge')).not.toContain('merge')
+  })
+  // The mod's own rows for the same reason: the daytime gates' answer for them is not measured.
+  test('a merge address with a query string after it is a merge (#4788)', () => {
+    expect(kinds("gh api -X PUT 'repos/acme/widget/pulls/12/merge?merge_method=squash'")).toContain('merge')
+    expect(kinds('gh api -X POST repos/acme/widget/merges?x=1 -f base=main -f head=fix')).toContain('merge')
+  })
+  // Read only queries are sent with the document in a variable or a heredoc, so the night must not
+  // lose them: such a call is judged by the document as written, which names no mutation.
+  test('a GraphQL call whose whole document the shell fills in is no merge and no act at all (#4788)', () => {
+    expect(kinds('gh api graphql -f query="$Q"')).toEqual([])
+    expect(kinds('gh api graphql -f query="$(cat viewer.graphql)"')).toEqual([])
+    expect(kinds("gh api graphql -f query=\"$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)\"")).toEqual([])
+    expect(kinds('gh api graphql -F owner=acme -f query="$(cat <<\'EOF\'\nquery($owner: String!) { repositoryOwner(login: $owner) { id } }\nEOF\n)"')).toEqual([])
+    // A document that only names a GraphQL variable is read as written.
+    expect(kinds("gh api graphql -f query='query($n: Int!) { repository(owner: \"acme\", name: \"widget\") { pullRequest(number: $n) { mergeable } } }' -F n=12")).toEqual([])
+    expect(kinds("gh api graphql -f query='mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }' -f id=PR_1")).toEqual(['merge'])
+  })
+  // #4649: gh sends each of these spellings to GitHub's GraphQL address, or may, so a merge sent by
+  // one is a merge. The rows are the mod's own until the gates read the same spellings, since the
+  // shared table holds both recognisers to every row it carries.
+  test('a merge sent to the GraphQL address in any spelling gh sends there is a merge (#4649)', () => {
+    const sent = (address: string, flags = '') => kinds(`gh api${flags} '${address}' -f query='${MERGE_DOCUMENT}'`)
+    expect(SURE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => !sent(a).includes('merge'))).toEqual([])
+    // Another host's address is read no more loosely than GitHub's.
+    expect(['graphql', '/graphql', 'https://api.github.com/graphql'].filter(a => !sent(a, ' --hostname ghe.example.invalid').includes('merge'))).toEqual([])
+    expect(acts(`gh api /graphql -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(['merge a PR through the GitHub API'])
+    expect(acts(`gh api '{branch}' -f query='${MERGE_DOCUMENT}'`).map(a => a.what)).toEqual(["merge a PR through the GitHub API, sent to {branch}, which may be GitHub's GraphQL address"])
+    // A document that cannot be read is judged as the strictest thing it could be, at each.
+    expect(kinds('gh api /graphql -F query=@land.graphql')).toEqual(['merge'])
+    expect(kinds('gh api https://api.github.com/graphql --input body.json')).toEqual(['merge'])
+    expect(acts(`gh api '{branch}' --input body.json`).map(a => a.what)).toEqual(["call the GitHub API with a query that could not be read, sent to {branch}, which may be GitHub's GraphQL address"])
+    expect(kinds(`gh api '/graphql?x=1' -f query='mutation { updateRef(input: {}) { clientMutationId } }'`)).toEqual(['push-default'])
+  })
+  test('control: a read sent there is no merge, and an address that is not GraphQL is read as before (#4649)', () => {
+    const read = (address: string) => kinds(`gh api '${address}' -f query='${READ_DOCUMENT}'`)
+    expect([...SURE_ADDRESSES, ...MAYBE_ADDRESSES].filter(a => read(a).length > 0)).toEqual([])
+    expect(MAYBE_ADDRESSES.filter(a => kinds(`gh api '${a}'`).length > 0)).toEqual([])
+    expect(NEVER_ADDRESSES.filter(a => kinds(`gh api '${a}' -f query='${MERGE_DOCUMENT}'`).length > 0)).toEqual([])
+    expect(acts('gh api -X PUT repos/o/r/pulls/12/merge')).toEqual([{ kind: 'merge', what: 'merge through the GitHub API (repos/o/r/pulls/12/merge)', repo: 'o/r' }])
+    // An address that may be GraphQL is still the REST call it is spelled as.
+    expect(kinds(`gh api -X PATCH repos/o/r/git/refs/heads/graphql -f sha=a1b2c3d4 -f query='${READ_DOCUMENT}'`, { defaultBranch: 'graphql', currentBranch: 'fix-843', scripts: null })).toEqual(['push-default'])
   })
   test('reads are not merges: viewing a PR, reading its merge state, a GraphQL query', () => {
     expect(kinds('gh pr view 12 --json mergeable')).toEqual([])

@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import {
+  type Read,
   blockedCommand,
   commandRefusal,
   findKnownSecret,
@@ -64,6 +65,244 @@ describe('blocked commands', () => {
     ['an awk program naming .env', [['awk', '/.env/ {print}', 'notes.txt']], ''],
   ]
   for (const [name, cmds, raw] of allowed) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeUndefined()
+    })
+  }
+})
+
+// A grep that only counts, answers yes or no, or lists file names prints no line of the file it
+// reads, so it may read an env file (#5329). Each form was measured on this Mac's grep.
+describe('a grep that prints no line of an env file', () => {
+  const quiet: [string, string[]][] = [
+    ['a count', ['grep', '-c', 'TOKEN', '.env.local']],
+    ['a yes or no answer', ['grep', '-q', '^TOKEN=', '.env']],
+    ['a list of the files that match', ['grep', '-l', '-E', '^SF_ID=', '.env', '.env.local']],
+    ['a list of the files that do not match', ['grep', '-L', 'TOKEN', '.env']],
+    ['a count in a cluster of flags', ['grep', '-ci', 'token', '.env']],
+    ['a count after another flag', ['grep', '-n', '-c', '', '.env']],
+    ['a yes or no answer after two flags', ['grep', '-i', '-E', '-q', '^TOKEN=.+', '.env']],
+    ['the long spelling of a count', ['grep', '--count', 'TOKEN', '.env']],
+    ['the long spelling of quiet', ['grep', '--quiet', 'TOKEN', '.env']],
+    ['the other long spelling of quiet', ['grep', '--silent', 'TOKEN', '.env']],
+    ['the long spelling of a list', ['grep', '--files-with-matches', 'TOKEN', '.env']],
+    ['the long spelling of the other list', ['grep', '--files-without-match', 'TOKEN', '.env']],
+    ['egrep counting', ['egrep', '-c', '^A|^B', '.env']],
+    ['fgrep answering yes or no', ['fgrep', '-q', 'TOKEN', '.env']],
+    ['grep at its own path', ['/usr/bin/grep', '-c', 'TOKEN', '.env']],
+  ]
+  for (const [name, cmd] of quiet) {
+    test(`allows ${name}`, () => {
+      expect(blockedCommand([cmd], cmd.join(' '))).toBeUndefined()
+    })
+  }
+
+  const printing: [string, string[][], string][] = [
+    ['a grep with no quiet flag', [['grep', 'TOKEN', '.env']], ''],
+    ['a grep that numbers the lines it prints', [['grep', '-n', 'TOKEN', '.env']], ''],
+    ['a grep that prints only the matching part', [['grep', '-o', 'TOKEN=.*', '.env']], ''],
+    ['a quiet flag that is the pattern of -e', [['grep', '-e', '-c', '.env']], ''],
+    ['a quiet letter that is the value of -e in a cluster', [['grep', '-ie', '-c', 'x', '.env']], ''],
+    ['a quiet flag that is the number of lines for -A', [['grep', '-A', '-c', 'TOKEN', '.env']], ''],
+    ['a quiet flag that is the file of -f', [['grep', '-f', '-q', '.env']], ''],
+    ['a quiet flag written after the pattern', [['grep', 'TOKEN', '-c', '.env']], ''],
+    ['a quiet flag after a long option this rule does not read', [['grep', '--context', '-c', 'TOKEN', '.env']], ''],
+    ['a shortened long spelling', [['grep', '--cou', 'TOKEN', '.env']], ''],
+    ['a cluster holding a variable', [['grep', '-${X}c', 'TOKEN', '.env']], ''],
+    ['ripgrep counting, whose flags were not measured', [['rg', '-c', 'TOKEN', '.env']], ''],
+    ['a program named grep in another folder', [['./grep', '-c', 'TOKEN', '.env']], ''],
+    ['a count beside a cat of the same file', [['grep', '-c', 'TOKEN', '.env'], ['cat', '.env']], ''],
+    ['a count beside a printing grep', [['grep', '-c', 'TOKEN', '.env'], ['grep', 'TOKEN', '.env']], ''],
+    ['a grep the command itself defines as a function', [['grep()'], ['cat', '$@'], ['}'], ['grep', '-c', 'TOKEN', '.env']], 'grep() { cat "$@"; }; grep -c TOKEN .env'],
+    ['a grep the command itself defines with the function word', [['function', 'grep'], ['cat', '$@'], ['}'], ['grep', '-c', 'TOKEN', '.env']], 'function grep { cat "$@"; }; grep -c TOKEN .env'],
+    ['a grep the command itself aliases', [['alias', 'grep=cat'], ['grep', '-c', 'TOKEN', '.env']], "alias grep='cat'; grep -c TOKEN .env"],
+    ['cut, whose -c prints characters of each line', [['cut', '-c', '1-40', '.env']], ''],
+  ]
+  for (const [name, cmds, raw] of printing) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeDefined()
+    })
+  }
+
+  // A quiet grep prints the env file's name or a count, and a command handed that output can print
+  // the file. Each reading below is what mod-kit's reader gives for the command beside it.
+  const ENV_GREP = ['grep', '-l', 'KEY', '.env', '.env.local']
+  const COUNT = ['grep', '-c', 'KEY', '.env']
+  const LIST = ['grep', '-l', 'KEY', '.env']
+  const fed: [string, Read[], string][] = [
+    ['a list piped to xargs cat', [{ words: ENV_GREP }, { words: ['cat'], pipedFrom: ENV_GREP, behind: ['xargs'] }], 'grep -l KEY .env .env.local | xargs cat'],
+    ['a count piped through cut to xargs cat', [{ words: COUNT }, { words: ['cut', '-d:', '-f1'], pipedFrom: COUNT }, { words: ['cat'], pipedFrom: ['cut', '-d:', '-f1'], behind: ['xargs'] }], 'grep -c KEY .env | cut -d: -f1 | xargs cat'],
+    ['a list piped to a loop that reads it', [{ words: LIST }, { words: ['read', 'f'], pipedFrom: LIST }, { words: ['cat', '$f'], pipedFrom: LIST }, { words: ['done'] }], 'grep -l KEY .env | while read f; do cat "$f"; done'],
+    ['a list inside a command substitution', [{ words: LIST, substitution: true }, { words: ['cat', '$(grep -l KEY .env)'] }], 'cat $(grep -l KEY .env)'],
+    ['a list inside a process substitution', [{ words: LIST, substitution: true }, { words: ['cat', '<', '<(grep -l KEY .env)'], behind: ['xargs'] }], 'xargs cat < <(grep -l KEY .env)'],
+    ['a list in a braced group that is piped on', [{ words: LIST }, { words: ['}'] }, { words: ['cat'], pipedFrom: ['}'], behind: ['xargs'] }], '{ grep -l KEY .env; } | xargs cat'],
+    ['a list in a subshell that is piped on', [{ words: ['('] }, { words: LIST }, { words: [')'] }, { words: ['cat'], pipedFrom: [')'], behind: ['xargs'] }], '(grep -l KEY .env) | xargs cat'],
+    ['a list in a loop that is piped on', [{ words: ['for', 'f', 'in', '.env'] }, { words: ['grep', '-l', 'KEY', '$f'] }, { words: ['done'] }, { words: ['cat'], pipedFrom: ['done'], behind: ['xargs'] }, { words: ['grep', '-c', 'KEY', '.env'] }], 'for f in .env; do grep -l KEY $f; done | xargs cat; grep -c KEY .env'],
+    ['a list in a case that is piped on', [{ words: ['case', 'x', 'in'] }, { words: LIST }, { words: ['esac'] }, { words: ['cat'], pipedFrom: ['esac'], behind: ['xargs'] }], 'case x in x) grep -l KEY .env;; esac | xargs cat'],
+    ['a list written to a file', [{ words: [...LIST, '>', '/tmp/names'] }, { words: ['cat', '<', '/tmp/names'], behind: ['xargs'] }], 'grep -l KEY .env > /tmp/names; xargs cat < /tmp/names'],
+    ['a list appended to a file', [{ words: [...LIST, '>>', '/tmp/names'] }], 'grep -l KEY .env >>/tmp/names'],
+    ['a list written to a file with both streams', [{ words: [...LIST, '&>', '/tmp/names'] }], 'grep -l KEY .env &> /tmp/names'],
+    ['a list written to a file past noclobber', [{ words: [...LIST, '>|', '/tmp/names'] }], 'grep -l KEY .env >| /tmp/names'],
+    ['a list written to a file by its stream number', [{ words: [...LIST, '1>', '/tmp/names'] }], 'grep -l KEY .env 1> /tmp/names'],
+    ['a list sent to another open file', [{ words: [...LIST, '>&3'] }], 'grep -l KEY .env >&3'],
+    ['a list sent to a command through a process substitution', [{ words: ['cat'], behind: ['xargs'], substitution: true }, { words: [...LIST, '>', '>(xargs cat)'] }], 'grep -l KEY .env > >(xargs cat)'],
+    ['a braced group whose output goes to a file', [{ words: LIST }, { words: ['}', '>', '/tmp/names'] }], '{ grep -l KEY .env; } > /tmp/names'],
+    ['a subshell whose output goes to a file', [{ words: ['('] }, { words: LIST }, { words: [')'] }, { words: ['>>', '/tmp/names'] }], '( grep -l KEY .env ) >> /tmp/names'],
+    ['a loop whose output goes to a file', [{ words: ['for', 'f', 'in', '.env'] }, { words: ['grep', '-l', 'KEY', '$f'] }, { words: ['done', '>', '/tmp/names'] }, { words: COUNT }], 'for f in .env; do grep -l KEY $f; done > /tmp/names; grep -c KEY .env'],
+    ['a shell whose output exec sent to a command', [{ words: ['cat'], behind: ['xargs'], substitution: true }, { words: ['>', '>(xargs cat)'], behind: ['exec'] }, { words: LIST }], 'exec > >(xargs cat); grep -l KEY .env'],
+    ['a shell whose output exec sent to a file', [{ words: ['1>', '/tmp/names'], behind: ['exec'] }, { words: LIST }], 'exec 1>/tmp/names; grep -l KEY .env'],
+    ['a list in a function that is piped on', [{ words: ['f()'] }, { words: LIST }, { words: ['}'] }, { words: ['f'] }, { words: ['cat'], pipedFrom: ['f'], behind: ['xargs'] }], 'f() { grep -l KEY .env; }; f | xargs cat'],
+    ['a list in a function with a space before its brackets', [{ words: ['f'] }, { words: ['('] }, { words: [')'] }, { words: LIST }, { words: ['}'] }, { words: ['f'] }, { words: ['cat'], pipedFrom: ['f'], behind: ['xargs'] }], 'f () { grep -l KEY .env; }; f | xargs cat'],
+    ['a list in a function made with the function word', [{ words: ['function', 'f'] }, { words: LIST }, { words: ['}'] }, { words: ['f'] }, { words: ['cat'], pipedFrom: ['f'], behind: ['xargs'] }], 'function f { grep -l KEY .env; }; f | xargs cat'],
+    ['a list run by a shell that is piped on', [{ words: LIST, behind: ['bash'] }, { words: ['cat'], pipedFrom: ['bash', '-c', 'grep -l KEY .env'], behind: ['xargs'] }], "bash -c 'grep -l KEY .env' | xargs cat"],
+    ['a list behind time that is piped on', [{ words: LIST, behind: ['time'] }, { words: ['cat'], pipedFrom: LIST, behind: ['xargs'] }], 'time grep -l KEY .env | xargs cat'],
+    // The reader gives a grep named by a loop's variable under the name the loop gives it, and
+    // the command its pipe feeds as fed by the words typed.
+    ['a list from a grep a loop variable names that is piped on', [{ words: ['for', 'g', 'in', 'grep'] }, { words: LIST }, { words: ['cat'], pipedFrom: ['$g', '-l', 'KEY', '.env'], behind: ['xargs'] }, { words: ['done'] }], 'for g in grep; do $g -l KEY .env | xargs cat; done'],
+    ['lists from two greps a loop variable names that are piped on', [{ words: ['for', 'g', 'in', 'grep', 'egrep'] }, { words: LIST }, { words: ['egrep', '-l', 'KEY', '.env'] }, { words: ['cat'], pipedFrom: ['$g', '-l', 'KEY', '.env'], behind: ['xargs'] }, { words: ['done'] }], 'for g in grep egrep; do $g -l KEY .env | xargs cat; done'],
+    ['a list beside a command piped from a program the shell works out', [{ words: LIST }, { words: ['echo', 'x'] }, { words: ['cat'], pipedFrom: ['$g', '-l', 'KEY', '.env'], behind: ['xargs'] }], 'hand built: the feeder is named by a variable'],
+    ['a list whose next command is piped from words that are not the list\'s own', [{ words: LIST }, { words: ['cat'], pipedFrom: ['grep', '-l', 'KEY', '$f'], behind: ['xargs'] }], 'hand built: the feeder is given in other words'],
+    ['a list whose next command, past a substitution, is piped from words that are not the list\'s own', [{ words: LIST }, { words: ['echo', '-n'], substitution: true }, { words: ['cat', '$(echo -n)'], pipedFrom: ['grep', '-l', 'KEY', '$f'] }], 'hand built: a substitution stands between the two'],
+    ['a list a later command is piped from', [{ words: LIST }, { words: ['echo', 'x'] }, { words: ['cat'], pipedFrom: LIST, behind: ['xargs'] }], 'hand built: the command it feeds is not the next one'],
+    ['a subshell whose end is given with its redirect', [{ words: ['('] }, { words: LIST }, { words: [')', '>', '/tmp/names'] }], 'hand built: the closing bracket carries the redirect'],
+    ['a list in an if that is piped on',[{ words: ['true'] }, { words: LIST }, { words: ['fi'] }, { words: ['cat'], pipedFrom: ['fi'], behind: ['xargs'] }], 'if true; then grep -l KEY .env; fi | xargs cat'],
+    ['an if whose output goes to a file', [{ words: ['true'] }, { words: LIST }, { words: ['fi', '>', '/tmp/names'] }], 'if true; then grep -l KEY .env; fi > /tmp/names'],
+    ['a list in a foreach that is piped on', [{ words: ['foreach', 'f'] }, { words: ['('] }, { words: ['x'] }, { words: [')'] }, { words: LIST }, { words: ['end'] }, { words: ['cat'], pipedFrom: ['end'], behind: ['xargs'] }], 'foreach f (x) grep -l KEY .env; end | xargs cat'],
+    ['a foreach whose output goes to a file', [{ words: ['foreach', 'f'] }, { words: ['('] }, { words: ['x'] }, { words: [')'] }, { words: LIST }, { words: ['end', '>', '/tmp/names'] }], 'foreach f (x) grep -l KEY .env; end > /tmp/names'],
+    ['a case whose output goes to a file', [{ words: ['case', 'x', 'in'] }, { words: LIST }, { words: ['esac', '>', '/tmp/names'] }], 'case x in x) grep -l KEY .env;; esac > /tmp/names'],
+  ]
+  for (const [name, cmds, raw] of fed) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeDefined()
+    })
+  }
+
+  // The grep a Bash call runs is a shell function over two programs, and a command can also swap
+  // in its own: a quiet reading holds only for the options known to both and the program unchanged.
+  const other: [string, Read[], string][] = [
+    ['an option only one grep knows, whose value is the quiet flag', [{ words: ['grep', '-N', '-c', '-e', 'TOKEN', '.env'] }], 'grep -N -c -e TOKEN .env'],
+    ['that option before the long spelling of a count', [{ words: ['grep', '-N', '--count', '-e', 'TOKEN', '.env'] }], 'grep -N --count -e TOKEN .env'],
+    ['that option in a cluster with a quiet letter', [{ words: ['grep', '-Nq', '-e', 'TOKEN', '.env'] }], 'grep -Nq -e TOKEN .env'],
+    ['that option after a known one in a cluster', [{ words: ['grep', '-iN', '-c', '-e', 'TOKEN', '.env'] }], 'grep -iN -c -e TOKEN .env'],
+    ['that option with no pattern option after it', [{ words: ['grep', '-N', '--count', 'TOKEN', '.env'] }], 'grep -N --count TOKEN .env'],
+    ['that option in a cluster of its own with a known one', [{ words: ['grep', '-iN', '-c', 'TOKEN', '.env'] }], 'grep -iN -c TOKEN .env'],
+    ['a long quiet option after the file', [{ words: ['grep', 'KEY', '.env', '--count'] }], 'grep KEY .env --count'],
+    ['a process substitution among its words, before /dev/null', [{ words: ['grep', '-l', 'KEY', '.env', '>(xargs cat)', '/dev/null'] }], 'grep -l KEY .env >(xargs cat) /dev/null'],
+    ['any setting on the command', [{ words: COUNT, env: ['LC_ALL=C'] }], 'LC_ALL=C grep -c KEY .env'],
+    ['text eval runs that holds no definition to read', [{ words: ['eval', '$DEFS'] }, { words: COUNT }], 'eval "$DEFS"; grep -c KEY .env'],
+    ['a format option after the quiet flag', [{ words: ['grep', '-l', '--format=%O%~', 'TOKEN', '.env'] }], 'grep -l --format=%O%~ TOKEN .env'],
+    ['an unknown option after the file', [{ words: ['grep', '-c', 'TOKEN', '.env', '--format=%O%~'] }], 'grep -c TOKEN .env --format=%O%~'],
+    ['an unknown letter after the file', [{ words: ['grep', '-c', 'TOKEN', '.env', '-o'] }], 'grep -c TOKEN .env -o'],
+    ['a digit in the cluster', [{ words: ['grep', '-c5', 'TOKEN', '.env'] }], 'grep -c5 TOKEN .env'],
+    ['options set for grep on the command', [{ words: COUNT, env: ['GREP_OPTIONS=-e'] }], 'GREP_OPTIONS=-e grep -c KEY .env'],
+    ['options set for grep before it', [{ words: ['export', 'GREP_OPTIONS=-e'] }, { words: COUNT }], 'export GREP_OPTIONS=-e; grep -c KEY .env'],
+    ['a search path set on the command', [{ words: COUNT, env: ['PATH=/tmp/d:$PATH'] }], 'PATH=/tmp/d:$PATH grep -c KEY .env'],
+    ['a search path set before it', [{ words: COUNT }], 'PATH=/tmp/d:$PATH; grep -c KEY .env'],
+    ['a search path exported before it', [{ words: ['export', 'PATH=/tmp/d:$PATH'] }, { words: COUNT }], 'export PATH=/tmp/d:$PATH; grep -c KEY .env'],
+    ['a search path set as zsh keeps it', [{ words: ['path=(/tmp/d', '$path)'] }, { words: COUNT }], 'path=(/tmp/d $path); grep -c KEY .env'],
+    ['a folder of functions set as zsh keeps it', [{ words: ['fpath=(/tmp/d', '$fpath)'] }, { words: COUNT }], 'fpath=(/tmp/d $fpath); grep -c KEY .env'],
+    ['a folder of functions set before it', [{ words: ['FPATH=/tmp/d:$FPATH'] }, { words: COUNT }], 'FPATH=/tmp/d:$FPATH; grep -c KEY .env'],
+    ['a grep aliased through the aliases table', [{ words: ['aliases[grep]=head'] }, { words: COUNT }], 'aliases[grep]=head; grep -c KEY .env'],
+    ['options added to those set for grep', [{ words: ['GREP_OPTIONS+=-e'] }, { words: COUNT }], 'GREP_OPTIONS+=-e; grep -c KEY .env'],
+    ['a grep run behind another program', [{ words: COUNT, behind: ['rtk'] }], 'rtk grep -c KEY .env'],
+    ['a function of two names, one of them grep', [{ words: ['function', 'foo'] }, { words: ['grep', '{', 'head', '$@', '}'] }, { words: COUNT }], 'function foo grep { head "$@" }; grep -c KEY .env'],
+    ['a grep defined under a quoted name', [{ words: ['grep()'] }, { words: ['head', '$@', '}'] }, { words: COUNT }], '"grep"() { head "$@" }; grep -c KEY .env'],
+    ['a grep defined with a space before its brackets', [{ words: ['grep'] }, { words: ['('] }, { words: [')'] }, { words: ['head', '$@'] }, { words: ['}'] }, { words: COUNT }], 'grep () { head "$@"; }; grep -c KEY .env'],
+    ['a grep defined by text that eval runs', [{ words: ['eval', 'grep() { head "$@"; }'] }, { words: COUNT }], `eval 'grep() { head "$@"; }'; grep -c KEY .env`],
+    ['a grep defined through the functions table', [{ words: ['functions[grep]=head "$@"'] }, { words: COUNT }], `functions[grep]='head "$@"'; grep -c KEY .env`],
+    ['a file of definitions read before it', [{ words: ['source', './defs.sh'] }, { words: COUNT }], 'source ./defs.sh; grep -c KEY .env'],
+    ['a file of definitions read by a dot before it', [{ words: ['.', './defs.sh'] }, { words: COUNT }], '. ./defs.sh; grep -c KEY .env'],
+    ['a grep the shell is told to load', [{ words: ['autoload', 'grep'] }, { words: COUNT }], 'autoload grep; grep -c KEY .env'],
+    ['a grep whose remembered path is set', [{ words: ['hash', '-p', '/tmp/d/grep', 'grep'] }, { words: COUNT }], 'hash -p /tmp/d/grep grep; grep -c KEY .env'],
+    ['an alias set behind several words that run it as typed', [{ words: ['noglob', 'command', 'builtin', 'alias', 'grep=head'] }, { words: COUNT }], 'noglob command builtin alias grep=head; grep -c KEY .env'],
+    ['an alias set behind the command word and its option', [{ words: ['command', '-p', 'alias', 'grep=head'] }, { words: COUNT }], 'command -p alias grep=head; grep -c KEY .env'],
+    ['a file of definitions read by a dot behind the builtin word', [{ words: ['builtin', '.', './defs.sh'] }, { words: COUNT }], 'builtin . ./defs.sh; grep -c KEY .env'],
+    ['a value print stores in a variable', [{ words: ['print', '-v', 'n', 'x'] }, { words: COUNT }], 'print -v n x; grep -c KEY .env'],
+    ['a value print stores, the option in a cluster', [{ words: ['print', '-rv', 'n', 'x'] }, { words: COUNT }], 'print -rv n x; grep -c KEY .env'],
+    ['a value printf stores, the name joined to the option', [{ words: ['printf', '-vn', '%s', 'x'] }, { words: COUNT }], 'printf -vn %s x; grep -c KEY .env'],
+    ['a value printf stores behind the builtin word', [{ words: ['builtin', 'printf', '-v', 'n', '%s', 'x'] }, { words: COUNT }], 'builtin printf -v n %s x; grep -c KEY .env'],
+    ['a command the reader could not read', [{ words: ['$BIN', '--list'], unread: 'named by a value the shell expands, so what it runs cannot be read' }, { words: COUNT }], '"$BIN" --list; grep -c KEY .env'],
+    ['a value given inside an expansion', [{ words: [':', '${n::=x}'] }, { words: COUNT }], ': ${n::=x}; grep -c KEY .env'],
+    ['an array made in the command', [{ words: ['b)'], env: ['k=(a'] }, { words: COUNT }], 'k=(a b); grep -c KEY .env'],
+    ['a word of the grep that is a variable alone', [{ words: ['for', 'X', 'in', 'A'] }, { words: ['grep', '-c', 'KEY', '$X', '.env'] }, { words: ['done'] }], 'for X in A; do grep -c KEY $X .env; done'],
+    ['a pattern that starts with a variable', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-q', '$k=', '.env'] }, { words: ['done'] }], 'for k in A; do grep -q $k= .env; done'],
+    ['a pattern that starts with a command the shell runs', [{ words: ['grep', '-q', '`x`=', '.env'] }], 'grep -q `x`= .env'],
+    ['a variable in the pattern that no for loop of the command sets', [{ words: ['grep', '-q', '^$k=', '.env'] }], 'grep -q "^$k=" .env'],
+    ['a variable in the pattern whose name only starts like the loop variable', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-q', '^$kk=', '.env'] }, { words: ['done'] }], 'for k in A; do grep -q "^$kk=" .env; done'],
+    ['a variable in the pattern that a word ending in for comes before', [{ words: ['xfor', 'k', 'in', 'A'] }, { words: ['grep', '-q', '^$k=', '.env'] }], 'xfor k in A; grep -q "^$k=" .env'],
+    ['a command substitution inside a word of the grep', [{ words: ['echo', ' -o'], substitution: true }, { words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-c', "KEY$(echo ' -o')", '.env'] }, { words: ['done'] }], "for k in A; do grep -c KEY$(echo ' -o') .env; done"],
+    ['a backtick inside a word of the grep', [{ words: ['grep', '-c', 'KEY`x`', '.env'] }], 'grep -c KEY`x` .env'],
+    ['a loop variable zsh is told to split into words', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-c', 'KEY$=k', '.env'] }, { words: ['done'] }], 'for k in A; do grep -c KEY$=k .env; done'],
+    ['a loop variable read with a default', [{ words: ['for', 'k', 'in', 'A'] }, { words: ['grep', '-c', 'KEY${k:-x}', '.env'] }, { words: ['done'] }], 'for k in A; do grep -c KEY${k:-x} .env; done'],
+    ['a word of the grep that starts with braces the shell expands', [{ words: ['grep', '-c', 'KEY', '{-o,x}', '.env'] }], 'grep -c KEY {-o,x} .env'],
+    ['arithmetic, which can set a name the shell works out', [{ words: ['('] }, { words: ['('] }, { words: ['${z}[1]', '=', '1'] }, { words: [')'] }, { words: [')'] }, { words: ['egrep', '-c', 'KEY', '.env'] }], 'z=pa$y; (( ${z}[1] = 1 )); egrep -c KEY .env'],
+    ['arithmetic in its older spelling', [{ words: [':', '$[', '${z}[1]', '=', '1', ']'] }, { words: ['egrep', '-c', 'KEY', '.env'] }], 'z=pa$y; : $[ ${z}[1] = 1 ]; egrep -c KEY .env'],
+  ]
+  // A file named like an option turns such a word into that option.
+  for (const word of ['*', '?*', '[-]*']) {
+    test(`still refuses a word of the grep that starts with a pattern the shell fills in from file names: ${word}`, () => {
+      expect(blockedCommand([{ words: ['grep', '-c', 'KEY', word, '.env'] }], `grep -c KEY ${word} .env`)).toBeDefined()
+    })
+  }
+  for (const [name, cmds, raw] of other) {
+    test(`still refuses ${name}`, () => {
+      expect(blockedCommand(cmds, raw)).toBeDefined()
+    })
+  }
+
+  // One test a word, so a word dropped from the rule names itself.
+  for (const before of ['builtin', 'command', 'noglob', 'nocorrect', '-']) {
+    test(`still refuses a count after an alias set behind ${before}`, () => {
+      expect(blockedCommand([{ words: [before, 'alias', 'grep=head'] }, { words: COUNT }], `${before} alias grep=head; grep -c KEY .env`)).toBeDefined()
+    })
+  }
+  const sets = ['trap', 'emulate', 'setopt', 'unsetopt', 'set', 'export', 'typeset', 'declare', 'local', 'readonly', 'integer', 'float', 'private', 'read', 'vared', 'getopts', 'let', 'mapfile', 'readarray', 'zparseopts', 'zformat', 'zstyle', 'zregexparse', 'zmodload']
+  for (const head of sets) {
+    test(`still refuses a count after ${head}, which sets what the shell holds`, () => {
+      expect(blockedCommand([{ words: [head, 'x'] }, { words: COUNT }], `${head} x; grep -c KEY .env`)).toBeDefined()
+    })
+  }
+  for (const name of ['PATH', 'path', 'fpath', 'FPATH', 'GREP_OPTIONS', 'functions', 'aliases']) {
+    test(`still refuses a count in a command that names ${name} with no value written beside it`, () => {
+      expect(blockedCommand([{ words: ['for', name, 'in', '/tmp/d'] }, { words: COUNT }, { words: ['done'] }], `for ${name} in /tmp/d; do grep -c KEY .env; done`)).toBeDefined()
+    })
+  }
+
+  const alone: [string, Read[], string][] = [
+    ['a count with its errors thrown away', [{ words: [...COUNT, '2>', '/dev/null'] }], 'grep -c KEY .env 2>/dev/null'],
+    ['a count with its errors appended to a file', [{ words: [...COUNT, '2>>', '/tmp/errs'] }], 'grep -c KEY .env 2>>/tmp/errs'],
+    ['a count with its errors joined to its output', [{ words: [...COUNT, '2>&1'] }], 'grep -c KEY .env 2>&1'],
+    ['a list with its output thrown away', [{ words: [...LIST, '>', '/dev/null'] }], 'grep -l KEY .env >/dev/null'],
+    ['a list with both streams thrown away', [{ words: [...LIST, '&>', '/dev/null'] }], 'grep -l KEY .env &>/dev/null'],
+    ['a list sent to the error stream', [{ words: [...LIST, '>&2'] }], 'grep -l KEY .env >&2'],
+    ['a yes or no answer deciding an echo', [{ words: ['grep', '-q', 'KEY', '.env'] }, { words: ['echo', 'yes'] }], 'grep -q KEY .env && echo yes'],
+    ['a count beside another pipeline', [{ words: COUNT }, { words: ['echo', '---'] }, { words: ['git', 'log'] }, { words: ['head', '-3'], pipedFrom: ['git', 'log'] }], 'grep -c KEY .env; echo ---; git log | head -3'],
+    ['a count beside a printing grep of another file that is piped on', [{ words: COUNT }, { words: ['grep', '-n', 'KEY', 'app.ts'] }, { words: ['head', '-3'], pipedFrom: ['grep', '-n', 'KEY', 'app.ts'] }], 'grep -c KEY .env; grep -n KEY app.ts | head -3'],
+    ['a yes or no answer in a loop over names', [{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^$k=', '.env'] }, { words: ['echo', '$k set'] }, { words: ['done'] }], 'for k in A B; do grep -q "^$k=" .env && echo "$k set"; done'],
+    ['a yes or no answer as the test of an if', [{ words: ['grep', '-q', 'KEY', '.env'] }, { words: ['echo', 'yes'] }, { words: ['fi'] }], 'if grep -q KEY .env; then echo yes; fi'],
+    ['a count in a subshell that nothing reads', [{ words: ['('] }, { words: COUNT }, { words: [')'] }], '(grep -c KEY .env)'],
+    ['a count of the lines that do not match, with no file names', [{ words: ['grep', '-chv', '^#', '.env'] }], "grep -chv '^#' .env"],
+    ['a quiet whole line match of a fixed string', [{ words: ['grep', '-qsxF', 'KEY=', '.env'] }], 'grep -qsxF KEY= .env'],
+    ['a count after a setting whose name only ends like the search path', [{ words: ['CLASSPATH=/tmp/d'] }, { words: COUNT }], 'CLASSPATH=/tmp/d; grep -c KEY .env'],
+    ['a count with a known option after the file', [{ words: ['grep', '-c', 'KEY', '.env', '-i'] }], 'grep -c KEY .env -i'],
+    ['a count whose pattern follows the end of the options', [{ words: ['grep', '-c', '--', 'KEY', '.env'] }], 'grep -c -- KEY .env'],
+    ['a count inside a block another command feeds', [{ words: ['ls'] }, { words: COUNT, pipedFrom: ['ls'] }, { words: ['cat'], pipedFrom: ['ls'] }, { words: ['}'] }], 'ls | { grep -c KEY .env; cat; }'],
+    ['a count beside a search path that is only read', [{ words: ['echo', '$PATH', '${PATH}', '$path', '${fpath}'] }, { words: COUNT }], 'echo $PATH ${PATH} $path ${fpath}; grep -c KEY .env'],
+    ['a count beside files whose names hold the name of a setting', [{ words: ['ls', './path', 'src/aliases.ts', 'functions.md', 'x-path', 'path-x', 'path/x', 'x.path', 'pathname'] }, { words: COUNT }], 'ls ./path src/aliases.ts functions.md x-path path-x path/x x.path pathname; grep -c KEY .env'],
+    ['a count after a printf that stores nothing', [{ words: ['printf', '%s\\n', '---'] }, { words: COUNT }], "printf '%s\\n' ---; grep -c KEY .env"],
+    ['a count after a print that stores nothing', [{ words: ['print', '-r', '--', 'vx'] }, { words: COUNT }], 'print -r -- vx; grep -c KEY .env'],
+    ['a count after a program whose option holds a v', [{ words: ['sort', '-rv', 'x'] }, { words: COUNT }], 'sort -rv x; grep -c KEY .env'],
+    ['a count after a command a setter is only a word of', [{ words: ['echo', 'read', 'alias', 'export'] }, { words: COUNT }], 'echo read alias export; grep -c KEY .env'],
+    ['a dollar in the pattern that the shell hands on as typed', [{ words: ['grep', '-c', '$X', '.env'], unexpanded: [false, false, true, false] }], "grep -c '$X' .env"],
+    ['a pattern that starts with a quoted brace', [{ words: ['grep', '-cE', '{2,}', '.env'], literal: [false, false, true, false] }], "grep -cE '{2,}' .env"],
+    ['a pattern that holds a brace after its first character', [{ words: ['grep', '-cE', '^[A-Z]{2,}=', '.env'] }], 'grep -cE ^[A-Z]{2,}= .env'],
+    ['a quoted pattern that starts with a set of characters', [{ words: ['grep', '-c', '[A-Z]', '.env'], literal: [false, false, true, false] }], 'grep -c "[A-Z]" .env'],
+    ['a pattern that starts with a star the shell is told to leave', [{ words: ['grep', '-c', '*x', '.env'], literal: [false, false, true, false] }], 'grep -c \\*x .env'],
+    ['a file word whose star comes after its first character', [{ words: ['grep', '-c', 'KEY', '.env*'] }], 'grep -c KEY .env*'],
+    ['a loop variable in braces inside the pattern',[{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^${k}=', '.env'] }, { words: ['done'] }], 'for k in A B; do grep -q "^${k}=" .env; done'],
+    ['a loop variable inside the pattern, the loop on lines of its own', [{ words: ['for', 'k', 'in', 'A', 'B'] }, { words: ['grep', '-q', '^$k=', '.env'] }, { words: ['done'] }], 'for k in A B\ndo\n  grep -q "^$k=" .env\ndone'],
+  ]
+  for (const [name, cmds, raw] of alone) {
     test(`allows ${name}`, () => {
       expect(blockedCommand(cmds, raw)).toBeUndefined()
     })

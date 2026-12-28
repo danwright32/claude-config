@@ -1,0 +1,38 @@
+One measurement the pull request for #4183 cites that docs/mods-design.md does not hold: where a
+mod's store is kept, and whether anything outside a session can call a mod's tool. It decided where
+the design tool writes the pick.
+
+On one Mac on 2026-12-03, at about 1:15 in the morning, US Eastern time, while phase 7 was being
+built. The Claude Code on that Mac, as the same notes give it, was 2.1.335. The branch's first
+commit, 958572c70, was made at 1:27, so the worktree was then its base, 1a94c9ede, with phase 7's
+work not yet committed. The load average is not recorded. The live run of the design tool is a
+separate record, tests/live-run-4183.txt.
+
+
+1. Where a mod's store is kept
+
+   How: by listing the folder Claude Code keeps mods' stores in. The command, its output and how
+   many stores the folder held are not recorded.
+
+   What came back: a mod's store is one JSON file,
+
+       ~/.claude/plugins/store/<mod>_inline-<hash>.json
+
+   with mode 600, written by the engine.
+
+
+2. Whether a script can call a mod's tool
+
+   How: not recorded. Which claude commands or help pages were read is not recorded.
+
+   What came back: no claude command calls a mod's tool from a script.
+
+
+What this settles: make-settled.py, the settle step, is a script run outside the session. It could
+reach the store only by writing that file itself, around the mod and every check the mod makes. So
+the pick is bound in the session instead, by the design tool (mcp__bigger-is-better__design), which
+writes the pass with the claim tool's own code (claimFor in hooks/passes.ts), and the settle step
+writes no pass.
+
+Not measured: whether a later Claude Code release adds a way to call a mod's tool from a script,
+and where the store is kept on any release but 2.1.335.

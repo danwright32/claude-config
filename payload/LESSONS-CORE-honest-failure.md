@@ -35,5 +35,5 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L665. A refusal cleared only by re-running a process with a moving window becomes permanent once the refused item falls outside that window.
 - L691. A tool printing a secret MASKS it by default, keeping its prefix and length, so it passes every completeness check and fails only at use.
 - L695. An alert judged by one aggregate over a fixed trailing window cannot stand down until the window clears, so decide recovery on recent samples instead.
-- L720. Copy explaining a derived number must name the field the code KEYS on, since a neighbouring date reads just as plausibly and passes every review.
+- L720. Copy explaining a derived number must name the field the code KEYS on, since a neighboring date reads just as plausibly and passes every review.
 - L723. A monitor baselined on a trailing window of its own series cannot see change slower than the window, so also compare against a fixed past reference.

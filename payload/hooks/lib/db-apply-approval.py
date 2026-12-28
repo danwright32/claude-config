@@ -71,11 +71,15 @@ its limits or character classes is written here.
   - A picker the check refuses is not taken, and the question about the write says what in it he
     could not have read and to ask it again in plain words.
   - When the check cannot run (no node on PATH, a node too old for --experimental-strip-types, no
-    answer in PICKER_CHECK_SECONDS or in what is left of the hook's shared deadline, no time left
+    answer in picker_check_seconds() or in what is left of the hook's shared deadline, no time left
     of it at all, an answer that cannot be read), no picker is taken and the
     question says so. The write is then asked about, as one with no Apply is: never let through on
     a picker nobody judged, and never refused, since Dan's yes to the hook's own question still
-    runs it.
+    runs it. That holds while the check's limit ends inside the hook's own (10 seconds in
+    settings.hooks.json): the default does, and a check given the shared deadline is held to what
+    is left of it. A DB_APPLY_PICKER_CHECK_SECONDS past the hook's limit on a path with no shared
+    deadline, the push's Apply among them, lets Claude Code end the hook first, and the hook's
+    onFailure "block" then refuses the call: still never let through, but refused, not asked.
   - What it costs: nothing until the session holds a picker of the source he answered with the
     word; then one run of node for each time his pickers are read, however many there are (15
     runs on the personal MacBook under load, 2026-11-21, node 22.22.2: 57 to 115 ms, median 61).
@@ -174,6 +178,7 @@ nor is one that writes a picker into the transcript, which the Apply shares.
 # datetime and hashlib are imported where they are used: a commit check, which every `git commit`
 # pays for, needs neither (2.6 ms of the two on the personal MacBook, 2026-11-15, #3023).
 import json
+import math
 import os
 import re
 import subprocess
@@ -204,9 +209,23 @@ GIT_SECONDS = 4
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit")
 SHA = re.compile(r"[0-9a-f]{64}")
 # The command line entry of the shared check of text a person approves in a picker, beside this
-# file, and how long one run of it may take (HIS ANSWER COUNTS ONLY FOR A PICKER HE COULD READ).
+# file, and the limit on one run of it that picker_check_seconds() falls back to when
+# DB_APPLY_PICKER_CHECK_SECONDS does not set one (HIS ANSWER COUNTS ONLY FOR A PICKER HE COULD READ).
 PICKER_CHECK = "picker-check.mjs"
 PICKER_CHECK_SECONDS = 3
+
+
+def picker_check_seconds():
+    """How long one run of the picker check may take: DB_APPLY_PICKER_CHECK_SECONDS when it holds a
+    positive finite number, else PICKER_CHECK_SECONDS. A suite sets it to its hang ceiling, so a
+    verdict it waits for is never cut off by how fast a loaded machine starts node
+    (claude-config#5043). Whatever it holds, a check that has not answered is never taken; what
+    becomes of the call then is in the module docstring, under when the check cannot run."""
+    try:
+        limit = float(os.environ.get("DB_APPLY_PICKER_CHECK_SECONDS", ""))
+    except ValueError:
+        return PICKER_CHECK_SECONDS
+    return limit if math.isfinite(limit) and limit > 0 else PICKER_CHECK_SECONDS
 
 
 class PickerCheckFailed(Exception):
@@ -249,16 +268,19 @@ def _stamp_ns(stamp):
     return int(t.timestamp()) * 1_000_000_000 + t.microsecond * 1000
 
 
-def _picker_faults(asks, deadline=None):
+def _picker_faults(asks, deadline=None, sizes=None):
     """For each picker's input in asks, None when Dan would read it as written, else the sentence
     saying what in it he would not (the shared check's own words). Raises PickerCheckFailed, with
     why, when the check could not be run or gave no verdict that could be read for every picker:
     a verdict is never assumed (HIS ANSWER COUNTS ONLY FOR A PICKER HE COULD READ, above).
     deadline, when given, is the time.monotonic() the caller's git runs share (COMMIT_SECONDS): the
     check waits no longer than what is left of it, so the hook ends inside its own limit and asks,
-    with the reason, rather than being cut off."""
+    with the reason, rather than being cut off. sizes, when a list, gets the check's own measure of
+    each picker's question as lib/picker-check.mjs words it (rows, units, large and the limits),
+    for a caller that must know whether the text is past the dialog's size (lib/lesson-merge.py,
+    claude-config#3583); a measure that cannot be read raises as a verdict that cannot."""
     import shutil
-    limit = PICKER_CHECK_SECONDS
+    limit = picker_check_seconds()
     if deadline is not None:
         limit = min(limit, deadline - time.monotonic())
         if limit <= 0:
@@ -269,9 +291,12 @@ def _picker_faults(asks, deadline=None):
     entry = os.path.join(os.path.dirname(os.path.abspath(__file__)), PICKER_CHECK)
     # json.dumps writes ASCII alone (ensure_ascii), a lone surrogate as its escape, so the encode
     # cannot meet a character it refuses; strict says so rather than hiding one.
+    sent = {"asks": asks}
+    if sizes is not None:
+        sent["sizes"] = True
     try:
         r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", entry],
-                           input=json.dumps({"asks": asks}).encode("utf-8", "strict"), capture_output=True,
+                           input=json.dumps(sent).encode("utf-8", "strict"), capture_output=True,
                            timeout=limit)
     except subprocess.TimeoutExpired:
         raise PickerCheckFailed("the check did not answer in " + ("%.1f" % limit) + " seconds")
@@ -284,11 +309,21 @@ def _picker_faults(asks, deadline=None):
         said = next((l for l in lines if "Error" in l or l.startswith("picker-check:")), lines[0] if lines else "")[:200]
         raise PickerCheckFailed("the check exited " + str(r.returncode) + (": " + said if said else ""))
     try:
-        faults = json.loads(r.stdout.decode("utf-8", "replace")).get("faults")
+        answer = json.loads(r.stdout.decode("utf-8", "replace"))
+        faults = answer.get("faults")
     except (ValueError, AttributeError):
-        faults = None
+        answer, faults = {}, None
     if not isinstance(faults, list) or len(faults) != len(asks):
         raise PickerCheckFailed("the check's answer could not be read")
+    if sizes is not None:
+        measured = answer.get("sizes")
+        whole = ("rows", "units", "maxRows", "maxUnits", "columns")
+        if (not isinstance(measured, list) or len(measured) != len(asks)
+                or not all(isinstance(m, dict) and isinstance(m.get("large"), bool)
+                           and all(isinstance(m.get(k), int) and not isinstance(m.get(k), bool) for k in whole)
+                           for m in measured)):
+            raise PickerCheckFailed("the check's measure of the question could not be read")
+        sizes.extend(measured)
     out = []
     for f in faults:
         if f is None:
@@ -347,10 +382,11 @@ def answered_asks(transcript_path, session_id, source, word, unread=None, deadli
     return _pickers(transcript_path, session_id, source, word, unread, deadline, whole=True)
 
 
-def picker_faults(asks, deadline=None):
+def picker_faults(asks, deadline=None, sizes=None):
     """_picker_faults, for a gate that must know before it names a picker whether Dan could read
-    its text as written (lib/lesson-merge.py, claude-config#3343)."""
-    return _picker_faults(asks, deadline)
+    its text as written (lib/lesson-merge.py, claude-config#3343), and with sizes whether its text
+    is past the dialog's size (claude-config#3583)."""
+    return _picker_faults(asks, deadline, sizes)
 
 
 def _pickers(transcript_path, session_id, source, word, unread=None, deadline=None, whole=False):
@@ -1020,7 +1056,7 @@ def list_shell_change(command, cwd, sw, strip, session_id=None, transcript_path=
             before.append((text, why))
             continue
         front, assigns = g[1], sw.command_rest(text)[1]
-        if any(w.startswith(("--git-dir", "--work-tree")) for w in front) or re.search(r"\bGIT_(DIR|WORK_TREE)=", assigns):
+        if any(w.startswith(("--git-dir", "--work-tree")) for w in front) or re.search(r"\bGIT_(DIR|WORK_TREE)\+?=", assigns):
             return ("the command `" + _shown(text) + "` commits with git pointed at a checkout this hook "
                     "cannot read, so whether it adds a project to a " + TEST_LIST + " could not be told")
         where = sw.git_dir(sw.command_rest(text)[0])

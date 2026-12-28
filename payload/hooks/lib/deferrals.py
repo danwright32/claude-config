@@ -4,6 +4,7 @@
     deferrals.py [--diff]                       a unified diff on stdin; ADDED lines are judged
     deferrals.py --file <path> [--lines A-B,..] a whole file's text on stdin, judged as <path>
     deferrals.py --edit-payload                 a PostToolUse Edit/Write/MultiEdit payload on stdin
+    deferrals.py --edit-path                    the same payload on stdin; prints the file it names
     deferrals.py --phrases <file>               read the phrase list from here instead
 
 Prints one finding per line as
@@ -14,6 +15,8 @@ and exits 0 whether or not it found anything (the caller decides what a finding 
 when the phrase list cannot be read, because a detector with no phrases would report a clean scan
 of nothing (L98). In --edit-payload mode an unreadable payload prints nothing and exits 0: that
 hook runs on every edit in every project and has nothing to say about a tool call it cannot read.
+--edit-path prints the path --edit-payload judges, or nothing where it would judge none, so the edit
+hook can ask where that file lives without reading the payload a second way.
 
 WHAT COUNTS. A line is judged when it is a COMMENT in a code file (`//`, `#`, `/* ... */`, a `*`
 continuation inside a block comment, `--` in SQL, `<!-- -->`), or ANY line of a markdown or text
@@ -403,6 +406,23 @@ def lines_holding(text, needle, replace_all):
     return out or None
 
 
+def edit_payload_target(payload_text):
+    """(tool name, tool_input, file path) of an edit payload, or None where it names no file to judge."""
+    try:
+        d = json.loads(payload_text)
+    except Exception:
+        return None
+    if not isinstance(d, dict):
+        return None
+    ti = d.get("tool_input") or {}
+    if not isinstance(ti, dict):
+        return None
+    path = ti.get("file_path") or ""
+    if not isinstance(path, str) or not path or is_exempt(path):
+        return None
+    return d.get("tool_name") or "", ti, path
+
+
 def scan_edit_payload(payload_text, phrase_re):
     """Findings for a PostToolUse Edit / Write / MultiEdit payload.
 
@@ -410,19 +430,10 @@ def scan_edit_payload(payload_text, phrase_re):
     in the file (so the line numbers count from the start of the text just written and its
     neighbours in the file were not available to clear it).
     """
-    try:
-        d = json.loads(payload_text)
-    except Exception:
+    target = edit_payload_target(payload_text)
+    if target is None:
         return [], False
-    if not isinstance(d, dict):
-        return [], False
-    ti = d.get("tool_input") or {}
-    if not isinstance(ti, dict):
-        return [], False
-    path = ti.get("file_path") or ""
-    if not path or is_exempt(path):
-        return [], False
-    tool = d.get("tool_name") or ""
+    tool, ti, path = target
 
     if tool == "Write" or ("content" in ti and "new_string" not in ti and "edits" not in ti):
         content = ti.get("content")
@@ -486,6 +497,8 @@ def main(argv):
             path = argv[i]
         elif a == "--edit-payload":
             mode = "edit"
+        elif a == "--edit-path":
+            mode = "edit-path"
         elif a == "--lines":
             i += 1
             lines_spec = argv[i]
@@ -502,6 +515,11 @@ def main(argv):
         sys.stderr.write(f"deferrals.py: could not read the phrase list at {phrases_path}: {e}\n")
         return 3
     text = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
+    if mode == "edit-path":
+        target = edit_payload_target(text)
+        if target is not None:
+            sys.stdout.write(target[2] + "\n")
+        return 0
     fragment = False
     if mode == "diff":
         findings = scan_diff(text, phrase_re)

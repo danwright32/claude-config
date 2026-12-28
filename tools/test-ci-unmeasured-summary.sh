@@ -267,6 +267,52 @@ mwr_title="$(sed -n 's/^UNTESTED_TITLE_PREFIX="\(.*\)"$/\1/p' "$MWR")"
   && check "#3312 the merge helper reads notices by the title the tool writes" ok \
   || check "#3312 the merge helper reads notices by the title the tool writes" "tool '$tool_title', helper '$mwr_title'"
 
+# 10. A part its suite skipped by its own cadence rule is no loss of coverage (#4185): it is listed
+# with the rest and left out of the comparison with main, on both sides, so a pull request that
+# skipped what main's last commit ran is not told it left more untested, and a suite's skipped run
+# on main never hides a part this run really could not test.
+mark="$(sed -n 's/^CADENCE_MARK="\(.*\)"$/\1/p' "$TOOL")"
+[ -n "$mark" ] \
+  && check "#4185 the tool names the words a suite says when it skips a run by its own cadence rule" ok \
+  || check "#4185 the tool names the words a suite says when it skips a run by its own cadence rule" "no CADENCE_MARK in the tool"
+mark="${mark:-no mark was found in the tool}"
+C_WHY="the refusing paths on the real engine: $mark, since none of the 3 files that differ is one the proofs exercise"
+parts cadence
+printf 'test-proofs.sh\t%s\n' "$C_WHY" > "$TMPROOT/cadence/parts/part-unmeasured-2/unmeasured.tsv"
+printf 'test-b.sh\t%s\ntest-a.sh\t%s\ntest-a.sh\t%s\n' "$B_WHY" "$A_WHY2" "$A_WHY1" > "$TMPROOT/cadence/main.tsv"
+summarise cadence "$TMPROOT/cadence/main.tsv"
+first="$(head -1 <<< "$sum")"
+[ "$first" = "### Not tested by the checks: 4 parts in 3 suites" ] && ! grep -q 'More left untested' <<< "$sum" \
+  && [ "$(grep -c '^::notice ' <<< "$notices")" = 1 ] && ! grep -qF 'more than on main' <<< "$notices" \
+  && check "#4185 a run whose one part more than main is a run skipped by its cadence rule is not said to have left more untested" ok \
+  || check "#4185 a run whose one part more than main is a run skipped by its cadence rule is not said to have left more untested" "first: $first notices: $notices"
+grep -qF "| test-proofs.sh | 2 | $C_WHY |" <<< "$sum" && grep -qF "test-proofs.sh: $C_WHY" <<< "$notices" \
+  && check "#4185 and the skipped part is still listed, in the summary and in the notice" ok \
+  || check "#4185 and the skipped part is still listed, in the summary and in the notice" "summary: $sum notices: $notices"
+grep -qF "1 part that its suite skipped by its own cadence rule is listed below and not compared with main." <<< "$sum" \
+  && check "#4185 and the summary says how many parts it left out of the comparison, and why" ok \
+  || check "#4185 and the summary says how many parts it left out of the comparison, and why" "summary: $sum"
+grep -qF "test-proofs.sh	$C_WHY" "$TMPROOT/cadence/out/record.tsv" 2>/dev/null \
+  && check "#4185 and the record for main's next comparison still holds it" ok \
+  || check "#4185 and the record for main's next comparison still holds it" "record: $(cat "$TMPROOT/cadence/out/record.tsv" 2>&1)"
+# Main's last run skipped the suite by its cadence rule; this run ran it and could not test a part.
+parts cadence-main
+printf 'test-proofs.sh\t%s\n' "a session that did not finish within its deadline" > "$TMPROOT/cadence-main/parts/part-unmeasured-2/unmeasured.tsv"
+printf 'test-b.sh\t%s\ntest-a.sh\t%s\ntest-a.sh\t%s\ntest-proofs.sh\t%s\n' "$B_WHY" "$A_WHY2" "$A_WHY1" "$C_WHY" > "$TMPROOT/cadence-main/main.tsv"
+summarise cadence-main "$TMPROOT/cadence-main/main.tsv"
+first="$(head -1 <<< "$sum")"
+[ "$first" = "**More left untested than main's last run:** test-proofs.sh 1 part, none on main." ] \
+  && grep -qF "::notice title=Not tested by the checks and more than on main::This run left more untested than main's last run: test-proofs.sh 1 part, none on main." <<< "$notices" \
+  && check "#4185 a suite main's last run skipped by its cadence rule does not hide a part this run could not test: it is more than main" ok \
+  || check "#4185 a suite main's last run skipped by its cadence rule does not hide a part this run could not test: it is more than main" "first: $first notices: $notices"
+! grep -qF "skipped by its own cadence rule" <<< "$sum" \
+  && check "#4185 and a run that skipped nothing by a cadence rule says nothing of one" ok \
+  || check "#4185 and a run that skipped nothing by a cadence rule says nothing of one" "summary: $sum"
+# The suite that skips by a cadence rule says it in the tool's words, held equal here as the title is.
+grep -qF -- "$mark" "$DIR/../tests/test-bigger-is-better-proofs.sh" \
+  && check "#4185 the guard's proofs suite says a skipped run in the words the tool leaves out of its comparison" ok \
+  || check "#4185 the guard's proofs suite says a skipped run in the words the tool leaves out of its comparison" "tests/test-bigger-is-better-proofs.sh does not hold '$mark'"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

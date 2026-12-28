@@ -12,6 +12,10 @@
 # `config` answers with a throwaway config path, so nothing here can reach the real
 # ~/Library/Application Support/rtk. Where the real rtk is installed, block 11 runs it against
 # a throwaway HOME to prove rtk itself reads what the pull wrote.
+# git keeps every push of this suite on this machine. It stays the first line of code and the
+# variable is named nowhere else, or the merge gates refuse the suite's run
+# (payload/hooks/lib/merge-target.sh).
+export GIT_ALLOW_PROTOCOL=file
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"

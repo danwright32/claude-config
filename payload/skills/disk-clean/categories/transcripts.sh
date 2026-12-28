@@ -17,27 +17,23 @@
 #   <project>/<session id>/tool-results/...                         tool output, not one
 # Subagent transcripts belong: Claude Code's 30 day cleanup removes them with their session (on
 # that Mac the oldest subagent transcript was a day older than the oldest session one, and none was
-# past 32 days), so one past 90 days says the same thing a session's does. tr_is_transcript is the
-# one predicate the scan and the judge both use.
+# past 32 days), so one past 90 days says the same thing a session's does. dcs_is_transcript
+# (scan-lib.sh) is the one predicate the scan, the judge and the size call use.
+#
+# Its size call (#3235) covers every transcript, of any age, so it says what transcripts hold, not
+# only what this kind would remove; the rest of ~/.claude/projects is the tool output kind's size.
+# claude-share: counted
 set -uo pipefail
 HERE="${BASH_SOURCE[0]%/*}"; [ "$HERE" != "${BASH_SOURCE[0]}" ] || HERE=.
 . "$HERE/../scan-lib.sh" || { echo "unmeasured: scan-lib.sh is missing beside the categories folder"; exit 0; }
 
 P="$HOME/.claude/projects"
-TR_ID='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
-TR_SESSION="^[^/]+/${TR_ID}\\.jsonl\$"
-TR_SUBAGENT="^[^/]+/${TR_ID}/subagents/([^/]+/)*agent-[0-9A-Za-z_-]+\\.jsonl\$"
-
-# Succeeds when <path>, relative to ~/.claude/projects, is laid out as a Claude Code transcript.
-tr_is_transcript() { # <relative path>
-  [[ "$1" =~ $TR_SESSION ]] || [[ "$1" =~ $TR_SUBAGENT ]]
-}
 
 tr_rules() { # <target>
   local t="$1" phys old rc
   phys="$(dcs_phys "$t")" || phys=""
   case "$phys" in "$DCS_HOME/.claude/projects/"*.jsonl) ;; *) V="not offerable: it is not a Claude Code transcript"; return ;; esac
-  tr_is_transcript "${phys#"$DCS_HOME/.claude/projects/"}" || { V="not offerable: it is not a Claude Code transcript"; return; }
+  dcs_is_transcript "${phys#"$DCS_HOME/.claude/projects/"}" || { V="not offerable: it is not a Claude Code transcript"; return; }
   [ -f "$t" ] && [ ! -L "$t" ] || { V="not offerable: it is no longer there"; return; }
   # A find that failed measured nothing, as when the transcript went between the check above and
   # here, so it is unmeasured, never "changed within N days", and never offerable even when it
@@ -58,7 +54,7 @@ do_scan() {
   local f
   : > "$DCS_WORK/tr.paths"
   while IFS= read -r f; do
-    tr_is_transcript "${f#"$P/"}" && printf '%s\n' "$f" >> "$DCS_WORK/tr.paths"
+    dcs_is_transcript "${f#"$P/"}" && printf '%s\n' "$f" >> "$DCS_WORK/tr.paths"
   done < "$DCS_WORK/tr.found"
   dcs_measure "$DCS_WORK/tr.paths" > "$DCS_WORK/tr.sized"
   local p kib size ident n=0 m
@@ -74,5 +70,7 @@ do_scan() {
 case "${1:-}" in
   scan) do_scan ;;
   judge) tr_rules "${2:-}"; echo "$V" ;;
-  *) echo "usage: transcripts.sh scan | transcripts.sh judge <target>" >&2; exit 2 ;;
+  size) dcs_projects_split "$DCS_WORK/tr.whole" "$DCS_WORK/tr.rest"
+        dcs_size "$DCS_WORK/tr.whole" "every transcript under ~/.claude/projects" "$DCS_WHY" ;;
+  *) echo "usage: transcripts.sh scan | transcripts.sh judge <target> | transcripts.sh size" >&2; exit 2 ;;
 esac

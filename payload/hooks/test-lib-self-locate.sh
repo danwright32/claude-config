@@ -32,6 +32,8 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/wall-yardstick.sh" || { echo "FAIL: $DIR/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+HOOK_KILL="$(wall_deadline 20)"
 # The checkout this copy is the payload of, found by the one shared test (lib/checkout-root.sh,
 # claude-config#1567): a repository above that is not this one (a home folder kept in git) is no
 # checkout, so its files are never scanned as this repository's.
@@ -213,7 +215,8 @@ expect_dir "#1104 sourced by a bare name from its own folder, it knows it too" "
 # throwaway folder, so whatever a hook writes lands there. Each hook is traced, and passes only once
 # the trace shows it changing into its own folder: a hook that stopped before locating itself has
 # shown nothing, and is not counted as having passed (L98). It is tried with nothing on stdin, then
-# with a command naming the words the hooks that answer at once look for first.
+# with a command naming the words the hooks that answer at once look for first. psql is among them
+# because db-write-ask.sh locates its folder only after a command names a database tool (#4362).
 # shellcheck source=lib/bounded-run.sh
 . "$LIBDIR/bounded-run.sh" || { check "lib/bounded-run.sh loads" "it is missing, so no hook could be run"; }
 DECOY="$TMPROOT/decoy"
@@ -225,7 +228,7 @@ done
 INPUTS="$TMPROOT/inputs"
 mkdir -p "$INPUTS"
 : > "$INPUTS/1-empty"
-printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh issue create --title t --body b && gh run watch 1 -i 5 && rtk init -g && git branch -D x && gh pr comment 1 --body b && log show && screencapture -x a.png && gh issue view 1 --comments && gh pr edit 1 --add-label changelog/announce"}}' "$DECOY" > "$INPUTS/2-command"
+printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"gh issue create --title t --body b && gh run watch 1 -i 5 && rtk init -g && git branch -D x && gh pr comment 1 --body b && log show && screencapture -x a.png && gh issue view 1 --comments && gh pr edit 1 --add-label changelog/announce && psql -l"}}' "$DECOY" > "$INPUTS/2-command"
 # A Slack send, which slack-drafts-only-gate.sh lets past its quick exit; every other hook reads it as
 # a tool it does not judge (#2302).
 printf '{"session_id":"s","hook_event_name":"PreToolUse","tool_name":"mcp__claude_ai_Slack__slack_send_message","cwd":"%s","tool_input":{"channel_id":"C0","message":"m"}}' "$DECOY" > "$INPUTS/3-slack-send"
@@ -249,7 +252,7 @@ for hook in "$DIR"/*.sh; do
     # every suite in the repo from the decoy folder; no other hook reads it. SHELL is set to zsh, as
     # on both Macs, because bash fills an unset SHELL from the login shell: bash on the CI runner,
     # where check-zsh-builtins.sh then passed every command before finding its folder (#2240).
-    bounded_run 20 env -i HOME="$TMPROOT/home" TMPDIR="$TMPROOT/tmp" SHELL=/bin/zsh HOOK_TESTS_LIST_ONLY=1 PS4='+ ' "$BASH" -c \
+    bounded_run "$HOOK_KILL" env -i HOME="$TMPROOT/home" TMPDIR="$TMPROOT/tmp" SHELL=/bin/zsh HOOK_TESTS_LIST_ONLY=1 PS4='+ ' "$BASH" -c \
       'cd "$1" && PATH="$4" exec "$BASH" -x "$2" < "$3"' _ "$DECOY" "$hook" "$input" "$CAT_ONLY"
     if [[ "$BOUNDED_OUT" == *"DECOY LOADED"* ]]; then
       decoy_line="${BOUNDED_OUT#*DECOY LOADED}"

@@ -1,17 +1,19 @@
 #!/bin/bash
 # The programs mod-kit's write reader reads as only reading (claude-config#3323). A program the
 # reader does not know, handed a word that spells a path, is read as a writer, and READ_ONLY in
-# payload/mods/mod-kit/hooks/writes.ts is the exemption: 32 programs Dan signed off by name on
-# 2026-11-21. Nothing joins it without his sign off, so this suite holds the list to the record of
-# what he signed, the table in docs/mods-design.md under "The programs that only read":
-#   - The same names both ways, exactly 32, so a program added to the code alone, or to the table
+# payload/mods/mod-kit/hooks/writes.ts is the exemption: 33 programs Dan signed off by name, 32 on
+# 2026-11-21 and `[[` on 2026-12-06 (claude-config#3602). Nothing joins it without his sign off, so
+# this suite holds the list to the record of what he signed, the table in docs/mods-design.md under
+# "The programs that only read":
+#   - The same names both ways, exactly 33, so a program added to the code alone, or to the table
 #     alone, turns red here (L96).
 #   - Each row gives the reader's own reason, a sign off naming Dan, the date and the issue, and each
 #     form of the program that writes (rg --pre, file -C and the rest), so a reason or a form changed
-#     in one place alone turns red too.
+#     in one place alone turns red too. The sign off of 2026-12-06 counts on the row for `[[` and on
+#     no other, so a later name cannot borrow it.
 #   - Against the real reader: each listed program handed a file is read as writing nothing, each of
-#     its forms that writes is read as a writer, and `[[` and a made up name are read as programs it
-#     does not know.
+#     its forms that writes is read as a writer, and a shell word on no list and a made up name are
+#     read as programs it does not know.
 #   - Every name writes.ts compares a command's program against (a `name === '...'`, a key of a table
 #     asked with the name, a member of a set asked with it) is read as known, so a branch added
 #     without the reader counting it as read turns red. The names are scanned from the file's text,
@@ -44,12 +46,12 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-read-only-programs.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=21
+EXPECTED=23
 
 cat >"$TMP/read.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
 const [writesPath, docPath] = process.argv.slice(2)
-const { READ_ONLY, commandWrites } = await import(writesPath)
+const { READ_ONLY, RUNNERS, commandWrites } = await import(writesPath)
 const source = readFileSync(writesPath, 'utf8')
 const doc = readFileSync(docPath, 'utf8')
 let n = 0
@@ -57,8 +59,12 @@ const say = (name, ok, evidence) => {
   n++
   console.log(ok ? `PASS\t${name}` : `FAIL\t${name}\t${evidence}`)
 }
-const COUNT = 32
+const COUNT = 33
 const SIGNED = /^Dan, 2026-11-21, #3323, "(Turn it round, with the list \(Recommended\)|Add them now)"$/
+// A name signed off after that day carries its own answer, which counts on its row alone.
+const SIGNED_3602 = 'Dan, 2026-12-06, #3602, "Add [[ to the read only list and free disk full; leave the other two held"'
+const SIGNED_LATER = new Map([['[[', SIGNED_3602]])
+const signedOff = r => (SIGNED_LATER.has(r.name) ? r.signed === SIGNED_LATER.get(r.name) : SIGNED.test(r.signed))
 const listed = Object.keys(READ_ONLY)
 const formsOf = name => (READ_ONLY[name].writes ?? []).map(w => w.form)
 
@@ -82,7 +88,7 @@ const docChecks = text => {
   const missing = listed.filter(x => !names.includes(x))
   const extra = names.filter(x => !listed.includes(x))
   const reasons = rows.filter(r => listed.includes(r.name) && r.why !== READ_ONLY[r.name].why).map(r => r.name)
-  const unsigned = rows.filter(r => !SIGNED.test(r.signed)).map(r => r.name)
+  const unsigned = rows.filter(r => !signedOff(r)).map(r => r.name)
   const forms = listed.filter(x => {
     const cell = row(x)?.forms ?? ''
     const want = formsOf(x)
@@ -90,7 +96,7 @@ const docChecks = text => {
     return want.length ? want.join('\n') !== got.join('\n') : cell !== 'none'
   })
   return [
-    ['the table has exactly 32 rows, each name once', rows.length === COUNT && new Set(names).size === COUNT, `${rows.length} rows, ${new Set(names).size} distinct`],
+    ['the table has exactly 33 rows, each name once', rows.length === COUNT && new Set(names).size === COUNT, `${rows.length} rows, ${new Set(names).size} distinct`],
     ['every program the reader lists has a row in the table', missing.length === 0, `no row for: ${missing.join(', ')}`],
     ['every row in the table is a program the reader lists', extra.length === 0, `not in READ_ONLY: ${extra.join(', ')}`],
     ["every row gives the reader's own reason", reasons.length === 0 && rows.every(r => r.why.trim() !== ''), `the reason differs for: ${reasons.join(', ')}`],
@@ -100,7 +106,7 @@ const docChecks = text => {
 }
 
 say('the docs hold the section "The programs that only read"', rowsIn(doc) !== null, 'no heading "### The programs that only read" in docs/mods-design.md')
-say('the reader lists exactly 32 programs, each with a reason', listed.length === COUNT && listed.every(x => typeof READ_ONLY[x].why === 'string' && READ_ONLY[x].why.trim() !== ''), `${listed.length} listed`)
+say('the reader lists exactly 33 programs, each with a reason', listed.length === COUNT && listed.every(x => typeof READ_ONLY[x].why === 'string' && READ_ONLY[x].why.trim() !== ''), `${listed.length} listed`)
 for (const [name, ok, evidence] of docChecks(doc)) say(name, ok, evidence)
 const allForms = listed.flatMap(x => formsOf(x).map(f => `${x} ${f}`))
 say('the reader holds five forms that write', allForms.length === 5, allForms.join(', '))
@@ -108,7 +114,7 @@ say('the reader holds five forms that write', allForms.length === 5, allForms.jo
 // Against the real reader.
 const read = c => commandWrites(c, '/w/app', '/Users/dan')
 const unknownIn = c => (read(c).runs ?? []).filter(r => r.unknown)
-const handed = name => (name === '[' ? '[ -f src/a.txt ]' : `${name} src/a.txt`)
+const handed = name => (name === '[' ? '[ -f src/a.txt ]' : name === '[[' ? '[[ -f src/a.txt ]]' : `${name} src/a.txt`)
 const notQuiet = listed.filter(x => {
   const w = read(handed(x))
   return (w.runs ?? []).length || w.files.length || w.changes.length || w.unnamed.length
@@ -117,8 +123,8 @@ say('each listed program handed a file is read as writing nothing', notQuiet.len
 const notHeld = listed.flatMap(x => (READ_ONLY[x].writes ?? []).filter(w => !unknownIn(`${x} ${w.form} x src/a.txt`).some(r => r.what.includes(w.form) && r.args.some(a => a.path === '/w/app/src/a.txt'))).map(w => `${x} ${w.form}`))
 say('each form of a listed program that writes is read as a writer of what it is handed', notHeld.length === 0, `not read as a writer: ${notHeld.join(', ')}`)
 // The control for the two checks around it: the reader does mark a program it does not know.
-const strangers = ['[[ -f src/a.txt ]]', 'mystery src/a.txt', 'prettier --write src/a.txt'].filter(c => unknownIn(c).length !== 1)
-say('`[[` and a program on no list are read as programs the reader does not know', strangers.length === 0, `not marked: ${strangers.join(' | ')}`)
+const strangers = ['set src/a.txt','mystery src/a.txt', 'prettier --write src/a.txt'].filter(c => unknownIn(c).length !== 1)
+say('a shell word on no list and a program on no list are read as programs the reader does not know', strangers.length === 0, `not marked: ${strangers.join(' | ')}`)
 
 // Every name the reader compares a command's program against. Single letters are option names
 // compared in the readers of one program's options, never a program; `[` and `.` are programs.
@@ -154,7 +160,10 @@ for (const id of asked) {
 say('the scan of writes.ts finds the names it compares against', names.size >= 87 && unparsed.length === 0 && ['tee', 'dd', 'cp', 'gzip', 'rm', 'vim', 'grep', 'printf', 'export'].every(x => names.has(x)), `${names.size} names found; tables it could not read: ${unparsed.join(', ') || 'none'}`)
 // The three that unpack are known in the form that unpacks, and by design not in any other.
 const UNPACKS = { tar: 'tar -xf src/a.tgz', bsdtar: 'bsdtar -xf src/a.tgz', gtar: 'gtar -xf src/a.tgz', cpio: 'cpio -i -F src/a.cpio', unzip: 'unzip src/a.zip' }
-const unread = [...names].filter(x => unknownIn(UNPACKS[x] ?? handed(x)).length)
+// A runner on the reader's one list of runners (#4332) is asked in the form its entry gives: a
+// wrapper's own words (timeout's duration, flock's lock file) come before the command it runs.
+const asRun = x => (Object.prototype.hasOwnProperty.call(RUNNERS, x) ? `${RUNNERS[x].example} src/a.txt` : undefined)
+const unread = [...names].filter(x => unknownIn(UNPACKS[x] ?? asRun(x) ?? handed(x)).length)
 say('every name writes.ts compares a command against is read as known', unread.length === 0, `read as a program the reader does not know: ${unread.join(', ')}`)
 const listing = ['tar -tf src/a.tgz', 'cpio -o -F src/a.cpio', 'unzip -l src/a.zip'].filter(c => unknownIn(c).length !== 1)
 say('a form of tar, cpio or unzip that unpacks nothing is read as a program the reader does not know', listing.length === 0, `not marked: ${listing.join(' | ')}`)
@@ -169,6 +178,8 @@ control('control: a table missing a listed program is caught', doc.replace(`${ro
 control('control: a row for a program the reader does not list is caught', doc.replace(row('wc'), `${row('wc')}\n${row('wc').replace('`wc`', '`awk`')}`), 'every row in the table is a program the reader lists')
 control('control: a reason changed in the table alone is caught', doc.replace(row('wc'), row('wc').replace(READ_ONLY.wc.why, 'counts things')), "every row gives the reader's own reason")
 control('control: a row with no sign off is caught', doc.replace(row('wc'), row('wc').replace('Dan, 2026-11-21, #3323, ', '')), "every row carries Dan's sign off, with the date, the issue and his answer")
+control('control: the sign off of 2026-12-06 on a row other than `[[` is caught', doc.replace(row('wc'), row('wc').replace(/Dan, 2026-11-21, #3323, "[^"]*"/, () => SIGNED_3602)), "every row carries Dan's sign off, with the date, the issue and his answer")
+control('control: the row for `[[` carrying a sign off of 2026-11-21 is caught', doc.replace(row('[['), row('[[').replace(SIGNED_3602, () => 'Dan, 2026-11-21, #3323, "Add them now"')), "every row carries Dan's sign off, with the date, the issue and his answer")
 control('control: a form that writes left out of its row is caught', doc.replace(row('file'), row('file').replace('`-C`', 'none')), 'every row names exactly the forms of its program that the reader reads as a writer')
 console.log(`DONE\t${n}`)
 JS

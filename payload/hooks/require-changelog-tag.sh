@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # Block a pull request merge unless the change carries a changelog record.
 #
@@ -83,12 +84,20 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload=$(cat)
 
-# It runs before EVERY Bash command (claude-config#1181): it used to be registered behind an `if` of
-# `Bash(gh pr merge*)`, so Claude Code never ran it for a merge through the GitHub API, or for a
-# repo's own merge tool, whatever mt_runs_merge said (#351 taught the recogniser the tools; the
-# filter kept them from it). So the commonest case leaves here, before anything is loaded, by the
-# words every merge route names (mt__might_merge in lib/merge-target.sh).
-case "$payload" in *merge*|*Merge*|*enqueuePullRequest*) ;; *) exit 0 ;; esac
+# shellcheck source=lib/merge-first-words.sh
+{ . "$HOOK_DIR/lib/merge-first-words.sh" 2>/dev/null && declare -F mfw_may_merge >/dev/null; } || {
+  # Without the filter nothing says which commands the reader is worth loading for. A payload
+  # naming a merge is refused, naming the file; every other payload goes on to the reader, and
+  # leaves here only where the filter itself would have had it leave, with python3 or jq missing.
+  case "$payload" in
+    *ALLOW_UNTAGGED_MERGE=1*) ;;
+    *merge*|*Merge*|*enqueuePullRequest*)
+      echo "Cannot tell whether this repo needs a changelog record: require-changelog-tag.sh could not load $HOOK_DIR/lib/merge-first-words.sh, or lib/script-run-words.sh beneath it, which says whether a command could merge a pull request at all, so this gate is not whole and whether the change carries a changelog record was not checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNTAGGED_MERGE=1 <the same command>." >&2
+      exit 2 ;;
+  esac
+  mfw_may_merge() { command -v python3 >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; }
+}
+mfw_may_merge "$payload" || exit 0
 
 # How this gate says something beside a call it lets through (lib/hook-notice.sh). Loaded here, ahead
 # of every exit the override can take, so each one can say its sentence (claude-config#3742, low 10):
@@ -121,10 +130,10 @@ override_allows() {  # $1 = `command` where the command itself could not be read
   # read off the payload's text, still lets it through, and says so.
   case "$payload" in
     *ALLOW_UNTAGGED_MERGE=1*)
-      unread="require-changelog-tag.sh could not load lib/merge-target.sh, which reads whether a command merges a pull request and which one"
+      unread="require-changelog-tag.sh could not load lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether a command merges a pull request and which one"
       override_allows command ;;
   esac
-  echo "Cannot tell whether this repo needs a changelog record: require-changelog-tag.sh could not load $HOOK_DIR/lib/merge-target.sh, or lib/push-scope.sh beneath it, which reads whether this command merges a pull request and which one, so whether the change carries a changelog record could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNTAGGED_MERGE=1 <the same command>." >&2
+  echo "Cannot tell whether this repo needs a changelog record: require-changelog-tag.sh could not load $HOOK_DIR/lib/merge-target.sh${MT_UNLOADED:+ (it stopped at lib/$MT_UNLOADED, which it loads)}, which reads whether this command merges a pull request and which one, so whether the change carries a changelog record could not be checked. A library this gate cannot load is not a merge with nothing to check. Reinstall the hooks with claude-sync pull. Deliberate override: ALLOW_UNTAGGED_MERGE=1 <the same command>." >&2
   exit 2
 }
 
@@ -171,24 +180,20 @@ if ps_reader_missing jq python3; then
   exit 0
 fi
 
-# Taken raw above so the commonest call leaves before anything loads, and cleaned here, before
-# anything parses it: a lone surrogate escape made jq read nothing, and this gate let the merge
-# through (claude-config#1944). A payload still unreadable is judged by its words (#1922).
 payload="$(ps_clean_payload "$payload")"
 parsed=$(ps_parse_payload "$payload" raw) || {
   # The shared refusal leaves with nothing said when the payload's words hold the override. So where
-  # they do, and they name a merge, the sentence is said here first (claude-config#3742, low 10).
-  # Asked of the same text the shared refusal reads, so the two agree on what the payload holds.
+  # they do, and the refusal would have been made without it, the sentence is said here first
+  # (claude-config#3742, low 10). Asked of the same text, by the same question, as the refusal.
   unparsed_text="$(ps_payload_text "$payload")"
   case "$unparsed_text" in
     *ALLOW_UNTAGGED_MERGE=1*)
-      case "$unparsed_text" in
-        *merge*|*Merge*|*enqueuePullRequest*)
-          unread="this hook's payload could not be read as a call"
-          override_allows command ;;
-      esac ;;
+      if mt_unparsed_named "$unparsed_text" '*merge*' '*Merge*' '*enqueuePullRequest*'; then
+        unread="this hook's payload could not be read as a call"
+        override_allows command
+      fi ;;
   esac
-  ps_unparsed_refuse "$payload" require-changelog-tag.sh ALLOW_UNTAGGED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
+  mt_unparsed_refuse "$payload" require-changelog-tag.sh ALLOW_UNTAGGED_MERGE "a merge of a pull request" '*merge*' '*Merge*' '*enqueuePullRequest*'
 }
 command="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
@@ -205,7 +210,7 @@ cwd="${parsed#*$'\x1f'}"
 # mt_is_pr_merge, because firing on the wrapper it has just recommended would be a
 # refusal nothing can clear (L109). This gate's rule has nothing to do with which route
 # is taken, so it asks about the merge itself.
-mt_runs_merge "$command" || exit 0
+mt_runs_merge "$command" "$cwd" "$payload" || exit 0
 
 # THE OVERRIDE, read once (claude-config#3665; the head of this file). It used to leave here, before
 # anything was read. `overridden` stays true until the pull request has been read and found to carry
@@ -327,11 +332,20 @@ if span_why="$(mt_merge_span_why "$command" "$cwd")"; then
   while IFS= read -r t_line; do
     [ -n "$t_line" ] || continue
     t_slug="${t_line%%$'\t'*}"; t_where="${t_line#*$'\t'}"; t_where="${t_where%%$'\t'*}"
+    # A merge or a push whose folder cannot be read is in no repository to ask the registry about
+    # (claude-config#5151), and cannot tell is never "not gated".
+    if mt_target_unplaced "$t_where"; then gated="$t_where"; break; fi
     t_scope="$(scope_for "$t_slug")"
     if [ -z "$t_scope" ] || [ "$(printf '%s' "$t_scope" | jq -r '(.inScope // false) or (.unreadable // false) or (.missingFrom // false) or (.badDate // false)')" != "false" ]; then
       gated="${t_slug:-$t_where}"; break
     fi
   done <<< "$t_all"
+  # A merge nothing can name among them (one sent with curl, a push that lands a branch on the
+  # default branch) is refused below when it is the command's only merge, whichever repository
+  # the session is in, because nothing says which repository it is in. Its target above is the
+  # session's folder only for want of a name, so one among several is refused the same way, or
+  # two would go through where one is refused (claude-config#5151).
+  if [ -z "$gated" ] && mt_api_merge_untold "$command"; then gated="a merge nothing here can name"; fi
   [ -n "$gated" ] || exit 0
   # THE OVERRIDE DOES NOT CLEAR THIS ONE (Dan, 2026-11-25, claude-config#3666: "Refuse it"). Phase 1
   # (#3665) let the command through when the override was typed, saying an announcement could not be

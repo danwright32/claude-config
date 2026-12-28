@@ -1,0 +1,15 @@
+# The personal MacBook's projects, one name to a line: the last folder of each path in that Mac's
+# own projects.local.txt. tools/shared-skill/publish.py refuses a team copy of the skill that names
+# one, and on that Mac refuses to build while its own list holds a project missing from here. This
+# file is read by the publisher only and is never loaded into a session.
+Overture
+Ovation
+backstage
+Downbeat
+NurseDex
+PostRoll
+playeditapp
+Intonation
+repo-digest
+claude-config
+claude-config-sync

@@ -1,8 +1,11 @@
+import { interviewRunning } from './mod-kit/needsdan.ts'
 import type { EngineInterface, Register } from 'claude-code'
-import { cutCall } from './mod-kit/hold.ts'
+import { cutCall, cutWhy, neverThrows, withinGrace, type Cut } from './mod-kit/hold.ts'
+import { cutStops, promptCutRefusal, stopCutRefusal, stopCutWentAhead, type CutStopStore, type StopRun, type TurnEndHeld } from './cutstops.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
-import { gateOf, judgeRequiredLabel, openedFrom } from './requiredlabel.ts'
+import { ghApiOf, judgeAdminMerge, prEndpoint } from './adminmerge.ts'
+import { commitFolders, commitsRead, mayBeOwnWork, mergedAtOf, mergesRun, newestOf, NO_WORK, type OwnWork, parsed, writtenOut } from './ownwork.ts'
+import { deploysDirOf, judgeDeployStop, oneMergeACall, prOfPinned, type DeployStore } from './deploynight.ts'
 import { callKey, readsOnly, refusalNote, whatOf } from './refusals.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { unreadMorningPicker } from './unread.ts'
@@ -12,6 +15,8 @@ import type {
   ScopeModesHeld,
   ScopeModesLeftAsIs,
   ScopeModesLeftBranch,
+  ScopeModesNightMerge,
+  ScopeModesNightTree,
   ScopeModesOpened,
   ScopeModesPlace,
   ScopeModesPushedInto,
@@ -19,7 +24,7 @@ import type {
   ScopeModesTarget,
 } from '../types/index.d.ts'
 import { awayAllows, heldCard, heldRefusal, heldTool, isTestBuild, needsTheMac, typedTarget, type TestBuildFs } from './away.ts'
-import { EDITORS, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
+import { EDITORS, ghRepoWritten, ghWords, lessonsEdit, noBuildRefusal, type Cmd } from './nobuild.ts'
 import {
   addAnswer,
   closedSentence,
@@ -36,6 +41,8 @@ import {
   needsOf,
   dirsOf,
   type Place,
+  pinnedMergesOf,
+  type PinnedMerge,
   nightRepos,
   QUESTION_MS,
   readRepoLists,
@@ -46,18 +53,23 @@ import {
   type NightRepos,
   type Scripts,
 } from './mergedeploy.ts'
-import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
+import { NEVER_ASKED, awakeMarkRefusal, namesSleepState, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
-import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, type TabsAcross, type TestHosts } from './browser.ts'
+import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
+import { expandCommands } from './nightbans.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
 import {
-  answerChoices,
   answerKey,
+  answerPicked,
+  type Advice,
   askOptions,
   askText,
   BEDTIME_HEADER,
+  type Decision,
   decisionComment,
+  settledComment,
+  decisionsIn,
   GO_TO_SLEEP,
   goalAnswer,
   goalOptions,
@@ -67,10 +79,16 @@ import {
   groupQuestions,
   heldGuardsSaid,
   type HeldIssueState,
-  sameText as oneSpaced,
+  lineBeyond,
+  lineKind,
   orderQuestions,
   priorityRank,
   questionsIn,
+  RECOMMENDED,
+  refusedWhy,
+  sectionQuestion,
+  type Settled,
+  settledSaid,
   SKIP_QUESTION,
   unansweredText,
   type IssueQuestion,
@@ -79,46 +97,108 @@ import {
 import {
   LIMITS, SLEEP_START, blockTold, endEvery, overdueClaim, parkedWith, parkedWithUnsaved, stuckWhy, decideFailure, decideStop, driverPath, freshDriver, heldClaim, overnightRules, progressOf, readDriver, releaseTold, resumeDue, resumeWords, sendItselfAsk, startFailBecause, startPrompt, unstartedSaid,
   type ClaimReading, type DriverReading, type DriverRecord, type Note, type Release, type Unstarted, type UnsavedPark,
+  seesProgress,
 } from './driver.ts'
-import { busyNow } from './busy.ts'
+import { busyNow, noteStartedMonitor } from './busy.ts'
 import { overnightData } from './overnightdata.ts'
 import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { type AskedIo, type AskedOptions, recordedAsk } from './mod-kit/asked.ts'
-import { itemChoices, openQuestionsIn, withQuestion } from './mod-kit/openquestions.ts'
+import { asSettled, openQuestionsIn, withItemChecked, withQuestion } from './mod-kit/openquestions.ts'
 import { guardQuestion } from './mod-kit/designquestions.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { answeredLook, failedLook, nextWaitMs, pollLib, takeLook, type Poll } from './mod-kit/ghpoll.ts'
+import { type Parked, parkedIn } from './mod-kit/parked.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { inputTexts } from './mod-kit/inputs.ts'
+import { morningId } from './mod-kit/morningpicker.ts'
+import { MORNING_TOOL, type KeptMorning } from './morningbatch.ts'
+import {
+  githubSettles,
+  heldSettled,
+  morningKeptFor,
+  MORNING_PICKER_DESCRIPTION,
+  MORNING_PICKER_SCHEMA,
+  morningPickerTool,
+  askedAlone,
+  morningAsked,
+  morningEnded,
+  morningRecorded,
+  morningWaits,
+  noteMorningCount,
+  numberAsked,
+  numbersGiven,
+  questionNumbered,
+  addMorningQuestions,
+  answeredAlone,
+  setMorningRows,
+  type MorningIo,
+  notMatched,
+  type Answered,
+  type Recorded,
+  FILED_ALREADY,
+} from './morningwire.ts'
 import { patchedPaths } from './mod-kit/patch.ts'
 import { answerMidTurn, drivenStop, midTurn, midTurnToast, resetMidTurn, startNight, takeNotes, turnEnded } from './midturn.ts'
-import { bootOf, bootSessionOf, endSaid, endedNameOf, etDate, etWhen, goalOf, interruptedSaid, isDaytimeEt, needsFileOf, nightOf, notesOf, readSleep, sleepDir, sleepInterrupted, untilOf, type Boot, type SleepReading, type SleepRecord } from './sleep.ts'
+import { awakeFileOf, bootOf, bootSessionOf, endSaid, endedNameOf, etDate, etWhen, goalOf, interruptedSaid, isDaytimeEt, macReading, needsFileOf, nightOf, nightReportOf, notesOf, readingFor, readSleep, sleepDir, sleepInterrupted, untilOf, type Boot, type SessionReading, type SleepReading, type SleepRecord } from './sleep.ts'
 import {
+  asksOwn,
   awakeAsk,
-  BBEDIT,
   keyFile,
   LESSONS_KEY,
   MORNING_UNANSWERED,
   morningPrompt,
   needsIn,
-  openers,
-  openLater,
   othersSaid,
   proposalsIn,
+  REPORT_UNREAD_TOAST,
+  reportUnreadNote,
+  reportUnreadUnknown,
   repoKey,
+  SKIPPED_AT_BEDTIME,
   UNATTRIBUTED,
+  unskipped,
+  withoutQuiet,
   type FiledProposal,
+  type NotFiled,
   type NightNeeds,
+  type GuardedQuestion,
   type NightQuestion,
   type ProposedIssue,
 } from './wake.ts'
-import { claimEntry, closeMatchIn, declinedEntry, declinedIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, type ProposalState } from './proposals.ts'
+import { claimEntry, closeMatchIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, unfiledEntry, type ProposalState } from './proposals.ts'
 import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn as questionLinks, namedItems, settledKey, type ItemState, type Named } from './settled.ts'
 import { ENDED_SAID, MORNING_HEADING, morningStep, pickerAnswered, reviewsIn, stalePending, withDone, withPending, type MorningReview } from './morning.ts'
 import { changeLeft, notedSaid, notePicked, picksSaid, placePicked, type PickedIo, type PlaceIo } from './closedecision.ts'
+import {
+  BRANCH_ANSWERS,
+  CLEANUP_ANSWERS,
+  MAX_REASON,
+  PR_ANSWERS,
+  branchHere,
+  branchQuestion,
+  chosen,
+  cleanupAsked,
+  cleanupQuestion,
+  cleanupRefused,
+  coversSaid,
+  githubBranch,
+  isUnread,
+  notAnswered,
+  notWhole,
+  optionsFor,
+  prQuestion,
+  readBranchState,
+  readCleanupState,
+  reasonOf,
+  recommendFault,
+  shortQuestion,
+  type Run,
+  type Unread,
+} from './branchasked.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
+import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
 import { acknowledge, ackOff, ackOffSaid, ackOn, ackOnSaid, MODE_DEF } from './modes.ts'
 import { isNewer, placeFile, placeSaid, placeText, readPlace, type PlaceHow, type PlaceOutcome } from './place.ts'
@@ -156,8 +236,10 @@ import {
   settledByBranchChoice,
   settledByDan,
   stashTaken,
+  STATUS_ARGS,
   whatIsLeft,
   whoseFiles,
+  WITH_RECOMMENDATION,
   WRITTEN_PART,
   type DeployState,
   type IssueRead,
@@ -183,6 +265,7 @@ import {
 const MOD = 'scope-modes'
 const MIN = 60_000
 const RUN_MS = 20_000
+const NO_FOLDER = '/dev/null'
 // Each read of a bedtime question's issue state, while Dan waits at /sleep (#2585): one that runs
 // out is said as not checked, never as open or closed.
 const STATE_MS = 8_000
@@ -201,6 +284,8 @@ const targetRef = { plugin: 'scope-modes', key: 'target' } as const
 const justHomeRef = { plugin: 'scope-modes', key: 'justHome' } as const
 const placeSeenRef = { plugin: 'scope-modes', key: 'placeSeen' } as const
 const openedRef = { plugin: 'scope-modes', key: 'opened' } as const
+const nightTreesRef = { plugin: 'scope-modes', key: 'nightTrees' } as const
+const nightMergesRef = { plugin: 'scope-modes', key: 'nightMerges' } as const
 const leftOpenRef = { plugin: 'scope-modes', key: 'leftOpen' } as const
 const branchesRef = { plugin: 'scope-modes', key: 'branches' } as const
 const pushedIntoRef = { plugin: 'scope-modes', key: 'pushedInto' } as const
@@ -280,8 +365,11 @@ const keepBoot = (oid: BootOid, r: { exitCode: number; stdout: string; stderr: s
 }
 // Whether this session has a person at its prompt, from its start: a -p or detached run never works overnight.
 let interactive = false
-// The last state the band was given, so the minute's tick redraws it only when sleep began or ended.
-let shownAsleep: boolean | undefined
+// The last state the band was given, so the minute's tick redraws it only when sleep began or ended,
+// here or for the whole Mac.
+type NightBand = 'asleep' | 'awake-here' | 'off'
+const nightBand = (r: SessionReading): NightBand => (r.state === 'asleep' || r.state === 'awake-here' ? r.state : 'off')
+let shownNight: NightBand | undefined
 // The night this session last asked Dan whether he is up (#837), by its generation: once a night. In
 // $.state (#1703), which the engine holds for the session across a hot reload: kept in the module, a
 // reload asked him again. This module holds the night it asked too, which decides while it holds
@@ -307,6 +395,23 @@ const setAskedUp = async ($: EngineInterface, generation: string) => {
     $.ui.log(`scope-modes: could not record that Dan was asked whether he is up: ${msg(err)}`, { to: 'debug' })
   }
 }
+// The night this session's own /wake-here wrote its awake mark for, and the night whose unexplained
+// mark it has reported (#4498), each by its generation and each kept as the ask above is: in the
+// module, which decides while it holds one, and in $.state for a fresh module after a reload. A
+// record that cannot be written never stops /wake-here; only a reload then loses it. Null is a
+// mark /wake-here set out to write and could not, which is no record of one.
+const markedHereRef = { plugin: 'scope-modes', key: 'markedHere' } as const
+const markReportedRef = { plugin: 'scope-modes', key: 'markReported' } as const
+let markedHere: string | null | undefined
+let markReported: string | undefined
+const setMarkedHere = async ($: EngineInterface, generation: string | null) => {
+  markedHere = generation
+  try {
+    await $.state.set(markedHereRef, generation)
+  } catch (err) {
+    $.ui.log(`scope-modes: could not record ${generation === null ? 'that /wake-here did not write' : 'that /wake-here wrote'} this session's awake mark (${msg(err)}), so a reload may read the mark the other way`, { to: 'debug' })
+  }
+}
 
 const sleepPaths = async ($: EngineInterface) => {
   const home = await $.env.get('HOME')
@@ -327,7 +432,7 @@ const thisBoot = async ($: EngineInterface): Promise<{ boot: Boot; timeWhy?: str
 
 // The one predicate, read live (L83, L175): the record as it stands on disk now, asked of readSleep.
 // A failure to read is a reading of its own, never "no record" (L215), and reads as awake.
-const sleepNow = async ($: EngineInterface): Promise<SleepReading> => {
+const macSleepNow = async ($: EngineInterface): Promise<SleepReading> => {
   try {
     const p = await sleepPaths($)
     if (!(await $.fs.exists(p.current))) return { state: 'none' }
@@ -342,6 +447,18 @@ const sleepNow = async ($: EngineInterface): Promise<SleepReading> => {
     return readSleep(text, await $.clock.now(), (await thisBoot($)).boot)
   } catch (err) {
     return { state: 'unreadable', why: `the sleep record could not be read (${msg(err)})` }
+  }
+}
+// What this session reads: the Mac's reading, but awake-here once it left the night (#4437). Every
+// decision about this session asks this one; what is the Mac's own (the keep awake hold, the
+// night's report, ending the night) asks macReading of it.
+const sleepNow = async ($: EngineInterface): Promise<SessionReading> => {
+  const mac = await macSleepNow($)
+  if (mac.state !== 'asleep') return mac
+  try {
+    return await readingFor(mac, { home: (await sleepPaths($)).home, session: () => $.session.id(), exists: path => $.fs.exists(path) })
+  } catch {
+    return mac
   }
 }
 const isAsleep = async ($: EngineInterface) => (await sleepNow($)).state === 'asleep'
@@ -416,7 +533,7 @@ const finishReport = async ($: EngineInterface, record: string, ending: Record<s
   return problems
 }
 
-// A question for Dan while he is asleep (#841): never asked, noted for his morning report. Answers
+// A question for Dan while he is asleep (#841): never asked, noted for his morning. Answers
 // null once noted, or why it could not be.
 const noteQuestion = async ($: EngineInterface, questions: string[]): Promise<string | null> => {
   try {
@@ -429,7 +546,7 @@ const noteQuestion = async ($: EngineInterface, questions: string[]): Promise<st
 const ASLEEP_SKIP = 'Leave whatever needs his answer as it is, say in your final message what is waiting on him, and carry on with work that does not need him.'
 const askedAsleep = (failed: string | null) =>
   `Not asked: Dan is asleep (sleep mode), so no question reaches him tonight. ${
-    failed === null ? 'The question is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put the question in your final message.`
+    failed === null ? 'The question is noted for his morning.' : `It could not be noted for his morning (${failed}), so put the question in your final message.`
   } ${ASLEEP_SKIP}`
 // ---- Sleep mode phase 7 (#843): the night's merge and deploy lists (decided in overnight.ts) ----
 
@@ -473,9 +590,10 @@ const resolves = async ($: EngineInterface, repo: string): Promise<string | null
 
 // A marker file (the preparing marker, the answers lock), placed whole: written beside itself
 // with its owner, time and nonce, then linked into place, so of two at once exactly one is placed
-// and a reader never sees half of one. A marker whose owner is no open session, or older than
-// `staleMs`, is taken over by moving it aside in one rename (only one mover wins) and linking ours,
-// never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
+// and a reader never sees half of one. A marker still inside its own `until` time, or one this
+// session still holds (its nonce in `live`), is held whatever the registry reads. Past that, one
+// whose owner is no open session, or older than `staleMs`, is taken over by moving it aside in one
+// rename (only one mover wins) and linking ours, never removed and made again. Each outcome is its own answer, so each is said as itself (L11).
 // `here` says the holder is this session itself (#2582): a second /sleep typed while this session's
 // own still asked its questions was told another session held it, and offered /wake, which would
 // have cleared the night being prepared. Every message built from a held marker reads it from here.
@@ -491,6 +609,9 @@ const readMarkerAt = async ($: EngineInterface, path: string): Promise<Marker | 
   return readMarker(t)
 }
 const ownerGone = async ($: EngineInterface, m: Marker, now: number, staleMs: number): Promise<boolean> => {
+  // Within its own time a marker is held whatever the registry reads, since a registry that reads a
+  // session still at work as closed would otherwise hand its marker to a second holder (#5176).
+  if (m.until !== undefined && now < m.until) return false
   if (now - m.at > staleMs) return true
   try {
     const list = await $.sessions.list()
@@ -503,20 +624,23 @@ const ownerGone = async ($: EngineInterface, m: Marker, now: number, staleMs: nu
 }
 // `abandoned` names a held marker its owner is known to have left (#1677), taken over as one gone is.
 // `live` is given this claim's nonce before its marker can be seen, and keeps it only once it is
-// placed (#2582), so another call in this session never finds the marker without it there.
-const claimMarker = async ($: EngineInterface, path: string, staleMs: number, abandoned?: (m: Marker) => boolean, live?: Set<string>): Promise<Claim> => {
-  const mine: Marker = { owner: await $.session.id(), at: await $.clock.now(), nonce: Math.random().toString(36).slice(2, 10) }
+// placed (#2582), so another call in this session never finds the marker without it there. A marker
+// whose nonce is in it is still held here, so it is never taken over (#5176). `liveMs` sets the
+// marker's own time (`until`), from its placing.
+const claimMarker = async ($: EngineInterface, path: string, staleMs: number, abandoned?: (m: Marker) => boolean, live?: Set<string>, liveMs?: number): Promise<Claim> => {
+  const at = await $.clock.now()
+  const mine: Marker = { owner: await $.session.id(), at, nonce: Math.random().toString(36).slice(2, 10), ...(liveMs !== undefined ? { until: at + liveMs } : {}) }
   const tmp = `${path}.${mine.nonce}.tmp`
   live?.add(mine.nonce)
   let claim: Claim | undefined
   try {
-    claim = await placeMarker($, path, staleMs, mine, tmp, abandoned)
+    claim = await placeMarker($, path, staleMs, mine, tmp, abandoned, live)
     return claim
   } finally {
     if (!claim || !('claimed' in claim)) live?.delete(mine.nonce)
   }
 }
-const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mine: Marker, tmp: string, abandoned?: (m: Marker) => boolean): Promise<Claim> => {
+const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mine: Marker, tmp: string, abandoned?: (m: Marker) => boolean, live?: Set<string>): Promise<Claim> => {
   try {
     await $.fs.write(tmp, markerText(mine))
   } catch (err) {
@@ -531,7 +655,7 @@ const placeMarker = async ($: EngineInterface, path: string, staleMs: number, mi
       const held = await readMarkerAt($, path)
       if (held === null) continue
       if ('unreadable' in held) return held
-      if (!abandoned?.(held) && !(await ownerGone($, held, mine.at, staleMs))) return { held, here: held.owner === mine.owner }
+      if (live?.has(held.nonce) || (!abandoned?.(held) && !(await ownerGone($, held, mine.at, staleMs)))) return { held, here: held.owner === mine.owner }
       const aside = `${path}.taken-${mine.nonce}`
       const mv = await run($, ['mv', path, aside])
       if (mv.exitCode !== 0) {
@@ -673,7 +797,7 @@ const askOne = async ($: EngineInterface, which: string, question: string, optio
 }
 
 // The question about a repository on neither list. A late answer still goes into this Mac's file;
-// one that cannot be saved is never dropped (L11): it is noted for the morning report as a question
+// one that cannot be saved is never dropped (L11): it is noted for the morning as a question
 // still to answer, and said in the session when even that fails.
 const askRepo = ($: EngineInterface, repo: string, path: string, waitMs: number) =>
   askOne($, 'bedtime repository', repoQuestion(repo), [MERGE_NO_DEPLOY, HOLD_MERGES, MAY_DEPLOY, GO_TO_SLEEP], 'Overnight', waitMs, async a => {
@@ -683,7 +807,7 @@ const askRepo = ($: EngineInterface, repo: string, path: string, waitMs: number)
     try {
       await sleepNote($, (await sleepPaths($)).current, { kind: 'question', at: await $.clock.now(), by: await $.session.id(), repo, questions: [question] })
     } catch (err) {
-      $.ui.toast(`${question} It could not be noted for the morning report either (${msg(err)}).`)
+      $.ui.toast(`${question} It could not be noted for the morning either (${msg(err)}).`)
     }
   })
 
@@ -802,9 +926,23 @@ const readGoal = async ($: EngineInterface, seat: Seat): Promise<GoalRead> => {
   if (!seat.transcript)
     return { unread: seat.transcriptUnread ? `its transcript could not be looked up: ${seat.transcriptUnread}` : 'its transcript was not found' }
   const transcript = seat.transcript
-  const g = await Promise.resolve()
-    .then(() => $.modkit.goal({ transcript }))
-    .catch(err => ({ state: 'unreadable' as const, why: msg(err) }))
+  const read = () =>
+    Promise.resolve()
+      .then(() => $.modkit.goal({ transcript }))
+      .then(
+        g => ({ g, threw: false }),
+        err => ({ g: { state: 'unreadable' as const, why: msg(err) }, threw: true }),
+      )
+  let r = await read()
+  // #4381: a read the reader answered as failed (most often one still running at its limit while the
+  // Mac is busy) is tried once more before Dan is asked. A reader that could not be called at all is
+  // not, since calling it again changes nothing.
+  if (r.g.state === 'unreadable' && !r.threw) {
+    const first = r.g.why
+    r = await read()
+    if (r.g.state === 'unreadable') return { unread: `the read of its transcript failed twice: ${r.g.why === first ? first : `first ${first}, then ${r.g.why}`}` }
+  }
+  const g = r.g
   if (g.state === 'unreadable') return { unread: `the read of its transcript failed: ${g.why}` }
   return g.state === 'set' ? { goal: g.condition } : { none: true }
 }
@@ -879,7 +1017,7 @@ const settleGoals = async ($: EngineInterface, seats: Seat[], repos: Map<string,
 // Which questions, in what order, and what is posted are bedtime.ts's; here they are read, asked,
 // posted and written down.
 
-type Left = { repo: string; issue: number; text: string; options: string[]; why: string }
+type Left = { repo: string; issue: number; text: string; options: string[]; why: string; skippedAt?: number; advice?: Advice }
 type IssueRound = {
   /** Every issue whose question went unanswered tonight, for sleep-queue.sh to leave out. */
   left: Left[]
@@ -916,20 +1054,25 @@ const writeWhole = async ($: EngineInterface, path: string, text: string): Promi
   return mv.stderr.trim() || `mv exited ${mv.exitCode}`
 }
 
-// The answer posted on one issue as Dan's dated decision, then recorded as answered. Null when it
-// is on the issue; else why not. A record that cannot be kept after the post is said apart, since
-// the decision is on the issue and only a second asking follows.
-const postAnswer = async ($: EngineInterface, dir: string, repo: string, issue: number, text: string, answer: string): Promise<{ posted: true; unkept?: string } | { failed: string }> => {
-  const body = decisionComment(text, answer, etDate(await $.clock.now()))
+const postAnswer = async (
+  $: EngineInterface,
+  dir: string,
+  repo: string,
+  issue: number,
+  text: string,
+  answer: string,
+  morning?: { by: string; settled?: boolean },
+): Promise<{ posted: true; unkept?: string } | { failed: string }> => {
+  const date = etDate(await $.clock.now())
+  const body = morning?.settled ? settledComment(text, answer, date) : decisionComment(text, answer, date, morning ? 'morning' : 'bedtime')
   const r = await ghAnyAccount($, ['issue', 'comment', String(issue), '--repo', repo, '--body', body], notFoundOnGitHub)
   if (!('stdout' in r)) return { failed: ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun)) }
-  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim() })}\n`)
+  const kept = await writeWhole($, answeredPath(dir, repo, issue, text), `${JSON.stringify({ repo, issue, text, answer, at: await $.clock.now(), comment: r.stdout.trim(), ...(morning ? { by: morning.by, ...(morning.settled ? { how: 'settled' } : {}) } : {}) })}\n`)
   return kept ? { posted: true, unkept: kept } : { posted: true }
 }
 
-// An answered question checked off in its issue's Open questions section (#1279): the body read and
-// written whole through gh, the item marked with the answer and its date. Null once it is; else why.
-const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, answer: string): Promise<string | null> => {
+const checkOff = async ($: EngineInterface, repo: string, issue: number, text: string, given: string | null, date?: string, settled = false): Promise<string | null> => {
+  const answer = given !== null && settled ? asSettled(given) : given
   const r = await ghAnyAccount($, ['issue', 'view', String(issue), '--repo', repo, '--json', 'body'])
   if (!('stdout' in r)) return ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun))
   let body: string
@@ -939,7 +1082,7 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
   } catch {
     return "GitHub's answer was not JSON"
   }
-  const next = withQuestion(body, text, { answer, date: etDate(await $.clock.now()) })
+  const next = answer === null ? withItemChecked(body, text) : withQuestion(body, text, { answer, date: date ?? etDate(await $.clock.now()) })
   if (next === body) return null
   const w = await ghAnyAccount($, ['issue', 'edit', String(issue), '--repo', repo, '--body-file', '-'], notFoundOnGitHub, next)
   return 'stdout' in w ? null : ghSaid(w.failures.find(f => !notFoundOnGitHub(f)) ?? (w.failures[0] as GhRun))
@@ -949,8 +1092,9 @@ const checkOff = async ($: EngineInterface, repo: string, issue: number, text: s
 // questions section of each goal's issues (#1279), still open: not yet answered on their issue, and
 // their issue not closed. Each failure to read is said, never read as no questions (L215).
 type GoalIssue = { repo: string; issue: number }
-const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[] }> => {
+const openQuestions = async ($: EngineInterface, dir: string, repos: string[], goalIssueList: GoalIssue[] = []): Promise<{ questions: OpenQuestion[]; rank: Map<string, number>; problems: string[]; settled: Settled[] }> => {
   const problems: string[] = []
+  const settled: Settled[] = []
   const found: IssueQuestion[] = []
   const notesDir = `${dir}/notes`
   const ls = await run($, ['ls', '-1', notesDir])
@@ -977,17 +1121,19 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   const viewed = new Map<string, string>()
   for (const g of goalIssueList) {
     const k = `${g.repo.toLowerCase()}#${g.issue}`
-    const r = await ghAnyAccount($, ['issue', 'view', String(g.issue), '--repo', g.repo, '--json', 'state,labels,body,url'])
+    const r = await ghAnyAccount($, ['issue', 'view', String(g.issue), '--repo', g.repo, '--json', 'state,labels,body,url,comments'])
     if (!('stdout' in r)) {
       problems.push(`The Open questions of ${g.repo}#${g.issue} could not be read (${ghSaid(r.failures.find(f => !notFoundOnGitHub(f)) ?? (r.failures[0] as GhRun))}), so none of them was asked.`)
       continue
     }
     let body: string
+    let decisions: Decision[]
     try {
-      const j = JSON.parse(r.stdout) as { state?: unknown; body?: unknown; url?: unknown }
+      const j = JSON.parse(r.stdout) as { state?: unknown; body?: unknown; url?: unknown; comments?: unknown }
       // A pull request's number reads as an issue in gh issue view: it has no section to ask.
       if (String(j.state).toUpperCase() === 'CLOSED' || /\/pull\/\d+/.test(String(j.url ?? ''))) continue
       body = typeof j.body === 'string' ? j.body : ''
+      decisions = decisionsIn(j.comments)
     } catch {
       problems.push(`The Open questions of ${g.repo}#${g.issue} could not be read (GitHub's answer was not JSON), so none of them was asked.`)
       continue
@@ -998,11 +1144,33 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
       problems.push(`${g.repo}#${g.issue} has no Open questions section, so nothing in it was asked.`)
       continue
     }
-    // Each item with the answers it names, or Yes and No for a yes or no question (#1771); its words
-    // without them are the question, as an answer is recorded and checked off by.
+    // Each item with the answers it names and the one it recommends (#4757), or Yes and No for a yes
+    // or no question (#1771); its words without them are the question, as an answer is recorded and
+    // checked off by.
     for (const item of section.open) {
-      const { words, choices } = itemChoices(item)
-      found.push({ repo: g.repo, issue: g.issue, text: oneSpaced(words), options: answerChoices(words, choices), at: 0, inSection: [g.issue] })
+      const q = sectionQuestion(g.repo, g.issue, item)
+      const kind = lineKind(q.text, item)
+      // A line saying there are no open questions asks nothing and records nothing.
+      if (kind === 'none') continue
+      // An item that records a decision already made, or whose answer a decision comment on the
+      // issue already holds (another Mac's round posts one, and keeps its record there), is never
+      // asked (#5177): it is checked off here, and what is said of it goes in the night summary. A
+      // design round guard question is the guard's own to settle (#2261), whatever a comment says.
+      const decision = kind === 'decision' || guardQuestion(q.text) ? undefined : decisions.find(d => d.question === q.text)
+      if (kind !== 'decision' && !decision) {
+        found.push(q)
+        continue
+      }
+      const off = await checkOff($, g.repo, g.issue, q.text, decision ? decision.answer : null, decision?.date)
+      const line = decision ? undefined : lineBeyond(q.text, item)
+      settled.push({ repo: g.repo, issue: g.issue, text: q.text, ...(line ? { line } : {}), how: decision ? 'answered' : 'decided', ...(decision ? { answer: decision.answer, date: decision.date } : {}), ...(off ? { failed: off } : {}) })
+      // Kept as answered, so the same words an earlier night left and noted are passed over below
+      // and by the morning's pickers, checked off or not: the line is settled either way. A record
+      // already there is the round's own of the answer it posted, and is left as it is.
+      const path = answeredPath(dir, g.repo, g.issue, q.text)
+      if (await $.fs.exists(path).catch(() => false)) continue
+      const kept = await writeWhole($, path, `${JSON.stringify({ repo: g.repo, issue: g.issue, text: q.text, answer: decision ? decision.answer : q.text, at: await $.clock.now(), settled: decision ? 'answered in a comment' : 'decided in its line' })}\n`)
+      if (kept) problems.push(`${g.repo}#${g.issue}'s Open questions line "${q.text}" is settled, but the record that it is could not be kept (${kept}), so a note of it from an earlier night may still be left for the morning.`)
     }
   }
   const open: IssueQuestion[] = []
@@ -1024,16 +1192,18 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
     // is on record, so it is checked off now rather than asked again or passed over (lessons review).
     if (!q.inSection?.length) continue
     let answer: string
+    let bySession = false
     try {
-      const rec = JSON.parse(await $.fs.read(path)) as { answer?: unknown }
+      const rec = JSON.parse(await $.fs.read(path)) as { answer?: unknown; how?: unknown }
+      bySession = rec.how === 'settled'
       if (typeof rec.answer !== 'string') throw new Error('it holds no answer')
       answer = rec.answer
     } catch (err) {
       problems.push(`${q.repo}#${q.issue}'s Open questions still shows "${q.text}" open, though it was answered, and the record of the answer could not be read (${msg(err)}); it is not asked again.`)
       continue
     }
-    const off = await checkOff($, q.repo, q.issue, q.text, answer)
-    if (off) problems.push(`Your answer on ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
+    const off = await checkOff($, q.repo, q.issue, q.text, answer, undefined, bySession)
+    if (off) problems.push(`${bySession ? 'What a session settled for you on' : 'Your answer on'} ${q.repo}#${q.issue}, "${q.text}" ("${answer}"), is posted but its Open questions still shows it open, and checking it off failed again (${off}); it is not asked again.`)
   }
   // Each issue read once, the held guard questions' too (#2585): a closed one is no longer in any
   // queue. One that cannot be read is still asked about, ranked last, since dropping its question
@@ -1073,18 +1243,31 @@ const openQuestions = async ($: EngineInterface, dir: string, repos: string[], g
   })
   if (held) problems.push(held)
   const questions = groupQuestions(open.filter(q => !closed.has(`${q.repo.toLowerCase()}#${q.issue}`)))
-  return { questions, rank, problems }
+  return { questions, rank, problems, settled }
 }
 
+// A question's issues with no answer on record. A record that cannot be checked counts as no answer,
+// so the question is asked rather than dropped.
+const unansweredIssues = async ($: EngineInterface, dir: string, q: OpenQuestion): Promise<number[]> => {
+  const out: number[] = []
+  for (const issue of q.issues) {
+    const answered = await $.fs.exists(answeredPath(dir, q.repo, issue, q.text)).catch(() => false)
+    if (!answered) out.push(issue)
+  }
+  return out
+}
 // The before bed questions about the queue's issues, after the repositories' (decided in #836: a
 // repository's answer is kept for every night and covers all its issues, while an issue's covers
 // one), sharing their round. Every issue a question was left on goes into the night's unanswered
 // list; each answer is posted on its issue as Dan's dated decision.
 const askIssues = async ($: EngineInterface, dir: string, repos: string[], round: Round, goalIssueList: GoalIssue[] = []): Promise<IssueRound> => {
-  const { questions, rank, problems } = await openQuestions($, dir, repos, goalIssueList)
+  const { questions, rank, problems, settled } = await openQuestions($, dir, repos, goalIssueList)
   const ordered = orderQuestions(questions, (repo, n) => rank.get(`${repo.toLowerCase()}#${n}`) ?? 5)
   const left: Left[] = []
   const notes: Record<string, unknown>[] = []
+  // A line checked off without asking changed an issue with nobody watching, so it is said in the
+  // night summary and noted for the morning report too (#5177).
+  for (const s of settled) notes.push({ kind: 'finding', repo: s.repo, issue: s.issue, text: settledSaid([s]).join(' ') })
   const posted: string[] = []
   let answered = 0
   const unposted: string[] = []
@@ -1092,21 +1275,49 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
   // were left as "2 questions left for the morning" with no reason, and nothing could tell which
   // way they went.
   const leftSaid: string[] = []
-  const leave = (q: OpenQuestion, why: string, issues = q.issues) => {
-    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options: q.options, why })))
+  const leave = (q: OpenQuestion, why: string, issues = q.issues, skippedAt?: number) => {
+    // An old note's own "(Recommended)" label goes back with it, so the morning still sees it.
+    const options = q.advice || !q.marked ? q.options : q.options.map(o => (o === q.marked ? `${o}${RECOMMENDED}` : o))
+    left.push(...issues.map(issue => ({ repo: q.repo, issue, text: q.text, options, why, ...(skippedAt !== undefined ? { skippedAt } : {}), ...(q.advice ? { advice: q.advice } : {}) })))
     leftSaid.push(`${issues.map(issue => `${q.repo}#${issue}`).join(' and ')}, "${q.text}" (${why})`)
   }
-  for (const [i, q] of ordered.entries()) {
+  // One with no answers, no question or a broken recommendation is never put to Dan (#4734), an
+  // issue's Open questions line with fewer than two answers or no question included, and so is one
+  // with more answers than the dialog can offer to pick (#5177); it is left for the morning saying
+  // why, its issues out of tonight like any unanswered.
+  const refused = new Map(ordered.map(q => [q, refusedWhy(q)]))
+  for (const [at, listed] of ordered.entries()) {
+    let q = listed
+    const why = refused.get(q)
+    if (why) {
+      leave(q, why)
+      continue
+    }
     const waitMs = round.until - (await $.clock.now())
     if (!interactive || round.slept || waitMs <= 0) {
       leave(q, !interactive ? 'not asked: nobody was at this session to ask' : round.slept ? 'not asked: you chose to go to sleep first' : 'not asked: the 10 minutes for bedtime questions ran out')
       continue
     }
-    // The last question offers no skip when it has answers (#1771): nothing follows it. Nor does
-    // one with three answers or more, so none is hidden (#1792).
-    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, i === ordered.length - 1), BEDTIME_HEADER, waitMs, async a => {
+    // The answered records read again just before asking (#5176): another round or a morning picker
+    // may have answered it since the list was read, and an answer on record is never asked again.
+    // Only its issues still unanswered are asked about; with none left it is not asked at all.
+    const still = await unansweredIssues($, dir, q)
+    if (!still.length) continue
+    if (still.length < q.issues.length) q = { ...q, issues: still, ...(q.inSection ? { inSection: q.inSection.filter(n => still.includes(n)) } : {}) }
+    // The last question offers no skip (#1771): nothing follows it. Nor does one with three
+    // answers, so none is hidden (#1792). Last is judged by the answered
+    // records as read now, since a later question answered meanwhile is not asked (#5176).
+    // An answer picked under its (Recommended) label is posted as the answer itself (#4734).
+    let last = true
+    for (const later of ordered.slice(at + 1)) {
+      if (refused.get(later) || !(await unansweredIssues($, dir, later)).length) continue
+      last = false
+      break
+    }
+    const asked = await askOne($, 'bedtime issue question', askText(q), askOptions(q, last), BEDTIME_HEADER, waitMs, async picked => {
       // Answered after the wait: posted for the nights after; tonight its issues stay out.
-      if (a === SKIP_QUESTION) return
+      if (picked === SKIP_QUESTION) return
+      const a = answerPicked(q, picked)
       for (const issue of q.issues) {
         const p = await postAnswer($, dir, q.repo, issue, q.text, a)
         if ('failed' in p) {
@@ -1126,8 +1337,9 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       leave(q, `the question was dismissed or could not be shown: ${asked.failed}`)
       continue
     }
+    // When he skipped it is kept, so the morning that holds it back can say when (#4377).
     if (asked.answer === SKIP_QUESTION) {
-      leave(q, 'you skipped it')
+      leave(q, SKIPPED_AT_BEDTIME, q.issues, await $.clock.now())
       continue
     }
     if (asked.answer === GO_TO_SLEEP) {
@@ -1136,10 +1348,11 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       continue
     }
     let landed = false
+    const answer = answerPicked(q, asked.answer)
     for (const issue of q.issues) {
-      const p = await postAnswer($, dir, q.repo, issue, q.text, asked.answer)
+      const p = await postAnswer($, dir, q.repo, issue, q.text, answer)
       if ('failed' in p) {
-        const why = `Your answer on ${q.repo}#${issue} ("${asked.answer}") could not be posted (${p.failed}), so the issue is skipped tonight and the question is asked again next time.`
+        const why = `Your answer on ${q.repo}#${issue} ("${answer}") could not be posted (${p.failed}), so the issue is skipped tonight and the question is asked again next time.`
         unposted.push(why)
         notes.push({ kind: 'finding', repo: q.repo, issue, text: why })
         leave(q, 'its answer could not be posted', [issue])
@@ -1150,7 +1363,7 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
       // Checked off in the issue's Open questions too, when it was asked from there (#1279). Read
       // afresh and written whole, so an item already checked off by another /sleep stays as it is.
       if (q.inSection?.includes(issue)) {
-        const off = await checkOff($, q.repo, issue, q.text, asked.answer)
+        const off = await checkOff($, q.repo, issue, q.text, answer)
         if (off) unposted.push(`Your answer on ${q.repo}#${issue} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open; it is not asked again, and /sleep checks it off when it next reads that issue.`)
       }
       if (p.unkept) unposted.push(`Your answer on ${q.repo}#${issue} is posted, but the record that it was could not be kept (${p.unkept}), so it may be asked again.`)
@@ -1158,26 +1371,31 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
     if (landed) answered++
   }
   // The questions left are noted for the morning report as the same words, with the same answers to
-  // pick (#1771), so they are asked again as they were tonight.
-  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why })
+  // pick (#1771) and the same recommendation (#4734), so they are asked again as they were tonight.
+  for (const l of left) notes.push({ kind: 'question', repo: l.repo, issue: l.issue, text: l.text, options: l.options, why: l.why, ...(l.skippedAt !== undefined ? { skippedAt: l.skippedAt } : {}), ...(l.advice ? { recommended: l.advice.recommended, reason: l.advice.reason, preference: l.advice.preference } : {}) })
   let said = ''
   if (answered) said += ` Before bed: ${plural(answered, 'question')} answered and posted on ${andList([...new Set(posted)])}.`
   if (leftSaid.length) said += ` Left for the morning, so tonight the queue skips them: ${leftSaid.join('; ')}.`
-  for (const s of [...unposted, ...problems]) said += ` ${s}`
+  for (const s of [...settledSaid(settled), ...unposted, ...problems]) said += ` ${s}`
   return { left, notes, said }
 }
 
 // What a Bash call would merge, deploy or push to a default branch tonight that the night's lists
 // refuse, with the branch and package scripts read only when the call needs them. `raw` is the
 // call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
-const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string) => {
+// `pinned` is every merge the lists let through where a merge deploys (#4920), read from the same
+// folders, for the stop after a failed overnight deploy to judge once nothing else refuses the call.
+const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string): Promise<{ over: ReturnType<typeof judgeNight>; pinned: PinnedMerge[] }> => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
-  // known once the folder is read (`develop` is neither main nor master).
-  if (!needsOf(commands).branch && !judgeNight(night, commands, commands.map(() => null))) return undefined
+  // known once the folder is read (`develop` is neither main nor master). Nor is a merge helper:
+  // one that names its repository has nothing to refuse on that pass, and is still a merge the
+  // stop after a failed overnight deploy must be asked about.
+  if (!needsOf(commands).branch && !commands.some(c => c.mergeHelper) && !judgeNight(night, commands, commands.map(() => null), undefined, raw)) return { over: undefined, pinned: [] }
   const needs = needsOf(commands)
-  const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '', raw)
+  const home = (await $.env.get('HOME')) ?? ''
+  const dirs = dirsOf(commands, await $.session.cwd(), home, raw)
   // What each folder a command runs in says: its origin, branches and package scripts, read once.
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
@@ -1216,7 +1434,48 @@ const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: 
   }
   const places: (Place | null)[] = []
   for (const d of dirs) places.push(d === null ? null : await placeAt(d))
-  return judgeNight(night, commands, places)
+  const over = judgeNight(night, commands, places, home, raw)
+  return { over, pinned: over ? [] : pinnedMergesOf(night, commands, places, home, raw) }
+}
+
+// The night's folder of merges that deploy (#4920, deploynight.ts), on this Mac's disk. A file is
+// made by linking a finished copy to its name, which fails where the name is taken, so of two
+// sessions writing one entry exactly one makes it and neither replaces the other's.
+const deployStoreOf = ($: EngineInterface, dir: string): DeployStore => ({
+  list: async () => ((await $.fs.exists(dir)) ? (await $.fs.list(dir)).map(entry => entry.name) : []),
+  read: async name => ((await $.fs.exists(`${dir}/${name}`)) ? await $.fs.read(`${dir}/${name}`) : null),
+  create: async (name, text) => {
+    const mk = await run($, ['mkdir', '-p', dir])
+    if (mk.exitCode !== 0) throw new Error(mk.stderr.trim() || `mkdir exited ${mk.exitCode}`)
+    const tmp = `${dir}/${name}.${Math.random().toString(36).slice(2, 10)}.tmp`
+    await $.fs.write(tmp, text)
+    try {
+      const ln = await run($, ['ln', tmp, `${dir}/${name}`])
+      if (ln.exitCode === 0) return true
+      if (/File exists/i.test(ln.stderr)) return false
+      throw new Error(ln.stderr.trim() || `ln exited ${ln.exitCode}`)
+    } finally {
+      await run($, ['rm', '-f', tmp])
+    }
+  },
+})
+
+// The stop after a failed overnight deploy (#4920), for each merge a call makes where a merge
+// deploys: the refusal of the first one held, or undefined once every one is in the night's record.
+// A call making more than one merge in such a repository is refused before any is judged. The
+// judgement and its words are deploynight.ts's, the same the merge helper asks before its merge.
+const deployStop = async ($: EngineInterface, record: SleepRecord, pinned: PinnedMerge[]): Promise<{ what: string; why: string; deny: string; again: boolean } | undefined> => {
+  const many = oneMergeACall(pinned)
+  if (many) return { what: `make ${many.count} merges in ${many.repo}`, why: many.why, deny: `Blocked overnight: this would make ${many.count} merges in ${many.repo}, and ${many.why}. ${many.next}`, again: true }
+  const store = deployStoreOf($, deploysDirOf((await sleepPaths($)).dir, record.generation))
+  const api = ghApiOf(argv => run($, argv))
+  for (const m of pinned) {
+    const named = prOfPinned(m.command, m.form, m.repo)
+    if ('unnamed' in named) return { what: `merge a PR in ${m.repo}`, why: named.unnamed, deny: `Blocked overnight: this would merge a PR in ${m.repo}, and ${named.unnamed}.`, again: true }
+    const stop = await judgeDeployStop({ repo: m.repo, pr: named.pr, session: await $.session.id(), now: await $.clock.now(), checks: m.checks }, store, api)
+    if (!stop.letThrough) return { what: `merge PR #${named.pr} in ${m.repo}`, why: stop.why, deny: `Blocked overnight: this would merge PR #${named.pr} in ${m.repo}, and ${stop.why}. ${stop.next}`, again: stop.again }
+  }
+  return undefined
 }
 
 // A repository closed for the night, as the report's question for Dan (#835 renders questions):
@@ -1349,22 +1608,25 @@ const overnightCheck = async ($: EngineInterface, record: SleepRecord | null, re
   return parts.join(' ')
 }
 
-// What the overnight rules ask of the disk (#834): the one GitHub repository a folder's remotes
-// name, and whether a folder is a primary checkout. A read that fails is null, which refuses.
 const lookOf = ($: EngineInterface): Look => ({
   repoOf: dir => folderRepo($, dir),
+  branchMerged: branchMergedBy({
+    run: argv => run($, argv),
+    api: ghApiOf(argv => run($, argv)),
+    repoOf: dir => folderRepo($, dir),
+    github: githubOf($),
+    defaultBranchOf: async dir => {
+      const b = await $.modkit.branch({ path: dir }).catch(() => null)
+      return b && 'defaultBranch' in b ? b.defaultBranch : null
+    },
+  }),
+  spareBranch: spareBranchBy({ run: argv => run($, argv) }),
   isPrimary: async dir => {
     const r = await run($, ['git', '-C', dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])
     return r.exitCode === 0 ? primaryFrom(r.stdout) : null
   },
 })
 
-// The Chrome tabs this session created (#2064), with the host each one's page was last seen on, so
-// sleep mode lets a session check its own work in its own tab on a test host (browser.ts). Kept in
-// $.state, which survives a hot reload, and recorded awake too, so a tab made before bed is still
-// the session's own. Each Chrome call is remembered by its tool_use_id until its result row arrives.
-const CHROME = 'mcp__claude-in-chrome__'
-const chromeCalls = new Map<string, { tool: string; input: Record<string, unknown>; at: number }>()
 // The calls auto mode's check gave no verdict on tonight (#3158), by callKey, each with the
 // toolUseIds of its refusals, and a later identical call by its tool_use_id until its result row
 // arrives: run without an error, it is noted redone. Kept in memory only, so a refusal made before a
@@ -1390,120 +1652,26 @@ const noteRedone = async ($: EngineInterface, toolUseId: string, isError: boolea
     $.ui.log(`scope-modes: a refused call that later ran could not be noted (${msg(err)}), so the morning report lists it as not done`, { to: 'debug' })
   }
 }
-// How long a Chrome call still waiting on its result counts as possibly moving its tab: calls sent
-// at once are judged within moments of each other, and a call refused elsewhere, whose result row
-// may never reach this mod, must not hold its tab for ever.
-const PENDING_MS = 60_000
-const resultTexts = (content: unknown): string[] =>
-  typeof content === 'string'
-    ? [content]
-    : Array.isArray(content)
-      ? content.flatMap(c => (c && typeof c === 'object' && (c as { type?: unknown }).type === 'text' ? [String((c as { text?: unknown }).text ?? '')] : []))
-      : []
-// Written by version, so two results landing at once both count (assume it runs twice). The tabs
-// the session's own action opened (#3099) are a second record, written after the first and judged
-// against it as just written, so a tab this same result created is never also one it opened, and
-// against the record that write replaced, the tabs the session had when the call ran, so a batch
-// that clicked in its own tab and then closed it still acted in a tab of its own (#3121).
-const recordTabs = async ($: EngineInterface, tool: string, input: Record<string, unknown>, texts: string[]) => {
-  let tabs: TabsAcross | undefined
-  for (let i = 0; i < 5 && !tabs; i++) {
-    const held = await $.state.get({ plugin: 'scope-modes', key: 'browserTabs' })
-    const before: BrowserTabs = held.value ?? {}
-    const after = tabsAfter(before, tool, input, texts)
-    if ((await $.state.set({ plugin: 'scope-modes', key: 'browserTabs' }, after, { ifVersion: held.version })).isSet) tabs = { before, after }
-  }
-  if (!tabs) throw new Error('the record of Chrome tabs kept changing underneath five writes in a row')
-  for (let i = 0; i < 5; i++) {
-    const held = await $.state.get({ plugin: 'scope-modes', key: 'browserGroup' })
-    const next = groupAfter(held.value ?? null, tabs, tool, input, texts)
-    if ((await $.state.set({ plugin: 'scope-modes', key: 'browserGroup' }, next, { ifVersion: held.version })).isSet) return
-  }
-  throw new Error("the record of the tabs this session's own action opened kept changing underneath five writes in a row")
-}
-// The project's hosted test hosts, from CLAUDE.md as the default branch holds it, never the working
-// copy: a session must not add a host by editing the file overnight. The default branch is the one
-// origin/HEAD names, through mod-kit's one reader; when it names none, or anything cannot be read,
-// no host is listed, with no guess at main (fail closed, Dan, 2026-11-03). What could not be read
-// is said as unreadable, with why, never as a list naming nothing (#2146, L11).
-const committedTestHosts = async ($: EngineInterface): Promise<TestHosts> => {
-  let root: string | null
-  try {
-    root = (await $.session.repo())?.root ?? null
-  } catch (err) {
-    return { unreadable: `this session's repository could not be found (${msg(err)}), so no CLAUDE.md was read` }
-  }
-  // A session in no repository has no CLAUDE.md to list anything.
-  if (!root) return []
-  const b = await $.modkit.branch({ path: root }).catch((err: unknown) => ({ unreadable: msg(err) }))
-  if (!b) return []
-  if ('unreadable' in b) return { unreadable: `the default branch of ${root} could not be read (${b.unreadable}), so its CLAUDE.md was not read` }
-  if (!b.defaultBranch) return { unreadable: `${root} names no default branch for origin, so its CLAUDE.md was not read` }
-  const ref = `origin/${b.defaultBranch}`
-  return committedHosts(ref, root, await run($, ['git', '-C', root, 'show', `${ref}:CLAUDE.md`]))
-}
-// A record that cannot be read is no tabs, which refuses every call needing one (fail closed). A
-// call judged at tool.call (self, its tool_use_id) is also judged as though every other Chrome call
-// still waiting on its result had moved its tab, so two calls sent at once (a click and a page read)
-// cannot both be judged against where the tab was before either ran.
-const browserOf = async ($: EngineInterface, self?: string): Promise<Browser> => {
-  let tabs: BrowserTabs = {}
-  try {
-    tabs = (await $.state.get({ plugin: 'scope-modes', key: 'browserTabs' })).value ?? {}
-  } catch {
-    tabs = {}
-  }
-  if (self !== undefined) {
-    const now = await $.clock.now()
-    for (const [id, c] of chromeCalls) if (id !== self && now - c.at < PENDING_MS) tabs = tabsAfter(tabs, c.tool, c.input, [])
-  }
-  // The tabs its own action opened (#3099), which it may close. A record that cannot be read closes
-  // none of them, and is said as unreadable with why, never as a tab it did not open (L11).
-  let opened: Browser['opened']
-  try {
-    opened = (await $.state.get({ plugin: 'scope-modes', key: 'browserGroup' })).value?.opened ?? []
-  } catch (err) {
-    opened = { unreadable: `the record of the tabs its own action opened could not be read (${msg(err)})` }
-  }
-  return { tabs, listed: await committedTestHosts($), opened }
-}
-
-// Why a call is on Dan's overnight list (#834), from the call as a tool call or a permission
-// request carries it, or undefined when it is not. `note` takes what a judge says beside allowing
-// the call (#3439), for the caller that will see the call run.
-const overnightWhy = async ($: EngineInterface, tool: string, input: Record<string, unknown>, note?: (text: string) => void): Promise<string | undefined> => {
-  if (tool.startsWith(CHROME)) {
-    const self = typeof input.tool_use_id === 'string' && input.tool_use_id ? input.tool_use_id : undefined
-    return overnightRefusal({ tool, input, raw: '', commands: [], writes: NO_WRITES, cwd: '', home: '', read: text => readCommands($, text), browser: await browserOf($, self) }, lookOf($))
-  }
+const overnightWhy = async ($: EngineInterface, tool: string, input: Record<string, unknown>): Promise<string | undefined> => {
   const raw = tool === 'Bash' ? String(input.command ?? '') : ''
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME')) ?? ''
-  // GH_REPO as gh reads it, through mod-kit's one reader (#961); a reader that fails is a repository
-  // that cannot be read, which refuses every write naming none itself (L42).
   const spelling = (await $.env.get('GH_REPO')) || undefined
   const ghRepo = spelling === undefined ? undefined : await $.modkit.ghRepo({ spelling }).catch(() => null)
+  const ghHost = (await $.env.get('GH_HOST')) || undefined
   // An admin merge (#2125) is judged by the lists the sleep record carries (none when it is not
   // asleep or cannot be read, which refuses) and GitHub's answers, all in adminmerge.ts.
   const adminMerge = async (g: ModKitGh, repo: string) => {
     const reading = await sleepNow($)
     return judgeAdminMerge(reading.state === 'asleep' ? reading.record.repos : undefined, g, repo, ghApiOf(argv => run($, argv)), link => $.modkit.linkRepo({ link }))
   }
-  // A label set on a PR (#3439) is judged by the repository's own merge gate, asked through its
-  // library in the hooks installed on this Mac, and by this session's record of the PRs it opened,
-  // all in requiredlabel.ts. A gate or a record that cannot be read refuses. What the judge says
-  // beside allowing a label goes to `note`, for the result of the call.
-  const requiredLabel = (g: ModKitGh, repo: string) =>
-    judgeRequiredLabel(g, repo, gateOf(argv => run($, argv), home), openedFrom(async () => (await $.state.get(openedRef)).value), link => $.modkit.linkRepo({ link }), note)
   return overnightRefusal(
-    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), read: text => readCommands($, text), adminMerge, requiredLabel },
+    { tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd, home, ...(ghRepo !== undefined ? { ghRepo } : {}), ...(ghHost !== undefined ? { ghHost } : {}), read: text => readCommands($, text), adminMerge },
     lookOf($),
   )
 }
-// `kept`: the call is kept in this session's state and put to Dan when sleep mode ends (#1665).
-// Code the reader could not read is told how to be written so that it can be (#3287, readableWay).
 const overnightDeny = (what: string, kept = false) =>
-  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and asks Dan about it when sleep mode ends, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
+  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept ? ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.' : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
 
 // Puts every session back where Dan was before sleep (#840: wake restores placeBefore). Waking, and
 // the limit ending the /sleep Dan himself started, record it for the others (#2099).
@@ -1517,7 +1685,7 @@ const restorePlace = async ($: EngineInterface, record: SleepRecord | null, how:
 // A record past its noon or from another boot no longer holds (L523). The first session to see it
 // moves it aside, notes why and notifies Dan once; one that loses the move does nothing. A record
 // that is no longer the one judged (a new sleep began meanwhile) is put back, never ended.
-const endIfOver = async ($: EngineInterface, reading: SleepReading) => {
+const endIfOver = async ($: EngineInterface, reading: SessionReading) => {
   if (reading.state !== 'expired' && reading.state !== 'other-boot') return
   const reason = reading.state === 'expired' ? 'it was past noon ET' : 'the Mac restarted'
   const moved = await moveAside($, 'limit')
@@ -1533,7 +1701,6 @@ const endIfOver = async ($: EngineInterface, reading: SleepReading) => {
     return
   }
   await releaseAwake($, (await sleepPaths($)).dir)
-  // The session that ended the night offers its proposals in its morning, as a waking one does (#1285).
   try {
     await setNight($, endedNight(record, await $.session.id()))
   } catch (err) {
@@ -1558,14 +1725,6 @@ const endIfOver = async ($: EngineInterface, reading: SleepReading) => {
   if (failed) $.ui.toast(`Sleep mode ended by itself (${reason}), but the notification could not be sent: ${failed}`)
 }
 
-// Enrols the sessions that work overnight: this one, and every other open session that said at its
-// start it has a person at its prompt. A -p or detached run, or a session that has not said (its
-// scope modes is older, or it has not started a turn yet), is not enrolled, and is counted.
-// Each worker comes back as a seat too: its repository folder, for the night's merge and deploy
-// lists (#843), and what the bedtime questions need of it (#1242): where its transcript is, for its
-// /goal, and its request, so Dan can tell which session a question is about. This session's folder
-// is filled in by /sleep from its own checkout.
-// `transcriptUnread` is the registry's why when its lookup failed (#1636), kept apart from not found.
 type Seat = { id: string; root: string | null; transcript: string | null; transcriptUnread?: string; request: string | null }
 
 // This session's own transcript as Claude Code itself named it (#1636): every classic hook's input
@@ -1631,29 +1790,38 @@ const requestOf = (r: { extra?: Record<string, unknown> }) => {
   const q = (r.extra?.progress as { request?: unknown } | undefined)?.request
   return typeof q === 'string' && q.trim() ? q.trim() : null
 }
-const enrol = async ($: EngineInterface, self: string): Promise<{ workers: string[]; seats: Seat[]; others: number; left: number; unknown?: string }> => {
+const parkedNow = ($: EngineInterface): Promise<Parked> => parkedIn({ home: () => $.env.get('HOME'), list: dir => $.fs.list(dir), read: path => $.fs.read(path) })
+const parkedForCount = async ($: EngineInterface): Promise<Set<string>> => {
+  const parked = await parkedNow($)
+  if (parked.unread) $.ui.log(`scope-modes: a window that only shows another session may be counted as open, because ${parked.unread} could not be read`, { to: 'debug' })
+  return parked.ids
+}
+const enrol = async ($: EngineInterface, self: string): Promise<{ workers: string[]; seats: Seat[]; others: number; left: number; parked: number; parkedUnread?: string; unknown?: string }> => {
   const workers = interactive ? [self] : []
-  // This session's transcript is first the one Claude Code named to it, else the one at its id's
-  // path (#1678), else the registry's (#1636).
   const own: TranscriptFound = interactive ? await ownTranscript($, self) : { path: null }
   const seats: Seat[] = interactive ? [{ id: self, root: null, transcript: own.path, ...(own.unread ? { transcriptUnread: own.unread } : {}), request: null }] : []
   let list
   try {
     list = await $.sessions.list()
   } catch (err) {
-    return { workers, seats, others: 0, left: 0, unknown: `the session registry could not be read (${msg(err)})` }
+    return { workers, seats, others: 0, left: 0, parked: 0, unknown: `the session registry could not be read (${msg(err)})` }
   }
+  const parkedWindows = await parkedNow($)
   let left = 0
+  let parked = 0
   for (const o of list.open) {
     if (o.sessionId === self) {
       const mine = seats.find(s => s.id === self)
       if (mine && !own.path) {
         mine.transcript = o.transcriptPath ?? null
-        // Every lookup that failed is said, the registry's and the one at the id's path (#1678).
         const whys = [o.transcriptUnread, own.unread].filter((w): w is string => !!w)
         if (mine.transcript) delete mine.transcriptUnread
         else if (whys.length) mine.transcriptUnread = whys.join('; ')
       }
+      continue
+    }
+    if (parkedWindows.ids.has(o.sessionId)) {
+      parked++
       continue
     }
     const said = (o.extra?.[MOD] as { isInteractive?: unknown } | undefined)?.isInteractive
@@ -1663,7 +1831,7 @@ const enrol = async ($: EngineInterface, self: string): Promise<{ workers: strin
     } else left++
   }
   const unknown = list.unreadable.length ? `the session registry could not read ${list.unreadable.join(', ')}` : undefined
-  return { workers, seats, others: workers.filter(w => w !== self).length, left, ...(unknown ? { unknown } : {}) }
+  return { workers, seats, others: workers.filter(w => w !== self).length, left, parked, ...(parkedWindows.unread ? { parkedUnread: parkedWindows.unread } : {}), ...(unknown ? { unknown } : {}) }
 }
 
 // Tells the session registry whether this session has a person at its prompt, for enrolment.
@@ -1679,6 +1847,10 @@ let announced = false
 // How old a preparing marker may be before it is taken as left by a session that died: a chosen
 // limit, well past the before bed questions' ten minutes each.
 const PREPARING_STALE_MS = 2 * 60 * MIN
+// How long a preparing marker is held whatever the session registry reads of its owner (#5176):
+// the questions' ten minutes, and five more for the reads before and after them. A session that
+// crashed while asking holds /sleep off that long at most, unless /wake clears its marker sooner.
+const PREPARING_LIVE_MS = QUESTION_MS + 5 * MIN
 
 const startedWhere = async ($: EngineInterface, r: SleepRecord) => `it started at ${etWhen(r.since)} in ${r.startedBy?.cwd ?? 'a session that left no folder'}, and ends at ${endSaid(r.until, await $.clock.now())}`
 
@@ -1722,6 +1894,9 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   if (startedBoot === null) return `Sleep mode did not start: this boot's start could not be read (${b.timeWhy ?? 'sysctl gave no reason'}).`
   let reading = await sleepNow($)
   if (reading.state === 'asleep') return `Sleep mode is already on: ${await startedWhere($, reading.record)}. Nothing changed.`
+  // A session that left the night is not put back by /sleep, and never starts a second night over
+  // the one still running for every other session (#4437).
+  if (reading.state === 'awake-here') return sleepWhileHere(await startedWhere($, reading.record))
   if (reading.state === 'unreadable') {
     const p = await sleepPaths($).catch(() => null)
     if (p && (await $.fs.exists(p.current))) return `A sleep record is already there but cannot be read (${reading.why}). Nothing changed; /wake clears it.`
@@ -1730,6 +1905,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
     await endIfOver($, reading)
     reading = await sleepNow($)
     if (reading.state === 'asleep') return `Sleep mode is already on: ${await startedWhere($, reading.record)}. Nothing changed.`
+    if (reading.state === 'awake-here') return sleepWhileHere(await startedWhere($, reading.record))
   }
   const p = await sleepPaths($)
   // On battery a night of work drains the Mac, so sleep does not start; unknown power is said, never
@@ -1746,11 +1922,11 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const self = await $.session.id()
   const night = nightOf(now)
   // The before bed questions hold a preparing marker while they ask, so a second /sleep waits on
-  // them: placed whole with its owner and time, and a marker left by a session that died (its owner
-  // gone from the registry, or older than PREPARING_STALE_MS, L523) is taken over in one rename.
-  // /wake clears any.
+  // them: placed whole with its owner and time, and held for PREPARING_LIVE_MS whatever the registry
+  // reads. Past that, a marker left by a session that died (its owner gone from the registry, or
+  // older than PREPARING_STALE_MS, L523) is taken over in one rename. /wake clears any.
   await run($, ['mkdir', '-p', p.dir])
-  const claim = await claimMarker($, p.preparing, PREPARING_STALE_MS, m => abandonedClaims.has(m.nonce), preparingHere)
+  const claim = await claimMarker($, p.preparing, PREPARING_STALE_MS, m => abandonedClaims.has(m.nonce), preparingHere, PREPARING_LIVE_MS)
   if ('held' in claim) {
     // This session's own: /wake would clear the night its /sleep is still preparing, so it is not offered.
     if (claim.here && preparingHere.has(claim.held.nonce)) return `This session's own /sleep is still asking its before bed questions, begun at ${etWhen(claim.held.at)}. Nothing changed.`
@@ -1772,7 +1948,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const tookOver = claim.tookOver && leftHere === undefined ? ` ${leftBy} since ${etWhen(claim.tookOver.at)} was taken over.` : ''
   // Another /sleep may have placed its record between the read above and this claim: read it again,
   // so the bedtime questions are never asked for a night that has already begun.
-  const again = await sleepNow($)
+  const again = await macSleepNow($)
   if (again.state === 'asleep') {
     await releaseMarker($, p.preparing, claim.claimed)
     return `Sleep mode is already on: ${await startedWhere($, again.record)}. Nothing changed.`
@@ -1878,7 +2054,7 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
     if ((await $.fs.read(tmp)) !== text) return 'Sleep mode did not start: the record did not read back as written.'
     const ln = await run($, ['ln', tmp, p.current])
     if (ln.exitCode !== 0) {
-      const there = await sleepNow($)
+      const there = await macSleepNow($)
       if (there.state === 'asleep') {
         placed = there.record.generation === generation
         return `Sleep mode is already on: ${await startedWhere($, there.record)}. Nothing changed.`
@@ -1967,6 +2143,8 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   const enrolled = e.workers.includes(self) ? `this session${others}` : e.others ? `${e.others} other session${e.others === 1 ? '' : 's'}` : 'no session'
   let s = `Sleep mode is on until ${endSaid(record.until, now)}.${unstarted ? ` ${unstarted}` : ''} Enrolled to work overnight: ${enrolled}.`
   if (e.left) s += ` Not enrolled: ${e.left} session${e.left === 1 ? '' : 's'} that ${e.left === 1 ? 'is' : 'are'} not interactive or ${e.left === 1 ? 'has' : 'have'} not said.`
+  if (e.parked) s += e.parked === 1 ? ' Left out: 1 window that only shows a session resumed from the background. The session it shows is counted as its own.' : ` Left out: ${e.parked} windows that each only show a session resumed from the background. The sessions they show are counted as their own.`
+  if (e.parkedUnread) s += ` A window that only shows another session may be counted too, because Claude Code's process files could not all be read: ${e.parkedUnread}.`
   if (e.unknown) s += ` Other sessions may be missing: ${e.unknown}.`
   s += goals.said + startSaid + closedSentence(repos) + issues.said + unnoted + tookOver
   // This session's report, when it works tonight (#1287), is named before the start renders it, so
@@ -1976,45 +2154,16 @@ const prepareSleep = async ($: EngineInterface, began: { is: boolean; unstarted?
   if (works && !named) reportNamed.add(generation)
   const started = await report($, ['start', '--record', p.current, '--by', self])
   const problem = named ? `its name could not be recorded (${named}), so it is tried again at the next minute` : started
-  // Said as recorded, read back, since whichever namer is first keeps the name (lessons review).
-  const recorded = works && !problem ? ((await ownReport($, generation).catch(() => null)) ?? record.report) : record.report
-  s += problem ? ` The night's report could not be started: ${problem}.` : works ? ` The night's report is at ${recorded}.` : ''
+  // Where the report is is never said (#4613): Dan does not read it; the morning reads it for him.
+  if (problem) s += ` The night's report could not be started: ${problem}.`
   if (awake) s += ` The Mac may sleep tonight: ${awake}.`
   return s
 }
 
-// Phase 9 (#837): the night's report opened on the Mac, by the one session that woke it, once the
-// final render is done. Away, or woken from the phone, nothing opens on the Mac: it waits in the held
-// card. Said in the same reply as the wake, so Dan reads that focus moved.
-const openReport = async ($: EngineInterface, path: string, fromPhone: boolean): Promise<string> => {
-  if (fromPhone || (await placeOf($)) === 'away') {
-    const later = openLater(path)
-    await hold($, later.label, later.prompt)
-    await showHeld($)
-    return fromPhone
-      ? 'You woke it from your phone, so it was not opened on the Mac: opening it waits in the held card for when you are at the Mac.'
-      : 'You are away, so it was not opened on the Mac: opening it waits in the held card for when you are back.'
-  }
-  let there: boolean
-  try {
-    there = await $.fs.exists(path)
-  } catch (err) {
-    return `It was not opened: whether it is there could not be read (${msg(err)}).`
-  }
-  // The helper opens a missing file as a new empty window and says it worked, so a report that is not there is said instead.
-  if (!there) return 'It was not opened: there is no file there.'
-  const why: string[] = []
-  for (const argv of openers(path)) {
-    const r = await run($, argv)
-    if (r.exitCode === 0) return 'Focus moved to BBEdit, where it is open.'
-    why.push(`${argv[0] === BBEDIT ? 'bbedit_tool' : 'open -a BBEdit'}: ${r.stderr.trim() || `exit ${r.exitCode}`}`)
-  }
-  return `It could not be opened in BBEdit (${why.join('; ')}).`
-}
-
 // Phase 9 (#837), changed by #1285: no session is sent a summary request any more, since each puts
 // its own morning to Dan at its next minute. The wake reply says how many others are open and which
-// workers have closed since, whose night is then only in the report. A registry that cannot be read
+// workers have closed since, whose night the session that ends it reads in the report and puts to
+// Dan only where it needs him. A registry that cannot be read
 // is said, never read as no other session (L215), and never takes the wake's reply with it.
 const othersAtWake = async ($: EngineInterface, record: SleepRecord | null, self: string): Promise<string> => {
   const workers = (Array.isArray(record?.workers) ? record.workers : []).filter((w): w is string => typeof w === 'string' && w !== self)
@@ -2022,19 +2171,14 @@ const othersAtWake = async ($: EngineInterface, record: SleepRecord | null, self
     const list = await $.sessions.list()
     const ids = new Set(list.open.map(o => o.sessionId))
     const unknown = list.unreadable.length ? `the session registry could not read ${list.unreadable.join(', ')}` : undefined
-    // One the registry could not read may be open, so none is called closed then.
     const closed = unknown ? 0 : workers.filter(w => !ids.has(w)).length
-    return othersSaid({ open: list.open.filter(o => o.sessionId !== self).length, closed, ...(unknown ? { unknown } : {}) })
+    const parked = await parkedForCount($)
+    return othersSaid({ open: list.open.filter(o => o.sessionId !== self && !parked.has(o.sessionId)).length, closed, ...(unknown ? { unknown } : {}) })
   } catch (err) {
     return othersSaid({ open: 0, closed: 0, unknown: `the session registry's answer could not be read (${msg(err)})` })
   }
 }
 
-/**
- * The night a session's morning is about: its generation (null when not known), whether it worked,
- * and `offers`, whether it ended sleep and so also offers the lessons and what names no repository
- * (every session offers its own repository's proposals once claimed, #1286).
- */
 type Night = { generation: string | null; worker: boolean; offers: boolean; unread?: string }
 // The night as the session that ended it notes it, by a wake or its noon end alike: one naming no
 // generation is said as unread, never read as a night with nothing in it (lessons review).
@@ -2048,37 +2192,91 @@ const endedNight = (record: SleepRecord | null, self: string): Night => ({
 // sleeps, refused at the call (#1665); neither: a delivery held until wake (#1284).
 type HeldItem = HeldDelivery & { why?: string; banned?: true }
 
-// Phase 9 (#837), every session since #1285: a session's own morning, from the night's notes: its
-// summary if it worked, what it held, the questions it noted and the merges the night held in it,
-// each a picker, and its own repository's proposed issues once claimed (#1286), with the lessons and
-// what names no repository in the session that ended sleep. A read that
-// fails is said in the prompt, never read as a night with nothing proposed (L215). `anything` is
-// whether there is anything to put to Dan at all, so a session with nothing of its own starts no turn.
+// What the morning picker (#4561) needs of this mod, bound to the session.
+const morningIo = ($: EngineInterface): MorningIo => ({
+  sleepDir: async () => (await sleepPaths($)).dir,
+  writeWhole: (path, text) => writeWhole($, path, text),
+  gh: args => ghAnyAccount($, args),
+  itemState: item => namedState($, item),
+  repo: () => repoOf($),
+  home: async () => (await sleepPaths($)).home,
+  commands: raw => readCommands($, raw),
+  // A worktree of the session's own repository shares its main working tree, which is how one is told.
+  branchOf: async dir => {
+    const root = (await repoOf($)).root
+    if (root === null) return null
+    const there = await $.modkit.branch({ path: dir })
+    const here = await $.modkit.branch({ path: root })
+    if (!there || !here || 'unreadable' in there || 'unreadable' in here) return null
+    return { issues: there.issues, own: there.main === here.main }
+  },
+  questionAnswered: (dir, n, answer) => recordQuestion($, dir, n, answer),
+  questionSettled: (dir, n, answer) => recordQuestion($, dir, n, answer, true),
+  leftUnfiled: n => leaveUnfiled($, n),
+  his: async () => {
+    try {
+      const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
+      const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' } as never)).value as unknown
+      const lastAnswerAt = (await $.state.get({ plugin: 'picker-manners', key: 'interviewAt' } as never)).value as unknown
+      return { said: Array.isArray(said) ? said.filter((x): x is string => typeof x === 'string') : [], interview: interviewRunning(interview, lastAnswerAt, await $.clock.now()) }
+    } catch (err) {
+      $.ui.log(`scope-modes: whether an interview is running could not be read (${msg(err)}), so every question noted overnight is asked`, { to: 'debug' })
+      return { said: [], interview: true }
+    }
+  },
+})
+
 const morningOf = async ($: EngineInterface, night: Night, self: string, held: readonly HeldItem[]): Promise<{ prompt: string; anything: boolean }> => {
   const deliveries = held.filter(h => h.why === undefined && !h.banned)
-  const merges = held.filter((h): h is HeldMerge => h.why !== undefined && !h.banned)
-  const banned = held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call }))
+  // A held or refused call is checked before it is asked (#4561): one a fact settled is said with the fact, never asked.
+  const settled: string[] = []
+  const stillNeeded = async <H extends HeldDelivery>(items: readonly H[]): Promise<H[]> => {
+    const out: H[] = []
+    for (const h of items) {
+      const fact = await heldSettled($, morningIo($), h).catch(() => null)
+      if (fact === null) out.push(h)
+      else settled.push(`${h.label}: not asked, since ${fact}`)
+    }
+    return out
+  }
+  const merges = await stillNeeded(held.filter((h): h is HeldMerge => h.why !== undefined && !h.banned))
+  const banned = await stillNeeded(held.filter(h => h.banned).map(h => ({ label: h.label, call: h.call })))
+  morningGeneration = night.generation
   let read: ReturnType<typeof proposalsIn> | { unread: string }
   if (night.unread !== undefined) read = { unread: night.unread }
-  else if (night.generation === null) read = { issues: [], lessons: [], questions: [], bad: 0 }
+  else if (night.generation === null) read = { issues: [], lessons: [], questions: [], skipped: [], bad: 0 }
   else {
     try {
       const path = notesOf((await sleepPaths($)).home, night.generation)
-      read = (await $.fs.exists(path)) ? proposalsIn(await $.fs.read(path)) : { issues: [], lessons: [], questions: [], bad: 0 }
+      read = (await $.fs.exists(path)) ? proposalsIn(await $.fs.read(path)) : { issues: [], lessons: [], questions: [], skipped: [], bad: 0 }
     } catch (err) {
       read = { unread: msg(err) }
     }
   }
-  // A page of the night's results is named as this session's report is (#1287); a report that cannot
-  // be found only leaves the page's name to Claude, so a failed read is logged, not said.
-  let reportName: string | undefined
+  let reportAt: string | undefined
   if (night.generation !== null) {
     const own = await ownReport($, night.generation).catch((err: unknown) => {
       $.ui.log(`scope-modes: where this session's report is could not be read (${msg(err)})`, { to: 'debug' })
       return null
     })
-    if (own) reportName = (own.split('/').pop() ?? own).replace(/\.md$/, '')
+    if (own) reportAt = own
   }
+  // The whole night's report, which the session that ended the night reads for Dan (#4613), since
+  // he no longer reads it. One that is not there is said, never judged as a night with nothing in it.
+  let nightJudge: { path: string } | { unread: string } | undefined
+  morningJudge = null
+  if (night.generation !== null && night.offers) {
+    // Where it is depends on HOME, which a wake must survive not reading: that is said instead.
+    try {
+      const path = nightReportOf((await sleepPaths($)).home, night.generation)
+      reportAt = path
+      nightJudge = (await $.fs.exists(path)) ? { path } : { unread: 'it was not written' }
+      if ('path' in nightJudge) morningJudge = path
+    } catch (err) {
+      nightJudge = { unread: msg(err) }
+    }
+  }
+  const reportSaid = { ...(nightJudge ? { judge: nightJudge } : {}), ...(reportAt ? { reportAt } : {}) }
   // What the night's report says needs Dan (#1665), as the report script wrote it beside the notes:
   // Needs a look is the night's, handed over by the session that ended it, which reads it after the
   // wake render; each Parked and failed row is its own session's, and one no open session will hand
@@ -2087,14 +2285,28 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // (lessons review at 53fe8bd). Only that one session ends the night, so no claim is needed. A file
   // that cannot be read, or is not there, is said, never read as nothing needing Dan (L215).
   const needs = night.generation === null ? null : await needsOfNight($, night.generation)
+  // A row that says GitHub could not be read overnight is settled once the same read answers (#4561).
+  const look: string[] = []
+  for (const t of needs !== null && !('unread' in needs) && night.offers ? needs.look : []) {
+    const fact = await githubSettles(morningIo($), t)
+    if (fact === null) look.push(t)
+    else settled.push(`${t}: not asked, since ${fact}`)
+  }
   const needsSaid = (): Pick<Parameters<typeof morningPrompt>[0], 'look' | 'needsUnread' | 'needsUnfinished'> => {
     if (needs === null) return {}
     if ('unread' in needs) return { needsUnread: { why: needs.unread, withLook: night.offers } }
-    return night.offers ? { look: needs.look, ...(needs.final ? {} : { needsUnfinished: true }) } : {}
+    return night.offers ? { look, ...(needs.final ? {} : { needsUnfinished: true }) } : {}
   }
-  const parkedRows = needs !== null && !('unread' in needs) ? needs.parked : []
+  // A parked row the report itself marked settled is said, never asked (#4561).
+  const parkedAll = needs !== null && !('unread' in needs) ? needs.parked : []
+  const parkedRows = parkedAll.filter(r => r.settled === undefined)
+  const rowsSaid = async (questions: readonly NightQuestion[], guard: { owed: number; waits: (string | null)[] } = { owed: 0, waits: [] }) => {
+    await setMorningRows($, { questions, merges: merges.length, look: needsSaid().look ?? [], parked, banned: banned.length })
+    return { ...(settled.length ? { settled } : {}), ...(guard.owed ? { guardOwed: guard.owed } : {}), ...(guard.waits.length ? { guardWaits: guard.waits } : {}) }
+  }
   let open: Set<string> | null = null
-  const othersAsk = !('unread' in read) && read.questions.some(q => q.by !== null && q.by !== self)
+  const fromOthers = (by: string | null) => by !== null && by !== self
+  const othersAsk = !('unread' in read) && (read.questions.some(q => fromOthers(q.by)) || (read.guarded ?? []).some(g => fromOthers(g.by)))
   if (othersAsk || (night.offers && parkedRows.some(r => r.by !== null && r.by !== self))) {
     try {
       open = new Set((await $.sessions.list()).open.map(o => o.sessionId))
@@ -2105,21 +2317,17 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   // One no open session will hand over: it names no session, or its session has closed.
   const orphaned = (by: string | null) => by !== self && (by === null || (open !== null && !open.has(by)))
   const parked = parkedRows.filter(r => r.by === self || (night.offers && orphaned(r.by))).map(r => r.text)
+  settled.push(...parkedAll.filter(r => r.settled !== undefined && (r.by === self || (night.offers && orphaned(r.by)))).map(r => `${r.text}: not asked, since ${r.settled}`))
   if ('unread' in read) {
     // Notes that cannot be read send the session that ended sleep to the report, for its own
     // repository's proposals and the lessons only (lessons review of #1315).
     const p = { issues: [], lessons: [], unread: read.unread }
     const own = night.offers ? (await repoOf($)).slug : null
     return {
-      prompt: morningPrompt({ ...needsSaid(), worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}), ...(reportName ? { reportName } : {}) }),
+      prompt: morningPrompt({ ...needsSaid(), ...(await rowsSaid([])), ...reportSaid, worker: night.worker, offers: night.offers, held: deliveries, merges, banned, parked, questions: [], ...p, ...(own ? { forRepo: own } : {}) }),
       anything: true,
     }
   }
-  // What this session offers is its own repository's (#1286): the proposed issues and the questions
-  // no open session will ask (one naming no session, or one whose session has closed), each keyed by
-  // repository, and, in the session that ended sleep, the lessons and what names no repository. Each
-  // key is claimed for the night first, so no two sessions offer one; a key another session holds,
-  // or whose claim cannot be written, is left (and the latter logged), never offered twice.
   const mine = (await repoOf($)).slug
   const keys = new Set<string>([...(mine ? [mine] : []), ...(night.offers ? [UNATTRIBUTED, LESSONS_KEY] : [])])
   const orphans: { q: NightQuestion; key: string }[] = []
@@ -2127,9 +2335,24 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
     if (!orphaned(q.by)) continue
     orphans.push({ q, key: repoKey(q.repo ?? (q.cwd ? await folderRepo($, q.cwd) : null)) })
   }
+  // The other guard's own questions that no open session will ask are claimed by key like any other
+  // question (#4561), so one session counts each and none is dropped.
+  const guardOrphans: { g: GuardedQuestion; key: string }[] = []
+  for (const g of read.guarded ?? []) {
+    if (!orphaned(g.by)) continue
+    guardOrphans.push({ g, key: repoKey(g.repo ?? (g.cwd ? await folderRepo($, g.cwd) : null)) })
+  }
   const has = (key: string) => (key === LESSONS_KEY ? read.lessons.length > 0 : read.issues.some(i => repoKey(i.repo) === key) || orphans.some(o => o.key === key))
   const claimed = new Set<string>()
-  if (night.generation !== null) for (const key of keys) if (has(key) && (await claimOffer($, night.generation, key))) claimed.add(key)
+  if (night.generation !== null) for (const key of keys) if ((has(key) || guardOrphans.some(o => o.key === key)) && (await claimOffer($, night.generation, key))) claimed.add(key)
+  // That guard finds a question for its batch by this session or this repository, so a claimed one
+  // about this repository is asked through it here. One about anywhere else it asks only in a
+  // session working there, so it is said as waiting, with the folder.
+  const guardClaimed = guardOrphans.filter(o => claimed.has(o.key))
+  const guard = {
+    owed: (read.guarded ?? []).filter(g => g.by === self).length + guardClaimed.filter(o => o.key === mine).length,
+    waits: guardClaimed.filter(o => o.key !== mine).map(o => o.g.cwd),
+  }
   // Each claimed issue is sorted before it is offered (#1389): one already filed is said, one another
   // open session claimed is left to it, and the rest are claimed one by one for this session.
   const sorted = await sortProposals(
@@ -2140,16 +2363,19 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
   const issues = sorted.offer
   const lessons = claimed.has(LESSONS_KEY) ? read.lessons : []
   // Only those still open (#3018): not answered on record, and not about closed or merged work.
-  const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)])
-  rememberAsked(asked)
-  const questions = asked.map(a => a.q)
-  // "Nothing proposed" is said only where nothing was: proposals another session claimed are its to
-  // offer, and this session says nothing of them (lessons review).
-  const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.declined.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
+  const asked = await stillOpen($, [...read.questions.filter(q => q.by === self), ...orphans.filter(o => claimed.has(o.key)).map(o => o.q)], settled)
+  const questions = await numberAsked($, asked)
+  const rows = await rowsSaid(questions, guard)
+  // What Dan skipped at this night's bedtime is named, never asked, by the session asking the rest
+  // of its questions (#4377): his next /sleep asks it again.
+  const skipped = read.skipped.filter(q => q.by === self || (orphaned(q.by) && claimed.has(repoKey(q.repo))))
+  const offers = issues.length > 0 || lessons.length > 0 || sorted.filed.length > 0 || sorted.notFiled.length > 0 || sorted.elsewhere > 0 || (night.offers && ![...keys].some(has))
   const said = needsSaid()
   return {
     prompt: morningPrompt({
       ...said,
+      ...rows,
+      ...reportSaid,
       parked,
       banned,
       worker: night.worker,
@@ -2157,19 +2383,20 @@ const morningOf = async ($: EngineInterface, night: Night, self: string, held: r
       held: deliveries,
       merges,
       questions,
+      skipped,
       issues,
       lessons,
       bad: read.bad,
       ...(sorted.filed.length ? { filed: sorted.filed } : {}),
-      ...(sorted.declined.length ? { declined: sorted.declined } : {}),
+      ...(sorted.notFiled.length ? { notFiled: sorted.notFiled } : {}),
       ...(sorted.elsewhere ? { elsewhere: sorted.elsewhere } : {}),
       ...(sorted.unchecked !== undefined ? { unchecked: sorted.unchecked } : {}),
       ...(mine ? { forRepo: mine } : {}),
-      ...(reportName ? { reportName } : {}),
     }),
     // A needs file that cannot be read starts a turn only where Needs a look would have been handed
     // over; elsewhere it is said in a morning the session has anyway (a worker always has one).
-    anything: night.worker || offers || held.length > 0 || questions.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined),
+    // The session that ended the night always has a morning, since it reads the report for Dan (#4613).
+    anything: nightJudge !== undefined || night.worker || offers || held.length > 0 || questions.length > 0 || skipped.length > 0 || parked.length > 0 || (said.look?.length ?? 0) > 0 || (night.offers && said.needsUnread !== undefined) || settled.length > 0 || (rows.guardOwed ?? 0) > 0 || guard.waits.length > 0,
   }
 }
 
@@ -2186,12 +2413,6 @@ const needsOfNight = async ($: EngineInterface, generation: string): Promise<Nig
   }
 }
 
-// One key of a night's proposals claimed for this session (#1286), by linking a file into place, so
-// of two sessions claiming at once exactly one wins (assume it runs twice). True once claimed here;
-// false when another holds it, or when the claim could not be written, which is logged: offering
-// nothing is the safe side, since the proposals stay in the report and unclaimed for a later session.
-// `fresh` takes only a new claim: the backlog's, which must never offer again what this session's own
-// morning already offered (lessons review).
 const claimOffer = async ($: EngineInterface, generation: string, key: string, fresh = false): Promise<boolean> => {
   const dir = `${(await sleepPaths($)).dir}/offered/${generation.replace(/[^\w.-]/g, '_')}`
   const linked = await linkInto($, dir, keyFile(key), await $.session.id())
@@ -2202,11 +2423,6 @@ const claimOffer = async ($: EngineInterface, generation: string, key: string, f
   return false
 }
 
-// One file written whole beside its name, then linked into place: `ln` refuses when the name is
-// there, so of two sessions writing one name exactly one succeeds (assume it runs twice). The one
-// way this mod claims anything in the shared sleep state: a night's proposals by repository
-// (#1286), and each proposal before it is offered and filed (#1389). `taken` is the name already
-// there; anything else that stops the link is said, never read as a lost race (L11).
 const linkInto = async ($: EngineInterface, dir: string, name: string, text: string): Promise<'linked' | 'taken' | { error: string }> => {
   const tmp = `${dir}/.${name}.${Math.random().toString(36).slice(2, 10)}.tmp`
   try {
@@ -2222,8 +2438,6 @@ const linkInto = async ($: EngineInterface, dir: string, name: string, text: str
     await run($, ['rm', '-f', tmp])
   }
 }
-
-// ---- #1389: each overnight proposal offered once and filed once (hooks/proposals.ts decides) ----
 
 // A proposal's entries by number. An absent folder is no entries; one that cannot be listed throws.
 const proposalEntries = async ($: EngineInterface, dir: string): Promise<Record<string, string>> => {
@@ -2288,24 +2502,16 @@ const filedOnGitHub = async ($: EngineInterface, repo: string, title: string, si
   return m ? { number: m.number } : null
 }
 
-type SortedProposals = { offer: ProposedIssue[]; filed: FiledProposal[]; declined: ProposedIssue[]; elsewhere: number; unchecked?: string }
+type SortedProposals = { offer: ProposedIssue[]; filed: FiledProposal[]; notFiled: NotFiled[]; elsewhere: number; unchecked?: string }
 
-// The proposed issues a session is about to offer, sorted before it offers any (#1389): those filed
-// already (recorded here, or found on GitHub by a close match) are said and never offered; those Dan
-// declined on an earlier morning are said as declined; those another open session claimed are left
-// to it; each of the rest is claimed for this session, so no second session offers it. `since` is
-// when the oldest of their nights began. A check or claim that cannot be made still offers the
-// proposal (losing it is the worse failure), says a check that failed, and logs a claim that failed:
-// filing claims it again. What is offered is remembered by its number, so a picker Dan answers
-// records the ones he left as declined.
 const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[], since: number): Promise<SortedProposals> => {
-  const out: SortedProposals = { offer: [], filed: [], declined: [], elsewhere: 0 }
+  const out: SortedProposals = { offer: [], filed: [], notFiled: [], elsewhere: 0 }
   if (!issues.length) return out
   const sleep = (await sleepPaths($)).dir
   const open = await openSessions($)
   // One proposal written twice (by two nights, or twice in one) is one proposal.
   const seen = new Set<string>()
-  type Sorted = { issue: ProposedIssue; dir: string | null; to: 'offer' | 'elsewhere' | 'declined'; why?: string } | { issue: ProposedIssue; filed: FiledProposal }
+  type Sorted = { issue: ProposedIssue; dir: string | null; to: 'offer' | 'elsewhere' | 'declined' | 'unfiled'; why?: string } | { issue: ProposedIssue; filed: FiledProposal }
   const each = await Promise.all(
     issues.map(async (issue): Promise<Sorted | null> => {
       const dir = proposalPath(sleep, issue.repo, issue.title)
@@ -2321,7 +2527,7 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
         return { issue, dir, to: 'offer' }
       }
       const settled = (s: ProposalState): Sorted | null =>
-        s.state === 'filed' ? { issue, filed: { issue, number: s.number, url: s.url } } : s.state === 'declined' ? { issue, dir, to: 'declined' } : s.state === 'held' ? { issue, dir, to: 'elsewhere' } : null
+        s.state === 'filed' ? { issue, filed: { issue, number: s.number, url: s.url } } : s.state === 'declined' || s.state === 'unfiled' ? { issue, dir, to: s.state } : s.state === 'held' ? { issue, dir, to: 'elsewhere' } : null
       const now = settled(state)
       if (now) return now
       if (state.state === 'mine') return { issue, dir, to: 'offer' }
@@ -2344,52 +2550,35 @@ const sortProposals = async ($: EngineInterface, issues: readonly ProposedIssue[
       return { issue, dir, to: 'offer', ...(why !== undefined ? { why } : {}) }
     }),
   )
-  const numbered = new Map<string, string>()
   for (const e of each) {
     if (e === null) continue
     if ('filed' in e) out.filed.push(e.filed)
     else if (e.to === 'elsewhere') out.elsewhere++
-    else if (e.to === 'declined') out.declined.push(e.issue)
+    else if (e.to !== 'offer') out.notFiled.push({ issue: e.issue, by: e.to === 'declined' ? 'Dan' : 'a session' })
     else {
-      out.offer.push(e.issue)
-      if (e.dir !== null) numbered.set(`1.${out.offer.length}`, e.dir)
+      out.offer.push({ ...e.issue, n: numberOffered(e.dir) })
       if (e.why !== undefined && out.unchecked === undefined) out.unchecked = e.why
     }
   }
-  rememberOffered(numbered)
   return out
 }
 
-// The proposed issues this session offered, by the number its prompt gave each (1.n), so the picker
-// Dan answers records the ones he left unselected as declined (#1389). Every offer numbers from 1.1,
-// so a second offer in the same session (the backlog's beside the morning's) can give a number to a
-// different proposal while the first picker still waits: such a number is dropped for the rest of
-// the session, since an answer cannot say which was meant, and a wrong decline would hide a
-// proposal for good where a missed one only offers it again. Held in memory: a reload before he
-// answers loses it, and those proposals are then neither declined nor lost (their claims expire,
-// and a later morning offers them again).
-let offeredByNumber = new Map<string, string>()
-const ambiguousNumbers = new Set<string>()
-const rememberOffered = (numbered: ReadonlyMap<string, string>) => {
-  for (const [n, dir] of numbered) {
-    if (ambiguousNumbers.has(n)) continue
-    const had = offeredByNumber.get(n)
-    if (had !== undefined && had !== dir) {
-      ambiguousNumbers.add(n)
-      offeredByNumber.delete(n)
-    } else offeredByNumber.set(n, dir)
-  }
+const offeredByNumber = new Map<string, string>()
+let proposalsNumbered = 0
+const numberOffered = (dir: string | null): string => {
+  const had = dir === null ? undefined : [...offeredByNumber].find(([, at]) => at === dir)?.[0]
+  if (had !== undefined) return had
+  const n = `1.${++proposalsNumbered}`
+  if (dir !== null) offeredByNumber.set(n, dir)
+  return n
 }
 
-// Each proposal Dan left unselected in a picker he answered, recorded declined for good.
-const noteDeclined = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }) => {
-  if (!offeredByNumber.size) return
-  const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  for (const n of declinedIn(input.questions, answers, new Set(offeredByNumber.keys()))) {
-    const dir = offeredByNumber.get(n) as string
-    const r = await addEntry($, dir, null, (at, by) => declinedEntry(by, at), s => s.state === 'filed' || s.state === 'declined')
-    if ('error' in r) $.ui.log(`scope-modes: a proposal Dan declined (${n}) could not be recorded as declined (${r.error}), so a later morning may offer it again`, { to: 'debug' })
-  }
+const leaveUnfiled = async ($: EngineInterface, n: string): Promise<string | null> => {
+  const dir = offeredByNumber.get(n)
+  if (dir === undefined) return 'no proposed issue is held under that number (it may have been offered with no title, or before the mods were reloaded)'
+  const r = await addEntry($, dir, null, (at, by) => unfiledEntry(by, at), s => s.state === 'filed' || s.state === 'declined' || s.state === 'unfiled')
+  if ('error' in r) return r.error
+  return !r.added && r.state.state === 'filed' ? FILED_ALREADY : null
 }
 
 // ---- #3018: an overnight question is offered only while it is still open (decided in settled.ts) ----
@@ -2414,9 +2603,11 @@ const namedState = async ($: EngineInterface, item: Named): Promise<ItemState> =
 }
 
 // The questions still open, each once, with the repository each is in (its own, or its folder's),
-// which its answer is kept by. One answered on record, or whose every named issue and pull request
-// is closed or merged, is left out and logged; one GitHub could not be asked about is kept, saying so.
-const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[]): Promise<{ q: NightQuestion; repo: string | null }[]> => {
+// which its answer is kept by. One answered on record is left out and logged. One whose every named
+// issue and pull request is closed or merged is left out, logged, and added to `settled` where
+// that is given, so the morning tells Dan of it with the fact (11.n) and does not ask it. One GitHub
+// could not be asked about is kept, saying so.
+const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[], settled?: string[]): Promise<{ q: NightQuestion; repo: string | null }[]> => {
   const dir = (await sleepPaths($)).dir
   const looked = new Map<string, Promise<ItemState>>()
   const stateOf = (item: Named) => {
@@ -2456,6 +2647,7 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[]): Prom
     const v = judgeNamed(await Promise.all(namedItems(q, repo, links).map(async item => ({ item, state: await stateOf(item) }))))
     if (v.settled && unread.length === 0) {
       $.ui.log(`scope-modes: "${q.text}" is not offered: everything it names is closed or merged`, { to: 'debug' })
+      settled?.push(`${q.text}: not asked, since everything it names is closed or merged`)
       continue
     }
     const why = [...unread, ...(!v.settled && v.unchecked ? [v.unchecked] : [])].join('; ')
@@ -2464,39 +2656,102 @@ const stillOpen = async ($: EngineInterface, qs: readonly NightQuestion[]): Prom
   return out
 }
 
-// The questions this session offered, by the number its prompt gave each (3.n), so the picker Dan
-// answers records each answer (#3018). As with the proposals' numbers (rememberOffered), a number two
-// offers in one session give to different questions is dropped, since an answer cannot say which was
-// meant: a missed record only offers it again, where a wrong one would hide a question for good.
-const askedByNumber = new Map<string, { q: NightQuestion; repo: string | null }>()
-const ambiguousAsked = new Set<string>()
-const rememberAsked = (asked: readonly { q: NightQuestion; repo: string | null }[]) => {
-  asked.forEach((a, k) => {
-    const n = `3.${k + 1}`
-    if (ambiguousAsked.has(n)) return
-    const had = askedByNumber.get(n)
-    if (had !== undefined && (had.q.text !== a.q.text || repoKey(had.repo) !== repoKey(a.repo) || had.q.issue !== a.q.issue)) {
-      ambiguousAsked.add(n)
-      askedByNumber.delete(n)
-    } else askedByNumber.set(n, a)
-  })
+const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }): Promise<Answered> => {
+  const told: string[] = []
+  const handed: string[] = []
+  const answers = (result.result as { answers?: unknown } | undefined)?.answers
+  const given = await numbersGiven($)
+  const found = given.size ? answeredIn(input.questions, answers, given) : []
+  for (const { n, answer } of found) {
+    const recorded = await recordQuestion($, (await sleepPaths($)).dir, n, answer)
+    told.push(...(recorded.told ?? []))
+    handed.push(...recorded.said, ...(!recorded.kept && recorded.again !== undefined ? [recorded.again] : []))
+    if (recorded.kept) await answeredAlone($, n)
+  }
+  return { told, handed }
 }
 
-// Each question Dan answered in a morning picker, kept in the answered folder, so no later morning
-// offers it. One that cannot be kept is logged: it is offered again, never lost.
-const noteAnswered = async ($: EngineInterface, input: Record<string, unknown>, result: { result?: unknown }) => {
-  if (!askedByNumber.size) return
-  const answers = (result.result as { answers?: unknown } | undefined)?.answers
-  const found = answeredIn(input.questions, answers, new Set(askedByNumber.keys()))
-  if (!found.length) return
-  const dir = (await sleepPaths($)).dir
-  for (const { n, answer } of found) {
-    const a = askedByNumber.get(n)
-    if (!a) continue
-    const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by: await $.session.id() }
-    const failed = await writeWhole($, answeredQuestionPath(dir, a.repo, a.q), `${JSON.stringify(record)}\n`)
-    if (failed) $.ui.log(`scope-modes: Dan's answer to "${a.q.text}" could not be recorded (${failed}), so a later morning may offer it again`, { to: 'debug' })
+const recordQuestion = async ($: EngineInterface, dir: string, n: string, answer: string, settled = false): Promise<Recorded> => {
+  const a = await questionNumbered($, n)
+  if (!a) return { told: [notMatched(n, answer)], said: [`${n} is recorded for no question: this session's mods were reloaded since it gave that number. "${answer}" stands here only, so a later morning may offer that question again.`], kept: true }
+  const by = await $.session.id()
+  if (a.repo !== null && a.q.issue !== null) return postMorningAnswer($, dir, n, a.repo, a.q.issue, a.q, answer, by, settled)
+  const record = { repo: a.repo, issue: a.q.issue, text: a.q.text, answer, at: await $.clock.now(), by, ...(settled ? { how: 'settled' } : {}) }
+  const path = answeredQuestionPath(dir, a.repo, a.q)
+  if (settled) {
+    const had = await whoAnswered($, path)
+    if (had === 'dan') return { said: [`Dan answered ${n} himself, so what this session settled is not recorded: go by his answer, kept at ${path}.`], kept: true, overruled: true }
+    if (typeof had === 'object' && 'settledBy' in had) {
+      if (had.settledBy !== by) return { said: [`Another session settled ${n} first, as "${had.answer}", so what this session settled is not recorded: go by that.`], kept: true, overruled: true }
+    } else if (typeof had === 'object') return { said: [`Whether Dan answered ${n} himself could not be read (${had.unread}), so what this session settled is not recorded: read ${path}, then name row ${n} to this tool again.`], kept: false }
   }
+  const failed = await writeWhole($, path, `${JSON.stringify(record)}\n`)
+  if (!failed) return { told: [`Your answer to ${n} is recorded: "${answer}".`], said: [], kept: true }
+  if (settled) return { said: [`What this session settled for ${n} could not be recorded (${failed}): name row ${n} to this tool again.`], kept: false }
+  return { told: [`Your answer to ${n}, "${answer}", could not be recorded (${failed}), so a later morning may ask it again.`], said: [`Dan's answer to ${n}, "${answer}", could not be recorded (${failed}). Go by it now; a later morning may offer the question again.`], kept: true }
+}
+
+const whoAnswered = async ($: EngineInterface, path: string): Promise<'dan' | 'nobody' | { settledBy: string; answer: string } | { unread: string }> => {
+  try {
+    if (!(await $.fs.exists(path))) return 'nobody'
+    const had = JSON.parse(await $.fs.read(path)) as { how?: unknown; by?: unknown; answer?: unknown }
+    return had.how === 'settled' ? { settledBy: String(had.by), answer: String(had.answer) } : 'dan'
+  } catch (err) {
+    return { unread: msg(err) }
+  }
+}
+const hisAnswerLanded = async ($: EngineInterface, path: string): Promise<boolean> => (await whoAnswered($, path)) === 'dan'
+const postMorningAnswer = async ($: EngineInterface, dir: string, n: string, repo: string, issue: number, q: NightQuestion, answer: string, by: string, settled = false): Promise<Recorded> => {
+  const his = settled ? 'What this session settled for' : "Dan's answer to"
+  const yours = settled ? 'What the session settled for you on' : 'Your answer on'
+  const where = `${repo}#${issue}`
+  const claims = `${dir}/morning-posts`
+  const hisClaim = settledKey(repo, q)
+  const name = settled ? `${hisClaim}-settled` : hisClaim
+  const failed = (why: string): Recorded => {
+    const what = `${yours} ${where}, "${q.text}" ("${answer}"), could not be posted (${why}), so it is not recorded`
+    $.ui.toast(settled ? `${what}, and the session tries again.` : `${what} as answered and is asked again.`)
+    if (settled) return { said: [`${what}: name row ${n} to this tool again.`], kept: false }
+    const again = q.options?.length === 2 ? `Call ${MORNING_TOOL} again with row ${n}, and ask with the input it hands back.` : `Ask ${n} again in its own AskUserQuestion picker, with ${n} at the start of the question.`
+    return { told: [`${what} as answered and is asked again.`], said: [`${what} as answered and is asked again.`], again, kept: false }
+  }
+  if (settled) {
+    const had = await whoAnswered($, answeredQuestionPath(dir, repo, q))
+    if (had === 'dan') return { said: [`Dan answered ${n} himself, so what this session settled is not posted on ${where}: go by his answer there.`], kept: true, overruled: true }
+    if (typeof had === 'object' && 'unread' in had) return failed(`whether Dan answered it himself could not be read: ${had.unread}`)
+    const begun = await $.fs.exists(`${claims}/${hisClaim}`).catch((err: unknown) => ({ unread: msg(err) }))
+    if (typeof begun !== 'boolean') return failed(`whether Dan answered it himself could not be read: ${begun.unread}`)
+    if (begun) return { said: [`A session began posting Dan's own answer to ${n} on ${where}, and no record says his answer landed, so what this session settled is not posted. Check ${where}. Where his decision is there, go by it: nothing more is needed. Where it is not, the post may still be under way: name row ${n} to this tool again in a minute, and if this comes back with his decision still not there, remove ${claims}/${hisClaim} and name the row once more.`], kept: false }
+  }
+  const linked = await linkInto($, claims, name, by)
+  if (linked === 'taken') {
+    const holder = await $.fs.read(`${claims}/${name}`).catch((err: unknown) => ({ unread: msg(err) }))
+    const who = typeof holder !== 'string' ? `a session that could not be read (${holder.unread})` : holder === by ? 'this session' : 'another session'
+    const record = answeredQuestionPath(dir, repo, q)
+    const landed = settled ? await $.fs.exists(record).catch(() => false) : await hisAnswerLanded($, record)
+    const others = settled && holder !== by
+    const said = landed
+      ? `${his} ${n} is posted on ${where} already, by ${who}, so it is not posted again here.${others ? ' Go by what is posted there.' : ''}`
+      : `${his} ${n} was claimed for posting on ${where} by ${who}, and no record says the post landed (it may still be under way, or have stopped), so it is not posted again here. Check ${where} for the decision.`
+    const told = `Your answer to ${n} is ${landed ? `posted on ${where} already, by ${who}` : `claimed for posting on ${where} by ${who}, with no record yet that it landed`}, so it is not posted again here.`
+    return { told: [told], said: [said], kept: true, ...(others ? { overruled: true as const } : {}) }
+  }
+  if (linked !== 'linked') return failed(`the claim that keeps two sessions from posting it could not be written: ${linked.error}`)
+  const p = await postAnswer($, dir, repo, issue, q.text, answer, { by, settled })
+  if ('failed' in p) {
+    const rm = await run($, ['rm', '-f', `${claims}/${name}`])
+    return failed(rm.exitCode === 0 ? p.failed : `${p.failed}; its claim could not be taken away either (${rm.stderr.trim() || `rm exited ${rm.exitCode}`}), so it is not posted when asked again until ${claims}/${name} is removed`)
+  }
+  const off = await checkOff($, repo, issue, q.text, answer, undefined, settled)
+  const out = [`${his} ${n} ("${answer}") is posted on ${where} as ${settled ? 'settled without asking him' : 'his dated decision'}${off ? '' : ' and checked off in its Open questions'} by sleep mode: never post it again, and never pass it to another session.`]
+  const notes: string[] = []
+  if (off) {
+    const s = `${yours} ${where} is posted, but it could not be checked off in its Open questions (${off}), so the issue still shows it open.`
+    $.ui.toast(s)
+    notes.push(s)
+  }
+  if (p.unkept) notes.push(`${yours} ${where} is posted, but the record that it was could not be kept (${p.unkept}), so a later morning may offer it again; it is not posted a second time.`)
+  return { told: [`Your answer to ${n} ("${answer}") is posted on ${where}${off ? '' : ' and checked off in its Open questions'}.`, ...notes], said: [...out, ...notes], kept: true }
 }
 
 // When the night a generation names began (its leading time), or null for one named by no time.
@@ -2535,13 +2790,10 @@ const proposalFiling = async ($: EngineInterface, raw: string): Promise<{ dir: s
   if (s.state === 'filed')
     return { deny: `Not filed: this overnight proposal is already filed as ${s.url ?? `${repo}#${s.number ?? '?'}`}. Tell Dan in one line, and do not file it again.` }
   if (s.state === 'held')
-    return { deny: 'Not filed: another open session is offering this overnight proposal, so it is filed from there if Dan picks it there, never twice. Tell Dan in one line.' }
+    return { deny: 'Not filed: another open session has taken up this overnight proposal, so it is filed from there or left, never twice. Tell Dan in one line.' }
   return { dir }
 }
 
-// Once gh made the issue, the proposal is recorded filed, with its link, so no session offers or
-// files it again. One that cannot be recorded is logged: the next morning's duplicate check against
-// GitHub still finds it.
 const noteProposalFiled = async ($: EngineInterface, dir: string, result: { text?: string }) => {
   const made = issueLinkIn(String(result.text ?? ''))
   // A link mod-kit's one link reader does not read as a repository's is no issue made (L613).
@@ -2550,15 +2802,10 @@ const noteProposalFiled = async ($: EngineInterface, dir: string, result: { text
   if ('error' in r) $.ui.log(`scope-modes: ${made.url} was filed from an overnight proposal but could not be recorded (${r.error}); a later morning's check against GitHub still finds it`, { to: 'debug' })
 }
 
-// How far back a session started later looks for its repository's proposals no session offered
-// (#1286): the nights the record of the morning reviews keeps, a chosen limit.
 const BACKLOG_MS = 14 * 24 * 60 * MIN
-// Once a session, while awake: its repository's proposals from an earlier night that no session in
-// it was open to offer, claimed and offered in a turn of their own. A night still asleep is skipped,
-// and a notes file named by no time is left alone.
 let backlogChecked = false
-const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
-  if (backlogChecked || reading.state === 'asleep' || reading.state === 'unreadable') return
+const offerBacklog = async ($: EngineInterface, reading: SessionReading) => {
+  if (backlogChecked || reading.state === 'asleep' || reading.state === 'awake-here' || reading.state === 'unreadable') return
   backlogChecked = true
   const mine = (await repoOf($)).slug
   if (!mine) return
@@ -2578,9 +2825,16 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
   } catch (err) {
     $.ui.log(`scope-modes: which sessions are open could not be read (${msg(err)}), so earlier nights' questions are left to them`, { to: 'debug' })
   }
-  for (const name of ls.stdout.split('\n').map(s => s.trim()).filter(s => s.endsWith('.jsonl'))) {
+  const nights = ls.stdout.split('\n').map(s => s.trim()).filter(s => s.endsWith('.jsonl'))
+  const startOf = (name: string) => Number(/^(\d+)-/.exec(name.slice(0, -'.jsonl'.length))?.[1])
+  // The latest /sleep's night (#4377): a question Dan skipped at its bedtime waits for his next
+  // /sleep, so it is offered from no night; one skipped at an earlier bedtime has had its /sleep since.
+  const latest = Math.max(-Infinity, ...nights.map(startOf).filter(Number.isFinite))
+  const quiet: NightQuestion[] = []
+  const quietMine: NightQuestion[] = []
+  for (const name of nights) {
     const generation = name.slice(0, -'.jsonl'.length)
-    const at = Number(/^(\d+)-/.exec(generation)?.[1])
+    const at = startOf(name)
     if (!Number.isFinite(at) || now - at > BACKLOG_MS) continue
     let notes: string
     try {
@@ -2598,42 +2852,43 @@ const offerBacklog = async ($: EngineInterface, reading: SleepReading) => {
     }
     const mineHere = read.issues.filter(i => repoKey(i.repo) === mine)
     const asksHere: NightQuestion[] = []
-    for (const q of read.questions) {
+    if (at === latest) quiet.push(...read.skipped)
+    for (const q of [...read.questions, ...(at === latest ? [] : read.skipped.map(unskipped))]) {
       if (!(q.by === null || (open !== null && !open.has(q.by)))) continue
       if (repoKey(q.repo ?? (q.cwd ? await folderRepo($, q.cwd) : null)) === mine) asksHere.push(q)
     }
+    if (at === latest) for (const q of read.skipped) if ((q.by === null || (open !== null && !open.has(q.by))) && repoKey(q.repo) === mine) quietMine.push(q)
     if ((mineHere.length || asksHere.length) && (await claimOffer($, generation, mine, true))) {
       claimedIssues.push(...mineHere)
       questions.push(...asksHere)
       if (mineHere.length) since = Math.min(since, at)
     }
   }
-  // A proposal filed since its night, by a session or by hand, is said as filed and never offered
-  // again (#1389: on 2026-10-20 four were offered here that had been filed eleven days before).
   const sorted = await sortProposals($, claimedIssues, since)
   const issues = sorted.offer
   // The questions still open, each once across the nights (#3018: on 2026-11-15 four were offered
   // here, two a note that asked nothing written twice, two answered the morning after).
-  const asked = await stillOpen($, questions)
-  rememberAsked(asked)
-  const stillAsked = asked.map(a => a.q)
-  if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.declined.length) return
+  const asked = await stillOpen($, withoutQuiet(questions, quiet))
+  const stillAsked = await numberAsked($, asked)
+  if (stillAsked.length) await addMorningQuestions($, stillAsked)
+  if (!issues.length && !stillAsked.length && !sorted.filed.length && !sorted.notFiled.length) return
   const lead =
     issues.length || stillAsked.length
-      ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: offer them now.`
-      : `Proposals for ${mine} from an earlier night, which no session in it was open to offer, turn out to be filed or declined already.`
+      ? `Proposals and questions for ${mine} from an earlier night were never put to Dan, since no session in it was open when that night ended: take them up now, as below.`
+      : `Proposals for ${mine} from an earlier night, which no session in it was open to take up, turn out to be filed, or left unfiled, already.`
   try {
     await whileHeld(heldBy($, 'earlier night', "the prompt offering an earlier night's proposals"), () => $.prompt.submit({
       text: morningPrompt({
         worker: false,
-        offers: issues.length > 0 || sorted.filed.length > 0 || sorted.declined.length > 0,
+        offers: issues.length > 0 || sorted.filed.length > 0 || sorted.notFiled.length > 0,
         issues,
         lessons: [],
         questions: stillAsked,
+        ...(quietMine.length ? { skipped: quietMine } : {}),
         lead,
         forRepo: mine,
         ...(sorted.filed.length ? { filed: sorted.filed } : {}),
-        ...(sorted.declined.length ? { declined: sorted.declined } : {}),
+        ...(sorted.notFiled.length ? { notFiled: sorted.notFiled } : {}),
         ...(sorted.elsewhere ? { elsewhere: sorted.elsewhere } : {}),
         ...(sorted.unchecked !== undefined ? { unchecked: sorted.unchecked } : {}),
         ...(bad ? { bad } : {}),
@@ -2653,16 +2908,83 @@ const wakeHeldOf = async ($: EngineInterface): Promise<HeldDelivery[]> => (await
 let morningInFlight: { generation: string | null; held: HeldItem[] } | null = null
 // One asking at a time: a minute's prompt that has not gone in yet is not asked again beside it.
 let askingMorning = false
+const putHereRef = { plugin: 'scope-modes', key: 'hereDelivered' } as const
+let putHere: PutHere | null | undefined
+let hereInFlight: PutHere | null = null
+const heldForMorning = async ($: EngineInterface, generation: string | null): Promise<HeldItem[]> => {
+  const held = [...(await heldList($))]
+  let put: PutHere | null = null
+  try {
+    if (putHere === undefined) putHere = (await $.state.get(putHereRef)).value ?? null
+    put = putHere
+  } catch (err) {
+    $.ui.log(`scope-modes: what /wake-here already put to Dan could not be read from this session's state (${msg(err)}), so its held list is taken whole`, { to: 'debug' })
+  }
+  const left = notPutHere(put, generation, held)
+  if (left.length !== held.length)
+    await changeHeld($, h => notPutHere(put, generation, h)).catch(err => $.ui.log(`scope-modes: what /wake-here already put to Dan could not be cleared from this session's held list (${msg(err)})`, { to: 'debug' }))
+  return notPutHere(hereInFlight, generation, left)
+}
+const putHeldHere = async ($: EngineInterface, generation: string): Promise<number> => {
+  const held = await heldForMorning($, generation)
+  if (!held.length) return 0
+  const carried: PutHere = { generation, calls: held.map(h => h.call) }
+  const prompt = herePrompt(held)
+  const { merges, banned } = hereRows(held)
+  hereInFlight = carried
+  $.clock.after(0, () => {
+    watchMorningPickers(prompt)
+    void whileHeld(heldBy($, 'morning', 'the prompt taking up what this session held overnight'), async () => {
+      await setMorningRows($, { questions: [], merges: merges.length, look: [], parked: [], banned: banned.length })
+      return $.prompt.submit({ text: prompt })
+    })
+      .then(
+        async () => {
+          putHere = { generation, calls: [...(putHere?.generation === generation ? putHere.calls : []), ...carried.calls] }
+          await $.state.set(putHereRef, putHere).catch(err => $.ui.log(`scope-modes: what /wake-here put to Dan could not be recorded (${msg(err)}), so a reload may put it to him again`, { to: 'debug' }))
+          await changeHeld($, h => without(h, held)).catch(err => $.ui.log(`scope-modes: what /wake-here put to Dan could not be cleared from this session's held list (${msg(err)})`, { to: 'debug' }))
+        },
+        async err => {
+          morningPickers = undefined
+          await $.ui.toast(hereUndelivered(msg(err)))
+        },
+      )
+      .catch(err => $.ui.log(`scope-modes: the turn putting to Dan what this session held could not be settled (${msg(err)})`, { to: 'debug' }))
+      .finally(() => {
+        if (hereInFlight === carried) hereInFlight = null
+      })
+  })
+  return held.length
+}
 // This session's morning turn, its pickers counted while it runs (#1285): one left unanswered, or a
 // turn that ended other than by answering, has the unanswered ones asked again with Dan's next
 // message here, by this mod (lessons review: a rule only in the prompt is a hope, L27).
-let morningPickers: { turnId?: string; answered: number; unanswered: number; asks: boolean } | undefined
+// `judge` is the whole night's report the turn must read for Dan (#4613), and `judged` whether a Read
+// of it came back without an error in the turn.
+let morningPickers: { turnId?: string; answered: number; unanswered: number; asks: boolean; judge?: string; judged?: boolean } | undefined
+// The night the morning being asked follows, which its picker count is kept by (#4561).
+let morningGeneration: string | null = null
+// The whole night's report the morning being asked tells the session to read (#4613), or null.
+let morningJudge: string | null = null
+// The Read calls of that report in flight, by tool use id, judged on their result.
+const judgeReads = new Set<string>()
+// Kept in $.state, so a reload before his next message still carries it (as morningUnanswered is).
+const reportUnreadRef = { plugin: 'scope-modes', key: 'reportUnread' } as const
 // Kept in $.state too, so a reload between the morning turn and his next message still asks again
 // (lessons review); undefined until read from there.
 let morningLeftUnanswered: boolean | undefined
-// `prompt` is the morning's text: only one that asks something can leave a picker unanswered.
 const watchMorningPickers = (prompt: string) => {
-  morningPickers = { answered: 0, unanswered: 0, asks: prompt.includes('AskUserQuestion') }
+  const reportToRead = morningJudge !== null && prompt.includes(morningJudge) ? morningJudge : undefined
+  morningPickers = { answered: 0, unanswered: 0, asks: asksOwn(prompt), ...(reportToRead ? { judge: reportToRead, judged: false } : {}) }
+}
+// A morning turn that ended without reading the night's report (#4613) is said at once and carried
+// with Dan's next message here, since silence about the night must mean it was read.
+const setReportUnread = async ($: EngineInterface, path: string | null) => {
+  await $.state.set(reportUnreadRef, path)
+}
+const reportUnreadOf = async ($: EngineInterface): Promise<string | null> => {
+  const v: unknown = (await $.state.get(reportUnreadRef)).value
+  return typeof v === 'string' && v ? v : null
 }
 const leftUnanswered = async ($: EngineInterface): Promise<boolean> => {
   if (morningLeftUnanswered === undefined) morningLeftUnanswered = (await $.state.get(morningUnansweredRef)).value ?? false
@@ -2723,10 +3045,6 @@ const keepForWake = ($: EngineInterface, h: HeldItem) =>
   changeHeld($, held =>
     held.some(x => x.call === h.call) ? held : [...held, { label: h.label, call: h.call, ...(h.why !== undefined ? { why: h.why } : {}), ...(h.banned ? { banned: true as const } : {}) }],
   )
-// An action Dan bans while he sleeps, refused at the call (#1665), kept for this session's morning,
-// where he is asked whether to do it now. A Bash call with no command makes nothing to ask about.
-// A write that fails leaves it in memory for the morning, losing it only to a reload, as a held
-// merge is kept; whether it is kept at all is what the refusal tells Claude, so it never says so falsely.
 const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
   const call = raw || `${tool} ${JSON.stringify(toolArgs(input))}`
@@ -2809,13 +3127,14 @@ const morningDone = async ($: EngineInterface, entered: boolean) => {
 // in a turn of its own, unless it has nothing to put. Only no record is a wake: one that cannot be
 // read may still be asleep, and a new night replaces the one remembered, keeping what was held for
 // its own morning. A prompt that does not go in keeps it all, put to Dan again at the next minute.
-const morningAtMinute = async ($: EngineInterface, reading: SleepReading) => {
+const morningAtMinute = async ($: EngineInterface, reading: SessionReading) => {
   if (morningInFlight || askingMorning) return
   // Taken before the first wait, so two minutes overlapping never both ask (lessons review of #1284).
   askingMorning = true
   try {
     const self = await $.session.id()
-    if (reading.state === 'asleep') {
+    // A session that left the night (#4437) still has that night's morning coming when it ends.
+    if (reading.state === 'asleep' || reading.state === 'awake-here') {
       const g = reading.record.generation
       const seen = await nightNow($)
       if (typeof g === 'string' && seen?.generation !== g) await setNight($, { generation: g, worker: Array.isArray(reading.record.workers) && reading.record.workers.includes(self), offers: false })
@@ -2823,7 +3142,7 @@ const morningAtMinute = async ($: EngineInterface, reading: SleepReading) => {
     }
     if (reading.state !== 'none') return
     const seen = await nightNow($)
-    const held = [...(await heldList($))]
+    const held = await heldForMorning($, seen?.generation ?? null)
     if (!seen && !held.length) return
     // A morning this session already put (#1383): its night, or what it carried, left in $.state by a
     // mark that failed and read by a copy of the mod with fresh memory. Never put again; only the
@@ -2896,13 +3215,20 @@ const titleNow = async ($: EngineInterface): Promise<string | null> => {
   return custom ?? ai
 }
 const reportsDirOf = async ($: EngineInterface, generation: string) => `${(await sleepPaths($)).dir}/reports/${generation.replace(/[^\w.-]/g, '_')}`
-// This session's report on a night, as recorded, or null when it has none.
-const ownReport = async ($: EngineInterface, generation: string): Promise<string | null> => {
-  const f = `${await reportsDirOf($, generation)}/${await $.session.id()}.path`
-  if (!(await $.fs.exists(f))) return null
-  return (await $.fs.read(f)).trim() || null
+// Where a recorded report is written: under its recorded name in the night's own folder, as the
+// report script places it, since a night begun before #4613 recorded names in ~/Downloads.
+const placedIn = (dir: string, recorded: string): string | null => {
+  const name = recorded.trim().split('/').pop()
+  return name ? `${dir}/${name}` : null
 }
-// The paths every other session holds tonight.
+// This session's report on a night, where it is written, or null when it has none.
+const ownReport = async ($: EngineInterface, generation: string): Promise<string | null> => {
+  const dir = await reportsDirOf($, generation)
+  const f = `${dir}/${await $.session.id()}.path`
+  if (!(await $.fs.exists(f))) return null
+  return placedIn(dir, await $.fs.read(f))
+}
+// The paths every other session holds tonight, where they are written.
 const othersReports = async ($: EngineInterface, generation: string, self: string): Promise<Set<string>> => {
   const dir = await reportsDirOf($, generation)
   const ls = await run($, ['ls', dir])
@@ -2910,7 +3236,8 @@ const othersReports = async ($: EngineInterface, generation: string, self: strin
   if (ls.exitCode !== 0) return out
   for (const name of ls.stdout.split('\n').map(s => s.trim())) {
     if (!name.endsWith('.path') || name === `${self}.path`) continue
-    out.add((await $.fs.read(`${dir}/${name}`)).trim())
+    const at = placedIn(dir, await $.fs.read(`${dir}/${name}`))
+    if (at) out.add(at)
   }
   return out
 }
@@ -2925,16 +3252,16 @@ const projectName = async ($: EngineInterface): Promise<string> => {
   const dir = (root ?? (await $.session.cwd())).replace(/\/+$/, '')
   return dir.split('/').pop() || dir
 }
-// This session's report for a night: the first name neither on the disk (an earlier sleep's, the
-// same night) nor held by another session tonight.
+// This session's report for a night, in the night's own folder beside its notes, never Downloads
+// (#4613): the first name neither on the disk nor held by another session tonight.
 const chooseReport = async ($: EngineInterface, night: string, generation: string): Promise<string> => {
-  const home = (await sleepPaths($)).home
+  const dir = await reportsDirOf($, generation)
   const self = await $.session.id()
   const taken = await othersReports($, generation, self)
   const project = await projectName($)
   const title = reportTitle(await titleNow($))
   for (let n = 1; n <= 50; n++) {
-    const path = `${home}/Downloads/${reportBase({ night, project, title, sessionId: self, n })}.md`
+    const path = `${dir}/${reportBase({ night, project, title, sessionId: self, n })}.md`
     if (!taken.has(path) && !(await $.fs.exists(path))) return path
   }
   throw new Error('fifty names for it were all taken')
@@ -2997,6 +3324,30 @@ const reportMinute = async ($: EngineInterface, reading: SleepReading) => {
   reportNamed.add(generation)
   const unrendered = await report($, ['render', '--record', (await sleepPaths($)).current])
   if (unrendered) $.ui.log(`scope-modes: this session's sleep report was named but could not be rendered yet (${unrendered})`, { to: 'debug' })
+}
+
+// Each minute in a session that reads as out of the night (#4498): a mark its own /wake-here did
+// not write is put in the night's report once and said to Dan, and left where it is (ownMarkFinding,
+// wakehere.ts). A record that cannot be read throws, so the minute reports nothing it did not
+// measure. A note that cannot be written is said once and tried again at the next minute.
+let markUnwritten: string | undefined
+const markMinute = async ($: EngineInterface, reading: SessionReading) => {
+  if (reading.state !== 'awake-here') return
+  const p = await sleepPaths($)
+  const self = await $.session.id()
+  const marked = markedHere !== undefined ? markedHere : ((await $.state.get(markedHereRef)).value ?? null)
+  const found = ownMarkFinding(reading, marked, markReported ?? (await $.state.get(markReportedRef)).value ?? null, night => awakeFileOf(p.home, night, self))
+  if (!found) return
+  try {
+    await sleepNote($, p.current, { kind: 'finding', at: await $.clock.now(), by: self, text: found.text })
+  } catch (err) {
+    if (markUnwritten !== found.night) $.ui.toast(unexplainedToast(found.text, msg(err)))
+    markUnwritten = found.night
+    return
+  }
+  markReported = found.night
+  await $.state.set(markReportedRef, found.night).catch(err => $.ui.log(`scope-modes: could not record that this session's unexplained awake mark was reported (${msg(err)}), so a reload reports it again`, { to: 'debug' }))
+  $.ui.toast(unexplainedToast(found.text))
 }
 
 // ---- The morning reminder (#1107): its decisions are in hooks/morning.ts ----
@@ -3170,18 +3521,33 @@ const endedAtWake = async ($: EngineInterface, record: SleepRecord | null): Prom
   return `${ENDED_SAID}${failed ? ` The other sessions could not be told (${failed}), so each takes it off at its next minute once the night reads ended.` : ''}${off ? ` It could not be taken off this session's card (${off}).` : ''}`
 }
 
+// The step off the card of a session that left the night (#4437): Dan is at it, so it no longer
+// needs telling to end sleep mode. Only this session's own card, and only a step it pinned: the
+// night stays noted as waiting on its morning, so every sleeping session keeps its own.
+const unpinHere = async ($: EngineInterface, record: SleepRecord) => {
+  const { generation, night } = record
+  if (typeof generation !== 'string' || typeof night !== 'string') return
+  if (!(await isMarked($, pinnedSet($), generation, false)) || (await isMarked($, takenOffSet($), generation, true))) return
+  const off = await takeOff($, { generation, night })
+  if (off) $.ui.log(`scope-modes: the reminder to end sleep mode could not be taken off the card of this session, which left the night (${off}); tried again at the next minute`, { to: 'debug' })
+}
+
 // Each minute, in every session (#1283). Asleep, the night's step is pinned on this session's card
 // once, the night noted as waiting first so something always takes it off. Every pending night but
 // the one asleep now has ended, however it ended (a session that died mid wake included), so it is
-// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. And a
-// night ended anywhere has its step taken off here. A record of the nights that cannot be read
-// changes nothing on a guess (L215).
-const reminderMinute = async ($: EngineInterface, reading: SleepReading) => {
+// noted ended; a sleep record that cannot be read may still be asleep, so then nothing is. A session
+// that left the night (awake-here) pins nothing: its own step is taken off the card instead
+// (unpinHere), while the night stays pending for the sessions still asleep. And a night ended
+// anywhere has its step taken off here. A record of the nights that cannot be read changes nothing
+// on a guess (L215).
+const reminderMinute =async ($: EngineInterface, here: SessionReading) => {
   let all = await readReviews($)
   if (!Array.isArray(all)) {
     $.ui.log(`scope-modes: the record of the morning reviews could not be read (${all.unreadable})`, { to: 'debug' })
     return
   }
+  // Which night is running is the Mac's reading: a session that left it must never note it ended.
+  const reading = macReading(here)
   const asleep = reading.state === 'asleep' && typeof reading.record.generation === 'string' ? { generation: reading.record.generation, night: reading.record.night } : null
   // A record asleep that names no generation cannot say which night is current, so it closes nothing either (lessons review).
   if (reading.state !== 'unreadable' && !(reading.state === 'asleep' && !asleep)) {
@@ -3194,7 +3560,8 @@ const reminderMinute = async ($: EngineInterface, reading: SleepReading) => {
       else all = close(all)
     }
   }
-  if (interactive && asleep && typeof asleep.night === 'string' && !(await isMarked($, pinnedSet($), asleep.generation, true))) {
+  if (here.state === 'awake-here') await unpinHere($, here.record)
+  else if (interactive && asleep && typeof asleep.night === 'string' && !(await isMarked($, pinnedSet($), asleep.generation, true))) {
     const night = { generation: asleep.generation, night: asleep.night }
     const known = all.find(x => x.generation === night.generation)
     const failed = known ? null : await changeReviews($, a => withPending(a, night))
@@ -3218,12 +3585,12 @@ const reminderMinute = async ($: EngineInterface, reading: SleepReading) => {
 }
 
 // /wake and "I'm up" (#840): the record is moved aside, and only the session whose move succeeds
-// acts. Phase 9 (#837): that session alone opens the report, asks the other workers for their
-// summaries, and comes back with the morning prompt (its summary and the pickers) for its caller to
+// acts. Phase 9 (#837): that session alone finishes the report and comes back with the morning
+// prompt (its summary, the pickers, and the whole report to read for Dan, #4613) for its caller to
 // start: a turn of its own after /wake, the turn already starting after "I'm up".
 // `off` is whether this call turned sleep mode off, so only that is acknowledged as a switch (#1086).
 type Woke = { said: string; morning: string | null; off: boolean }
-const wake = async ($: EngineInterface, fromPhone = false): Promise<Woke | null> => {
+const wake = async ($: EngineInterface): Promise<Woke | null> => {
   const said = (s: string): Woke => ({ said: s, morning: null, off: false })
   const reading = await sleepNow($)
   if (reading.state === 'none') {
@@ -3247,35 +3614,20 @@ const wake = async ($: EngineInterface, fromPhone = false): Promise<Woke | null>
   // The overnight check's notes go in before the report is finished, so they are at its top (#834).
   const checked = await overnightCheck($, record, moved.to)
   let s = `Sleep mode is off.${record?.since ? ` It began at ${etWhen(record.since)}.` : ''}${placed ? ` ${placed}` : ''}${checked ? ` ${checked}` : ''}`
-  // The report once more, checked against GitHub, by the one session that woke it (#835).
+  // The report once more, checked against GitHub, by the one session that woke it (#835). Nothing
+  // opens it or says where it is (#4613): this session's morning reads it for Dan. What could not be
+  // finished is said, since the morning then judges a report that may lack the end of the night.
   if (record?.report) {
     const problems = await finishReport($, moved.to, { kind: 'woke' })
-    // A per session night (#1287) opens this session's own report; an older record its one report.
-    let own: string | null | { unread: string } = record.report
-    if (record.reportsPerSession === true && typeof record.generation === 'string') {
-      const g = record.generation
-      own = await ownReport($, g).catch((err: unknown) => ({ unread: msg(err) }))
-    }
-    if (own !== null && typeof own === 'object') {
-      s += ` Where this session's report is could not be read (${own.unread}); each session's report is in Downloads, named by night, project and session.`
-    } else if (own) {
-      s += problems.length ? ` The night's report at ${own} is not complete: ${problems.join('; ')}.` : ` The night's report is at ${own}.`
-      s += ` ${await openReport($, own, fromPhone)}`
-    } else {
-      s += ' This session noted nothing overnight, so it has no report of its own; each session with news has one in Downloads, named by night, project and session.'
-      if (problems.length) s += ` The night's reports are not complete: ${problems.join('; ')}.`
-    }
+    if (problems.length) s += ` The night's report is not complete: ${problems.join('; ')}.`
   } else {
     // Read as sound a moment ago, unreadable once moved: said, never a silent missing report.
     s += ` The night's report was not finished: the record moved aside to ${moved.to} could not be read${record ? ' for where its report is' : ''}.`
   }
   const others = await othersAtWake($, record, self)
   if (others) s += ` ${others}`
-  // This session's own morning (#1285), the night's proposals with it since it ended sleep, and what
-  // it held overnight (#1284), kept until that turn has gone in and meanwhile out of the minute's
-  // own asking. Noted as offering first, so a turn that never goes in leaves the minute to offer them.
   const night = endedNight(record, self)
-  const held = [...(await heldList($))]
+  const held = await heldForMorning($, night.generation)
   morningInFlight = { generation: night.generation, held }
   try {
     await setNight($, night)
@@ -3296,12 +3648,25 @@ const wake = async ($: EngineInterface, fromPhone = false): Promise<Woke | null>
 // and every result until wake besides (#1284).
 const showModes = async ($: EngineInterface) => {
   const scope = await scopeOf($)
-  const asleep = await isAsleep($)
-  shownAsleep = asleep
-  const modes = [...(asleep ? ['ASLEEP' as const] : []), ...(scope ? [scope] : []), ...(!asleep && (await placeOf($)) === 'away' ? ['AWAY' as const] : [])]
+  const night = nightBand(await sleepNow($))
+  shownNight = night
+  const asleep = night === 'asleep'
+  const rest = [...(scope ? [scope] : []), ...(!asleep && (await placeOf($)) === 'away' ? ['AWAY' as const] : [])]
+  const modes = [...(asleep ? ['ASLEEP' as const] : night === 'awake-here' ? ['AWAKE HERE' as const] : []), ...rest]
   try {
     await $.statusbar.setModes({ modes })
   } catch (err) {
+    // A status bar loaded before it knew the label refuses the whole line, which would leave the
+    // band saying asleep in a session that left the night: shown without the label instead.
+    if (night === 'awake-here') {
+      try {
+        await $.statusbar.setModes({ modes: rest })
+        $.ui.log(`scope-modes: the band could not say this session is awake here (${msg(err)}), so it shows its other modes only`, { to: 'debug' })
+        return
+      } catch {
+        // Said below, with the first refusal's words.
+      }
+    }
     // The mode still holds; only its label is missing. Said once, never silently (fail loud).
     if (!statusNoted) {
       statusNoted = true
@@ -3310,8 +3675,10 @@ const showModes = async ($: EngineInterface) => {
   }
 }
 
-// The held card shows only at home, where Dan can press it, and never while the Mac sleeps (#840):
-// nobody is at it, and what was held waits for wake.
+// The held card shows only at home, where Dan can press it, and never in a session that is asleep
+// (#840): nobody is at it, and what was held waits for wake. A session that left the night
+// (awake-here) is not asleep, so its card is shown; /wake-here redraws it, and so does the minute
+// check when the session's night band changes.
 const showHeld = async ($: EngineInterface) => {
   const card = (await placeOf($)) === 'home' && !(await isAsleep($)) ? heldCard(await heldOf($)) : undefined
   try {
@@ -3370,6 +3737,9 @@ const readCommands = async ($: EngineInterface, raw: string): Promise<Cmd[]> => 
     const ghAt = ghWords(c.words)
     const gh = ghAt ? await $.modkit.gh({ words: ghAt }) : undefined
     if (gh) cmd.gh = gh
+    // A reader that fails is a repository that cannot be read, as for the session's own GH_REPO.
+    const written = gh ? ghRepoWritten(c) : undefined
+    if (written !== undefined) cmd.ghRepoSet = written === null ? null : await $.modkit.ghRepo({ spelling: written }).catch(() => null)
     const helper = await $.modkit.mergeHelper(c)
     if (helper) cmd.mergeHelper = helper
     out.push(cmd)
@@ -3400,7 +3770,7 @@ type Enrolled = { record: SleepRecord; self: string; home: string; dir: string; 
 
 // Driven only while the Mac sleeps and the record names this session a worker (#840, H4).
 // `seen` is a reading this minute already took, so the tick reads the record once (L91).
-const enrolledNow = async ($: EngineInterface, seen?: SleepReading): Promise<Enrolled | null> => {
+const enrolledNow = async ($: EngineInterface, seen?: SessionReading): Promise<Enrolled | null> => {
   const reading = seen ?? (await sleepNow($))
   if (reading.state !== 'asleep') return null
   const self = await $.session.id()
@@ -3568,8 +3938,94 @@ const refsNow = async ($: EngineInterface, root: string | null, claim: ClaimRead
   return r.exitCode === 0 ? r.stdout : null
 }
 
+const mergedHere = new Map<string, number>()
+const mergeOf = async ($: EngineInterface, pr: { repo: string; number: number }): Promise<OwnWork> => {
+  const endpoint = prEndpoint(pr.repo.toLowerCase(), pr.number)
+  const known = mergedHere.get(endpoint)
+  if (known !== undefined) return { at: known, unread: [] }
+  const unread = (why: string): OwnWork => ({ at: null, unread: [`whether PR #${pr.number} in ${pr.repo} merged could not be read: ${why}`] })
+  const r = await ghAnyAccount($, ['api', endpoint])
+  if ('failures' in r) return unread(ghSaid(r.failures[0] as GhRun))
+  const answer = parsed(r.stdout)
+  if (answer === undefined) return unread('its answer was not JSON')
+  const at = mergedAtOf(answer)
+  if (at !== null) mergedHere.set(endpoint, at)
+  return { at, unread: [] }
+}
+
+const untoldWork = new Set<string>()
+const workNow = async ($: EngineInterface, en: Enrolled, driver: DriverReading, fingerprint: string | null): Promise<OwnWork> => {
+  if (driver.state !== 'ok' || seesProgress(driver.record, fingerprint, null, en.now)) return NO_WORK
+  const night = en.record.generation
+  const untold: OwnWork = { at: null, unread: untoldWork.has(night) ? ['this session committed or merged somewhere that could not be told'] : [] }
+  const read = async (what: string, reading: () => Promise<OwnWork>): Promise<OwnWork> => {
+    try {
+      return await reading()
+    } catch (err) {
+      return { at: null, unread: [`${what} could not be read: ${msg(err)}`] }
+    }
+  }
+  const commits = await read('the commits of this session', async () => {
+    const own = await $.modkit.workingTree({ path: await $.session.cwd() })
+    const noted = ((await $.state.get(nightTreesRef)).value ?? []).filter(t => t.night === night).map(t => t.root)
+    const roots = [...new Set([...(own ? [own] : []), ...noted])]
+    const r = await run($, ['bash', queueScript(en.home), 'commits', ...roots])
+    if (r.exitCode !== 0) throw new Error(r.stderr.trim().split('\n')[0] || `sleep-queue.sh commits exited ${r.exitCode}`)
+    return commitsRead(r.stdout)
+  })
+  if (seesProgress(driver.record, fingerprint, commits.at, en.now)) return commits
+  const merges = await read('the merges of this session', async () => {
+    const ran = ((await $.state.get(nightMergesRef)).value ?? []).filter(m => m.night === night)
+    const prs = new Map([...(await openedOf($)), ...ran].map(p => [prEndpoint(p.repo.toLowerCase(), p.number), p]))
+    return newestOf(await Promise.all([...prs.values()].map(p => mergeOf($, p))))
+  })
+  return newestOf([commits, merges, untold])
+}
+
+type WorkFrom = { night: string; home: string; cwd: string | null }
+const workFrom = async ($: EngineInterface, agentId: unknown): Promise<WorkFrom | null> => {
+  let at: Omit<WorkFrom, 'cwd'> | null = null
+  try {
+    const en = await enrolledNow($)
+    if (!en) return null
+    at = { night: en.record.generation, home: en.home }
+    if (agentId === undefined) return { ...at, cwd: await $.session.cwd() }
+    const agent = ((await $.agent.list()) as readonly { id: string; cwd?: unknown }[]).find(x => x.id === agentId)
+    return { ...at, cwd: typeof agent?.cwd === 'string' ? agent.cwd : null }
+  } catch (err) {
+    $.ui.log(`scope-modes: the folder this call runs in could not be read (${msg(err)})`, { to: 'debug' })
+    return at && { ...at, cwd: null }
+  }
+}
+
+const noteOwnWork = async ($: EngineInterface, raw: string, from: WorkFrom): Promise<void> => {
+  const { night, home, cwd } = from
+  try {
+    const text = writtenOut(raw, home)
+    const commands = await readCommands($, text)
+    const dirs = dirsOf(commands, cwd ?? NO_FOLDER, home, text)
+    const trees: ScopeModesNightTree[] = []
+    for (const dir of new Set(commitFolders(commands, dirs))) {
+      const root = dir === null ? null : await $.modkit.workingTree({ path: dir })
+      if (root) trees.push({ night, root })
+      else untoldWork.add(night)
+    }
+    const merges: ScopeModesNightMerge[] = []
+    for (const m of mergesRun(commands, dirs)) {
+      const repo = m.repo === undefined && m.dir !== null ? await folderRepo($, m.dir) : m.repo
+      if (repo && m.number !== null) merges.push({ night, repo: repo.toLowerCase(), number: m.number })
+      else untoldWork.add(night)
+    }
+    await addToList({ get: () => $.state.get(nightTreesRef), set: (l, v) => $.state.set(nightTreesRef, l, { ifVersion: v }) }, trees, (a, b) => a.night === b.night && a.root === b.root)
+    await addToList({ get: () => $.state.get(nightMergesRef), set: (l, v) => $.state.set(nightMergesRef, l, { ifVersion: v }) }, merges, (a, b) => a.night === b.night && a.repo === b.repo && a.number === b.number)
+  } catch (err) {
+    untoldWork.add(night)
+    $.ui.log(`scope-modes: where this call committed or merged could not be noted (${msg(err)}), so the overnight driver may not count it as progress`, { to: 'debug' })
+  }
+}
+
 // Ends a claim through the queue, which writes the matching note (#905): null when ended, else why not.
-const endClaim = async ($: EngineInterface, en: Enrolled, root: string | null, rel: Release): Promise<string | null> => {
+const endClaim = async ($: EngineInterface, en: Enrolled, root: string | null, rel: Omit<Release, 'state'> & { state: Release['state'] | 'free' }): Promise<string | null> => {
   if (!root) return 'this session is not in a repository, so the queue cannot name the claim'
   // Marked as the driver's, so the queue's note of this end is never read back as the session's progress.
   let r
@@ -3608,6 +4064,18 @@ const writeNotes = async ($: EngineInterface, en: Enrolled, notes: Note[], extra
   }
 }
 
+// A night worker leaving the queue at /wake-here (#4437), read from the Mac's record: the session no
+// longer reads as asleep, so enrolledNow has stopped naming it a worker. Undefined for a session the
+// record does not name one. What it gives back and what it notes are decided in wakehere.ts.
+const leaveQueue = async ($: EngineInterface, record: SleepRecord, fresh: boolean): Promise<QueueLeft | undefined> => {
+  const self = await $.session.id()
+  if (!Array.isArray(record.workers) || !record.workers.includes(self)) return undefined
+  const p = await sleepPaths($)
+  const en: Enrolled = { record, self, home: p.home, dir: p.dir, current: p.current, now: await $.clock.now() }
+  const where = await repoOf($)
+  return giveBack({ claims: () => claimNow($, en), free: (issue, why) => endClaim($, en, where.root, { issue, state: 'free', why }), note: notes => writeNotes($, en, notes), repo: where.slug }, fresh)
+}
+
 // One at a time in this session: a Stop, an API error and the minute's tick each read the counter,
 // decide and write it back, so two interleaved would lose one's count (assume it runs twice).
 let driverChain: Promise<unknown> = Promise.resolve()
@@ -3631,7 +4099,7 @@ const refusedHere = new Map<string, Map<number, string>>()
 
 // One Stop of an enrolled session: a block keeping it working, or null to let it stop.
 // backgroundTasks is Claude Code's list of the session's work in flight sent with the stop, from which
-// a running Monitor is work (#2897).
+// a running Monitor this session started is work (#2897, #4580).
 const driveStop = ($: EngineInterface, backgroundTasks?: unknown): Promise<{ block: string } | null | 'not-driven'> =>
   oneAtATime(async () => {
     const en = await enrolledNow($)
@@ -3658,10 +4126,12 @@ const driveStop = ($: EngineInterface, backgroundTasks?: unknown): Promise<{ blo
     const fingerprint = progressOf(notesText, en.self, await refsNow($, where.root, claim, en.home))
     // What this session works toward tonight, as /sleep recorded it (#1242); with none it stops.
     const goal = goalOf(en.record, en.self)
+    const busy = await busyNow($, backgroundTasks)
+    const work = busy === null ? await workNow($, en, driver, fingerprint) : NO_WORK
     const d = decideStop({
       now: en.now, self: en.self, generation: en.record.generation, repo: where.slug, driver, fingerprint, notesText,
       weekly: u.weekly, claim, goal, rules: goal === null ? '' : overnightRules(en.self, where.root, goal), skew: skewMet,
-      busy: await busyNow($, backgroundTasks),
+      busy, workAt: work.at, workUnread: work.unread.join('; '),
     })
     if (d.kind === 'stop') stoppedHere.add(stopKey(en))
     // A rest is for the skew met so far: one met after it, in the turn it starts, is met anew (#1281).
@@ -3735,7 +4205,7 @@ const driveFailure = ($: EngineInterface, error: string, message: string): Promi
 // Each minute: start a session again once its wait is over, and park a claim held past its active
 // time even mid turn (the watchdog), said at the next Stop. The session is started again outside
 // the one at a time queue, so the turn it starts can reach its own Stop.
-const driverTick = async ($: EngineInterface, seen: SleepReading) => {
+const driverTick = async ($: EngineInterface, seen: SessionReading) => {
   // The words it is started again with, as resumeWords picks them: after an API error's wait, a rest
   // for mods out of step (#1281), or a rest on its own background work (#2511).
   const resume = await oneAtATime(async (): Promise<string | null> => {
@@ -3922,13 +4392,10 @@ const DETACHED = 'a detached head names no branch'
 // read that fails is not, and is said (L11).
 type TargetRead = ScopeModesTarget | null | { unreadable: string }
 const readTarget = async ($: EngineInterface): Promise<TargetRead> => {
-  let b
-  try {
-    b = await $.modkit.branch({ path: await $.session.cwd() })
-  } catch (err) {
-    return { unreadable: msg(err) }
-  }
+  const b = await sessionCheckout($)
   if (!b) return null
+  // A read that threw names no checkout at all.
+  if (!('root' in b)) return { unreadable: b.unreadable }
   // The checkout winding down reads (gh's folder, the branch and worktree lists, uncommitted work)
   // is the session's own, mod-kit's `root`, a linked worktree's own folder included (#996): the
   // uncommitted work it must finish is there. The branch and worktree lists and gh's repository are
@@ -4281,7 +4748,7 @@ const inHandFor = async ($: EngineInterface, runs: () => Promise<MergeRun[]>, re
 
 /** The files uncommitted in a checkout, by git status (#1051), or why they could not be read. */
 const uncommittedIn = async ($: EngineInterface, root: string): Promise<string[] | { unreadable: string }> => {
-  const st = await run($, ['git', '-C', root, 'status', '--porcelain', '--untracked-files=all'])
+  const st = await run($, ['git', '-C', root, ...STATUS_ARGS])
   return st.exitCode === 0 ? porcelainFiles(st.stdout) : { unreadable: st.stderr.trim() || `git status exited ${st.exitCode}` }
 }
 
@@ -4469,10 +4936,8 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
   // left to put in one. Asked here first, so a branch still here costs one git call; a read that fails
   // is never read as gone, so the branch holds as before.
   if (readsPr && !t.pr && r.pr === null && r.branch && !(gone && !main)) {
-    const here = await git(['branch', '--list', r.branch])
-    if (here.exitCode === 0 && here.stdout.trim() === '') {
-      const remote = await git(['ls-remote', '--exit-code', '--heads', 'origin', r.branch])
-      if (remote.exitCode === 2) r.branchGone = true
+    if ((await branchHere(git, r.branch)) === false) {
+      if ((await githubBranch(git, 'origin', r.branch)) === 'not on GitHub') r.branchGone = true
     }
   }
   // The deploy and the cleanup are read only once the PR is merged, so an open PR costs one gh call a check.
@@ -4483,11 +4948,10 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
       const none = { unreadable: `GitHub named no branch for PR #${r.pr.number}` }
       return { reading: { ...r, branchHere: none, branchOnGitHub: none, worktreeOnBranch: none }, found }
     }
-    // ls-remote --exit-code answers 2 when no such branch, and anything else nonzero is a failed read.
     // Gone with no checkout left to name origin, GitHub is asked by the repository's name.
     const url = (elsewhere || (gone && !main)) && slug ? `https://github.com/${slug}.git` : 'origin'
-    const remote = await git(['ls-remote', '--exit-code', '--heads', url, r.branch])
-    r.branchOnGitHub = remote.exitCode === 0 ? true : remote.exitCode === 2 ? false : { unreadable: remote.stderr.trim() || 'could not reach origin' }
+    const onGitHub = await githubBranch(git, url, r.branch)
+    r.branchOnGitHub = isUnread(onGitHub) ? { unreadable: onGitHub.unread } : onGitHub !== 'not on GitHub'
     if (elsewhere) {
       const unseen = { unreadable: `PR #${r.pr.number} is in ${repo ?? 'another repository'}, whose checkout this session cannot see` }
       return { reading: { ...r, branchHere: unseen, worktreeOnBranch: unseen }, found }
@@ -4498,8 +4962,8 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
       const lists: boolean | { unreadable: string } = t.main ? false : { unreadable: `${goneSaid}, and no other checkout of its repository is known to read it in` }
       return { reading: { ...r, branchHere: lists, worktreeOnBranch: lists }, found }
     }
-    const here = await git(['branch', '--list', r.branch])
-    r.branchHere = here.exitCode === 0 ? here.stdout.trim() !== '' : { unreadable: here.stderr.trim() }
+    const here = await branchHere(git, r.branch)
+    r.branchHere = isUnread(here) ? { unreadable: here.unread } : here
     const wt = await git(['worktree', 'list', '--porcelain'])
     r.worktreeOnBranch = wt.exitCode === 0 ? wt.stdout.split('\n').includes(`branch refs/heads/${r.branch}`) : { unreadable: wt.stderr.trim() }
   }
@@ -4723,6 +5187,28 @@ const finish = async ($: EngineInterface, c: Checked) => {
   $.ui.toast(`Wind down finished: safe to close this session.${keptSaid(c.kept, 'your')}${keptBranchesSaid(c.keptBranches, 'your')}${notMine}`)
 }
 
+// What the three questions winding down asks Dan about a branch or a pull request share (#3966).
+// Their rules are branchasked.ts's: each is asked only with the answer the session recommends and
+// why, shows the state read from git and GitHub when it is asked, never the call's account of it,
+// and says what each answer does. An answer in Dan's own words is a choice of neither answer.
+const stateRun = ($: EngineInterface): Run => argv => $.process.run(argv, { timeoutMs: RUN_MS })
+/** The recommendation of a call recommendFault has passed. */
+const recommended = (input: Record<string, unknown>) => ({ recommend: String(input.recommend).trim(), reason: reasonOf(input) })
+/** Where the checkout holding a folder stands, for a question that reads it: a read that throws is a fact not read, as one that answers unreadable is. */
+const checkoutAt = async ($: EngineInterface, path: () => string | Promise<string>) => {
+  try {
+    return await $.modkit.branch({ path: await path() })
+  } catch (err) {
+    return { unreadable: msg(err) }
+  }
+}
+/** This session's checkout. */
+const sessionCheckout = ($: EngineInterface) => checkoutAt($, () => $.session.cwd())
+/** Where this Mac's side of a branch is read from: this session's checkout, and only for a branch of its own repository. */
+const readFrom = (own: boolean, at: { root: string } | { unreadable: string } | null | undefined): { root: string } | Unread =>
+  !own ? { unread: 'it is in another repository than this checkout' } : !at ? { unread: 'this session is in no repository' } : 'unreadable' in at ? { unread: at.unreadable } : { root: at.root }
+const firstLine = (question: string) => question.split('\n')[0] ?? question
+
 // leave_pr_open (#917, #1033): asks Dan whether a PR stays as it is rather than being merged, in the
 // state GitHub gives for it when asked: an open PR left open, or a PR closed without merging left
 // closed. Only his own "Leave it open" or "Leave it closed" is recorded, one answer per PR by its
@@ -4738,13 +5224,16 @@ const finish = async ($: EngineInterface, c: Checked) => {
 // comment, or Dan's own earlier words handed in as dan_said, naming a PR GitHub confirms is one. The
 // question quotes that reason, and it is what is recorded and listed. With none, nothing is asked and
 // Claude is told to reopen and finish it, as Dan would rather merge it.
+//
+// The answers are those of the question the PR's state calls for, so the recommendation is checked
+// once GitHub has given that state. What is recorded as the reason an open PR was left is the
+// session's reason only when leaving was what it recommended.
 type AsIs = {
   /** His answer that leaves the PR as it is: the only one recorded. */
   keep: string
   /** The other choice offered, and what Claude is told it means. */
   other: string
   otherSaid: (pr: string) => string
-  question: (pr: string, why: string) => string
   /** What is recorded from his keep answer, given the head commit read before he was asked. */
   record: (repo: string, number: number, why: string, head: string) => ScopeModesLeftAsIs
   keptSaid: (pr: string, head: string) => string
@@ -4755,20 +5244,18 @@ type AsIs = {
 }
 const AS_IS: Record<'OPEN' | 'CLOSED', AsIs> = {
   OPEN: {
-    keep: 'Leave it open',
-    other: 'Merge it',
+    keep: PR_ANSWERS.OPEN[0],
+    other: PR_ANSWERS.OPEN[1],
     otherSaid: pr => `Dan said merge it: winding down waits on ${pr} until it is merged.`,
-    question: (pr, why) => `Leave ${pr} open (${why})? Winding down stops waiting on it until it is pushed to again.`,
     record: (repo, number, why, head) => ({ repo, number, head, why }),
     keptSaid: (pr, head) => `Dan chose to leave ${pr} open at ${head.slice(0, 7)}: winding down counts it settled until it is pushed to again.`,
     as: 'open',
     needsHead: true,
   },
   CLOSED: {
-    keep: 'Leave it closed',
-    other: 'Reopen it',
+    keep: PR_ANSWERS.CLOSED[0],
+    other: PR_ANSWERS.CLOSED[1],
     otherSaid: pr => `Dan said reopen it: winding down waits on ${pr} until it is reopened and merged.`,
-    question: (pr, why) => `Leave ${pr} closed without merging, as ${why}? Winding down stops waiting on it unless it is reopened.`,
     record: (repo, number, why) => ({ repo, number, closed: true, why }),
     keptSaid: pr => `Dan chose to leave ${pr} closed: winding down counts it settled unless it is reopened.`,
     as: 'closed',
@@ -4785,7 +5272,7 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   const pr = `PR #${number} in ${repo}`
   const unread = (reason: string) => `${pr} could not be read (${reason}), so Dan was not asked and nothing was recorded: winding down still waits on it.`
   const gh: GhRead = args => $.process.run(['gh', ...args], { timeoutMs: RUN_MS }).catch(err => ({ exitCode: -1, stdout: '', stderr: msg(err) }))
-  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', 'number,state,url,headRefOid,closedAt,comments'])
+  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', 'number,state,url,headRefOid,headRefName,closedAt,comments'])
   if (res.exitCode !== 0) return unread(res.stderr.trim() || `gh exited ${res.exitCode}`)
   let read: PrJson
   try {
@@ -4794,15 +5281,15 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
     return unread('GitHub answered something that is not JSON')
   }
   // Asked about the PR as GitHub has it now: a merged PR, or a state it does not know, has nothing to leave.
-  const asIs = read.state === 'OPEN' || read.state === 'CLOSED' ? AS_IS[read.state] : undefined
-  if (!asIs) return `${pr} is ${String(read.state ?? 'in a state GitHub did not give')}, so there is nothing to leave as it is. Nothing was asked.`
+  const prState = read.state === 'OPEN' || read.state === 'CLOSED' ? read.state : undefined
+  if (!prState) return `${pr} is ${String(read.state ?? 'in a state GitHub did not give')}, so there is nothing to leave as it is. Nothing was asked.`
+  const asIs = AS_IS[prState]
   const head = typeof read.headRefOid === 'string' ? read.headRefOid : ''
   if (asIs.needsHead && !head) return unread('GitHub gave no head commit')
-  // What Dan is asked about it and what is recorded: an open PR by the reason Claude gives, a closed
-  // one only by a recorded reason it will never merge (#1767).
-  let asked: string
-  let why: string
-  if (read.state === 'CLOSED') {
+  // A closed PR is asked about, and recorded, only by a recorded reason it will never merge (#1767).
+  let closedAs: string | undefined
+  let closedWhy: string | undefined
+  if (prState === 'CLOSED') {
     // His own pick to close it unmerged, in a picker that named it (#3779), already settles it, so
     // nothing more is asked; a number of that picker's GitHub could not place is asked about again now.
     const placed = await placePicked(pickedIo($, { retry: true }), d => d.number === number && d.repo.toLowerCase() === repo.toLowerCase())
@@ -4829,46 +5316,67 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
       const dan = danSaid ? "Dan's words given as dan_said name no PR" : "no words of Dan's naming one were given as dan_said"
       return `${pr} has no recorded reason it will never merge (no closing comment names the PR that superseded it, and ${dan}), so Dan was not asked and nothing was recorded: reopen it (gh pr reopen ${number} --repo ${repo}) and finish it, as he would rather merge it.${notKept}`
     }
-    asked = neverMergeSaid(reason, true)
-    why = neverMergeWhy(reason)
-  } else {
-    // Dan decides from the reason, so a PR is never put to him without one.
-    why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-    if (!why) return `Say why PR #${number} would be left open (for a reviewer outside this session, say), so Dan can decide. He was not asked and nothing was recorded.`
-    asked = why
+    closedAs = neverMergeSaid(reason, true)
+    closedWhy = neverMergeWhy(reason)
   }
-  const question = asIs.question(pr, asked)
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still waits on ${pr}`)
+  // Checked once it is known a question will be asked, so a PR that is asked nothing about says so first.
+  const answers = PR_ANSWERS[prState]
+  const fault = recommendFault(input, answers)
+  if (fault) return `${pr} is ${prState === 'OPEN' ? 'open' : 'closed without merging'}. ${fault} Dan was not asked and nothing was recorded.`
+  const rec = recommended(input)
+  // The PR's branch, read on this Mac only where this session's checkout is of the PR's repository.
+  const headBranch = typeof read.headRefName === 'string' ? read.headRefName : ''
+  let from: { root: string } | Unread = { unread: 'GitHub named no branch for it' }
+  if (headBranch) {
+    const own = repo.toLowerCase() === (await sessionSlug($))?.toLowerCase()
+    from = readFrom(own, own ? await sessionCheckout($) : null)
+  }
+  const branchState = await readBranchState(stateRun($), from, repo, headBranch, { pr: { number, state: prState } })
+  const still = `winding down still waits on ${pr}`
+  const drawn = prQuestion({ pr, number, state: prState, head, branch: headBranch, branchState, ...(closedAs ? { closedAs } : {}), ...rec })
+  if ('fault' in drawn) return notWhole(drawn, still)
+  const question = drawn.question
+  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'left open', "Dan's answer about leaving a PR open"), () => askDan($, 'left open', question, [asIs.keep, asIs.other], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'left open', "Dan's answer about leaving a PR open"), () =>
+      askDan($, 'left open', question, optionsFor(answers, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still waits on ${pr}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
   // One answer per PR: a new one, open or closed, replaces whatever he said about it before, on the
   // record as it stands when written, so an answer of his recorded since is never written over (#3779).
   const others = (all: readonly ScopeModesLeftAsIs[]) => all.filter(d => !(d.number === number && d.repo.toLowerCase() === repo.toLowerCase()))
-  if (answer === asIs.keep) {
-    await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, head)])
-    return asIs.keptSaid(pr, head)
+  const picked = chosen(answer, answers)
+  if (picked === asIs.keep) {
+    const why = closedWhy ?? (rec.recommend === asIs.keep ? rec.reason : 'chosen over the recommendation to merge it')
+    // Recorded against the commit the question showed, as the question hands it back.
+    await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, drawn.leaves.head)])
+    return asIs.keptSaid(pr, drawn.leaves.head)
   }
   // Only his keep answer leaves it as it is: the other choice or anything typed withdraws an earlier one.
-  await changeLeft(pickedIo($), others)
-  if (answer === asIs.other) return asIs.otherSaid(pr)
-  return `Dan did not choose to leave ${pr} ${asIs.as}, so winding down still waits on it. He wrote: ${answer}`
+  let had = false
+  await changeLeft(pickedIo($), all => {
+    const rest = others(all)
+    had = rest.length < all.length
+    return rest
+  })
+  if (picked === asIs.other) return asIs.otherSaid(pr)
+  return notAnswered(answer, `${still}${had ? `, and his earlier answer to leave it ${asIs.as} no longer stands` : ''}`)
 }
 
 // A name git takes for a branch, as far as these tools need: never an option, nor a path climbing out.
 const isBranchName = (s: string) => /^[\w][\w./-]*$/.test(s) && !s.includes('..') && !s.endsWith('/') && !s.endsWith('.lock')
-// A question for Dan while he sleeps is noted for his morning report, never asked (#841). Each caller
+// A question for Dan while he sleeps is noted for his morning, never asked (#841). Each caller
 // reads the sleep predicate itself and hands it in, so the route that asks names it where
 // tests/test-sleep-silence.sh reads it.
-const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, question: string, still: string): Promise<string | null> => {
+const askedWhileAsleep = async ($: EngineInterface, sleeping: SessionReading, question: string, still: string): Promise<string | null> => {
   if (sleeping.state !== 'asleep') return null
   const failed = await noteQuestion($, [question])
   return `Dan is asleep (sleep mode), so he was not asked and nothing was recorded: ${still}. ${
-    failed === null ? 'The question is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put it in your final message.`
+    failed === null ? 'The question is noted for his morning.' : `It could not be noted for his morning (${failed}), so put it in your final message.`
   }`
 }
 
@@ -4876,10 +5384,15 @@ const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, ques
 // 2026-10-11 he answered "leave it as is" twice about a branch a shared checkout sat on, and nothing
 // could record it, so every stop was refused again. Only his "Leave it as it is" is recorded, by the
 // branch's repository and name: winding down then stops waiting for the branch to be deleted here or
-// a worktree on it to go, and, when this session's checkout is on it, for the files uncommitted there
-// as he answered (named in the question, so a change to any other file asks again). The branch on
-// GitHub is not covered: it holds no checkout, so deleting it moves nobody's work. Any other answer
-// withdraws an earlier one. Nothing is asked while Dan is asleep (#841).
+// a worktree on it to go, and, when this session's checkout is on it, for the files this session
+// left uncommitted there as he answered. The question names each of those files while the names fit
+// the dialog, and his answer then covers no other file; where the question does not show them it says how many there
+// are and names none, and his answer covers up to that many. The finish check waits on uncommitted
+// files only while it holds no pull request for the session, so the question says of them only that
+// winding down does not wait, never that a wait ends or that another file asks again. What is recorded is what the
+// question drew (branchasked.ts's Covers). The branch on GitHub is not covered: it holds no
+// checkout, so deleting it moves nobody's work. Any other answer withdraws an earlier one. Nothing
+// is asked while Dan is asleep (#841).
 const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): Promise<string> => {
   const branch = String(input.branch ?? '').trim()
   if (!isBranchName(branch)) return `"${branch}" is not a branch name git takes, so Dan was not asked and nothing was recorded.`
@@ -4887,57 +5400,67 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   if (named && !/^[\w.-]+\/[\w.-]+$/.test(named)) return `"${named}" is not a repository (owner/name), so Dan was not asked and nothing was recorded.`
   const repo = named || (await sessionSlug($))
   if (!repo) return "This session's repository could not be read, so name the branch's repository (owner/name). Dan was not asked and nothing was recorded."
-  const why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-  if (!why) return `Say why the branch ${branch} would be left as it is (another session stands on it, say), so Dan can decide. He was not asked and nothing was recorded.`
-  // The files his answer leaves uncommitted: this session's checkout's, when it is on that branch, and
-  // only the ones this session wrote, which alone wind down waits on (#1108).
-  let files: string[] = []
-  let at
-  try {
-    at = await $.modkit.branch({ path: await $.session.cwd() })
-  } catch (err) {
-    return `Where this session's checkout stands could not be read (${msg(err)}), so Dan was not asked and nothing was recorded.`
+  const fault = recommendFault(input, BRANCH_ANSWERS)
+  if (fault) return `${fault} Dan was not asked and nothing was recorded.`
+  const rec = recommended(input)
+  const at = await sessionCheckout($)
+  const own = !named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase()
+  const state = await readBranchState(stateRun($), readFrom(own, at), repo, branch)
+  // The files his answer may cover: this session's checkout's, when it is on that branch, and only
+  // the ones this session wrote, which alone wind down waits on (#1108). They are picked out of the
+  // list the question shows, never read a second time.
+  let mine: string[] = []
+  if (at && !('unreadable' in at) && at.branch === branch && own) {
+    if (isUnread(state.uncommitted)) return `Whether anything is uncommitted in ${at.root} could not be read (${state.uncommitted.unread}), so Dan was not asked and nothing was recorded.`
+    mine = whoseFiles(state.uncommitted, at.root, await writtenOf($)).own
   }
-  if (at && !('unreadable' in at) && at.branch === branch && (!named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase())) {
-    const now = await uncommittedOwn($, at.root)
-    if ('unreadable' in now) return `Whether anything is uncommitted in ${at.root} could not be read (${now.unreadable}), so Dan was not asked and nothing was recorded.`
-    files = now.own
-  }
-  const question = `Leave the branch ${branch} in ${repo} as it is (${why})? Winding down stops waiting for it to be deleted here or for a worktree on it to go${
-    files.length ? `, and for ${files.join(', ')} to be committed. A change to any other file asks again.` : '.'
-  }`
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still waits on the branch ${branch}`)
+  const still = `winding down still waits on the branch ${branch}`
+  const drawn = branchQuestion({ branch, repo, state, own: mine, ...rec })
+  if ('fault' in drawn) return notWhole(drawn, still)
+  const question = drawn.question
+  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'left branch', "Dan's answer about leaving a branch as it is"), () => askDan($, 'left branch', question, ['Leave it as it is', 'Clean it up'], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'left branch', "Dan's answer about leaving a branch as it is"), () =>
+      askDan($, 'left branch', question, optionsFor(BRANCH_ANSWERS, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still waits on the branch ${branch}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
   // One answer per branch: a new one replaces whatever he said about it before.
-  const others = (await leftBranchOf($)).filter(d => !(d.branch === branch && d.repo.toLowerCase() === repo.toLowerCase()))
-  if (answer === 'Leave it as it is') {
-    await $.state.set(leftBranchRef, [...others, { repo, branch, files, why }])
-    return `Dan chose to leave the branch ${branch} in ${repo} as it is: winding down counts it settled${files.length ? `, with ${filesSaid(files)} uncommitted` : ''}.`
+  const all = await leftBranchOf($)
+  const others = all.filter(d => !(d.branch === branch && d.repo.toLowerCase() === repo.toLowerCase()))
+  const [leave, clean] = BRANCH_ANSWERS
+  const picked = chosen(answer, BRANCH_ANSWERS)
+  if (picked === leave) {
+    const why = rec.recommend === leave ? rec.reason : 'chosen over the recommendation to clean it up'
+    // Recorded as the question drew it: the names it showed, or the number of the files it could not name.
+    const { files, unnamed } = drawn.leaves
+    await $.state.set(leftBranchRef, [...others, { repo, branch, files, ...(unnamed ? { unnamed } : {}), why }])
+    return `Dan chose to leave the branch ${branch} in ${repo} as it is: winding down counts it settled${coversSaid(drawn.leaves)}.`
   }
   await $.state.set(leftBranchRef, others)
-  if (answer === 'Clean it up') return `Dan said clean it up: winding down waits for the branch ${branch} to be deleted here and any worktree on it to go.`
-  return `Dan did not choose to leave the branch ${branch} as it is, so winding down still waits on it. He wrote: ${answer}`
+  if (picked === clean) return `Dan said clean it up: winding down waits for the branch ${branch} to be deleted here and any worktree on it to go.`
+  return notAnswered(answer, `${still}${others.length < all.length ? ', and his earlier answer to leave it as it is no longer stands' : ''}`)
 }
 
 // open_cleanup_branch (#1051): while winding down, a new branch is new work, yet uncommitted changes
 // are unfinished, so work that finishing itself needs committed (a reading a monthly job appended to a
 // committed record, on 2026-10-09) had no way through but Dan turning winding down off. He is asked,
-// with the files git status names in this session's checkout that this session wrote (#1108) and the
-// reason; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
+// with the files git status names in this session's checkout that this session wrote (#1108), the
+// answer the session recommends and its reason for it, in lines that show the state read, or, where the files' names leave
+// those lines no room, in one sentence naming each file; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
 // carry the changes onto it), once, while nothing else this session wrote is uncommitted. Any other
-// branch is still refused.
+// branch is still refused. A name a branch on this Mac already has is refused before he is asked:
+// his "Open it" would have that branch made, and git makes none under a taken name.
 const openCleanupBranch = async ($: EngineInterface, input: Record<string, unknown>): Promise<string> => {
   if ((await scopeOf($)) !== 'WINDING DOWN') return "Winding down is not on, so no branch needs Dan's answer: make it as usual. He was not asked."
   const branch = String(input.branch ?? '').trim()
   if (!isBranchName(branch)) return `"${branch}" is not a branch name git takes, so Dan was not asked.`
-  const why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-  if (!why) return `Say why the branch ${branch} is needed (what the uncommitted change is), so Dan can decide. He was not asked.`
+  const fault = recommendFault(input, CLEANUP_ANSWERS)
+  if (fault) return `${fault} Dan was not asked.`
+  const rec = recommended(input)
   const t = (await $.state.get(targetRef)).value ?? null
   if (!t) return 'This session is in no repository, so there is no branch to open. Dan was not asked.'
   if ('unreadable' in t) return `What this session is working on could not be read (${t.unreadable}), so Dan was not asked.`
@@ -4949,23 +5472,38 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   if (!files.length && split.others.length)
     return `Nothing this session wrote is uncommitted in ${t.root} (${filesSaid(split.others)} ${split.others.length === 1 ? 'is' : 'are'} not its own), so there is no cleanup for a branch to commit. Dan was not asked.`
   if (!files.length) return `Nothing is uncommitted in ${t.root}, so there is no cleanup for a branch to commit. Dan was not asked.`
-  // Every file is named: what Dan agrees to is exactly what the branch may carry (L64).
-  const question = `Open the branch ${branch} to commit ${files.join(', ')} (${why})? Winding down lets it start for these files only, and finishes it like any other PR.`
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still refuses the branch ${branch}`)
+  const asked = cleanupAsked(branch, await readCleanupState(stateRun($), t.root, branch, await checkoutAt($, () => t.root)))
+  if ('fault' in asked) return `${asked.fault} Dan was not asked.`
+  const state = asked.state
+  const still = `winding down still refuses the branch ${branch}`
+  const drawn = cleanupQuestion({ branch, root: t.root, files, state, ...rec })
+  if ('fault' in drawn) return cleanupRefused(drawn, branch, state)
+  const question = drawn.question
+  // Asked in one sentence, the question holds the recommendation already.
+  const asleep = await askedWhileAsleep($, await sleepNow($), question.includes('\n') ? shortQuestion(firstLine(question), rec) : question, still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'cleanup branch', "Dan's answer about opening a cleanup branch"), () => askDan($, 'cleanup branch', question, ['Open it', 'Do not'], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'cleanup branch', "Dan's answer about opening a cleanup branch"), () =>
+      askDan($, 'cleanup branch', question, optionsFor(CLEANUP_ANSWERS, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still refuses the branch ${branch}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
-  const others = (await cleanupOf($)).filter(c => c.branch !== branch)
-  if (answer === 'Open it') {
-    await $.state.set(cleanupRef, [...others, { root: t.root, branch, files, why }])
-    return `Dan agreed: make the branch ${branch} now, with git switch -c ${branch} in ${t.root}, commit only ${filesSaid(files)} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`
+  const all = await cleanupOf($)
+  const others = all.filter(c => c.branch !== branch)
+  const [open, not] = CLEANUP_ANSWERS
+  const picked = chosen(answer, CLEANUP_ANSWERS)
+  if (picked === open) {
+    const why = rec.recommend === open ? rec.reason : 'chosen over the recommendation not to open it'
+    // Recorded, and told to the session, as the question named them: every file, none cut short.
+    const agreed = drawn.opens.files
+    await $.state.set(cleanupRef, [...others, { root: t.root, branch, files: agreed, why }])
+    return `Dan agreed: make the branch ${branch} now, with git switch -c ${branch} in ${t.root}, commit only ${agreed.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`
   }
   await $.state.set(cleanupRef, others)
-  return `Dan did not agree to the branch ${branch}, so winding down still refuses it.${answer === 'Do not' ? '' : ` He wrote: ${answer}`}`
+  if (picked === not) return `Dan did not agree to the branch ${branch}, so winding down still refuses it.`
+  return notAnswered(answer, `${still}${others.length < all.length ? ', and his earlier answer to open it no longer stands' : ''}`)
 }
 
 // Answers the scope mode that was on, which the acknowledgement of the switch names (#1055).
@@ -5300,7 +5838,8 @@ const othersOpen = async ($: EngineInterface): Promise<number | null> => {
   try {
     const list = await $.sessions.list()
     if (list.unreadable.length) return null
-    return list.open.filter(o => o.sessionId !== list.selfId).length
+    const parked = await parkedForCount($)
+    return list.open.filter(o => o.sessionId !== list.selfId && !parked.has(o.sessionId)).length
   } catch (err) {
     $.ui.log(`scope-modes: the session registry could not be read to count the other sessions (${msg(err)})`, { to: 'debug' })
     return null
@@ -5403,8 +5942,7 @@ const lessonApproval = async ($: EngineInterface, tool: string, input: Record<st
 // What the modes on make of one tool call: the refusal to answer it with, or undefined to let it run,
 // or the cleanup answers (#1051) it runs on, which are used up once it has run (useCleanups).
 type Judged = { tool: string; input: Record<string, unknown>; toolUseId: string; scope: ScopeModesScope | null; away: boolean; asleep: boolean }
-// `notes`: what a judge said beside allowing the call (#3439), which goes on the call's result.
-type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[]; notes: string[] } | undefined
+type Verdict = { deny: string } | { cleanups: ScopeModesCleanup[] } | undefined
 const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   const { tool, input, toolUseId, scope, away, asleep } = j
   let cleanupsLet: ScopeModesCleanup[] = []
@@ -5501,23 +6039,15 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   }
   // Asleep (#834): what Dan bans while he sleeps is refused in every session, whatever the
   // permission step beneath would say, since a session's own prompts are approved overnight.
-  const notes: string[] = []
   if (asleep) {
-    // One line naming a label twice is told once.
-    const what = await overnightWhy($, tool, input, text => {
-      if (!notes.includes(text)) notes.push(text)
-    })
+    const what = await overnightWhy($, tool, input)
     if (what) {
-      // A refused Chrome call never runs, so it moves no tab (#2064).
-      chromeCalls.delete(toolUseId)
-      // Kept for this session's morning, where Dan is asked whether to do it now (#1665): on
-      // 2026-10-24 the refused branch deletes, pull request close and check rerun reached nobody.
       const kept = await keepBanned($, tool, input, raw, what)
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept) }
     }
   }
-  return cleanupsLet.length || notes.length ? { cleanups: cleanupsLet, notes } : undefined
+  return cleanupsLet.length ? { cleanups: cleanupsLet } : undefined
 }
 
 // Dan's cleanup answer (#1051) is used up, and that said, only once the checkout is on its branch
@@ -5546,7 +6076,7 @@ const useCleanups = async ($: EngineInterface, cleanups: readonly ScopeModesClea
 // Just don't start any new work". So no way out is ever offered; the issue is finished.
 const FINISH_ISSUES =
   'Every issue this session worked is finished, the verification its fix still owes included (a live check, a measurement, a follow up PR the fix needs), and closed only once that is done. Never ask Dan whether to turn winding down off or to close an issue unfinished, and never close one before what is left on it is done: do it. Only new work is refused.'
-const FINALIZE_ALL = `Winding down finalizes everything this session has open: every PR it opened is merged, never left open waiting on Dan. A PR stays open only on Dan's own answer to mcp__scope-modes__leave_pr_open, asked when he may want it left (for a reviewer outside this session, say), and a push after he answers asks again. A PR closed without merging is reopened and finished, as Dan would rather merge it, and left closed only on his own answer: his pick of an answer to close it unmerged in a picker that named it, with nothing more asked, or his answer to the same tool, asked only when its closing comment or his own earlier answer names the PR that superseded it. A branch, a worktree on it or uncommitted work stays as it is only on his answer to ${LEAVE_BRANCH_TOOL}, and a new branch to commit uncommitted work starts only on his answer to ${CLEANUP_TOOL}. ${FINISH_ISSUES}`
+const FINALIZE_ALL = `Winding down finalizes everything this session has open: every PR it opened is merged, never left open waiting on Dan. A PR stays open only on Dan's own answer to mcp__scope-modes__leave_pr_open, asked when he may want it left (for a reviewer outside this session, say), and a push after he answers asks again. A PR closed without merging is reopened and finished, as Dan would rather merge it, and left closed only on his own answer: his pick of an answer to close it unmerged in a picker that named it, with nothing more asked, or his answer to the same tool, asked only when its closing comment or his own earlier answer names the PR that superseded it. A branch, a worktree on it or uncommitted work stays as it is only on his answer to ${LEAVE_BRANCH_TOOL}, and a new branch to commit uncommitted work starts only on his answer to ${CLEANUP_TOOL}. Each of those three tools is called ${WITH_RECOMMENDATION} (recommend, one of the question's own answers, and reason): recommend merging or cleaning up as readily as leaving, and when Dan answers in his own words, answer what he wrote and ask him again. ${FINISH_ISSUES}`
 const ASK_THEN_MERGE = 'When a decision or sign off is needed, ask Dan right then with an AskUserQuestion picker, one question at a time, and merge once he answers; never end the turn waiting on him.'
 
 // Each mode's note opens with its one definition (hooks/modes.ts), the same words the
@@ -5562,7 +6092,7 @@ const sleepPromptNote = (r: SleepRecord, self: string, now: number) =>
   `Sleep mode is on until ${endSaid(r.until, now)}. ${r.workers?.includes(self) ? `This session is enrolled to work overnight. ${WORKER_NOTE}` : 'This session is not one of the overnight workers.'} ${ASLEEP_DELIVERY}`
 // What phase 3 (#834) does for a worker, and only that (L703).
 const WORKER_NOTE =
-  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
+  "Its permission prompts are approved by themselves, except a question for Dan, the plan approval and what Dan bans while he sleeps, which are refused with the reason. A refusal, by that list or by the auto mode classifier, is final: never look for another way to do it; skip that issue. The one exception is a refusal that says auto mode's safety check gave no verdict, or that a guard ran out of time: follow \"One unchanged resend after no verdict\" in ~/.claude/CLAUDE.md."
 const HOME_NOTE = `Dan is back at the Mac: ${MODE_DEF.home.will} (${PAGE_TOOL}).`
 
 // Whether a prompt is Dan's own words, asked of mod-kit's one reader (#1135). One that cannot answer
@@ -5582,13 +6112,112 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
   }
 }
 
+// ---- A hook that failed before it answered, outside a tool call (#3655) ----
+
+// Claude Code cuts a hook at 10 s of its own time and skips one that throws, and a skipped hook
+// refuses nothing. So the hooks at a turn's end, a permission prompt and a refused permission each
+// end in a catch, and these are what those catches answer. hooks/cutstops.ts holds how a turn end
+// is refused once and never at two running; the count it keeps is read and written here.
+const cutStopsRef = { plugin: 'scope-modes', key: 'cutStops' } as const
+const cutStopStore = ($: EngineInterface): CutStopStore => ({
+  get: () => $.state.get(cutStopsRef),
+  set: (value, ifVersion) => $.state.set(cutStopsRef, value, { ifVersion }),
+})
+const stopCuts = cutStops()
+// A line of the session's log that must be written before a catch answers, and can never be why it throws.
+const logged = async ($: EngineInterface, text: string, to?: { to: 'debug' }) => {
+  try {
+    await $.ui.log(text, to)
+  } catch {
+    // The catch's answer stands without the line.
+  }
+}
+// The hook at a turn's end starts: its run, begun before the first wait, with the count as it began.
+const stopBegins = async ($: EngineInterface): Promise<StopRun> => {
+  const run = stopCuts.begins()
+  try {
+    await stopCuts.sees(cutStopStore($), run)
+  } catch (err) {
+    $.ui.log(`scope-modes: whether this session's last turn end was refused unchecked could not be read (${msg(err)}), so this one takes no such mark off`, { to: 'debug' })
+  }
+  return run
+}
+// The hook at a turn's end answered by itself, which ends a run of turn ends refused unchecked.
+const stopJudged = async ($: EngineInterface, run: StopRun) => {
+  try {
+    await stopCuts.judged(cutStopStore($), run)
+  } catch (err) {
+    $.ui.log(`scope-modes: the mark of a turn end refused unchecked could not be taken off (${msg(err)}), so one later turn end the hook cannot check goes ahead unrefused`, { to: 'debug' })
+  }
+}
+// Why the hook at a turn's end would hold this session's turn ends, asked in its order and of its
+// own two readers: the overnight driver's, then winding down's. Null where it holds none.
+const turnEndHeld = async ($: EngineInterface): Promise<TurnEndHeld | null> =>
+  (await enrolledNow($)) ? 'overnight' : (await scopeOf($)) === 'WINDING DOWN' ? 'winding down' : null
+
+/**
+ * What the catch of the hook at a turn's end answers for a turn end the hook had not answered: the
+ * refusal, once, where this session is winding down or working overnight, or where that cannot be
+ * read; and nothing (the turn ends as the hooks beneath decide) where the hook holds no turn end of
+ * this session, where the last one was refused the same way, or where the count cannot be kept.
+ */
+export const stopCut = async ($: EngineInterface, cut: Cut): Promise<{ block: string } | undefined> => {
+  // Before the first wait, so the hook's own lines, still running, take nothing from this answer.
+  stopCuts.answers()
+  let held: TurnEndHeld | null
+  try {
+    held = await turnEndHeld($)
+  } catch (err) {
+    await logged($, `scope-modes: whether this session is winding down or working overnight could not be read for a turn end the hook could not check (${msg(err)})`, { to: 'debug' })
+    held = 'unread'
+  }
+  if (held === null) return undefined
+  let counted: 'refused' | 'went ahead'
+  try {
+    counted = await stopCuts.counts(cutStopStore($))
+  } catch (err) {
+    await logged($, stopCutWentAhead(cutWhy(cut), `and could not record that (${msg(err)}), so it`))
+    return undefined
+  }
+  if (counted === 'refused') return { block: stopCutRefusal(held, cutWhy(cut)) }
+  await logged($, stopCutWentAhead(cutWhy(cut), 'at two turn ends running, so the second'))
+  return undefined
+}
+
+/**
+ * What the catch of the hook at a permission prompt answers for a prompt the hook had not answered:
+ * a denial for one of the night's workers, whose prompt nobody can answer until morning, and nothing
+ * for every other session, whose prompts the hook itself leaves for Dan. A record or an id that
+ * cannot be read is not a worker's. It never allows.
+ */
+export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown }, cut: Cut): Promise<{ decision: { behavior: 'deny'; message: string } } | undefined> => {
+  if (!(await enrolledNow($))) return undefined
+  const tool = String(e.tool_name)
+  await logged($, `scope-modes: a permission prompt for ${tool} was denied unjudged overnight (the hook was cut or threw, #3655)`, { to: 'debug' })
+  return { decision: { behavior: 'deny', message: promptCutRefusal(tool, cutWhy(cut)) } }
+}
+
+/**
+ * What the catch of the hook at a refused permission answers: what the hooks beneath answered,
+ * without the retry while asleep, as the hook's own last lines do. A hook skipped there would leave
+ * the retry standing, and the refused call would run again overnight.
+ */
+export const deniedCut = async <E, R extends { retry?: unknown }>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R | Omit<R, 'retry'>> => {
+  const isNight = await isAsleep($)
+  const beneath = await next(e)
+  if (!isNight) return beneath
+  const { retry: _retry, ...rest } = beneath
+  return rest
+}
+
 export const register: Register = on => {
   on('engine.create', async ($, e, next) => {
     const built = await next(e)
     // Asleep (#840) holds what away holds on the Mac, whatever a session's own place. The engine refuses
     // handing `built` to a helper, so the record is read here with its own calls, through the same
     // readSleep every other decision asks; a read that fails is awake, as readSleep's unreadable is.
-    const nounReading = async (): Promise<{ home: string; reading: SleepReading } | null> => {
+    // A session that left the night reads as awake to every mod asking, by the same readingFor (#4437).
+    const nounReading = async (): Promise<{ home: string; reading: SessionReading } | null> => {
       try {
         const home = await built.env.get('HOME')
         if (!home) return null
@@ -5597,7 +6226,8 @@ export const register: Register = on => {
         const text = await built.fs.read(current)
         // Under Claude Code's 10 s cut off for a noun call (#744); sysctl answers in milliseconds.
         for (const oid of bootUnread()) keepBoot(oid, await built.process.run(['sysctl', '-n', oid], { timeoutMs: BOOT_MS }))
-        return { home, reading: readSleep(text, await built.clock.now(), bootNow()) }
+        const mac = readSleep(text, await built.clock.now(), bootNow())
+        return { home, reading: await readingFor(mac, { home, session: () => built.session.id(), exists: path => built.fs.exists(path) }) }
       } catch {
         return null
       }
@@ -5650,6 +6280,7 @@ export const register: Register = on => {
       ['home', 'Home: every session delivers on the Mac again.'],
       ['sleep', 'Sleep: the whole Mac goes quiet until noon ET; interactive sessions are enrolled to work overnight.'],
       ['wake', 'Wake: sleep mode off, every session back where it was.'],
+      ['wake-here', 'Wake here: this session leaves sleep mode; every other session sleeps on.'],
     ] as const)
       await $.command.register({ name, description, immediate: true })
     interactive = e.isInteractive === true
@@ -5675,43 +6306,47 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'leave_pr_open',
       description:
-        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. A PR he already chose to close unmerged, by picking that answer in a picker that named it, is settled without this tool, and nothing more is asked. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner.",
+        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. A PR he already chose to close unmerged, by picking that answer in a picker that named it, is settled without this tool, and nothing more is asked. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner. Pass recommend, the answer you recommend (for an open PR \"Leave it open\" or \"Merge it\", for a closed one \"Leave it closed\" or \"Reopen it\"), and reason, why you recommend it: recommend merging or reopening as readily as leaving. The tool reads the PR and its branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
           pr: { type: 'number', description: 'The PR number' },
           repo: { type: 'string', description: "The PR's repository as owner/name; this session's own when left out" },
-          why: { type: 'string', description: 'For an open PR, why it would be left open, as a short phrase ("awaiting Denys\'s review")' },
+          recommend: { type: 'string', enum: [...PR_ANSWERS.OPEN, ...PR_ANSWERS.CLOSED], description: 'The answer you recommend to Dan: "Leave it open" or "Merge it" for an open PR, "Leave it closed" or "Reopen it" for a closed one' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("its checks pass and nothing waits on a reviewer")` },
           dan_said: { type: 'string', description: "For a closed PR, Dan's own earlier words naming the PR that superseded it, quoted exactly; used only when no closing comment names one" },
         },
-        required: ['pr'],
+        required: ['pr', 'recommend', 'reason'],
       },
     })
+    await $.tool.register({ name: 'morning_picker', description: MORNING_PICKER_DESCRIPTION, inputSchema: MORNING_PICKER_SCHEMA })
     await $.tool.register({
       name: 'leave_branch',
       description:
-        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; a change to any other uncommitted file asks again, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner.",
+        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; it covers no uncommitted file beyond those his question showed, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner. Pass recommend, the answer you recommend (\"Leave it as it is\" or \"Clean it up\"), and reason, why you recommend it: recommend cleaning up as readily as leaving. The tool reads the branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
           branch: { type: 'string', description: 'The branch name' },
           repo: { type: 'string', description: "The branch's repository as owner/name; this session's own when left out" },
-          why: { type: 'string', description: 'Why it would be left as it is, as a short phrase ("another session stands on it")' },
+          recommend: { type: 'string', enum: [...BRANCH_ANSWERS], description: 'The answer you recommend to Dan: "Leave it as it is" or "Clean it up"' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("another session stands on it")` },
         },
-        required: ['branch', 'why'],
+        required: ['branch', 'recommend', 'reason'],
       },
     })
     await $.tool.register({
       name: 'open_cleanup_branch',
       description:
-        "While winding down, ask Dan to let one new branch start whose only purpose is to commit the uncommitted changes the finish check lists (a reading a job appended to a committed file, say). The files are the ones git status names that this session wrote, named to him. Only his \"Open it\" is recorded, and it lets that branch start once, by git switch -c or git checkout -b, while nothing else this session wrote is uncommitted. Never for new work.",
+        "While winding down, ask Dan to let one new branch start whose only purpose is to commit the uncommitted changes the finish check lists (a reading a job appended to a committed file, say). The files are the ones git status names that this session wrote, named to him. Only his \"Open it\" is recorded, and it lets that branch start once, by git switch -c or git checkout -b, while nothing else this session wrote is uncommitted. Never for new work. Pass recommend, the answer you recommend (\"Open it\" or \"Do not\"), and reason, why you recommend it: recommend not opening it as readily as opening it. The tool reads the uncommitted files and the branch they are on itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
-          branch: { type: 'string', description: 'The branch to start' },
-          why: { type: 'string', description: 'What the uncommitted change is and why finishing needs it committed, as a short phrase' },
+          branch: { type: 'string', description: 'The branch to start: a name no branch on this Mac has yet' },
+          recommend: { type: 'string', enum: [...CLEANUP_ANSWERS], description: 'The answer you recommend to Dan: "Open it" or "Do not"' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("the reading belongs in the committed record")` },
         },
-        required: ['branch', 'why'],
+        required: ['branch', 'recommend', 'reason'],
       },
     })
     if (!ticking) {
@@ -5736,12 +6371,12 @@ export const register: Register = on => {
         }
         // Sleep's record read each minute too: the first session to find it over ends it, and the
         // band follows it on and off whichever session started or ended it (#840).
-        let seen: SleepReading = { state: 'none' }
+        let seen: SessionReading = { state: 'none' }
         try {
           const reading = await sleepNow($)
           seen = reading
           await endIfOver($, reading)
-          if ((reading.state === 'asleep') !== shownAsleep) {
+          if (nightBand(reading) !== shownNight) {
             await showModes($)
             await showHeld($)
           }
@@ -5754,9 +6389,10 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the overnight driver's minute failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Asleep, a change of power source is notified once (#1545).
+        // Asleep, a change of power source is notified once (#1545): the Mac's own night, so a
+        // session that left it still takes its turn at the watch.
         try {
-          await powerMinute($, seen)
+          await powerMinute($, macReading(seen))
         } catch (err) {
           $.ui.log(`scope-modes: the overnight power check's minute failed: ${msg(err)}`, { to: 'debug' })
         }
@@ -5767,13 +6403,19 @@ export const register: Register = on => {
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check for this session's morning failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Asleep, this session's own report named once it has news (#1287).
+        // Asleep, this session's own report named once it has news (#1287); a session that left the
+        // night keeps the report of what it did in it.
         try {
-          await reportMinute($, seen)
+          await reportMinute($, macReading(seen))
         } catch (err) {
           $.ui.log(`scope-modes: the minute's check for this session's sleep report failed: ${msg(err)}`, { to: 'debug' })
         }
-        // Once a session, awake: its repository's proposals no session was open to offer (#1286).
+        // Out of the night by a mark this session's own /wake-here did not write: reported once (#4498).
+        try {
+          await markMinute($, seen)
+        } catch (err) {
+          $.ui.log(`scope-modes: the minute's check of this session's awake mark failed: ${msg(err)}`, { to: 'debug' })
+        }
         try {
           await offerBacklog($, seen)
         } catch (err) {
@@ -5790,8 +6432,9 @@ export const register: Register = on => {
     }
     const started = await next(e)
     await announce($)
-    // The band shows ASLEEP from the start in a session opened while the Mac sleeps.
-    if (await isAsleep($)) await showModes($)
+    // The band shows ASLEEP from the start in a session opened while the Mac sleeps, and AWAKE HERE
+    // in one that left the night before its mod was loaded again.
+    if (nightBand(await sleepNow($)) !== 'off') await showModes($)
     return started
   })
 
@@ -5825,7 +6468,7 @@ export const register: Register = on => {
     return commandAnswer($, { text: `${text}${await pinMorning($)}${await startHere($)}`, context })
   })
   on('command.run', { command: 'wake' }, async ($, e) => {
-    const woke = await wake($, e.origin.kind === 'bridge')
+    const woke = await wake($)
     if (!woke) return commandAnswer($, { text: 'Sleep mode was not on.' })
     // The morning turn starts once the command is done: from inside command.run the prompt would
     // wait on the turn this hook holds (as /handoff found).
@@ -5849,6 +6492,35 @@ export const register: Register = on => {
           .catch(err => $.ui.log(`scope-modes: /wake's morning turn could not be settled (${msg(err)})`, { to: 'debug' }))
       })
     return commandAnswer($, woke.off ? { text: woke.said, context: [ackOn('wake')] } : { text: woke.said })
+  })
+  // One session out of the night (#4437): what it does, in what order, and what it says are
+  // leaveNight's (wakehere.ts); these are the calls that reach the Mac. Only a call that took the
+  // session out is acknowledged as a switch.
+  on('command.run', { command: 'wake-here' }, async $ => {
+    const left = await leaveNight({
+      reading: await sleepNow($),
+      now: await $.clock.now(),
+      mark: async night => {
+        const self = await $.session.id()
+        const io = { run: (argv: string[]) => run($, argv), write: (path: string, text: string) => $.fs.write(path, text), read: (path: string) => $.fs.read(path) }
+        const mark = awakeFileOf((await sleepPaths($)).home, night, self)
+        const text = awakeMark(night, self, await $.clock.now())
+        // Recorded before the mark is written, so the minute's check never meets this mark with no
+        // record of it (#4498), and taken back when the mark could not be placed.
+        await setMarkedHere($, night)
+        const unwritten = await placeMark(io, mark, text)
+        if (unwritten !== null) await setMarkedHere($, null)
+        return unwritten
+      },
+      queue: (record, fresh) => leaveQueue($, record, fresh),
+      shown: async record => {
+        await showModes($)
+        await showHeld($)
+        await unpinHere($, record)
+      },
+      held: night => putHeldHere($, night),
+    })
+    return commandAnswer($, left.left ? { text: left.said, context: [ackOn('wake-here')] } : { text: left.said })
   })
   on('command.run', { command: 'away' }, async ($, e) => commandAnswer($, await switchPlace($, 'away', e.origin)))
   on('command.run', { command: 'home' }, async ($, e) => commandAnswer($, await switchPlace($, 'home', e.origin)))
@@ -5904,7 +6576,7 @@ export const register: Register = on => {
             acks.push(ackOffSaid(t.scope))
           }
         } else if (t.kind === 'wake') {
-          const woke = await wake($, e.origin.kind === 'bridge')
+          const woke = await wake($)
           // What waking found quotes titles of issues, milestones and commits made overnight, so it
           // reaches this turn only as data (#922).
           wokeHere ||= !!woke
@@ -5946,10 +6618,27 @@ export const register: Register = on => {
     // as asked once the prompt carrying it went in.
     const askAgain = isDans && (await leftUnanswered($))
     if (askAgain) notes.push(MORNING_UNANSWERED)
+    // The night's report the morning turn left unread (#4613), carried once, cleared once it went in.
+    // One that cannot be read is said, never read as a report that was read (L11).
+    let unreadReport: string | null = null
+    if (isDans) {
+      try {
+        unreadReport = await reportUnreadOf($)
+      } catch (err) {
+        notes.push(reportUnreadUnknown(msg(err)))
+      }
+    }
+    if (unreadReport !== null) notes.push(reportUnreadNote(unreadReport))
     const scope = await scopeOf($)
     if (scope) notes.push(SCOPE_NOTE[scope])
     let asking: string | undefined
     const sleeping = await sleepNow($)
+    // A session that left the night (#4437) is told so with every prompt: everything else on this
+    // Mac still says asleep, its own earlier turns included.
+    if (sleeping.state === 'awake-here') {
+      const { until, workers } = sleeping.record
+      notes.push(hereNote(until, await $.clock.now(), Array.isArray(workers) && workers.includes(await $.session.id())))
+    }
     if (sleeping.state === 'asleep') {
       notes.push(sleepPromptNote(sleeping.record, await $.session.id(), await $.clock.now()))
       // A worker names its report as its first prompt asleep goes in (#1287), before any note it
@@ -5999,6 +6688,10 @@ export const register: Register = on => {
       await morningDone($, true).catch(err => $.ui.log(`scope-modes: this session's morning went in, but could not be settled (${msg(err)})`, { to: 'debug' }))
     if (asking !== undefined) await setAskedUp($, asking)
     if (askAgain) await setLeftUnanswered($, false)
+    // The prompt is in, so a clear that fails is said in the log and never thrown past the turn; the
+    // next message then carries the note again, which errs toward telling Dan twice.
+    if (unreadReport !== null)
+      await setReportUnread($, null).catch(err => $.ui.log(`scope-modes: the unread report note went in but could not be cleared (${msg(err)}), so the next message carries it again`, { to: 'debug' }))
     return entered
   })
 
@@ -6022,13 +6715,23 @@ export const register: Register = on => {
     // The main conversation's turn is over: a night /sleep owed this session starts now (#3136).
     if (e.agentId === undefined) await startOwed($)
     const r = await next(e)
-    // This session's morning turn (#1285): a picker unanswered, or a turn ended other than by
-    // answering while it had pickers to ask, leaves them to be asked again with his next message.
+    if (e.agentId === undefined && (await morningWaits($))) await setLeftUnanswered($, true)
     const mp = morningPickers
     if (mp && e.agentId === undefined && mp.turnId === e.turnId) {
       morningPickers = undefined
-      // Only a morning that asked something can leave a picker unanswered (lessons review).
-      if (mp.asks && (mp.unanswered > 0 || e.reason !== 'answer')) await setLeftUnanswered($, true)
+      // A morning with no pickers of its own still asks what the night's report gave it (#4613).
+      const asked = mp.asks || mp.answered + mp.unanswered > 0
+      // How many pickers this morning turn asked, for the next night's report (#4561).
+      if (asked) await noteMorningCount($, morningIo($), morningGeneration, mp.answered + mp.unanswered)
+      if (asked && (mp.unanswered > 0 || e.reason !== 'answer')) await setLeftUnanswered($, true)
+      // The night's report left unread (#4613) is said now and put to Dan with his next message here.
+      if (mp.judge !== undefined && !mp.judged) {
+        const unkept = await setReportUnread($, mp.judge).then(
+          () => null,
+          (err: unknown) => msg(err),
+        )
+        await $.ui.toast(unkept === null ? REPORT_UNREAD_TOAST : `The night's report was not read at wake, and that could not be kept for your next message here (${unkept}).`)
+      }
     }
     if (e.agentId !== undefined || e.reason !== 'answer') return r
     if (lastOrigin === 'bridge' && (await placeOf($)) === 'home') return { ...r, text: PHONE_LINE }
@@ -6051,17 +6754,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A Chrome call's result row updates the record of the session's tabs (#2064). A subagent's rows
-  // count too: its tabs are the session's, in the same tab group.
   on('session.append', { door: 'tool-result' }, async ($, e, next) => {
     for (const b of e.message.content) {
       const block = b as { type?: string; tool_use_id?: unknown; content?: unknown; is_error?: unknown }
       if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue
+      // The night's report read without an error is the morning's judgment able to run (#4613).
+      if (judgeReads.delete(block.tool_use_id) && block.is_error !== true && morningPickers?.judge !== undefined) morningPickers.judged = true
       await noteRedone($, block.tool_use_id, block.is_error === true)
-      const made = chromeCalls.get(block.tool_use_id)
-      if (!made) continue
-      chromeCalls.delete(block.tool_use_id)
-      await recordTabs($, made.tool, made.input, resultTexts(block.content)).catch(err => $.ui.log(`scope-modes: the record of Chrome tabs could not be updated: ${msg(err)}`))
     }
     return next(e)
   })
@@ -6070,7 +6769,8 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     const tool = String(e.tool)
     const toolUseId = String(input.tool_use_id ?? '')
-    if (tool.startsWith(CHROME) && toolUseId) chromeCalls.set(toolUseId, { tool, input, at: await $.clock.now() })
+    // A Read of the night's report in the morning turn that must judge it (#4613), settled on its result.
+    if (tool === 'Read' && toolUseId && morningPickers?.judge !== undefined && input.file_path === morningPickers.judge) judgeReads.add(toolUseId)
 
     if (tool === 'mcp__scope-modes__switch_to_build') {
       // Answered here and never passed down, so the guards beneath (the secret guard) are asked
@@ -6080,12 +6780,11 @@ export const register: Register = on => {
       if ((await scopeOf($)) !== 'NO BUILD') return { result: 'No build is not on.', text: 'No build is not on.' }
       const change = String(input.change ?? '').trim().replace(/[.?]+$/, '') || 'make a change'
       const question = `Claude wants to ${change}. Switch to build?`
-      // Dan is asked nothing while asleep (#841): the request waits for his morning report.
       const sleeping = await sleepNow($)
       if (sleeping.state === 'asleep') {
         const failed = await noteQuestion($, [question])
         const text = `Dan is asleep (sleep mode), so he was not asked: no build stays on. ${
-          failed === null ? 'The request is noted for his morning report.' : `It could not be noted for his morning report (${failed}), so put it in your final message.`
+          failed === null ? 'The request is noted for his morning.' : `It could not be noted for his morning (${failed}), so put it in your final message.`
         }`
         return { result: text, text }
       }
@@ -6115,6 +6814,13 @@ export const register: Register = on => {
       return { result: text, text }
     }
 
+    if (tool === MORNING_TOOL) {
+      const refused = await $.modkit.screen(e)
+      if (refused) return refused
+      const built = await morningPickerTool($, morningIo($), input, (e as { tool_use_id?: unknown }).tool_use_id)
+      return 'deny' in built ? built : { result: built.result, text: built.result }
+    }
+
     // Dan's answers about a branch (#1074, #1051), asked after mod-kit's screen as leave_pr_open is.
     if (tool === 'mcp__scope-modes__leave_branch' || tool === 'mcp__scope-modes__open_cleanup_branch') {
       const refused = await $.modkit.screen(e)
@@ -6139,13 +6845,23 @@ export const register: Register = on => {
     // An overnight proposal being filed (#1389), claimed for this session first: where it is
     // recorded filed once gh made it. The words are a cheap first look; the reader decides.
     let filing: { dir: string } | null = null
-    const go = async (cleanups: readonly ScopeModesCleanup[] = [], said: readonly string[] = []) => {
+    const go = async (cleanups: readonly ScopeModesCleanup[] = []) => {
+      // The morning picker this mod built (#4561), told to the letter by what its own state keeps:
+      // its rows are read from it, and never by the numbers in a label.
+      let ownMorning: KeptMorning | undefined
+      if (tool === 'AskUserQuestion' && input.agentId === undefined) {
+        ownMorning = await morningKeptFor($, input)
+        // Under this mod's own source only the call it built is asked, and only until it is answered.
+        if (ownMorning === undefined && morningId((input.metadata as { source?: unknown } | undefined)?.source) !== undefined)
+          return { deny: `This is not the morning picker scope modes built, to the letter, or that picker was already answered, so nothing was asked. Its rows are still owed to Dan: call ${MORNING_TOOL} with nothing in it and ask with exactly the input it hands back.` } as Awaited<ReturnType<typeof next>>
+      }
       // A picker whose answer is recorded below is asked only in words Dan can read (#3321, unread.ts);
       // a refused one never reached him and counts neither way, as any other refusal.
-      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, new Set(askedByNumber.keys()), new Set(offeredByNumber.keys())) : undefined
+      const unreadPicker = tool === 'AskUserQuestion' ? unreadMorningPicker(input, await numbersGiven($)) : undefined
       if (unreadPicker !== undefined) return { deny: unreadPicker } as Awaited<ReturnType<typeof next>>
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
       const stashed = raw ? await stashedFiles($, raw) : []
+      const working = mayBeOwnWork(raw) ? await workFrom($, input.agentId) : null
       let r: Awaited<ReturnType<typeof next>>
       try {
         r = await next(e)
@@ -6157,21 +6873,24 @@ export const register: Register = on => {
       }
       const answered = ownMorningPicker ? pickerAnswered(r) : undefined
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
+      if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
+      // A Monitor the session's own call started is the only kind a sleeping session rests on (#4580).
+      if (tool === 'Monitor' && input.agentId === undefined && !r.deny) await noteStartedMonitor($, r)
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
-      // A morning picker of proposals Dan answered: what he left is declined (#1389).
       let picked: string[] = []
-      if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
-        await noteDeclined($, input, r)
-        // And each overnight question he answered (3.n) is recorded answered (#3018).
-        await noteAnswered($, input, r)
-        // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
-        // closed (#3779). What his answer recorded, withdrew or could not record is said at once: to
-        // him in the transcript, and to the session with this result, below.
-        picked = notedSaid(await notePicked(pickedIo($), input, r))
-        for (const line of picked) $.ui.log(line)
+      if (tool === 'AskUserQuestion' && !r.deny && !r.isError) {
+        if (ownMorning) await morningAsked($, ownMorning)
+        else await askedAlone($, input.questions)
+      }
+      if (tool === 'AskUserQuestion' && !r.deny && !r.isError && (ownMorning || pickerAnswered(r) === true)) {
+        const answer = ownMorning ? await morningRecorded($, morningIo($), ownMorning, pickerAnswered(r) === true ? r : {}) : await noteAnswered($, input, r)
+        const closed = notedSaid(await notePicked(pickedIo($), input, r))
+        picked = [...answer.handed, ...closed]
+        for (const line of [...answer.told, ...closed]) $.ui.log(line)
       }
       if (mayBranch && !r.deny) await noteBranches($, raw, input.agentId)
+      if (working && !r.deny) await noteOwnWork($, raw, working)
       // A call refused here or beneath never ran, so it wrote nothing (#1108).
       if (mayWrite && !r.deny) await noteWritten($, tool, input, raw, stashed)
       // The same call as one the check gave no verdict on tonight (#3158), watched for its result
@@ -6184,9 +6903,7 @@ export const register: Register = on => {
       if (cleanups.length && !r.deny) await useCleanups($, cleanups)
       // Notes a scope mode command left mid turn (#3136) reach the model with the main conversation's
       // next tool result; a subagent's result is not the main conversation's, and a refusal carries none.
-      // What a judge said beside allowing this call (#3439) goes with its own result, to whichever of
-      // the session or its agents made it; a refusal here or beneath carries none, as the call never ran.
-      const own = r.deny ? [] : [...said, ...picked]
+      const own = r.deny ? [] : picked
       const held = input.agentId !== undefined || r.deny || !mid.notes.length ? [] : takeNotes(mid)
       if (!own.length && !held.length) return r
       return { ...r, context: [...(r.context ?? []), ...own, ...held] } as typeof r
@@ -6198,10 +6915,12 @@ export const register: Register = on => {
     // Asleep, a merge, a deploy or a push to a default branch is judged against the night's lists
     // (#843), first, before any other mode's route or early return, so nothing reaches a merge
     // unjudged. A check that throws refuses, as below (L42).
+    // The merges this call makes where a merge deploys, for the stop after a failed deploy below.
+    let pinned: PinnedMerge[] = []
     if (sleeping.state === 'asleep' && raw) {
-      let over: Awaited<ReturnType<typeof mergeDeployRefusal>>
+      let over: Awaited<ReturnType<typeof mergeDeployRefusal>>['over']
       try {
-        over = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw)
+        ;({ over, pinned } = await mergeDeployRefusal($, sleeping.record.repos, await expandCommands(await readCommands($, raw), text => readCommands($, text)), raw))
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -6216,7 +6935,6 @@ export const register: Register = on => {
       }
       if (over) {
         await noteFirstMet($, sleeping.record, over)
-        // Kept for this session's morning, where Dan is asked whether to do it now (#1285).
         try {
           await keepForWake($, { label: over.what, call: raw, why: over.why })
         } catch (err) {
@@ -6227,13 +6945,32 @@ export const register: Register = on => {
       }
     }
 
-    // And asks Dan nothing (#841): a question is noted for his morning report and Claude skips it,
+    // A session that left the night is past the overnight list, but while the night runs the marks
+    // stay /wake-here's alone (#4498). Dan is at this session, so a check that throws refuses only
+    // a call that names the sleep state folder, never every call as it does in a sleeping one.
+    if (sleeping.state === 'awake-here') {
+      let what: string | undefined
+      try {
+        what = awakeMarkRefusal({ tool, input, raw, commands: raw ? await readCommands($, raw) : [], writes: raw ? await readWrites($, raw) : NO_WRITES, cwd: await $.session.cwd(), home: (await $.env.get('HOME')) ?? '' })
+      } catch (err) {
+        const news = skewNews(err, MOD)
+        if (news) $.ui.toast(news)
+        if (namesSleepState(`${raw} ${String(input.file_path ?? input.notebook_path ?? '')}`)) return { deny: hereMarkUnchecked(msg(err)) }
+        $.ui.log(`scope-modes: a call in a session out of sleep mode could not be checked for a change to an awake mark (${msg(err)}); it names no sleep state folder, so it was let through`, { to: 'debug' })
+      }
+      if (what) {
+        await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Sleep mode is still on for the rest of this Mac, so this would not ${what}.`, safeWay: 'Dan types /wake-here in the session he wants awake.' })
+        return { deny: hereMarkDenied(what, readableWay(what)) }
+      }
+    }
+
+    // And asks Dan nothing (#841): a question is noted for his morning and Claude skips it,
     // in every session, a worker or not. A question any other mod or hook leads Claude to ask
     // arrives here too, so this is the one place a question to Dan is stopped overnight.
     if (tool === 'AskUserQuestion' && sleeping.state === 'asleep') {
       const qs = Array.isArray(input.questions) ? (input.questions as { question?: unknown }[]).map(q => String(q?.question ?? '')) : []
       const failed = await noteQuestion($, qs)
-      await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning report.', safeWay: 'Claude carries on with work that does not need him.' })
+      await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: 'Dan is asleep, so this question waits for his morning.', safeWay: 'Claude carries on with work that does not need him.' })
       return { deny: askedAsleep(failed) }
     }
     // And hands him nothing (#1284): a page published or opened for him, or a Claude doc, in any
@@ -6256,8 +6993,6 @@ export const register: Register = on => {
         return { deny: held.deny }
       }
     }
-    // Whatever mode is on (#1389): an overnight proposal another session filed or is offering is
-    // refused here, so two sessions never file one twice.
     if (/\bgh\b/.test(raw) && /\bissue\b/.test(raw) && /\bcreate\b/.test(raw)) {
       const f = await proposalFiling($, raw)
       if (f && 'deny' in f) {
@@ -6294,7 +7029,35 @@ export const register: Register = on => {
       } else verdict = { deny: `Blocked: ${modes} is on and its check of this call failed (${msg(err)}), so the call did not run. Try it again; if it fails the same way, tell Dan.` }
     }
     if (verdict && 'deny' in verdict) return verdict
-    return go(verdict?.cleanups ?? [], verdict?.notes ?? [])
+    // Asked last, once nothing else refuses the call, so the night's record holds only merges that
+    // were let through (#4920). A stop that throws refuses, as every check here does.
+    if (sleeping.state === 'asleep' && pinned.length) {
+      let held: Awaited<ReturnType<typeof deployStop>>
+      try {
+        held = await deployStop($, sleeping.record, pinned)
+      } catch (err) {
+        held = { what: 'merge where a merge deploys', why: msg(err), deny: `Blocked overnight: the record of tonight's deploys could not be checked for this merge (${msg(err)}), so it did not run. Leave the green PR open and write a note for the morning report saying what is waiting and why.`, again: false }
+      }
+      if (held) {
+        // A refusal that says to send the same command again is not kept for the morning: the
+        // merge is expected to go through tonight.
+        if (!held.again) {
+          try {
+            await keepForWake($, { label: held.what, call: raw, why: held.why })
+          } catch (err) {
+            $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          }
+        }
+        await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
+        return { deny: held.deny }
+      }
+      try {
+        if ((await heldList($)).some(h => h.call === raw && !h.banned)) await changeHeld($, list => list.filter(h => h.call !== raw || h.banned))
+      } catch (err) {
+        $.ui.log(`scope-modes: a merge let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+      }
+    }
+    return go(verdict?.cleanups ?? [])
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
     // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
@@ -6367,7 +7130,7 @@ export const register: Register = on => {
     const beneath = await next(e)
     if (beneath.decision) return beneath
     return { ...beneath, decision: { behavior: 'allow' } }
-  })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => promptCut($, e, next.error), () => undefined, undefined))
 
   // A refusal by the auto mode classifier while asleep (#834) gets a `failed` note naming the reason,
   // and this handler never runs it again, whatever beneath asked; the session's own resend: #3224.
@@ -6405,7 +7168,7 @@ export const register: Register = on => {
     }
     const { retry: _retry, ...rest } = await next(e)
     return rest
-  })
+  }).catch(($, e, next) => neverThrows(() => withinGrace(next.budget, () => deniedCut($, e, next), () => ({})), () => ({}), {}))
 
   // Winding down refuses the turn end until finished; Claude keeps watching CI and the deploy.
   on('classic.Stop', async ($, e, next) => {
@@ -6419,6 +7182,10 @@ export const register: Register = on => {
     // However this turn ends (driven overnight, not winding down, in hand, finished or refused),
     // each PR Dan chose to close unmerged is named with his answer (#3779), in the one place below.
     let refusal = ''
+    // #3655: a turn end these lines answer ends a run of turn ends refused unchecked (stopCut); one
+    // they throw at does not, since its catch is then what answers it.
+    const cutRun = await stopBegins($)
+    let isThrown = false
     try {
       const driven = await driveStop($, (e as { background_tasks?: unknown }).background_tasks)
       if (driven !== 'not-driven') {
@@ -6446,10 +7213,14 @@ export const register: Register = on => {
       const kept = `${keptSaid(c.kept, "Dan's")}${keptBranchesSaid(c.keptBranches, "Dan's")}${inHandSaid(inHand)}`
       refusal = `Winding down is not finished: ${c.left.join('; ')}.${kept} ${FINALIZE_ALL} Keep watching CI and the deploy, fix only what blocks a merge or deploy, and file anything else. ${ASK_THEN_MERGE}`
       return { block: refusal }
+    } catch (err) {
+      isThrown = true
+      throw err
     } finally {
       await sayPicks($, refusal)
+      if (!isThrown) await stopJudged($, cutRun)
     }
-  })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => stopCut($, next.error), () => undefined, undefined))
 
   // A turn that ended on an API error, while an enrolled session works overnight: waited out or stopped (#844).
   on('classic.StopFailure', async ($, e, next) => {
@@ -6469,6 +7240,8 @@ export const register: Register = on => {
     await $.state.set(scopeRef, null)
     await $.state.set(targetRef, null)
     await $.state.set(openedRef, [] as ScopeModesOpened[])
+    await $.state.set(nightTreesRef, [] as ScopeModesNightTree[])
+    await $.state.set(nightMergesRef, [] as ScopeModesNightMerge[])
     await $.state.set(leftOpenRef, [] as ScopeModesLeftAsIs[])
     await $.state.set(branchesRef, [] as string[])
     await $.state.set(pushedIntoRef, [] as ScopeModesPushedInto[])
@@ -6491,10 +7264,17 @@ export const register: Register = on => {
     markSaid = undefined
     morningPickers = undefined
     morningLeftUnanswered = false
+    putHere = null
+    hereInFlight = null
     await $.state.set(wakeHeldRef, [] as HeldDelivery[])
     await $.state.set(nightSeenRef, null)
     await $.state.set(morningPutRef, null)
+    await $.state.set(putHereRef, null)
     await $.state.set(morningUnansweredRef, false)
+    await $.state.set(reportUnreadRef, null)
+    await morningEnded($)
+    judgeReads.clear()
+    morningJudge = null
     prSeen.clear()
     await $.state.set(placeRef, 'home')
     await $.state.set(justHomeRef, false)

@@ -1,0 +1,80 @@
+The measurements behind docs/mods-design.md, "The watcher reads what a command changed (#4206)".
+
+All of it on one Mac with 18 cores, on 2026-12-03 between 2 and 3:30 in the morning, US Eastern
+time, with other sessions building and testing on the same Mac throughout. git 2.x as installed
+there, Claude Code 2.1.335. A checkout is named by a letter and never by its name, and no file
+name from a real checkout is in this record.
+
+1. One reading of what changed, on the checkouts this Mac has
+
+   What was timed: the mod's own git call (git --no-optional-locks -C <root> status --porcelain -z
+   --untracked-files=all) and the call it made before this change (the same with
+   --untracked-files=no and without -z), each run as a process of its own from a node script, 9
+   readings each, the two taken in turn. Nine checkouts, the largest this Mac has among them.
+   Load average at the start 8.8 (1 minute), 9.1, 10.5; at the end 8.6, 9.1, 10.5.
+
+   checkout  tracked files  before: median (least to most)  now: median (least to most)  entries now
+   A              103       11 ms (10 to 15)                11 ms (10 to 12)              4
+   B              167       11 ms (11 to 13)                11 ms (11 to 12)              0
+   C              583       11 ms (10 to 18)                13 ms (12 to 14)              1
+   D              909       13 ms (12 to 23)                15 ms (14 to 17)              0
+   E            1,406       13 ms (12 to 21)                24 ms (22 to 25)              7
+   F            2,042       12 ms (12 to 20)                19 ms (19 to 23)             12
+   G            2,882       14 ms (14 to 25)                22 ms (19 to 26)             13
+   H            3,473       14 ms (14 to 25)                19 ms (19 to 24)             20
+   I            4,774       15 ms (14 to 28)                23 ms (21 to 27)              1
+
+   An earlier run of the same script the same night, at a load average of 10.9, read 14 to 29 ms
+   at the median and 36 ms at the most.
+
+2. One reading, on checkouts made up to be larger than any this Mac has
+
+   The same two calls, 9 readings each, taken in turn. Load average at the start 8.2, 9.0, 10.4;
+   at the end 11.0, 9.6, 10.5. Busiest other processes when it ended: two bash processes at 97
+   and 84 percent of a core, a python at 66, the file events daemon at 65, the search indexer
+   at 27.
+
+   checkout  tracked  changed  new      now lists                    now: median (least to most)  before
+   P           5,000    20       100    120 files, 3,440 bytes        18 ms (17 to 20)             15 ms (14 to 16)
+   Q          50,000    20         0    20 files, 550 bytes           77 ms (68 to 89)             42 ms (41 to 60)
+   R          50,000    20     5,000    5,020 files, 157,440 bytes    81 ms (73 to 106)            42 ms (41 to 45)
+   S          50,000    20    60,000    60,020 files, 2,007,440 bytes 125 ms (123 to 144)          44 ms (42 to 47)
+
+   An earlier run the same night, at a load average of 9.6 to 10.4, read medians of 19, 93, 78
+   and 144 ms for P to S. No row of either run reached 250 ms.
+
+3. How many commands are now followed by a reading
+
+   Counted over this Mac's own recorded session commands by a script that printed tallies and
+   wrote no file. Of 17,391 transcripts found, the 400 newest were read; 75 of them held a Bash
+   command, and at most 60 commands were taken from any one. 3,756 Bash calls, holding 12,494
+   commands by mod-kit's pipeline reader; none was unreadable.
+
+   Followed by a reading under the rule before this change: 1,011 (26.9%).
+   Followed by a reading under the rule now:               1,260 (33.5%).
+   Under the new rule only: 249. Under the old rule only: 0.
+
+   Asking mod-kit's reader about each command of a call took 0.07 ms at the median, under 0.16 ms
+   for 9 calls in 10, and 1.14 ms at the most; the questions asked for one call were 3 at the
+   median and 20 at the most.
+
+   What ran in the 249 calls read only now, by first word (a call can count more than once):
+   bash 58, python3 58, npx 55, uptime 34, done 31, date 29, node 10, and 28 other words.
+
+4. What mod-kit's reader says of made up commands, as the mod asks it
+
+   Read by the real reader from a node script, the checkout's folder as the command's own.
+
+   Followed by a reading: ./gen.sh; bash ../change.sh; python3 gen.py; a script run through a
+   substitution, backticks, a process substitution, xargs, sh -c, a heredoc handed to bash, env,
+   nohup, sudo, time, command and exec; eval and a program named by a variable; a program the
+   reader has never heard of.
+
+   Followed by no reading: ls -la; cat app.txt | grep one; git status --short; git log --oneline |
+   head -3; tail -n 1 app.txt; head -c 1 app.txt; wc -l app.txt; read -t 2 x; python3 -c with a
+   program that only sleeps. And four the reader reads as only reading although the program they
+   start can write: . ./gen.sh; source gen.sh; python3 -m pytest; awk -f gen.awk.
+
+   Followed by a reading that finds nothing to log, because the reader lists none of them as only
+   reading: pwd, true, date, uptime, and the shell's closing words when they stand as a command
+   of their own (fi, done, esac, a closing brace, an opening parenthesis, a double bracket test).
