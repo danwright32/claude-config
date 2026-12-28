@@ -1009,7 +1009,7 @@ open(p,'w').write(s)
 EOF
 bash -n hooks/test-uw.sh && bash hooks/test-uw.sh 2>&1 | tail -3
 CMD
-run_at() { run_raw "$(payload Bash "$(bash_input "$1")" "$2")"; } # run_at <command> <cwd>
+run_at() { run_raw "$(payload Bash "$(bash_input "$1")" "$2")"; }
 c="$(cat "$G9/row3823.txt")"
 run_at "${c//@D@/$G9/lw}" "$T"
 allowed "#2892 a python3 heredoc naming /usr/bin/true that edits a script, then runs it, is judged and passes"
