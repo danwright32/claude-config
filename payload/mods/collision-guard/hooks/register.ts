@@ -263,8 +263,11 @@ const recorder = async ($: EngineInterface, list: { open: Rec[]; mine: readonly 
   return async (path: string): Promise<boolean> => insideRoot(path, root) || (!isScratch(path, tmpdir) && (await inCheckout(path)))
 }
 
-const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]) =>
-  refuse($, toolUseId, `Couldn't read another session's record (${names.join(', ')}), so this was stopped.`, 'Delete the damaged file in ~/.claude/state/sessions, or ask Dan.')
+const isRecordFile = (name: string) => name.endsWith('.json')
+const unreadableRefusal = ($: EngineInterface, toolUseId: string, names: string[]) =>
+  names.every(isRecordFile)
+    ? refuse($, toolUseId, `Couldn't read another session's record (${names.join(', ')}), so this was stopped.`, 'Delete the damaged file in ~/.claude/state/sessions, or ask Dan.')
+    : refuse($, toolUseId, `Couldn't tell which other sessions are open, because the session registry could not read ${names.join(', ')}, so this was stopped.`, 'Try again, or ask Dan.')
 
 // What a call the guard let through notes as this session's edits once it has run: the registry as
 // it was judged against, and the paths. `strict` notes them only when the call ran without error
