@@ -36,7 +36,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAYLOAD="$(cd "$DIR/.." && pwd)"
-REPO_ROOT="$(cd "$PAYLOAD/.." && pwd)"
+REPO_ROOT="$(bash "$DIR/lib/checkout-root.sh" "$PAYLOAD" 2>/dev/null || true)"
 SPOOL_LIB="$DIR/lib/issue-spool.sh"
 
 pass=0
@@ -186,12 +186,22 @@ misses="$(grep -cE "$NOTE_EXPANSION_PAT" "$clean" 2>/dev/null || true)"
   && check "the expansion pattern matches every planted old form and none of the safe ones" ok \
   || check "the expansion pattern matches every planted old form and none of the safe ones" "matched $hits of 4 planted and $misses of 3 safe"
 
-# Every file that instructs an agent: CLAUDE.md, the review docs, README, DESIGN and the spool script
-# by name, then skills, agents and commands scanned whole so a new brief is covered the day it lands (L96).
 scan_files=()
-for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/hooks/review/"*.md "$REPO_ROOT/README.md" "$REPO_ROOT/DESIGN.md" "$SPOOL_LIB"; do
+for f in "$PAYLOAD/CLAUDE.md" "$PAYLOAD/hooks/review/"*.md "$SPOOL_LIB"; do
   [ -f "$f" ] && scan_files+=("$f")
 done
+if [ -z "$REPO_ROOT" ]; then
+  echo "SUITE-PART-UNMEASURED the note calls in the repository's README.md and DESIGN.md, because $PAYLOAD is not the payload of a claude-config checkout"
+else
+  for f in "$REPO_ROOT/README.md" "$REPO_ROOT/DESIGN.md"; do
+    if [ -r "$f" ] && [ -s "$f" ]; then
+      scan_files+=("$f")
+      check "the repository's ${f##*/} is read for note calls" ok
+    else
+      check "the repository's ${f##*/} is read for note calls" "$f is missing, empty or unreadable"
+    fi
+  done
+fi
 for d in "$PAYLOAD/skills" "$PAYLOAD/agents" "$PAYLOAD/commands"; do
   [ -d "$d" ] || continue
   # Read into a variable first, never through process substitution, whose child bash 3.2 never waits
