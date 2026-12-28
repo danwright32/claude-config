@@ -729,6 +729,16 @@ routed["decisions"]["rows"][0]["detail"] = ("the link goes to /reports/weekly, a
 rc, out = post_score(routed, "routed.json")
 check("a route of the app, a path inside the repository and a web address are posted as they are",
       rc == 0 and any(c["args"][:2] == ["pr", "comment"] for c in calls()), out)
+routed["decisions"]["rows"][0]["detail"] = ("the tab goes to %s/dashboard, the sign in comes back to /github/callback "
+                                            "and the owner's page is /root/settings." % HOME_ROOT)
+rc, out = post_score(routed, "routed.json")
+check("a route of the app whose first folder is home, github or root is posted as it is",
+      rc == 0 and any(c["args"][:2] == ["pr", "comment"] for c in calls()), out)
+rc, out = post_score(variant(build="%s/feed.xml" % HOME_ROOT), "dotted.json")
+check("a route there that holds a dot is not posted, since it cannot be told from a file on a disk",
+      rc == 2 and "nothing posted" in out and "cannot be told from a file" in out and calls() == [], out)
+check("and the refusal names the field and says to write the route as its whole web address",
+      "build holds" in out and "whole web address" in out, out)
 served = variant(build="http://127.0.0.1:5173/@fs/acct/%s/app/src/page.tsx" % ACCOUNT)
 rc, out = post_score(served, "served.json")
 check("control: a web address that holds some other folder is posted", rc == 0, out)
@@ -754,6 +764,8 @@ NOT_A_PLACE_ON_A_MAC = MEASURED_IN_REAL_SCORES + [
     "line-height 16px / 24px", "16px/24px",
     "and/or", "1/2 of the width", "</div> closes it", "@/components/ui/button", "**/*.tsx", "src%s/UserRow.tsx" % USERS_ROOT,
     "./out/f1.png", "../shared/tokens.css", "about ~5px off", "f(x)/2", "$HOME/out", "a ratio of 4:/3",
+    "%s/dashboard" % HOME_ROOT, "the tab goes to %s/dashboard." % HOME_ROOT, "%s/dashboard/settings" % HOME_ROOT,
+    "/github/callback", "(/github/callback/done)", "/root/settings", "/root",
 ]
 for text in NOT_A_PLACE_ON_A_MAC:
     got = sg.path_on_a_machine(text, **NOWHERE)
@@ -762,7 +774,16 @@ A_PLACE_ON_A_MAC = {
     "/Users/%s/app/docs/design/capacity.html" % ACCOUNT: "root of a disk",
     "the capture /private/tmp/claude-501/cap/capture.json is not JSON (line 1)": "root of a disk",
     "(/var/folders/ab/T/f1.png)": "root of a disk",
-    '"%s/runner/work/app/app/docs/design/x.html"' % HOME_ROOT: "root of a disk",
+    '"%s/runner/work/app/app/docs/design/x.html"' % HOME_ROOT: "cannot be told from a file",
+    "kept in %s/runner/work" % HOME_ROOT: "cannot be told from a file",
+    "%s/someone/.config/app" % HOME_ROOT: "cannot be told from a file",
+    "%s/feed.xml" % HOME_ROOT: "cannot be told from a file",
+    "/github/workspace/src": "cannot be told from a file",
+    "/github/home": "cannot be told from a file",
+    "/root/.ssh/config": "cannot be told from a file",
+    "/root/out/f1.png.": "cannot be told from a file",
+    "%s/list" % USERS_ROOT: "root of a disk",
+    "/private/reports": "root of a disk",
     "--design=/opt/app/x.html": "root of a disk",
     "wrote f1:/tmp/out/f1.png": "root of a disk",
     "/Volumes/Work/app/x.html": "root of a disk",
@@ -785,6 +806,12 @@ check("path_on_a_machine: a path under a folder no list names is one where it is
       got is not None and "root of a disk" in got and asked == ["/weird/place/x.html"], (got, asked))
 check("path_on_a_machine: and is none where it is not there, as a route of the app is not",
       sg.path_on_a_machine("(drawn from /weird/place/x.html).", **NOWHERE) is None)
+for there in ("%s/dashboard/settings" % HOME_ROOT, "%s/dashboard" % HOME_ROOT):
+    asked = []
+    got = sg.path_on_a_machine("the tab goes to %s/dashboard/settings." % HOME_ROOT, home=NOBODY,
+                               exists=lambda path: asked.append(path) or path == there)
+    check("path_on_a_machine: a route shaped path under home is a place on a disk where %s is on this Mac's disk" % there,
+          got is not None and "root of a disk" in got and there in asked, (got, asked))
 
 
 def unpostable(make):

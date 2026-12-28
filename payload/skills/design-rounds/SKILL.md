@@ -955,10 +955,19 @@ python3 ~/.claude/skills/design-rounds/score/design_score.py post <capture folde
 The comment is public, so it names the settled design by its path inside the repository and says
 nothing of where files are on the Mac that made the score (claude-config#5734). The post writes
 nothing, and names the field, where any value in the score holds a path that starts at the root of
-a disk, a `~/` path, a `file:` address or this Mac's home folder, or where the design is in no git
-repository: commit the design to the app's repository, capture and score again, then post that
-score. A web address, a route of the app such as `/reports` and a path inside the repository are
-posted as they are. The score file on disk is left as it was.
+a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a `file:` address
+or this Mac's home folder, or where the design is in no git repository: commit the design to the
+app's repository, capture and score again, then post that score. A web address, a route of the app
+such as `/reports` and a path inside the repository are posted as they are. The score file on disk
+is left as it was.
+
+One kind of route is not always posted. A route whose first folder is `home`, `root` or `github`
+reads the same as a folder on a Linux machine. It is posted where it holds no dot, does not start
+with a folder a build machine keeps there (`runner` under `home`; `workspace`, `home`, `workflow`
+and `file_commands` under `github`) and its first two folders are not on this Mac's disk. Otherwise
+the post refuses it: write that route as its whole web address in the design or the check, then
+capture and score again. Another machine's folder under those three names with no dot in it is not
+caught: the post reads it as a route.
 
 `design-score-gate.sh` refuses to close that issue, or the milestone, unless the newest score
 posted on it for the code being closed on (the default branch's head, or the head of a pull request

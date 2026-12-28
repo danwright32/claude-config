@@ -17468,11 +17468,18 @@ of a comment it would make longer than GitHub takes, saying so, and that score i
 A score comment is public, so `score_github.score_comment` names the settled design by its path
 inside the repository, in `designFile` as in `design`, and refuses to build a comment from a score
 that still says where files are on the Mac that made it (claude-config#5734): a path that starts at
-the root of a disk, a `~/` path, a `file:` address or this Mac's own home folder, in any key or
-value at any depth, or a design that is in no git repository. `design_score.py post` then posts
-nothing, names the field and never prints the value. A web address and a route of the app are left
-alone. The gate and the reopen check never read `designFile`, so a comment posted before this and
-one posted after are judged alike.
+the root of a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a
+`file:` address or this Mac's own home folder, in any key or value at any depth, or a design that
+is in no git repository. `design_score.py post` then posts nothing, names the field and never
+prints the value. A web address and a route of the app are left alone, with one limit. A route
+whose first folder is `home`, `root` or `github` reads the same as a folder on a Linux machine, so
+it is posted only where it holds no dot, does not start with a folder a build machine keeps there
+(`runner` under `home`; `workspace`, `home`, `workflow` and `file_commands` under `github`) and its
+first two folders are not on this Mac's disk. One that fails any of those is refused, and the
+refusal says to write the route as its whole web address. What the check cannot see is another
+machine's folder under those three names with no dot in it: that is posted, as a route would be.
+The gate and the reopen check never read `designFile`, so a comment posted before this and one
+posted after are judged alike.
 
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced

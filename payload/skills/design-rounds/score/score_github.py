@@ -260,9 +260,13 @@ class Unpostable(Exception):
     pass
 
 
-DISK_ROOTS = frozenset(("Users", "home", "root", "private", "var", "tmp", "Volumes", "Library", "System",
-                        "Applications", "opt", "usr", "etc", "mnt", "nix", "github", "__w"))
+DISK_ROOTS = frozenset(("Users", "private", "var", "tmp", "Volumes", "Library", "System", "Applications", "opt", "usr",
+                        "etc", "mnt", "nix", "__w"))
+ROUTE_OR_DISK_ROOTS = {"home": frozenset(("runner",)), "root": frozenset(),
+                       "github": frozenset(("workspace", "home", "workflow", "file_commands"))}
 ROOTED = "a path that starts at the root of a disk"
+ROUTE_OR_FILE = ("a path under /home, /root or /github that cannot be told from a file on a disk, since it holds a dot or "
+                 "a folder a build machine keeps there (write a route of the app as its whole web address)")
 HOME_PATH = "a path in a home folder (~/)"
 FILE_ADDRESS = "a file: address"
 DRIVE_PATH = "a path that starts at a drive letter"
@@ -313,6 +317,11 @@ def path_on_a_machine(text, home=None, exists=None):
             continue
         if parts[1] in DISK_ROOTS or exists(path):
             return ROOTED
+        if parts[1] in ROUTE_OR_DISK_ROOTS:
+            if exists("/".join(parts[:3])):
+                return ROOTED
+            if parts[2] in ROUTE_OR_DISK_ROOTS[parts[1]] or any("." in part for part in parts[2:]):
+                return ROUTE_OR_FILE
     return None
 
 
