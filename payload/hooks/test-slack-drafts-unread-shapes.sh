@@ -71,7 +71,18 @@ run_raw() { # run_raw <stdin text>
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
 
-refused() { if [[ "$ERR" == *"ran out of time judging this call"* ]]; then check "$1" "no verdict: the gate's walk passed GATE_STEP_CEILING, $GATE_STEP_CEILING steps: ${ERR:0:300}"
+NO_VERDICT=""
+no_verdict() {
+  local said
+  for said in "$@"; do
+    if [[ "$said" == *"ran out of time judging this call"* ]]; then
+      NO_VERDICT="no verdict: the gate's walk passed GATE_STEP_CEILING, $GATE_STEP_CEILING steps: ${said:0:300}"
+      return 0
+    fi
+  done
+  return 1
+}
+refused() { if no_verdict "$ERR"; then check "$1" "$NO_VERDICT"
             elif [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[:space:]')" ]; then check "$1" ok
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
@@ -812,9 +823,10 @@ for sw in off refuse; do
   for pair in 'bash "$NOWHERE/posts.sh"|bash -c "bash '"'"'$NOWHERE/posts.sh'"'"'"' \
               'python3 "$NOWHERE/posts.py"|bash -c "python3 '"'"'$NOWHERE/posts.py'"'"'"' \
               'bash "$NOWHERE/posts.sh"|sh -c "true; bash '"'"'$NOWHERE/posts.sh'"'"'"'; do
-    run_here "${pair%%|*}"; WRITTEN_OUT="$RC"
+    run_here "${pair%%|*}"; WRITTEN_OUT="$RC"; WRITTEN_ERR="$ERR"
     run_here "${pair#*|}"
-    if [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw (exit $WRITTEN_OUT): ${pair#*|}" ok
+    if no_verdict "$WRITTEN_ERR" "$ERR"; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw: ${pair#*|}" "$NO_VERDICT"
+    elif [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw (exit $WRITTEN_OUT): ${pair#*|}" ok
     else check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw: ${pair#*|}" "outside a string exit $WRITTEN_OUT, in one exit $RC"; fi
     if [ "$sw" = refuse ]; then read_refused "#3316 and with the switch on that is a refusal: ${pair#*|}"; fi
   done
@@ -894,9 +906,10 @@ python3 "$NOWHERE/list.py" '*.md' 'x[0]'
 bash "$NOWHERE/find.sh" . -maxdepth 1 -name 'post*'
 EOF
 run_here 'bash "$NOWHERE/list.sh" notes.md'
-WRITTEN_OUT="$RC"
+WRITTEN_OUT="$RC"; WRITTEN_ERR="$ERR"
 run_here 'bash "$NOWHERE/list.sh" *.md'
-if [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3251 the same pattern written bare is judged as its matches written out are (exit $WRITTEN_OUT)" ok
+if no_verdict "$WRITTEN_ERR" "$ERR"; then check "#3251 the same pattern written bare is judged as its matches written out are" "$NO_VERDICT"
+elif [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3251 the same pattern written bare is judged as its matches written out are (exit $WRITTEN_OUT)" ok
 else check "#3251 the same pattern written bare is judged as its matches written out are" "written out exit $WRITTEN_OUT, as a pattern exit $RC"; fi
 
 # The two whole repository scans a push waits on, judged as a session runs them. The sweep's own
