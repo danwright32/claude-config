@@ -358,6 +358,34 @@ check("a close naming no issue beside a redirection is refused as naming none", 
 routes(comments=[comment(NOT_MATCHED)])
 rc, reason, out = gate("gh api repos/acme/widgets/issues/9 -X PATCH -f title=renamed")
 check("editing a Match issue's title is not a close", not reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -Fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -F=state=closed",
+            "gh api -XPATCH repos/acme/widgets/issues/9 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ifstate=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -if=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -if state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f$'state=closed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f'state=closed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=closed -f title=renamed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -fstate_reason=not_planned",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed -f=state_reason=duplicate",
+            "bash -c 'gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed'"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, a close whose field is joined to its flag, is judged" % cmd, "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -fstate=open",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=state=open",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ftitle=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f=title=state=closed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed_later",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -ftitle=renamed -Fbody=state=closed",
+            "gh api repos/acme/widgets/issues/9 -i",
+            "gh api repos/acme/widgets/issues/9 -iq .state"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r closes nothing and is let through" % cmd, rc == 0 and not reason, out)
 
 # 5b. Closed as not planned (Dan, 2026-10-20, claude-config#1405) or as a duplicate (Dan,
 # 2026-10-21, claude-config#1424), the design was abandoned, and that close is let through below
@@ -419,6 +447,12 @@ MS = {"number": 3, "title": "Agent capacity", "description": "Sam's page.\n\n" +
 routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing the milestone below 100% is refused", "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/milestones/3 -fstate=closed",
+            "gh api -X PATCH repos/acme/widgets/milestones/3 -f=state=closed"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, the milestone closed with the field joined to its flag, is refused below 100%%" % cmd,
+          "below 100%" in reason, out)
 routes(milestone=MS, milestone_issues=[PLAIN_ISSUE, dict(MATCH_ISSUE, state="closed")])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing the milestone at 100% is let through", not reason, out)

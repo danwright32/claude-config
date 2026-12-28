@@ -48,7 +48,9 @@ payload="$(cat 2>/dev/null || true)"
 # by byte, never a case pattern with a star before each: bash tries the second star again from
 # every scratchpad, so a payload naming scratchpad many times and no agent id takes time in the
 # square of its size (claude-config#4570).
-NAMES_AGENT_AND_FOLDER='^.*("agent_id".*(scratchpad|session-notes)|(scratchpad|session-notes).*"agent_id")'
+Q='[\"'\''$]*'
+FOLDER_NAMED="s${Q}c${Q}r${Q}a${Q}t${Q}c${Q}h${Q}p${Q}a${Q}d|s${Q}e${Q}s${Q}s${Q}i${Q}o${Q}n${Q}-${Q}n${Q}o${Q}t${Q}e${Q}s"
+NAMES_AGENT_AND_FOLDER='^.*("agent_id".*('"$FOLDER_NAMED"')|('"$FOLDER_NAMED"').*"agent_id")'
 names_agent_and_folder() {   # $1 = the payload as it came
   local LC_ALL=C
   [[ "$1" =~ $NAMES_AGENT_AND_FOLDER ]]
@@ -96,23 +98,40 @@ def suggest(path):
     head, name = os.path.split(path)
     return os.path.join(head, agent, name)
 targets = []
+unread = ""
 if tool == "Write":
     p = inp.get("file_path") or ""
     if re.fullmatch(ROOT_FILE, p):
         targets.append(p)
 else:
     cmd = inp.get("command") or ""
+    readings = [cmd]
+    if re.search(r"[\\\"\x27]", cmd):
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("shell_words", os.path.join(sys.argv[1], "lib", "shell-words.py"))
+            sw = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(sw)
+            readings.append(sw.quoting_off(cmd))
+        except Exception as e:
+            unread = type(e).__name__
     # The target of a redirect or of tee, quoted or not.
     # The path has to END where the shell word ends, or a file deeper down matches as its own
     # first directory.
-    for m in re.finditer(r"(?:>>?|\btee(?:\s+-a)?)\s*[\"\x27]?(" + ROOT_FILE + r")(?=$|[\s\"\x27;|&)<>])", cmd):
-        targets.append(m.group(1))
+    for text in readings:
+        for m in re.finditer(r"(?:>>?|\btee(?:\s+-a)?)\s*[\"\x27]?(" + ROOT_FILE + r")(?=$|[\s\"\x27;|&)<>])", text):
+            targets.append(m.group(1))
+if not targets and unread:
+    print("plain-only\t" + unread); sys.exit()
 if not targets:
     print("allow\t"); sys.exit()
 print("refuse\t" + "; ".join("%s -> %s" % (t, suggest(t)) for t in dict.fromkeys(targets)))
-' 2>&1)"
+' "$HOOK_DIR" 2>&1)"
 
 case "$verdict" in
+  plain-only$'\t'*)
+    hook_allow_notice "SCRATCHPAD SUBAGENT GATE READ THIS COMMAND ONLY AS TYPED: scratchpad-subagent-gate.sh could not read its words through lib/shell-words.py (${verdict#*$'\t'}), so a path written with a backslash, quotes or a dollar quote inside it was not checked for a subagent writing into the shared scratchpad."
+    ;;
   refuse$'\t'*)
     echo "REFUSED: a subagent is writing straight into the scratchpad or notes folder every agent in this session shares, where a sibling picking the same name overwrites it between your write and your read (claude-config#527). Write it in a subdirectory of your own instead: ${verdict#*$'\t'}. Create the directory first (mkdir -p), and read the file back from that same path." >&2
     exit 2

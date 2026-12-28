@@ -95,6 +95,30 @@ refused Bash "echo hi > $NF/log.txt" a1b2 && check "#2490 a redirect into the no
 refused Write "$HOME/.claude/state/session-notes/-Users-x-proj/x.md" a1b2 && check "#2490 a file above a session's folder is not this gate's" "refused: $out" \
   || check "#2490 a file above a session's folder is not this gate's" ok
 
+must_refuse(){ refused Bash "$2" a1b2 && check "#5319 $1 is refused" ok || check "#5319 $1 is refused" "allowed: $out"; }
+must_allow(){ refused Bash "$2" "${3:-a1b2}" && check "#5319 $1 is allowed" "refused: $out" || check "#5319 $1 is allowed" ok; }
+UP="${SP%/scratchpad}"
+must_refuse "a redirect into the root with a backslash after the path's first slash" "echo hi > /\\${SP#/}/b.md"
+must_refuse "a redirect into the root with a backslash inside the folder's name" "echo hi > ${SP%pad}\\pad/b.md"
+must_refuse "a redirect into the root with the folder alone in quotes" "echo hi > \"$SP\"/q.md"
+must_refuse "a redirect into the root with one folder name in single quotes" "echo hi > $UP/'scratchpad'/s.md"
+must_refuse "an append into the root with the file's name alone in quotes" "echo hi >> $SP/\"r.md\""
+must_refuse "a redirect into the root with its path in a dollar quote" "echo hi > \$'$SP/d.md'"
+must_refuse "a redirect into the root with a dollar quote's escape in the path" "echo hi > \$'$SP/d\\x2emd'"
+must_refuse "tee into the root with its path in a dollar quote" "printf x | tee \$'$SP/t.md'"
+must_refuse "tee -a into the root with the file's name in single quotes" "printf x | tee -a $SP/'u.md'"
+must_refuse "a redirect into the notes folder root with its path in a dollar quote" "echo hi > \$'$NF/n.md'"
+must_refuse "a redirect into the notes folder root with a backslash in the path" "echo hi > ${NF%sess}\\sess/n.md"
+must_refuse "a redirect into the notes folder root with the folder's name cut by quotes" "echo hi > ${NF%%session-notes*}session-'notes'${NF##*session-notes}/n.md"
+must_allow "the same backslash spelling into a subdirectory" "echo hi > /\\${SP#/}/a1b2/b.md"
+must_allow "the same quoted folder with a subdirectory behind it" "echo hi > \"$SP\"/a1b2/q.md"
+must_allow "the same dollar quote into a subdirectory" "echo hi > \$'$SP/a1b2/d.md'"
+must_allow "tee with a dollar quote into a subdirectory" "printf x | tee \$'$SP/a1b2/t.md'"
+must_allow "a dollar quoted path in the notes folder's subfolder" "echo hi > \$'$NF/5319/n.md'"
+must_allow "reading a root file named in a dollar quote" "cat \$'$SP/d.md'"
+must_allow "a dollar quoted path in a project folder that happens to be called scratchpad" "echo hi > \$'$HOME/proj/scratchpad/n.md'"
+must_allow "the main thread's redirect into the root in a dollar quote" "echo hi > \$'$SP/d.md'" -
+
 # --- a payload it cannot read is let through, and SAYS so, because refusing would stop every write
 #     in the session with no remedy and silence would leave the gate off unnoticed (L98).
 out="$(printf 'not json' | bash "$G" 2>&1)"; rc=$?
@@ -115,6 +139,21 @@ rm -rf "$NOPY"
 why="$(hook_notice_verdict "$out" 'SCRATCHPAD SUBAGENT GATE DID NOT RUN')"
 [ "$rc" -eq 0 ] && [ -z "$why" ] && check "#1906 a reader that cannot start lets the write through, said as a systemMessage" ok \
   || check "#1906 a reader that cannot start lets the write through, said as a systemMessage" "rc=$rc $why"
+BARE="$(mktemp -d "${TMPDIR:-/tmp}/sp-gate-bare.XXXXXXXX")"
+mkdir -p "$BARE/lib"
+cp "$G" "$BARE/scratchpad-subagent-gate.sh"
+cp "$DIR/lib/hook-notice.sh" "$BARE/lib/hook-notice.sh"
+out="$(payload Bash "echo hi > \$'$SP/d.md'" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>/dev/null)"; rc=$?
+why="$(hook_notice_verdict "$out" 'SCRATCHPAD SUBAGENT GATE READ THIS COMMAND ONLY AS TYPED')"
+[ "$rc" -eq 0 ] && [ -z "$why" ] && check "#5319 with no shared reader beside it, a path with quoting inside it is let through, said as a systemMessage" ok \
+  || check "#5319 with no shared reader beside it, a path with quoting inside it is let through, said as a systemMessage" "rc=$rc $why"
+out="$(payload Bash "echo hi >> \"$SP/log.txt\"" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && check "#5319 with no shared reader beside it, a root path read as typed is still refused" ok \
+  || check "#5319 with no shared reader beside it, a root path read as typed is still refused" "rc=$rc out=$out"
+out="$(payload Bash "echo hi > $SP/a1b2/plain.md" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ -z "$out" ] && check "#5319 with no shared reader beside it, a command with no quoting says nothing" ok \
+  || check "#5319 with no shared reader beside it, a command with no quoting says nothing" "rc=$rc out=$out"
+rm -rf "$BARE"
 out="$(payload Read "$SP/x" a1b2 | bash "$G" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$out" ] && check "another tool is none of its business" ok \
   || check "another tool is none of its business" "rc=$rc out=$out"

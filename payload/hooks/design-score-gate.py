@@ -238,6 +238,24 @@ def _fields(words):
     return fields
 
 
+def _joined_fields(words):
+    """The fields gh reads from -f or -F written as one word with its value (-fstate=closed,
+    -f=state=closed), alone or behind -i in that word, where -if takes the next word."""
+    fields = []
+    for i, w in enumerate(words):
+        if len(w) < 3 or w[0] != "-" or w[1] == "-":
+            continue
+        rest = w[1:].lstrip("i")
+        if rest[:1] not in ("f", "F"):
+            continue
+        value = rest[2:] if rest[1:2] == "=" else rest[1:]
+        if value:
+            fields.append(value)
+        elif i + 1 < len(words):
+            fields.append(words[i + 1])
+    return fields
+
+
 def targets(command, cwd):
     """What the command would close: [(kind, repo, number, how)], kind issue, milestone or graphql."""
     # Every command it runs, a shell's -c string, eval's words and env -S's string read as commands of
@@ -295,7 +313,8 @@ def targets(command, cwd):
             # beside this file for a while, says nothing.
             typed = getattr(sw, "dollar_words", None)
             typed = typed(text) if callable(typed) else None
-            closes = any(re.match(r"^state=closed$", f) for f in fields + (_fields(typed[1]) if typed else []))
+            said = fields + _joined_fields(after) + (_fields(typed[1]) + _joined_fields(typed[1]) if typed else [])
+            closes = any(re.match(r"^state=closed$", f) for f in said)
             unread_input = _flag_value(list(after), ["--input"]) is not None
             reasons = [f.split("=", 1)[1] for f in fields if f.startswith("state_reason=")]
             abandoned = sg.abandons(reasons) and not unread_input
