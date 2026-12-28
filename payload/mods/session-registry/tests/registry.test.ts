@@ -122,8 +122,35 @@ const world = (on: On, opts: WorldOpts = {}) => {
     return { value: { kind: 'file', size: 1, mtimeMs: stampOf(e.path), isLink: false } } as never
   })
   const lists: string[] = []
-  on('fs.list', ($, e) => {
+  const listFailures: Record<string, string[]> = {}
+  let listHangs: string | undefined
+  let unhangList = () => undefined as void
+  const listHung = new Promise<void>(r => (unhangList = r))
+  let listReached = () => undefined as void
+  const listHangReached = new Promise<void>(r => (listReached = r))
+  const heldLists: Record<string, { fail?: string; arrive: () => void; gate: Promise<void> }[]> = {}
+  const holdList = (p: string, fail?: string) => {
+    let release = () => undefined as void
+    const gate = new Promise<void>(r => (release = r))
+    let arrive = () => undefined as void
+    const reached = new Promise<void>(r => (arrive = r))
+    heldLists[p] = [...(heldLists[p] ?? []), { ...(fail === undefined ? {} : { fail }), arrive, gate }]
+    return { reached, release: () => release() }
+  }
+  on('fs.list', async ($, e) => {
     lists.push(e.path)
+    const held = heldLists[e.path]?.shift()
+    if (held) {
+      held.arrive()
+      await held.gate
+      if (held.fail !== undefined) return { deny: held.fail } as never
+    }
+    const failed = listFailures[e.path]?.shift()
+    if (failed !== undefined) return { deny: failed } as never
+    if (e.path === listHangs) {
+      listReached()
+      await listHung
+    }
     const names = new Map<string, 'file' | 'dir'>()
     for (const p of Object.keys(files)) {
       if (!p.startsWith(e.path + '/')) continue
@@ -219,7 +246,8 @@ const world = (on: On, opts: WorldOpts = {}) => {
   const own = (id = 's1') => JSON.parse(files[`${DIR}/${id}.json`] ?? 'null')
   // A file written by someone other than the registry (its owner in another session, or the test).
   const touch = put
-  return { files, writes, reads, finds, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release() }
+  const failList = (p: string, ...whys: string[]) => void (listFailures[p] = [...(listFailures[p] ?? []), ...whys])
+  return { files, writes, reads, finds, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release(), failList, holdList, hangList: (p: string) => void (listHangs = p), unhangList: () => unhangList(), listHangReached }
 }
 
 const start = ($: { session: { start: (e: never) => Promise<unknown> } }) =>
@@ -1394,4 +1422,141 @@ test("a write held while a mod still starting could not read the session's id la
   w.release()
   await starting
   expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', edits: ['/repo/a.ts'] })
+})
+
+const listingsOf = (w: { lists: string[] }) => w.lists.filter(p => p === DIR).length
+const refusedListing = (why: string) => `session-registry: $.fs.list: ${why}`
+const SECOND_TIMED_OUT = `list failed: session-registry listed the sessions folder again after a first listing failed (${refusedListing('EIO: the disk did not answer')}), and the second did not answer before the list's 8 seconds were up, so it cannot say which sessions are open`
+const NO_TIME_LEFT = `list failed: session-registry's first listing of the sessions folder failed (${refusedListing('EIO: the disk did not answer')}) and left none of the list's 8 seconds to list it again, so it cannot say which sessions are open`
+
+test('a listing of the sessions folder that fails once is asked again, and the list answers from the second (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }), [`${DIR}/broken.json`]: '{ half a rec' } })
+  await start($)
+  const before = listingsOf(w)
+  w.failList(DIR, 'EIO: the disk did not answer')
+  const l = await listed($)
+  expect(listingsOf(w) - before).toBe(2)
+  expect(ids(l.open)).toEqual(['o1', 's1'])
+  expect(l.unreadable).toEqual(['broken.json'])
+  expect(l.selfId).toBe('s1')
+  expect(w.logs).toContain(`session-registry: the first listing of the sessions folder failed (${refusedListing('EIO: the disk did not answer')}), and the second answered`)
+})
+
+test('a listing of the sessions folder that fails twice is named unreadable with why, after two listings and no third (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }) } })
+  await start($)
+  const before = listingsOf(w)
+  const reads = w.reads.length
+  w.failList(DIR, 'EIO: the disk did not answer', 'EACCES: permission denied')
+  const l = await listed($)
+  expect(listingsOf(w) - before).toBe(2)
+  expect(l.unreadable).toEqual([`the sessions folder (listed twice: ${refusedListing('EIO: the disk did not answer')}, then ${refusedListing('EACCES: permission denied')})`])
+  expect(l.open).toEqual([])
+  expect(l.closed).toEqual([])
+  expect(l.selfId).toBe('s1')
+  expect(w.reads.length).toBe(reads)
+  expect(ids((await listed($)).open)).toEqual(['o1', 's1'])
+})
+
+test('two failed listings that give the same reason say it once (#4785)', withConsumer, async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.failList(DIR, 'EIO: the disk did not answer', 'EIO: the disk did not answer')
+  expect((await listed($)).unreadable).toEqual([`the sessions folder (listed twice: ${refusedListing('EIO: the disk did not answer')})`])
+})
+
+test("a failed listing's reason is said as its first line, cut at 200 characters (#4785)", withConsumer, async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.failList(DIR, `${'x'.repeat(300)}\nand a second line`, 'short')
+  expect((await listed($)).unreadable).toEqual([`the sessions folder (listed twice: ${refusedListing('x'.repeat(300)).slice(0, 200)}, then ${refusedListing('short')})`])
+})
+
+test('a second listing that never answers, after a first that failed, ends the list at its own time limit (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }) } })
+  await start($)
+  const before = listingsOf(w)
+  w.failList(DIR, 'EIO: the disk did not answer')
+  w.hangList(DIR)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(9_000)
+  w.unhangList()
+  expect(await pending).toBe(SECOND_TIMED_OUT)
+  expect(listingsOf(w) - before).toBe(2)
+})
+
+test("a first listing that is only slow is never ended by the registry's own limit, so Claude Code's 10 seconds still ends it in the words the collision guard asks again after (#3673, #4785)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }) } })
+  await start($)
+  const before = listingsOf(w)
+  w.hangList(DIR)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(9_000)
+  w.unhangList()
+  expect(ids((JSON.parse(await pending) as Listed).open)).toEqual(['o1', 's1'])
+  expect(listingsOf(w) - before).toBe(1)
+})
+
+const SLOW_FILES = { [`${DIR}/o1.json`]: recOf('o1', { lastSeen: NOW - MIN }), [`${DIR}/slow.json`]: recOf('slow', { lastSeen: NOW - MIN }) }
+
+test('after a first listing failed, the reads have only what the second listing left of the one 8 seconds, counted from when the first was asked (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: SLOW_FILES })
+  await start($)
+  w.failList(DIR, 'EIO: the disk did not answer')
+  w.hangList(DIR)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_000)
+  w.unhangList()
+  await w.hangReached
+  await w.clock.advance(3_001)
+  w.unhang()
+  expect(await pending).toMatch(/^list failed: session-registry read 2 of 3 session records within 8 seconds/)
+})
+
+test('after a first listing failed, a second that was slow and reads that finish inside the one 8 seconds still answer (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: SLOW_FILES })
+  await start($)
+  w.failList(DIR, 'EIO: the disk did not answer')
+  w.hangList(DIR)
+  w.hang(`${DIR}/slow.json`)
+  const pending = call($, 'list')
+  await w.listHangReached
+  await w.clock.advance(5_000)
+  w.unhangList()
+  await w.hangReached
+  await w.clock.advance(2_999)
+  w.unhang()
+  expect(ids((JSON.parse(await pending) as Listed).open)).toEqual(['o1', 's1', 'slow'])
+})
+
+test('a first listing that took the whole 8 seconds to fail refuses at once with its reason, and the folder is not listed again (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: SLOW_FILES })
+  await start($)
+  const before = listingsOf(w)
+  const first = w.holdList(DIR, 'EIO: the disk did not answer')
+  const pending = call($, 'list')
+  await first.reached
+  await w.clock.advance(8_000)
+  first.release()
+  expect(await pending).toBe(NO_TIME_LEFT)
+  expect(listingsOf(w) - before).toBe(1)
+})
+
+test('a second listing that never answers is ended 8 seconds after the first was asked, however long the first took to fail (#4785)', withConsumer, async ($, on) => {
+  const w = world(on, { files: SLOW_FILES })
+  await start($)
+  const first = w.holdList(DIR, 'EIO: the disk did not answer')
+  const second = w.holdList(DIR)
+  const pending = call($, 'list')
+  await first.reached
+  await w.clock.advance(3_000)
+  first.release()
+  await second.reached
+  await w.clock.advance(5_001)
+  second.release()
+  expect(await pending).toBe(SECOND_TIMED_OUT)
 })
