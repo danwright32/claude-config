@@ -155,6 +155,13 @@ test('at wake the session that ended the night asks its own repository and the o
   expect(Object.keys(w.files).filter(f => f.includes('/offered/g0/') && /ledger/.test(f))).toEqual([])
 })
 
+test('a session nobody sits at is no session of its repository: its rows go to the session that ended the night (#4931)', withDeps, async ($, on) => {
+  const { m } = await wakeUp($, on, { open: [{ ...inFolder('s2', '/w/ledger'), extra: { 'scope-modes': { isInteractive: false } } }], origins: { '/w/ledger': LEDGER }, files: night(QUESTIONS, { [NEEDS]: THREE }) })
+  expect(rowsOf(m, 3)).toHaveLength(3)
+  expect(rowsOf(m, 8)).toEqual(['8.1 Parked o/r#30: two hours with no fix', '8.2 Failed exampleco/ledger#5: the scheduled run went red'])
+  expect(m).not.toContain("of the night's rows")
+})
+
 test('the session in another repository asks only the rows of that one, and what the session that ended the night has claimed is asked nowhere else (#4931)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { remote: LEDGER, origins: { '/w/one': 'git@github.com:o/r.git' }, open: [inFolder('s2', '/w/one')], files: night(QUESTIONS, { [NEEDS]: THREE }) })
   await start($ as never, clock)

@@ -1,30 +1,3 @@
-// Sleep mode phase 6 (#836): the before bed questions about the queue's issues, the pure part.
-//
-// Dan's decision 8 (2026-10-06): turning sleep on gathers the open questions across the queue's
-// issues and asks them one at a time in Claude Code's own dialog, the ones that unblock the most
-// work first, each with "Go to sleep now" (worded GO_TO_SLEEP since #1771); answers are posted on the
-// issue as dated decisions. Each offers its answers to pick (#1771, answerChoices below).
-//
-// Where the questions come from: the night's notes, and since #1279 the Open questions section of
-// each issue a worker's goal names. An overnight session that meets a decision only Dan can make
-// writes it with sleep_note as a `question` naming its repository, issue, text and options, and the
-// answer it recommends with its reason or `preference` for a choice that is Dan's alone (the
-// overnight rules tell it to), and the morning report lists it. Every issue's body also carries an Open
-// questions section (the filing gate refuses one without it, and picker manners adds a question
-// Dan is asked about an issue), whose open items are asked beside the notes, each once, and checked
-// off there when answered (`inSection`). Not every open item is asked (#5177): one that records a
-// decision already made is checked off as it is written, one whose answer a decision comment on the
-// issue already holds is checked off with that answer (decisionsIn reads the comment this mod
-// posts, the one marker a comment carries), one that says there are none is passed over, and one
-// that asks nothing, or names fewer than two answers or more than the dialog can offer to pick, is
-// left for the morning, never asked with an answer to type (lineKind, refusedWhy). A
-// question stays open until an answer to it has been posted on its issue, which is recorded beside
-// the notes (answerKey), so it is asked again each night until then.
-//
-// register.ts reads the notes, asks GitHub which issues are still open and how urgent, asks Dan,
-// posts each answer and writes ~/.claude/state/sleep/unanswered/<generation>, which
-// sleep-queue.sh reads to leave every issue whose question went unanswered out of the night's queue.
-
 import { GO_TO_SLEEP, itemChoices, leavesUnanswered, NO_RECOMMENDATION_LEAD, RECOMMENDED_LEAD, SKIP_QUESTION } from './mod-kit/openquestions.ts'
 
 // The two ways of leaving a question unanswered, each saying what it does (#1771): skip leaves this

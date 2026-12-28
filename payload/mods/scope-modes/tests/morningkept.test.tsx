@@ -84,6 +84,16 @@ test('an answer under a number this morning never gave is said on screen with hi
   expect(w.drawn.join('\n')).toMatch(/3\.9[^\n]*"Drop it"/)
 })
 
+test('an answer whose recording fails outright is said on screen with his words, and the question that could not be checked is still asked (#5873)', withDeps, async ($, on) => {
+  const { w } = await morning($, on, { ask: 'Drop it', files: files(LIMIT) })
+  w.homeGone = true
+  const r = await askWith($, alone('3.1', LIMIT), 'q1')
+  expect(w.asked).toHaveLength(1)
+  expect(w.drawn.join('\n')).toContain('Whether you already answered 3.1 could not be checked (')
+  expect(w.drawn.join('\n')).toMatch(/Your answer "Drop it" could not be recorded \([^\n]+\), so it may be asked again\./)
+  expect(ctxOf(r)).toContain('Go by what he answered now.')
+})
+
 test('a picker of a 3.n number that is no morning question at all, in a session that gave none, stays quiet (#5873)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { files: {} })
   await start($ as never, clock)
