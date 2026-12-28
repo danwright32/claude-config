@@ -19,11 +19,11 @@ names() {
   [[ $payload =~ $1 ]]
 }
 
-unrecorded() {
+tell_session() {
   . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {
     printf '%s\n' "$1" >&2
     printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
-  hook_allow_notice "slack-message-gate.sh: $1, so this call left no record (claude-config#5091)."
+  hook_allow_notice "slack-message-gate.sh: $1 (claude-config#5091)."
 }
 
 log_ready() {
@@ -31,13 +31,16 @@ log_ready() {
   [ -d "$LOG_DIR" ] || mkdir -p -m 700 "$LOG_DIR" 2> /dev/null
 }
 
+uncounted=""
+
 guard_failed() {
   local at mac=""
-  log_ready || unrecorded "the guard $1 and its log folder could not be made"
+  log_ready || tell_session "the guard $1 and its log folder could not be made, so this call left no record"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2> /dev/null)" || at=""
   . "$HOOK_DIR/lib/this-mac.sh" 2> /dev/null && mac="$(this_mac_name 2> /dev/null)"
   { printf '{"at":"%s","mac":"%s","event":"guard","outcome":"%s","hold":false}\n' "$at" "${mac//[^A-Za-z0-9._-]/}" "$1" >> "$LOG_DIR/log.jsonl"; } 2> /dev/null \
-    || unrecorded "the guard $1 and its log could not be written"
+    || tell_session "the guard $1 and its log could not be written, so this call left no record"
+  [ -z "$uncounted" ] || tell_session "$uncounted"
   exit 0
 }
 
@@ -63,10 +66,15 @@ if names "$A_COMMAND"; then
   case "$payload" in *commit*) ;; *) exit 0 ;; esac
   names "$GIT_AS_A_WORD" && names "$COMMIT_AS_A_WORD" || exit 0
 elif names "$AN_EDIT"; then
-  if log_ready; then
-    { printf x >> "$LOG_DIR/edits-seen"; } 2> /dev/null || unrecorded "this edit could not be counted in $LOG_DIR/edits-seen"
+  if ! log_ready; then
+    uncounted="this edit could not be counted, because the log folder could not be made, so the count of edits seen is short"
+  elif ! { printf x >> "$LOG_DIR/edits-seen"; } 2> /dev/null; then
+    uncounted="this edit could not be counted in $LOG_DIR/edits-seen, so the count of edits seen is short"
   fi
-  edit_needs_reading || exit 0
+  if ! edit_needs_reading; then
+    [ -z "$uncounted" ] || tell_session "$uncounted"
+    exit 0
+  fi
 else
   exit 0
 fi
@@ -74,5 +82,9 @@ fi
 command -v python3 > /dev/null 2>&1 || guard_failed no-python
 . "$HOOK_DIR/lib/push-scope.sh" 2> /dev/null && payload="$(ps_clean_payload "$payload")"
 said="$(printf '%s' "$payload" | SLACK_MESSAGE_GATE_LOG_DIR="$LOG_DIR" python3 -I -B "$HOOK_DIR/lib/slack-messages.py" judge 2> /dev/null)" || guard_failed crashed
-[ -z "$said" ] || printf '%s\n' "$said"
+if [ -n "$said" ]; then
+  printf '%s\n' "$said"
+  exit 0
+fi
+[ -z "$uncounted" ] || tell_session "$uncounted"
 exit 0

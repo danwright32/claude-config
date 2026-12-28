@@ -223,7 +223,8 @@ add one to make a failing message pass.
 
 A guard, `~/.claude/hooks/slack-message-gate.sh`, runs before every edit and every `git commit`
 (claude-config#5091). **Today it only records.** It refuses nothing and says nothing about any
-message, in every repository (its one notice is that it could not write its own record). It writes what it would have held, and why, to a log on this Mac, and whether it ever
+message, in every repository (its one notice is that it could not write its own record or count
+an edit). It writes what it would have held, and why, to a log on this Mac, and whether it ever
 holds anything is Dan's decision once the counts from both MacBooks are in. Nothing in this section
 is a hold yet, and nothing here asks you to wait for it.
 
@@ -271,8 +272,9 @@ Such a repository keeps two files:
 When a commit changes a listed file, the declaration, the printed file or a file that names a
 posting method, the guard prints again, compares the result with the printed file of the last
 commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
-text and on the words of its blocks and attachments, as Slack shows them. A message that did not
-change is never judged, waiting or not. What it records as something it would have held:
+text and on the words of its blocks and attachments, as Slack shows them. A message sent as blocks
+or attachments with no text is judged on those words. A message that did not change is never
+judged, waiting or not. What it records as something it would have held:
 
 | Recorded | What happened | What clears it |
 |---|---|---|
@@ -281,13 +283,19 @@ change is never judged, waiting or not. What it records as something it would ha
 | `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
 | `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
 | `waiting-mark-added` | a message carries the mark and the last commit did not hold it as waiting | take the mark off and reword the message |
-| `words-changed-no-listed-file` | messages changed and no changed file is listed in `files` | add the file that words them to `files` |
-| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its time, or printed something that is not the format above | fix the print command |
+| `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `no-words` (no text, and no words in its blocks or attachments), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list, take `"mrkdwn": false` out, or send words |
+| `words-changed-no-listed-file` | a message is new or its words differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
+| `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above | fix the print command |
 | `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method | add the two files above |
 | `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |
 
 A print that failed is recorded as a print that failed, never as a failing message, and so is a
-checker that could not run (`checker-not-run`, which holds nothing). The log keeps the
+checker that could not run (`checker-not-run`, which holds nothing). Some records are the guard's
+own fault or a file it could not read, hold nothing, and are counted apart as not judged:
+`fence-failed` (the fence around the print could not be set up or shown to hold, so the print was
+not run: nothing in the repository clears that), `printed-unreadable` and
+`last-printed-unreadable` (the printed file in the folder, or the last commit's, is not the
+format above: write it again from the print command). The log keeps the
 repository's folder name, the message's key, the rules it failed and the outcome. It keeps no word
 of any message, no path and no command. The guard's own crash or time out lets the call through
 and is recorded as that.

@@ -13745,8 +13745,14 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   command behind `hooks/slack-print-fence.sh`, compares what that prints with the
   `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
   message whose payload, kind or urgency changed. It judges through the reading the round tool
-  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them. A message
-  that did not change is never judged. A message marked `"waiting"` in the printed file failed
+  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
+  message sent as blocks or attachments with no text is judged on those words. One that gives the
+  checker nothing to judge (a kind it does not know, `"mrkdwn": false`, no words at all) is
+  recorded as `cannot-be-judged`, which would have been held: until 2026-12-27 such a message was
+  left out of the count. A message that did not change is never judged.
+  `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
+  the last commit's printed file, never for the commit that first adds that file or for a mark
+  added with the words unchanged. A message marked `"waiting"` in the printed file failed
   before the repository declared its messages: one that changes and still fails is recorded with
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
@@ -13766,7 +13772,8 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   as `print-failed`. Before each print the fence is shown to hold: a write outside the folder and
   a connection are tried inside it and must both be refused, after both arrived with no fence.
   Where it cannot be set up or shown to hold (no sandbox tool, as on Linux, or a hook already
-  inside a sandbox) nothing is run and the commit is recorded as `print-failed`. It is a second
+  inside a sandbox) nothing is run and the commit is recorded as `fence-failed`, the guard's own
+  fault, which holds nothing and is counted apart as not judged. It is a second
   profile beside `no-network-run.sh`'s because a sandbox cannot be started inside another.
   **What it does not stop:** the command can read any file, which only reaches its output, and
   that is never logged. And it is a fence against a careless or mistaken command, with every
@@ -13787,15 +13794,20 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   recorded as added. These are the settings found by trying; one nobody thought of is not covered.
 - **A print that fails is recorded as that** (`print-failed`, `print-unreadable`, and
   `print-timed-out` past the 60 seconds the code allows a print, which is a limit it sets and
-  not a measurement), never as a failing message, and so is a checker that could not run.
+  not a measurement), never as a failing message, and so is a checker that could not run. A
+  print's own background children are stopped when it ends.
 - **The guard's own failure lets the call through and is recorded**: `crashed`, `no-python` and
   `timed-out`. The code stops itself after 8 seconds for an edit and 100 for a commit, inside the
-  10 and 120 its registration declares: limits it sets, not a measurement of anything. Each judged
-  call writes a `began` line before its work, so a run killed outright is counted as one that did
-  not finish. The one thing the guard ever says is that it could not write its own record (the
-  log folder could not be made, or the log or the count of edits could not be written): one
-  notice on that call, which still goes ahead, since otherwise the counts are short and nothing
-  says so.
+  10 and 120 its registration declares: limits it sets, not a measurement of anything. The
+  fence's proof is allowed 15 of the commit's seconds and the print 60, and a print is started
+  only with both still ahead of it, so a print inside its own time is never cut short by the
+  guard's. A fence that could not be set up or shown to hold is the guard's fault too:
+  `fence-failed`, which holds nothing. Each judged call writes a `began` line before its work, so
+  a run killed outright is counted as one that did not finish. The one thing the guard ever says
+  is that it could not write its own record or count an edit (the log folder could not be made,
+  or the log or the count of edits could not be written): one notice on that call, which still
+  goes ahead and, where the log can be written, is still judged, since otherwise the counts are
+  short and nothing says so.
 - **The log** is `~/.claude/state/slack-message-gate/log.jsonl`, one JSON object a line, with
   `edits-seen` beside it, which grows by one byte for every edit the hook saw. A line holds the
   time, the Mac, the session, the agent, the repository's folder name, each message's key, the
@@ -13803,7 +13815,10 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   a message can carry a customer's name. It is not synced, and nothing trims it.
 - **The counts**: `python3 tools/count-slack-edits.py [folder ...]` prints, for each log and for
   all of them together, the edits seen and judged, the edits and commits that would have been
-  held by reason, the repositories, and the guard's own failures. It only reads. Where there is no
+  held by reason, the repositories, and the guard's own failures. It counts as judged only what
+  was judged, and says apart the commits with nothing to judge, the edits and commits that could
+  not be judged (by outcome), the commits whose changed files were not all read, and the waiting
+  marks added with the words unchanged. It only reads. Where there is no
   log it says so and exits 1, never a count of zero. For both MacBooks, copy the other Mac's
   folder over and name both.
 - **The switch** for the last phase is one line, `REFUSES = False` in `hooks/lib/slack-messages.py`.

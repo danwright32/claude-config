@@ -366,7 +366,6 @@ is "a waiting message that now passes and keeps its mark would have been held" w
 set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$GOOD2")" > "$R/.claude/slack-messages.printed.json"
 commit "$R"
 is "a waiting message that now passes and lost its mark holds nothing" false "$(got .hold)"
-is "the printed file is recorded as matching the print" false "$(got .stale)"
 
 git -C "$R" checkout -q -- .
 set_of "$(msg heartbeat-missed alert false "$BAD" | marked)" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
@@ -388,7 +387,6 @@ set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert
 set_of "$(msg heartbeat-missed alert false "$GOOD2")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
 commit "$R"
 is "words that changed with no listed file in the commit would have been held" words-changed-no-listed-file "$(got '.reasons | join(",")')"
-is "its record counts the files that could be the one to list, and names none" 1 "$(got .candidates)"
 
 echo "a print that fails is recorded as that, never as a failing message"
 repo broken
@@ -437,12 +435,12 @@ repo walled
 printf 'beat = 2\n' > "$R/alerts/heartbeat.py"
 commit "$R" "git commit -q -m words" refusing
 quiet "a commit whose fence cannot be shown to hold"
-is "a fence that cannot be shown to hold is recorded as a failed print" "print-failed fence-70" "$(got '.outcome + " " + .detail')"
+is "a fence that cannot be shown to hold is the guard's own fault, and holds nothing" "fence-failed fence-70 false" "$(got '.outcome + " " + .detail + " " + (.hold | tostring)')"
 is "with no fence shown to hold, the print command is not run" absent "$([ -e "$WORK/refusing/ran" ] && echo ran || echo absent)"
 rm "$WORK/refusing/hooks/slack-print-fence.sh"
 commit "$R" "git commit -q -m words" refusing
 quiet "a commit with no fence beside the hook"
-is "a fence that is not there is recorded as a failed print" "print-failed no-fence" "$(got '.outcome + " " + .detail')"
+is "a fence that is not there is the guard's own fault, and holds nothing" "fence-failed no-fence false" "$(got '.outcome + " " + .detail + " " + (.hold | tostring)')"
 
 tree unskilled
 rm "$WORK/unskilled/skills"
@@ -478,7 +476,6 @@ FENCE_HOLDS=no
 real_fence() {
   tree "$1"
   cp "$HERE/slack-print-fence.sh" "$WORK/$1/hooks/slack-print-fence.sh"
-  cp "$HERE/no-network-run.sh" "$WORK/$1/hooks/no-network-run.sh"
 }
 
 echo "the print has no network"
@@ -723,7 +720,14 @@ rm -f "$WORK/python-started"
 OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$WORK/uncounted" bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
 RC=$?
 is "an edit that cannot be counted goes ahead" 0 "$RC"
-is "and the session is shown that it was not counted" "true false" "$(printf '%s' "$OUT" | jq -r '(.systemMessage | test("could not be counted.*left no record")) as $said | "\($said) \(has("hookSpecificOutput"))"' 2> /dev/null)"
+is "and the session is shown that it was not counted" "true false" "$(printf '%s' "$OUT" | jq -r '(.systemMessage | test("could not be counted")) as $said | "\($said) \(has("hookSpecificOutput"))"' 2> /dev/null)"
+edit_json "$WORK/harbor/alerts/heartbeat.py" "beat = 2" "$(transcript other)"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$WORK/uncounted" bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+is "an edit that cannot be counted is still judged and recorded" "edit skill-not-loaded" "$(tail -n 1 "$WORK/uncounted/log.jsonl" 2> /dev/null | jq -r '.event + " " + .outcome' 2> /dev/null)"
+is "and the notice that it was not counted comes after" true "$(printf '%s' "$OUT" | jq -r '.systemMessage | test("could not be counted")' 2> /dev/null)"
+edit_json "$P/src/app.py" "value = 4" "$WORK/none.jsonl"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$WORK/a-file/log" bash "$WORK/plain/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+is "an ordinary edit whose log folder cannot be made is said to be uncounted too" true "$(printf '%s' "$OUT" | jq -r '.systemMessage | test("could not be counted")' 2> /dev/null)"
 tree emptied
 rm "$WORK/emptied/hooks/slack_drafts_only_gate.py"
 printf 'pass\n' > "$WORK/emptied/hooks/slack_drafts_only_gate.py"
@@ -740,7 +744,136 @@ quiet "a guard that runs out of time"
 is "a guard that runs out of time is recorded as timed out" "guard timed-out" "$(got '.event + " " + .outcome')"
 if [ "$(($(date +%s) - started))" -lt 8 ]; then check "a guard that runs out of time ends at its limit" ok; else check "a guard that runs out of time ends at its limit" "it took $(($(date +%s) - started)) seconds"; fi
 OUT="$(SLACK_MESSAGE_GATE_SECONDS=900 SLACK_MESSAGE_GATE_PRINT_SECONDS=900 "$REAL_PYTHON" -I -B "$LIB" limits 2>&1)"
-is "neither limit can be raised from the environment" "edit 8 commit 100 print 60" "$OUT"
+is "neither limit can be raised from the environment" "edit 8 commit 100 print 60 proof 15" "$OUT"
+
+echo "a message is judged on the words Slack would show, and one that cannot be judged is counted"
+in_blocks() {
+  jq -c -n --arg k "$1" --arg t "$2" '{key: $k, kind: "alert", urgent: false, payload: {blocks: [{type: "section", text: {type: "mrkdwn", text: $t}}]}}'
+}
+repo shown
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD")" "$(in_blocks disk-full "$BAD2")" "$(in_blocks pager-quiet "$GOOD2")" \
+  "$(msg tide-table shout false "$GOOD")" "$(jq -c -n '{key: "ferry-late", kind: "alert", urgent: false, payload: {}}')" > "$R/alerts/words.json"
+commit "$R"
+quiet "a commit whose messages are sent as blocks with no text"
+is "a message sent as blocks with no text is judged on the words of its blocks" "disk-full fails-checker,pager-quiet passes" "$(got '.messages | map(select(.key == "disk-full" or .key == "pager-quiet") | .key + " " + .outcome) | join(",")')"
+is "a message of no known kind, and one with no words, are recorded as ones that cannot be judged, each with why" "ferry-late cannot-be-judged no-words,tide-table cannot-be-judged kind" "$(got '.messages | map(select(.outcome == "cannot-be-judged") | .key + " " + .outcome + " " + .why) | join(",")')"
+is "a message that cannot be judged would have been held, under a reason of its own" "cannot-be-judged,fails-checker" "$(got '.reasons | join(",")')"
+
+echo "words-changed-no-listed-file is only for words that changed since the last printed file"
+repo adopting
+git -C "$R" rm -q .claude/slack-messages.printed.json
+git -C "$R" commit -q -m "before the printed file"
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "the commit that adopts the printed file, with every message passing or waiting, would not have been held" "judged false " "$(got '.outcome + " " + (.hold | tostring) + " " + (.reasons | join(","))')"
+repo marking
+set_of "$(msg heartbeat-missed alert false "$GOOD" | marked)" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+commit "$R"
+is "a waiting mark added with the words unchanged is held for the mark alone" "waiting-mark-added" "$(got '.reasons | join(",")')"
+is "and its row says the words did not change" "heartbeat-missed false" "$(got '.messages | map(.key + " " + (.changed | tostring)) | join(",")')"
+is "and the record keeps no count of changed files, which nothing reads" false "$(got 'has("changed")')"
+is "a commit's record carries no field that nothing reads" false "$(got 'has("stale") or has("candidates")')"
+printf 'not the messages\n' > "$R/.claude/slack-messages.printed.json"
+printf 'beat = 3\n' > "$R/alerts/heartbeat.py"
+commit "$R"
+is "a printed file that cannot be read is recorded as that, and nothing is judged without its marks" "printed-unreadable false" "$(got '.outcome + " " + (.hold | tostring)')"
+
+echo "a print is only started with its whole time ahead of it, and its children end with it"
+OUT="$("$REAL_PYTHON" -I -B "$LIB" limits 2>&1)"
+is "the limits name the fence's proof beside the print" "edit 8 commit 100 print 60 proof 15" "$OUT"
+if [ "$(printf '%s\n' "$OUT" | awk '{ print ($4 - $6 - $8 >= 20) ? "room" : "none" }')" = room ]; then check "the proof and the print fit inside the commit's limit with 20 seconds to spare" ok; else check "the proof and the print fit inside the commit's limit with 20 seconds to spare" "$OUT"; fi
+tree hurried
+repo rushed
+printf 'beat = 2\n' > "$R/alerts/heartbeat.py"
+bash_json "$R" "git commit -q -m words"
+OUT="$(PATH="$WORK/bin:$PATH" SLACK_MESSAGE_GATE_LOG_DIR="$LOG" SLACK_MESSAGE_GATE_SECONDS=20 bash "$WORK/hurried/hooks/slack-message-gate.sh" < "$WORK/in.json" 2> "$WORK/err")"
+RC=$?
+quiet "a commit with less time left than a print may take"
+is "with less time left than a print may take, the guard's own time out is recorded" "guard timed-out" "$(got '.event + " " + .outcome')"
+is "and no print was started to be cut short" absent "$([ -e "$WORK/hurried/wrapped" ] && echo started || echo absent)"
+LINGER="300.$$"
+printf '%s\n' "$LINGER" > "$HOME/linger"
+printf 'sleep "$(cat "$HOME/linger")" > /dev/null 2>&1 &\ncat alerts/words.json\n' > "$R/print.sh"
+jq '.print = ["sh", "print.sh"]' "$R/.claude/slack-messages.json" > "$WORK/decl.json"
+cp "$WORK/decl.json" "$R/.claude/slack-messages.json"
+commit "$R" "git commit -q -m words" hurried
+is "a print that leaves a child running still prints" no-message-changed "$(got .outcome)"
+left="$(pgrep -f "sleep $LINGER" | tr '\n' ' ')"
+is "a print's own background child ends with it" "" "$left"
+for pid in $left; do kill "$pid" 2> /dev/null; done
+waited() {
+  "$1" -I -B - "$LIB" "$2" 2> /dev/null <<'PY'
+import importlib.util
+import os
+import subprocess
+import sys
+
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+ended = guard.fenced_run(["sh", "-c", "sleep %s > /dev/null 2>&1 & exit 3" % sys.argv[2]], 20)
+try:
+    guard.fenced_run(["sh", "-c", "sleep %s" % sys.argv[2]], 1)
+    late = "ended"
+except subprocess.TimeoutExpired:
+    late = "cut"
+print("%s %d %s" % ("waitid" if hasattr(os, "waitid") else "kqueue", ended, late))
+PY
+}
+BY_WAITID="" BY_KQUEUE=""
+for python in "$REAL_PYTHON" /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  [ -x "$python" ] || continue
+  case "$("$python" -c 'import os; print(hasattr(os, "waitid"))' 2> /dev/null)" in
+    True) [ -n "$BY_WAITID" ] || BY_WAITID="$python" ;;
+    False) [ -n "$BY_KQUEUE" ] || BY_KQUEUE="$python" ;;
+  esac
+done
+for way in waitid kqueue; do
+  python="$BY_WAITID" pause="301.$$"
+  [ "$way" = waitid ] || python="$BY_KQUEUE" pause="302.$$"
+  if [ -z "$python" ]; then
+    echo "SUITE-PART-UNMEASURED how a run is waited for by $way, because no python3 here waits that way"
+    continue
+  fi
+  is "a run waited for by $way gives its exit code, and one past its time is cut" "$way 3 cut" "$(waited "$python" "$pause")"
+  left="$(pgrep -f "sleep $pause" | tr '\n' ' ')"
+  is "and by $way nothing either run started is left" "" "$left"
+  for pid in $left; do kill "$pid" 2> /dev/null; done
+done
+
+echo "the guard's own limits and faults are not counted as a repository's"
+"$REAL_PYTHON" -I -B - "$LIB" > "$WORK/alarm" 2> /dev/null <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("guard", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+try:
+    try:
+        guard.out_of_time()
+    except Exception:
+        print("swallowed")
+except BaseException:
+    print("passed on")
+PY
+is "the guard's alarm passes through code that catches every ordinary error" "passed on" "$(cat "$WORK/alarm")"
+plain_repo crowded
+mkdir -p "$P/many"
+for n in $(seq 1001 1400); do printf 'value = %s\n' "$n" > "$P/many/f$n.py"; done
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$P/zz-notify.py"
+commit "$P"
+is "a commit with more changed files than the guard reads stops reading at its limit, and says how many it left" "nothing-to-check 1" "$(got '.outcome + " " + (.unread | tostring)')"
+repo torn
+printf '{"print": "cat words"}\n' > "$R/.claude/slack-messages.json"
+printf 'client.%s(channel=c, text=t)\n' "$METHOD" > "$R/alerts/notify.py"
+before="$(lines)"
+edit_json "$R/other.py" "note = 'slack'" "$(transcript other)"
+run plain "$WORK/in.json"
+is "an edit that is about no message writes no row because the declaration is broken" "$before" "$(lines)"
+edit_json "$R/alerts/notify.py" "client.$METHOD(channel=c, text=u)" "$(transcript other)"
+run plain "$WORK/in.json"
+is "a broken declaration does not stop the question asked of a file that posts" "sender skill-not-loaded true unreadable" "$(got '.why + " " + .outcome + " " + (.hold | tostring) + " " + .declaration')"
 
 echo "refusing is off, behind one switch"
 is "the switch is named REFUSES and is off (turning it on belongs with onFailure block in the settings, the REFUSING list of test-gate-onfailure.sh and a row in test-quoted-words.sh, claude-config#5091)" 1 "$(grep -c '^REFUSES = False$' "$LIB" 2> /dev/null)"

@@ -10,7 +10,9 @@ import signal
 import socket
 import subprocess
 import sys
+import select
 import tempfile
+import time
 import uuid
 
 sys.dont_write_bytecode = True
@@ -21,7 +23,8 @@ ISSUE = "claude-config#5091"
 EDIT_SECONDS = 8
 COMMIT_SECONDS = 100
 PRINT_SECONDS = 60
-FENCE_PROBE_SECONDS = 5
+FENCE_PROBE_SECONDS = 2
+PROOF_SECONDS = FENCE_PROBE_SECONDS * 7 + 1
 SECONDS_SETTING = "SLACK_MESSAGE_GATE_SECONDS"
 PRINT_SECONDS_SETTING = "SLACK_MESSAGE_GATE_PRINT_SECONDS"
 LOG_SETTING = "SLACK_MESSAGE_GATE_LOG_DIR"
@@ -43,15 +46,22 @@ REQUEST_RECORD = b'"type":"api-request'
 TYPED = "<command-name>/%s</command-name>" % SKILL
 STARTS_NOTHING = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull)]
 FILTER_KEYS = r"^filter\..+\.(clean|smudge|process|required)$"
-HOLDING = ("fails-checker", "waiting-still-fails", "waiting-mark-kept", "waiting-mark-added")
+HOLDING = ("fails-checker", "waiting-still-fails", "waiting-mark-kept", "waiting-mark-added", "cannot-be-judged")
+ENDS = {"at": None}
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.dirname(HERE)
 USAGE = ("usage: slack-messages.py judge (a PreToolUse payload on standard input) | limits | sender-pattern | "
          "fence-proof <sandbox tool> <profile> <folder>")
 
 
-class OutOfTime(Exception):
+class OutOfTime(BaseException):
     pass
+
+
+class FenceFault(Exception):
+    def __init__(self, detail):
+        super().__init__(detail)
+        self.detail = detail
 
 
 class Unreadable(Exception):
@@ -138,9 +148,9 @@ class Senders:
         return self.marker.search(text) is not None
 
 
-def read_text(path):
+def read_text(path, most=READ_MAX):
     try:
-        if not os.path.isfile(path) or os.path.getsize(path) > READ_MAX:
+        if not os.path.isfile(path) or os.path.getsize(path) > most:
             return None
         with open(path, "rb") as held:
             return held.read().decode("utf-8", "replace")
@@ -289,15 +299,13 @@ def edit(payload, log):
     root = root_of(path)
     if root is None:
         return []
-    name, why = os.path.relpath(path, root), None
+    name, why, said = os.path.relpath(path, root), None, {"repo": repo_name(root)}
     if os.path.isfile(os.path.join(root, DECLARATION)):
         try:
             if name in read_declaration(root)["files"]:
                 why = "listed"
         except Unreadable:
-            log.begin()
-            log.write("edit", repo=repo_name(root), outcome="declaration-unreadable", hold=False, reasons=[])
-            return []
+            said["declaration"] = "unreadable"
     if why is None and not NOT_CODE.search(name):
         senders = Senders()
         if senders.named_in(read_text(path) or "") or senders.named_in(written(given)):
@@ -308,11 +316,11 @@ def edit(payload, log):
     try:
         how = skill_loaded(own_transcript(payload))
     except OSError:
-        log.write("edit", repo=repo_name(root), why=why, outcome="transcript-unreadable", hold=False, reasons=[], skill=None)
+        log.write("edit", why=why, outcome="transcript-unreadable", hold=False, reasons=[], skill=None, **said)
         return []
     reasons = [] if how else ["skill-not-loaded"]
-    log.write("edit", repo=repo_name(root), why=why, outcome="skill-loaded" if how else "skill-not-loaded",
-              hold=not how, reasons=reasons, skill=how)
+    log.write("edit", why=why, outcome="skill-loaded" if how else "skill-not-loaded", hold=not how, reasons=reasons,
+              skill=how, **said)
     return reasons
 
 
@@ -363,13 +371,14 @@ def at_head(root, name):
 
 
 def changed_senders(root, changed, senders):
-    named, unread = [], 0
+    named, unread, examined = [], 0, 0
     for name in sorted(changed):
         if NOT_CODE.search(name) or name in (DECLARATION, PRINTED):
             continue
-        if len(named) + unread >= FILES_MAX:
+        if examined >= FILES_MAX:
             unread += 1
             continue
+        examined += 1
         path = os.path.join(root, name)
         text = read_text(path)
         if text is None:
@@ -379,34 +388,55 @@ def changed_senders(root, changed, senders):
     return named, unread
 
 
+def ended_unreaped(pid, seconds):
+    ends = time.monotonic() + seconds
+    if hasattr(os, "waitid"):
+        while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+            if time.monotonic() >= ends:
+                return False
+            time.sleep(0.01)
+        return True
+    watch = select.kqueue()
+    try:
+        watch.control([select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
+        return bool(watch.control(None, 1, seconds))
+    except ProcessLookupError:
+        return True
+    finally:
+        watch.close()
+
+
 def fenced_run(words, seconds, **how):
     ran = subprocess.Popen(words, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, **how)
     try:
-        return ran.wait(timeout=seconds)
+        if not ended_unreaped(ran.pid, seconds):
+            raise subprocess.TimeoutExpired(words, seconds)
     finally:
-        if ran.poll() is None:
-            try:
-                os.killpg(ran.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            ran.wait()
+        try:
+            os.killpg(ran.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        code = ran.wait()
+    return code
 
 
 def printed_now(root, command):
     seconds = limit(PRINT_SECONDS_SETTING, PRINT_SECONDS)
     fence = os.path.join(HOOKS, "slack-print-fence.sh")
     if not os.path.isfile(fence):
-        raise PrintFault("print-failed", "no-fence")
+        raise FenceFault("no-fence")
+    if ENDS["at"] is not None and ENDS["at"] - time.monotonic() < PROOF_SECONDS + seconds:
+        raise OutOfTime()
     folder = os.path.realpath(tempfile.mkdtemp(prefix="slack-print-"))
     try:
         try:
-            proved = fenced_run([fence, "prove", folder], FENCE_PROBE_SECONDS * 8, stdout=subprocess.DEVNULL)
+            proved = fenced_run([fence, "prove", folder], PROOF_SECONDS, stdout=subprocess.DEVNULL)
         except OSError:
-            raise PrintFault("print-failed", "no-fence")
+            raise FenceFault("no-fence")
         except subprocess.TimeoutExpired:
-            raise PrintFault("print-failed", "fence-timed-out")
+            raise FenceFault("fence-timed-out")
         if proved:
-            raise PrintFault("print-failed", "fence-%d" % proved if proved > 0 else "fence-signal")
+            raise FenceFault("fence-%d" % proved if proved > 0 else "fence-signal")
         with tempfile.TemporaryFile() as out:
             try:
                 code = fenced_run([fence, "run", folder] + command, seconds, stdout=out, cwd=root,
@@ -452,16 +482,24 @@ def recorded_app(frame, root):
 
 def verdict(frame, key, entry, app, record, keys):
     if frame is None:
-        return "checker-not-run", []
-    variant = {"kind": entry["kind"], "urgent": entry["urgent"], "message": entry["payload"]}
+        return "checker-not-run", [], None
+    sent = entry["payload"]
+    if entry["kind"] not in frame.SLACK_KINDS:
+        return "cannot-be-judged", [], "kind"
+    if sent.get("mrkdwn") is False:
+        return "cannot-be-judged", [], "mrkdwn-off"
+    worded = isinstance(sent.get("text"), str) and sent["text"].strip() != ""
+    variant = {"kind": entry["kind"], "urgent": entry["urgent"], "message": sent if worded else dict(sent, text="-")}
     if record:
         variant["alert"] = key
     if frame._slack_said(variant, record, keys):
-        return "entry-unreadable", []
+        return "cannot-be-judged", [], "other"
     try:
-        wordings = frame._slack_wordings(entry["payload"])
+        wordings = [one for one in frame._slack_wordings(sent if worded else dict(sent, text="")) if one[1].strip()]
     except frame._Unread:
-        return "entry-unreadable", []
+        wordings = []
+    if not wordings:
+        return "cannot-be-judged", [], "no-words"
     rules = set()
     try:
         for _, wording, labels in wordings:
@@ -469,8 +507,8 @@ def verdict(frame, key, entry, app, record, keys):
                 rule = failure.split(":", 1)[0].strip()
                 rules.add(rule if RULE.fullmatch(rule) else "unnamed")
     except frame.ChromeError:
-        return "checker-not-run", []
-    return ("fails" if rules else "passes"), sorted(rules)
+        return "checker-not-run", [], None
+    return ("fails" if rules else "passes"), sorted(rules), None
 
 
 def judged(root, declaration, fresh, last, marks):
@@ -489,12 +527,15 @@ def judged(root, declaration, fresh, last, marks):
         was_waiting, now_waiting = bool(before and before["waiting"]), bool(marks.get(key, {}).get("waiting"))
         if before is not None and words(before) == words(entry):
             if now_waiting and not was_waiting:
-                rows.append({"key": key, "outcome": "waiting-mark-added", "rules": [], "new": False, "waiting": False})
+                rows.append({"key": key, "outcome": "waiting-mark-added", "rules": [], "new": False, "waiting": False,
+                             "changed": False})
             continue
         if last is None and now_waiting:
             continue
-        found, rules = verdict(frame, key, entry, app, record, keys)
-        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting}
+        found, rules, why = verdict(frame, key, entry, app, record, keys)
+        row = {"key": key, "rules": rules, "new": before is None, "waiting": was_waiting, "changed": True}
+        if why:
+            row["why"] = why
         if found == "passes" and now_waiting:
             row["outcome"] = "waiting-mark-kept" if was_waiting else "waiting-mark-added"
         elif found == "fails" and was_waiting:
@@ -520,7 +561,6 @@ def commit(folder, log):
     except Unreadable:
         log.write("commit", outcome="changes-unread", hold=False, reasons=[], **said)
         return []
-    said["changed"] = len(changed)
     senders = Senders()
     sending, unread = changed_senders(root, changed, senders)
     if unread:
@@ -546,6 +586,9 @@ def commit(folder, log):
         return []
     try:
         fresh = printed_now(root, declaration["print"])
+    except FenceFault as fault:
+        log.write("commit", outcome="fence-failed", detail=fault.detail, hold=False, reasons=[], messages=[], **said)
+        return []
     except PrintFault as fault:
         reasons = [fault.outcome]
         log.write("commit", outcome=fault.outcome, detail=fault.detail, hold=True, reasons=reasons, messages=[], **said)
@@ -557,20 +600,21 @@ def commit(folder, log):
         except Unreadable:
             log.write("commit", outcome="last-printed-unreadable", hold=False, reasons=[], messages=[], **said)
             return []
+    marks = {}
+    if os.path.lexists(os.path.join(root, PRINTED)):
+        try:
+            marks = read_messages(read_text(os.path.join(root, PRINTED), PRINT_MAX) or "")
+        except Unreadable:
+            log.write("commit", outcome="printed-unreadable", hold=False, reasons=[], messages=[], **said)
+            return []
     try:
-        marks = read_messages(read_text(os.path.join(root, PRINTED)) or "")
-    except Unreadable:
-        marks = None
-    said["stale"] = marks is None or sorted(marks) != sorted(fresh) or any(words(marks[key]) != words(fresh[key]) for key in fresh)
-    try:
-        rows = judged(root, declaration, fresh, last, marks or {})
+        rows = judged(root, declaration, fresh, last, marks)
     except Unreadable:
         log.write("commit", outcome="record-unreadable", hold=False, reasons=[], messages=[], **said)
         return []
     reasons = sorted({row["outcome"] for row in rows if row["outcome"] in HOLDING})
-    if rows and not listed:
+    if last is not None and not listed and any(row["changed"] for row in rows):
         reasons.append("words-changed-no-listed-file")
-        said["candidates"] = len(changed.difference((DECLARATION, PRINTED)))
     log.write("commit", outcome="judged" if rows else "no-message-changed", hold=bool(reasons), reasons=reasons,
               messages=rows, **said)
     return reasons
@@ -687,7 +731,9 @@ def judge():
     tool = payload.get("tool_name")
     log = Log(payload)
     signal.signal(signal.SIGALRM, out_of_time)
-    signal.alarm(limit(SECONDS_SETTING, COMMIT_SECONDS if tool == "Bash" else EDIT_SECONDS))
+    seconds = limit(SECONDS_SETTING, COMMIT_SECONDS if tool == "Bash" else EDIT_SECONDS)
+    ENDS["at"] = time.monotonic() + seconds
+    signal.alarm(seconds)
     reasons = []
     try:
         if tool == "Bash":
@@ -714,8 +760,8 @@ def main(argv):
     if mode == "judge":
         return judge()
     if mode == "limits":
-        print("edit %d commit %d print %d" % (limit(SECONDS_SETTING, EDIT_SECONDS), limit(SECONDS_SETTING, COMMIT_SECONDS),
-                                              limit(PRINT_SECONDS_SETTING, PRINT_SECONDS)))
+        print("edit %d commit %d print %d proof %d" % (limit(SECONDS_SETTING, EDIT_SECONDS), limit(SECONDS_SETTING, COMMIT_SECONDS),
+                                                       limit(PRINT_SECONDS_SETTING, PRINT_SECONDS), PROOF_SECONDS))
         return 0
     if mode == "sender-pattern":
         print(sender_pattern())

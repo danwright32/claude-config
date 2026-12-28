@@ -13,6 +13,9 @@ SEEN_NAME = "edits-seen"
 DEFAULT = os.path.join("~", ".claude", "state", "slack-message-gate")
 WAYS = ("tool", "typed", "read")
 FAILURES = ("crashed", "timed-out", "no-python")
+EDITS_JUDGED = ("skill-loaded", "skill-not-loaded")
+COMMITS_JUDGED = ("judged", "no-message-changed", "sender-changed-no-declaration")
+NOTHING_TO_JUDGE = ("nothing-to-check", "no-listed-file-changed")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 DESCRIPTION = ("Counts what the Slack message guard recorded (claude-config#5091): the edits and commits it would "
                "have held, by reason, of the edits and commits it saw. It reads the log and changes nothing.")
@@ -53,6 +56,12 @@ class Counts:
         self.failures = collections.Counter()
         self.unread = 0
         self.refusing = 0
+        self.refused = 0
+        self.unjudged = {"edit": collections.Counter(), "commit": collections.Counter()}
+        self.nothing = collections.Counter()
+        self.torn = 0
+        self.short = 0
+        self.marks = 0
 
     def read(self, folder):
         self.logs += 1
@@ -90,13 +99,27 @@ class Counts:
             self.unread += 1
             return
         reasons = [one for one in row.get("reasons") or [] if isinstance(one, str)]
+        held = bool(row.get("hold"))
         self.refusing += 1 if row.get("refuses") else 0
+        self.refused += 1 if row.get("refuses") and held else 0
+        self.short += 1 if event == "commit" and row.get("unread") else 0
+        if event == "edit":
+            judged = outcome in EDITS_JUDGED and row.get("why") in ("listed", "sender")
+        else:
+            judged = held or outcome in COMMITS_JUDGED
+        if not judged:
+            if event == "commit" and outcome in NOTHING_TO_JUDGE:
+                self.nothing[outcome] += 1
+            else:
+                self.unjudged[event][outcome] += 1
+            return
         if isinstance(row.get("repo"), str):
             self.repos[row["repo"]] += 1
-            self.repo_holds[row["repo"]] += 1 if row.get("hold") else 0
+            self.repo_holds[row["repo"]] += 1 if held else 0
         if event == "edit":
-            self.why[str(row.get("why"))] += 1
-        if row.get("hold"):
+            self.why[row["why"]] += 1
+            self.torn += 1 if row.get("declaration") == "unreadable" else 0
+        if held:
             self.held_calls[event] += 1
             self.held[event].update(reasons)
         else:
@@ -105,6 +128,9 @@ class Counts:
                 self.ways[str(row.get("skill"))] += 1
         for message in row.get("messages") or []:
             if isinstance(message, dict):
+                if message.get("changed") is False:
+                    self.marks += 1
+                    continue
                 self.messages[str(message.get("outcome"))] += 1
                 self.rules.update(rule for rule in message.get("rules") or [] if isinstance(rule, str))
 
@@ -112,15 +138,16 @@ class Counts:
         self.logs += other.logs
         self.uncounted += other.uncounted
         self.seen += other.seen
-        self.unread += other.unread
-        self.refusing += other.refusing
+        for name in ("unread", "refusing", "refused", "torn", "short", "marks"):
+            setattr(self, name, getattr(self, name) + getattr(other, name))
         self.macs |= other.macs
         self.stamps += other.stamps
-        for name in ("why", "held_calls", "ways", "messages", "rules", "repos", "repo_holds", "failures"):
+        for name in ("why", "held_calls", "ways", "messages", "rules", "repos", "repo_holds", "failures", "nothing"):
             getattr(self, name).update(getattr(other, name))
         for event in self.held:
             self.held[event].update(other.held[event])
             self.passed[event].update(other.passed[event])
+            self.unjudged[event].update(other.unjudged[event])
 
     def lines(self):
         def ranked(counter):
@@ -143,18 +170,28 @@ class Counts:
         out.append("  Edits judged: %d (listed %d, sender %d)" % (judged, self.why["listed"], self.why["sender"]))
         out.append("  Edits that would have been held: %d" % self.held_calls["edit"])
         out += listed(self.held["edit"])
-        out.append("  Edits not held: %d" % sum(self.passed["edit"].values()))
+        out.append("  Edits judged and not held: %d" % sum(self.passed["edit"].values()))
         for name, count in ranked(self.passed["edit"]):
             ways = ", ".join("%s %d" % (way, self.ways[way]) for way in WAYS if self.ways[way])
             out.append("    %s: %d%s" % (name, count, " (%s)" % ways if name == "skill-loaded" and ways else ""))
-        commits = self.held_calls["commit"] + sum(self.passed["commit"].values())
+        out.append("  Edits not judged: %d" % sum(self.unjudged["edit"].values()))
+        out += listed(self.unjudged["edit"])
+        out.append("  Edits judged where the declaration could not be read: %d" % self.torn)
+        commits = (self.held_calls["commit"] + sum(self.passed["commit"].values()) + sum(self.nothing.values())
+                   + sum(self.unjudged["commit"].values()))
         out.append("  Commits seen: %d" % commits)
         out.append("  Commits that would have been held: %d" % self.held_calls["commit"])
         out += listed(self.held["commit"])
-        out.append("  Commits not held: %d" % sum(self.passed["commit"].values()))
+        out.append("  Commits judged and not held: %d" % sum(self.passed["commit"].values()))
         out += listed(self.passed["commit"])
+        out.append("  Commits with nothing to judge: %d" % sum(self.nothing.values()))
+        out += listed(self.nothing)
+        out.append("  Commits not judged: %d" % sum(self.unjudged["commit"].values()))
+        out += listed(self.unjudged["commit"])
+        out.append("  Commits with changed files left unread: %d" % self.short)
         out.append("  Messages whose words changed: %d" % sum(self.messages.values()))
         out += listed(self.messages)
+        out.append("  Waiting marks added with the words unchanged: %d" % self.marks)
         if self.rules:
             out.append("  Rules failed: %s" % ", ".join("%s %d" % pair for pair in ranked(self.rules)))
         if self.repos:
@@ -190,7 +227,8 @@ def main(argv):
         print("\n".join(total.lines()))
     if total.logs:
         print("A call that would have been held for two reasons is counted under each.")
-        print("Refusing was on for %d of these records, and the guard held those calls." % total.refusing if total.refusing
+        print("Refusing was on for %d of these records, and the guard held %d of those calls." % (total.refusing, total.refused)
+              if total.refusing
               else "Refusing was off for every one of these records, so the guard held none of these calls (claude-config#5091).")
     return 1 if missing else 0
 

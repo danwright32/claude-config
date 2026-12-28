@@ -55,11 +55,21 @@ printf 'xxxxxxxxxxxx' > "$A/edits-seen"
   row 2026-12-27T14:06:00Z mac-one began e3 '{}'
   row 2026-12-27T14:06:01Z mac-one edit e3 '{"repo": "pier", "why": "sender", "outcome": "skill-loaded", "hold": false, "reasons": [], "skill": "read"}'
   row 2026-12-27T15:00:00Z mac-one began c1 '{}'
-  row 2026-12-27T15:00:02Z mac-one commit c1 '{"repo": "harbor", "outcome": "judged", "hold": true, "reasons": ["fails-checker", "words-changed-no-listed-file"], "messages": [{"key": "heartbeat-missed", "outcome": "fails-checker", "rules": ["first-line-bold", "link-missing"], "new": false, "waiting": false}, {"key": "queue-backlog", "outcome": "passes", "rules": [], "new": false, "waiting": true}]}'
+  row 2026-12-27T15:00:02Z mac-one commit c1 '{"repo": "harbor", "outcome": "judged", "hold": true, "reasons": ["fails-checker", "words-changed-no-listed-file"], "messages": [{"key": "heartbeat-missed", "outcome": "fails-checker", "rules": ["first-line-bold", "link-missing"], "new": false, "waiting": false}, {"key": "queue-backlog", "outcome": "passes", "rules": [], "new": false, "waiting": true}, {"key": "disk-full", "outcome": "waiting-mark-added", "rules": [], "new": false, "waiting": false, "changed": false}]}'
   row 2026-12-27T15:10:00Z mac-one began c2 '{}'
   row 2026-12-27T15:10:01Z mac-one commit c2 '{"repo": "pier", "outcome": "nothing-to-check", "hold": false, "reasons": []}'
   row 2026-12-27T15:20:00Z mac-one began c3 '{}'
   row 2026-12-27T15:20:09Z mac-one commit c3 '{"repo": "harbor", "outcome": "print-failed", "detail": "exit-3", "hold": true, "reasons": ["print-failed"], "messages": []}'
+  row 2026-12-27T15:21:00Z mac-one began e4 '{}'
+  row 2026-12-27T15:21:01Z mac-one edit e4 '{"repo": "harbor", "why": "sender", "outcome": "transcript-unreadable", "hold": false, "reasons": [], "skill": null}'
+  row 2026-12-27T15:22:00Z mac-one began e5 '{}'
+  row 2026-12-27T15:22:01Z mac-one edit e5 '{"repo": "harbor", "outcome": "declaration-unreadable", "hold": false, "reasons": []}'
+  row 2026-12-27T15:23:00Z mac-one began e6 '{}'
+  row 2026-12-27T15:23:01Z mac-one edit e6 '{"repo": "pier", "why": "sender", "outcome": "skill-not-loaded", "hold": true, "reasons": ["skill-not-loaded"], "skill": null, "declaration": "unreadable"}'
+  row 2026-12-27T15:24:00Z mac-one began c6 '{}'
+  row 2026-12-27T15:24:01Z mac-one commit c6 '{"repo": "harbor", "outcome": "fence-failed", "detail": "fence-70", "hold": false, "reasons": []}'
+  row 2026-12-27T15:25:00Z mac-one began c7 '{}'
+  row 2026-12-27T15:25:01Z mac-one commit c7 '{"repo": "pier", "outcome": "no-message-changed", "hold": false, "reasons": [], "messages": [], "unread": 3}'
   row 2026-12-27T15:30:00Z mac-one began c4 '{}'
   row 2026-12-27T15:31:00Z mac-one began c5 '{}'
   row 2026-12-27T15:32:40Z mac-one guard c5 '{"outcome": "timed-out", "hold": false}'
@@ -74,20 +84,31 @@ says "the log's folder is named" "Log: $A"
 says "the Mac the records name is said" "  Macs: mac-one"
 says "the period is given in Eastern time" "  Period: 27 Dec 2026, 9:00 AM ET to 27 Dec 2026, 10:40 AM ET"
 says "the edits seen are the count kept beside the log" "  Edits seen: 12"
-says "the edits judged are split by why" "  Edits judged: 3 (listed 1, sender 2)"
-says "the edits that would have been held are counted" "  Edits that would have been held: 1"
-says "they are counted by reason" "    skill-not-loaded: 1"
-says "the edits not held are counted" "  Edits not held: 2"
+says "the edits judged are only those asked the question, split by why" "  Edits judged: 4 (listed 1, sender 3)"
+says "the edits that would have been held are counted" "  Edits that would have been held: 2"
+says "they are counted by reason" "    skill-not-loaded: 2"
+says "the edits judged and not held are counted" "  Edits judged and not held: 2"
 says "a loaded skill is split by how it was loaded" "    skill-loaded: 2 (tool 1, read 1)"
-says "the commits seen are counted" "  Commits seen: 3"
+says "the edits that were not judged are said apart" "  Edits not judged: 2"
+says "an edit whose transcript could not be read is one of them" "    transcript-unreadable: 1"
+says "a row with no why is one of them, and is counted under no made up name" "    declaration-unreadable: 1"
+if grep -q 'None' "$WORK/out"; then check "nothing is counted under None" "a line names None"; else check "nothing is counted under None" ok; fi
+says "an edit judged where the declaration could not be read is said" "  Edits judged where the declaration could not be read: 1"
+says "the commits seen are counted" "  Commits seen: 5"
 says "the commits that would have been held are counted" "  Commits that would have been held: 2"
 says "a commit held for two reasons is counted under each" "    words-changed-no-listed-file: 1"
 says "a failed print is its own reason" "    print-failed: 1"
-says "the commits not held are counted by outcome" "    nothing-to-check: 1"
+says "the commits judged and not held are counted by outcome" "  Commits judged and not held: 1"
+says "a commit with nothing to judge is said apart" "  Commits with nothing to judge: 1"
+says "and named by outcome" "    nothing-to-check: 1"
+says "a commit that could not be judged is said apart" "  Commits not judged: 1"
+says "a fence that failed is one of them" "    fence-failed: 1"
+says "a commit whose changed files were not all read is counted" "  Commits with changed files left unread: 1"
 says "the messages whose words changed are counted" "  Messages whose words changed: 2"
 says "they are counted by outcome" "    fails-checker: 1"
+says "a waiting mark added with the words unchanged is not one of them" "  Waiting marks added with the words unchanged: 1"
 says "the rules failed are counted" "  Rules failed: first-line-bold 1, link-missing 1"
-says "each repository is given what would have been held of what was judged" "  Repositories (would have been held of judged): harbor 3 of 4, pier 0 of 2"
+says "each repository is given what would have been held of what was judged" "  Repositories (would have been held of judged): harbor 3 of 4, pier 1 of 3"
 says "the guard's own failures are counted, a run that never finished among them" "  Guard failures: crashed 1, timed-out 1, no-python 0, did not finish 1"
 says "a line that is no record is counted" "  Lines not read: 1"
 if grep -q -e heartbeat-missed -e queue-backlog "$WORK/out"; then check "the counts name no message" "a message key is printed"; else check "the counts name no message" ok; fi
@@ -107,7 +128,7 @@ says "the second log's Mac is said" "  Macs: mac-two"
 says "a time after midnight UTC is still the evening before in Eastern time" "  Period: 27 Dec 2026, 9:00 PM ET to 27 Dec 2026, 9:00 PM ET"
 says "the logs are added up" "All 2 logs together"
 says "the edits seen are added up" "  Edits seen: 15"
-says "the edits that would have been held are added up" "  Edits that would have been held: 2"
+says "the edits that would have been held are added up" "  Edits that would have been held: 3"
 is "one log alone prints no total" 0 "$(count "$A"; grep -c '^All ' "$WORK/out")"
 
 echo "no log is said, never counted as zero"
@@ -126,6 +147,19 @@ mkdir -p "$HOME/.claude/state/slack-message-gate"
 cp "$B/log.jsonl" "$HOME/.claude/state/slack-message-gate/log.jsonl"
 count
 says "with no folder named, this Mac's own log is read" "Log: $HOME/.claude/state/slack-message-gate"
+
+echo "what the guard held is counted only where refusing was on and the call was held"
+says "with refusing off for every record, none was held" "Refusing was off for every one of these records, so the guard held none of these calls (claude-config#5091)."
+C="$WORK/switched"
+mkdir -p "$C"
+{
+  row 2026-12-28T03:00:00Z mac-two began r1 '{}'
+  row 2026-12-28T03:00:01Z mac-two edit r1 '{"repo": "quay", "why": "sender", "outcome": "skill-not-loaded", "hold": true, "reasons": ["skill-not-loaded"], "skill": null}'
+  row 2026-12-28T03:01:00Z mac-two began r2 '{}'
+  row 2026-12-28T03:01:01Z mac-two edit r2 '{"repo": "quay", "why": "sender", "outcome": "skill-loaded", "hold": false, "reasons": [], "skill": "tool"}'
+} | jq -c '.refuses = true' > "$C/log.jsonl"
+count "$C"
+says "with refusing on, a call that was not held is not counted as held" "Refusing was on for 2 of these records, and the guard held 1 of those calls."
 
 echo "the tool only reads"
 before="$(cd "$A" && ls -la && cksum ./*)"
