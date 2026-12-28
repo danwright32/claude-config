@@ -4,11 +4,7 @@
 # workspace selector, a package script whose own command hands a bare runner a file, and a shell
 # whose code or script is built by xargs, named as /dev/stdin, started through $SHELL, read as a
 # line and then run, or written as \$( ) inside a double quoted string. The package reading is in
-# lib/program-runs.py and the shell shapes in lib/sh-walk-shapes.py. Kept apart from
-# test-slack-drafts-code-loaders.sh so that suite does not grow past its wall clock; the helpers
-# below are copied from it as they are, so a case here is driven the same way: a hook payload piped
-# into slack-drafts-only-gate.sh, exit 0 allowed and 2 refused, the reason on stderr. Nothing a case
-# names is ever run, and every refused case has a harmless twin that passes.
+# lib/program-runs.py and the shell shapes in lib/sh-walk-shapes.py.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -63,6 +59,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 }
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
+GATE_STEP_CEILING=10000
 RC=0; OUT=""; ERR=""
 run_raw() { # run_raw <stdin text>
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
@@ -70,11 +67,23 @@ run_raw() { # run_raw <stdin text>
   # on 3, and judging `bash /dev/fd/3 3< posts.sh` the gate looked at /dev/fd/3 of its own process.
   # On macOS that shared the heredoc's read position and ate the rest of it, 10 cases lost with 0
   # failed; Linux reopens the file and lost none (claude-config#3311).
-  OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf" 3<&-)"; RC=$?
+  OUT="$(printf '%s' "$1" | HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET="$GATE_STEP_CEILING" bash "$HOOK" 2>"$errf" 3<&-)"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
 }
 
-refused() { if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
+NO_VERDICT=""
+no_verdict() {
+  local said
+  for said in "$@"; do
+    if [[ "$said" == *"ran out of time judging this call"* ]]; then
+      NO_VERDICT="no verdict: the gate's walk passed GATE_STEP_CEILING, $GATE_STEP_CEILING steps: ${said:0:300}"
+      return 0
+    fi
+  done
+  return 1
+}
+refused() { if no_verdict "$ERR"; then check "$1" "$NO_VERDICT"
+            elif [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 allowed() { if [ "$RC" -eq 0 ] && [ -z "$(printf '%s%s' "$OUT" "$ERR" | tr -d '[:space:]')" ]; then check "$1" ok
             else check "$1" "exit $RC, stdout: ${OUT:0:200}, stderr: ${ERR:0:300}"; fi; }
 says() { case "$ERR" in *"$2"*) check "$1" ok ;; *) check "$1" "stderr did not say '$2': ${ERR:0:400}" ;; esac; }
@@ -814,9 +823,10 @@ for sw in off refuse; do
   for pair in 'bash "$NOWHERE/posts.sh"|bash -c "bash '"'"'$NOWHERE/posts.sh'"'"'"' \
               'python3 "$NOWHERE/posts.py"|bash -c "python3 '"'"'$NOWHERE/posts.py'"'"'"' \
               'bash "$NOWHERE/posts.sh"|sh -c "true; bash '"'"'$NOWHERE/posts.sh'"'"'"'; do
-    run_here "${pair%%|*}"; WRITTEN_OUT="$RC"
+    run_here "${pair%%|*}"; WRITTEN_OUT="$RC"; WRITTEN_ERR="$ERR"
     run_here "${pair#*|}"
-    if [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw (exit $WRITTEN_OUT): ${pair#*|}" ok
+    if no_verdict "$WRITTEN_ERR" "$ERR"; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw: ${pair#*|}" "$NO_VERDICT"
+    elif [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw (exit $WRITTEN_OUT): ${pair#*|}" ok
     else check "#3316 a file run by a path not worked out is judged in a string as outside one, switch $sw: ${pair#*|}" "outside a string exit $WRITTEN_OUT, in one exit $RC"; fi
     if [ "$sw" = refuse ]; then read_refused "#3316 and with the switch on that is a refusal: ${pair#*|}"; fi
   done
@@ -896,9 +906,10 @@ python3 "$NOWHERE/list.py" '*.md' 'x[0]'
 bash "$NOWHERE/find.sh" . -maxdepth 1 -name 'post*'
 EOF
 run_here 'bash "$NOWHERE/list.sh" notes.md'
-WRITTEN_OUT="$RC"
+WRITTEN_OUT="$RC"; WRITTEN_ERR="$ERR"
 run_here 'bash "$NOWHERE/list.sh" *.md'
-if [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3251 the same pattern written bare is judged as its matches written out are (exit $WRITTEN_OUT)" ok
+if no_verdict "$WRITTEN_ERR" "$ERR"; then check "#3251 the same pattern written bare is judged as its matches written out are" "$NO_VERDICT"
+elif [ "$RC" -eq "$WRITTEN_OUT" ]; then check "#3251 the same pattern written bare is judged as its matches written out are (exit $WRITTEN_OUT)" ok
 else check "#3251 the same pattern written bare is judged as its matches written out are" "written out exit $WRITTEN_OUT, as a pattern exit $RC"; fi
 
 # The two whole repository scans a push waits on, judged as a session runs them. The sweep's own

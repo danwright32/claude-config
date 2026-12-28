@@ -461,14 +461,14 @@ t4b = transcript('badbyte', WORKED('p1'))
 with open(HANDED(t4b), 'wb') as f:
     f.write(b'{"v": 1, "turn": "p1", "id": "h1\xff", "at": 1800000000.0, "label": ""}\n')
 code, out, err = record('state', '--transcript', t4b)
-check('a hand over file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback, never read around the byte', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback' not in err and 'review-handed.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
+check('a hand over file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback, never read around the byte', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback (most recent call last)' not in err and 'review-handed.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
 code, out, err = record('answered', '--transcript', t4b)
-check('and the last step for it is one line of error, with no traceback and no answer written', None if code == 2 and len(err.splitlines()) == 1 and 'Traceback' not in err and not os.path.exists(ANSWERED(t4b)) else 'exit %d, out %r, err %r, answer file there: %r' % (code, out, err, os.path.exists(ANSWERED(t4b))))
+check('and the last step for it is one line of error, with no traceback and no answer written', None if code == 2 and len(err.splitlines()) == 1 and 'Traceback (most recent call last)' not in err and not os.path.exists(ANSWERED(t4b)) else 'exit %d, out %r, err %r, answer file there: %r' % (code, out, err, os.path.exists(ANSWERED(t4b))))
 record('handed', '--transcript', t4b)
 with open(ANSWERED(t4b), 'wb') as f:
     f.write(b'{"v": 1, "turn": "p1", "handed": "\xc3\x28", "at": 1800000000.0}\n')
 code, out, err = record('state', '--transcript', t4b)
-check('an answer file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback' not in err and 'review-answered.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
+check('an answer file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback (most recent call last)' not in err and 'review-answered.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
 got = state(os.path.join(work, 'nowhere', 'gone.jsonl'))
 check('a transcript that is not there is "cannot be read", never none', None if got.startswith('exit 3: ') else got)
 code, out, err = record('handed', '--transcript', os.path.join(work, 'nowhere', 'gone.jsonl'))
@@ -480,7 +480,7 @@ said('a transcript naming no prompt, with nothing handed over, reads as none', s
 code, out, err = record('handed', '--transcript', t5)
 check('a hand over is still written for a transcript naming no prompt', None if code == 0 and os.path.exists(HANDED(t5)) else 'exit %d, err %r' % (code, err))
 got = state(t5)
-check('and its state is "cannot be read", saying the turn cannot be told, never handed for ever', None if got.startswith('exit 3: ') and 'prompt' in got else got)
+check('and its state is "cannot be read", saying the turn cannot be told, never handed for ever', None if got.startswith('exit 3: ') and 'names no prompt id' in got else got)
 # A hand over written with no turn stays "cannot be read" after the transcript comes to name a
 # prompt: which turn it belongs to still cannot be told, and "none" there would say nothing of it.
 add(t5, [user('p9', 'the next thing'), assistant()])
@@ -729,7 +729,7 @@ t10 = transcript('reason', WORKED('p1'))
 REFLECTION = os.path.join(hooks, 'review', 'session-reflection.md')
 code, text, err = reason(['--instruction', REFLECTION, '--label', 'SESSION REFLECTION', '--transcript', t10])
 check('building a review\'s reason records its hand over', None if code == 0 and text and state(t10) == 'handed' else 'exit %d, reason %r, state %r, err %r' % (code, text, state(t10), err))
-check('and the reason Dan sees says nothing of the record when it was written', None if text and 'record' not in text.lower() else 'reason: %r' % text)
+check('and the reason Dan sees says nothing of the record when it was written', None if text and REFLECTION in text and 'record' not in text.replace(REFLECTION, '').lower() else 'reason: %r' % text)
 check('the hand over names which review it was', None if load(HANDED(t10)).get('label') == 'SESSION REFLECTION' else 'it holds %r' % load(HANDED(t10)))
 
 # Another Stop hook builds its reason through the same helper (check-later-nudge.sh, pointing at a
@@ -803,7 +803,7 @@ def hook(name, t, active=False):
 for name, label in (('session-reflection.sh', 'SESSION REFLECTION'), ('feature-issue-review.sh', 'END OF TURN ISSUE REVIEW')):
     th = transcript('hook-' + name, WORKED('p1'))
     code, out, err = hook(name, th)
-    blocked = '"decision"' in out and 'block' in out
+    blocked = '"decision": "block"' in out
     check('%s, at the end of a turn that changed something, hands the review over and records it' % name, None if blocked and state(th) == 'handed' and load(HANDED(th)).get('label') == label else 'exit %d, out %r, state %r, err %r' % (code, out[:200], state(th), err[-300:]))
     tq = transcript('quiet-' + name, [user('p1', 'what does this do?'), assistant('Read'), user('p1'), assistant()])
     code, out, err = hook(name, tq)
