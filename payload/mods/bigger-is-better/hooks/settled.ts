@@ -380,10 +380,11 @@ const wholeStoreChars = (sumOfRecords: number): number => Math.max(2, sumOfRecor
 export type Mode = 'start' | 'write' | 'full' | 'late'
 export type Pruned = { lines: number } | { not: 'failed' | 'turn-not-held' }
 export type CutShort ={ by: 'out-of-time' } | { by: 'archive-not-written' } | { by: 'turn-taken'; leaseBegan: number; isThisSessions: boolean }
+export type ListsNotSaved = 'store-full' | 'turn-taken' | 'failed'
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number | null; idle: string[] | null; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; began: string; ms: number }
+  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; listsNotSaved: ListsNotSaved | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number | null; idle: string[] | null; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; began: string; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -503,6 +504,9 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   let gone = stamp.gone
   let closed = stamp.closed
   let lastInTheStore: { closed: Record<string, string>; gone: Record<string, string> } = { closed: stamp.closed, gone: { ...stamp.gone } }
+  let areListsSaved = false
+  let areListsWaitingForRoom = false
+  let whyListsNotSaved: ListsNotSaved | null = null
   const listsSaved = async (when: 'before-the-move' | 'at-the-end'): Promise<void> => {
     let readRefused: unknown
     for (let tries = 0; tries < TRIES; tries++) {
@@ -515,7 +519,11 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
       }
       const current = stampIn(kept.value)
       const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : cutShort?.by !== 'turn-taken' && current.began === stamp.began && current.by === stamp.by
-      if (!isStillThisRunsToWrite) return
+      if (!isStillThisRunsToWrite) {
+        areListsWaitingForRoom = false
+        whyListsNotSaved ??= 'turn-taken'
+        return
+      }
       const isSavedByAnotherRunSince = !sameDates(current.gone, lastInTheStore.gone) || Object.entries(current.closed).some(([session, at]) => lastInTheStore.closed[session] !== at)
       const tookItselfOutSince = (session: string) => lastInTheStore.closed[session] !== undefined && current.closed[session] === undefined
       const lists = isSavedByAnotherRunSince
@@ -526,8 +534,12 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
         if (!(await wroteAt($, SETTLED_KEY, { v: 1, ...lists, ...turn } satisfies Stamp, kept.version))) continue
       } catch (err) {
         if (overLimit(err) === undefined) throw err
+        areListsWaitingForRoom = true
+        whyListsNotSaved = 'store-full'
         return
       }
+      areListsSaved = true
+      areListsWaitingForRoom = false
       closed = lists.closed
       gone = lists.gone
       lastInTheStore = { closed, gone: { ...gone } }
@@ -598,8 +610,8 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
             return false
           }
           hasLease = next.held === 'mine'
-          if (hasLease) await listsSavedBeforeTheMove()
         }
+        if (hasLease && areListsWaitingForRoom) await listsSavedBeforeTheMove()
         return true
       }
       for (const [set, bundle] of bundles.entries()) {
@@ -618,7 +630,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
           continue
         }
         chunk.push(...unchangedSinceJudged)
-        if (chunk.length >= (hasLease ? RECORDS_ARCHIVED_BY_ONE_CALL : 1) && !(await flushed())) break
+        if (chunk.length >= (hasLease && !areListsWaitingForRoom ? RECORDS_ARCHIVED_BY_ONE_CALL : 1) && !(await flushed())) break
       }
       await flushed()
     }
@@ -634,6 +646,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     ran: true,
     cutShort,
     pruned,
+    listsNotSaved: judging === undefined || areListsSaved ? null : (whyListsNotSaved ?? 'failed'),
     openSessions: await openListSaid(),
     archived,
     unbuiltPicks,
@@ -676,6 +689,7 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     short: c.cutShort !== null,
     ...(c.cutShort !== null ? { cutShortBy: c.cutShort.by } : {}),
     ...(c.pruned !== null ? { archivePruned: 'lines' in c.pruned ? c.pruned.lines : c.pruned.not } : {}),
+    ...(c.listsNotSaved !== null ? { listsNotSaved: c.listsNotSaved } : {}),
     ...(c.openSessions === null ? {} : c.openSessions === 'believed' ? { openSessions: 'believed' } : { openSessions: c.openSessions.why, ...('error' in c.openSessions ? { openSessionsError: c.openSessions.error } : {}) }),
     charsBefore: c.charsBefore,
     chars: c.chars,

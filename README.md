@@ -22473,7 +22473,9 @@ still full, nothing in it is finished, or the clearing out failed). A clearing o
 `sweep-began` line as it starts, and its `swept` line, written once it ends, carries the same
 `began`, so one that never ended is a `sweep-began` with no `swept` beside it. It saves the
 sessions it saw closed before it moves any record, so a clearing out cut off or overtaken while
-it moves them leaves that list to the next one (#5716). A clearing out that stopped
+it moves them leaves that list to the next one (#5716). Where the store has no room for the list,
+records leave one set at a time until it fits, and a `swept` line whose clearing out never saved it
+says why (`listsNotSaved`). A clearing out that stopped
 early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the

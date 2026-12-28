@@ -743,11 +743,12 @@ test('#5716: a clearing out whose turn was taken over before it saved the sessio
   const w = await oneOldOfferOfAClosedSession($, on)
   const newer = { v: 1, closed: { s9: iso(w.clock.now() - HOUR) }, gone: {} }
   const atWork = { ...newer, began: iso(w.clock.now() + 60_000), by: 'other' }
-  w.tctl.raceAtRead = { key: 'sweep:settled', value: atWork, skip: 2 }
+  w.tctl.raceAtRead = { key: 'sweep:settled', value: atWork, skip: 1 }
   await again($, w, 's2')
   expect(w.tctl.raceAtRead).toBeUndefined()
   expect(archived(w)).toEqual(['offer:o1'])
   expect(w.store['sweep:settled']).toEqual(atWork)
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2', listsNotSaved: 'turn-taken' })
   await answered($, w, 'o3', TWO, 'As asked')
   w.store['sweep:settled'] = structuredClone(newer)
   await w.clock.advance((KEEP_DAYS + 1) * DAY)
@@ -769,6 +770,67 @@ test('#5716: a clearing out begun with no room for its turn, which finds that an
   expect(w.tctl.raceAtRead).toBeUndefined()
   expect(archived(w).filter(k => k.startsWith('offer:'))).toHaveLength(13)
   expect(w.store['sweep:settled']).toEqual(newer)
+})
+
+const roomForTheTurnAndNoMore = (w: TW, session: string) => {
+  w.tctl.hangs = argv => {
+    const settled = w.store['sweep:settled'] as { by?: string } | undefined
+    if (!argv.includes(`${w.dir}/events.jsonl`) || settled?.by !== session) return false
+    w.tctl.hangs = undefined
+    w.ctl.storeLimit = JSON.stringify(w.store).length + 10
+    return false
+  }
+}
+
+test('#5716: where the store has room for the turn and not for the sessions seen closed, they are saved once the first record has left, so a clearing out overtaken at its next move leaves them to the session that took its turn', KIT, async ($, on) => {
+  const w = await oneOldOfferOfAClosedSession($, on)
+  oldOffers(w, 'o1', 45)
+  roomForTheTurnAndNoMore(w, 's2')
+  const limited = w.tctl.hangs
+  let moves = 0
+  let movedBeforeTheListsWereSaved = 0
+  let atTheFirstMove: unknown
+  let takenOver: unknown
+  const watched = (argv: readonly string[]) => {
+    if (w.ctl.storeLimit === undefined) limited?.(argv)
+    w.tctl.hangs = watched
+    if (!argv.includes(`${w.dir}/archive.jsonl`)) return false
+    moves += 1
+    if (moves === 1) atTheFirstMove = structuredClone(w.store['sweep:settled'])
+    if (moves !== 2) return false
+    movedBeforeTheListsWereSaved = w.archive().length
+    takenOver = { ...(w.store['sweep:settled'] as object), began: iso(w.clock.now() + 60_000), by: 'other' }
+    w.store['sweep:settled'] = structuredClone(takenOver)
+    return false
+  }
+  w.tctl.hangs = watched
+  const at = iso(w.clock.now())
+  await again($, w, 's2')
+  expect(atTheFirstMove).toMatchObject({ closed: {}, by: 's2' })
+  expect(movedBeforeTheListsWereSaved).toBe(1)
+  expect(takenOver).toMatchObject({ closed: { s1: at } })
+  expect(w.store['sweep:settled']).toEqual(takenOver)
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2' })
+  expect(swept(w).at(-1)).not.toHaveProperty('listsNotSaved')
+  expect(archived(w)).toHaveLength(46)
+  expect(moves).toBeLessThan(5)
+})
+
+test('#5716: the sessions seen closed that the store never had room for are recorded as not saved in the line of the clearing out', KIT, async ($, on) => {
+  const w = await app($, on)
+  for (const session of ['s1', 'a1', 'a2', 'a3', 'a4', 'a5']) {
+    await again($, w, session)
+    await answered($, w, `o-${session}`, TWO, 'As asked')
+  }
+  await w.clock.advance((KEEP_DAYS + 1) * DAY)
+  w.ctl.sessions = open('s2')
+  w.ctl.appendFails = ['archive.jsonl']
+  roomForTheTurnAndNoMore(w, 's2')
+  await again($, w, 's2')
+  expect(w.ctl.storeLimit).toBeDefined()
+  expect(w.archive()).toEqual([])
+  expect((w.store['sweep:settled'] as { closed: object }).closed).toEqual({})
+  expect(swept(w).at(-1)).toMatchObject({ session: 's2', cutShortBy: 'archive-not-written', listsNotSaved: 'store-full' })
 })
 
 test('#5716: a session saved as seen closed that starts again while records are still being moved is not put back among the closed ones when the clearing out ends', KIT, async ($, on) => {

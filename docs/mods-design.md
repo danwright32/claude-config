@@ -15131,9 +15131,12 @@ bigger version of the fix, and that archived records stay readable for one year.
   closed and the folders seen gone, kept in the same record, are saved as soon as the records are
   judged, before any is moved (#5716), by the same versioned write under the same check of whose
   turn it is. Until then they were saved only as the lease was given up, so a run on 2026-12-23
-  that took 32 minutes lost its turn at 30 and its list with it. A run that began with no room
-  for its lease saves them once it has one, and where another run has saved its own list by then,
-  that list stays. The words Dan typed
+  that took 32 minutes lost its turn at 30 and its list with it. A save the store refuses for
+  size is tried again after each set of records that leaves, and until it lands the sets leave
+  one at a time, whether the run held its lease from the start or got one once there was room.
+  Where another run has saved its own list by then, that list stays. A run that ends with its
+  lists never saved says why in its `swept` line (`listsNotSaved`: `store-full`, `turn-taken` or
+  `failed`). The words Dan typed
   at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
   lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds. The line
   of a pass that ended is never pruned (Dan, 2026-12-21: "Keep them for good").
