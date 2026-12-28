@@ -19,7 +19,7 @@ const LOCK_PAUSE_MS = 100
 const COPY_PREFIX = 'account-room-nicknames.json.conflict-'
 
 const message = (err: unknown) => String((err as Error)?.message ?? err)
-const stateDir = (home: string) => `${home}/.claude/state/account-room`
+export const stateDir = (home: string) => `${home}/.claude/state/account-room`
 
 const writeWhole = async (io: NicknamesIo, home: string, path: string, text: string) => {
   await io.run(['mkdir', '-p', stateDir(home)])

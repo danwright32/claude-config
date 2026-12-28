@@ -4,6 +4,7 @@ import type { AccountRoomAsking, AccountRoomPhase, AccountRoomSession, AccountRo
 import type { ModKitAccount } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { isRepoName, notRepoName } from './github.ts'
 import { planOf, planText } from './plan.ts'
+import { READ_EVERY_MS, readUsage } from './fable-week.ts'
 import { loadNicknames, settleNicknames, writeNickname } from './nicknames-io.ts'
 import type { NicknamesIo } from './nicknames-io.ts'
 import { macName, readEveryMac, writeMacFile } from './readings-io.ts'
@@ -85,6 +86,8 @@ let switching = false
 let started_: { home: string; isInteractive: boolean } | undefined
 // The session has ended (not a /clear): nothing follows a /login for it any more.
 let ended = false
+let isReadingFable = false
+const fableNotBefore = new Map<string, number>()
 let ticker: { cancel: () => void } | undefined
 let lastBest: Account | undefined
 // This Mac's readings file as this session last read or wrote it, with its sha: what the next
@@ -638,6 +641,61 @@ const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentI
   }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
 }
 
+const isStillOn = async ($: EngineInterface, s: AccountRoomSession, era: number): Promise<boolean> => {
+  let acct: ModKitAccount | null
+  try {
+    acct = await $.modkit.account()
+  } catch (err) {
+    $.ui.log(`account-room: mod-kit could not read the login file, so a rate limit reading was not recorded: ${message(err)}`, { to: 'debug' })
+    return false
+  }
+  if (acct === null) {
+    $.ui.log('account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded', { to: 'debug' })
+    return false
+  }
+  const named = typeof acct.accountUuid === 'string' && typeof acct.organizationUuid === 'string' ? await accountKey(acct.accountUuid, acct.organizationUuid) : ''
+  if (named !== s.id) {
+    const found = acct
+    void serialLogin(() => followLogin($, found))
+    return false
+  }
+  const still = (await $.state.get(sessionRef)).value
+  return loops.era === era && still?.id === s.id
+}
+
+const readFable = async ($: EngineInterface) => {
+  const s = (await $.state.get(sessionRef)).value
+  if (!s?.isInteractive) return
+  const now = await $.clock.now()
+  const wait = (fableNotBefore.get(s.id) ?? now) - now
+  if (wait > 0 && wait <= READ_EVERY_MS) return
+  const { era } = loops
+  if (!(await isStillOn($, s, era))) return
+  fableNotBefore.set(s.id, now + READ_EVERY_MS)
+  const got = await readUsage((argv, init) => $.process.run(argv, init), s.home, s.id, now)
+  if (got.kind === 'wait') {
+    fableNotBefore.set(s.id, got.until)
+    return
+  }
+  if (ended || !(await isStillOn($, s, era))) return
+  if (got.kind === 'failed') {
+    once($, 'fable-read', `Account room: the Fable week could not be read, so its figure is not updated: ${got.why}. It is read again after 30 minutes.`)
+    return
+  }
+  noted.delete('fable-read')
+  await drawBeside($, started(record($, s, got.reading)))
+}
+
+const lookAtFable = ($: EngineInterface) => {
+  if (isReadingFable) return
+  isReadingFable = true
+  readFable($)
+    .catch(err => once($, 'fable-failed', `Account room: the Fable week's figure could not be taken in: ${message(err)}`))
+    .finally(() => {
+      isReadingFable = false
+    })
+}
+
 /**
  * Limits seen to change while every request under way was this account's: this session's reading,
  * this Mac's file, the card. Filed only when they differ from what the session already holds, and
@@ -649,26 +707,7 @@ const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
   const s = (await $.state.get(sessionRef)).value
   if (!s || loops.era !== era) return
   if (!moved((await $.state.get(readingRef)).value ?? undefined, reading)) return
-  let acct: ModKitAccount | null
-  try {
-    acct = await $.modkit.account()
-  } catch (err) {
-    $.ui.log(`account-room: mod-kit could not read the login file, so a rate limit reading was not recorded: ${message(err)}`, { to: 'debug' })
-    return
-  }
-  if (acct === null) {
-    $.ui.log('account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded', { to: 'debug' })
-    return
-  }
-  const named = typeof acct.accountUuid === 'string' && typeof acct.organizationUuid === 'string' ? await accountKey(acct.accountUuid, acct.organizationUuid) : ''
-  if (named !== s.id) {
-    const found = acct
-    void serialLogin(() => followLogin($, found))
-    return
-  }
-  // The awaits above let a login be followed meanwhile.
-  const still = (await $.state.get(sessionRef)).value
-  if (loops.era !== era || !still || still.id !== s.id) return
+  if (!(await isStillOn($, s, era))) return
   // Limit by limit, so a response reporting one window keeps the other (L510).
   await serialLive(async () => {
     await $.state.set(readingRef, combine((await $.state.get(readingRef)).value ?? undefined, reading) as Reading)
@@ -756,10 +795,12 @@ export const register: Register = (on, options) => {
   // once, never dropped (L73). The model's stream is never carried: turn.step is not heard (#2726).
   on('turn.start', ($, e, next) => {
     hear($, 'first', e.agentId)
+    lookAtFable($)
     return next(e)
   })
   on('session.append', { door: 'tool-result' }, ($, e, next) => {
     hear($, 'next', e.agentId)
+    lookAtFable($)
     return next(e)
   })
   on('session.append', { door: 'response' }, ($, e, next) => {

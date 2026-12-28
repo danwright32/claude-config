@@ -9652,13 +9652,13 @@ Where this differs from the entries above, this wins.
   card, by the merge of two readings and by the rule for when a reading is written. The Fable week
   never raises the card, and a session's own limits never carry one (Claude Code documents the
   kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
-  only from a reading that holds one. Nothing writes one yet: the lookups that will are not built.
+  only from a reading that holds one, which the usage report read below (#4404) writes.
 - **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
   the card's offer ask the same question of an account: not read for more than 8 days; no figure
   at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
   The card offers only an account with room by that judgment, and asks one thing more of it: more
   room than the account in use on each limit that raised the card. A limit with no figure is not
-  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone.
+  judged, so an account whose Fable week was never read is offered on the 5 hour and the week alone.
 - **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
   account with a limit that has no figure is still "a limit never read": it says so, and it sits
   below every account with room on every limit and above the accounts at a limit. Inside that
@@ -9666,9 +9666,9 @@ Where this differs from the entries above, this wins.
   weekly reset first, then the most room first, then name. Room and the use first flag are judged
   on the limits that were read, so an account whose week resets within 24 hours under half used is
   flagged even when another of its limits has no figure, and it leads its own group and is not
-  lifted into the one above. An account with no figure at all is never flagged. Nothing reads a
-  Fable week yet, so until the lookups exist every account read in the last 8 days and at no limit
-  is in that group, shown with the Fable week never read, and ranked most room first.
+  lifted into the one above. An account with no figure at all is never flagged. An account's Fable
+  week is read only while a session works on it (#4404 below), so one not used since that shipped is
+  in that group, shown with the Fable week never read.
 - **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
   changing. The lead says "No other account has room" only when no other account has room by that
   judgment. When one has room and no more of it than this account, it says "No other account has
@@ -9716,6 +9716,33 @@ Where this differs from the entries above, this wins.
 - **What it does not do.** Nothing of such a limit is filed, shown on the card, or written to any
   file: the mod keeps no log file of its own, so the transcript is the one record. Which kinds
   sessions report decides the next step of #4404.
+
+### The Fable week, read from Claude Code's usage report (#4404), built 2026-12-27
+
+- **What fills it.** `readUsage` in `hooks/fable-week.ts` runs `claude -p /usage` headless and takes
+  the Fable week from its report through `bin/usage-report.ts`. Only that limit is filed, dated by
+  when the read started, in this Mac's readings, which the card's figures line, the board and the
+  account limits app already read.
+- **How often.** At a turn's start and after a tool's result, in a session with a screen, and at
+  most once in 30 minutes for each account on the Mac. No session working means no read, and one
+  tool call longer than 30 minutes waits for the next step. `bin/usage-read.py` holds a file lock for
+  the whole read, which ends with the process that holds it, and writes when the read started to
+  `~/.claude/state/account-room/fable-week-<account key>.started` before it runs anything. So two
+  sessions due together make one read, and a read that failed or died also waits its 30 minutes.
+- **The run loads nothing of this setup.** `--safe-mode` alone still loaded the mods, which come from
+  `CLAUDE_CODE_PLUGIN_DIRS`, so the run drops that variable and passes `--setting-sources ''` as
+  well. Measured on Claude Code 2.1.358 on 2026-12-27: no hook, no MCP server and none of these mods,
+  no tokens and no cost, no session file, and 15 to 40 seconds on a busy Mac.
+- **Its limit.** `run-with-limit.sh` ends its whole process group after 3 minutes. No prompt, turn or
+  tool call waits for it.
+- **Whose figure it is.** The report names no account, so the login file is looked at before and
+  after the read, as for a reply's figures (#3979), and a change of account in between, even one
+  changed back, throws the read away. A login changed and changed back that mod-kit never raised
+  is not seen.
+- **A read that failed** files nothing, so the last figure stands with its own time. It is said once
+  in the transcript, with why, until a read works again.
+- **What is not built.** The card has no row for this account's own Fable week, and the Fable week
+  does not raise it. Both change how the card looks and wait on Dan.
 
 ### Accounts hidden on one Mac (#4052), built 2026-12-01
 

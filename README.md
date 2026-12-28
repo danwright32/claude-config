@@ -21499,11 +21499,14 @@ that has a figure as percent used, the Fable week among them, and the clock time
 ("12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", #3979). An
 account is offered only when it has room by the one judgment the account limits board ranks with
 (`hasRoom` in `hooks/board.ts`): read within the last 8 days, and no limit showing 100%. A limit
-with no figure is not judged, and nothing reads a Fable week yet, so until the lookups exist the
-card judges on the 5 hour and the week. Otherwise the card says no other account has room, or that
-none has more room when one has room and no more of it than this account, with the soonest reset,
-every account with no reading yet and every account not read for 8 days ("was last seen" and the
-date). The first session on an account asks once for a
+with no figure is not judged. The Fable week comes from Claude Code's own usage report
+(`claude -p /usage`, which spends no tokens), read while a session with a screen works and at most
+once in 30 minutes for each account on a Mac, however many sessions are open (`hooks/fable-week.ts`,
+`bin/usage-read.py`, #4404). A read that fails is said once in the transcript and tried again after
+30 minutes. The Fable week never raises the card. Otherwise the card says no other account has room,
+or that none has more room when one has room and no more of it than this account, with the soonest
+reset, every account with no reading yet and every account not read for 8 days ("was last seen" and
+the date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
 `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one, and
 so does the account limits app's Settings window, which can also delete an account (#5849).
