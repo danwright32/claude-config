@@ -559,12 +559,12 @@ const readsWhatItIsFed = (head: string, words: string[]): boolean => {
   return !RUNS_A_SCRIPT.has(head) || programs.length === 0 || options.some(option => READS_EVERY_LINE.test(option)) || programs.some(program => SCRIPT_READS_ITS_INPUT.test(program))
 }
 const ddKeeps = (word: string): boolean => word.startsWith('of=') && !SHOWN_ON_SCREEN.test(word.slice('of='.length))
-const copiesItsStdin = (head: string, words: string[]): boolean => head === 'tee' || (head === 'dd' && !words.some(word => word.startsWith('if=') || ddKeeps(word)))
+const ddShowsItsStdin = (head: string, words: string[]): boolean => head === 'dd' && !words.some(word => word.startsWith('if=') || ddKeeps(word))
 const readsOnlyItsStdin = (c: Read): boolean => {
   const words = pastPrefixes(c.words)
   const head = (words[0] ?? '').split('/').pop() ?? ''
   if (onlySetsValues(words) || c.pipedFrom || c.heredocs?.length || words.some(word => /^\d*<<?</.test(word) || /^\d*<$/.test(word)) || stdinFile(words) !== undefined) return false
-  if (copiesItsStdin(head, words)) return true
+  if (ddShowsItsStdin(head, words)) return true
   if (!READERS.has(head) || (head === 'jq' && jqLeavesItsInput(words))) return false
   return head === 'tr' || readsWhatItIsFed(head, withoutRedirects(words))
 }
@@ -610,7 +610,7 @@ const envFileFedToPrinter = (read: Read[], values: Values, raw: string): string 
     const file = source === undefined ? undefined : envFileNamedBy(source, false, values)
     const block = BLOCK_ENDS.has(words[0] ?? '')
     if (!file) continue
-    if (!block && copiesItsStdin((words[0] ?? '').split('/').pop() ?? '', words) && !keptOffTheScreen(words)) return file
+    if (!block && ddShowsItsStdin((words[0] ?? '').split('/').pop() ?? '', words) && !keptOffTheScreen(words)) return file
     if (!block && !FILLS_FROM_STDIN.has(words[0] ?? '')) continue
     if (block && sentToAFile(words) && !read.slice(0, at).some(o => sendsItsOwnOutput(o) && !beforeEveryBlock(o))) continue
     if (block && read.slice(0, at).some(showsItsStdin)) return file

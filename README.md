@@ -18983,11 +18983,11 @@ then echoed anywhere but into a file; a redirect from the file with no command, 
 `builtin`, `coproc` or a dash; the text `emulate -c` or `eval` runs, read again as a command with
 the variables set outside it; inline python or node that reads the file and prints more than
 fixed text or a count of it (`len(...)`, `.length`, also inside an f-string or a template); a
-block fed the file (`{ cat; } < .env`) that holds a reader the guard knows, `tee`, or `dd` with no
+block fed the file (`{ cat; } < .env`) that holds a reader the guard knows, or `dd` with no
 `if=`, naming no file of its own, where the value of an option is no such file
 (`{ grep -e KEY; } < .env`, `{ awk -F = '{print $2}'; } < .env`) and a dash or `/dev/stdin` is
 the file it is fed, unless that reader prints no line of it or its output goes to a file or to
-`/dev/null`; `tee` or `dd` fed the file with no block around it; and an env
+`/dev/null`; `dd` fed the file with no block around it; and an env
 file standing where a command's name should be, which is how mod-kit's reader hands over
 `grep -c KEY (--format=x|y) .env` and `cat (.env|x)` (so `./.env.sh` run as a script is refused
 too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an array
@@ -19018,7 +19018,9 @@ file's plain name, `diff -q`, an edit (`echo ... >> .env`, `cp`, `perl -i`, and 
 (`source`, `--env-file`), a command that only sets a variable, and one ordinary variable by name.
 What it cannot see: a value carried through a variable inside python or node (a copy of the
 environment kept in one and walked later, say), a script file's own code, an env file whose name
-does not start with `.env` (`prod.env`), and, in a block fed the file, a command it does not know
+does not start with `.env` (`prod.env`), `tee` fed the file, in a block or alone (no mod but
+mod-kit may name `tee`, by `tools/check-mod-shared-parts.sh`), and, in a block fed the file, a
+command it does not know
 as a reader (`xargs`) or an option's value it does not know of, which it takes for the reader's
 own file (it knows the options of grep, rg, sed, awk, jq, head, tail, cut, sort, uniq, column,
 paste, nl, od, fold, fmt, expand, base64, perl and ruby). What it refuses wrongly:

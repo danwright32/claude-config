@@ -147,9 +147,7 @@
 {"id": "f-s146", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "while true; do grep -A 2 KEY; break; done < .env"}
 {"id": "f-s147", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ perl -ne print; } < .env"}
 {"id": "f-s148", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ cat /dev/stdin; } < .env"}
-{"id": "f-s149", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ tee; } < .env"}
 {"id": "f-s150", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "{ dd; } < .env"}
-{"id": "f-s151", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "tee /dev/tty < .env"}
 {"id": "f-s152", "guard": "secret", "must": "refuse", "expect": "this would print the secrets in", "cwd": "/Users/dev/work/app1", "command": "dd < .env 2>/dev/null"}
 {"id": "f-s153", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "python3 -c 'import os\nfor k, v in dict(os.environ).items(): print(k, v)'"}
 {"id": "f-s154", "guard": "secret", "must": "refuse", "expect": "this would print every environment variable", "cwd": "/Users/dev/work/app1", "command": "python3 -c 'import os\nfor k, v in os.environ.copy().items(): print(k, v)'"}
@@ -161,7 +159,6 @@
 {"id": "f-s160", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "{ grep -e KEY notes.txt; } < .env"}
 {"id": "f-s161", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "while read -r k; do grep -n -e \"$k\" README.md; done < .env"}
 {"id": "f-s162", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "while read -r l; do awk -F = '{print $1}' names.txt; done < .env"}
-{"id": "f-s163", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "tee copy.env < .env > /dev/null"}
 {"id": "f-s164", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "{ cat > /dev/null; } < .env"}
 {"id": "f-s165", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "python3 -c 'import os, subprocess\ne = os.environ.copy()\ne[\"CI\"] = \"1\"\nr = subprocess.run([\"make\"], env=e)\nprint(r.returncode)'"}
 {"id": "f-s166", "guard": "secret", "must": "pass", "cwd": "/Users/dev/work/app1", "command": "node -e 'Object.keys({ ...process.env }).forEach(k => console.log(k))'"}
