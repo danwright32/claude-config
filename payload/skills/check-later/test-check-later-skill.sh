@@ -87,7 +87,8 @@ check "the closing part moves Status to Done" \
 step5="$(awk '/^### 5\. /{on=1; next} /^### /{on=0} on' "$SKILL" 2>/dev/null | tr '\n' ' ' | tr -s ' ')"
 check "step 5 sets a row whose date it moves back to Waiting, its reminder unticked, as part 7 says" \
   "$(grep -qF 'An update that changes Start Date moves the row as step 4, part 7 says, so it also sets Status to `Waiting` and Reminder Saved to false' <<< "$step5" && echo ok || echo "step 5 does not say all three")"
-row_text="$(grep -oE '[^`]*slack_update_list_record (set|on) row <record id>[^`]*' <<< "$step4" | head -1)"
+row_text="$(grep -oE '[^`]*slack_update_list_record (set|on) row <record id>[^`]*' <<< "$step4")"
+row_text="${row_text%%$'\n'*}"
 in_step4() {
   check "$1" "$(grep -qF -- "$2" <<< "$step4" && echo ok || echo "no '$2' in step 4")"
 }
