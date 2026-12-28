@@ -203,14 +203,34 @@ struct Broken: CustomTestStringConvertible, Sendable {
   ]
 }
 
+struct DisplayScaleIsNotMeasured: SuiteTrait, TestTrait, TestScoping {
+  let isRecursive = true
+
+  func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+    guard let said = ProcessInfo.processInfo.environment["DESIGN_SCORE_DISPLAY"] else { return try await function() }
+    try await withKnownIssue("the display gives a picture of no whole multiple", isIntermittent: true) {
+      try await function()
+    } matching: { issue in
+      guard case .displayScale(let why)? = issue.error as? DesignScoreCaptureError else { return false }
+      return (try? Data((why + "\n").utf8).write(to: URL(fileURLWithPath: said), options: .atomic)) != nil
+    }
+  }
+}
+
 @MainActor
-@Suite struct DesignScoreAdapterTests {
+@Suite(DisplayScaleIsNotMeasured()) struct DesignScoreAdapterTests {
   let fixture: DesignFixture
   let design: SettledDesign
 
   init() throws {
     fixture = try DesignFixture.load()
     design = try SettledDesign.load()
+    if let scale = ProcessInfo.processInfo.environment["DESIGN_SCORE_PROOF_SCALE"].flatMap(Double.init) {
+      DesignScoreCapture.displays = {
+        [DesignScoreDisplay(points: CGSize(width: 1920, height: 1200), pixels: CGSize(width: 1920 * scale, height: 1200 * scale), scale: scale, asleep: false)]
+      }
+      DesignScoreCapture.handedBack = { $0.cropping(to: CGRect(x: 0, y: 0, width: $0.width - 1, height: $0.height - 1))! }
+    }
   }
 
   /// A capture folder as the design side's drawing leaves it, with a blank picture for each frame.

@@ -82,11 +82,47 @@ public struct DesignScoreCheck: Sendable {
 public enum DesignScoreCaptureError: Error, CustomStringConvertible {
     case unreadable(String)
     case render(String)
+    case displayScale(String)
 
     public var description: String {
         switch self {
         case .unreadable(let why): return "design score capture could not be read: \(why)"
         case .render(let why): return "design score capture could not render: \(why)"
+        case .displayScale(let why): return "design score capture could not be measured on this display: \(why)"
+        }
+    }
+}
+
+struct DesignScoreDisplay: Sendable {
+    let points: CGSize
+    let pixels: CGSize
+    let scale: Double
+    let asleep: Bool
+
+    var hasWholeScale: Bool {
+        [scale, pixels.width / points.width].allSatisfy { $0 >= 1 && $0 == $0.rounded() }
+    }
+
+    var words: String {
+        String(format: "%.0f by %.0f points in %.0f by %.0f pixels at scale %g%@",
+               points.width, points.height, pixels.width, pixels.height, scale, asleep ? ", asleep" : "")
+    }
+
+    static func words(_ displays: [DesignScoreDisplay]) -> String {
+        "\(displays.count) \(displays.count == 1 ? "display" : "displays")"
+            + (displays.isEmpty ? "" : ": " + displays.map(\.words).joined(separator: "; "))
+    }
+
+    @MainActor static func attached() -> [DesignScoreDisplay] {
+        NSScreen.screens.map { screen in
+            let scale = Double(screen.backingScaleFactor)
+            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            let mode = id.flatMap { CGDisplayCopyDisplayMode($0) }
+            let points = mode.map { CGSize(width: $0.width, height: $0.height) } ?? screen.frame.size
+            let pixels = mode.map { CGSize(width: $0.pixelWidth, height: $0.pixelHeight) }
+                ?? CGSize(width: points.width * scale, height: points.height * scale)
+            return DesignScoreDisplay(points: points, pixels: pixels, scale: scale,
+                                      asleep: id.map { CGDisplayIsAsleep($0) != 0 } ?? false)
         }
     }
 }
@@ -161,6 +197,10 @@ public enum DesignScoreCapture {
     /// the one the whole frame would draw.
     static var pieceMargin = 256
 
+    static var displays: @MainActor () -> [DesignScoreDisplay] = { DesignScoreDisplay.attached() }
+
+    static var handedBack: @MainActor (CGImage) -> CGImage = { $0 }
+
     /// Pictures `view` in a window `width` by `height` points, one pixel a point, into an sRGB PNG.
     static func render(_ view: AnyView, width: Int, height: Int, to url: URL) throws {
         let name = url.lastPathComponent
@@ -209,7 +249,7 @@ public enum DesignScoreCapture {
                 // The holder counts up from its foot, the frame down from its head.
                 hosting.frame = NSRect(x: -across.start, y: shown.height - height + down.start, width: width, height: height)
                 holder.layoutSubtreeIfNeeded()
-                let drawn = try settledPicture(of: window, for: name)
+                let drawn = try handedBack(settledPicture(of: window, for: name))
                 guard look.isFront else {
                     throw DesignScoreCaptureError.render("the window for \(name) was drawn dimmed, as a window left behind, and not as the app's front window: this macOS no longer asks a window hasKeyAppearance and hasMainAppearance")
                 }
@@ -301,7 +341,9 @@ public enum DesignScoreCapture {
                             across: Piece, down: Piece, for name: String) throws {
         let scale = shown.width > 0 ? drawn.width / shown.width : 0
         guard scale >= 1, drawn.width == shown.width * scale, drawn.height == shown.height * scale else {
-            throw DesignScoreCaptureError.render("the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(shown.width) by \(shown.height) points it shows")
+            let attached = displays()
+            let why = "the window for \(name) was pictured \(drawn.width) by \(drawn.height) pixels, no whole multiple of the \(shown.width) by \(shown.height) points it shows, with \(DesignScoreDisplay.words(attached))"
+            throw attached.allSatisfy(\.hasWholeScale) ? DesignScoreCaptureError.render(why) : .displayScale(why)
         }
         guard let full = pixels(drawn.width, drawn.height),
               let from = full.data?.assumingMemoryBound(to: UInt32.self),
