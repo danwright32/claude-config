@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # lessons-advisory.sh
 # Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.

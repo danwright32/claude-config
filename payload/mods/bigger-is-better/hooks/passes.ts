@@ -13,19 +13,13 @@ import { pairingStands } from './pairings-file.ts'
 import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, shapeKeptSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
-import { clearedDaily, reads } from './settled.ts'
+import { PASS_IDLE_DAYS, clearedDaily, idlePast, reads } from './settled.ts'
 import { standingSince } from './standing-answers.ts'
 import { TRIES, deleteAt, readAt, setAt } from './versions.ts'
 
-// ---- The bars ----
-
-/**
- * How far a small mechanical edit goes before it is no longer one. A bar for the tests and the
- * log: a crossing is written to the events file and the change still passes, until the measured
- * bar is set (#4186).
- */
 export const SMALL_EDIT_TEST_BAR = { files: 3, lines: 30 } as const
-export { KEEP_DAYS, PASS_IDLE_DAYS_TEST_BAR, SWEEP_EVERY_MS } from './settled.ts'
+export const SMALL_EDIT_FILES_KEPT = 200
+export { KEEP_DAYS, PASS_IDLE_DAYS, SWEEP_EVERY_MS } from './settled.ts'
 export const MAX_COVERED = 20
 // A pass in use is stamped no more often than this, so a run of edits is one write.
 const USED_EVERY_MS = 6 * 60 * 60 * 1000
@@ -99,7 +93,8 @@ export const PASS_FORMAT = 1
 /**
  * A pass as the store holds it. `from` is whose act wrote it: `dan` for one bound to an answer he
  * gave in the dialog, `tool` for one a tool call wrote by itself. `exempt` counts what was written
- * under an exemption, and `ended` is there once the pass no longer passes.
+ * under an exemption, and `ended` is there once an event has ended the pass. One unused for
+ * `PASS_IDLE_DAYS` stops passing with no `ended` written (`passesNow`).
  */
 export type Pass = {
   v: 1
@@ -178,8 +173,8 @@ export const readPass = (subject: string, kept: unknown): { pass: Pass } | { unr
   return reader(subject, x)
 }
 
-/** Whether a pass still passes. */
 export const live = (pass: Pass | undefined): pass is Pass => pass !== undefined && pass.ended === undefined
+export const passesNow = (pass: Pass | undefined, now: number): pass is Pass => live(pass) && !idlePast(Date.parse(pass.used), now)
 
 // ---- What an exemption is bounded by ----
 
@@ -202,13 +197,14 @@ export const changedLines = (tool: string, input: Record<string, unknown>): numb
   return null
 }
 
-/** An exemption with one more write counted under it, and whether that write took it past the bar. */
-export const withWrite = (pass: Pass, file: string, lines: number | null, at: string): { pass: Pass; crossed: boolean } => {
+export const withWrite = (pass: Pass, written: readonly string[], lines: number | null, at: string): { pass: Pass; crossed: boolean } => {
   const was = pass.exempt
-  if (was === undefined || was.crossed !== undefined) return { pass, crossed: false }
-  const files = was.files.includes(file) ? was.files : [...was.files, file]
-  const total = was.lines + (lines ?? 0)
-  const crossed = files.length > SMALL_EDIT_TEST_BAR.files || total > SMALL_EDIT_TEST_BAR.lines
+  if (was === undefined || !written.length) return { pass, crossed: false }
+  const files = [...was.files]
+  for (const f of written) if (files.length < SMALL_EDIT_FILES_KEPT && !files.includes(f)) files.push(f)
+  const total = was.lines + (lines ?? 0) * written.length
+  if (was.crossed !== undefined && files.length === was.files.length && total === was.lines) return { pass, crossed: false }
+  const crossed = was.crossed === undefined && (files.length > SMALL_EDIT_TEST_BAR.files || total > SMALL_EDIT_TEST_BAR.lines)
   return { pass: { ...pass, used: at, exempt: { ...was, files, lines: total, ...(crossed ? { crossed: at } : {}) } }, crossed }
 }
 
@@ -288,7 +284,7 @@ export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
   'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
   'An agent the main session dispatched calls this once its worktree is made and before its first change, with "issue" in place of "offer" and the folder of its worktree as the path: it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
-  'On a branch that names an issue the claim lasts until its pull request merges; on any other branch it lasts for this session. ' +
+  `On a branch that names an issue the claim lasts until its pull request merges, or until it has gone ${PASS_IDLE_DAYS} days without use; on any other branch it lasts for this session. ` +
   "A checkout on no branch takes no claim from the main session, and an agent's claim there is kept for its issue."
 
 export const COVER_SCHEMA = {
@@ -670,9 +666,10 @@ async function unreadElsewhere($: EngineInterface, key: string, subject: string)
   return whys
 }
 
-// A pass written over what the store held when it was read, and never over a live pass from Dan's
-// answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
-// with what the key held before: `replaced` where that was a live pass, `before` live or ended.
+// A pass written over what the store held when it was read, and never, when the new one is a
+// tool's, over a pass from Dan's answer that still passes (`passesNow`: live, and used within
+// `PASS_IDLE_DAYS`). It answers the pass that stands in its way, or what it wrote with what the key
+// held before: `replaced` where that was a pass that still passed, `before` live or ended.
 // `sending` is handed what the key held each time a write is about to be sent, so a caller that
 // undoes its writes knows of one the store kept and this could not read back.
 //
@@ -680,7 +677,7 @@ async function unreadElsewhere($: EngineInterface, key: string, subject: string)
 // over one at its own key (unreadAt), and once it stands any other of its subject is removed
 // (unreadElsewhere). `aside` says why each did not read.
 // A pass a tool writes of its own accord sets nothing aside, since what does not read may be a
-// pass from Dan's answer, which no tool's pass is written over.
+// pass from Dan's answer, which no tool's pass is written over while it still passes.
 //
 // Every pass is written here, so the jobs claimed under each offer are kept here too, each before
 // the write that needs it: a claim's own job before its pass, and the job of a claim under another
@@ -731,7 +728,7 @@ export async function keepPass(
         held = unread.held
         over = unread.why ?? over
       }
-      const was = live(held.pass) ? held.pass : undefined
+      const was = passesNow(held.pass, await $.clock.now()) ? held.pass : undefined
       const pass = next(was)
       if (pass.from === 'tool' && was?.from === 'dan') {
         standing = was
@@ -822,7 +819,8 @@ async function unkeep($: EngineInterface, w: Written, version: number, offer: st
   return !('said' in s)
 }
 
-export type Found = { pass: Pass; key: string } | { none: 'no-pass' | 'pass-ended' }
+export type Unpassed = 'no-pass' | 'pass-ended' | 'pass-idle'
+export type Found = { pass: Pass; key: string } | { none: Unpassed }
 
 // The issues of the repository `main` that `agent` holds a pass for, written in `session`. A
 // checkout on no branch names no issue, and an agent's claim there is kept for the issue its
@@ -839,9 +837,11 @@ async function claimedOnNoBranch($: EngineInterface, main: string, agent: string
 }
 
 /**
- * The live pass a change to `subject` is made under: a claim before any other, the branch's own
- * before an issue's. A change `agent` makes in a checkout on no branch is also under the pass that
- * agent claimed for an issue of the repository. With none, whether a pass was there and has ended. A pass written for an
+ * The pass a change to `subject` is made under, one that still passes (`passesNow`): a claim
+ * before any other, the branch's own before an issue's. A change `agent` makes in a checkout on no
+ * branch is also under the pass that agent claimed for an issue of the repository. With none,
+ * whether a pass was there and has ended (`pass-ended`), or is live and has gone `PASS_IDLE_DAYS`
+ * without use (`pass-idle`), which is not returned. A pass written for an
  * exempt pairing has ended once the pairing is out of the pairings file. It throws when a stored
  * pass, or the pairings file such a pass rests on, cannot be read, which is the guard's own failure
  * and never a verdict.
@@ -857,13 +857,16 @@ export async function passFor($: EngineInterface, subject: Subject, agent: strin
   if (seededAt !== undefined) places.push([subject.key, seededAt])
   let found: { pass: Pass; key: string } | undefined
   let ended = false
+  let idle = false
+  const now = await $.clock.now()
   for (const [name, key] of places) {
     const held = await heldAt($, key, name)
     if (held.pass === undefined || (key === seededAt && held.pass.kind !== 'predates-guard')) continue
     if (!live(held.pass) || !(await pairingStands($, held.pass))) ended = true
+    else if (!passesNow(held.pass, now)) idle = true
     else if (found === undefined || (held.pass.kind === 'claimed' && found.pass.kind !== 'claimed')) found = { pass: held.pass, key }
   }
-  return found ?? { none: ended ? 'pass-ended' : 'no-pass' }
+  return found ?? { none: ended ? 'pass-ended' : idle ? 'pass-idle' : 'no-pass' }
 }
 
 // One change to a stored pass, written over the version it was read at.
@@ -885,16 +888,12 @@ export async function stamped($: EngineInterface, found: { pass: Pass; key: stri
   await changed($, found.key, found.pass.subject, p => ({ ...p, used: iso(now) }))
 }
 
-/**
- * One write counted under a small edit exemption, and whether it took the exemption past the bar.
- * The crossing is written to the events file once, and the pass still passes.
- */
-export async function counted($: EngineInterface, found: { pass: Pass; key: string }, file: string, lines: number | null): Promise<boolean> {
-  if (found.pass.exempt?.reason !== 'small mechanical edit' || found.pass.exempt.crossed !== undefined) return false
+export async function counted($: EngineInterface, found: { pass: Pass; key: string }, files: readonly string[], lines: number | null): Promise<boolean> {
+  if (found.pass.exempt?.reason !== 'small mechanical edit') return false
   const at = iso(await $.clock.now())
   let crossed = false
   const next = await changed($, found.key, found.pass.subject, p => {
-    const w = withWrite(p, file, lines, at)
+    const w = withWrite(p, files, lines, at)
     crossed = w.crossed
     return w.pass === p ? undefined : w.pass
   })
@@ -910,12 +909,12 @@ export async function counted($: EngineInterface, found: { pass: Pass; key: stri
  */
 export async function endPasses($: EngineInterface, main: string, branch: string, issues: readonly number[], pr: number): Promise<string[]> {
   const ended: string[] = []
-  await step($, `end the passes of pull request ${pr} it saw merge`, 'those passes still pass', async () => {
+  await step($, `end the passes of pull request ${pr} it saw merge`, 'those passes are left as they were', async () => {
     const session = await $.session.id()
     const subjects = [`${main}@${branch}`, ...issues.map(n => issueSubject(main, n))]
     const at = iso(await $.clock.now())
     for (const subject of subjects) {
-      await step($, `end the pass of pull request ${pr} it saw merge`, 'that pass still passes', async () => {
+      await step($, `end the pass of pull request ${pr} it saw merge`, 'that pass is left as it was', async () => {
         // A branch's pass is under its subject where it lasts, and under this session too where it does not.
         const keys = subject.startsWith('issue:') ? [await passKey(subject, true, session)] : [await passKey(subject, true, session), await passKey(subject, false, session)]
         for (const key of keys) {
@@ -934,8 +933,8 @@ export async function endPasses($: EngineInterface, main: string, branch: string
 
 /**
  * Keeps `pass` as the pass of `subject`, written over what the store held when it was read and read
- * back. It answers what it kept, with the live pass it replaced, or the live pass from Dan's answer
- * that stands in a tool's way. Throws when the store fails or does not keep it.
+ * back. It answers what it kept, with the pass it replaced where that one still passed
+ * (`passesNow`), or the pass from Dan's answer, still passing, that stands in a tool's way. Throws when the store fails or does not keep it.
  */
 export async function passKept($: EngineInterface, subject: Subject, pass: Pass): Promise<{ kept: Pass; replaced?: Pass } | { standing: Pass }> {
   const done = await keepPass($, await passKey(subject.key, subject.lasting, pass.session), () => pass)
@@ -1001,10 +1000,11 @@ export async function refused($: EngineInterface, tool: string, why: string, den
 
 // An offer a pass can be written from: one Dan picked a version on, in this session. A missing
 // answer is never read as his choice, so an offer still waiting, and one he closed, bind nothing.
-// `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
+// `boundElsewhere` is for a caller that holds a pass that still passes (`passesNow`) and binds
+// this offer, which binds his answer
 // whichever session he gave it in. A refusal is logged under the tool's own name, and `called` is
 // the call to send again where the offer could not be read.
-export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
+export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false, called: string = tool, boundOnce = ''): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   const read = await step($, `read offer ${id}`, 'nothing was recorded', () => storedOffer($, id))
   if ('said' in read) return unkept(read, `Send the ${called} again, and if it fails again tell Dan.`)
   const s: Stored | undefined = read.value
@@ -1013,7 +1013,7 @@ export async function pickedHere($: EngineInterface, id: string, tool: string, b
   if (s.state === 'declined' || s.picked === undefined)
     return refused($, tool, 'declined', `Offer ${id} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer: id })
   if (!boundElsewhere && s.picked.session !== (await $.session.id()))
-    return refused($, tool, 'another-session', `Offer ${id} was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with ${OFFER_TOOL} and ask him.`, { offer: id })
+    return refused($, tool, 'another-session', `Offer ${id} was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with ${OFFER_TOOL} and ask him.${boundOnce}`, { offer: id })
   return { stored: s, picked: s.picked.picked }
 }
 
@@ -1073,12 +1073,12 @@ export const SUBAGENT = 'Stop, and hand what you have back to the main session i
 
 // ---- What a write replaced, as its decisions line and its answer say it ----
 
-/** What keeping a pass took the place of: the live pass it was written over, and why each pass set aside for it did not read. */
+/** What keeping a pass took the place of: the pass it was written over, where that one still passed (`passesNow`), and why each pass set aside for it did not read. */
 type Took = { replaced?: Pass; aside?: readonly string[] }
 
 /**
- * What keeping a pass replaced, as a decisions line lists it: the live pass written over first,
- * then each pass that did not read. `issue` is the issue of a cover's write.
+ * What keeping a pass replaced, as a decisions line lists it: the pass written over first, where
+ * it still passed (`passesNow`), then each pass that did not read. `issue` is the issue of a cover's write.
  */
 export const replacedBy = (took: Took, issue?: number): Replaced[] => {
   const at = issue !== undefined ? { issue } : {}
@@ -1097,8 +1097,8 @@ export { replacedSaid }
  */
 export const replacedTold = {
   /**
-   * A live claim under another offer that a claim was written over, and nothing for any other
-   * pass: a claim sent again under its own offer, or one over an exemption, is the ordinary case.
+   * A claim under another offer, one that still passed (`passesNow`), that a claim was written
+   * over, and nothing for any other pass: a claim sent again under its own offer, or one over an exemption, is the ordinary case.
    * `shown` is the subject as Dan reads it.
    */
   claim: (replaced: Pass | undefined, offer: string, shown: string): string =>
@@ -1200,7 +1200,7 @@ async function claimUnder($: EngineInterface, input: Record<string, unknown>, by
     `write the decisions line for the claim of offer ${id}`,
     `the claim stands in the guard's store and is missing from ${DECISIONS}`,
   )
-  const lasts = subject.lasting ? "It lasts until the guard sees this branch's pull request merge." : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
+  const lasts = subject.lasting ? `It lasts until the guard sees this branch's pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.` : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
   return {
     result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${await claimReplaced($, kept, id, subject.shown)}`,
   }
@@ -1310,7 +1310,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const whys = unread.map(u => (theirs.length > 1 ? `issue #${u.issue}: ${u.why}` : u.why))
   const over = unread.length ? replacedTold.unread(whys, await errorsShown($), 'cover', listed(theirs)) : ''
   return {
-    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge.${instead}${over}`,
+    result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.${instead}${over}`,
   }
 }
 
@@ -1341,7 +1341,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
       used: iso(now),
       kindOfWork: input.kindOfWork as Pass['kindOfWork'],
       whatItIsFor: input.whatItIsFor as Pass['whatItIsFor'],
-      // What was already written under an exemption for the same reason stays counted, so declaring one again starts no new count.
+      // What was already written under an exemption for the same reason that still passes (`passesNow`) stays counted, so declaring one again starts no new count. After `PASS_IDLE_DAYS` without use the count starts again.
       exempt: was?.exempt?.reason === reason ? { ...was.exempt, reason, why } : { reason, why, files: [], lines: 0 },
     })),
   )

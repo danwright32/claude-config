@@ -84,6 +84,24 @@ if holds "$OUT" "row line 8 never ran" || holds "$OUT" "row line 7 never ran" ||
   fail "a row line that ran was named as never run"; shown
 else pass; fi
 
+cat > "$T/moved-helpers.sh" <<'EOF'
+moved_row() { pass; }
+moved_world() { [ -n "$T_BROKEN" ] && fail "the world could not be made"; return 0; }
+EOF
+fixture movedhelper.sh <<'EOF'
+. ./moved-helpers.sh
+T_BROKEN=""
+moved_world
+EMPTY=""
+moved_row
+for c in $EMPTY; do moved_row; done
+if [ -n "$EMPTY" ]; then moved_world; fi
+mpr_harness_result
+EOF
+run movedhelper.sh
+if [ "$RC" -ne 0 ] && holds "$OUT" "row line 7 never ran"; then pass; else fail "a row helper kept in a harness, called in the empty loop on line 7, was not named as never run (exit $RC)"; shown; fi
+if holds "$OUT" "SUITE-RESULT passed=1 failed=1"; then pass; else fail "a function of a harness that reaches no check was taken for a row helper, or a row that ran was named"; shown; fi
+
 # A row after the suite exited early, with success, before its result line.
 fixture earlyexit.sh <<'EOF'
 pass

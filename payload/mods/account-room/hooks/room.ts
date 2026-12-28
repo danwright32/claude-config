@@ -187,10 +187,6 @@ export type Phase = AccountRoomPhase
 export type Part = { text: string; color?: string; dim?: boolean } | { button: string; label: string }
 export type Card = { lines: Part[][]; frame: { kind: 'box' } }
 
-/**
- * Readings GitHub could not give, with why: one Mac's file, or every other Mac's (mac null) when the
- * repository's readings folder itself could not be listed.
- */
 export type Unavailable = { mac: string | null; why: string }
 /** This Mac's own readings that could not be saved to the repository, with why. */
 export type Unsaved = { mac: string; why: string }

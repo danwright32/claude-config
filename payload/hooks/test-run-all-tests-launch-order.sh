@@ -11,9 +11,8 @@
 # nine runs measured on 2026-11-20 and 21 (#2589).
 #
 # Every fixture suite here finishes at once, so each one, launched first, measures what a sharding
-# suite measures in lane 1: much less than its record from an ordinary lane. The records are seeded
-# in the shape the runner writes, `<seconds> <checks> <share>`, and the store is read back with the
-# runner's own key, so nothing here agrees with a scheme only this file believes in.
+# suite measures in lane 1: much less than its record from an ordinary lane. The store is
+# read back with the runner's own key, so nothing here agrees with a scheme only this file believes in.
 #
 # What each fixture suite reads as its time is set through HOOK_TESTS_SUITE_SECONDS, never left to the
 # clock (claude-config#4116): a suite that does nothing reads 0 or 1 by where a second boundary falls,
@@ -52,7 +51,7 @@ mk_suite() { # mk_suite <dir> <name> [seconds to sleep]   -- a suite that passes
   chmod +x "$1/test-$2.sh"
 }
 key() { printf '%s' "suites/test-$1.sh" | sed 's/%/%25/g; s#/#%2F#g'; }   # the runner's suite_key
-record() { cat "$1/$(key "$2")" 2>/dev/null; }                            # record <store> <name>
+record() { awk 'NR == 1 { print $1, $2, $3 }' "$1/$(key "$2")" 2>/dev/null; }
 order_of() { printf '%s\n' "$1" | sed -n 's/^run-all-tests: launch order: //p' | awk 'END { print }'; }
 # reads <root> <name> <seconds>...: what the runner reads as each named suite's time on its next run,
 # in place of the clock (HOOK_TESTS_SUITE_SECONDS, claude-config#4116). A fixture suite finishes in
@@ -291,6 +290,71 @@ r="$(record_after "$FX4" "$ST4" only 4 4)"
 case "$r" in
   '0 1 4') check "#3388 a record with no share is replaced by the next measurement and its share" ok ;;
   *) check "#3388 a record with no share is replaced by the next measurement and its share" "it reads '$r', expected '0 1 4'" ;;
+esac
+
+printf '1200 3 1\n' > "$ST4/$(key only)"
+reads "$FX4" only 149
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
+  '149 1 4') check "#5664 a suite with fewer checks than its record is recorded at its own time, not the old file's" ok ;;
+  *) check "#5664 a suite with fewer checks than its record is recorded at its own time, not the old file's" "it reads '$r', expected '149 1 4'" ;;
+esac
+FX8="$TMPROOT/fewer-not-clean"
+ST8="$TMPROOT/fewer-not-clean-store"
+mkdir -p "$ST8" "$FX8/suites"
+fewer_run() {
+  { printf '#!/usr/bin/env bash\n'; cat; } > "$FX8/suites/test-only.sh"
+  chmod +x "$FX8/suites/test-only.sh"
+  printf '1200 3 1 -\n' > "$ST8/$(key only)"
+  reads "$FX8" only 149
+  record_after "$FX8" "$ST8" only 4 4
+}
+fewer_clean="$(fewer_run <<'SUITE'
+echo "SUITE-RESULT passed=1 failed=0"
+SUITE
+)"
+fewer_failed="$(fewer_run <<'SUITE'
+echo "FAIL: one"
+echo "SUITE-RESULT passed=1 failed=1"
+exit 1
+SUITE
+)"
+fewer_exit="$(fewer_run <<'SUITE'
+echo "SUITE-RESULT passed=2 failed=0"
+exit 1
+SUITE
+)"
+fewer_part="$(fewer_run <<'SUITE'
+echo "SUITE-PART-UNMEASURED a case this Mac could not run"
+echo "SUITE-RESULT passed=2 failed=0"
+SUITE
+)"
+[ "$fewer_clean" = '149 1 4' ] \
+  && check "#5664 the control: the same fixture, clean with fewer checks, is recorded at its own time" ok \
+  || check "#5664 the control: the same fixture, clean with fewer checks, is recorded at its own time" "it reads '$fewer_clean', expected '149 1 4'"
+[ "$fewer_failed" = '600 3 1' ] \
+  && check "#5664 a run that failed with fewer checks does not replace the one slot figure" ok \
+  || check "#5664 a run that failed with fewer checks does not replace the one slot figure" "it reads '$fewer_failed', expected '600 3 1'"
+[ "$fewer_exit" = '600 3 1' ] \
+  && check "#5664 nor does one that exited 1 with no failure counted" ok \
+  || check "#5664 nor does one that exited 1 with no failure counted" "it reads '$fewer_exit', expected '600 3 1'"
+[ "$fewer_part" = '600 3 1' ] \
+  && check "#5664 nor does a pass with a part unmeasured" ok \
+  || check "#5664 nor does a pass with a part unmeasured" "it reads '$fewer_part', expected '600 3 1'"
+printf '1200 3 1\n' > "$ST8/$(key only)"
+printf '#!/usr/bin/env bash\necho "FAIL: one"\necho "SUITE-RESULT passed=1 failed=1"\nexit 1\n' > "$FX8/suites/test-only.sh"
+record_after "$FX8" "$ST8" only 4 4 > /dev/null
+printf '#!/usr/bin/env bash\necho "SUITE-RESULT passed=2 failed=0"\n' > "$FX8/suites/test-only.sh"
+r="$(record_after "$FX8" "$ST8" only 4 4)"
+case "$r" in
+  '149 2 4') check "#5664 a clean run with fewer checks is recorded at its own time after a failed run counted as few" ok ;;
+  *) check "#5664 a clean run with fewer checks is recorded at its own time after a failed run counted as few" "it reads '$r', expected '149 2 4'" ;;
+esac
+printf '1200 1 1\n' > "$ST4/$(key only)"
+r="$(record_after "$FX4" "$ST4" only 4 4)"
+case "$r" in
+  '600 1 1') check "#5664 a suite with the checks its record counts keeps its figure at one slot, lowered only to the most this run proves it takes there" ok ;;
+  *) check "#5664 a suite with the checks its record counts keeps its figure at one slot, lowered only to the most this run proves it takes there" "it reads '$r', expected '600 1 1'" ;;
 esac
 
 # ---------------------------------------------------------------------------

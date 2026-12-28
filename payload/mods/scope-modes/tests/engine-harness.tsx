@@ -588,6 +588,7 @@ export const world = (on: On, o: Opts = {}) => {
     /** Each tool as the mod registered it: the description and input schema a session reads before it calls one. */
     registered: [] as { name: string; description: string; inputSchema: unknown }[],
     logs: [] as string[],
+    drawn: [] as string[],
     files: { ...o.files } as Record<string, string>,
     fsWrites: [] as string[],
     notified: [] as string[],
@@ -1169,6 +1170,7 @@ export const world = (on: On, o: Opts = {}) => {
   })
   on('ui.log', ($, e) => {
     w.logs.push(e.text)
+    if ((e as { to?: string }).to !== 'debug') w.drawn.push(e.text)
     const [tag, ...rest] = e.text.split(' ')
     const body = rest.join(' ')
     if (tag === 'CARD') w.cards.push(JSON.parse(body))

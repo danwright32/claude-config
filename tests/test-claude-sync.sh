@@ -10857,7 +10857,7 @@ section "== a full run fans out across shards, and refuses a set nobody chose (#
 # would take minutes and would tell you what the run you are already in has told you. What cannot
 # be learned that way is whether a shard spec nobody can read is refused rather than guessed at,
 # and a guess would report a result over a set of sections nobody chose (L50, L98).
-_sh_run(){ SUITE_SHARD="$1" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | head -3; }
+_sh_run(){ SUITE_SHARD="$1" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | head -30; }
 for _sh_bad in "0/4" "5/4" "abc" "2" "2/0" "-1/4"; do
   _sh_out="$(_sh_run "$_sh_bad")"
   check "#133 a shard spec of '$_sh_bad' is refused"     "grep -q \"SUITE_SHARD='$_sh_bad'\" <<< \"\$_sh_out\""
@@ -10865,18 +10865,18 @@ done
 # The control: a WELL formed spec is not refused, or every check above is satisfied by a suite that
 # refuses everything (L159). Asked for a shard count larger than the section count, which is the
 # one well formed spec that still has to refuse, and for a real one, which must not.
-_sh_ok="$(SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 2')"
+_sh_ok="$(SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
 check "#133 the control: a well formed spec gets past the refusals"   "! grep -q 'is not of the form' <<< \"\$_sh_ok\""
 
 # A job count nobody can read decides how many processes start, so it is refused too.
 for _sh_j in "two" "1.5" "-2"; do
-  _sh_jo="$(SUITE_JOBS="$_sh_j" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 3')"
+  _sh_jo="$(SUITE_JOBS="$_sh_j" SUITE_NO_LOCK=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
   check "#133 a job count of '$_sh_j' is refused"     "grep -q \"SUITE_JOBS='$_sh_j'\" <<< \"\$_sh_jo\""
 done
 # An EMPTY job count means UNSET, which is what `:-` does everywhere else in this file, so it takes
 # the default rather than being refused. Checked because the refusal above is a `case` and it would
 # be natural to list the empty string in it, which would then refuse a value nobody ever sets.
-_sh_je="$(SUITE_JOBS= SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 2')"
+_sh_je="$(SUITE_JOBS= SUITE_SHARD=1/2 SUITE_NO_LOCK=1 SECTION_LIST=1 SUITE_DEPTH="$SUITE_CHILD_DEPTH" bash "$SCRIPT_SELF" 2>&1 | awk 'NR <= 30')"
 check "#133 an empty job count falls back to the default rather than being refused" \
   "! grep -q 'SUITE_JOBS=' <<< \"\$_sh_je\""
 
@@ -19688,10 +19688,6 @@ section "== a send runs the suites covering the hooks it is about to publish (#2
 # merge on the next pull, and was set aside as a .conflict copy, so it reached nobody. Code written
 # directly in the live config is exactly the code that governs every session in every project, and
 # it was the one path with no coverage requirement on it.
-#
-# Which suites are RELEVANT is derived the same way test-hook-coverage.sh derives coverage: a suite
-# covers a hook when the suite's text names it. Written twice, the two would drift, and the send
-# would verify a different set from the one the ratchet calls covered (L263, L41).
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 SDB="$WORK/sendtest-bare.git"; git init -q --bare "$SDB"
@@ -19759,6 +19755,113 @@ out_244e="$(CLAUDE_HOME="$SDH" SYNC_REPO="$SDR" SYNC_NO_NOTIFY=1 bash "$SCRIPT" 
 dbg "#244 send with no hook change: $out_244e"
 check "#244 a send that changes no hook runs no suite" \
   "case \"\$out_244e\" in *suite*|*SUITE*) false ;; *) true ;; esac"
+SYNC_NO_SEND_TESTS=1
+SYNC_NO_HOOK_TESTS=1
+
+
+section "== a send runs the suites that reach a changed hook through a library they source (#5659) =="
+SYNC_NO_SEND_TESTS=0
+SYNC_NO_HOOK_TESTS=0
+SLB="$WORK/sendlib-bare.git"; git init -q --bare "$SLB"
+SLR="$WORK/sendlib-repo"; git clone -q "$SLB" "$SLR"
+SLH="$WORK/sendlib-home"; mkdir -p "$SLH/hooks/lib"
+echo '{"hooks":{}}' > "$SLH/settings.json"
+printf '# rules\n' > "$SLH/CLAUDE.md"
+SL_RUNS="$WORK/sendlib-runs"; : > "$SL_RUNS"
+sl_runs(){ grep -cxF "$1" "$SL_RUNS" 2>/dev/null || true; }
+printf '#!/usr/bin/env bash\necho gated\n' > "$SLH/hooks/gated.sh"
+printf '#!/usr/bin/env bash\nHOOK="$DIR/gated.sh"\n' > "$SLH/hooks/lib/gated-harness.sh"
+printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-harness.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
+printf '#!/usr/bin/env bash\n# gated.sh is what the suites this helps drive\nnote(){ echo "gated.sh, lib/gated.sh and hooks/gated.sh are named here, not run"; }\n' > "$SLH/hooks/lib/gated-notes.sh"
+printf '#!/usr/bin/env bash\n_GR_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nrun_gated(){ bash "$_GR_LIB/../gated.sh"; }\n' > "$SLH/hooks/lib/gated-runner.sh"
+printf '#!/usr/bin/env bash\n_RT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\non_deadline(){ bash "$_RT_LIB/../gated.sh"; }\n' > "$SLH/hooks/lib/gated-runtime.sh"
+sl_suite(){
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+    printf '. "$DIR/lib/gated-runtime.sh"\n'
+    printf '%s\n' "$2"
+    printf 'printf "%%s\\n" %s >> "%s"\n' "$1" "$SL_RUNS"
+    printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+  } > "$SLH/hooks/test-$1.sh"
+}
+sl_suite direct 'bash "$DIR/gated.sh" >/dev/null'
+sl_suite harness '. "$DIR/lib/gated-harness.sh"'
+sl_suite outer 'source "$DIR/lib/gated-outer.sh"
+[ ! -e "'"$WORK/sendlib-outer-fails"'" ] || { echo "SUITE-RESULT passed=0 failed=1"; exit 1; }'
+sl_suite mention 'echo "lib/gated-harness.sh is not sourced here"'
+sl_suite notes '. "$DIR/lib/gated-notes.sh"'
+sl_suite runner '. "$DIR/lib/gated-runner.sh"'
+sl_send(){ CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 bash "$SCRIPT" send 2>&1; }
+out_5659a="$(sl_send)"
+dbg "#5659 first send: $out_5659a"
+check "#5659 the fixture is published" "[ -f '$SLR/payload/hooks/gated.sh' ] && [ -f '$SLR/payload/hooks/lib/gated-outer.sh' ]"
+: > "$SL_RUNS"
+printf '#!/usr/bin/env bash\necho gated changed\n' > "$SLH/hooks/gated.sh"
+out_5659b="$(sl_send)"
+dbg "#5659 send of the changed hook: $out_5659b"
+check "#5659 control: the suite naming the hook runs" "[ \"\$(sl_runs direct)\" -ge 1 ]"
+check "#5659 a suite that names the hook only through a library it sources runs" "[ \"\$(sl_runs harness)\" -ge 1 ]"
+check "#5659 and one that reaches it through a library sourced by another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5659 a suite that names the library without sourcing it does not run" "[ \"\$(sl_runs mention)\" -eq 0 ]"
+check "#5659 a suite sourcing a library that only names the hook, in a comment and a message, does not run" "[ \"\$(sl_runs notes)\" -eq 0 ]"
+check "#5659 a suite sourcing a library that runs the hook through its own directory's parent runs" "[ \"\$(sl_runs runner)\" -ge 1 ]"
+check "#5659 a library every suite sources, which runs the hook, does not pick every suite" "[ \"\$(sl_runs mention)\" -eq 0 ] && [ \"\$(sl_runs notes)\" -eq 0 ] && grep -q gated-runtime.sh '$SLR/payload/hooks/test-mention.sh'"
+check "#5659 and the changed hook is published" "grep -q 'gated changed' '$SLR/payload/hooks/gated.sh'"
+sl_suite runtime 'bash "$DIR/lib/gated-runtime.sh" 5 >/dev/null'
+: > "$SL_RUNS"
+printf 'timed(){ echo timed; }\n' >> "$SLH/hooks/lib/gated-runtime.sh"
+out_5690a="$(sl_send)"
+dbg "#5690 send of the library every suite sources: $out_5690a"
+check "#5690 a change to the library every suite sources runs the suite that tests it" "[ \"\$(sl_runs runtime)\" -ge 1 ]"
+check "#5690 and none of the suites that only source it" "[ \"\$(sl_runs direct)\" -eq 0 ] && [ \"\$(sl_runs harness)\" -eq 0 ] && [ \"\$(sl_runs mention)\" -eq 0 ]"
+check "#5690 and the library is published" "grep -q timed '$SLR/payload/hooks/lib/gated-runtime.sh'"
+: > "$SL_RUNS"
+mv "$SLH/hooks/lib/gated-harness.sh" "$SLH/hooks/lib/gated-moved.sh"
+out_5690c="$(sl_send)"
+dbg "#5690 send of a renamed library: $out_5690c"
+check "#5690 (fixture) the rename is published as one" "git -C '$SLR' log -1 -M --name-status --format= > '$WORK/5690-renamed' && grep -q '^R.*lib/gated-harness.sh.*lib/gated-moved.sh' '$WORK/5690-renamed'"
+check "#5690 a renamed library runs the suite that reached its old name through another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5690 and is not said to have no suite covering it" "! line_has \"\$out_5690c\" 'NO SUITE covers' 'gated-moved.sh'"
+printf '#!/usr/bin/env bash\n. "${BASH_SOURCE[0]%%/*}/gated-moved.sh"\n' > "$SLH/hooks/lib/gated-outer.sh"
+sl_send > /dev/null
+touch "$WORK/sendlib-outer-fails"
+mv "$SLH/hooks/lib/gated-moved.sh" "$SLH/hooks/lib/gated-again.sh"
+out_5690g="$(sl_send)"
+dbg "#5690 send of a rename whose old name's suite fails: $out_5690g"
+check "#5690 a rename waits whole when only a suite of its old name fails" \
+  "[ \"\$(git -C '$SLR' ls-files -- payload/hooks/lib | grep -c 'gated-moved.sh')\" -eq 1 ] && [ \"\$(git -C '$SLR' ls-files -- payload/hooks/lib | grep -c 'gated-again.sh')\" -eq 0 ]"
+rm -f "$WORK/sendlib-outer-fails"
+mv "$SLH/hooks/lib/gated-again.sh" "$SLH/hooks/lib/gated-moved.sh"
+: > "$SL_RUNS"
+rm -f "$SLH/hooks/lib/gated-moved.sh"
+out_5690b="$(sl_send)"
+dbg "#5690 send of a deleted library: $out_5690b"
+check "#5690 (fixture) the deletion is published" "[ -n \"\$(git -C '$SLR' log -1 --diff-filter=D --name-only --format= -- payload/hooks/lib/gated-moved.sh)\" ]"
+check "#5690 a deleted library runs the suite that reached it only through another library" "[ \"\$(sl_runs outer)\" -ge 1 ]"
+check "#5690 and not a suite that never reached it" "[ \"\$(sl_runs notes)\" -eq 0 ]"
+mkdir -p "$SLR/tests"
+printf 'far=1\n' > "$SLR/tests/far-lib.sh"
+printf '#!/usr/bin/env bash\n. "$(dirname "$0")/far-lib.sh"\necho "SUITE-RESULT passed=1 failed=0"\n' > "$SLR/tests/test-far.sh"
+git -C "$SLR" add tests && git -C "$SLR" -c user.name=t -c user.email=t@t.invalid commit -q -m "a suite of the repo's own" && git -C "$SLR" push -q
+rm -f "$SLR/tests/far-lib.sh"
+printf '#!/usr/bin/env bash\necho gated, far\n' > "$SLH/hooks/gated.sh"
+out_5690f="$(sl_send)"
+dbg "#5690 send with a library that cannot be read: $out_5690f"
+check "#5690 a suite whose library could not be read is named by the send" "line_has \"\$out_5690f\" 'could not tell whether tests/test-far.sh' 'tests/far-lib.sh'"
+git -C "$SLR" checkout -q -- tests/far-lib.sh
+SL_BIN="$WORK/sendlib-bin"; mkdir -p "$SL_BIN"
+printf '#!/bin/bash\ncase "$*" in *claude-sync-expand*) exit 1 ;; esac\nexec /usr/bin/mktemp "$@"\n' > "$SL_BIN/mktemp"
+chmod +x "$SL_BIN"/*
+sl_head="$(git -C "$SLR" rev-parse HEAD)"
+printf '#!/usr/bin/env bash\necho gated with no scratch folder\n' > "$SLH/hooks/gated.sh"
+out_5690d="$(CLAUDE_HOME="$SLH" SYNC_REPO="$SLR" SYNC_NO_NOTIFY=1 PATH="$SL_BIN:$PATH" bash "$SCRIPT" send 2>&1)"; rc_5690d=$?
+dbg "#5690 send with no scratch folder (exit $rc_5690d): $out_5690d"
+check "#5690 a send that can make no scratch folder to pick suites in fails" "[ '$rc_5690d' -ne 0 ]"
+check "#5690 and says so by name" "line_has \"\$out_5690d\" 'no scratch folder could be made' 'nothing is sent'"
+check "#5690 and publishes nothing" "[ \"\$(git -C '$SLR' rev-parse HEAD)\" = '$sl_head' ]"
+sl_send > /dev/null
+check "#5690 and the next send, with a folder to be had, publishes the hook" "[ \"\$(git -C '$SLR' rev-parse HEAD)\" != '$sl_head' ] && grep -q 'no scratch folder' '$SLR/payload/hooks/gated.sh'"
 SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 
@@ -19974,13 +20077,6 @@ SYNC_NO_HOOK_TESTS=1
 
 
 section "== a send runs the whole tree scans its changes fall under (claude-config#809) =="
-# The send gate picks a suite by whether it NAMES a changed hook, so a scan over every hook (no
-# short circuiting pipes, every hook registered, every hook naming its repository) names none of
-# them and was never run. Measured on 2026-10-05: 16 of the 18 red runs on main between 2026-09-08
-# and 2026-10-05 that came from "sync from <host>" commits failed exactly such a scan, the other 2
-# were flakes, and none was a Linux only defect. So a suite, or one section of a suite, declares
-# what it scans with a `# send-gate: scans <paths>` line, and a send touching those paths runs it,
-# holding back the files in its scope when it fails, under the same remembered verdict as #269.
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 WTB="$WORK/wholetree-bare.git"; git init -q --bare "$WTB"
@@ -20005,6 +20101,7 @@ out_809a="$(wt_send)"
 dbg "#809 first send: $out_809a"
 check "#809 a clean hook publishes with the scan green" "[ -f '$WTR/payload/hooks/fine.sh' ]"
 check "#809 and the scan really ran for it, naming no hook" "[ \"\$(wt_runs scan)\" -ge 1 ]"
+check "#5690 a hook only such a scan ran for is still said to have no suite covering it" "line_has \"\$out_809a\" 'NO SUITE covers' 'fine.sh'"
 
 # The defect: a changed hook that no suite NAMES, failing a scan over every hook.
 printf '#!/usr/bin/env bash\necho BAD\n' > "$WTH/hooks/fine.sh"
@@ -20164,6 +20261,25 @@ check "#809 and it runs to a verdict rather than refusing over another run's loc
   "case \"\$_wt_send_out\" in *'another run is already going'*) false ;; *'SUITE-RESULT passed='*) true ;; *) false ;; esac"
 check "#809 every declared scope exists under payload/" \
   "[ -z '$_wt_missing' ] || { echo '    missing:$_wt_missing' >&2; false; }"
+_wt_pick_fns="$(awk '/^load_touched_suites\(\)\{/ || /^send_hook_name_pattern\(\)\{/ || /^send_suites_reached\(\)\{/ || /^send_suites_covering\(\)\{/ { on = 1 } on { print } on && /^\}/ { on = 0 }' "$SCRIPT")"
+_wt_pick(){
+  mkdir -p "$WORK/real-pick-$1"
+  SYNC_REPO="$_wt_root" TOUCHED_SUITES_LIB="$_wt_root/payload/hooks/lib/touched-suites.sh" bash -c "$_wt_pick_fns"'
+send_suites_reached "$3" "$2" || echo "not reached: $SSR_WHY"
+send_suites_covering "$1" "$2" "$3"' _ "$1.sh" "$2" "$WORK/real-pick-$1" 2>&1 | sed 's|.*/||' | LC_ALL=C sort
+}
+_wt_gate="payload-write-gate"
+_wt_picked="$(_wt_pick "$_wt_gate" "payload/hooks/$_wt_gate.sh")"
+_wt_lib="check-closing-merge"
+_wt_reached="$(_wt_pick "$_wt_lib" "payload/hooks/$_wt_lib.sh")"
+check "#5690 (fixture) test-gh-merge-gates.sh does not name $_wt_lib.sh itself" \
+  "[ -f '$_wt_root/payload/hooks/test-gh-merge-gates.sh' ] && ! grep -qF '$_wt_lib.sh' '$_wt_root/payload/hooks/test-gh-merge-gates.sh'"
+check "#5690 a send changing $_wt_lib.sh runs test-gh-merge-gates.sh, which reaches it only through its harness" \
+  "printf '%s\n' \"\$_wt_reached\" | grep -qxF test-gh-merge-gates.sh"
+for _wt_s in test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh; do
+  check "#5659 a send changing the payload write gate runs $_wt_s, which names it" \
+    "printf '%s\n' \"\$_wt_picked\" | grep -qxF '$_wt_s'"
+done
 SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 

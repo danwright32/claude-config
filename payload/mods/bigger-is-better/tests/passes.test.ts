@@ -8,7 +8,7 @@ import {
   EXEMPT_SCHEMA,
   KEEP_DAYS,
   MAX_COVERED,
-  PASS_IDLE_DAYS_TEST_BAR,
+  PASS_IDLE_DAYS,
   PASS_KINDS,
   SWEEP_EVERY_MS,
   changedLines,
@@ -634,7 +634,7 @@ test('a session start moves out an offer nothing builds under once it is past th
   expect(sweepLine(w)[0]).toMatchObject({ offers: 1, passes: 0, unread: 0, idle: 1 })
   expect(typeof sweepLine(w)[0]?.chars).toBe('number')
   expect(w.events().filter(l => l.kind === 'pass-idle')).toHaveLength(1)
-  expect(w.events().find(l => l.kind === 'pass-idle')).toMatchObject({ count: 1, days: PASS_IDLE_DAYS_TEST_BAR, subjects: [`issue:${APP}#12`] })
+  expect(w.events().find(l => l.kind === 'pass-idle')).toMatchObject({ count: 1, days: PASS_IDLE_DAYS, subjects: [`issue:${APP}#12`] })
   expect(passesKept(w)[0]?.ended).toBeUndefined()
 })
 
@@ -833,7 +833,7 @@ test('a claim that replaces a live claim under another offer and sets aside a pa
   const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    " It lasts until the guard sees this branch's pull request merge. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
+    " It lasts until the guard sees this branch's pull request merge, or until it has gone 14 days without use. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
   )
   expect(w.store[elsewhere]).toBeUndefined()
 })
@@ -1103,7 +1103,7 @@ test('#4768: a cover written over a claim under another offer and over a pass th
   const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: APP })
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    " Each issue's pass lasts until the guard sees its pull request merge. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
+    " Each issue's pass lasts until the guard sees its pull request merge, or until it has gone 14 days without use. It replaces the claim under offer o1 that issue #12 was built under. The guard kept 1 pass for issue #13 that did not read as one (its kind is none a pass has), and this cover replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
   )
   expect(w.decisions().filter(l => l.kind === 'covered').at(-1)).toMatchObject({
     offer: 'o2',

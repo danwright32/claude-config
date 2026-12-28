@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # db-write-ask.sh
 # Claude Code PreToolUse(Bash|Edit|Write|MultiEdit|mcp__.*)
@@ -21,8 +22,9 @@
 #     shell, which #2521 left unasked. lib/db-write-calls.py says which calls those are and which
 #     statements they carry (an MCP tool whose name or input marks it as running SQL or applying a
 #     migration; psql, mysql, mariadb, sqlite3 and the Supabase CLI's db and migration subcommands
-#     in a Bash command, however wrapped), and each statement goes to the same one predicate. Its
-#     header holds the rules and the tool names and counts they were calibrated on.
+#     in a Bash command, however wrapped, but for psql in a local test database,
+#     lib/local-test-db.py), and each statement goes to the same one predicate. Its header holds
+#     the rules and the tool names and counts they were calibrated on.
 #     One tool is judged by rules of its own: the claude.ai Snowflake connection's sql_exec_tool,
 #     whose role can only read (#5307). The predicate's Snowflake rules let a function call and a
 #     write word inside a string pass there, which its other rules ask about, since nearly every
