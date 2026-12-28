@@ -1580,7 +1580,7 @@ function drawn(doc) {
     [["", el, null], [" b", el.querySelector("b"), null], ["::before", el, "::before"]].forEach(function (t) {
       var style = doc.defaultView.getComputedStyle(t[1], t[2]);
       [].forEach.call(style, function (p) {
-        if (p !== "background-image" && /^(border|padding|background|outline|color|content)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
+        if (p !== "background-image" && /^(border|padding|background|outline|color|content|line-height|text-emphasis|-webkit-text-stroke)/.test(p)) out[id + t[0] + " " + p] = style.getPropertyValue(p);
       });
     });
   });
@@ -1869,6 +1869,12 @@ window.addEventListener("DOMContentLoaded", function () {
          ' style="background: url(mark.svg); %s"' % SIDED, ""),
         ("tinted", "as the server sent it, a picture beside a variable and then its color set apart",
          ' style="background: url(mark.svg) var(--tint); background-color: red"', ""),
+        ("sized", "a font through a variable, then its weight, over a child of another size", "",
+         'el.style.font = "var(--font)"; el.style.fontWeight = "700";'),
+        ("dotted", "emphasis marks through a variable, then their style, over a child of another color", "",
+         'el.style.textEmphasis = "var(--marks)"; el.style.textEmphasisStyle = "circle";'),
+        ("stroked", "a text stroke through a variable, then its width, over a child of another color", "",
+         'el.style.webkitTextStroke = "var(--stroke)"; el.style.webkitTextStrokeWidth = "2px";'),
         ("plain", "a border with no variable and then one side", "",
          'el.style.border = "1px solid rgb(5, 5, 5)"; el.style.borderBottom = "none";'),
         ("whole", "one whole border through a variable", "", 'el.style.border = "1px solid var(--line)";'),
@@ -1876,7 +1882,7 @@ window.addEventListener("DOMContentLoaded", function () {
          'el.style.padding = "var(--w)"; el.style.paddingTop = "9px"; el.style.margin = "var(--auto)"; el.style.marginTop = "5px";'),
     )
     got, shown = border_run("styles-inline.html",
-                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; --auto: 0 auto; --tint: repeat-x; } p { border: 9px solid rgb(9, 9, 9); } "
+                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; --auto: 0 auto; --tint: repeat-x; --font: 10px/2 monospace; --marks: dot; --stroke: 1px; } #sized b { font-size: 30px; } #dotted b, #stroked b { color: rgb(200, 0, 0); } p { border: 9px solid rgb(9, 9, 9); } "
                             "#important { border: 8px solid rgb(8, 8, 8) !important; }</style>",
                             "var el;\n" + "\n".join('el = document.getElementById("%s"); %s' % (one, run) for one, _, _, run in FORMS), {"csp": ""},
                             body="".join('<p id="%s"%s><b>x</b></p>' % (one, attr) for one, _, attr, _ in FORMS)
@@ -1890,7 +1896,7 @@ window.addEventListener("DOMContentLoaded", function () {
     check("#5874 a margin kept that way is kept as the page has it, never as the pixels it came to at this width",
           'margin: 5px auto 0px;">' in spread, spread or shown)
     check("#5874 the note says which values were written into style attributes as drawn, and on how many elements",
-          says_all_inlined(note) and "style attribute of 8 elements hold" in note and "border-top-width" in note
+          says_all_inlined(note) and "style attribute of 11 elements hold" in note and "border-top-width" in note
           and "margin-right" in note, note or shown)
     check("#5874 a picture a style attribute names is inlined too, so the note's every image is so",
           own + "mark.svg" in got.get("fetched", []) and "url(mark.svg)" not in got.get("doc", "url(mark.svg)"), shown)

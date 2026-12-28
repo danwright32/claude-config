@@ -369,10 +369,13 @@ async (options) => {
     missing.push("the open shadow root of " + (count === 1 ? "a <" : "each of " + count + " <") + host + "> (its markup and its stylesheets)");
   }
   const root = document.documentElement.cloneNode(true);
-  const AS_WRITTEN = /^(?:margin|padding|inset|scroll|grid-template)|^(?:top|right|bottom|left)$/;
+  const AS_WRITTEN = /^(?:margin|padding|inset|scroll|grid-template)|^(?:top|right|bottom|left|line-height)$/;
+  const INHERITED_COLOR = /^(?:text-emphasis|-webkit-text-stroke)-color$/;
   const drawnValue = (live, name) => {
     const written = AS_WRITTEN.test(name) && live.computedStyleMap ? live.computedStyleMap().get(name) : null;
-    return (written && String(written)) || getComputedStyle(live).getPropertyValue(name);
+    const drawn = getComputedStyle(live);
+    const value = (written && String(written)) || drawn.getPropertyValue(name);
+    return INHERITED_COLOR.test(name) && value === drawn.color ? "currentcolor" : value;
   };
   const copies = [root, ...root.querySelectorAll("*")];
   const styled = [document.documentElement, ...document.documentElement.querySelectorAll("*")]
