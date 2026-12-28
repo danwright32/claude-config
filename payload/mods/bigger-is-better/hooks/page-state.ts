@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { isTime, isWords, among } from './kept-values.ts'
+import { isTime, isWords, among, otherFormat } from './kept-values.ts'
 import { reads } from './settled.ts'
 import { put } from './versions.ts'
 
@@ -45,7 +45,7 @@ const readState = (offer: string, kept: unknown): PageState => {
     throw new Error(`what the store holds under ${PAGE_PREFIX}${offer} does not read as the record of a page: ${what}`)
   }
   if (!isFields(kept)) return bad('it is no record')
-  if (kept.v !== FORMAT) return bad(`it names format ${String(kept.v)}, and this version of the guard reads format ${FORMAT}`)
+  if (kept.v !== FORMAT) return bad(otherFormat(kept.v, FORMAT))
   if (kept.offer !== offer || !isTime(kept.at) || !isWords(kept.session)) return bad('its offer, its time or its session')
   const base = { v: 1 as const, offer, at: kept.at, session: kept.session }
   if (kept.state === 'asked') return { ...base, state: 'asked' }

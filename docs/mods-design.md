@@ -12852,7 +12852,8 @@ that rule, 2026-12-07) makes the exception below.
     over it. The result tool refuses a result for it in those words (`result-refused`, why
     `newer-format`).
   - A result that reads under no format: the result tool records a new one over it. What the
-    store held goes to `errors.jsonl` first, whole, in the `replaced` field of an error line,
+    store held goes to `errors.jsonl` first as its shape alone, in the `shape` field of an error
+    line, with none of its text (#5579),
     and where that line is not written nothing is written over it. Before this the tool failed
     on such a result, so a hold for it would have had no end.
   - A read the store failed: the same merge is sent again.
@@ -12861,7 +12862,8 @@ that rule, 2026-12-07) makes the exception below.
     deleted files are then asked about under that pick, as for any branch claimed twice.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
     with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
-    claim over such a pass at its own key, its value whole in `errors.jsonl` first, and only
+    claim over such a pass at its own key, its shape in `errors.jsonl` first with none of its
+    text, and only
     once the claim stands removes any other pass of that branch that does not read, each kept
     the same way. A claim that fails has therefore taken nothing away, and the merge stays
     held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
@@ -12901,8 +12903,8 @@ that rule, 2026-12-07) makes the exception below.
   and his answer to a short or unjudged result is gone and is asked again where the new result
   is short or unjudged. What stays in the store: the question the old result had asked
   (`owed:`) until it is answered or swept. The record beside the old result (`resultAsked:`) is
-  removed as any new result removes it, and is not kept in `errors.jsonl`. The old result itself
-  is whole in `errors.jsonl`.
+  removed as any new result removes it, and is not kept in `errors.jsonl`. Of the old result
+  itself only the shape is kept there, so none of its text can be read back.
 - **A job known only by a record of claimed jobs that does not read, whose offer cannot be read
   either.** A result needs the kind of work and what it is for. They are taken from the record's
   own entry for the branch where that still says them in values of the lists, then from the live
@@ -12916,7 +12918,7 @@ that rule, 2026-12-07) makes the exception below.
   holds every merge of a branch of that name until the branch is claimed again; for work built
   under an exemption that means an offer, a pick and a claim. A record a newer guard wrote under
   the same format number (a new allowed value and no raised format) reads here as one of no
-  format, so it is held for and its way out writes over or removes it, its value kept in
+  format, so it is held for and its way out writes over or removes it, only its shape kept in
   `errors.jsonl`: a change this guard cannot read has to raise the format.
 
 ### What the guard did with a record it could not read, before #4600

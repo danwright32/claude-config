@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { isTime, isWords } from './kept-values.ts'
+import { isTime, isWords, otherFormat } from './kept-values.ts'
 import { OFFER_ID, isFields } from './offer-format-4.ts'
 import { reads } from './settled.ts'
 import { TRIES, readAt, setAt } from './versions.ts'
@@ -14,7 +14,7 @@ export type ReplacedPick = { v: 1; offer: string; by: string; at: string; sessio
 /** A stored value read as the record of the pick under `offer`, all of it, or why it does not read as one. */
 export const readReplaced = (offer: string, kept: unknown): { replaced: ReplacedPick } | { unread: string } => {
   if (!isFields(kept)) return { unread: 'it is not a record' }
-  if (kept.v !== REPLACED_FORMAT) return { unread: `it was written under format ${String(kept.v)}, and this version of the guard reads only format ${REPLACED_FORMAT}` }
+  if (kept.v !== REPLACED_FORMAT) return { unread: otherFormat(kept.v, REPLACED_FORMAT) }
   if (kept.offer !== offer) return { unread: 'it is the record of another offer' }
   if (typeof kept.by !== 'string' || !OFFER_ID.test(kept.by) || kept.by === offer) return { unread: 'it names no offer that took the place of the pick' }
   if (!isTime(kept.at)) return { unread: 'it holds no time' }
