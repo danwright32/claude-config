@@ -10566,11 +10566,15 @@ milestone.
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
 - **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
-  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
-  `publish-refused`, `unanswered`) is renamed
+  `explained`) is never rotated: the review, `partsNow` in `hooks/pairings.ts` and the late
+  answers in `hooks/offer.ts` and `hooks/owed.ts` read it whole. `events.jsonl` (`loaded`,
+  `refused`, `picker-refused`, `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
-  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  line that cannot be written still leaves its error on record, and is renamed the same way into
+  `rotated/<time>-<session>.errors.jsonl` (#5606: it had reached 26 MB). It goes first, so the
+  error of a failed rotation of the events file lands in the errors file its line names. No age
+  is set at which a rotated errors file is dropped. Every line carries `v`, `kind`,
   `at`, `session` and `headless`, which is null where no session start has said, a different
   fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
   path is refused, never resolved against the engine's folder and never replaced by the real
@@ -11734,8 +11738,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 - **The review is a script that prints tallies and writes no file.** It is run by hand, or by a
   session Dan asks: `node --experimental-strip-types --no-warnings
   ~/.claude/hooks/lib/bigger-is-better-review.mjs`, with `--since YYYY-MM-DD` to count from a day
-  on, days being US Eastern ones. It reads the three record files, every rotated events file
-  included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
+  on, days being US Eastern ones. It reads the three record files, every rotated events
+  and errors file included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
   mod's tests and the pairing tool count with too, so the script and the mod cannot count two
   ways. It exits 1 when a record file or the pairings file could not be read, and 2 when it
   could not start. Nothing it prints holds a path, a branch, a repository, a session or words a

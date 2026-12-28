@@ -22487,10 +22487,14 @@ the store is past 80% of its limit after a clearing out. A session resumed after
 archived is told no offer is stored and asks Dan again; no hold is released by a record leaving.
 The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves every file, and a value that
-is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
-`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused),
-moved aside whole into `rotated/` at a session start once it is over 4 MiB; `errors.jsonl`,
-written by a call of its own; and `archive.jsonl`, one line a record moved out of the store,
+is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated, since the
+review, a pairing's count of picks and an answer recorded late each read it whole (it is not
+small: 5.5 MB on 2026-12-21);
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered, a publish refused)
+and `errors.jsonl`, written by a call of its own, each
+moved aside whole into `rotated/` at a session start once it is over 4 MiB (the errors since
+#5606), where the review and the weekly line go on counting them; and `archive.jsonl`, one line
+a record moved out of the store,
 whose lines are dropped once they are a year old, but for the line of a pass that ended, which is
 kept for good because it is what stops a branch getting a fresh pass if the guard seeds its store
 again (Dan, 2026-12-21). The search for those lines reads the archive file and the copy a pruning
