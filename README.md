@@ -19100,7 +19100,8 @@ find the session connected, or while a dialog is open, when it would queue behin
 the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude Code goes on
 treating the session as connected for a while, and a `/remote-control` that comes too soon opens a
 menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to 10 seconds
-after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected. A session whose entry two looks in a row found gone before the
+after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected.
+A session whose entry two looks in a row found gone before the
 account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
 `/remote-control` that reaches a connected session. A try fails when the command is refused, when no
 entry is open 15 seconds after it answers, or when it has not answered in 3 minutes. It is tried

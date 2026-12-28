@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { accountKey, isInPlace, labelAfter, labelText, planFor, respaced, titleOf } from '../hooks/entry.ts'
+import { accountKey, isInPlace, labelAfter, labelText, planFor, respaced, takesAnswer, titleOf, type Try } from '../hooks/entry.ts'
 
 const seen = { entry: 'e1', account: 'a:o' }
 const live = (name: string, source: string) => ({ entry: 'e2', name, source, isWaiting: false })
@@ -56,4 +56,17 @@ test('a label counts for an entry only when it was there before the entry', asyn
   expect(isInPlace(labelAfter(labelAfter(first, '', 'e2'), 'Late', 'e3'), 'e3')).toBe(false)
   expect(isInPlace(null, 'e2')).toBe(false)
   expect(isInPlace(first, null)).toBe(true)
+})
+
+test('an answer settles only the try it belongs to, and never one already seen connected (#5821)', async () => {
+  const second: Try = { account: 'b:o', outcome: 'asked', at: 0, count: 2 }
+  expect(takesAnswer(second, second, 'connected')).toBe(true)
+  expect(takesAnswer(second, second, 'failed')).toBe(true)
+  expect(takesAnswer(second, { ...second, count: 1 }, 'connected')).toBe(false)
+  expect(takesAnswer(second, { ...second, account: 'a:o' }, 'connected')).toBe(false)
+  expect(takesAnswer({ ...second, outcome: 'opened' }, second, 'connected')).toBe(false)
+  expect(takesAnswer({ ...second, outcome: 'opened' }, second, 'failed')).toBe(false)
+  expect(takesAnswer({ ...second, outcome: 'failed' }, second, 'failed')).toBe(false)
+  expect(takesAnswer({ ...second, outcome: 'failed' }, second, 'connected')).toBe(true)
+  expect(takesAnswer(null, second, 'connected')).toBe(false)
 })

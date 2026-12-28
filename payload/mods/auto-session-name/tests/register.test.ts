@@ -116,7 +116,6 @@ const world = (on: On, o: Opts = {}) => {
     connected: () => {},
     dropped: -Infinity,
     menus: 0,
-    closesMenu: () => {},
     logs: [] as string[],
     debug: [] as string[],
     messages: o.messages ?? exchange(),
@@ -215,8 +214,7 @@ const world = (on: On, o: Opts = {}) => {
     if (clock.now() - w.dropped < MENU_MS) {
       w.menus += 1
       w.live = { ...(w.live as LiveRecord), status: 'waiting' }
-      await new Promise<void>(done => (w.closesMenu = done))
-      return {}
+      return new Promise<never>(() => {})
     }
     const how = Array.isArray(o.connect) ? (o.connect[w.connects.length - 1] ?? 'opens') : (o.connect ?? 'opens')
     if (how === 'throws') throw new Error('remote-control is not available to plugins')
@@ -1880,7 +1878,7 @@ test('a session Dan disconnects right after it was connected by name stays disco
   expect(w.connects).toEqual(['First name'])
 })
 
-test('after a refusal, each later switch is tried once more (#5821)', withKit, async ($, on) => {
+test('after a refusal, a later switch is tried at its first settled look, not held to the wait for another try (#5821)', withKit, async ($, on) => {
   const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: 'refused' })
   await named($, w)
   await looks(w)
@@ -2180,4 +2178,53 @@ test('a last try that answers after it was given up on is not said twice (#5821)
   await w.clock.settle()
   await looks(w)
   expect(w.logs.length).toBe(1)
+})
+
+test('a session disconnected by hand after one look saw it connected by name stays disconnected (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await oneLook(w)
+  drops(w)
+  await w.clock.advance(30 * MIN)
+  await w.clock.settle()
+  expect(w.connects).toEqual(['First name'])
+  expect(w.logs).toEqual([])
+  w.account = WORK
+  await looks(w)
+  expect(w.connects.length).toBe(1)
+})
+
+test('a try that connects after it was given up on keeps the exact name (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: ['late'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await w.clock.advance(3 * MIN + LOOK)
+  await w.clock.settle()
+  opens(w, 'e2')
+  w.connected()
+  await w.clock.settle()
+  await looks(w)
+  expect(w.connects.length).toBe(1)
+  expect(args(w)).toEqual(['First name'])
+  expect(w.logs).toEqual([])
+})
+
+test('an entry Claude Code opens after one connected by name was lost at once is named again (#5821)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (w.connects.length < 1) await oneLook(w)
+  await oneLook(w)
+  drops(w)
+  await oneLook(w)
+  opens(w, 'e9')
+  await looks(w)
+  expect(w.connects).toEqual(['First name'])
+  expect(args(w)).toEqual(['First name', 'First  name'])
 })

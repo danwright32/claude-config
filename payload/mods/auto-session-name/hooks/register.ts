@@ -3,7 +3,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
-import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, mayTry, planFor, respaced, titleOf, triesOf, type Seen, type Try } from './entry.ts'
+import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, mayTry, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 
 const MOD = 'auto-session-name'
@@ -344,17 +344,27 @@ const notConnected = ($: EngineInterface, why: string) =>
 
 const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' | 'failed', why: string) => {
   const at = await $.clock.now()
-  let isNoted = false
+  let isNews = false
   await update($, cur => {
+    isNews = false
     const held = cur?.byName
-    isNoted = held?.account === tried.account && triesOf(held) === triesOf(tried) && held.outcome !== 'failed'
-    return cur && isNoted ? { ...cur, byName: { ...tried, outcome, at } } : undefined
+    if (!cur || !takesAnswer(held, tried, outcome)) return undefined
+    isNews = outcome === 'failed' && !held.isSaid
+    return { ...cur, byName: { ...held, outcome, at, isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
   })
-  if (!isNoted || outcome !== 'failed') return
+  if (!isNews) return
   debug($, `try ${triesOf(tried)} to connect by name failed (${why || 'canceled'})`)
   if (why && isLastTry(tried)) notConnected($, why)
 }
-const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, failed: Infinity }
+const noteOpened = async ($: EngineInterface) => {
+  const account = accountKey(await $.modkit.account())
+  await update($, cur =>
+    cur?.seen && cur.byName?.account === account && cur.byName.outcome !== 'failed'
+      ? { ...cur, seen: { ...cur.seen, account }, gap: null, byName: { ...cur.byName, outcome: 'opened' } }
+      : undefined,
+  )
+}
+const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
 const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
   const account = accountKey(await $.modkit.account())
@@ -363,7 +373,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   const before = { since: now, ...(rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }) }
   if (isByHand(before)) return
   const gap = gapAfter(before, account, now)
-  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account ? cur.byName : null } : undefined)))?.byName
+  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account && cur.byName?.outcome !== 'opened' ? cur.byName : null } : undefined)))?.byName
   if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
   const name = plainName(rec, live)
   if (!gap.isSwitched || !name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || (await isTurnRunning($))) return
@@ -404,6 +414,7 @@ const look = async ($: EngineInterface) => {
   }
   if (opening !== live.entry) {
     opening = live.entry
+    if (rec.byName) await noteOpened($)
     return
   }
   const account = accountKey(await $.modkit.account())

@@ -26,7 +26,7 @@ export const respaced = (name: string): string => {
 }
 
 export type Gap = { account: string; looks: number; isSwitched: boolean; since?: number }
-export type Try = { account: string; outcome: 'asked' | 'connected' | 'failed'; at: number; count?: number }
+export type Try = { account: string; outcome: 'asked' | 'connected' | 'opened' | 'failed'; at: number; count?: number; isSaid?: boolean }
 
 const BY_HAND_LOOKS = 2
 
@@ -43,6 +43,9 @@ export const isSettled = (gap: Gap, now: number): boolean => gap.since !== undef
 export const triesOf = (tried: Try | null | undefined): number => (tried ? (tried.count ?? 1) : 0)
 
 export const isLastTry = (tried: Try): boolean => triesOf(tried) > AGAIN_MS.length
+
+export const takesAnswer = (held: Try | null | undefined, tried: Try, outcome: 'connected' | 'failed'): held is Try =>
+  held?.account === tried.account && triesOf(held) === triesOf(tried) && held.outcome !== 'opened' && (held.outcome !== 'failed' || outcome === 'connected')
 
 export const mayTry = (tried: Try | null | undefined, now: number): boolean =>
   !tried || (tried.outcome === 'failed' && !isLastTry(tried) && now - tried.at >= (AGAIN_MS[triesOf(tried) - 1] ?? Infinity))
