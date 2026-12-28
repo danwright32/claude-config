@@ -354,5 +354,33 @@ check_eq "#5014 R13 a gh that hangs on the switch is refused inside the gate's t
 check "#5014 R13 as a switch that could not be read" "SWITCH NOT READ: whether acme/widget opens its pull requests as drafts (.claude/drafts-until-turn.json on its default branch) could not be read: " "$err"
 check_not "#5014 R13 and not as the gate's own stop" "RECORD NOT READ" "$err"
 
+for c in 'gh pr ready 12 --repo=' 'gh pr ready 12 --repo ""' 'gh pr ready 12 -R ""' "gh pr ready 12 -R ''" 'gh pr ready 12 -R=' 'gh -R "" pr ready 12'; do
+  rm -f "$FAKE_LOG/gh-calls"
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5014 R14 a marking whose --repo is empty, which gh reads as none, is judged in the folder's repository: $c" "2|$SWITCH_READ" "$rc|$(gh_calls)"
+  check "#5014 R14 and refused there as one made by hand: $c" "MARKED READY BY HAND: this gh pr ready marks a draft ready for review, and acme/widget's drafts switch" "$err"
+done
+
+REAL_GIT="$(command -v git)"
+cat > "$FAKEBIN/git" <<EOS
+#!/usr/bin/env bash
+if [ -e "$WORKDIR/git-hold" ] && [ ! -e "$WORKDIR/git-holding" ]; then
+  echo \$\$ > "$WORKDIR/git-holding.new"; mv "$WORKDIR/git-holding.new" "$WORKDIR/git-holding"
+  t0=\$SECONDS
+  while [ -e "$WORKDIR/git-hold" ] && [ \$((SECONDS - t0)) -lt 30 ]; do /bin/sleep 0.1; done
+  exit 1
+fi
+exec "$REAL_GIT" "\$@"
+EOS
+chmod +x "$FAKEBIN/git"
+reset_state; new_tx
+: > "$WORKDIR/git-hold"; rm -f "$WORKDIR/git-holding"
+NO_CALL_LINE=1 HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_STOP_WHEN="$WORKDIR/git-holding" FAKE_GH_SWITCH='{"enabled": false}' \
+  fire "$REPO" 'gh pr ready 12 --repo other/thing && gh pr create --draft --fill'
+rm -f "$WORKDIR/git-hold" "$FAKEBIN/git"
+check_eq "#5014 R15 an opening stopped after a marking of the same command passed is refused" "2" "$rc"
+check "#5014 R15 as the gate's own stop, in the opening" "RECORD NOT READ: review-before-pr-gate.sh stopped itself" "$err"
+check_eq "#5014 R15 and its ledger line does not carry the repository the marking named" "RECORD NOT READ	-	-	-" "$(cut -f2- "$LEDGER" 2>/dev/null | tail -n 1)"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -7808,8 +7808,8 @@ missing, two openings in one command, a library missing beside it. With a librar
 reading's word file `lib/shell-words.py` among them, without which that reading takes every
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
-"this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. The three cases say what to do next in the command's own
+"this command", since it cannot tell whether the command opens a pull request or marks one ready
+for review, and `gh pr view` is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7926,8 +7926,10 @@ Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv
 `SWITCH NOT READ`, `MARKED READY BY HAND`, two joined by a comma), the repository as
 GitHub names it, the branch, the head. Only what resolved is written: the repository once a
 checkout of it was found, the branch and its head once the branch was found there, and a dash
-before that, so a word of the command that named nothing is never written, and no path. The line
-is written after the refusal is printed, in a shell of its own with every error dropped, and the
+before that. A refused marking (`gh pr ready`) is the exception: its repository is written once
+the command or its folder's origin named it as `<owner>/<name>`, with no checkout asked for, and
+its branch and head are always a dash. Either way a word of the command that named nothing is
+never written, and no path. The line is written after the refusal is printed, in a shell of its own with every error dropped, and the
 write is stopped at a bound the code sets (5 seconds, not measured) if it has not returned, so a
 write that fails or hangs changes neither the answer nor the exit. Past 2 MB the file is set aside as
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
@@ -16009,7 +16011,9 @@ command (`test-merge-when-ready-ci.sh`, the `#5018 p3` rows, hold the helper's m
 What the marking refusal does not read: the GraphQL `markPullRequestReadyForReview` mutation
 (`gh api graphql` or `curl`), which names a pull request by its node id and no repository, so the
 switch to ask for cannot be read from the command; a gh alias of the user's own; a script file
-that runs `gh pr ready`; and the button on GitHub's page. A quoted or searched `gh pr ready` (an
+that runs `gh pr ready`; and the button on GitHub's page. A pull request handed over as a word the
+shell expands (`gh pr ready "$URL"`) is not read for the repository its address would name: the
+marking is judged by `--repo`, or else by the folder's repository. A quoted or searched `gh pr ready` (an
 `echo`, a `grep`, a commit message, an issue's title, a heredoc's body) is no marking and passes
 with nothing asked.
 

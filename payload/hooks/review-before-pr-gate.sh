@@ -63,7 +63,8 @@ could_open() {
 # One line a refusal in a ledger beside the lessons review's (pr-opening-refusals.tsv in its state
 # folder), tab separated: when (seconds), the case or cases, the repository as GitHub names it,
 # the branch, the head. Only what RESOLVED is written: a repository once a checkout of it was
-# found, a branch and its head once the branch was found in that checkout, and a dash before
+# found (a marking's once its command or its folder's origin named it as owner/name, with no
+# checkout asked for), a branch and its head once the branch was found in that checkout, and a dash before
 # that, so no word of the command that named nothing goes in, and no path. Past LEDGER_BYTES the
 # file is set aside as one older file (.1, replacing the one before) and a new one begun, so the
 # two together stay under twice that size.
@@ -124,7 +125,7 @@ not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull requ
 not_told() {
   local holds="names gh and then pr"
   [ "$could_by" = pair ] && holds="holds a pair of braces or a word cut by a quote or a backslash that can make gh and pr"
-  led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
+  led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request or mark one ready for review, and neither is done unjudged. $WHY"; }
 # Every function of theirs it calls is checked, since a library of another version can load
 # without one, and an unknown command answers as if the command opened nothing.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
@@ -167,9 +168,9 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   # The shared refusal prints the pattern that matched with its stars taken off, as the word the
   # payload names, so each pattern is gh alone in one spelling: pr after it was found just above.
   # It exits, so it runs in a shell of its own and the next step is added to what it said.
-  ( ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*' '*GH*' '*Gh*' '*gH*' ); unparsed_rc=$?
+  ( ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request or a marking of one ready for review" '*gh*' '*GH*' '*Gh*' '*gH*' ); unparsed_rc=$?
   [ "$unparsed_rc" -eq 2 ] || exit "$unparsed_rc"
-  printf '%s\n' "What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate could not read the call it was handed, so it cannot say whether a review of the branch is still running, and the pull request stays unopened until it can." >&2
+  printf '%s\n' "What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate could not read the call it was handed, so it cannot say whether the command opens a pull request or marks one ready for review, and neither is done until it can." >&2
   exit 2
 fi
 # The command and the folder, either side of the first separator, from one match: taking them by
@@ -327,6 +328,7 @@ judge_marking() {
     esac
   done <<< "$slugs"
   mark_slug=""; led_repo=""
+  led_known
   return 0
 }
 

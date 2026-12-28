@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 #
 # lib/pr-opening.sh
-# The words of a command that opens a pull request: how many it opens, and the repository, the
-# branch and the base the first one names. Sourced by review-before-pr-gate.sh, which judges the
-# opening, and by tools/review-before-pr-count.py, which counts past openings by the same reading.
 #
 # The caller sources lib/merge-target.sh first: the functions of it and of lib/push-scope.sh read
 # here are PO_NEEDS.
@@ -201,6 +198,12 @@ po__repo_named() {
   PO__NAMED="${PO__NAMED#https://github.com/}"; PO__NAMED="${PO__NAMED#github.com/}"; PO__NAMED="${PO__NAMED%.git}"
 }
 
+po__ready_names() {
+  local value_gh_reads="$1"
+  po__repo_named "$value_gh_reads"
+  [ -z "$PO__NAMED" ] || PO__R_REPOS+="$PO__NAMED"$'\n'
+}
+
 po__ready_target() {
   local target="${1//[\"\']/}" path
   if po__expands "$target"; then
@@ -233,9 +236,9 @@ po__ready_read() {
         value=""
         [ "$i" -ge "$n" ] || value="${PS_RUN_ARGS[$i]}"
         i=$((i + 1))
-        po__repo_named "$value"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
-      --repo=*) po__repo_named "${w#*=}"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
-      -R?*) value="${w#-R}"; po__repo_named "${value#=}"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
+        po__ready_names "$value" ;;
+      --repo=*) po__ready_names "${w#*=}" ;;
+      -R?*) value="${w#-R}"; po__ready_names "${value#=}" ;;
       -*) if po__expands "$w" && [ -z "$PO__R_EXPANDS" ]; then PO__R_EXPANDS="$w"; fi ;;
       *) po__ready_target "$w" ;;
     esac
