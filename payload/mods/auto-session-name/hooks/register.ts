@@ -3,7 +3,7 @@ import { errorText } from './mod-kit/skew.ts'
 import { liveRecord, type Live } from './mod-kit/liverecord.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import type { AutoSessionNameRecord as Rec } from '../types/index.d.ts'
-import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, labelAfter, labelText, planFor, respaced, titleOf, type Seen } from './entry.ts'
+import { accountKey, automaticTitle, gapAfter, isByHand, isInPlace, isLastTry, isSettled, labelAfter, labelText, mayTry, planFor, respaced, takesAnswer, titleOf, triesOf, type Seen, type Try } from './entry.ts'
 import { cleanName, hasExchange, namePrompt, NO_DANS, renameOutcome, repoLabel, withDans, withRepo } from './name.ts'
 
 const MOD = 'auto-session-name'
@@ -342,31 +342,47 @@ const noteLabel = async ($: EngineInterface, rec: Rec, live: Live | null): Promi
 const notConnected = ($: EngineInterface, why: string) =>
   $.ui.log(`${WHO} could not connect this session to the Claude app under its exact name (${why}), so the app may show "Chat on" and the name.`)
 
-const noteResult = async ($: EngineInterface, account: string, outcome: 'connected' | 'failed') => {
+const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' | 'failed', why: string) => {
   const at = await $.clock.now()
-  return update($, cur => (cur?.byName?.account === account ? { ...cur, byName: { account, outcome, at } } : undefined))
+  let isNews = false
+  await update($, cur => {
+    isNews = false
+    const held = cur?.byName
+    if (!cur || !takesAnswer(held, tried, outcome)) return undefined
+    isNews = outcome === 'failed' && !held.isSaid
+    return { ...cur, byName: { ...held, outcome, at, isSaid: held.isSaid || (isNews && why !== '' && isLastTry(tried)) } }
+  })
+  if (!isNews) return
+  debug($, `try ${triesOf(tried)} to connect by name failed (${why || 'canceled'})`)
+  if (why && isLastTry(tried)) notConnected($, why)
 }
-const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, failed: Infinity }
+const noteOpened = async ($: EngineInterface) => {
+  const account = accountKey(await $.modkit.account())
+  const noted = await update($, cur =>
+    cur?.seen && cur.byName?.account === account
+      ? { ...cur, seen: { ...cur.seen, account }, gap: null, byName: { ...cur.byName, outcome: cur.byName.outcome === 'failed' ? 'failed' : 'opened' } }
+      : undefined,
+  )
+  if (noted?.seen?.account === account) await remember($, noted.sessionId, { account })
+}
+const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
 const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live: Live) => {
   const account = accountKey(await $.modkit.account())
   if (!account) return
-  const before = rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }
-  if (isByHand(before)) return
-  const gap = gapAfter(before, account)
-  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account ? cur.byName : null } : undefined)))?.byName
   const now = await $.clock.now()
-  if (tried && now - tried.at >= waitFor[tried.outcome]) {
-    await noteResult($, account, 'failed')
-    notConnected($, 'no connection opened')
-    return
-  }
+  const before = { since: now, ...(rec.gap ?? { account: rec.seen.account, looks: 0, isSwitched: false }) }
+  if (isByHand(before)) return
+  const gap = gapAfter(before, account, now)
+  const tried = (await update($, cur => (cur?.seen?.entry === rec.seen.entry ? { ...cur, gap, byName: account === before.account && cur.byName?.outcome !== 'opened' ? cur.byName : null } : undefined)))?.byName
+  if (tried && now - tried.at >= waitFor[tried.outcome]) return noteResult($, tried, 'failed', 'no connection opened')
   const name = plainName(rec, live)
-  if (!gap.isSwitched || !name || (await isTurnRunning($))) return
+  if (!gap.isSwitched || !name || !isSettled(gap, now) || !mayTry(tried, now) || live.isWaiting || (await isTurnRunning($))) return
+  const mine: Try = { account, outcome: 'asked', at: now, count: triesOf(tried) + 1 }
   let isMine = false
   await update($, cur => {
-    isMine = cur?.seen?.entry === rec.seen.entry && !cur?.byName
-    return cur && isMine ? { ...cur, byName: { account, outcome: 'asked', at: now } } : undefined
+    isMine = cur?.seen?.entry === rec.seen.entry && mayTry(cur?.byName, now) && triesOf(cur?.byName) === triesOf(tried)
+    return cur && isMine ? { ...cur, byName: mine } : undefined
   })
   if (!isMine) return
   let why: string | undefined
@@ -375,9 +391,7 @@ const connectByName = async ($: EngineInterface, rec: Rec & { seen: Seen }, live
   } catch (err) {
     why = errText(err)
   }
-  await noteResult($, account, why === undefined ? 'connected' : 'failed')
-  if (why) notConnected($, why)
-  else debug($, `/remote-control ${why === undefined ? 'answered with nothing, as it does when it connects' : 'was canceled'}`)
+  await noteResult($, mine, why === undefined ? 'connected' : 'failed', why ?? '')
 }
 
 let opening: string | null = null
@@ -401,6 +415,7 @@ const look = async ($: EngineInterface) => {
   }
   if (opening !== live.entry) {
     opening = live.entry
+    if (rec.byName) await noteOpened($)
     return
   }
   const account = accountKey(await $.modkit.account())

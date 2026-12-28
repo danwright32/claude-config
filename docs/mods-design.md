@@ -1249,6 +1249,16 @@ and open to his correction.
   reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
   itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
+  The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
+  edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
+  drop got the menu, which held each of them until Dan closed it, and one session got the menu at 7
+  seconds that had connected at 13 and at 17 seconds earlier that day. So the command waits for a look
+  at least 13 seconds after the one that first found the entry gone, which at a look every 15 seconds
+  is the next one. Why Claude Code takes that long was not found, since its program could not be read,
+  so the wait rests on those 13 readings. A failed try used to be the last one. It is now one of
+  three, and the line is said after the third. One narrow case is left: a session somebody disconnects
+  by hand within 15 seconds of its being connected this way was never seen connected, so it is tried
+  again.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -13053,7 +13063,8 @@ that rule, 2026-12-07) makes the exception below.
     over it. The result tool refuses a result for it in those words (`result-refused`, why
     `newer-format`).
   - A result that reads under no format: the result tool records a new one over it. What the
-    store held goes to `errors.jsonl` first, whole, in the `replaced` field of an error line,
+    store held goes to `errors.jsonl` first as its shape alone, in the `shape` field of an error
+    line, with none of its text (#5579),
     and where that line is not written nothing is written over it. Before this the tool failed
     on such a result, so a hold for it would have had no end.
   - A read the store failed: the same merge is sent again.
@@ -13062,7 +13073,8 @@ that rule, 2026-12-07) makes the exception below.
     deleted files are then asked about under that pick, as for any branch claimed twice.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
     with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
-    claim over such a pass at its own key, its value whole in `errors.jsonl` first, and only
+    claim over such a pass at its own key, its shape in `errors.jsonl` first with none of its
+    text, and only
     once the claim stands removes any other pass of that branch that does not read, each kept
     the same way. A claim that fails has therefore taken nothing away, and the merge stays
     held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
@@ -13102,8 +13114,8 @@ that rule, 2026-12-07) makes the exception below.
   and his answer to a short or unjudged result is gone and is asked again where the new result
   is short or unjudged. What stays in the store: the question the old result had asked
   (`owed:`) until it is answered or swept. The record beside the old result (`resultAsked:`) is
-  removed as any new result removes it, and is not kept in `errors.jsonl`. The old result itself
-  is whole in `errors.jsonl`.
+  removed as any new result removes it, and is not kept in `errors.jsonl`. Of the old result
+  itself only the shape is kept there, so none of its text can be read back.
 - **A job known only by a record of claimed jobs that does not read, whose offer cannot be read
   either.** A result needs the kind of work and what it is for. They are taken from the record's
   own entry for the branch where that still says them in values of the lists, then from the live
@@ -13117,7 +13129,7 @@ that rule, 2026-12-07) makes the exception below.
   holds every merge of a branch of that name until the branch is claimed again; for work built
   under an exemption that means an offer, a pick and a claim. A record a newer guard wrote under
   the same format number (a new allowed value and no raised format) reads here as one of no
-  format, so it is held for and its way out writes over or removes it, its value kept in
+  format, so it is held for and its way out writes over or removes it, only its shape kept in
   `errors.jsonl`: a change this guard cannot read has to raise the format.
 
 ### What the guard did with a record it could not read, before #4600
