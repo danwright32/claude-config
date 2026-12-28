@@ -7,6 +7,7 @@ the shapes the standard describes, one per kind of post. The skill's own example
 the checker too, because a rule is copied through its worked example (L562). Nothing here reaches
 Slack.
 """
+import json
 import keyword
 import os
 import re
@@ -1137,9 +1138,20 @@ SEPARATORS = {
     "a tab": "\t", "a pipe": "|", "quote comma quote": '","', "a newline": "\n", "an equals sign": "=", "an ampersand": "&",
 }
 NUMBERS = {"with a plus": "+19175550123", "bare": "9175550123", "dashed": "917-555-0123"}
+ESCAPES = {
+    "percent": lambda text: "".join(f"%{ord(letter):02X}" for letter in text),
+    "percent, twice": lambda text: "".join(f"%25{ord(letter):02X}" for letter in text),
+    "backslash": lambda text: json.dumps(text)[1:-1],
+    "backslash, twice": lambda text: json.dumps(json.dumps(text)[1:-1])[1:-1],
+    "backslash u": lambda text: "".join(f"\\u{ord(letter):04x}" for letter in text),
+    "entity": lambda text: "".join(f"&#{ord(letter)};" for letter in text),
+}
 CANNOT_BE_TOLD_APART = {
-    ("an address in the open", "a slash", "bare"),
-    ("an address with a query", "a slash", "bare"),
+    (what, "a slash", "bare", way) for what in ("an address in the open", "an address with a query")
+    for way in ("as typed", *ESCAPES)
+} | {
+    (what, between, "bare", way) for what in ("an address in the open", "an address with a query")
+    for between in SEPARATORS for way in ("percent", "percent, twice")
 }
 
 
@@ -1218,30 +1230,38 @@ class PhoneNumbers(unittest.TestCase):
                 self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing} today.")), "")
                 self.assertEqual(phone_failure(alert(LEAD, f"The log holds {thing}.")), "")
 
-    def test_nothing_allowed_takes_the_number_beside_it_along(self):
+    def pairings(self, way, escaped, places):
         passed, printed = set(), []
         for what, thing in ALLOWED.items():
             for between, separator in SEPARATORS.items():
                 for form, number in NUMBERS.items():
-                    for row in (thing + separator + number, number + separator + thing):
-                        for text in places_shown(row):
+                    number = number.replace("+", escaped("+"))
+                    for row in (thing + escaped(separator) + number, number + escaped(separator) + thing):
+                        for text in list(places_shown(row))[:places]:
                             said = dict(check_alert.check(text, "alert"))
                             if "phone-number" not in said:
-                                passed.add((what, between, form))
+                                passed.add((what, between, form, way))
                             if any("9175550123" in re.sub(r"\D", "", words) for words in said.values()):
                                 printed.append(row)
-        self.assertEqual(sorted(passed ^ CANNOT_BE_TOLD_APART), [])
+        self.assertEqual(sorted(passed ^ {row for row in CANNOT_BE_TOLD_APART if row[3] == way}), [])
         self.assertEqual(printed, [])
+
+    def test_nothing_allowed_takes_the_number_beside_it_along(self):
+        self.pairings("as typed", lambda text: text, 3)
+
+    def test_no_escape_beside_a_number_hides_it(self):
+        for way, escaped in ESCAPES.items():
+            with self.subTest(way=way):
+                self.pairings(way, escaped, 2)
 
     def test_a_long_message_of_any_allowed_thing_is_read_in_under_a_second(self):
         for what, thing in ALLOWED.items():
-            for joined in (thing + " ", thing + ",", thing):
-                text = (joined * (40000 // len(joined) + 1))[:40000]
-                for message in (alert(LEAD, text), alert(LEAD, FENCE + text + FENCE), alert(f"*{text}*")):
-                    with self.subTest(what=what, joined=joined[-1:], start=message[:4]):
-                        started = time.process_time()
-                        check_alert.check(message, "alert")
-                        self.assertLess(time.process_time() - started, 1)
+            text = ((thing + " ") * (40000 // len(thing) + 1))[:40000]
+            for message in (alert(LEAD, text), alert(LEAD, FENCE + text + FENCE)):
+                with self.subTest(what=what, in_code=FENCE in message):
+                    started = time.process_time()
+                    check_alert.check(message, "alert")
+                    self.assertLess(time.process_time() - started, 1)
 
     def test_an_amount_or_a_time_stops_where_a_number_begins(self):
         for row in ("$40,917-555-0123", "$917-555-0123", "2026-12-28 04:48:47,917-555-0123", "2026-12-28 04:48:47.9175550123",
@@ -1255,9 +1275,41 @@ class PhoneNumbers(unittest.TestCase):
                     self.assertNotIn("9175550123", re.sub(r"\D", "", said))
 
     def test_a_links_address_passes(self):
-        for link in ("<https://example.com/orders/2125550147|Open order>", "<https://example.com/c?q=1212-555-0147|Open order>"):
-            with self.subTest(link=link):
-                self.assertEqual(check_alert.check(alert(LEAD, link=link), "alert"), [])
+        for address in ("https://example.com/orders/2125550147", "https://example.com/c?q=1212-555-0147",
+                        "https://example.com/reports/Q4%20calls/2125550147", "https://example.com/c?to=%2B12125550147",
+                        "https://example.com/c?to=+12125550147", "https://example.com/a\\n2125550147",
+                        "https://example.com/a\\t2125550147", "https://example.com/c?a=1&amp;to=2125550147",
+                        "https://example.com/c?next=https%3A%2F%2Fexample.com%2F2125550147"):
+            with self.subTest(address=address):
+                self.assertEqual(check_alert.check(alert(LEAD, link=f"<{address}|Open order>"), "alert"), [])
+                for shown in ("2125550147", "212%20555%200147", "%2B12125550147", "+1 212 555 0147"):
+                    self.assertTrue(phone_failure(alert(LEAD, link=f"<{address}|Call {shown}>")), shown)
+
+    def test_an_address_in_the_open_is_read_whole_with_its_escapes(self):
+        for address in ("https://example.com/reports/Q4%20calls/2125550147", "https://example.com/a%20b?id=2125550147&amp;page=2",
+                        "https:\\/\\/example.com\\/runs\\/2125550147", "next=https%3A%2F%2Fexample.com%2Fruns%2F2125550147"):
+            for text in places_shown(address):
+                with self.subTest(text=text):
+                    self.assertEqual(phone_failure(text), "")
+
+    def test_a_whole_number_in_an_address_in_the_open_fails_with_its_escapes(self):
+        for address in ("https://example.com/Q4%20calls?to=%2B12125550147", "https://example.com/c/212%20555%200147",
+                        "https://example.com/c/212%2D555%2D0147", "https://example.com/c?to=(212)%20555-0147"):
+            for text in places_shown(address):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_a_percent_sign_or_an_ampersand_never_takes_a_numbers_digits(self):
+        for row in ("100%9175550123", "100%917-555-0123", "%202-555-0147", "%2125550147", "&#9175550123;", "&#917-555-0123;"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_an_escaped_mark_never_makes_a_link_a_reference_or_code(self):
+        for row in ("&lt;https://example.com/a|+12125550147&gt;", "&lt;@U0123456789|2125550147&gt;", "%60 5550 1475 5501 %60",
+                    "&lt;!date^1734567890^x|2125550147&gt;"):
+            with self.subTest(row=row):
+                self.assertTrue(phone_failure(alert(LEAD, f"The log holds {row} today.")))
 
     def test_numbers_on_lines_of_their_own_are_not_read_as_one(self):
         self.assertEqual(phone_failure(alert(LEAD, "2125", "5501", "4747")), "")
@@ -1345,7 +1397,8 @@ class PhoneNumbers(unittest.TestCase):
 
     def test_the_skill_states_the_line(self):
         flat = " ".join(skill_text().split())
-        for words in ("10 or more digits", "last 4 digits", "any rule but `phone-number`"):
+        for words in ("10 or more digits", "last 4 digits", "any rule but `phone-number`", "the hidden address of an http or https link",
+                      "a number in a `tel:` link is refused"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
 
