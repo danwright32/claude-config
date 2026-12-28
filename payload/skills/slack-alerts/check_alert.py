@@ -78,10 +78,10 @@ HIDDEN = re.compile(r"\band (\d[\d,]*) more\b")
 LABELLED_LINE = re.compile(r"^\*[^*\n]{1,40}:\*")
 LIST_MARKS = (BULLET + " ", "- ")
 RUN_ON_WORDS = 8
-CLOSED_SENTENCE = re.compile(r"(?<![.!?\s])[.!?](?!\.)[^\w\s]*(?=$|\s+[^\w\s]*[A-Z0-9])")
+CLOSED_SENTENCE = re.compile(r"(?<![.!?\s])[.!?](?!\.|(?<=\b[Nn]o\.)\s+\S*\d)[^\w\s]*(?=$|\s+[^\w\s]*[A-Z0-9])")
 SHORT_FORM = re.compile(
-    r"(?:(?<![\w'" + chr(0x2019) + r"])[A-Za-z]|\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Dr|Mr|Mrs|Ms|St|Ave|Blvd|No|vs|etc"
-    r"|[Aa]pprox|Ext|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec))$"
+    r"(?:(?<![\w'" + chr(0x2019) + r"])[A-Za-z]|\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Dr|Mr|Mrs|Ms|St|Ave|Blvd|vs|etc"
+    r"|[Aa]pprox|[Ee]xt|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec))$"
 )
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')]*\s+(?=[\"'(]*[A-Z0-9])")
 GENERIC_TITLE = re.compile(r"\b(?:alert|alerts|notification|notice|warning)$", re.I)
@@ -159,7 +159,7 @@ def plain(text):
 
 def holds_sentence(line):
     said = plain(line[2:])
-    if any(not SHORT_FORM.search(said[:end.start()]) for end in CLOSED_SENTENCE.finditer(said)):
+    if any(said[end.start()] != "." or not SHORT_FORM.search(said[:end.start()]) for end in CLOSED_SENTENCE.finditer(said)):
         return True
     unlinked = plain(LABELLED_LINK.sub("link", line[2:]))
     runs = [[word for word in run.split() if any(letter.islower() for letter in word)]
