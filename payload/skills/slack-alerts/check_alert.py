@@ -179,6 +179,13 @@ SPLIT_NUMBER = re.compile(
     r"(?<!\d)[2-9]\d\d(?:\)[^\S\n]?|[^\S\n]|[.\-\u2010-\u2015])[2-9]\d\d(?:[^\S\n]|[.\-\u2010-\u2015])\d{4}(?!\d)"
 )
 PERCENT_SIGN = re.compile("%(?=" + SPLIT_NUMBER.pattern + "|(?!20)" + US_SHAPE + r"(?!\d))")
+FORM_SPACE = r"(?:[^\S\n]|\+{1,3})"
+FORM_GAP = "(?:(?:" + FORM_SPACE + r"?(?:[()\-\u2010-\u2015\u2212]|%2[89D])){1,3}" + FORM_SPACE + "?|" + FORM_SPACE + ")"
+FORM_NUMBER = re.compile(
+    "%2B" + FORM_SPACE + r"?\(?\d(?:" + FORM_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
+    + r"|(?<!\d)(?<!\d\.)(?:1" + FORM_GAP + r"?)?\(?[2-9]\d\d" + FORM_GAP + r"[2-9]\d\d" + FORM_GAP + r"?\d{4}(?!\d|\.\d)",
+    re.I,
+)
 BEFORE_EXTENSION = re.compile(r"(?<=\d{4})(?=(?:x|ext)\.? ?\d{1,6}(?!\w))", re.I)
 YEAR_DIGITS, MONTH_DIGITS, DAY_DIGITS = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
 FRACTION = r"(?:[.,](?!" + US_SHAPE + r"(?!\d))\d{1,9}(?!\d))?"
@@ -218,14 +225,18 @@ def without_backslash(match):
     return chr(int(code, 16)) if code else match.group(3) or "\n"
 
 
+def pluses_as_spaces(text):
+    return FORM_NUMBER.sub(lambda found: found.group(0)[0] + found.group(0)[1:].replace("+", " "), text)
+
+
 def unwrapped(text):
     return BACKSLASHED.sub(without_backslash, ENTITY.sub(lambda entity: html.unescape(entity.group(0)), text))
 
 
 def unescaped(text):
     for _ in range(ESCAPE_DEPTH):
-        text = urllib.parse.unquote(PERCENT_SIGN.sub("% ", unwrapped(text)), errors="replace")
-    return UNSEEN.sub("", text)
+        text = urllib.parse.unquote(PERCENT_SIGN.sub("% ", pluses_as_spaces(UNSEEN.sub("", unwrapped(text)))), errors="replace")
+    return pluses_as_spaces(UNSEEN.sub("", text))
 
 
 def on_one_line(text):

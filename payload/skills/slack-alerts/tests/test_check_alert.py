@@ -1120,6 +1120,14 @@ NOT_A_PHONE = {
     "an id in groups written as code": "`1234-5678-9012`",
     "a bare id with a long run of digits": "8d41c7e2-5550-4147-8612-212555014721",
     "numbers kept apart by commas": "1038, 1042, 1047",
+    "a small sum": "3+4",
+    "a sum": "100+200+3000",
+    "a sum of four digit counts": "1042+1038+1047",
+    "a sum of decimals": "250.300+4500",
+    "a sum of three digit counts": "250+300+450+275",
+    "counts added since the last run": "+1042+1038+1047",
+    "a sum that starts with a plus": "+73669+3+10+44872",
+    "a sum with spaces": "250 + 300 + 4500",
 }
 IN_AN_ANSWER = {
     "a long id": '{"id":1234567890123}',
@@ -1305,6 +1313,27 @@ class PhoneNumbers(unittest.TestCase):
                 with self.subTest(text=text):
                     self.assertTrue(phone_failure(text))
 
+    def test_a_number_whose_spaces_are_written_as_pluses_fails(self):
+        for row in ("To=%28212%29+555-0147", "phone=212+555+0147", "To=%28212%29+555+0147", "To=%2B1+212+555+0147",
+                    "To=%2B1+%28212%29+555-0147", "to=1+212+555+0147", "to=212+5550147", "to=212-555+0147", "to=%2B12+5550+1475+01", "to=%2B12+%285550%29+1475+01",
+                    "to=%2B12+5550\u200b+1475+01",
+                    "https://example.com/c?to=212+555+0147"):
+            for text in places_shown(row):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+                    said = " ".join(words for _, words in check_alert.check(text, "alert"))
+                    self.assertNotRegex(re.sub(r"\D", "", said), "2125550147|1255501475")
+
+    def test_a_sum_in_the_shape_of_a_us_number_falls_to_refused(self):
+        self.assertTrue(phone_failure(alert(LEAD, "The log holds 250+300+4500 today.")))
+
+    def test_the_skill_names_every_rule_no_record_can_exempt(self):
+        named = "any rule but " + " and ".join(f"`{rule}`" for rule in check_alert.NEVER_EXEMPT)
+        self.assertTrue(named in " ".join(skill_text().split()), f'the skill does not say "{named}"')
+        for rule in check_alert.NEVER_EXEMPT:
+            with self.subTest(rule=rule), self.assertRaises(check_alert.RecordError):
+                recorded(f"2026-11-18 page-watch exempt {rule}")
+
     def test_an_escaped_mark_never_makes_a_link_a_reference_or_code(self):
         for row in ("&lt;https://example.com/a|+12125550147&gt;", "&lt;@U0123456789|2125550147&gt;", "%60 5550 1475 5501 %60",
                     "&lt;!date^1734567890^x|2125550147&gt;"):
@@ -1397,7 +1426,7 @@ class PhoneNumbers(unittest.TestCase):
 
     def test_the_skill_states_the_line(self):
         flat = " ".join(skill_text().split())
-        for words in ("10 or more digits", "last 4 digits", "any rule but `phone-number`", "the hidden address of an http or https link",
+        for words in ("10 or more digits", "last 4 digits", "the hidden address of an http or https link",
                       "a number in a `tel:` link is refused"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
 

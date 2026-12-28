@@ -215,9 +215,9 @@ the checker, one entry per line: the date, the alert's key, and what that alert 
   such as `8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3`, may stand alone on a list line after a label saying
   what it is (`Queue row: ` and the id). An id with no label, in a sentence, or with more words
   after it fails. A short number such as `Queue row: 4817` passes with no record at all.
-- `exempt` and any rule but `phone-number`: that alert is not judged on that one rule, such as
-  `bare-url` for an alert that keeps the address of the page it is about. Every other rule still
-  applies.
+- `exempt` and any rule but `empty` and `phone-number`: that alert is not judged on that one rule,
+  such as `bare-url` for an alert that keeps the address of the page it is about. Every other rule
+  still applies.
 
 The project's test passes the record with every message it renders:
 
