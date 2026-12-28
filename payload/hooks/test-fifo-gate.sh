@@ -148,7 +148,7 @@ check_eq "#5000 and each is let go and reads its line" "go|go|go|go|go|go|" "$(f
 
 # A process that waits before anything is said reads what is said later, and a line said into an
 # unheld pipe nobody holds is not kept for a later reader.
-fifo_gate_make --unheld "$WORKDIR/late" "$WORKDIR/u.fd"
+fifo_gate_make --unheld "$WORKDIR/late"
 fifo_gate_hold 7 "$WORKDIR/late" "holding the late pipe"
 bash -c '. "$1"; . "$2"; fifo_gate_wait "$3" "the early reader" && printf "%s" "$FIFO_GATE_LINE" > "$4"' _ "$DIR/lib/hang-wait.sh" "$DIR/lib/fifo-gate.sh" "$WORKDIR/late" "$WORKDIR/late.got" &
 early=$!
@@ -304,6 +304,71 @@ fi
 hang_wait '[ ! -e "$WORKDIR/u.read" ] && [ ! -e "$WORKDIR/u.write" ]'; gone=$?
 check_eq "#5036 and both unheld pipes are removed at their limit" "0" "$gone"
 FIFO_GATE_FAILED=""
+if [ "$(uname -s)" != Darwin ]; then
+  echo "SUITE-PART-UNMEASURED whether a reader is let go wherever the keeper's close lands in its waking (#5909), because the rounds read a process's state the macOS way"
+else
+  mkdir -p "$WORKDIR/rounds"
+  out="$(env -u FIFO_GATE_LOG python3 -I -B -c 'import ctypes, os, runpy, select, signal, struct, sys, time
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+make_pipe = getattr(os, "mkf" + "ifo")
+keeper = runpy.run_path(sys.argv[1])
+keep = keeper["keep"]
+folder, ceiling, rounds = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+keep.__globals__["TICK"] = 0.001
+hold_back = [0.0]
+close, unlink = os.close, os.unlink
+
+def late_close(fd):
+    until = time.perf_counter() + hold_back[0]
+    while time.perf_counter() < until:
+        pass
+    close(fd)
+
+def waits(pid):
+    thread = (ctypes.c_uint64 * 1)()
+    info = ctypes.create_string_buffer(112)
+    if libproc.proc_pidinfo(pid, 6, ctypes.c_uint64(0), thread, 8) <= 0:
+        return False
+    if libproc.proc_pidinfo(pid, 5, ctypes.c_uint64(thread[0]), info, 112) <= 0:
+        return False
+    return struct.unpack_from("i", info, 24)[0] == 3
+
+for i in range(rounds):
+    pipe, link = os.path.join(folder, "p%d" % i), os.path.join(folder, "k1-%08x.0" % i)
+    make_pipe(pipe)
+    os.link(pipe, link)
+    heard, says = os.pipe()
+    reader = os.fork()
+    if reader == 0:
+        fd = os.open(pipe, os.O_RDONLY)
+        while os.read(fd, 64):
+            pass
+        close(fd)
+        os.write(says, b"end")
+        os._exit(0)
+    close(says)
+    until = time.monotonic() + ceiling
+    while not waits(reader) and time.monotonic() < until:
+        time.sleep(0)
+    hold_back[0] = (i % 120) * 0.5e-6
+    removed = []
+    os.close, os.unlink = late_close, removed.append
+    keep([[pipe, keeper["identity"](pipe), None, link]], "unheld", 0, os.getpid(), None)
+    os.close, os.unlink = close, unlink
+    for name in removed:
+        unlink(name)
+    ended = select.select([heard], [], [], ceiling)[0]
+    if not ended:
+        os.kill(reader, signal.SIGKILL)
+    os.waitpid(reader, 0)
+    close(heard)
+    if not ended or os.path.exists(link) or os.path.exists(pipe):
+        print("round %d: %s" % (i, "a name is left" if ended else "the reader was still waiting %d s after the keeper let go" % ceiling))
+        break
+else:
+    print("every reader ended")' "$DIR/lib/fifo-gate-keeper.py" "$WORKDIR/rounds" "$HANG_S" 3000 2>&1)"
+  check_eq "#5909 a reader waiting in its open is let go wherever in its waking the keeper's close lands" "every reader ended" "$out"
+fi
 # A keeper leaves a pipe that was removed, and whatever was put at its path since.
 fifo_gate_make "$WORKDIR/swap"
 keeper="$(keeper_of "$WORKDIR/swap")"
@@ -321,8 +386,7 @@ check_eq "#5036 a pipe is made, and is removed once the shell that made it has g
 out="$(fifo_gate_make "$WORKDIR/captured" 2>&1; echo made)"
 check_eq "#5036 a make inside a capture returns at once: the keeper keeps none of its maker's output open" \
   "made|standing" "$out|$([ -p "$WORKDIR/captured" ] && echo standing || echo "gone, so the capture lasted the pipe's whole limit")"
-# Nor a descriptor its maker held: a pipe held while another was made has nobody at it once that
-# hold is dropped.
+fifo_gate_make --unheld "$WORKDIR/u.fd"
 fifo_gate_hold 5 "$WORKDIR/u.fd" "holding a pipe while another is made"
 fifo_gate_make "$WORKDIR/beside"
 fifo_gate_drop 5

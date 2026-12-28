@@ -32,12 +32,19 @@ system names none, the folder is under the temp folder TMPDIR names, and a suite
 folder removes the second name too. The folder is the user's and mode 0700,
 or it is not used. When the pipe's path no longer names it and no name is left but keepers' second
 names (one pipe made twice has two), the suite has removed the pipe: the keeper opens it through
-its own second name at once, which lets every open waiting there return, removes the
-name and closes, so the pipe leaves its care within a tick, as a removed pipe always has. A pipe
+its own second name at once, which lets every open waiting there return, and closes, so the pipe
+leaves its care within a tick, as a removed pipe always has. A pipe
 renamed meanwhile still has a name, so it stays in care until its end and is let go through the
 second name then. A pipe that cannot be linked (on another device than the folder, or a folder that
 cannot be used) keeps the old way, where a wait at it once it is removed has nothing to end it, and
 the keeper writes "unlinkable" for it to FIFO_GATE_LOG.
+
+One open and close does not always let a waiting reader go (claude-config#5909). On macOS a close
+that lands while the reader is waking from its open leaves it in a read that never gets end of file.
+So after letting an unheld pipe go the keeper looks each tick, through the second name or the path
+where there is none, for a process that still has it open to read. Each look opens the pipe to write
+and closes it, which gives that reader its end of file, and the name is removed once no reader is
+left or SETTLE_S seconds have passed.
 
 The keeper removes its second names at every end it can see: the limit, the owner gone, every pipe
 gone, and TERM, INT or HUP, which end a keeper's pipes, held or unheld, as its limit would. A kill
@@ -74,6 +81,7 @@ import tempfile
 import time
 
 TICK = 0.05
+SETTLE_S = 10
 LOCK = '.lock'
 STARTING = '.lock.tmp'
 # The only names the keeper writes in its folder, and so the only ones a sweep touches: a keeper's
@@ -214,23 +222,52 @@ def usable_folder(folder, make=True):
     return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
 
 
+def reader_left(name):
+    """Whether any process still has the pipe NAME names open to read. The look is an open to write
+    and its close, so it also gives end of file to a reader that missed it (claude-config#5909)."""
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+def settled(name, until):
+    """Removes NAME once no reader is left at its pipe, or at UNTIL, and answers whether it did."""
+    if time.monotonic() < until and reader_left(name):
+        return False
+    unlink_quietly(name)
+    return True
+
+
 def let_go(path, ident, fd, link):
     """Ends one pipe's care: opens it, through the second name where it has one, unless it is held
-    already, which lets every open waiting at it return; removes PATH while PATH still names it and
-    the second name; then closes. Opened for both, the open never waits."""
+    already, which lets every open waiting at it return; removes PATH while PATH still names it;
+    then closes. Opened for both, the open never waits. Returns the names the caller is to settle,
+    each with the time to stop at. A pipe with no second name is settled here, by its path."""
+    until = time.monotonic() + SETTLE_S
     try:
-        if fd is None:
-            where = link if link and identity(link) == ident else path if identity(path) == ident else None
-            if where:
-                fd = os.open(where, os.O_RDWR | os.O_NONBLOCK)
+        if fd is None and link and identity(link) == ident:
+            fd = os.open(link, os.O_RDWR | os.O_NONBLOCK)
+        elif fd is None and identity(path) == ident:
+            os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+            while time.monotonic() < until and reader_left(path):
+                time.sleep(TICK)
         if identity(path) == ident:
             os.unlink(path)
     except OSError:
         pass
-    if link:
-        unlink_quietly(link)
     if fd is not None:
         os.close(fd)
+    return [(link, until)] if link else []
+
+
+def settle(names):
+    while names:
+        names = [entry for entry in names if not settled(*entry)]
+        if names:
+            time.sleep(TICK)
 
 
 def record_bytes(owner, limit, paths, log):
@@ -300,7 +337,7 @@ def sweep(folder):
                 if other_names(link, ident) and not ended:
                     left += 1
                     continue
-                let_go(path or link, ident, None, link)
+                settle(let_go(path or link, ident, None, link))
                 if record:
                     note('unheld', time.time() - record['began'], record['limit'], 'swept', path or link,
                          record.get('log'))
@@ -395,8 +432,9 @@ def gone(entry):
 def keep(kept, mode, limit, owner, lock):
     began = time.monotonic()
     ended = 'limit'
+    names = []
     try:
-        while kept:
+        while kept or names:
             if STOP['asked']:
                 raise Stopped()
             if time.monotonic() - began >= limit:
@@ -408,17 +446,21 @@ def keep(kept, mode, limit, owner, lock):
                 if gone(entry):
                     STOP['now'] = False
                     kept.remove(entry)
-                    let_go(*entry)
+                    names += let_go(*entry)
                     STOP['now'] = True
                     note(mode, time.monotonic() - began, limit, 'removed', entry[0])
+            STOP['now'] = False
+            names = [entry for entry in names if not settled(*entry)]
+            STOP['now'] = True
             time.sleep(TICK)
     except Stopped:
         ended = 'signal'
     finally:
         STOP['now'] = False
         for entry in kept:
-            let_go(*entry)
+            names += let_go(*entry)
             note(mode, time.monotonic() - began, limit, ended, entry[0])
+        settle(names)
         if lock:
             unlink_quietly(lock[1])
 
