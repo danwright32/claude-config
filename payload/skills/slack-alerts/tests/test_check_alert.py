@@ -197,6 +197,8 @@ def alert(*lines, link=LINK):
 STILL = MENTION + " *Still open after 2 hours: 6 offered times have no free advisor*"
 TOO_LONG = "A CI re-run finished without reporting its result and " + "the pull request behind it now shows a pending check " * 3 + "today."
 
+PHONE = "+12125550147"
+
 # (what is wrong, kind, urgent, apps, the message, the rule that must fail)
 BAD = [
     ("a first line that is not bold", "alert", False, (), alert("Pull request 641 has a check stuck on pending"), "first-line-bold"),
@@ -276,6 +278,7 @@ BAD = [
     ("a long dash", "alert", False, (), alert(LEAD, f"A CI re-run finished {LONG_DASH} with no result."), "dash"),
     ("a spaced hyphen", "alert", False, (), alert(LEAD, "A CI re-run finished - with no result."), "dash"),
     ("a bare id", "alert", False, (), alert("*Order 8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3 was skipped at step 8*"), "raw-id"),
+    ("a full phone number in the first line", "alert", False, (), alert(f"*The text to {PHONE} was not sent today*"), "phone-number"),
     ("a recovery that does not open with Recovered", "recovery", False, (), "*Every offered time has a free advisor again*", "recovery-opening"),
     ("a recovery header with nothing after it", "recovery", False, (), "*Recovered*", "recovery-opening"),
     ("a reminder that does not open with Still open after", "reminder", True, (), alert(MENTION + " *6 offered times have no free advisor*"), "reminder-opening"),
@@ -1066,6 +1069,126 @@ class TheSkill(unittest.TestCase):
                 self.assertIsNotNone(kind, "the line above the example names no kind")
                 urgent = heading.startswith("Urgent") or kind == "reminder"
                 self.assertEqual(check_alert.check(text, kind, urgent=urgent, apps=("Shop Admin",)), [])
+
+
+SPACES = (chr(0x00A0), chr(0x2009))
+ISOLATE, END_ISOLATE = chr(0x202A), chr(0x202C)
+WRITTEN_IN_FULL = (
+    PHONE, "+1 212 555 0147", "+1 (212) 555-0147", "+1.212.555.0147", "+1.2125550147", "(212) 555-0147",
+    "212-555-0147", "212.555.0147", "212 555 0147", "212/555/0147", "2125550147", "12125550147",
+    "1-212-555-0147", f"212{SHORT_DASH}555{SHORT_DASH}0147", f"212{SPACES[0]}555{SPACES[1]}0147",
+    f"{ISOLATE}+1 (212) 555-0147{END_ISOLATE}", "212-555-0147x12", "2125550147ext. 12", "*212-555-0147*",
+    "_2125550147_", "~212-555-0147~", "tel:2125550147", "to555-555-0147", "5550 1475 5501",
+)
+WRITTEN_MASKED = (
+    "ending 0147", "***-***-0147", "(***) ***-0147", "+1 *** *** 0147", "+1212555****", "xxx-xxx-0147",
+    "XXXXXX0147", f"{DOT.strip() * 6}0147", "+1 212 *** 0147", "555-0147",
+)
+NOT_A_PHONE = {
+    "a channel": "The channel <#C0123456789|field-ops> holds the replies.",
+    "a bare channel id": "The channel C0123456789 holds the replies.",
+    "a user id": "The author is U0123456789 today.",
+    "a message id": "The message is p1734567890123456 in that channel.",
+    "a message timestamp": "The message is 1734567890.123456 in that channel.",
+    "a timestamp in seconds": "The run began at 1734567890 by its log.",
+    "a timestamp in milliseconds": "The run began at 1734567890123 by its log.",
+    "a Slack date": "It ran on <!date^1734567890^{date_short}|Dec 18>.",
+    "a date and time": "The run began at 2026-12-28T04:48:47.123456Z by its log.",
+    "a date and time with a space": "The run began at 2026-12-28 04:48 by its log.",
+    "a date and a zone offset": "The log says 04:48:47 +0000 2026-12-28 for it.",
+    "a date with slashes": "The run began 12/28/2026 10:12 by its log.",
+    "two dates": "It covers 2026-12-21/2026-12-28 in all.",
+    "a run named by its time": "The run is 20261228-044847 in the log.",
+    "a dollar amount": "The refund is $2125550147.00 in all.",
+    "a dollar amount with commas": "The refund is $2,125,550,147.00 in all.",
+    "a count with commas": "The table holds 2,125,550,147 rows.",
+    "an address of a server": "The server is 192.168.100.200 today.",
+    "an id joined to letters": "The event is evt_2125550147 in the log.",
+    "an id with letters in it": "The commit is 21255501478ab in the log.",
+    "an id written as code": "The queue row is `1234567890123` today.",
+    "an id in groups written as code": "The queue row is `1234-5678-9012` today.",
+    "a bare id with a long run of digits": "Queue row 8d41c7e2-5550-4147-8612-212555014721 waits.",
+    "numbers kept apart by commas": "Orders 1038, 1042, 1047 and 1051 wait.",
+}
+
+
+def phone_failure(text):
+    return dict(check_alert.check(text, "alert")).get("phone-number", "")
+
+
+class PhoneNumbers(unittest.TestCase):
+    def test_a_number_in_full_fails_however_it_is_written(self):
+        for written in WRITTEN_IN_FULL:
+            with self.subTest(written=written):
+                self.assertTrue(phone_failure(alert(LEAD, f"The text to {written} was not sent.")))
+
+    def test_a_masked_number_passes(self):
+        for written in WRITTEN_MASKED:
+            with self.subTest(written=written):
+                self.assertEqual(phone_failure(alert(LEAD, f"The text to {written} was not sent.")), "")
+
+    def test_a_full_number_fails_wherever_the_message_shows_it(self):
+        places = {
+            "the first line": alert(f"*The text to {PHONE} was not sent today*"),
+            "a sentence": alert(LEAD, f"The text to {PHONE} was not sent."),
+            "a list line": alert(LEAD, f"{DOT}Maya Ortiz, {PHONE}: no reply"),
+            "a field": alert(LEAD, f"*Phone:* {PHONE}"),
+            "a button that opens a link": alert(LEAD, f"<https://example.com/c/1|Call {PHONE}>"),
+            "the closing link": alert(LEAD, link=f"<https://example.com/c/1|Call {PHONE}>"),
+            "a link that dials": alert(LEAD, "<tel:2125550147|Call customer>"),
+            "code": alert(LEAD, f"The text to `{PHONE}` was not sent."),
+            "code with no plus": alert(LEAD, "The text to `2125550147` was not sent."),
+            "a number half in code": alert(LEAD, "The text to +1 `212-555-0147` was not sent."),
+            "a mention's fallback": alert(LEAD, f"<!date^1734567890^{{date}}|{PHONE}>"),
+            "an address the reader sees": alert(LEAD, f"https://example.com/send?to={PHONE}"),
+            "after a date": alert(LEAD, "It failed on 2026-12-28 2125550147 was the number."),
+            "an unclosed code block": alert(LEAD, FENCE + PHONE),
+        }
+        for place, text in places.items():
+            with self.subTest(place=place):
+                self.assertTrue(phone_failure(text))
+
+    def test_a_full_number_in_the_other_systems_answer_fails(self):
+        for answer in (f"The To number {PHONE} is not valid", '{"to":"2125550147"}', '{"to":"1 (212) 555-0147"}',
+                       r'{"error":"no route to\n2125550147"}', r'{"to":"\u002b12125550147"}', "To=%2B12125550147&From=1"):
+            with self.subTest(answer=answer):
+                self.assertTrue(phone_failure(alert(LEAD, FENCE + answer + FENCE)))
+
+    def test_long_numbers_in_the_other_systems_answer_that_are_no_phone_number_pass(self):
+        for answer in ('{"id":1234567890123}', '{"ts":1734567890}', '{"at":"2026-12-28T04:48:47.123456Z"}',
+                       '{"ratio":0.2125550147}', '{"trace":"AbC2125550147xYz"}', '{"cents":21255501470}',
+                       "Week  Sent  Read\n2126  5551  0147", "https://example.com/runs/2125550147"):
+            with self.subTest(answer=answer):
+                self.assertEqual(phone_failure(alert(LEAD, FENCE + answer + FENCE)), "")
+
+    def test_what_alerts_print_that_is_no_phone_number_passes(self):
+        for what, sentence in NOT_A_PHONE.items():
+            with self.subTest(what=what):
+                self.assertEqual(phone_failure(alert(LEAD, sentence)), "")
+
+    def test_a_links_address_passes(self):
+        for link in ("<https://example.com/orders/2125550147|Open order>", "<https://example.com/c?q=1212-555-0147|Open order>"):
+            with self.subTest(link=link):
+                self.assertEqual(check_alert.check(alert(LEAD, link=link), "alert"), [])
+
+    def test_numbers_on_lines_of_their_own_are_not_read_as_one(self):
+        self.assertEqual(phone_failure(alert(LEAD, "2125", "5501", "4747")), "")
+
+    def test_the_failure_shows_only_the_last_4_digits(self):
+        said = phone_failure(alert(LEAD, f"The text to {PHONE} was not sent."))
+        self.assertIn("0147", said)
+        self.assertNotRegex(said, r"555|\d{5}")
+
+    def test_the_command_line_fails_a_full_number_and_never_prints_it(self):
+        result = run(["--kind", "alert"], alert(LEAD, f"The text to {PHONE} was not sent."))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL phone-number", result.stdout)
+        self.assertNotIn("2125550147", result.stdout + result.stderr)
+
+    def test_the_skill_states_the_line(self):
+        flat = " ".join(skill_text().split())
+        for words in ("10 or more digits", "last 4 digits", "phone-number"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
 
 def repeated_lines(source):

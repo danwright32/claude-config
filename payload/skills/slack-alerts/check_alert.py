@@ -15,9 +15,7 @@ message that could not be read, or a project record that could not be read as wr
 A project's record (claude-config#3226) names, each with the owner's date, the alerts that may show
 a clock time in the person's own zone, a bare id on a labelled list line, or break one named rule.
 With no record nothing beyond the standard is allowed, and a record with one bad line is refused
-whole, never read as allowing anything.
-The words inside the code fence are not judged, since that text belongs to the other system; only
-its length, and that there is one closed block, are. What no script can
+whole, never read as allowing anything. What no script can
 judge (whether the first line is true, whether the link opens the failed thing) stays with the
 skill and with whoever reviews the wording.
 
@@ -49,7 +47,8 @@ RULES = (
     "empty", "first-line-bold", "first-line-title", "recovery-opening", "reminder-opening",
     "app-name", "mention", "wording-length", "sentences", "labelled-lines", "list-length",
     "error-block", "link-missing", "link-count", "link-last", "link-label", "link-items", "link-repeat", "bare-url",
-    "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id", "filler",
+    "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id",
+    "phone-number", "filler",
 )
 
 # Characters the style rules ban from source are built by code point, so this file holds none.
@@ -148,6 +147,37 @@ FILLER = (
     (re.compile(r"\bas precisely as\b", re.I), "explains how the check measures"),
 )
 
+FULL_NUMBER_DIGITS = 10
+LAST_DIGITS_SHOWN = 4
+ID_DIGITS = 5
+CODE_PART = re.compile(r"(```.*?```|`[^`\n]+`)", re.S)
+UNSEEN = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+ESCAPED_PLUS = re.compile(r"%2b|\\u002b|&#43;", re.I)
+ESCAPED_SPACE = re.compile(r"\\[nrt]|%20")
+HIDDEN_ADDRESS = re.compile(r"<https?://[^|>\s]+\|")
+SHOWN_ADDRESS = re.compile(r"https?://[^\s>|]+")
+SLACK_REFERENCE = re.compile(r"<[@#!][^>|]*\|?")
+SINGLE_STAR = re.compile(r"(?<!\*)\*(?!\*)")
+DIGIT_GAP = r"(?:(?:[^\S\n]?[./()\-\u2010-\u2015\u2212]){1,3}[^\S\n]?|[^\S\n])"
+MORE_DIGITS = r"\d(?:" + DIGIT_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
+PLUS_NUMBER = re.compile(r"(?<!\w)\+[^\S\n]?\(?" + MORE_DIGITS)
+LONG_NUMBER = re.compile(r"(?<!\d)" + MORE_DIGITS)
+AREA_NUMBER = re.compile(
+    r"(?<!\w)(?<!\d[.,\-])(?:1" + DIGIT_GAP + r"?)?\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d"
+    + DIGIT_GAP + r"?\d{4}(?!\w|[.\-]\d)"
+)
+EXTENSION = re.compile(r"(?<=\d{4})(?:x|ext)\.? ?\d{1,6}(?!\w)", re.I)
+YEAR_DIGITS, MONTH_DIGITS, DAY_DIGITS = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
+DAY_TIME = r"(?:[T ]\d\d:?\d\d(?::?\d\d(?:[.,]\d+)?)?)?"
+MOMENT = re.compile(
+    r"(?<![\d+])(?:" + YEAR_DIGITS + "([-/])" + MONTH_DIGITS + r"\1" + DAY_DIGITS + DAY_TIME
+    + r"|[0-3]?\d/[0-3]?\d/" + YEAR_DIGITS + DAY_TIME
+    + "|" + YEAR_DIGITS + MONTH_DIGITS + DAY_DIGITS + r"-?[0-2]\d[0-5]\d[0-5]\d"
+    + r"|(?<!\d[ .\-])1[6-9]\d{8}(?:\.\d{1,6}|\d{3}|\d{6})?(?![ .\-]?\d))(?!\d)"
+)
+MONEY = re.compile(r"[$\u20ac\u00a3\u00a5]\s?\d[\d,.]*")
+SERVER_ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+
 
 def plain(text):
     """The words a reader sees: markup, mentions and link addresses taken away."""
@@ -155,6 +185,30 @@ def plain(text):
     text = ANY_LINK.sub("", text)
     text = ANY_MENTION.sub("", text)
     return re.sub(r"\s+", " ", text.replace("*", "").replace("`", "")).strip()
+
+
+def without_id(match):
+    word = match.group(0)
+    digits = sum(letter.isdigit() for letter in word)
+    return ";" if digits >= ID_DIGITS and any(letter.isalpha() for letter in word) else word
+
+
+def full_number(text):
+    text = ESCAPED_SPACE.sub(" ", ESCAPED_PLUS.sub("+", UNSEEN.sub("", text)))
+    text = SLACK_REFERENCE.sub(";", HIDDEN_ADDRESS.sub("<", text))
+    for at, part in enumerate(CODE_PART.split(text)):
+        in_code = at % 2 == 1
+        if not in_code:
+            part = re.sub(r"[^\S\n]+", " ", SINGLE_STAR.sub("", part))
+        part = MOMENT.sub(";", EXTENSION.sub("", RAW_ID.sub(";", part)))
+        found = PLUS_NUMBER.search(part)
+        if not found:
+            part = MONEY.sub(";", SHOWN_ADDRESS.sub(";", part))
+            prose = SERVER_ADDRESS.sub(";", re.sub(r"\w+", without_id, part))
+            found = AREA_NUMBER.search(part) if in_code else LONG_NUMBER.search(prose)
+        if found:
+            return "".join(letter for letter in found.group(0) if letter.isdigit())
+    return ""
 
 
 def holds_sentence(line):
@@ -442,6 +496,10 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
         ids_read = "\n".join(plain(line) for line in lines if not is_labelled_id(line))
     if RAW_ID.search(ids_read):
         fail("raw-id", "a bare id; link to the thing or leave the id out")
+    number = full_number(text)
+    if number:
+        fail("phone-number", f"a phone number in full, {len(number)} digits ending {number[-LAST_DIGITS_SHOWN:]}; "
+                             f"show at most the last {LAST_DIGITS_SHOWN} digits")
     for pattern, what in FILLER:
         said = pattern.search(read)
         if said:

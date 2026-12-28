@@ -76,6 +76,15 @@ again, the retry schedule, the runbook) already has a home in the code and the r
 - Sentence case, plain words, and commas, colons and full stops for punctuation.
 - A credential inside the other system's answer (a token, a key, a password) is cut out of the
   error block. A cleaner the project already runs on error text stays in place.
+- A person's phone number is never shown in full, in any slot, the error block and a link's label
+  included: show at most its last 4 digits (`the number ending 0147`). The checker's `phone-number`
+  rule refuses any run of 10 or more digits, with or without spaces, dots, hyphens, slashes or
+  parentheses between them. These pass, since they can be told apart: a link's hidden address, a
+  Slack channel, user or message id, a date, a date and time, a timestamp, an amount after its
+  currency sign, a count with commas, a server's address, and an id joined to letters. In code
+  (backticks or the error block) a run of digits is an id, so there only a number that starts with
+  a plus, or has the 10 digit shape of a US number with or without its leading 1, is refused. An
+  address shown in the open is judged only for a number that starts with a plus.
 
 ## Examples
 
