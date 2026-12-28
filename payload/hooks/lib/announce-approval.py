@@ -302,9 +302,9 @@ of the other source gets nothing from it, so it is still unjudged when its own j
 read back the same sessions by one rule (_read_back). What that costs: a session whose only
 unjudged picker is the other judge's is read again by this one, and counts among the
 NOTED_SESSIONS, until the other judge has asked. The hooks that ask are the merge gate
-(`finishes --hook`) and the label hook, before a Bash call that runs create-milestone.sh
-(read_answers), since the helper's own question reads the record only. What counts as his yes or
-his no is every rule of his approval that has a meaning without a file: one question, no answer
+(`finishes --hook`) and the label hook, before a Bash call that runs create-milestone.sh or the dev
+update's gather.js (read_answers), since the question each of them asks reads the record only.
+What counts as his yes or his no is every rule of his approval that has a meaning without a file: one question, no answer
 filled in by the caller, not closed by its own timeout or in error, read from the session's own
 transcript under the folder Claude Code keeps them in, a picker he could read as written, the
 option ALONE with nothing typed beside it, and a subagent's call writes nothing. Two rules are this
@@ -340,6 +340,9 @@ his option's words and the date.
       {"state": "clear" | "owed" | "unread", "why", "how", "notes", "announced", "spent"}: whether
       a pull request that does not carry the label finishes a feature he said yes to announcing
       (R9). unmerged and spent are the gate's second question's (the function's own docstring).
+  owed(repo, answer, unmerged=())
+      {"read", "owed", "announced", "unread"}: the finished milestones of a repository whose
+      announcement is still owed (claude-config#3805), each judged by the gate's own _owes.
   read_answers(payload)         his answers read into the record, and what stood in the way.
 
   check(repo, digest, payload, pr=None, claim=False)
@@ -372,11 +375,11 @@ notes his answer:
                                                                      the hook payload on standard input
   announce-approval.py used --repo <owner/name> --hash <sha256> --pr <number> [--closes <json>] [--unread <why>]
   announce-approval.py answered                                      the PostToolUse payload on standard input
-And three about whether a feature is announced (claude-config#3669), each reading the record only:
-standard input is not read. They are create-milestone.sh's and the merge gate's to run, from inside
-those scripts: announce-label-ask.sh knows only `list` and `check` as forms that read, so a
-session's own Bash command running one of these is refused like any other verb. With --hook, which
-is the merge gate's and which `decision` and `finishes` take (`milestone-line` takes none), the hook
+And four about whether a feature is announced (claude-config#3669, #3805), each reading the record
+only: standard input is not read. They are create-milestone.sh's, the merge gate's and the dev
+update's gather.js's to run, from inside those scripts: announce-label-ask.sh knows only `list`
+and `check` as forms that read, so a session's own Bash command running one of these is refused like any other verb. With --hook, which
+is the merge gate's and which `decision` and `finishes` take (the other two take none), the hook
 payload is on standard input, his pickers are read, and what they hold is written:
   announce-approval.py decision --repo <owner/name> --feature <name> [--milestone <number>]
   announce-approval.py milestone-line --repo <owner/name> --feature <name> --title <the milestone's title>
@@ -387,7 +390,9 @@ payload is on standard input, his pickers are read, and what they hold is writte
                                 naming the pull requests of `announced` GitHub says did not merge as
                                 an announcement
                                 [--spent <seconds>]    with it, what the first answer gave as "spent"
-A file named to either is read whole or not at all (_read_text): one that cannot be opened, or is
+  announce-approval.py owed --repo <owner/name> --answer-file <GitHub's milestones>
+                                [--unmerged <number>,<number>]    the dev update's question
+A file named to any of them is read whole or not at all (_read_text): one that cannot be opened, or is
 larger than TEXT_BYTES, is said in the answer's "why", never cut and never read as empty.
 """
 import importlib.util
@@ -1970,8 +1975,8 @@ def mark_used(repo, digest, pr, closes=None, unread=None):
 # ---- whether a feature is announced to agents (claude-config#3669; module docstring) ----
 
 DECISION_RECORD_ONLY = ("this command reads the record only: his answer in a picker is read, and written to the record, "
-                        "when a hook asks, which is when a Bash call runs create-milestone.sh by name in the session "
-                        "that asked him, or at a merge")
+                        "when a hook asks, which is when a Bash call runs create-milestone.sh or the dev update's gather.js "
+                        "by name in the session that asked him, or at a merge")
 
 
 def _feature_key(text):
@@ -2470,6 +2475,100 @@ def _announced(entries, key, number, title):
     return out
 
 
+def _named(s):
+    return "the milestone " + json.dumps(s["title"]) + " (number " + str(s["number"]) + ")"
+
+
+def _owes(entries, found, key, s, unmerged=(), short=(), untaken=()):
+    """Whether the finished milestone s (number, title, and what its line says) is still owed an
+    announcement: {"state": "clear" | "announced" | "unsure" | "owed", "announced", "waiting",
+    "said"}. The one judge of it, asked by finishes and by owed."""
+    out = {"state": "clear", "announced": [], "waiting": [], "said": ""}
+    held = _last_decided(entries, found, key, _feature_key(s["title"]), answers=("yes", "no"))
+    if s["says"] != "yes" and (held is None or held.get("answer") != "yes"):
+        return out
+    last = _last_decided(entries, found, key, _feature_key(s["title"]), s["number"])
+    newest = _last_decided(entries, found, key, _feature_key(s["title"]))
+    taken_back = (last is not None and last.get("answer") == "no" and newest is not last
+                  and not (_text(newest.get("picker")) and newest.get("picker") == last.get("picker")))
+    declined = last is not None and last.get("answer") == "no" and not taken_back
+    waiting = [u["why"] for u in untaken if u.get("unchecked") and u["repo"] == key
+               and _feature_key(u["feature"]) == _feature_key(s["title"])]
+    if declined and not short and not waiting:
+        return out
+    yes = _last_decided(entries, found, key, _feature_key(s["title"]), answers=("yes",))
+    every = _announced(entries, key, s["number"], s["title"])
+    let_through = [n for n, (at, _) in every.items() if yes is None or at > _when(yes)]
+    older = [n for n in every if n not in let_through]
+    announced = [n for n in let_through if n not in unmerged]
+    if announced:
+        out.update(state="announced", announced=announced)
+        return out
+    if declined:
+        out.update(state="unsure", waiting=waiting)
+        return out
+    said = "whose description says Dan said yes to announcing it to agents"
+    if s["says"] != "yes":
+        said = ("whose description does not say Dan said yes to announcing it to agents, "
+                "while this Mac's record holds his `" + (_text(held.get("said")) or ANNOUNCE_IT) + "`"
+                + (" of " + _day(held.get("answered")) if _day(held.get("answered")) else "")
+                + " as his last yes or no about announcing it, and the record is what counts")
+    holds = []
+    if older:
+        his = ("his last `" + (_text(yes.get("said")) or ANNOUNCE_IT) + "` about announcing it"
+               + (", of " + _day(yes.get("answered")) if _day(yes.get("answered")) else ""))
+        dated, undated = [n for n in older if every[n][0]], [n for n in older if not every[n][0]]
+        if len(dated) == 1:
+            holds.append(_pull_requests(dated) + " as let through with an announcement for that milestone"
+                         + (" on " + _day(every[dated[0]][1]) if _day(every[dated[0]][1]) else "")
+                         + ", which is older than " + his)
+        elif dated:
+            holds.append(_pull_requests(dated) + " as let through with an announcement for that milestone, each "
+                         "of which is older than " + his)
+        if len(undated) == 1:
+            holds.append(_pull_requests(undated) + " as let through with an announcement for that milestone, "
+                         "which does not say when, so it is not known to be newer than " + his)
+        elif undated:
+            holds.append(_pull_requests(undated) + " as let through with an announcement for that milestone, none "
+                         "of which says when, so none is known to be newer than " + his)
+    if let_through:
+        holds.append(_pull_requests(let_through) + " as let through with an announcement "
+                     "for that milestone, and GitHub says "
+                     + ("it did not merge as an announcement (it has not merged, or it merged without the "
+                        "changelog/announce label)" if len(let_through) == 1 else
+                        "none of them merged as an announcement (each has not merged, or merged without the "
+                        "changelog/announce label)"))
+    if holds:
+        said += (". This Mac's record holds " + ". It also holds ".join(holds)
+                 + (", so nothing was announced, and " if let_through else
+                    ", so that yes of his has had no announcement, and "))
+    else:
+        said += ", and this Mac's record holds no announcement let through for that milestone and "
+    if taken_back:
+        said += ("his `" + NOT_ANNOUNCING + "` in a picker naming that milestone is not his last answer about "
+                 "announcing it")
+        if newest.get("answer") in ("yes", "no"):
+            said += (": after it he answered `" + (_text(newest.get("said")) or "one of the two options") + "`"
+                     + (" on " + _day(newest.get("answered")) if _day(newest.get("answered")) else "")
+                     + ("" if newest.get("answer") == "yes" else
+                        ", in a picker that does not name this milestone, which lets no merge through"))
+        else:
+            said += ": his last answer about it decides nothing (" + (_text(newest.get("why")) or "it was neither option alone") + ")"
+    elif holds:
+        said += "the record holds no answer of his declining it"
+    else:
+        said += "no answer of his declining it"
+    if taken_back:
+        pass
+    elif last is not None and last.get("answer") == "yes":
+        said += (": asked whether it is still being announced, he answered `" + (_text(last.get("said")) or ANNOUNCE_IT)
+                 + "`" + (" on " + _day(last.get("answered")) if _day(last.get("answered")) else ""))
+    elif last is not None:
+        said += ": his last answer about it decides nothing (" + (_text(last.get("why")) or "it was neither option alone") + ")"
+    out.update(state="owed", said=said)
+    return out
+
+
 def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
     """The merge gate's question about a pull request that does not carry changelog/announce, in a
     repository that announces (claude-config#3669, R9): does it finish a feature Dan said yes to
@@ -2567,117 +2666,18 @@ def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
                       "an announcement was let through for it, or he declined one, could not be told")
     why, how, behind, unsure = [], [], [], []
     for s in sorted(finished, key=lambda s: s["number"]):
-        # The milestone says yes when its line does, or when the record holds yes as his last yes
-        # or no about its title, whatever the line says: a line that was dropped, altered, or
-        # written from his answer about another feature cannot hide a yes the record holds. An
-        # answer of his that decides nothing does not take a yes off the record.
-        held = _last_decided(entries, found, key, _feature_key(s["title"]), answers=("yes", "no"))
-        if s["says"] != "yes" and (held is None or held.get("answer") != "yes"):
-            continue
-        last = _last_decided(entries, found, key, _feature_key(s["title"]), s["number"])
-        # His decline naming the milestone counts only while it is also his last answer about the
-        # feature (the milestone's title) in ANY picker. A picker at feature discovery names no
-        # milestone, so a newer answer of his there, his ANNOUNCE_IT or one that decides nothing,
-        # is found only by asking without the milestone: with one, the decline is taken back.
-        newest = _last_decided(entries, found, key, _feature_key(s["title"]))
-        taken_back = (last is not None and last.get("answer") == "no" and newest is not last
-                      and not (_text(newest.get("picker")) and newest.get("picker") == last.get("picker")))
-        declined = last is not None and last.get("answer") == "no" and not taken_back
-        # His decline clears the milestone only when this call read every noted session. With
-        # sessions left unread or tried and not read (short), a newer ANNOUNCE_IT of his may be in
-        # one of them and would be his last answer, so the decline is leaned on only if nothing
-        # else clears it: an announcement let through does not depend on his last answer, and is
-        # looked for first. The same holds while an answer of his about this feature waits for the
-        # check of whether he could read its picker (unchecked): it has no line yet, and is newer.
-        waiting = [u["why"] for u in untaken if u.get("unchecked") and u["repo"] == key
-                   and _feature_key(u["feature"]) == _feature_key(s["title"])]
-        if declined and not short and not waiting:
-            continue
-        # An announcement covers the milestone only when it was let through AFTER his last yes
-        # about its title. A milestone is reused for a feature's next phase and he is asked again:
-        # his newer ANNOUNCE_IT is owed an announcement of its own, and the one let through for
-        # the phase before it is older than that yes and covers nothing. A line that does not say
-        # when is not known to be after it. With no yes of his on the record at all (a milestone
-        # whose line says yes from before the record held his answer) every line covers, as it
-        # did. A line let through is stamped in whole seconds and his answer finer, so one let
-        # through in the very second he answered reads as older: the side that asks him again.
-        yes = _last_decided(entries, found, key, _feature_key(s["title"]), answers=("yes",))
-        every = _announced(entries, key, s["number"], s["title"])
-        let_through = [n for n, (at, _) in every.items() if yes is None or at > _when(yes)]
-        older = [n for n in every if n not in let_through]
-        announced = [n for n in let_through if n not in unmerged]
-        if announced:
-            out["announced"] += [n for n in announced if n not in out["announced"]]
-            continue
-        if declined:
-            behind.append("the milestone " + json.dumps(s["title"]) + " (number " + str(s["number"]) + ")")
-            unsure += [w for w in waiting if w not in unsure]
-            continue
-        said = ("it closes the last open issue of the milestone " + json.dumps(s["title"]) + " (number " + str(s["number"])
-                + "), whose description says Dan said yes to announcing it to agents")
-        if s["says"] != "yes":
-            said = ("it closes the last open issue of the milestone " + json.dumps(s["title"]) + " (number "
-                    + str(s["number"]) + "), whose description does not say Dan said yes to announcing it to agents, "
-                    "while this Mac's record holds his `" + (_text(held.get("said")) or ANNOUNCE_IT) + "`"
-                    + (" of " + _day(held.get("answered")) if _day(held.get("answered")) else "")
-                    + " as his last yes or no about announcing it, and the record is what counts")
-        holds = []
-        if older:
-            his = ("his last `" + (_text(yes.get("said")) or ANNOUNCE_IT) + "` about announcing it"
-                   + (", of " + _day(yes.get("answered")) if _day(yes.get("answered")) else ""))
-            dated, undated = [n for n in older if every[n][0]], [n for n in older if not every[n][0]]
-            if len(dated) == 1:
-                holds.append(_pull_requests(dated) + " as let through with an announcement for that milestone"
-                             + (" on " + _day(every[dated[0]][1]) if _day(every[dated[0]][1]) else "")
-                             + ", which is older than " + his)
-            elif dated:
-                holds.append(_pull_requests(dated) + " as let through with an announcement for that milestone, each "
-                             "of which is older than " + his)
-            if len(undated) == 1:
-                holds.append(_pull_requests(undated) + " as let through with an announcement for that milestone, "
-                             "which does not say when, so it is not known to be newer than " + his)
-            elif undated:
-                holds.append(_pull_requests(undated) + " as let through with an announcement for that milestone, none "
-                             "of which says when, so none is known to be newer than " + his)
-        if let_through:
-            holds.append(_pull_requests(let_through) + " as let through with an announcement "
-                         "for that milestone, and GitHub says "
-                         + ("it did not merge as an announcement (it has not merged, or it merged without the "
-                            "changelog/announce label)" if len(let_through) == 1 else
-                            "none of them merged as an announcement (each has not merged, or merged without the "
-                            "changelog/announce label)"))
-        if holds:
-            said += (". This Mac's record holds " + ". It also holds ".join(holds)
-                     + (", so nothing was announced, and " if let_through else
-                        ", so that yes of his has had no announcement, and "))
-        else:
-            said += ", and this Mac's record holds no announcement let through for that milestone and "
-        if taken_back:
-            said += ("his `" + NOT_ANNOUNCING + "` in a picker naming that milestone is not his last answer about "
-                     "announcing it")
-            if newest.get("answer") in ("yes", "no"):
-                said += (": after it he answered `" + (_text(newest.get("said")) or "one of the two options") + "`"
-                         + (" on " + _day(newest.get("answered")) if _day(newest.get("answered")) else "")
-                         + ("" if newest.get("answer") == "yes" else
-                            ", in a picker that does not name this milestone, which lets no merge through"))
-            else:
-                said += ": his last answer about it decides nothing (" + (_text(newest.get("why")) or "it was neither option alone") + ")"
-        elif holds:
-            said += "the record holds no answer of his declining it"
-        else:
-            said += "no answer of his declining it"
-        if taken_back:
-            pass
-        elif last is not None and last.get("answer") == "yes":
-            said += (": asked whether it is still being announced, he answered `" + (_text(last.get("said")) or ANNOUNCE_IT)
-                     + "`" + (" on " + _day(last.get("answered")) if _day(last.get("answered")) else ""))
-        elif last is not None:
-            said += ": his last answer about it decides nothing (" + (_text(last.get("why")) or "it was neither option alone") + ")"
-        why.append(said)
-        how.append("ask Dan whether " + json.dumps(s["title"]) + " is still being announced. "
-                   + how_to_ask_feature(key, s["title"], s["number"]) + " His `" + NOT_ANNOUNCING
-                   + "` lets this merge through under its own label; his `" + ANNOUNCE_IT + "` means it merges under "
-                   "changelog/announce")
+        judged = _owes(entries, found, key, s, unmerged, short, untaken)
+        if judged["state"] == "announced":
+            out["announced"] += [n for n in judged["announced"] if n not in out["announced"]]
+        elif judged["state"] == "unsure":
+            behind.append(_named(s))
+            unsure += [w for w in judged["waiting"] if w not in unsure]
+        elif judged["state"] == "owed":
+            why.append("it closes the last open issue of " + _named(s) + ", " + judged["said"])
+            how.append("ask Dan whether " + json.dumps(s["title"]) + " is still being announced. "
+                       + how_to_ask_feature(key, s["title"], s["number"]) + " His `" + NOT_ANNOUNCING
+                       + "` lets this merge through under its own label; his `" + ANNOUNCE_IT + "` means it merges under "
+                       "changelog/announce")
     if not why:
         if behind:
             # Unread, never clear (L98), and never owed: his decline is on the record, so there is
@@ -2699,8 +2699,72 @@ def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
     return out
 
 
+def owed(repo, answer, unmerged=()):
+    """The dev update's question (claude-config#3805): which finished milestones of a repository
+    that announces are still owed an announcement, however their last issue closed.
+        {"read": milestones judged, "owed": [{"number", "title", "why", "how"}],
+         "announced": [{"number", "title", "pulls"}], "unread": [{"number", "title", "why"}]}
+    answer is {"milestones": [...]}, each with GitHub's number, title, description and count of
+    open issues. One that holds none is finished, and _owes judges it as it does for the merge
+    gate, from the record only. pulls and unmerged are finishes's `announced` and `unmerged`: only
+    GitHub says whether a pull request let through merged as an announcement."""
+    out = {"read": 0, "owed": [], "announced": [], "unread": []}
+
+    def unread(number, title, why):
+        out["unread"].append({"number": number, "title": title, "why": why})
+
+    key = repo_key(repo)
+    nodes = answer.get("milestones") if isinstance(answer, dict) else None
+    if key is None or not isinstance(nodes, list):
+        unread(None, "", "the repository could not be told as owner/name" if key is None else
+               "GitHub's answer did not hold a list of the repository's milestones")
+        return out
+    finished = []
+    for m in nodes:
+        m = m if isinstance(m, dict) else {}
+        number, title, said, issues = m.get("number"), m.get("title"), m.get("description"), m.get("issues")
+        count = issues.get("totalCount") if isinstance(issues, dict) else None
+        if (type(number) is not int or type(count) is not int or not _text(title) or "description" not in m
+                or not (said is None or isinstance(said, str))):
+            unread(number if type(number) is int else None, _text(title) or "",
+                   "GitHub's answer did not hold its number, title, description and count of open issues")
+            continue
+        out["read"] += 1
+        if count == 0:
+            finished.append({"number": number, "title": title, "says": milestone_says(said)})
+    if not finished:
+        return out
+    entries, unreadable = read_record()
+    if entries is None:
+        for s in finished:
+            if s["says"] == "yes":
+                unread(s["number"], s["title"], unreadable + ", so whether an announcement was let through for it, or "
+                       "Dan declined one, could not be told")
+        rest = sum(1 for s in finished if s["says"] != "yes")
+        if rest:
+            unread(None, "", unreadable + ", so whether Dan said yes to announcing " + str(rest) + " other milestone"
+                   + ("" if rest == 1 else "s") + " with no open issue could not be told")
+        return out
+    for s in finished:
+        judged = _owes(entries, [], key, s, unmerged)
+        row = {"number": s["number"], "title": s["title"]}
+        if judged["state"] == "announced":
+            out["announced"].append(dict(row, pulls=judged["announced"]))
+        elif judged["state"] == "owed":
+            out["owed"].append(dict(
+                row, why="no issue is open in " + _named(s) + ", " + judged["said"] + ".",
+                how=how_to_ask_feature(key, s["title"], s["number"]) + " His `" + NOT_ANNOUNCING + "` settles it. After "
+                "his `" + ANNOUNCE_IT + "` it is owed until an announcement merges for it: open an issue in that "
+                "milestone for the announcement, and merge the pull request that closes it under changelog/announce."))
+    return out
+
+
 def _flag(args, name):
     return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def _numbers(text):
+    return [int(n) for n in (text or "").split(",") if n.isdigit()]
 
 
 def _hook_payload(args):
@@ -2802,7 +2866,7 @@ def main(argv):
             answer = json.loads(held)
         except ValueError:
             answer = None
-        unmerged = [int(n) for n in (_flag(args, "--unmerged") or "").split(",") if n.isdigit()]
+        unmerged = _numbers(_flag(args, "--unmerged"))
         spent = None
         if "--spent" in args:
             # What is no count of seconds (the first answer did not say, or nothing follows the
@@ -2815,6 +2879,19 @@ def main(argv):
                 spent = float(CHECK_SECONDS)
         json.dump(finishes(_flag(args, "--repo"), int(pr) if pr and pr.isdigit() else None, answer,
                            _hook_payload(args), unmerged, spent), sys.stdout)
+        return 0
+    if command == "owed":
+        held, unhad = _read_text(_flag(args, "--answer-file"))
+        if held is None:
+            json.dump({"read": 0, "owed": [], "announced": [], "unread": [
+                {"number": None, "title": "", "why": "GitHub's answer about the repository's milestones could not be read "
+                 "from the file it was handed in (" + unhad + ")"}]}, sys.stdout)
+            return 0
+        try:
+            answer = json.loads(held)
+        except ValueError:
+            answer = None
+        json.dump(owed(_flag(args, "--repo"), answer, _numbers(_flag(args, "--unmerged"))), sys.stdout)
         return 0
     if command == "list":
         scope = _scope_of(args)
@@ -2836,8 +2913,8 @@ def main(argv):
                      "--feature <name> --title <the milestone's title> --answer <yes|no|unasked> "
                      "[--description-file <file>] | finishes --repo "
                      "<owner/name> --pr <number> --answer-file <file> [--unmerged <number>,<number>] [--spent <seconds>] "
-                     "[--hook]. "
-                     "milestone-line reads the record only and takes no --hook. decision and finishes read the record "
+                     "[--hook] | owed --repo <owner/name> --answer-file <file> [--unmerged <number>,<number>]. "
+                     "milestone-line and owed read the record only and take no --hook. decision and finishes read the record "
                      "only unless they carry --hook, with the hook payload on standard input\n")
     return 2
 

@@ -802,7 +802,8 @@ files in the session scratchpad.
 6. Run the issue check (section 9), every gh command through `gather.js gh` so it runs as the
    repo's account, and print what it changed.
 7. Settle the announcements for agents (section 11) of every `ok` repo first: the state commit
-   refuses while one that is out has no outcome. Then commit the state, once per repo that was
+   refuses while one that is out has no outcome. Name every finished milestone still owed one, and
+   ask about each (section 11, "Finished milestones nobody announced"). Then commit the state, once per repo that was
    `ok` or `first_appearance`, naming the PRs the post listed, the headings it used and each
    announcement's outcome:
 
@@ -828,7 +829,8 @@ files in the session scratchpad.
    tells him the post is ready to post.
 9. Tell Dan the run is finished, and: the window covered, how many changes, how many held back
    and why, how many could not be confirmed live and why (never folded into the held count), and
-   what the issue check changed, and each announcement for agents with its outcome (section 11).
+   what the issue check changed, each announcement for agents with its outcome, and each finished
+   milestone still owed one, with any that could not be read (section 11).
    Add that anything he deletes from the post now is not offered by a later run (step 7).
 10. In the same reply, offer the Slack draft as one picker: "Save as a Slack draft" (choose it once
     your edits in the editor are done) or "Leave it in the editor". Offer it even when Dan already
@@ -964,3 +966,26 @@ The announcement never goes through `lint-post.js`, which refuses @here for the 
 the post for agents opens with @here on purpose and its wording is already Dan's. It is never
 pasted into the managers' post either; the change appears there as its `## Changelog` sentence,
 like any change managers notice (section 5).
+
+### Finished milestones nobody announced
+
+A feature Dan said yes to announcing can finish with no pull request the merge gate could stop: its
+last issue closed by hand, by a commit message, or by a merge on GitHub's page (claude-config#3805).
+So `gather.js` also reads every milestone of each repo that announces, whatever that repo's
+`status`, and gives them under `milestones`: `read` of `total`, `owed` (each with `number`, `title`,
+`why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. A
+milestone is owed when no issue is open in it, its description or this Mac's record holds Dan's yes,
+and the record holds neither an announcement that merged for it nor his "Not announcing".
+
+- **Name every owed milestone to Dan, on every run until it is settled**, in the words of its `why`.
+- **Ask him about each one with its own picker, put exactly as its `how` says.** Word no question of
+  your own: an answer to another wording does not count.
+- "Not announcing" settles it. After "Announce it", do what the end of `how` says: open an issue in
+  that milestone for the announcement and merge the pull request that closes it under
+  `changelog/announce`, its wording approved by Dan as always.
+- **Say every `unread` entry to Dan in its own words**, never that nothing is owed there, and go on
+  with the run.
+
+His answers reach this Mac's record when a command naming this skill's `gather.js` next runs in the
+session, which the state commit does, so ask before section 10's step 7. When a hook says beside
+that command that an answer of his could not be read, tell him.

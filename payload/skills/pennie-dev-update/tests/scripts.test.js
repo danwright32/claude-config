@@ -117,6 +117,7 @@ function env(ws, extra) {
     PENNIE_DEV_UPDATE_GH: FAKE_GH,
     FAKE_GH_SCENARIO: ws.scenario,
     FAKE_GH_LOG: ws.ghLog,
+    ANNOUNCE_APPROVALS_DIR: path.join(ws && ws.dir ? ws.dir : floorDir, 'approvals'),
   }, extra || {});
 }
 function run(script, args, ws, extra) {
@@ -1816,6 +1817,98 @@ function draftCase(claims) {
   check(odd.code !== 0 && /--tool-error/.test(odd.err) && /yes/.test(odd.err), 'a tool error flag that is neither yes nor no is refused, never read as a call that did not fail', odd.all);
   const no = c.ask('drafted', 70, ['--tool-error', 'no']);
   check(no.code === 0 && no.json && no.json.state === 'saved', 'a tool error flag of no judges the call as one that did not fail', no.all);
+}
+
+const SAID_YES = 'Rework the hand back.\n\nAnnounce to agents: yes (Dan answered "Announce it" on 2026-09-01)';
+function stone(number, title, open, description) {
+  return { number: number, title: title, description: description === undefined ? SAID_YES : description, issues: { totalCount: open } };
+}
+function usedLine(n, milestone) {
+  return { kind: 'used', repo: PET, hash: '0'.repeat(64), pr: n, closes: [{ issue: 1, repo: PET, milestone: 'M' + milestone, milestone_number: milestone }], at: '2026-10-02T12:00:00Z' };
+}
+function decidedLine(answer, milestone, at) {
+  return { kind: 'decided', source: 'announce-discovery', repo: PET, feature: 'M' + milestone, milestone: milestone, answer: answer,
+    said: answer === 'yes' ? 'Announce it' : 'Not announcing', session: 's1', picker: 'toolu_' + answer + milestone, answered: at || '2026-10-03T12:00:00Z', at: '2026-10-03T12:00:01Z' };
+}
+function stoneCase(o) {
+  const cfg = defaultConfig();
+  if (o.channel !== null) cfg.repos[0].announceChannel = o.channel || ANN_CHANNEL;
+  const scenario = Object.assign({ pulls: { [SONAR]: [], [PET]: o.pulls || [] }, compare: { [PET]: {} }, milestones: { [PET]: o.stones || [] } }, o.scenario || {});
+  (o.pulls || []).forEach(function (p) { scenario.compare[PET][p.merge_commit_sha + '...' + sha(900)] = 'ahead'; });
+  const ws = workspace(scenario, cfg, o.state || { [PET]: { lastEnd: '2026-10-07T00:00:00Z', heldBack: [] }, [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+  const approvals = path.join(ws.dir, 'approvals');
+  fs.mkdirSync(approvals);
+  if (o.record === 'unreadable') fs.mkdirSync(path.join(approvals, 'record.jsonl'));
+  else fs.writeFileSync(path.join(approvals, 'record.jsonl'), (o.record || []).map(function (l) { return JSON.stringify(l) + '\n'; }).join(''));
+  const g = gather(ws, o.live || LIVE_OK, o.extra);
+  const p = repoOf(g, PET);
+  return { ws: ws, g: g, p: p, m: p && p.milestones, sonar: repoOf(g, SONAR) };
+}
+function numbersIn(rows) { return JSON.stringify(nums(rows)); }
+
+{
+  const c = stoneCase({ stones: [stone(1, 'M1', 0), stone(2, 'M2', 3), stone(3, 'M3', 0, 'No line.'), stone(4, 'M4', 0), stone(5, 'M5', 0, null), stone(6, 'M6', 0)],
+    record: [decidedLine('no', 4), decidedLine('yes', 5)] });
+  check(c.g.code === 0 && c.m && c.m.read === 6 && c.m.total === 6 && numbersIn(c.m.owed) === '[1,5,6]' && c.m.unread.length === 0,
+    'every finished milestone Dan said yes to, by its line or by the record, with no announcement and no decline is owed (#3805)', c.g.all.slice(0, 900) + JSON.stringify(c.m));
+  const one = c.m && c.m.owed && c.m.owed[0];
+  check(one && /M1/.test(one.why) && one.how.indexOf('AskUserQuestion') !== -1 && one.how.indexOf('"milestone": 1') !== -1 && one.how.indexOf('agents must or can act differently') !== -1,
+    'each is given with why and the library\'s own way to ask him (#3805)', JSON.stringify(one));
+  check(['M1', 'M5', 'M6'].every(function (t) { return c.g.err.indexOf('"' + t + '"') !== -1; }) && /read 6 of 6 milestones/.test(c.g.err),
+    'the run names each on the terminal and says how many milestones were read (#3805)', c.g.err);
+  check(c.sonar && c.sonar.milestones === null && !calls(c.ws).some(function (x) { return x.args.indexOf('name=sonar') !== -1; }),
+    'a repo that does not announce has no milestone read (#3805)', JSON.stringify(c.sonar && c.sonar.milestones));
+  const again = gather(c.ws, LIVE_OK);
+  check(numbersIn(repoOf(again, PET).milestones && repoOf(again, PET).milestones.owed) === '[1,5,6]', 'and the next run names them again until they are settled (#3805)', again.err);
+  fs.appendFileSync(path.join(c.ws.dir, 'approvals', 'record.jsonl'), JSON.stringify(decidedLine('no', 1)) + '\n');
+  const settled = gather(c.ws, LIVE_OK);
+  check(numbersIn(repoOf(settled, PET).milestones && repoOf(settled, PET).milestones.owed) === '[5,6]', 'one he has since declined is not named again (#3805)', settled.err);
+}
+{
+  const announce = { labels: ['changelog/announce'], body: ANNOUNCE_BODY };
+  const c = stoneCase({ stones: [stone(1, 'M1', 0), stone(2, 'M2', 0), stone(3, 'M3', 0), stone(4, 'M4', 0), stone(5, 'M5', 0)],
+    pulls: [pr(81, '2026-10-02T12:00:00Z', announce), pr(82, '2026-10-02T12:00:00Z', { labels: ['changelog/visible'] }), pr(83, null, announce)],
+    record: [usedLine(81, 1), usedLine(82, 2), usedLine(83, 3), usedLine(84, 4), usedLine(82, 5), usedLine(81, 5)] });
+  check(c.g.code === 0 && c.m && numbersIn(c.m.owed) === '[2,3]', 'an announcement settles a milestone only when GitHub says it merged and still carries the label (#3805)', c.g.all.slice(0, 600) + JSON.stringify(c.m));
+  check(c.m && numbersIn(c.m.unread) === '[4]' && /pull request 84/.test(c.m.unread[0].why), 'and one GitHub gives no answer about leaves the milestone unread, never settled (#3805)', JSON.stringify(c.m && c.m.unread));
+}
+{
+  const many = [];
+  for (let n = 1; n <= 230; n++) many.push(stone(n, 'M' + n, n === 5 || n === 105 || n === 230 ? 0 : 1));
+  const c = stoneCase({ stones: many });
+  const pages = calls(c.ws).filter(function (x) { return x.args[1] === 'graphql'; }).length;
+  check(c.m && c.m.read === 230 && c.m.total === 230 && numbersIn(c.m.owed) === '[5,105,230]' && pages === 3, 'every page of the milestone list is read (#3805)', pages + JSON.stringify(c.m));
+  const short = stoneCase({ stones: many, scenario: { milestonesFailAfter: { [PET]: 200 } } });
+  check(short.g.code === 0 && short.p.status === 'ok' && short.m && short.m.read === 200 && numbersIn(short.m.owed) === '[5,105]' && short.m.unread.length === 1
+    && /30 of the 230/.test(short.m.unread[0].why) && /was not served/.test(short.m.unread[0].why),
+    'a page that cannot be read is said as unread, with how many it held, and the run goes on (#3805)', short.g.all.slice(-900) + JSON.stringify(short.m));
+  check(/read 200 of 230 milestones/.test(short.g.err) && /not read/.test(short.g.err), 'and the terminal says so too (#3805)', short.g.err);
+  const none = stoneCase({ stones: many, scenario: { milestonesFailAfter: { [PET]: 0 } } });
+  check(none.g.code === 0 && none.p.status === 'ok' && none.m && none.m.read === 0 && none.m.total === null && none.m.unread.length === 1,
+    'a list that cannot be read at all is unread, never a repo with nothing owed (#3805)', JSON.stringify(none.m));
+}
+{
+  const c = stoneCase({ stones: [{ number: 7, title: 'M7', description: SAID_YES }, stone(8, 'M8', 0)] });
+  check(c.g.code === 0 && c.m && numbersIn(c.m.unread) === '[7]' && numbersIn(c.m.owed) === '[8]', 'one milestone GitHub answers short about is unread by name, and the rest are judged (#3805)', JSON.stringify(c.m));
+  const locked = stoneCase({ stones: [stone(1, 'M1', 0)], record: 'unreadable' });
+  check(locked.g.code === 0 && locked.m && numbersIn(locked.m.unread) === '[1]' && locked.m.owed.length === 0, 'with the record unreadable a finished milestone is unread (#3805)', JSON.stringify(locked.m));
+  const badChannel = stoneCase({ stones: [stone(1, 'M1', 0)], channel: '#announcements' });
+  check(badChannel.g.code === 0 && badChannel.m && badChannel.m.unread.length === 1 && /not a Slack channel id/.test(badChannel.m.unread[0].why),
+    'a channel that is not one is unread, never a repo that does not announce (#3805)', JSON.stringify(badChannel.m));
+  const bin = path.join(SCRATCH, 'broken-python');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'python3'), '#!/bin/sh\necho "no such module" >&2\nexit 1\n', { mode: 0o755 });
+  const broken = stoneCase({ stones: [stone(1, 'M1', 0)], extra: { PATH: bin + path.delimiter + POISON + path.delimiter + process.env.PATH } });
+  check(broken.g.code === 0 && broken.m && broken.m.read === 0 && broken.m.unread.length === 1 && /no such module/.test(broken.m.unread[0].why),
+    'a library that gives no answer leaves its page unread, in its own words (#3805)', broken.g.all.slice(-600) + JSON.stringify(broken.m));
+}
+{
+  const refused = stoneCase({ stones: [stone(1, 'M1', 0)], live: [] });
+  check(refused.p.status === 'refused' && refused.m && numbersIn(refused.m.owed) === '[1]', 'a repo refused for another reason still has its owed milestones named (#3805)', JSON.stringify(refused.p));
+  const first = stoneCase({ stones: [stone(1, 'M1', 0)], pulls: [pr(10, '2026-10-02T12:00:00Z')], state: { [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } } });
+  check(first.p.status === 'first_appearance' && first.m && numbersIn(first.m.owed) === '[1]', 'and so has one appearing for the first time (#3805)', JSON.stringify(first.p));
+  const out = stoneCase({ stones: [stone(1, 'M1', 0)], scenario: { signedIn: ['somebody-else'] } });
+  check(out.p.status === 'refused' && out.m && out.m.unread.length === 1 && /not signed in/.test(out.m.unread[0].why), 'an account that is not signed in leaves the milestones unread, saying so (#3805)', JSON.stringify(out.m));
 }
 
 fs.rmSync(SCRATCH, { recursive: true, force: true });

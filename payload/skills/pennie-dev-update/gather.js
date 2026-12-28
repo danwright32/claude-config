@@ -55,6 +55,7 @@ const COMPARE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announce-
 // The floor of GitHub allowance every bulk reader stops at, so merges keep room: every read runs
 // through its call mode, as the Python twin does, so the floor and its stop are the library's alone.
 const ALLOWANCE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'gh-allowance.sh');
+const APPROVALS_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announce-approval.py');
 const ALLOWANCE_STOP_EXIT = 75;
 const ALLOWANCE_MARK = 'STOPPED FOR THE GITHUB ALLOWANCE:';
 // One run of the floor for this process: a stop one read finds holds every later read, and the
@@ -262,11 +263,10 @@ function readAs(account, who) {
   return got;
 }
 
-function gh(as, apiPath) {
-  // A read with no account would run as whichever one is active, the fault this exists to end.
+function gh(as, apiPath, fields) {
   if (!as || !as.token) throw new Error('gather.js read ' + apiPath + ' without naming the account to read it as.');
   const env = Object.assign(ghEnv(as.token), { GHA_RUN: GHA_RUN, GH_ALLOWANCE_GH: ghBin() });
-  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call', 'api', apiPath], { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024, env: env });
+  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call', 'api', apiPath].concat(fields || []), { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024, env: env });
   if (r.error) throw new Unreachable('gh could not run for ' + apiPath + ' (read as ' + as.account + '): ' + r.error.message);
   // The floor's own lines (a warning said once a run, a retry) reach the terminal; gh's log never does.
   String(r.stderr || '').split('\n').forEach(function (l) { if (l.indexOf('gh-allowance:') === 0) process.stderr.write(l + '\n'); });
@@ -725,6 +725,124 @@ function announcementsOf(ctx, repoCfg, out, prior, byNumber, deployOf) {
   return found;
 }
 
+// ---------------------------------------------------------------- finished milestones (claude-config#3805)
+
+const MILESTONES_QUERY = 'query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { '
+  + 'milestones(first: ' + PER_PAGE + ', after: $after, states: [OPEN, CLOSED], orderBy: {field: NUMBER, direction: ASC}) { '
+  + 'totalCount pageInfo { hasNextPage endCursor } nodes { number title description issues(states: OPEN) { totalCount } } } } }';
+
+function milestonePage(rc, after) {
+  const at = rc.slug.indexOf('/');
+  const got = gh(rc.as, 'graphql', ['-f', 'query=' + MILESTONES_QUERY, '-f', 'owner=' + rc.slug.slice(0, at), '-f', 'name=' + rc.slug.slice(at + 1)]
+    .concat(after ? ['-f', 'after=' + after] : []));
+  const page = got && got.data && got.data.repository && got.data.repository.milestones;
+  if (!page || !Array.isArray(page.nodes) || !Number.isInteger(page.totalCount) || !page.pageInfo || typeof page.pageInfo.hasNextPage !== 'boolean') {
+    throw new Unreachable('GitHub\'s answer did not hold a page of the milestones of ' + rc.slug);
+  }
+  return page;
+}
+
+function askOwed(slug, nodes, unmerged) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pennie-dev-update-'));
+  try {
+    const file = path.join(dir, 'milestones.json');
+    fs.writeFileSync(file, JSON.stringify({ milestones: nodes }));
+    const r = spawnSync('python3', ['-B', APPROVALS_PATH, 'owed', '--repo', slug, '--answer-file', file].concat(unmerged.length ? ['--unmerged', unmerged.join(',')] : []),
+      { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 });
+    let got = null;
+    try { got = JSON.parse(r.stdout); } catch (e) { got = null; }
+    if (r.status !== 0 || !got || !Array.isArray(got.owed) || !Array.isArray(got.announced) || !Array.isArray(got.unread)) {
+      throw new Unreachable('hooks/lib/announce-approval.py gave no answer about them: '
+        + ((r.error && r.error.message) || String(r.stderr || '').trim().slice(-300) || 'exit ' + r.status));
+    }
+    return got;
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+function mergedAsAnnouncement(ctx, rc, n) {
+  try {
+    const pr = gh(rc.as, 'repos/' + rc.slug + '/pulls/' + n);
+    if (!pr || pr.number !== n || !Array.isArray(pr.labels) || !(pr.merged_at === null || typeof pr.merged_at === 'string')) {
+      return { state: 'unread', why: 'GitHub\'s answer did not hold its merge time and its labels' };
+    }
+    return { state: pr.merged_at && ctx.entry.carriesAnnounce(pr.labels) ? 'merged' : 'not' };
+  } catch (e) {
+    if (!(e instanceof Unreachable)) throw e;
+    return { state: 'unread', why: e.message };
+  }
+}
+
+function judgeMilestones(ctx, rc, nodes, asked, out) {
+  function stateOf(n) {
+    if (!asked.has(n)) asked.set(n, mergedAsAnnouncement(ctx, rc, n));
+    return asked.get(n);
+  }
+  let got = askOwed(rc.slug, nodes, []);
+  const unmerged = [];
+  got.announced.forEach(function (m) {
+    m.pulls.forEach(function (n) { if (stateOf(n).state === 'not' && unmerged.indexOf(n) === -1) unmerged.push(n); });
+  });
+  if (unmerged.length) got = askOwed(rc.slug, nodes, unmerged);
+  got.announced.forEach(function (m) {
+    if (m.pulls.some(function (n) { return stateOf(n).state === 'merged'; })) return;
+    out.unread.push({ number: m.number, title: m.title, why: m.pulls.map(function (n) {
+      return 'this Mac\'s record holds pull request ' + n + ' as let through with an announcement for it, and whether that merged as one could not be told: '
+        + (stateOf(n).why || 'the record changed while it was being read');
+    }).join('. ') });
+  });
+  out.read += got.read;
+  out.owed = out.owed.concat(got.owed);
+  out.unread = out.unread.concat(got.unread);
+}
+
+function milestonesOf(ctx, repoCfg) {
+  const slug = repoCfg.repo;
+  const reader = loadRegistryReader();
+  const channel = reader.announceChannelOf(repoCfg);
+  if (!channel.channel && !channel.bad) return null;
+  const out = { read: 0, total: null, owed: [], unread: [] };
+  function unread(why) { out.unread.push({ number: null, title: '', why: why }); }
+  if (channel.bad) {
+    unread(reader.badAnnounceWhy(slug, channel.value) + ', so whether it announces could not be told and no milestone of it was read');
+    return out;
+  }
+  const asked = new Map();
+  let listed = 0;
+  let after = null;
+  try {
+    const rc = { slug: slug, as: readAs(repoCfg.account, repoCfg.name + ' (' + slug + ')') };
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const got = milestonePage(rc, after);
+      out.total = got.totalCount;
+      try { judgeMilestones(ctx, rc, got.nodes, asked, out); }
+      catch (e) {
+        if (!(e instanceof Unreachable)) throw e;
+        unread(got.nodes.length + ' of the ' + got.totalCount + ' milestones could not be judged: ' + e.message);
+      }
+      listed += got.nodes.length;
+      if (!got.pageInfo.hasNextPage) {
+        if (listed < got.totalCount) unread((got.totalCount - listed) + ' of the ' + got.totalCount + ' milestones were not in the pages GitHub gave');
+        return out;
+      }
+      if (!got.pageInfo.endCursor || got.pageInfo.endCursor === after) throw new Unreachable('GitHub said there is another page of milestones and not where it starts');
+      after = got.pageInfo.endCursor;
+    }
+    throw new Unreachable('it has more milestones than the ' + (MAX_PAGES * PER_PAGE) + ' this reads');
+  } catch (e) {
+    if (!(e instanceof Refusal) && !(e instanceof Unreachable)) throw e;
+    unread((out.total === null ? 'none of its milestones could be read: ' : (out.total - listed) + ' of the ' + out.total + ' milestones could not be read: ') + e.message);
+    return out;
+  }
+}
+
+function milestoneLines(m) {
+  if (!m) return [];
+  return ['read ' + m.read + ' of ' + (m.total === null ? 'an unknown number of' : m.total) + ' milestones: ' + m.owed.length
+    + ' finished and still owed an announcement' + (m.unread.length ? ', and not everything was read' : '')]
+    .concat(m.owed.map(function (o) { return 'owed: ' + o.why; }))
+    .concat(m.unread.map(function (u) { return 'not read: ' + (u.title ? 'the milestone ' + JSON.stringify(u.title) + ' (number ' + u.number + '): ' : u.number ? 'milestone ' + u.number + ': ' : '') + u.why; }));
+}
+
 // ---------------------------------------------------------------- gather
 
 function cmdGather(args) {
@@ -764,6 +882,7 @@ function cmdGather(args) {
       r = { name: repoCfg.name, repo: repoCfg.repo, status: e instanceof Unreachable ? 'unreachable' : 'refused', reason: e.message,
         stateLastEnd: (ctx.state[repoCfg.repo] || {}).lastEnd || null, prs: [], heldBack: [], notes: [], announcements: null };
     }
+    r.milestones = milestonesOf(ctx, repoCfg);
     result.repos.push(r);
   });
 
@@ -786,7 +905,7 @@ function cmdGather(args) {
       line += ': ' + r.reason;
     }
     process.stderr.write(line + '\n');
-    (r.notes || []).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
+    (r.notes || []).concat(milestoneLines(r.milestones)).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
   });
   const bad = result.repos.some(function (r) { return r.status === 'refused' || r.status === 'unreachable'; });
   return bad ? 3 : 0;

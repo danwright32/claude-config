@@ -8,13 +8,13 @@
 #
 # The rule, the commands it reads and its messages live in announce_label_gate.py. This is only the
 # wrapper: leave at once on a call naming none of the label, the record's folder, the library that
-# writes the record or the milestone helper, run the gate, and refuse when the gate itself fails,
-# since a gate that did not run is not one that found nothing (L98).
+# writes the record, the milestone helper or the dev update's script, run the gate, and refuse when
+# the gate itself fails, since a gate that did not run is not one that found nothing (L98).
 #
-# One more call is read, and never refused for what it is (claude-config#3669): a Bash call that runs
-# the milestone helper, create-milestone.sh. Before it runs, Dan's answers about whether a feature is
-# announced to agents are read from this session's pickers into the record, where the helper's own
-# question, which reads the record only, finds them.
+# Two more calls are read, and never refused for what they are: a Bash call that runs the milestone
+# helper, create-milestone.sh (claude-config#3669), or the dev update's gather.js (claude-config#3805).
+# Before either runs, Dan's answers about whether a feature is announced to agents are read from this
+# session's pickers into the record, where its own question, which reads the record only, finds them.
 #
 # This is the EARLY refusal, for the ordinary routes. A label put on by a route it cannot read (a
 # name built at run time, a script, GitHub's own page) is not seen here and still cannot merge: the
@@ -37,11 +37,7 @@ judged_call() {
   shopt -s nocasematch
   case "$1" in
     *changelog/announce*|*'changelog\/announce'*|*announce-approvals*|*announce-approval.py*) found=0 ;;
-    # The milestone helper (claude-config#3669). Its plan may carry Dan's answer about announcing
-    # the feature, which the helper takes only from the record, and only a hook writes his answer
-    # there: so the call that runs the helper is where this hook reads his picker in. It is judged
-    # for nothing else, and it is refused only when this hook itself cannot run.
-    *create-milestone.sh*) found=0 ;;
+    *create-milestone.sh*|*pennie-dev-update/gather.js*) found=0 ;;
   esac
   shopt -u nocasematch
   return "$found"
@@ -64,7 +60,7 @@ judged_call "$payload" || pair_in_call || exit 0
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
 HERE="$(cd "${HERE:-/}" && pwd)"
 
-JUDGES="one that puts the changelog/announce label on a pull request, or writes the record of the announcement wording Dan approved, or runs the library that writes it, or runs the milestone helper, before which Dan's answer about announcing the feature is read into that record"
+JUDGES="one that puts the changelog/announce label on a pull request, or writes the record of the announcement wording Dan approved, or runs the library that writes it, or runs the milestone helper or the dev update's gather.js, before which Dan's answer about announcing the feature is read into that record"
 
 # The shared reader cleans the payload before python3 parses it (claude-config#1944). Past the test
 # above this may be a call it judges, so a library that will not load is refused, naming the file

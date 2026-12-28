@@ -2464,6 +2464,62 @@ check "an issue in another repository is not this repository's milestone" "$([[ 
 JUNK="$WORK/store-f-junk"; mkdir -p "$JUNK/record.jsonl"
 check "R9 a record that cannot be read is unread, never clear" "$([[ "$(finishes "$JUNK" "$(closing "$SAYS_YES" "12" "12")")" == "unread|"* ]] && echo ok || echo no)"
 
+echo "the finished milestones whose announcement is still owed (#3805)"
+milestones_read() {
+  python3 -c 'import json, sys
+nodes = []
+for spec in sys.argv[1:]:
+    number, title, still, desc = spec.split("|", 3)
+    nodes.append({"number": int(number), "title": title, "description": desc, "issues": {"totalCount": int(still)}})
+print(json.dumps({"milestones": nodes}), end="")' "$@"
+}
+owed_of() {
+  local a="$WORK/milestones.json"; printf '%s' "$2" > "$a"
+  ANNOUNCE_APPROVALS_DIR="$1" python3 -B "$LIB" owed --repo acme/widget --answer-file "$a" ${UNMERGED:+--unmerged "$UNMERGED"} </dev/null \
+    | python3 -c 'import json, sys
+d = json.load(sys.stdin)
+said = lambda rows, more: ",".join(str(r["number"]) + more(r) for r in rows)
+print("read %s owed %s announced %s unread %s|" % (d["read"], said(d["owed"], lambda r: ""), said(d["announced"], lambda r: ":" + "+".join(map(str, r["pulls"]))), said(d["unread"], lambda r: ""))
+      + " ".join(r["why"] + " " + r.get("how", "") for r in d["owed"] + d["unread"]), end="")'
+}
+DONE_YES="28|Hand back|0|$SAYS_YES"
+r="$(owed_of "$EMPTY" "$(milestones_read "$DONE_YES")")"
+check "#3805 a finished milestone whose line says yes, with no announcement and no decline, is owed, however its last issue closed" "$([[ "$r" == "read 1 owed 28 announced  unread |"* ]] && echo ok || echo "$r")"
+check "#3805 and it is said that no issue is open in it, never that a pull request closes its last" "$([[ "$r" == *'no issue is open in the milestone "Hand back" (number 28), whose description says Dan said yes'* && "$r" != *"it closes the last open issue"* && "$r" != *"this pull request"* ]] && echo ok || echo "$r")"
+ask="$(python3 -B -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("a", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.how_to_ask_feature("acme/widget", "Hand back", 28), end="")' "$LIB")"
+check "#3805 and how to ask him is the library's own wording, naming the milestone" "$([ -n "$ask" ] && [[ "$r" == *"$ask"* ]] && echo ok || echo "$r")"
+check "#3805 a milestone with an issue still open is not finished, whatever its line says" "$([[ "$(owed_of "$EMPTY" "$(milestones_read "28|Hand back|1|$SAYS_YES")")" == "read 1 owed  announced  unread |" ]] && echo ok || echo no)"
+check "#3805 a finished milestone nobody said yes about is not owed" "$([[ "$(owed_of "$EMPTY" "$(milestones_read "28|Hand back|0|$SAYS_NO" "29|Hand over|0|")")" == "read 2 owed  announced  unread |" ]] && echo ok || echo no)"
+r="$(owed_of "$WORK/store-f-record-yes-words" "$(milestones_read "28|Hand back|0|Rework the hand back.")")"
+check "#3805 one whose line was dropped is owed on the record's yes" "$([[ "$r" == "read 1 owed 28 "*"whose description does not say"* ]] && echo ok || echo "$r")"
+check "#3805 his Not announcing naming the milestone settles it" "$([[ "$(owed_of "$WORK/store-d-milestone" "$(milestones_read "$DONE_YES")")" == "read 1 owed  announced  unread |" ]] && echo ok || echo no)"
+check "#3805 one that names no milestone does not" "$([[ "$(owed_of "$WORK/store-d-typed" "$(milestones_read "$DONE_YES")")" == "read 1 owed 28 "* ]] && echo ok || echo no)"
+check "#3805 an announcement let through for it is given back for GitHub to be asked about" "$([[ "$(owed_of "$ANNOUNCED" "$(milestones_read "$DONE_YES")")" == "read 1 owed  announced 28:5 unread |" ]] && echo ok || echo no)"
+r="$(UNMERGED=5 owed_of "$ANNOUNCED" "$(milestones_read "$DONE_YES")")"
+check "#3805 and covers nothing once GitHub says it did not merge as one" "$([[ "$r" == "read 1 owed 28 announced  unread |"*"GitHub says it did not merge as an announcement"* ]] && echo ok || echo "$r")"
+for store in "$EMPTY" "$ANNOUNCED" "$OTHERM" "$TWICE" "$WORK/store-d-milestone" "$WORK/store-d-typed" "$WORK/store-i-phase" "$WORK/store-f-still" "$WORK/store-f-newer" "$WORK/store-f-record-yes" "$WORK/store-f-record-yes-words"; do
+  for unmerged in "" 5; do
+    for said in "$SAYS_YES" "$SAYS_NO" "Rework the hand back."; do
+      gate="$(UNMERGED="$unmerged" finishes "$store" "$(closing "$said" "" "12")")"
+      list="$(UNMERGED="$unmerged" owed_of "$store" "$(milestones_read "28|Hand back|0|$said")")"
+      want="read 1 owed  "; [[ "$gate" == "owed|"* ]] && want="read 1 owed 28 "
+      check "#3805 the gate and the list judge one milestone alike [${store##*/}, unmerged ${unmerged:-none}, ${said##*$'\n'}]" "$([[ "$list" == "$want"* && "$list" == *" unread |"* ]] && echo ok || echo "$gate / $list")"
+    done
+  done
+done
+r="$(owed_of "$WORK/store-f-junk-c" "$(milestones_read "$DONE_YES" "29|Hand over|0|" "30|Later|2|$SAYS_YES")")"
+check "#3805 with the record unreadable a finished milestone that says yes is unread by name, and the others are counted" "$([[ "$r" == "read 3 owed  announced  unread 28,None|"*"could not be read"*"1 other milestone "* ]] && echo ok || echo "$r")"
+r="$(owed_of "$EMPTY" '{"milestones": [{"number": 27, "title": "Short"}, {"number": 28, "title": "Hand back", "description": null, "issues": {"totalCount": "0"}}, 7, {"number": 29, "title": "Hand over", "description": "Announce to agents: yes", "issues": {"totalCount": 0}}]}')"
+check "#3805 a milestone GitHub's answer holds short is unread, and the ones beside it are still judged" "$([[ "$r" == "read 1 owed 29 announced  unread 27,28,None|"* ]] && echo ok || echo "$r")"
+for answer in 'not json' '{}' '[]' '{"milestones": 3}'; do
+  check "#3805 an answer that holds no list of milestones is unread, never none owed [$answer]" "$([[ "$(owed_of "$EMPTY" "$answer")" == "read 0 owed  announced  unread None|"* ]] && echo ok || echo no)"
+done
+before="$(cat "$WORK/store-f-record-yes/record.jsonl")"
+owed_of "$WORK/store-f-record-yes" "$(milestones_read "$DONE_YES")" >/dev/null
+check "#3805 the question writes nothing to the record" "$([ -n "$before" ] && [ "$before" = "$(cat "$WORK/store-f-record-yes/record.jsonl")" ] && echo ok || echo no)"
+
 echo "the record is this suite's own"
 # aaf_record_untouched (lib/announce-approval-fixture.sh, which says what it can and cannot see) is
 # the check that ends this suite, the merge gate's, the label hook's and the answer note hook's:

@@ -18,6 +18,8 @@
 //     "jobs":    { "<run id>": [ <jobs of that run> ] },
 //     "annotations": { "<job id>": [ <check run annotations> ] },
 //     "checkRuns": { "owner/name": { "<sha>": [ <check runs on that commit> ] } },
+//     "milestones": { "owner/name": [ <milestone nodes as GitHub's GraphQL returns them> ] },
+//     "milestonesFailAfter": { "owner/name": <milestones served before every later page fails> },
 //     "signedIn": [ "<login>", ... ],
 //     "access":  { "owner/name": [ "<login>", ... ] },
 //     "issueCommands": true, "issueExit": <exit code of an issue command> }
@@ -97,6 +99,31 @@ if ((args[0] === 'issue' || args[0] === 'label') && scenario.issueCommands) {
 
 const WRITES = ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'];
 if (args[0] !== 'api') { record('REFUSED not an api read'); die(9, 'fake gh: only `gh api` reads are served'); }
+if (args[1] === 'graphql') {
+  const fields = {};
+  for (let i = 2; i < args.length; i += 2) {
+    const at = String(args[i + 1]).indexOf('=');
+    if (args[i] !== '-f' || at < 1) { record('REFUSED graphql form'); die(9, 'fake gh: graphql is served with -f name=value alone'); }
+    fields[args[i + 1].slice(0, at)] = args[i + 1].slice(at + 1);
+  }
+  const query = fields.query || '';
+  if (!/^query\(/.test(query) || /\bmutation\b/.test(query)) { record('REFUSED write'); die(9, 'fake gh: only a graphql query is served'); }
+  const slug = fields.owner + '/' + fields.name;
+  const first = Number((query.match(/milestones\(first: (\d+), after: \$after, states: \[OPEN, CLOSED\]/) || [])[1]);
+  if (!first || first > 100 || !/issues\(states: OPEN\) \{ totalCount \}/.test(query)) die(2, 'fake gh: unexpected graphql ' + query);
+  if (!canSee(slug)) die(1, 'gh: Could not resolve to a Repository with the name \'' + slug + '\'.');
+  if (scenario.fail && scenario.fail[slug]) die(1, scenario.fail[slug]);
+  const all = (scenario.milestones && scenario.milestones[slug]) || [];
+  const from = fields.after ? Number(fields.after.replace('after-', '')) : 0;
+  const stop = scenario.milestonesFailAfter && scenario.milestonesFailAfter[slug];
+  if (stop !== undefined && from >= stop) die(1, 'gh: this page of milestones was not served');
+  const nodes = all.slice(from, from + first);
+  const end = from + nodes.length;
+  process.stdout.write(JSON.stringify({ data: { repository: { milestones: {
+    totalCount: all.length, pageInfo: { hasNextPage: end < all.length, endCursor: 'after-' + end }, nodes: nodes,
+  } } } }));
+  process.exit(0);
+}
 if (args.some(function (a) { return WRITES.indexOf(a) !== -1; })) {
   record('REFUSED write'); die(9, 'fake gh: a write was attempted');
 }
@@ -125,6 +152,15 @@ if (m) {
   const page = Number(params.get('page') || 1);
   if (params.get('state') !== 'closed') die(2, 'fake gh: pulls must be read with state=closed');
   process.stdout.write(JSON.stringify(all.slice((page - 1) * per, page * per)));
+  process.exit(0);
+}
+
+m = routePath.match(/^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)$/);
+if (m) {
+  failFor(m[1]);
+  const one = ((scenario.pulls && scenario.pulls[m[1]]) || []).filter(function (p) { return p.number === Number(m[2]); })[0];
+  if (!one) die(1, 'gh: Not Found (HTTP 404)');
+  process.stdout.write(JSON.stringify(one));
   process.exit(0);
 }
 

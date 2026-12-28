@@ -5312,6 +5312,26 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   the milestone. Known edge: a feature whose last open issue is cleanup rather than the release
   asks him at that point.
 
+- **A finished milestone nobody announced is named by the dev update (#3805).** A review of #3669
+  found that a milestone's last issue can close with no pull request the gate could stop: a closing
+  keyword in a commit message, a hand on GitHub, a merge on GitHub's page, a pull request in another
+  repository, or the last issue moved elsewhere. Dan, by picker, 2026-11-26: "File it, build after
+  phase 6". Chosen: a read that depends on no pull request, on every dev update run, since that skill
+  is already his safety net for an announcement nobody sent. The judgment of one milestone was cut
+  out of `finishes` into `_owes`, which `finishes` and the new `owed` both call, so the gate and the
+  list cannot disagree, and a suite puts the same records to both. Finished means no open issue, by
+  the same GitHub count the gate reads (`issues(states: OPEN)`): REST's `open_issues` counts pull
+  requests too, so it was ruled out, and a milestone closed with issues open is not finished. It
+  looks back over every milestone, and names one until it is settled, because a list that names a
+  thing once is lost with the reply it was in. `owed` reads the record only, as #3703 holds for
+  every command a session can start, so the label hook reads his answers in before a call naming
+  `gather.js`, as it does for the milestone helper; without that his `Not announcing` in a dev
+  update would reach the record only at the next merge that finishes a milestone, and he would be
+  asked again. Every read that fails is said as unread and refuses nothing: the dev update holds
+  nothing back over a milestone. Ruled out: asking after each merge or at session start too, a second
+  place that asks about the same milestone; and refusing the state commit until he answers, which
+  would stop a post to managers over an announcement to agents.
+
 - **The second picker joins the note path with a judge of its own (#3669 on #3789).** As first
   built, this picker's note carried its source, repository, feature and milestone, written by a
   hook that could tell what the picker asked. #3789 measured that the hook can tell nothing, so
