@@ -358,11 +358,12 @@ const noteResult = async ($: EngineInterface, tried: Try, outcome: 'connected' |
 }
 const noteOpened = async ($: EngineInterface) => {
   const account = accountKey(await $.modkit.account())
-  await update($, cur =>
-    cur?.seen && cur.byName?.account === account && cur.byName.outcome !== 'failed'
-      ? { ...cur, seen: { ...cur.seen, account }, gap: null, byName: { ...cur.byName, outcome: 'opened' } }
+  const noted = await update($, cur =>
+    cur?.seen && cur.byName?.account === account
+      ? { ...cur, seen: { ...cur.seen, account }, gap: null, byName: { ...cur.byName, outcome: cur.byName.outcome === 'failed' ? 'failed' : 'opened' } }
       : undefined,
   )
+  if (noted?.seen?.account === account) await remember($, noted.sessionId, { account })
 }
 const waitFor = { asked: CLAIM_MS, connected: LOOK_MS, opened: Infinity, failed: Infinity }
 
