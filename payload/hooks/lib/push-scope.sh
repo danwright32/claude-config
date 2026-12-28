@@ -848,45 +848,6 @@ ps__crude_unread() {   # $1 = a command, or a script's text
   [[ "$PS__CRUDE_TEXT" =~ $PS__CRUDE_NAME_RE ]]
 }
 
-# ---- the one reading of a command (claude-config#1017, #1040) ----
-# Every question this file and lib/merge-target.sh ask of a command (does it push, commit, add,
-# merge, where does each run) is answered from ONE reading by lib/shell-words.py, kept
-# in THIS shell for the command it was made from. A hook asks several questions of one command,
-# and each used to read it again, and to ask python for the words of each of its commands one at a
-# time: 48 python starts for a heredoc commit then a push, in every push hook (measured 2026-10-12).
-#
-# The reading is kept in shell arrays, so it is the one thing in this file that is not pure: a
-# question asked in a command substitution reads in that subshell and keeps nothing, which costs a
-# start and never an answer. It is found by its command's whole text, compared exactly, so it can
-# never answer for another command, and dropped whenever PATH or the reader's path changes, so a
-# reader taken away (a test, a reinstall) is never answered for by the one before it.
-#
-# Each record: PS__R_DIR, the directory the cds before it moved its shell to (empty for none);
-# PS__R_TEXT, the command as written; PS__R_WORDS, its words as the shell reads them, 0x1f between;
-# PS__R_GITDIR, the directory its `git -C` options name; PS__R_CMD, the command from its own name on,
-# past leading reserved words (then, do, {, !, time) and assignments, as written; PS__R_ASSIGNS, those
-# assignments, one per line, outer quotes removed; PS__R_TOOL, the gh or git subcommand it runs as gh
-# and git themselves find it (shell-words.py tool_field, read by ps_runs_gh and ps_runs_git), or else
-# git's name in capitals, which no question here answers for (capitals_field, claude-config#5456), or else
-# the subcommand of rtk's own it runs, `rtk init` (rtk_field, read by ps_runs_at rtk, claude-config#1468);
-# PS__R_WRAP, empty for a command that hands no string to a shell or eval and runs no script file by
-# its path or by source (those are `direct` and `source`, below), else the wrapper's name
-# (`bash -c`, `eval`, `env -S`), with 0x1d and the reason after it when its string cannot be read
-# (ps_unreadable). The commands a wrapper runs are records of their own right after it (shell-words.py
-# wrapped, claude-config#1478), so the wrapper's record is a container, never an action of its own
-# (ps__action_records). A script file run by its path or sourced is `direct` or `source` with 0x1d and
-# the reason (claude-config#1623): unreadable, but holding no records, so it is the command itself and
-# stays an action; PS__R_AT, the place among PS__R_WORDS of the word that is the command's own name,
-# counted from 0, so the words before it are the settings, runners and runners' options in front of
-# the program (shell-words.py name_place), or empty when the reader gives none, and a caller then
-# has no reading of which words stand in front; PS__R_MOVE, what the command does to the folder
-# commands run in that the reading does not follow (shell-words.py folder_moves, claude-config#5300),
-# as marks with 0x1d between them and empty for nearly every command, PS__R_DIR being the cd in
-# force whatever this holds. A command that read on its own is exactly
-# that one command (no substitution in it) is kept as a reading of its own as well, so a question
-# about one command of the line, the push itself, is answered with no second start.
-# Its own folder by parameter expansion, never dirname, which under a PATH without it gave the
-# caller's folder (claude-config#1104, test-lib-self-locate.sh).
 _PS_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PS_LIB" != "${BASH_SOURCE[0]}" ] || _PS_LIB=.
 _PS_LIB="$(cd "${_PS_LIB:-/}" && pwd)"
 # shellcheck source=brace-pair.sh
@@ -1030,10 +991,6 @@ ps__key2() {   # $1 = text
   PS__K2=$h; PS__K2_FOR="$1"
 }
 
-# Appends one or more places to the list that stands at $1 among the lists by number, twice a number
-# for a reading's list and one more for a record's, PS__M_FINER more for a list by the finer number.
-# The array is picked by a case in a case with each name written out, never by a name worked
-# out as the shell runs (the lists by number, above, say why).
 ps__lists_add() {
   case $(($1 >> 1 & 7)) in
     0) case $(($1 >> 4 & 7)) in
@@ -1223,16 +1180,8 @@ ps__held() {   # $1 = text
   return 1
 }
 
-# Reads $1 unless this shell already holds its reading, and points PS__HIT at it. Returns 0 for a
-# reading that can be trusted, 3 for one taken from the crude cut at every separator because a quote
-# or substitution never closed (its records are kept all the same), and 1 when nothing could read it:
-# no python3, no lib/shell-words.py, or a reader that failed or printed nothing for a command that is
-# not blank. Which of the four is left in PS__READ_NONE (python3, file, failed, empty), and the
-# command the reader last failed on in PS__READ_FAILED, since a failed reading is not kept. Never
-# call it in a command substitution where the answer matters: what it keeps would stay in the
-# subshell.
 PS__READ_NONE=""; PS__READ_FAILED=""
-ps__read() {   # $1 = command
+ps__read() {
   local env="$PATH"$'\x1f'"$PS_SHELL_WORDS" out rc first=0 reading=0 unit=characters two_bytes=$'\xc3\xa9'
   if [ "$env" != "$PS__M_ENV" ]; then ps__forget; PS__M_ENV="$env"; fi
   if ps__held "$1"; then return "${PS__M_RC[$PS__HIT]}"; fi
@@ -1409,9 +1358,7 @@ ps__no_read_why() {
   esac
 }
 
-# Keeps one reading a record at a time: the command, the exit code the reader gave it and what the
-# reader printed for it. Points PS__HIT at it and returns the exit code.
-ps__keep() {   # $1 = command  $2 = the reader's exit code for it  $3 = what the reader printed for it
+ps__keep() {
   local IFS=$' \t\n' whole=${#1} rc="$2" out="$3" k n rec dir text words gitdir alone first count cmd assigns tool wrap at move r j v
   # Every element kept here is set by its place, the next one past the end, and never appended
   # with +=: in bash 3.2 an append costs a walk of the whole array, so keeping the records of a
@@ -1544,10 +1491,7 @@ LOOP_INPUT
   return 0
 }
 
-# ps__keep for one command of ps__read_each, unless a reading of it is held already (a command
-# handed in twice), or the reader printed nothing for a command holding words, which is no reading
-# of it.
-ps__keep_unheld() {   # the arguments of ps__keep
+ps__keep_unheld() {
   local IFS=$' \t\n' k
   if [ -z "$3" ]; then case "$1" in *[![:space:]]*) return 0 ;; esac; fi
   k=$PS__HIT
@@ -1608,14 +1552,7 @@ ps_unreadable() {   # $1 = command
   return 1
 }
 
-# Sets PS__REC to the index of a record whose text is exactly $1, in any reading this shell holds,
-# and fails when there is none. A question about one command handed in as text (ps__runs_tool,
-# ps_git_c_target) answers from the reading that command came from rather than asking python again.
-#
-# The record with the lowest index answers, as when every record kept was walked for each command
-# asked about, which cost a script the square of its pushes. Each record's text is filed as it is
-# kept, lowest index first, so only the few filed beside it are compared.
-ps__record_of() {   # $1 = one command's text
+ps__record_of() {
   local IFS=$' \t\n' k
   [ "${PS__M_ENV}" = "$PATH"$'\x1f'"$PS_SHELL_WORDS" ] || return 1
   ps__filed "$1" 1

@@ -210,7 +210,7 @@ else:
         elif how == "none":
             said = b"lists\x1e0\x1e0\x1e0" + b"\x1cend" * 12
         elif how == "word":
-            said = b"\x1e".join(cut[:-2] + [b" x[$(touch ran)]"] + cut[-1:])
+            said = b"\x1e".join(cut[:-3] + [b"end\x1cx[$(>ran)]"] + cut[-2:])
     sys.stdout.buffer.write(said)
     sys.exit(got.returncode)
 PY
