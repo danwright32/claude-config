@@ -9493,11 +9493,13 @@ Reading an old checkout is the other half, and that one is said rather than refu
   understood, never taken as no file.
   When GitHub agrees the hook says nothing; when it does not, one notice names the repository, what
   it is, what that costs and the command to run before it turns public again; when it cannot tell
-  (gh failed, answered something else or outlasted its 4 second bound, the file or the origin could
+  (gh failed, answered something else or outlasted its 4 second bound, git did not say which checkout
+  this is within the 3 seconds all of the hook's git reads share, the file or the origin could
   not be read) it says it could not tell, never that all is well. It costs one `gh repo view` per
   session start in a repository that carries the file, measured on the personal MacBook on
   2026-11-26 at 0.52 to 0.56 seconds over five runs, against 0.13 to 0.24 over five in a repository
-  with no file and 0.05 over three outside one, at a load average near 40.
+  with no file and 0.05 over three outside one, at a load average near 40. Outside a repository it
+  starts Python once more since that measurement (claude-config#3765), which was not timed.
   It is wired to SessionStart only, never to a prompt.
   Tests: `hooks/test-repo-visibility-notice.sh`.
 

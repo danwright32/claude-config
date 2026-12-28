@@ -12,8 +12,9 @@
 #   2. A repository that is what it says it is meant to be costs one call and says nothing.
 #   3. One that is not gets one notice naming the repository, what it is, what that costs and the
 #      command to run before it turns public again.
-#   4. When it cannot tell (gh fails, answers something else, outlasts its bound, the expectation
-#      or the remote cannot be read) it says it could not tell, and never that all is well.
+#   4. When it cannot tell (gh fails, answers something else, outlasts its bound, git never says
+#      which checkout this is, the expectation or the remote cannot be read) it says it could not
+#      tell, and never that all is well.
 #   5. This repository states its own expectation, the workflow's comment points at it, and the
 #      hook is wired to SessionStart.
 #
@@ -21,6 +22,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/wall-yardstick.sh" || { echo "FAIL: $HERE/lib/wall-yardstick.sh could not be read, so the timed rows have no yardstick"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
+. "$HERE/lib/checkout-of.sh" || { echo "FAIL: $HERE/lib/checkout-of.sh could not be read, so whether this is a checkout is not known"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 HOOK="$HERE/repo-visibility-notice.sh"
 . "$HERE/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
@@ -242,7 +244,11 @@ cat > "$WORK/gitbin/git" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_GIT_CALLS"
 if [ -n "${FAKE_GIT_SILENT:-}" ]; then
-  for a in "$@"; do [ "$a" = "$FAKE_GIT_SILENT" ] && exec sleep 8; done
+  for a in "$@"; do
+    [ "$a" = "$FAKE_GIT_SILENT" ] || continue
+    echo "$$" > "$FAKE_GIT_CALLS.pid"
+    exec sleep "${FAKE_GIT_SECONDS:-8}"
+  done
 fi
 exec "$FAKE_REAL_GIT" "$@"
 SH
@@ -269,12 +275,50 @@ check "git not answering for origin's copy of the file: it says git did not answ
 check "(control) the read that did not answer was made" grep -q 'show' "$GITCALLS"
 check "one bound covers every read: after origin's copy used it all, git is not asked for the origin" \
   bash -c '! grep -q "get-url" "$1"' _ "$GITCALLS"
-# One reader for the notice and the publish gate, so the two cannot come to read the file
-# differently: neither holds a reading of its own.
+. "$HERE/lib/bounded-run.sh" || {
+  echo "FAIL: $HERE/lib/bounded-run.sh could not be read, so a git that never answers could not be cut off here."
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$((fail + 1))"
+  exit 1
+}
+never_answers(){
+  local word="$1" folder="$2"
+  : > "$GITCALLS"; rm -f "$GITCALLS.pid"; : > "$CALLS"
+  jq -nc --arg d "$folder" '{hook_event_name:"SessionStart",session_id:"s1",source:"startup",cwd:$d}' > "$WORK/payload"
+  bounded_run "$(wall_deadline 20 120 "a git that never answers")" env HOOK_TESTS_RUNNING=1 PATH="$BIN:$WORK/gitbin:$PATH" FAKE_CALLS="$CALLS" FAKE_ANSWER="$ANSWER" \
+    FAKE_GIT_SILENT="$word" FAKE_GIT_SECONDS=120 FAKE_REAL_GIT="$REAL_GIT" FAKE_GIT_CALLS="$GITCALLS" \
+    EXPECTED_VISIBILITY_GIT_SECONDS=1 bash "$HOOK" < "$WORK/payload"
+  out="$BOUNDED_OUT"; rc="$BOUNDED_RC"
+}
+never_answers no-such-word "$WORK/notes"
+check "(control) #3765 under the same cut off, with every git call answered, the notice is given: $out" has "$out" "danwright-test/notes is PRIVATE"
+never_answers rev-parse "$WORK/notes"
+cannot "#3765 git never answering which checkout this is"
+check "#3765 git never answering which checkout this is: it says that is what git did not answer: $out" has "$out" "git did not answer when asked which checkout this is"
+check "#3765 git never answering which checkout this is: GitHub is not asked: $(asked)" [ "$(asked)" = "0" ]
+check "#3765 that one read used the whole bound, so git is asked nothing more: $(cat "$GITCALLS")" [ "$(wc -l < "$GITCALLS" | tr -d ' ')" = "1" ]
+stuck="$(cat "$GITCALLS.pid" 2>/dev/null)"
+check "(control) #3765 the git that never answers was started, and its process id was kept: '$stuck'" [ -n "$stuck" ]
+check "#3765 and it is not left running: $stuck" bash -c '! kill -0 "$1" 2>/dev/null' _ "${stuck:-$$}"
+repo planted "https://github.com/danwright-test/planted.git" "public"
+mkdir -p "$WORK/ran"
+for module in json re subprocess; do
+  printf 'open("%s/ran/%s", "w").close()\n' "$WORK" "$module" > "$R/$module.py"
+done
+(cd "$R" && python3 -B -c 'import json, re, subprocess')
+check "(control) #3765 a planted json.py and subprocess.py leave their marks when Python run there imports them (re can be loaded before the folder is looked in): $(ls "$WORK/ran" | tr '\n' ' ')" \
+  [ -e "$WORK/ran/json" -a -e "$WORK/ran/subprocess" ]
+rm -f "$WORK/ran/json" "$WORK/ran/re" "$WORK/ran/subprocess"
+answer PRIVATE
+out="$(cd "$R" && jq -nc --arg d "$R" '{hook_event_name:"SessionStart",session_id:"s1",source:"startup",cwd:$d}' \
+  | env HOOK_TESTS_RUNNING=1 PATH="$BIN:$PATH" FAKE_CALLS="$CALLS" FAKE_ANSWER="$ANSWER" bash "$HOOK" 2>&1)"
+check "#3765 reading the folder from the payload runs no json.py of the session's own folder" [ ! -e "$WORK/ran/json" ]
+check "#3765 the reader runs no re.py or subprocess.py of the session's own folder: $(ls "$WORK/ran" | tr '\n' ' ')" \
+  [ ! -e "$WORK/ran/re" -a ! -e "$WORK/ran/subprocess" ]
+check "#3765 and the notice is still given there: $out" has "$out" "danwright-test/planted is PRIVATE"
 check "the notice reads the expectation through lib/expected-visibility.py" grep -q 'lib/expected-visibility.py' "$HOOK"
 check "and holds no awk reading of its own" bash -c '! grep -q "awk" "$1"' _ "$HOOK"
 check "the publish gate reads it through the same file" grep -q '"expected-visibility.py"' "$HERE/work_names_publish_gate.py"
-agree(){   # $1 = the file's text; the reader's own answer for it, run as the notice runs it
+agree(){
   local d="$WORK/agree"; rm -rf "$d"; mkdir -p "$d/.github"; git -C "$d" init -q
   printf '%s' "$1" > "$d/.github/expected-visibility"
   python3 -B "$HERE/lib/expected-visibility.py" "$d" | sed -n '1,2p' | tr '\n' ' '
@@ -318,16 +362,18 @@ out="$(cd "$WORK/notes" && printf 'not json' | env HOOK_TESTS_RUNNING=1 PATH="$B
 check "a payload that cannot be read still judges the folder the hook runs in: $out" has "$out" "PRIVATE"
 
 # ================================================================ 5. this repository
-# The repository's own files are judged where the repository is, a checkout or CI. Installed under
-# ~/.claude there is no .github folder beside the hooks, and saying so is not a failure.
-if ROOT="$(bash "$HERE/lib/checkout-root.sh" "$HERE/.." 2>/dev/null)" && [ -n "$ROOT" ]; then
+checkout_of "$HERE/.."
+if [ "$checkout_is" = found ]; then
+  ROOT="$checkout_said"
   EXPECT="$ROOT/.github/expected-visibility"
   check "this repository states what it is meant to be" [ -f "$EXPECT" ]
   check "and it is meant to be public, by the one reader" [ "$(python3 -B "$HERE/lib/expected-visibility.py" "$ROOT" 2>/dev/null | sed -n '1,2p' | tr '\n' ' ')" = "stated public " ]
   check "the workflow's comment about free runners points at that file, the assumption's one home" \
     grep -q "expected-visibility" "$ROOT/.github/workflows/tests.yml"
+elif [ "$checkout_is" = elsewhere ]; then
+  checkout_unmeasured "the repository's own expectation file and workflow comment"
 else
-  echo "note: this copy of the suite is not in a checkout, so the repository's own expectation file and workflow comment were not judged here; the checkout's run and CI judge them."
+  check "this repository's own expectation file and workflow comment are judged: $(checkout_unread)" false
 fi
 # The hooks block, by the one lookup: settings.hooks.json in the checkout, settings.json installed.
 . "$HERE/lib/settings-file.sh" 2>/dev/null || hook_settings_file() { return 1; }
