@@ -71,6 +71,10 @@ GB_BUDGET="${D_BUDGET:-40}"
 . "${BASH_SOURCE[0]%/*}/gate-budget.sh" || exit 9
 gb_test_settings STAND_IN
 told_to_end() { : > "$W/told-to-end"; }
+if [ -n "${D_SLOW_START:-}" ]; then
+  eval "og__start_now$(declare -f og_start | sed '1s/^og_start//')"
+  og_start() { /bin/sleep "$D_SLOW_START"; og__start_now "$@"; }
+fi
 [ -z "${D_ON_SIGNAL:-}" ] || GB_ON_SIGNAL=told_to_end
 hold() {
   # The file is whole from the moment it is there, since a stop is asked for on its presence.
@@ -210,6 +214,34 @@ check_eq "at once, not when the held step gave up at the hang ceiling" "no" "$ga
 [[ "$out" =~ stopped\ itself\ 1[0-9][0-9][0-9]s\ after\ it\ started ]] && ok || bad "saying how long the shell had run, on its own clock: ${out:0:400}"
 child="$(pid_of child)"
 if [ -z "$child" ] || hang_wait 'gone "$child"'; then ok; else bad "the held step is ended there too (pid $child)"; fi
+rm -f "$W/hold" "$W/keep"
+
+fresh 4c
+out="$(D_MODE=held D_STOP=3 D_SLOW_START=1 bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5819 a run whose start took a second, still going at its stop of 3, is refused" "2" "$rc"
+waited=""; [[ "$out" =~ stopped\ itself\ ([0-9]+)s\ after\ it\ started ]] && waited="${BASH_REMATCH[1]}"
+if [ -n "$waited" ] && [ "$waited" -ge 3 ] && [ "$waited" -lt "$HANG_S" ]; then ok
+else bad "#5819 a second spent starting the run does not bring the stop forward (said '${waited:-nothing}', the stop is at 3)"; fi
+child="$(pid_of child)"
+if [ -z "$child" ] || hang_wait 'gone "$child"'; then ok; else bad "#5819 the held step is ended there too (pid $child)"; fi
+rm -f "$W/hold" "$W/keep"
+fresh 4d
+mkdir -p "$W/bin"
+cat > "$W/bin/date" <<'STALE'
+#!/bin/sh
+t="$(/bin/date "$@")" || exit 1
+if [ -e "$W/date-asked" ]; then : > "$W/date-asked-again"; else : > "$W/date-asked"; /bin/sleep 1.1; fi
+printf '%s\n' "$t"
+STALE
+chmod +x "$W/bin/date"
+out="$(PATH="$W/bin:$PATH" D_MODE=held D_STOP=3 bash "$WORK/drive.sh" 2>&1)"; rc=$?
+check_eq "#5819 a run whose date answered a second late, still going at its stop of 3, is refused" "2" "$rc"
+waited=""; [[ "$out" =~ stopped\ itself\ ([0-9]+)s\ after\ it\ started ]] && waited="${BASH_REMATCH[1]}"
+if [ -n "$waited" ] && [ "$waited" -ge 3 ] && [ "$waited" -lt "$HANG_S" ]; then ok
+else bad "#5819 a date a second old when it arrives does not bring the stop forward (said '${waited:-nothing}', the stop is at 3)"; fi
+[ -e "$W/date-asked-again" ] && ok || bad "#5819 a date that arrived in a later second of the shell's clock than it was asked in is asked for again"
+child="$(pid_of child)"
+if [ -z "$child" ] || hang_wait 'gone "$child"'; then ok; else bad "#5819 the held step is ended there too (pid $child)"; fi
 rm -f "$W/hold" "$W/keep"
 
 # 4. A run that had already refused when the stop came: its refusal is the one answer, and the
