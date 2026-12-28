@@ -10566,11 +10566,15 @@ milestone.
   claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
   phase can read it as permission to build.
 - **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`,
-  `explained`) is never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`,
-  `publish-refused`, `unanswered`) is renamed
+  `explained`) is never rotated: the review, `partsNow` in `hooks/pairings.ts` and the late
+  answers in `hooks/offer.ts` and `hooks/owed.ts` read it whole. `events.jsonl` (`loaded`,
+  `refused`, `picker-refused`, `publish-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
-  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  line that cannot be written still leaves its error on record, and is renamed the same way into
+  `rotated/<time>-<session>.errors.jsonl` (#5606: it had reached 26 MB). It goes first, so the
+  error of a failed rotation of the events file lands in the errors file its line names. No age
+  is set at which a rotated errors file is dropped. Every line carries `v`, `kind`,
   `at`, `session` and `headless`, which is null where no session start has said, a different
   fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
   path is refused, never resolved against the engine's folder and never replaced by the real
@@ -11734,8 +11738,8 @@ with `tests/test-bigger-is-better-review.sh`. What ran in real sessions is under
 - **The review is a script that prints tallies and writes no file.** It is run by hand, or by a
   session Dan asks: `node --experimental-strip-types --no-warnings
   ~/.claude/hooks/lib/bigger-is-better-review.mjs`, with `--since YYYY-MM-DD` to count from a day
-  on, days being US Eastern ones. It reads the three record files, every rotated events file
-  included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
+  on, days being US Eastern ones. It reads the three record files, every rotated events
+  and errors file included, and hands them to `tally` and `reviewLines` in `hooks/review.ts`, a pure module the
   mod's tests and the pairing tool count with too, so the script and the mod cannot count two
   ways. It exits 1 when a record file or the pairings file could not be read, and 2 when it
   could not start. Nothing it prints holds a path, a branch, a repository, a session or words a
@@ -15123,7 +15127,16 @@ bigger version of the fix, and that archived records stay readable for one year.
   out at a time, by a lease on `sweep:settled` that lapses after 30 minutes, or at once where
   the session holding it is not in a list of open sessions that can be believed. The lease is
   given up by a versioned write, only where the record is still that run's to write, so a lease
-  another session took after a run overran is left as that session wrote it. The words Dan typed
+  another session took after a run overran is left as that session wrote it. The sessions seen
+  closed and the folders seen gone, kept in the same record, are saved as soon as the records are
+  judged, before any is moved (#5716), by the same versioned write under the same check of whose
+  turn it is. Until then they were saved only as the lease was given up, so a run on 2026-12-23
+  that took 32 minutes lost its turn at 30 and its list with it. A save the store refuses for
+  size is tried again after each set of records that leaves, and until it lands the sets leave
+  one at a time, whether the run held its lease from the start or got one once there was room.
+  Where another run has saved its own list by then, that list stays. A run that ends with its
+  lists never saved says why in its `swept` line (`listsNotSaved`: `store-full`, `turn-taken` or
+  `failed`). The words Dan typed
   at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
   lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds. The line
   of a pass that ended is never pruned (Dan, 2026-12-21: "Keep them for good").
@@ -15166,7 +15179,8 @@ bigger version of the fix, and that archived records stay readable for one year.
 - **Said to Dan.** A session is told once when the store is past 80% of its limit after a
   clearing out (`STORE_WARN_SHARE`), in place of the 3 MiB line. Each clearing out writes a
   `swept` line with its mode, what it moved by kind, what it could not read, the characters and
-  keys left and how long it took; the review prints the newest whole one as how full the store
+  keys left and how long it took, and a `sweep-began` line as it starts, with the same `began`
+  time, so one that never ended is on record (#5716); the review prints the newest whole one as how full the store
   is. The weekly Slack line is unchanged.
 - **The baseline.** A branch whose pass ended and was archived must get no fresh pass when a Mac
   is seeded again, so the seeder searches `archive.jsonl` for ended passes where a branch holds

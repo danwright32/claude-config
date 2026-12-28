@@ -258,7 +258,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     archivePruneFails?: string
     onArchivePrune?: () => void
     archiveSearchFails?: string
-    rotateFails?: string
+    rotateFails?: Record<string, string>
     rotated: Record<string, string>
     screenRefuses?: string
     typedFails?: boolean
@@ -437,10 +437,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       return answer(ok(''))
     }
     if (argv[0] === '/bin/sh' && argv[2] === ROTATE_SCRIPT) {
-      if (ctl.rotateFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.rotateFails })
-      const file = `${argv[4]}/events.jsonl`
+      const fails = ctl.rotateFails?.[argv[7] as string]
+      if (fails !== undefined) return answer({ exitCode: 1, stdout: '', stderr: fails })
+      const file = `${argv[4]}/${argv[7]}`
       if (utf8.encode(appended[file] ?? '').length > Number(argv[6])) {
-        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.events.jsonl`] = appended[file] as string
+        ctl.rotated[`${argv[4]}/rotated/${argv[5]}.${argv[7]}`] = appended[file] as string
         appended[file] = ''
       }
       return answer(ok(''))
