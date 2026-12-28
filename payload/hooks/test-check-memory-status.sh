@@ -503,7 +503,7 @@ check "#4024 a link in emphasis is read, and what follows the emphasis with it" 
 check "#4024 and so is one whose emphasis ends the line" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/glued#5 and holds "pending"; GitHub reports it merged.')"
 d="$(mem gluedbareem "- __#4__ still open
 - pending: __PR #40__
-- #4open
+- pending: #4open
 - pending: #7_x")"
 run "$d" ""
 check "#4024 a bare number in emphasis is counted as skipped, and one with a word glued to it is not" "$(has "$OUT" '(MEMORY.md lines 1, 2)')"
