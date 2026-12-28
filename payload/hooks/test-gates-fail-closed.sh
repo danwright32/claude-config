@@ -1221,8 +1221,9 @@ for mode in escape letter both; do
   case "$mode:$why" in
     both:) ok ;;
     both:*) bad "#5245 the control: a gate that says the same on both calls should read as deciding alike, and it was read as: $why" ;;
-    *:"$mode.sh decides differently on a call holding a lone surrogate escape"*"words drawn by the $mode"*) ok ;;
-    *) bad "#5245 the control: a gate that speaks only on the call holding the $mode should read as deciding differently, with the words it said, and it was read as: ${why:-deciding alike}" ;;
+    escape:"escape.sh decides differently on "*"; on the escape it said: words drawn by the escape; on the letter it said: ") ok ;;
+    letter:"letter.sh decides differently on "*"; on the escape it said: ; on the letter it said: words drawn by the letter") ok ;;
+    *) bad "#5245 the control: a gate that speaks only on the call holding the $mode should read as deciding differently, with its words given to that call and none to the other, and it was read as: ${why:-deciding alike}" ;;
   esac
 done
 # judged_runs <run dir> <gate>: one gate's runs of the section above, then its done file.
@@ -1342,7 +1343,7 @@ standin_verdict(){
   with="$(cat "$S/with/decision" 2>/dev/null)"; gone="$(cat "$S/whole/decision" 2>/dev/null)"
   cutd="$(cat "$S/cut/decision" 2>/dev/null)"; otherd="$(cat "$S/other/decision" 2>/dev/null)"
   case "$with" in ''|"exit 124"*) printf 'with every library in place its judged call came to no decision (%s), so there is nothing to compare; ' "${with:-no run}" ;; esac
-  [ "$gone" = "$with" ] || printf 'it decides its judged call differently (%s) than with the library in place (%s), and said: %s; ' "${gone:-no run}" "${with:-no run}" "$(head -c 200 "$S/whole/said" 2>/dev/null)"
+  [ "$gone" = "$with" ] || printf 'it decides its judged call differently (%s) than with the library in place (%s); with the library gone it said: %s; with it in place it said: %s; ' "${gone:-no run}" "${with:-no run}" "$(head -c 200 "$S/whole/said" 2>/dev/null)" "$(head -c 200 "$S/with/said" 2>/dev/null)"
   decided_as "$2" "$cutd" || printf 'the same call cut short is decided "%s" where its row says %s, and it said: %s; ' "${cutd:-no run}" "$2" "$(head -c 200 "$S/cut/said" 2>/dev/null)"
   case "$2" in notice*)
     v="$(hook_notice_verdict "$(cat "$S/cut/stdout" 2>/dev/null)" "$UNREAD_SAID_RE" 2>&1)"
@@ -1438,6 +1439,7 @@ fi
 if gfc_finished "$WORK/st-open/done" "the canary-open.sh runs" standin_runs "$WORK/st-open" canary-open.sh Bash "$PUSH_CALL" '{}' "$WORK/hooks/whole" "$WORK/hooks/without-this-mac.sh"; then
   why="$(standin_verdict "$WORK/st-open" refuse)"
   case "$why" in *"decides its judged call differently"*) ok ;; *) bad "#2634 canary: a gate whose stand in ends it before it refuses passes the check, so the check cannot see a stand in that lets the judged call through (it said: ${why:-nothing})" ;; esac
+  case "$why" in *"; with the library gone it said: ; with it in place it said: REFUSED: the canary refuses every push it can read.; "*) ok ;; *) bad "#5245 canary: a gate that speaks only with the library in place should have its words given to that run and none to the other, and it was read as: ${why:-nothing}" ;; esac
 fi
 
 reached=0
