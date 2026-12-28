@@ -598,14 +598,68 @@ class CompactRead(ToolRead):
             self.assertEqual(rc, 2, text)
             self.assertNotIn("Traceback", text)
 
-    def test_text_the_tool_would_block_still_comes_through(self):
-        name = 'Send a=1; b=2 & "c" 100% | done?'
-        html_text = self.edited("Set Booking Details", html.escape(name)).replace(N[16], "f0000016-0000-4000-8000-000000000016")
-        texts = self.parts(html_text, url=EDITOR_URL + "?tab=1&view=2")
+    def test_a_label_the_tool_would_blank_is_left_out_and_is_no_difference(self):
+        snap = self.snapshot()
+        for label in ("pick a=made-up; b=2", "?a=made-up&b=2", "a=made-up " + "x" * 90 + ";", "abc.def.madeup", "abcdefMADEUP0123456789"):
+            with self.subTest(label):
+                html_text = self.edited("<div>Delay</div><div>7 days</div><span>15</span>", html.escape(label))
+                texts = self.parts(html_text, url=EDITOR_URL + "?tab=1&view=2")
+                self.assertNotIn("BLOCKED", texts[0])
+                self.assertNotRegex(texts[0], "(?i)made-?up")
+                self.assertIn("(left out: looks like ", texts[0])
+                rc, text = self.diff(snap, texts)
+                self.assertEqual(rc, 0, text)
+        self.assertIn("(left out: looks like cookie or query text)", self.parts(self.edited("7 days", "a=1; b"))[0])
+
+    def test_labels_that_only_together_look_like_a_query_all_come_through(self):
+        html_text = self.edited("7 days", "Wait = 7").replace("Update Tasks in Queue", "R&amp;D; tasks 100% | x")
+        texts = self.parts(html_text)
         self.assertNotIn("BLOCKED", texts[0])
+        self.assertIn("Wait = 7", texts[0])
+        self.assertIn("R&D; tasks", texts[0])
         rc, text = self.diff(self.snapshot(), texts)
-        self.assertEqual(rc, 1, text)
-        self.assertIn(f'new node "Update Contact{name}16"', text)
+        self.assertEqual(rc, 0, text)
+
+    def test_an_id_or_an_exit_the_tool_would_blank_refuses_the_read_without_showing_it(self):
+        snap = self.snapshot()
+        bad = "a=made-up&amp;b=2"
+        for name, html_text in (("node id", self.canvas_html.replace(N[15], bad)),
+                                ("node id", self.canvas_html.replace(N[15], "abcdefMADEUP0123456789")),
+                                ("exit", self.edited('data-fake-fiber-handle="no"', f'data-fake-fiber-handle="{bad}"')),
+                                ("line id", self.edited("rf__edge-e0000005-0000-4000-8000-000000000005", f"rf__edge-{bad}"))):
+            with self.subTest(name):
+                text = self.tool(html_text, "{part: 1}")
+                self.assertNotIn("BLOCKED", text)
+                self.assertNotRegex(text, "(?i)made-?up")
+                rc, said = self.diff(snap, [text])
+                self.assertEqual(rc, 2, said)
+                self.assertRegex(said, f"{name} on this canvas looks like (cookie or query text|encoded data or a key)")
+
+    def test_unreadable_text_the_tool_would_blank_is_left_out(self):
+        html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', 'aria-label="a=made-up; b=2"')
+        text = self.tool(html_text, "{part: 1}")
+        self.assertNotRegex(text, "BLOCKED|made-up")
+        rc, said = self.diff(self.snapshot(), [text])
+        self.assertEqual(rc, 2, said)
+        self.assertIn("(left out: looks like cookie or query text)", said)
+        self.assertIn("e0000005", said)
+
+    def test_an_unreadable_label_cut_inside_an_emoji_is_still_reported(self):
+        snap = self.snapshot()
+        for lead in ("x", "xx"):
+            with self.subTest(lead):
+                html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', f'aria-label="{lead}{chr(0x1F600) * 150}"')
+                text = self.tool(html_text, "{part: 1}")
+                "".join(self.compact(text)["rows"]).encode("utf-8")
+                rc, said = self.diff(snap, [text])
+                self.assertEqual(rc, 2, said)
+                self.assertIn("could not read", said)
+
+    def test_an_id_with_an_emoji_comes_back_whole(self):
+        odd = "node" + chr(0x1F600)
+        journey = json.loads(json.dumps(V1).replace(N[15], odd))
+        rc, text = self.diff(self.snapshot(journey), self.parts(self.canvas_html.replace(N[15], odd)))
+        self.assertEqual(rc, 0, text)
 
     def test_ids_with_the_marks_the_rows_use_come_back_whole(self):
         odd = "a|b<c>%=é"
@@ -663,6 +717,26 @@ class ClickPoint(ToolRead):
         self.assertNotIn("error", out)
         self.assertTrue(400 < out["x"] < 600 and 300 < out["y"] < 400, out)
         self.assertFalse(480 < out["x"] < 520 and 330 < out["y"] < 370, out)
+
+    def test_a_button_diagonally_beside_the_middle_is_avoided(self):
+        for left, top in ((503, 353), (467, 353), (503, 317), (467, 317)):
+            with self.subTest(left=left, top=top):
+                out = self.click(self.page(f'<button data-fake-layer="5" data-fake-rect="{left},{top},30,30">x</button>'))
+                self.assertNotIn("error", out)
+                near = out["x"] + 4 >= left and out["x"] - 4 < left + 30 and out["y"] + 4 >= top and out["y"] - 4 < top + 30
+                self.assertFalse(near, out)
+
+    def test_a_cover_or_a_label_the_tool_would_blank_is_left_out_of_the_answer(self):
+        for said in ("remove a=made-up", "abcdefMADEUP0123456789", "abc.def.madeup"):
+            with self.subTest(said):
+                cover = f'<button aria-label="{said}" data-fake-layer="5" data-fake-rect="390,290,220,120">x</button>'
+                out = self.click(self.page(cover).replace("Update Tasks", said))
+                self.assertIn("In the way: <button>", out["error"])
+                self.assertNotRegex(json.dumps(out), "(?i)made-?up|BLOCKED")
+                self.assertIn("left out", out["label"])
+        out = self.click(self.page().replace("Update Tasks", "a=made-up"))
+        self.assertEqual((out["x"], out["y"]), (500, 350))
+        self.assertNotIn("made-up", out["label"])
 
     def test_a_control_inside_the_node_is_avoided(self):
         for inside in ('<button data-fake-rect="485,335,30,30">x</button>',

@@ -8,10 +8,16 @@
   function hasClass(el, name) {
     return (" " + (el.getAttribute("class") || "") + " ").indexOf(" " + name + " ") >= 0;
   }
+  function mayBeBlanked(text) {
+    return /=|^[\w-]+\.[\w-]+\.[\w-]+$|^[A-Za-z0-9+/]{20,}$/.test(text);
+  }
+  function cut(text) {
+    return text.slice(0, 80).replace(/[\ud800-\udbff]$/, "");
+  }
   function describe(el) {
     if (!el) return "nothing (off the screen)";
     var label = el.getAttribute("aria-label") || el.getAttribute("class") || "";
-    return "<" + String(el.tagName).toLowerCase() + ">" + (label ? " " + label.slice(0, 80) : "");
+    return "<" + String(el.tagName).toLowerCase() + ">" + (label && !mayBeBlanked(label) && !mayBeBlanked(cut(label)) ? " " + cut(label) : "");
   }
   function landsOnNode(hit) {
     for (var el = hit; el; el = el.parentElement) {
@@ -28,7 +34,8 @@
   if (!node) return { error: "no node with this id is drawn on the canvas" };
 
   var box = node.getBoundingClientRect();
-  var label = String(node.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  var text = String(node.textContent || "").replace(/\s+/g, " ").trim();
+  var label = mayBeBlanked(text) || mayBeBlanked(cut(text)) ? "(left out: the browser tool may blank it)" : cut(text);
   if (box.right <= 0 || box.bottom <= 0 || box.left >= innerWidth || box.top >= innerHeight) {
     return { label: label, error: "this node is off the screen; move the canvas until it shows, then run this again" };
   }
@@ -37,7 +44,8 @@
     for (var c = 0; c < STEPS.length; c++) {
       var x = Math.round(box.left + box.width * STEPS[c]);
       var y = Math.round(box.top + box.height * STEPS[r]);
-      var around = [[x, y], [x - MARGIN, y], [x + MARGIN, y], [x, y - MARGIN], [x, y + MARGIN]];
+      var around = [[x, y], [x - MARGIN, y], [x + MARGIN, y], [x, y - MARGIN], [x, y + MARGIN],
+        [x - MARGIN, y - MARGIN], [x + MARGIN, y - MARGIN], [x - MARGIN, y + MARGIN], [x + MARGIN, y + MARGIN]];
       var blocked = null;
       for (var a = 0; a < around.length && !blocked; a++) {
         var hit = document.elementFromPoint(around[a][0], around[a][1]);

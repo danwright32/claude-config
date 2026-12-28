@@ -251,8 +251,10 @@ def expand_compact(parts, paths):
     not_saved_whole = InputError("the rows of this compact read are not the ones the page script returned (a row was changed, "
                                  "dropped or cut short when it was saved); save its text again")
     check = 0
-    for c in "\n".join("|".join(row.split("|")[:3]) if row.startswith("n|") else row for row in rows):
-        check = (check * 31 + ord(c)) % CHECK_MODULUS
+    checked = "\n".join("|".join(row.split("|")[:3]) if row.startswith("n|") else row for row in rows)
+    units = checked.encode("utf-16-le", "surrogatepass")
+    for low, high in zip(units[::2], units[1::2]):
+        check = (check * 31 + low + 256 * high) % CHECK_MODULUS
     if check != parts[0]["check"]:
         raise not_saved_whole
     ids, lines, nodes, unreadable = {}, [], [], []

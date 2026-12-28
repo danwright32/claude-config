@@ -172,8 +172,11 @@ script takes it from React's own data on the element where the page exposes it.
 
 - **Compact** (`{part: 1}`), the one to use. The Claude in Chrome JavaScript tool cuts a string at
   1,000 characters, a list at 100 entries and the whole answer at 51,200 characters, and blanks a
-  string holding `=` with `;` or `&` (read in the extension's own code, versions 1.0.122 and 1.0.124,
-  on 2026-12-28). The compact read stays inside all of them. It lists each node once, with its whole
+  string that looks like cookie or query text (`=` with `;` or `&`), a token or a key (read in the
+  extension's own code, versions 1.0.122 and 1.0.124, on 2026-12-28). The compact read stays inside
+  the size limits, and never carries a value past that blanking: a label like that is left out and
+  marked so, which `jdiff.py` never counts as a difference, and a node id, line id or exit like that
+  makes the read refuse without showing it. It lists each node once, with its whole
   id, and writes each line as the numbers of its two nodes and its exit, so no id is ever shortened.
   A journey of 130 nodes and 200 lines fits in one part. `jdiff.py` refuses it when a part is left
   out, two parts come from different reads, or a row was changed or dropped while saving (a

@@ -4,6 +4,8 @@
   var ROWS_TEXT_MAX = 900;
   var ROWS_TEXTS_PER_PART = 20;
   var CHECK_MODULUS = 4294967291;
+  var wholeLabels = [];
+  var wholeUnreadable = [];
   var out = {
     source: "react-flow canvas",
     page: typeof location !== "undefined" && location ? String(location.href) : null,
@@ -49,41 +51,76 @@
     var count = 0;
     var rows = [];
     var checked = [];
-    function add(sure, label) {
-      checked.push(sure);
-      rows.push(label === undefined ? sure : sure + "|" + label);
+    var refusal = null;
+    function blankedAs(value) {
+      if (value.indexOf("=") >= 0 && /[;&]/.test(value)) return "cookie or query text";
+      if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value)) return "a sign in token";
+      if (/^[A-Za-z0-9+/]{20,}={0,2}$/.test(value)) return "encoded data or a key";
+      return null;
     }
-    function safeLabel(text) {
-      return text.slice(0, 60).replace(/[\ud800-\udbff]$/, "").replace(/[%=|\u0000-\u001f]/g, function (c) {
+    function leftOut(kind) {
+      return "(left out: looks like " + kind + ")";
+    }
+    function cut(text, length) {
+      return text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
+    }
+    function escapeMarks(text, marks) {
+      return text.replace(marks || /[%|\u0000-\u001f]/g, function (c) {
         return "%" + ("0" + c.charCodeAt(0).toString(16)).slice(-2);
       });
     }
+    function sent(value, what) {
+      var kind = blankedAs(value);
+      if (kind && !refusal) {
+        refusal = what + " on this canvas looks like " + kind + ", which the browser tool blanks, so the compact read cannot be made";
+      }
+      return value;
+    }
+    function shown(whole, length) {
+      var kind = blankedAs(whole) || blankedAs(cut(whole, length));
+      return kind ? leftOut(kind) : cut(whole, length);
+    }
+    function add(sure, label) {
+      var text = label === undefined ? "" : "|" + escapeMarks(label);
+      if (text && blankedAs(sure + text)) text = "|" + leftOut(blankedAs(sure + text));
+      sent(sure + text, "a row");
+      checked.push(sure);
+      rows.push(sure + text);
+    }
     function edgeWithoutEnds(line) {
-      return line.edge.split(line.from).map(function (piece) {
-        return piece.split(line.to).map(encodeURIComponent).join(">");
+      return sent(line.edge, "a line id").split(line.from).map(function (piece) {
+        return piece.split(line.to).map(function (rest) {
+          return escapeMarks(rest, /[%|<>\u0000-\u001f]/g);
+        }).join(">");
       }).join("<");
     }
     function exitOf(line) {
       if (!("handle" in line)) return "?" + (line.edge ? edgeWithoutEnds(line) : "");
-      return line.handle === null ? "-" : ":" + encodeURIComponent(String(line.handle));
+      return line.handle === null ? "-" : ":" + escapeMarks(sent(String(line.handle), "an exit"));
     }
 
-    out.nodes.forEach(function (node) {
+    out.nodes.forEach(function (node, at) {
       if (number[node.id]) return;
       number[node.id] = ++count;
-      add("n|" + count + "|" + encodeURIComponent(node.id), safeLabel(node.label));
+      add("n|" + count + "|" + escapeMarks(sent(node.id, "a node id")), shown(wholeLabels[at], 60));
     });
     out.lines.forEach(function (line) {
       [line.from, line.to].forEach(function (id) {
         if (number[id]) return;
         number[id] = ++count;
-        add("e|" + count + "|" + encodeURIComponent(id));
+        add("e|" + count + "|" + escapeMarks(sent(id, "a node id")));
       });
       add("l|" + number[line.from] + "|" + number[line.to] + "|" + exitOf(line));
     });
-    out.unreadable.forEach(function (item) {
-      add("u|" + encodeURIComponent(JSON.stringify(item).slice(0, 200)));
+    wholeUnreadable.forEach(function (item) {
+      var safe = {};
+      Object.keys(item).forEach(function (key) {
+        safe[key] = item[key] === null ? null : shown(item[key], 90);
+      });
+      var row = "u|" + escapeMarks(cut(JSON.stringify(safe), 240));
+      add(blankedAs(row) ? "u|" + leftOut(blankedAs(row)) : row);
     });
+    if (refusal) return refuse(refusal);
 
     var check = 0;
     var all = checked.join("\n");
@@ -91,9 +128,10 @@
 
     var texts = [];
     for (var r = 0; r < rows.length; r++) {
-      if (rows[r].length > ROWS_TEXT_MAX) return refuse("an id or an exit on this canvas is too long for the compact read: " + rows[r].slice(0, 200));
+      if (rows[r].length > ROWS_TEXT_MAX) return refuse("an id or an exit on this canvas is too long for the compact read: " + cut(rows[r], 200));
       var last = texts.length - 1;
-      if (last >= 0 && texts[last].length + 1 + rows[r].length <= ROWS_TEXT_MAX) texts[last] += "\n" + rows[r];
+      var joined = texts[last] + "\n" + rows[r];
+      if (last >= 0 && joined.length <= ROWS_TEXT_MAX && !blankedAs(joined)) texts[last] = joined;
       else texts.push(rows[r]);
     }
     var parts = Math.ceil(texts.length / ROWS_TEXTS_PER_PART);
@@ -123,6 +161,7 @@
     var m = label ? EDGE_LABEL.exec(label.trim()) : null;
     if (!m) {
       out.unreadable.push({ edge: id, label: label });
+      wholeUnreadable.push({ edge: id, label: label });
       continue;
     }
     var line = { edge: id, from: m[1], to: m[2] };
@@ -141,9 +180,11 @@
     var text = String(nodes[n].textContent || "").replace(/\s+/g, " ").trim();
     if (!nid) {
       out.unreadable.push({ node: text.slice(0, 80) });
+      wholeUnreadable.push({ node: text });
       continue;
     }
     out.nodes.push({ id: nid, label: text.slice(0, 80) });
+    wholeLabels.push(text);
   }
 
   if (out.lines.length === 0 && out.nodes.length === 0 && out.unreadable.length === 0) {
