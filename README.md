@@ -9374,7 +9374,9 @@ And a fifth reads it for what an agent's command prints:
   search (`grep -v`, `--invert`) included, counts as shown, and so does one that ends at `cut`, so
   a printing filter no list names (`sed p`, `awk 1`, `base64`) is refused rather than let through.
   A payload it cannot read is refused when its text holds one of the words where a command starts
-  with nothing but options after it.
+  with nothing but options after it. Since claude-config#5412 the secret guard mod refuses a bare
+  listing too, in the main session as well, and with no pass for one sent to a file or searched
+  (README "Mods", `secret-guard`), so what this gate lets through is no longer what runs.
 
   What it costs in refused commands, measured on 2026-12-11 with the gate's own reading over every
   Bash command an agent typed in this Mac's transcripts from 2026-11-26 to 2026-12-11 (141,015
@@ -18991,7 +18993,72 @@ never ran.
 
 Refuses commands that print a secret (`cat .env`, `echo $TOKEN`, bare `printenv` or `env`, an
 uncaptured `gh auth token`), refuses any tool input carrying a known secret or a token shaped value
-outside a `.env` file, and scrubs secrets from tool results before the transcript keeps them. A call
+outside a `.env` file, and scrubs secrets from tool results before the transcript keeps them. Since
+#5412 a command that prints an env file is refused in these forms too: grep, sed, awk and rg with
+the pattern after `--` or joined to `-e` (`grep -ec .env`); a name the shell fills in (`.env*`,
+`{.env,/dev/null}`, though never a name that starts with a star, which no shell fills with a dot
+file, so `*.env` and `docs/*.*` pass); a variable the call sets (`X=.env; cat $X`, a `for` loop);
+`base64`, `rev`, `diff`, `perl -pe1`, `ruby -pe1` and their like, and `dd if=` with no `of=` or
+with one that names the screen (`/dev/stdout`); a loop or a `read` fed the file whose variable is
+then echoed anywhere but into a file; a redirect from the file with no command, alone or inside
+`$( )`, or written before its command (`< .env cat`); `cat` behind `noglob`, `nocorrect`,
+`builtin`, `coproc` or a dash; the text `emulate -c` or `eval` runs, read again as a command with
+the variables set outside it; inline python or node that reads the file and prints more than
+fixed text or a count of it (`len(...)`, `.length`, also inside an f-string or a template); a
+block fed the file (`{ cat; } < .env`) that holds a reader the guard knows, or `dd` with no
+`if=`, naming no file of its own, where the value of an option is no such file
+(`{ grep -e KEY; } < .env`, `{ awk -F = '{print $2}'; } < .env`) and a dash or `/dev/stdin` is
+the file it is fed, unless that reader prints no line of it or its output goes to a file or to
+`/dev/null`; `dd` fed the file with no block around it; and an env
+file standing where a command's name should be, which is how mod-kit's reader hands over
+`grep -c KEY (--format=x|y) .env` and `cat (.env|x)` (so `./.env.sh` run as a script is refused
+too, since the guard counts `.env.sh` as an env file, while `. .env`, `source .env` and an array
+of the names pass). And a command that prints the whole environment is refused in every session,
+the main one included (#4762): a `declare`, `typeset`, `export` or `set` that names no variable
+(sent to a file or piped on included, one piped into `cut -d= -f1` too, since that cut leaves
+the later lines of a value that spans lines in), `jq` or
+`gh --jq` naming `env` or `$ENV` (one variable by name passes unless its name is a secret's, and
+so do its names, their count, whether it has one, and the field `env` read by its name,
+`{name, env}`), python printing `os.environ` and node printing `process.env` (handed as `env` to
+a call that starts a child, `subprocess.run` or `spawn` say, it passes, and as the `env` of
+anything else it is refused), either walking its pairs or its values, or those of a copy made
+where it is walked (`dict(os.environ).items()`, `os.environ.copy().items()`,
+`Object.entries({ ...process.env })`), beside a print of more than fixed text or a count, and
+either printing one variable whose name is a secret's as the print
+call's own argument (its length passes, and so does a check of whether it is set: a comparison,
+`is`, `in`, `not`, `!`, `typeof`, a `?` choice or python's `"set" if ... else`). Python, node and
+jq code is read with its strings and comments masked, and node's regular expressions too, so the
+words inside one count for nothing and a quote inside one hides no code. The text that refusal
+hands the session names what to run instead, `typeset +` in zsh or `compgen -e` in bash, never
+`declare -p | cut -d= -f1`, which this guard refuses in every session and `env-print-gate.sh`
+refuses from an agent. The blocked card on screen keeps the sentence settled with Dan on
+2026-10-03 for every refusal, and so does the text of a refusal that has no card (a call with no
+id, whose row shows the text). What still passes: a check that an env file exists, a listing of
+the files, a count or a yes or no from grep (#5329), also through a variable the call set to the
+file's plain name, `diff -q`, an edit (`echo ... >> .env`, `cp`, `perl -i`, and `base64 -d`,
+`perl` or another reader #5412 added writing into the file), a program run with it loaded
+(`source`, `--env-file`), a command that only sets a variable, and one ordinary variable by name.
+What it cannot see: a value carried through a variable inside python or node (a copy of the
+environment kept in one and walked later, say), a script file's own code, an env file whose name
+does not start with `.env` (`prod.env`), `tee` fed the file, in a block or alone (no mod but
+mod-kit may name `tee`, by `tools/check-mod-shared-parts.sh`), and, in a block fed the file, a
+command it does not know
+as a reader (`xargs`) or an option's value it does not know of, which it takes for the reader's
+own file (it knows the options of grep, rg, sed, awk, jq, head, tail, cut, sort, uniq, column,
+paste, nl, od, fold, fmt, expand, base64, perl and ruby). What it refuses wrongly:
+python or node that reads the file and prints something worked out from it other than a count
+(the names in it, say), and a loop fed the file that echoes only the name on each line, neither of
+which it can tell from printing the text; python or node that walks the environment's pairs
+into a copy and prints anything but fixed text or a count (a filtered copy handed to a child
+beside its printed exit code); a counting or yes or no grep handed its pattern by `-e` in a block
+fed the file, as `grep -c -e KEY .env` was before #5412; a secret's variable printed through
+`&&`, which gives
+the value when it is empty; a quoted word that holds both a pattern character and a variable
+(`cat "$d/.*$x"`), which it reads as a pattern the shell fills in; and, as before #5412,
+`env --version` or `env --help` typed with no redirect (with one they pass, where every other
+`env` the command types runs a command and the reader found no more bare ones than were typed so)
+and a reader the guard already knew writing into the file (`cat new.txt >> .env`,
+`sed ... > .env`). A call
 another mod answers itself never reaches its `tool.call` hook, so that mod asks first through
 mod-kit's screen, which asks `$.secretGuard.screen`: the same check, card and toast; a check that
 fails refuses. Its own `tool.call` hook refuses too when its check throws (an older mod-kit with no
@@ -19002,7 +19069,7 @@ No override.
 
 </td><td>
 
-#607, #707, #1298
+#607, #707, #1298, #5329, #5412, #4762
 
 </td></tr>
 <tr><td>
