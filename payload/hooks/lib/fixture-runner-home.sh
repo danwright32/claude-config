@@ -42,9 +42,6 @@
 #
 # Sourced, never executed.
 
-# fixture_runner_home <throwaway dir>: plants the config folder and the Mac's stores under that
-# directory and exports CLAUDE_HOME and every Mac store seam at them. Refuses, exporting nothing, a
-# directory that is empty, the root, the home folder, or this user's own config folder.
 fixture_runner_home(){
   local root="${1%/}"
   case "$root" in
@@ -76,4 +73,5 @@ fixture_runner_home(){
   export SYNC_ZSHRC="$root/mac/zshrc"
   export SYNC_WATCH_PID_FILE="$root/mac/claude-sync-watch.pid"
   export SYNC_HOLD_FILE="$root/mac/claude-sync-hold"
+  export HOOK_TESTS_TIMINGS="$root/mac/suite-timings"
 }

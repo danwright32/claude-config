@@ -15,19 +15,6 @@
 # waited for it. Every other check in that suite builds a tree of its own, so nothing a change adds
 # elsewhere in the repository can turn it red, and it has no business in the gate's path.
 #
-# So the checks that DO read the repository live here, in a suite the gate selects by the same
-# rule as any other scanner, and they still run before every push. They are three:
-#
-#   1. the runner, asked only which directories of the real repository it would read;
-#   2. every suite in the repository read for a print of an unmeasured part in a shape the runner
-#      does not read (#1444);
-#   3. every suite in the repository read for a check that declares itself unmeasured and counts
-#      as a pass (#1452).
-#
-# The two source scans are tested against fixtures here too, beside the scan of the real tree, so
-# the scan and its proof stay in one file (L1). The runner's own handling of those prints, which
-# needs fixture runs, stays in test-run-all-tests.sh.
-#
 # Do not add a check here that builds fixture trees and runs the runner on them: that is the cost
 # this file was split out to keep off every push. And do not add one that lists the repository to
 # test-run-all-tests.sh, which would make the gate run that whole suite again;
@@ -211,6 +198,70 @@ if [ -n "$pu_root" ] && [ -f "$pu_root/payload/hooks/run-all-tests.sh" ] && [ "$
     || check "#1452 no suite in the repository counts a part it could not measure as a passing check" "print $PART_MARK <what, and why> and count nothing: $(printf '%s\n' "$dp_stray" | sed "s|^$pu_root/||" | cut -c1-200 | tr '\n' ';')"
 else
   printf '%s %s\n' "$PART_MARK" "the source scan for checks that declare themselves unmeasured, because this copy is not in a checkout and none was handed in RUN_ALL_TESTS_CHECKOUT"
+fi
+
+RUNNER_FILE="run-all-tests"".sh"
+STORE_SETTING="HOOK_TESTS""_TIMINGS"
+runner_starts_on_the_real_store(){
+  awk -v runner="$RUNNER_FILE" -v setting="$STORE_SETTING" -v dq=$'\x22' '
+    function report_copy(){ if (copy_at != "" && !own_store) print copy_at }
+    function names_runner(text,   v){
+      if (index(text, runner)) return 1
+      for (v in runner_var) if (index(text, "$" v dq) || index(text, "${" v "}")) return 1
+      return 0
+    }
+    function judge(text, at,   own_line, rest, word){
+      if (text ~ /^[[:space:]]*#/) return
+      own_line = index(text, setting "=") > 0
+      if (text ~ /(^|[[:space:];&(])fixture_runner_home[[:space:]]/) { own_store = 1; from_here = 1 }
+      if (text ~ ("(^|[[:space:];&])export[[:space:]]+" setting "=")) from_here = 1
+      if (own_line) own_store = 1
+      if (match(text, /^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=/)) {
+        word = substr(text, RSTART, RLENGTH - 1); rest = substr(text, RSTART + RLENGTH)
+        sub(/^[[:space:]]*/, "", word)
+        if (rest ~ ("^" dq "[^" dq "]*" runner dq "[[:space:]]*$")) runner_var[word] = 1
+      }
+      if (copy_at == "" && text ~ /(^|[[:space:];&])cp[[:space:]]/ && names_runner(text)) copy_at = FILENAME ":" at ":" text
+      if (own_line || from_here || index(text, "HOOK_TESTS_LIST_ONLY=1") || index(text, "HOOK_TESTS_DEAL=")) return
+      rest = text
+      while (match(rest, "(^|[[:space:](])bash[[:space:]]+" dq "[$][^" dq "]*" dq)) {
+        word = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
+        if (names_runner(word)) { print FILENAME ":" at ":" text; return }
+      }
+    }
+    FNR == 1 { report_copy(); split("", runner_var); own_store = 0; from_here = 0; copy_at = ""; joined = "" }
+    {
+      if (joined == "") started = FNR
+      joined = joined $0
+      if (joined ~ /[\\]$/ && joined !~ /^[[:space:]]*#/) { sub(/[\\]$/, " ", joined); next }
+      judge(joined, started); joined = ""
+    }
+    END { report_copy() }
+  ' "$@"
+}
+RSF="$TMPROOT/dir-runner-store"; mkdir -p "$RSF"
+printf 'RUN_IT="$DIR/%s"\nout="$(HOOK_TESTS_ROOT="$FX" bash "$RUN_IT" "$FX" 2>&1)"\n' "$RUNNER_FILE" > "$RSF/test-ry1.sh"
+printf 'HOOK_TESTS_ROOT="$FX" \\\n  bash "$DIR/%s" "$FX"\n' "$RUNNER_FILE" > "$RSF/test-ry2.sh"
+printf 'cp "$DIR/%s" "$FX/hooks/"\nout="$(helper_that_starts_it)"\n' "$RUNNER_FILE" > "$RSF/test-ry3.sh"
+printf 'RUN_IT="$DIR/%s"\n%s= bash "$RUN_IT" "$FX"\nbash "$RUN_IT" "$FX"\n' "$RUNNER_FILE" "$STORE_SETTING" > "$RSF/test-ry4.sh"
+printf 'bash "$DIR/%s" "$FX"\nfixture_runner_home "$T/home"\n' "$RUNNER_FILE" > "$RSF/test-ry5.sh"
+printf 'RUN_IT="$DIR/%s"\ncp "$RUN_IT" "$FX/hooks/"\n' "$RUNNER_FILE" > "$RSF/test-ry6.sh"
+printf 'RUN_IT="$DIR/%s"\n%s="$T/store" \\\n  bash "$RUN_IT" "$FX"\n' "$RUNNER_FILE" "$STORE_SETTING" > "$RSF/test-rn1.sh"
+printf 'fixture_runner_home "$T/home"\nbash "$DIR/%s" "$FX"\ncp "$DIR/%s" "$FX/"\n' "$RUNNER_FILE" "$RUNNER_FILE" > "$RSF/test-rn2.sh"
+printf 'out="$(HOOK_TESTS_LIST_ONLY=1 bash "$DIR/%s")"\n# bash "$DIR/%s"\n' "$RUNNER_FILE" "$RUNNER_FILE" > "$RSF/test-rn3.sh"
+printf 'cp "$DIR/%s" "$FX/"\nout="$(%s= started_by_a_helper)"\n' "$RUNNER_FILE" "$STORE_SETTING" > "$RSF/test-rn4.sh"
+printf 'grep -c x "$DIR/%s"\nbash "$DIR/other.sh"\nsays "a full run (bash /w/%s)"\n' "$RUNNER_FILE" "$RUNNER_FILE" > "$RSF/test-rn5.sh"
+rs_found="$(cd "$RSF" && runner_starts_on_the_real_store test-ry1.sh test-ry2.sh test-ry3.sh test-ry4.sh test-ry5.sh test-ry6.sh test-rn1.sh test-rn2.sh test-rn3.sh test-rn4.sh test-rn5.sh | cut -d: -f1,2 | tr '\n' ' ')"
+[ "$rs_found" = "test-ry1.sh:2 test-ry2.sh:1 test-ry3.sh:1 test-ry4.sh:3 test-ry5.sh:1 test-ry6.sh:2 " ] \
+  && check "#5158 a suite starting or copying the runner with no timing store of its own is found six ways, and one that names a store, only lists, or only reads the runner is not" ok \
+  || check "#5158 a suite starting or copying the runner with no timing store of its own is found six ways, and one that names a store, only lists, or only reads the runner is not" "found: $rs_found"
+if [ -n "$pu_root" ] && [ -f "$pu_root/payload/hooks/$RUNNER_FILE" ] && [ "${#pu_files[@]}" -ge 50 ]; then
+  rs_stray="$(runner_starts_on_the_real_store "${pu_files[@]}" 2>&1)"; rs_rc=$?
+  [ "$rs_rc" -eq 0 ] && [ -z "$rs_stray" ] \
+    && check "#5158 no suite in the repository starts the runner on this Mac's real timing store" ok \
+    || check "#5158 no suite in the repository starts the runner on this Mac's real timing store" "awk exited $rs_rc; call fixture_runner_home (lib/fixture-runner-home.sh) before the first start, or set $STORE_SETTING on each: $(printf '%s\n' "$rs_stray" | sed "s|^$pu_root/||" | cut -c1-200 | tr '\n' ';')"
+else
+  printf '%s %s\n' "$PART_MARK" "the source scan for suites starting the runner on the real timing store, because this copy is not in a checkout and none was handed in RUN_ALL_TESTS_CHECKOUT"
 fi
 
 echo "passed: $pass, failed: $fail"

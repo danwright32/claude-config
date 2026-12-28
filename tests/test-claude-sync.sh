@@ -17859,7 +17859,7 @@ mk_ag_notrun(){   # a suite that declares it cannot run here
 # The hook Mac B installs. It is a hook, so writing a new version of it is what makes a pull carry
 # one and run the suite at all.
 mk_ag_wrapper(){   # $1 = version marker
-  printf '#!/usr/bin/env bash\n# v%s\nexec bash "%s/run-all-tests.sh" "%s"\n' "$1" "$AGRUN" "$AGSUITES" \
+  printf '#!/usr/bin/env bash\n# v%s\nexport HOOK_TESTS_TIMINGS=\nexec bash "%s/run-all-tests.sh" "%s"\n' "$1" "$AGRUN" "$AGSUITES" \
     > "$AGHA/hooks/run-all-tests.sh"
 }
 ag_field(){ hd_field "$(head -1 "$AGRB/.hook-tests" 2>/dev/null || true)" "$1"; }
@@ -17871,7 +17871,7 @@ CLAUDE_HOME="$AGHA" SYNC_REPO="$AGRA" SYNC_NO_NOTIFY=1 bash "$SCRIPT" sync >/dev
 git clone -q "$AGB" "$AGRB" 2>/dev/null
 AGHB="$WORK/agree-homeB"; mkdir -p "$AGHB"
 echo '{"hooks":{}}' > "$AGHB/settings.json"
-ag_direct1="$(bash "$AGRUN/run-all-tests.sh" "$AGSUITES" 2>&1)"
+ag_direct1="$(HOOK_TESTS_TIMINGS= bash "$AGRUN/run-all-tests.sh" "$AGSUITES" 2>&1)"
 dbg "the runner, asked directly, with everything runnable: $(printf '%s' "$ag_direct1" | tail -1)"
 check "#188 the runner still says a full pass in the shape the reader matches" \
   "line_has \"\$ag_direct1\" '^ALL 2 SUITES PASSED\$' 'SUITES'"
@@ -17893,7 +17893,7 @@ rm -f "$AGSUITES"/test-*.sh
 mk_ag_suite alpha; mk_ag_notrun beta
 mk_ag_wrapper 2
 CLAUDE_HOME="$AGHA" SYNC_REPO="$AGRA" SYNC_NO_NOTIFY=1 bash "$SCRIPT" sync >/dev/null 2>&1
-ag_direct2="$(bash "$AGRUN/run-all-tests.sh" "$AGSUITES" 2>&1)"
+ag_direct2="$(HOOK_TESTS_TIMINGS= bash "$AGRUN/run-all-tests.sh" "$AGSUITES" 2>&1)"
 dbg "the runner, asked directly, with one suite unable to run: $(printf '%s' "$ag_direct2" | tail -1)"
 check "#188 the runner still says a partial pass in the shape the reader matches" \
   "line_has \"\$ag_direct2\" '^ALL 1 SUITES THAT COULD RUN PASSED, and 1 could not run here\$' 'PASSED'"

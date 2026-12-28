@@ -876,7 +876,7 @@ sw_pull(){ # sw_pull [env assignments...] -> the pull's output
     -u HOOK_TESTS_DEADLINE_RESERVE -u HOOK_TESTS_JOB_STARTED -u HOOK_TESTS_NOW \
     CLAUDE_HOME="$SWH" SYNC_REPO="$SWR" SYNC_LOCK="$SWLOCK" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 \
     SYNC_POLL_INTERVAL=0.1 SYNC_HOOK_TESTS_TIMEOUT=1800 SYNC_TEST_SUITE_CLOCK="$SWT/pull-clock" \
-    HOOK_TESTS_SLOT_DIR="$SWSLOT" HOOK_TESTS_SLOT_NOW="$SWT/slot-clock" \
+    HOOK_TESTS_SLOT_DIR="$SWSLOT" HOOK_TESTS_TIMINGS= HOOK_TESTS_SLOT_NOW="$SWT/slot-clock" \
     HOOK_TESTS_SLOT_POLL=0.2 HOOK_TESTS_SLOT_SAY_EVERY=600 HOOK_TESTS_SLOT_HOLD=999999 "$@" bash "$SCRIPT" pull 2>&1
 }
 # A first pull with the slot free installs the runner, its library and the suite, and passes.
