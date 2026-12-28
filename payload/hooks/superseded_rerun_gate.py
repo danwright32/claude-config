@@ -190,13 +190,19 @@ def run_rerun(words, rerun):
     return rerun
 
 
+def _cut(words):
+    for at, word in enumerate(words):
+        later = words[at + 1:]
+        if word.count("$(") > word.count(")") and any(w.count(")") > w.count("$(") for w in later):
+            return word
+        if word.count("`") % 2 and any(w.count("`") % 2 for w in later):
+            return word
+    return None
+
+
 def api_rerun(words, rerun):
     method, body, endpoint, host = None, False, None, None
     joined = " ".join(words)
-    if "rerun" in joined or "rerequest" in joined:
-        for word in words:
-            if word.count("$(") > word.count(")") or word.count("`") % 2:
-                unknown(word, "one of its words")
     for flag, value in _flags(words, API_VALUED):
         if flag is None:
             endpoint = value if endpoint is None else endpoint
@@ -212,12 +218,18 @@ def api_rerun(words, rerun):
         raise Unsettled("asks GitHub through GraphQL to run checks again (a rerequest mutation), which this gate "
                         "cannot judge as the rerun it is. Rerun the run by its id instead, gh run rerun <run "
                         "id>, which it can judge")
+    if method is None:
+        method = "POST" if body else "GET"
+    posts = method.upper() == "POST" or not method.isalpha()
+    cut = _cut(words)
+    if cut and posts and ("rerun" in joined or "rerequest" in joined):
+        unknown(cut, "one of its words")
     run, job, suite = RUN_PATH.search(endpoint), JOB_PATH.search(endpoint), SUITE_PATH.search(endpoint)
     check = CHECK_PATH.search(endpoint)
     if not run and not job and not suite and not check:
+        if posts and rerun.named and made_as_it_runs(endpoint):
+            unknown(endpoint, "the address")
         return None
-    if method is None:
-        method = "POST" if body else "GET"
     if made_as_it_runs(method):
         unknown(method, "the method")
     if method.upper() != "POST":
@@ -275,7 +287,7 @@ def _given(rerun, given):
     elif "$" in value or "`" in value:
         raise Unsettled("sets %s in a form whose value cannot be read before the command runs, so which GitHub "
                         "account the rerun runs as cannot be told. The one form read is %s=$(gh auth token -u "
-                        "<account>) written on the rerun command itself, never on an export line: write that, "
+                        "<account>) written on the rerun command itself: write that there, "
                         "or leave it out to run as the session's own account" % (name, name))
     else:
         rerun.token, rerun.token_name = value, name
@@ -303,6 +315,7 @@ def reruns(command, cwd):
             continue
         sub, act, front, after = got
         rerun = Rerun(folder, bool(folder) and bool(cwd) and folder != cwd)
+        rerun.named = "rerun" in command or "rerequest" in command
         if sub == "run" and act == "rerun":
             rerun = run_rerun(front + after, rerun)
         elif sub == "api":

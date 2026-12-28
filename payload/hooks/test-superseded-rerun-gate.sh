@@ -340,6 +340,15 @@ asked "ROUND 3 a check suite of another app" "check-suites/901"
 scenario success
 passed "ROUND 3 an Actions check suite with no run" "gh api -X POST repos/o/r/check-suites/902/rerequest"
 refused "ROUND 3 a check run GitHub does not find" "gh api -X POST repos/o/r/check-runs/702/rerequest" "GitHub could not be read"
+scenario success
+refused "ROUND 4 an address held whole in a variable" 'URL=repos/o/r/actions/runs/100/rerun; gh api -X POST "$URL"' "cannot be read before the command runs"
+refused "ROUND 4 an address held whole in a substitution" 'gh api -X POST "$(gh api repos/o/r/actions/runs/100 --jq .rerun_url)"' "cannot be read before the command runs"
+refused "ROUND 4 an address in a variable, the post implied by a field" 'URL=repos/o/r/actions/runs/100/rerun; gh api "$URL" -f enable_debug_logging=true' "cannot be read before the command runs"
+passed "ROUND 4 a comment that says rerun and holds one backtick" "gh api -X POST repos/o/r/issues/5/comments -f body='please rerun the \` job'"
+passed "ROUND 4 a comment that says rerun and opens a substitution it never closes" "gh api -X POST repos/o/r/issues/5/comments -f body='rerun with \$( once'"
+passed "ROUND 4 a read of an address in a variable" 'URL=repos/o/r/actions/runs/100; gh api "$URL" --jq .rerun_url'
+passed "ROUND 4 a read cut into words" 'gh api repos/o/r/actions/runs/$(cat id) --jq .rerun_url'
+passed "ROUND 4 a post to an address in a variable that names no rerun" 'gh api -X POST "$URL" -f body=hello'
 refused "ROUND 3 a check suite GitHub does not find" "gh api -X POST repos/o/r/check-suites/903/rerequest" "GitHub could not be read"
 
 echo "a form the gate cannot settle is refused in words that say so"

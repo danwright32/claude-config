@@ -14066,7 +14066,8 @@ repositories: it asks GitHub about the run the command names.
 - **What it asks GitHub.** Only reads, and only for a real rerun: `gh run view` for the run, then
   `gh run list` for the newest 100 runs of that workflow on that branch, and where all 100 are
   newer and none has succeeded or is in progress, one more list for the newest success. A job is
-  one more read, of the job, and a check suite one more, of its runs. They run in the folder, and
+  one more read, of the job. A check run or a check suite is first read for its app, then, where
+  GitHub Actions owns it, once more for its job or its runs. They run in the folder, and
   with the `GH_REPO` and `GH_HOST`, the command itself would run with, and as the account it would
   run as: `GH_TOKEN=$(gh auth token -u <account>)` on the command (or `GITHUB_TOKEN`, which gh
   reads second) is read as `stacked-branch-delete-gate.sh` reads it, by the one account form
@@ -14081,8 +14082,8 @@ repositories: it asks GitHub about the run the command names.
 - **When it cannot tell.** A rerun that names no run (gh would ask at its own prompt), or gives its
   run, job, repository or method as a variable or a substitution, is refused in words that say
   which. So is one whose `GH_TOKEN` is written any other way than the account form or a plain
-  value (an account exported earlier in the call among them, which the reader gives in another
-  shape), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
+  value (an account exported earlier in the call without quotes among them, which the reader cuts
+  into words, while a quoted export of the account form is read), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
   token is set on a line of its own or exported with no value, since whether gh is given it cannot
   be told; each names the setting and never its value. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
   or does not answer within 20 seconds in all, inside the hook's limit of 30), the rerun is
