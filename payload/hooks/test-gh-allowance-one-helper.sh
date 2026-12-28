@@ -431,6 +431,35 @@ elif mode == "helper-stuck":
         print("HelperFailed within bound:", judged(wy.within(start, 10)), str(e)[:400])
     h.proc.wait(10)
     print("helper ended:", h.proc.poll() is not None)
+elif mode == "hung-helper-gone":
+    planted, asked = sys.argv[3] == "kill-does-nothing", []
+    g.run(["api", "x"])
+    short_limit()
+    h = g._state["helper"]
+    real_kill = g._kill
+
+    def recorded(pid):
+        asked.append(pid)
+        if not planted:
+            real_kill(pid)
+    g._kill = recorded
+    os.kill(h.proc.pid, signal.SIGSTOP)
+    try:
+        g.run(["api", "x"])
+        print("answered")
+    except g.HelperFailed:
+        print("HelperFailed, kill asked for the helper:", h.proc.pid in asked)
+    try:
+        h.proc.wait(0 if planted else float(os.environ["HANG_LIMIT"]))
+        print("hung helper gone: True")
+    except subprocess.TimeoutExpired:
+        print("hung helper gone: False")
+    finally:
+        g._kill = real_kill
+        if h.proc.poll() is None:
+            os.killpg(h.proc.pid, signal.SIGKILL)
+        h.proc.wait()
+    print("left running:", alive(h.proc.pid))
 elif mode == "end-between-check-and-pipes":
     # Puts the helper's ending in the worst order, by order rather than by time, wherever the code
     # lets it: the ending lists the folder after the call found the helper alive and before the
@@ -679,6 +708,20 @@ check "#4977 a helper that stops answering fails the call within GH_ALLOWANCE_HE
 check "#4977 ... naming the limit" "did not start a call within 1 seconds" "$out"
 check "#4977 ... and is ended" "helper ended: True" "$out"
 leftover "helper-stuck"
+
+fresh
+out="$(SHORT_HELPER_LIMIT=1 HANG_LIMIT="$HANG_S" served hung-helper-gone kill-as-shipped)"
+check "#5299 a helper that hangs is killed by its process group once a call gives up on it, and is gone" "HelperFailed, kill asked for the helper: True
+hung helper gone: True
+left running: False" "$out"
+leftover "hung-helper-gone"
+
+fresh
+out="$(SHORT_HELPER_LIMIT=1 served hung-helper-gone kill-does-nothing)"
+check "#5299 ... and with a kill that does nothing the same reading finds the hung helper still there" "HelperFailed, kill asked for the helper: True
+hung helper gone: False
+left running: False" "$out"
+leftover "hung-helper-gone, with a kill that does nothing"
 
 fresh
 out="$(served end-between-check-and-pipes)"
