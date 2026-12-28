@@ -174,11 +174,13 @@ LABELS = (
     ("ledger_check", "RECORDED:   as CHECK NOT PASSED"),
     ("ledger_opens_ready", "RECORDED:   as OPENS READY"),
     ("ledger_switch", "RECORDED:   as SWITCH NOT READ"),
+    ("ledger_marked_ready", "RECORDED:   as MARKED READY BY HAND"),
     ("ledger_unreadable", "RECORDED: ledger lines that could not be read"),
 )
 # The ledger's cases as the guard writes them, each to its count. One refusal can name two.
 LEDGER_CASES = {"STILL RUNNING": "ledger_running", "FINDINGS UNREAD": "ledger_unread", "RECORD NOT READ": "ledger_not_read",
-                "CHECK NOT PASSED": "ledger_check", "OPENS READY": "ledger_opens_ready", "SWITCH NOT READ": "ledger_switch"}
+                "CHECK NOT PASSED": "ledger_check", "OPENS READY": "ledger_opens_ready", "SWITCH NOT READ": "ledger_switch",
+                "MARKED READY BY HAND": "ledger_marked_ready"}
 
 
 def fail(code, why):
@@ -619,6 +621,7 @@ PLANTED_LEDGER = [
     "2004\tCHECK NOT PASSED\tacme/widget\tfeat/a\t0123abc",
     "2005\tOPENS READY\tacme/widget\tfeat/a\t0123abc",
     "2006\tSWITCH NOT READ\tacme/widget\tfeat/a\t0123abc",
+    "2007\tMARKED READY BY HAND\tacme/widget\t-\t-",
     "999\tSTILL RUNNING\tacme/widget\tfeat/a\t0123abc",
     "2003\tSOMETHING ELSE\tacme/widget\tfeat/a\t0123abc",
     "not a line of the ledger",
@@ -636,8 +639,8 @@ PLANTED_COUNTS = {
     "described_running": 3, "described_running_reported": 1, "described_running_stopped": 0, "described_running_lost": 2,
     "described_running_resumed": 2, "described_again": 1,
     "described_unread": 0,
-    "ledger_refusals": 6, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_check": 1,
-    "ledger_opens_ready": 1, "ledger_switch": 1, "ledger_unreadable": 2,
+    "ledger_refusals": 7, "ledger_running": 2, "ledger_unread": 1, "ledger_not_read": 1, "ledger_check": 1,
+    "ledger_opens_ready": 1, "ledger_switch": 1, "ledger_marked_ready": 1, "ledger_unreadable": 2,
 }
 
 

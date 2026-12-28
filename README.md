@@ -7826,8 +7826,8 @@ missing, two openings in one command, a library missing beside it. With a librar
 reading's word file `lib/shell-words.py` among them, without which that reading takes every
 `gh pr` command for an opening) or both of jq and python3 missing it refuses only a command whose own text holds gh as a word and then pr, so
 the command that repairs the install (`claude-sync pull`) is never refused; that refusal is of
-"this command", since it cannot tell whether the command opens a pull request, and `gh pr view`
-is refused by it too. The three cases say what to do next in the command's own
+"this command", since it cannot tell whether the command opens a pull request or marks one ready
+for review, and `gh pr view` is refused by it too. The three cases say what to do next in the command's own
 words; RECORD NOT READ says what could not be read, and the next step where there is one. There
 is no override: an agent that will never report, because the session was restarted under it, is
 ended with a `TaskStop` naming its agent id, read from the answer as above.
@@ -7941,11 +7941,13 @@ whose suites run it with no perl, which the child's check needs.
 Each refusal leaves one line in `pr-opening-refusals.tsv`, beside `pr-opened.tsv` and
 `pr-reviews.tsv` in the lessons review's state folder: when (seconds), the case or cases
 (`STILL RUNNING`, `FINDINGS UNREAD`, `RECORD NOT READ`, `CHECK NOT PASSED`, `OPENS READY`,
-`SWITCH NOT READ`, two joined by a comma), the repository as
+`SWITCH NOT READ`, `MARKED READY BY HAND`, two joined by a comma), the repository as
 GitHub names it, the branch, the head. Only what resolved is written: the repository once a
 checkout of it was found, the branch and its head once the branch was found there, and a dash
-before that, so a word of the command that named nothing is never written, and no path. The line
-is written after the refusal is printed, in a shell of its own with every error dropped, and the
+before that. A refused marking (`gh pr ready`) is the exception: its repository is written once
+the command or its folder's origin named it as `<owner>/<name>`, with no checkout asked for, and
+its branch and head are always a dash. Either way a word of the command that named nothing is
+never written, and no path. The line is written after the refusal is printed, in a shell of its own with every error dropped, and the
 write is stopped at a bound the code sets (5 seconds, not measured) if it has not returned, so a
 write that fails or hangs changes neither the answer nor the exit. Past 2 MB the file is set aside as
 `pr-opening-refusals.tsv.1`, replacing the one before, and a new one begun, so the two together
@@ -14108,9 +14110,13 @@ it when it would have asked:
 | `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
-A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
-no safety control, the job is neither a visual design nor a message to other people, and nothing in it
-says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+A version can be undone where it takes away nothing the other version keeps (with no second version,
+nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone. An offer of an alert or automated message
+has to say where it is sent, in `sentTo`, and is settled only where that is our own Slack. Any other
+job that says it sends a message anywhere else is asked about too. The line Dan is shown names what
+both versions take away. A Slack alert has been settled since 2026-12-27 (#5884), because Dan sees its
+wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
@@ -15892,7 +15898,9 @@ The switch is `.claude/drafts-until-turn.json` on a repository's default branch,
   prints `on`.
 - The opening gate (`hooks/review-before-pr-gate.sh`) reads it for a `gh pr create` that opens no
   draft, and refuses the opening where it is on or cannot be read ("The opening gate refuses a pull
-  request opened ready where the switch is on", below).
+  request opened ready where the switch is on", below). It reads it too for a `gh pr ready` that
+  marks a pull request ready for review, and refuses the marking where it is on or cannot be read
+  ("The same gate refuses a session's `gh pr ready` where the switch is on", below).
 - The merge helper reads it once a run, at the run's turn, for every pull request, since it also
   says whether the turn is shared by both Macs ("One turn to merge that both Macs share", above):
   on, it marks a draft ready at its turn, and a draft base of a stacked pull request held only by being a draft is waited for rather
@@ -15911,8 +15919,8 @@ Only a JSON object whose `enabled` is the JSON `true` is on, and one whose `enab
 off. No file (GitHub's 404) is off. A file that is there but says neither (empty, not JSON, not an
 object, no `enabled` set to true or false) is broken, and a read that failed any other way is
 unread: neither is ever read as off. The helper stops, naming which; the sorter asks Dan, saying
-which; the opening gate refuses an opening that is no draft, saying which; the sync merges nothing
-on that run.
+which; the opening gate refuses an opening that is no draft, and a `gh pr ready` that marks a pull
+request ready for review, saying which; the sync merges nothing on that run.
 
 The reader's commands. `read --repo <owner>/<name>` asks GitHub with gh (or the program
 `DRAFTS_UNTIL_TURN_GH` names in its place), as the account `GH_TOKEN` names or the active one, in
@@ -15990,9 +15998,51 @@ as a draft itself where the switch is on ("One turn to merge that both Macs shar
 What this does not cover. The gate reads `gh pr create` and its alias `gh pr new`, and no other way
 to open a pull request: a `gh api` call to a `pulls` endpoint, a GraphQL `createPullRequest`
 mutation, `curl`, and a gh alias of the user's own are read by no opening gate, for a draft or for
-the reviews. `gh pr ready` is not read either, so a session can still mark its own draft ready
-before its turn; the skill tells it not to. The repository is the one `--repo` or origin names, so
-a `GH_REPO` set in front of the command is not followed.
+the reviews. The repository is the one `--repo` or origin names, so a `GH_REPO` set in front of the
+command is not followed, for an opening or for a marking.
+
+**The same gate refuses a session's `gh pr ready` where the switch is on (#5014).** A session that
+marked its own draft ready started the suites before the pull request's turn, and that run was
+thrown away when the pull request ahead of it merged: 3 of the 16 green runs counted on #5014 that
+did not merge, perhaps 4. Only the skill's text said not to. The gate now reads every `gh pr ready`
+of a command (`po_ready_words` in `lib/pr-opening.sh`, on the reading `gh pr create` gets) and asks
+for the switch of each repository one marks a pull request in, with the reader and the time limit
+an opening's read has:
+
+- On, the marking is refused as `MARKED READY BY HAND`. The refusal says to leave the pull request
+  a draft and gives the merge helper's command for that repository, which marks it ready at its
+  turn. Off, or no switch file, it passes in silence, so a repository with no switch is untouched.
+- A switch that is broken or could not be read is refused as `SWITCH NOT READ`, as an opening is.
+  So is a marking whose repository cannot be read as `<owner>/<name>`, and one judged with
+  `lib/drafts_until_turn.py` or `python3` missing.
+- `gh pr ready --undo` passes with GitHub asked nothing, since it makes a draft, the state a
+  waiting pull request should be in. The last spelling wins (`--undo --undo=false` is a marking).
+  So does one that only prints (`--help`, `-h`).
+- A word the shell expands (`$PR`, a backquote) beside the `--undo`, where gh reads a flag or the
+  pull request, can switch the `--undo` off again. Such a call is read as a marking, and where the
+  switch is on the refusal names the word and says to write the number out.
+
+The repository is the one `--repo` or `-R` names, in front of `pr` or behind it, and the one a pull
+request's address names (`gh pr ready https://github.com/<owner>/<name>/pull/<n>`); where the two
+differ both are asked. With neither it is the origin of the folder the marking runs in, found as an
+opening's folder is (`ps_repo_dirs`), and a folder that is no checkout is `SWITCH NOT READ`. A
+command with several markings has each repository asked once. A command that opens a draft and
+marks it ready (`gh pr create --draft ... && gh pr ready`) is judged for the marking first.
+The refusal has no override and leaves its line in `pr-opening-refusals.tsv` under its own case,
+with a dash for the branch and the head, which a marking does not read.
+
+The merge helper's own marking is not touched: `lib/merge-when-ready-line.sh` runs `gh pr ready`
+inside the helper, so no Bash command a session hands over spells it, and the gate reads only that
+command (`test-merge-when-ready-ci.sh`, the `#5018 p3` rows, hold the helper's marking).
+
+What the marking refusal does not read: the GraphQL `markPullRequestReadyForReview` mutation
+(`gh api graphql` or `curl`), which names a pull request by its node id and no repository, so the
+switch to ask for cannot be read from the command; a gh alias of the user's own; a script file
+that runs `gh pr ready`; and the button on GitHub's page. A pull request handed over as a word the
+shell expands (`gh pr ready "$URL"`) is not read for the repository its address would name: the
+marking is judged by `--repo`, or else by the folder's repository. A quoted or searched `gh pr ready` (an
+`echo`, a `grep`, a commit message, an issue's title, a heredoc's body) is no marking and passes
+with nothing asked.
 
 `gh pr create --web` with no `--draft` is refused where the switch is on like any other opening
 that is no draft. gh refuses the two together: review 1 of #5605 found the words "the `--draft`
@@ -17589,7 +17639,16 @@ everywhere, and on a Mac with Playwright, Chrome and Swift it runs all three for
 runner counts and prints under the suite's line in its report (#1444). The SwiftUI one also says UNMEASURED, not FAIL, on a Mac
 whose toolchain is the command line tools alone, which have no XCTest: `score/swift-xctest.sh` reads
 that from the `swift test` attempt itself and still fails on any other compile error
-(claude-config#1400, tested by `test-swift-xctest.sh`). It also runs the whole
+(claude-config#1400, tested by `test-swift-xctest.sh`). The capture refuses a picture whose size is
+no whole multiple of the window's points, so no score is ever recorded from one. It then pictures a
+plain window of its own, one flat color with no view in it. Where that is no whole multiple either,
+the display is the reason: this suite and `tests/test-account-limits-design-score.sh` say so on that
+same `SUITE-PART-UNMEASURED` line and pass the rest. Where the plain window's picture is a whole
+multiple the fault is the capture's, and the suites fail (claude-config#5893). Both messages give
+the two windows' sizes in points and pixels and every display's size and scale; the scale a display
+reports decides nothing. `PROOF_PLAIN_WINDOW=broken` before the first suite, or
+`DESIGN_SCORE_PROOF_PLAIN_WINDOW=broken` before the second, shows what each says there, without
+touching the display. It also runs the whole
 chain: a settled file `make-settled.py` wrote, against an app drawing the same fixture in the same
 chrome, at 100%, and failing the decision when the app's heading changes. All of it took 46 seconds
 on this Mac on 2026-12-16, read once, with the SwiftUI adapter's thirteen snapshot tests in it.
