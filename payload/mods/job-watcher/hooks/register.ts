@@ -557,6 +557,44 @@ const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['st
   return { group, whole: own.size === members.length, own: members.filter(m => own.has(m.pid)).map(m => m.pid), claude }
 }
 
+type SessionProcess = { pid: number; group: number }
+const SESSION_PROCESS_SCRIPT = 'printf "%s " "$PPID"; /bin/ps -o pgid= -p "$PPID"'
+let knownSessionProcess: SessionProcess | undefined
+const sessionProcess = async ($: EngineInterface): Promise<SessionProcess | undefined> => {
+  if (knownSessionProcess) return knownSessionProcess
+  const read = /^(\d+)\s+(\d+)$/.exec((await run($, ['/bin/sh', '-c', SESSION_PROCESS_SCRIPT]))?.trim() ?? '')
+  if (read) knownSessionProcess = { pid: Number(read[1]), group: Number(read[2]) }
+  return knownSessionProcess
+}
+const isSessionGroup = async ($: EngineInterface, pgid: number): Promise<boolean> => (await sessionProcess($))?.group === pgid
+
+const isShell = (m: Member) => /^-?(?:sh|bash|zsh|dash|ksh|fish)$/.test(m.name.split('/').pop() ?? '')
+const holdsOnlySession = (members: Member[], session: SessionProcess): boolean => {
+  const known = new Set([session.pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const m of members) {
+      if (known.has(m.pid) || !known.has(m.parent) || (m.parent === session.pid && isShell(m))) continue
+      known.add(m.pid)
+      grew = true
+    }
+  }
+  return members.some(m => m.pid === session.pid) && members.every(m => known.has(m.pid))
+}
+
+const runsInSessionGroup = async ($: EngineInterface, session: SessionProcess, outputPath: string): Promise<boolean | undefined> => {
+  const groups = await groupsHolding($, outputPath)
+  if (groups === 'unknown') return undefined
+  if (groups !== 'nobody') return groups.includes(session.group) ? true : undefined
+  const members = await groupMembers($, session.group)
+  return Array.isArray(members) && holdsOnlySession(members, session) ? false : undefined
+}
+
+const jobRunsNow = async ($: EngineInterface, job: Pick<Job, 'pgid' | 'outputPath'>): Promise<boolean | undefined> => {
+  const session = job.pgid === null ? undefined : await sessionProcess($)
+  return session && session.group === job.pgid ? runsInSessionGroup($, session, job.outputPath) : runsNow($, job.pgid)
+}
+
 // Whether a file is not there: the engine's stat rejects naming ENOENT (measured of the real engine
 // 2026-11-01: "<mod>: $.fs.stat(<path>) failed: ENOENT", and EACCES or ENOTDIR for the others). Any
 // other failure says nothing either way, so it is never gone (#2016). Decided by the code, since
@@ -880,8 +918,9 @@ const ended = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet =
 }
 const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet: boolean): Promise<'ended' | 'runs' | 'unknown'> => {
   if (job.pgid !== null) {
-    const runs = await runsNow($, job.pgid)
-    if (runs) await readStoppable($, w, job.pgid, live)
+    const runs = await jobRunsNow($, job)
+    if (runs || (runs === undefined && (await isSessionGroup($, job.pgid)))) await readStoppable($, w, job.pgid, live)
+    else if (live()) delete w.stoppable
     return runs === false ? 'ended' : runs ? 'runs' : 'unknown'
   }
   const groups = await groupsHolding($, job.outputPath)
@@ -936,10 +975,12 @@ const stoppableIn = (group: number, w: Watch | undefined) => {
   const s = w?.stoppable
   return s && s.group === group && !('unread' in s) && Array.isArray(s.own) ? s : undefined
 }
+const groupStillRead = (job: Job, w: Watch | undefined): number | undefined =>
+  job.pgid !== null && (w?.measured === 'runs' || stoppableIn(job.pgid, w)) ? job.pgid : undefined
 const remedyFor = (job: Job, w: Watch | undefined): string => {
   if (!finishedByHarness(w)) return 'Stop it with TaskStop'
-  if (w?.measured !== 'runs' || job.pgid === null) return 'TaskStop has no task to stop'
-  const group = job.pgid
+  const group = groupStillRead(job, w)
+  if (group === undefined) return 'TaskStop has no task to stop'
   const s = stoppableIn(group, w)
   if (!s) return `TaskStop has no task to stop, and which processes are in process group ${group} could not be read, so never kill the group`
   if (s.whole) return `TaskStop has no task to stop: end it with kill -TERM -${group}`
@@ -955,7 +996,7 @@ const remedyFor = (job: Job, w: Watch | undefined): string => {
 // The one sentence the reminder says of a job Claude Code has finished but that has not ended. Its
 // group is said to hold what the job started only when every process in it is the job's own.
 const finishedSentence = (job: Job, name: string, w: Watch | undefined): string =>
-  w?.measured === 'runs' && job.pgid !== null
+  job.pgid !== null && groupStillRead(job, w) !== undefined
     ? `Claude Code has finished background job ${name}, but ${
         stoppableIn(job.pgid, w)?.whole ? `what it started still runs in its process group ${job.pgid}` : `its process group ${job.pgid} still has processes in it`
       }. ${remedyFor(job, w)}, or keep it with ${KEEP_CALL} and a reason, before you finish.`
@@ -1008,7 +1049,7 @@ const notStoppedNotice = (job: Job, said: string, why: string, runs: boolean | u
         : 'Whether it is still running could not be measured, and the watcher is still watching it. Stop it with TaskStop if it is.'
   }`
 const notStopped = async ($: EngineInterface, job: Job, w: Watch, said: string, why: string, once: boolean, live: Live) => {
-  const runs = await runsNow($, ((await readJobs($)).get(job.id) ?? job).pgid)
+  const runs = await jobRunsNow($, (await readJobs($)).get(job.id) ?? job)
   // A look given up while ps answered acts on nothing it read (#706).
   if (!live()) return
   if (runs === false) {

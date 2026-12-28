@@ -21440,7 +21440,10 @@ stops, or Claude Code reports ended, is dropped at once. A job is also measured 
 process group before the reminder names it or it is counted as holding a subagent's stop, and
 dropped once that measure says it has ended, since a subagent's end notice never reaches the hook
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
-answer keeps the job. The turn end is never refused. Leftovers are judged at session start only once
+answer keeps the job. A job traced to the session's own process group, which lasts as long as the
+session, is measured by its own processes instead: it has ended once nothing holds its output file
+open and every process in the group is known to be the session's, and a process there that could be
+the job's (one left to launchd, or a shell the session started) keeps it (#5003). The turn end is never refused. Leftovers are judged at session start only once
 the Claude Code process that started them has gone (read from the job's process group, never from
 the registry), by one session at a time (a claim folder in `~/.claude/state/job-watcher/claims`), by
 Haiku, then Sonnet, stopped only when measured stuck, and summed up in one dim line. A judge that
