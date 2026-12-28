@@ -814,7 +814,7 @@ RG_RUNS_A_COMMAND = ("--pre", "--hostname-bin")
 FIND_ACTING = ("-exec", "-ok", "-delete", "-fprint", "-fls")
 LIST_ENDS = r"[\"'\\]*($|[\s;&|()<>,:.?!`\]])"
 PRINTS_PATHS = {"find", "ls", "rg"}
-PRINTS_PATHS_GIVEN = {"grep", "egrep", "fgrep", "git", "stat", "file", "wc"}
+PRINTS_PATHS_GIVEN = (LIST_READERS - {"cat", "test", "["}) | {"git"}
 PRINTS_TEXT = {"echo", "printf"}
 GIT_HOOK_FOLDER = re.compile(r"\.git(/.*)?/hooks(/|$)|/(\.husky|\.githooks)(/|$)")
 RUNS_ITS_INPUT = {"xargs", "parallel", "read", "sh", "bash", "zsh"}
@@ -995,7 +995,7 @@ def record_shell_change(command, cwd, sw, strip):
                 readers.append((text, program, words))
             continue
         others.append((folder, text, words, program))
-        if not RUNS_ITS_INPUT.isdisjoint([program] + text.split()):
+        if not RUNS_ITS_INPUT.isdisjoint([program] + [os.path.basename(w) for w in text.split()]):
             runs_input = True
         if unread or not _runs_no_text(words, sw):
             runs_no_text = False
