@@ -691,6 +691,22 @@ guarded('updating an app', function appsSetUpdatesInPlace() {
     'the log example shows an accepted proposal carrying both the issue link and the draft note', '');
 })();
 
+(function plainTextCopyIsFetchedFirst() {
+  const lines = fs.readFileSync(path.resolve(__dirname, '..', 'SKILL.md'), 'utf8').split('\n');
+  const from = lines.findIndex(function (l) { return /^6\. /.test(l); });
+  const to = lines.findIndex(function (l) { return /^7\. /.test(l); });
+  const step = lines.slice(from, to).join('\n');
+  const copyAt = step.indexOf('`.md`');
+  const pageAt = step.indexOf('fetch the page itself');
+  check(copyAt !== -1 && pageAt !== -1 && copyAt < pageAt,
+    'step 6 fetches the plain text copy of a claude.dev post before the page itself', step);
+  check(/account[^.]*counts as reading in full/.test(step) && /never quoted as the article's words/.test(step),
+    'step 6 says whether a section by section account counts as reading in full, and what it cannot be used for', step);
+  const auditor = lines.filter(function (l) { return /^9\. /.test(l); }).join('\n');
+  check(/read the article in full the way step 6 does/.test(auditor),
+    'the audit agent, which quotes the article, is told to read it the same way', auditor.slice(0, 700));
+})();
+
 fs.rmSync(SCRATCH, { recursive: true, force: true });
 console.log('SUITE-RESULT passed=' + passed + ' failed=' + failed);
 process.exit(failed === 0 ? 0 : 1);
