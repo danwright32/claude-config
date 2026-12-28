@@ -288,8 +288,10 @@ const agentsNow = async ($: EngineInterface): Promise<Reading<unknown>> => {
 }
 
 const boxReading = async ($: EngineInterface): Promise<{ holds: Holds; unseen: string[] }> => {
+  const agents = await agentsNow($)
+  const merges = { value: await mergeHoldsNow($) }
   const prs = await openPrsNow($)
-  return { holds: inflightHolds({ agents: await agentsNow($), merges: { value: await mergeHoldsNow($) }, prs: { value: prs.holds } }, BOX_KINDS).map(h => h.text), unseen: prs.unseen }
+  return { holds: inflightHolds({ agents, merges, prs: { value: prs.holds } }, BOX_KINDS).map(h => h.text), unseen: prs.unseen }
 }
 
 const boxHolds = async ($: EngineInterface): Promise<Holds> => (await boxReading($)).holds
@@ -1299,13 +1301,16 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
   const stop = (await $.state.get(closeStopRef)).value
   const answer = (await $.state.get(closeAnswerRef)).value
   const noStop = "this turn's stop was not recorded"
+  const agents = await agentsNow($)
+  const jobs = await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list())
+  const merges = { value: await mergeHoldsNow($) }
   const prs = await openPrsNow($)
   const facts: InflightFacts = {
-    agents: await agentsNow($),
+    agents,
     tasks: stop?.seq === seq ? { value: stop.tasks } : { unread: noStop },
     crons: stop?.seq === seq ? { value: stop.crons } : { unread: noStop },
-    jobs: await readingOf(() => ($ as unknown as { jobs: { list: () => Promise<unknown> } }).jobs.list()),
-    merges: { value: await mergeHoldsNow($) },
+    jobs,
+    merges,
     prs: { value: [...prs.holds, ...prs.left] },
     goal: { value: await goalNow($) },
     // Another mod's state, read as unknown (L50: the shared list holds each to its shape). Only a

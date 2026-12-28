@@ -253,6 +253,7 @@ type World = {
   accounts?: string[]
   accountList?: Gh
   tokenReads?: Record<string, Gh>
+  onceLinksAreRead?: () => void
   /** #4886: every read through the GitHub allowance floor is refused, as a stopped run's are. */
   floorStops?: boolean
   /** #4197: scope modes' record of the pull requests Dan chose to leave as they are, as its tool next writes it. */
@@ -499,7 +500,11 @@ const world = (on: On, init: Partial<World> = {}) => {
     if (e.argv[0] === '__live') return ok(JSON.stringify({ owed: w.owed, verdicts: w.verdicts }))
     if (e.argv[0] === 'bash' && e.argv.includes('"type":"pr-link"')) {
       if (e.argv[e.argv.length - 1] !== T) return ok('', 2, `grep: ${e.argv[e.argv.length - 1]}: No such file or directory`)
-      return w.links.length ? ok(`${w.links.join('\n')}\n`) : ok('', 1)
+      const read = w.links.length ? ok(`${w.links.join('\n')}\n`) : ok('', 1)
+      const then = w.onceLinksAreRead
+      w.onceLinksAreRead = undefined
+      then?.()
+      return read
     }
     // A read through the allowance floor is answered as the gh command it runs; the library's notice
     // comes before its stop line on a refused read's stderr.
@@ -1089,6 +1094,37 @@ for (const [how, unasked, why] of NOT_ALL_ASKED) {
     expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [HELD_UNASKED(why)], notes: [] })
   })
 }
+
+const WORKING = { id: 'a1', status: 'running', description: 'Fix issue 1702' }
+const endsLeavingAPullRequestOpen = (w: World) => () => {
+  w.agents = [{ id: 'a1', status: 'completed' }]
+  w.links = [link('danwright32/claude-config', 1700)]
+  w.open = { 'danwright32/claude-config': { exitCode: 0, stdout: JSON.stringify([{ number: 1700, headRefOid: HEAD }]) } }
+}
+
+test('an agent that ends and leaves a pull request open while the pull requests are being read still holds the box (#5882)', withKit, async ($, on) => {
+  const { w, cards } = world(on, { agents: [WORKING] })
+  await start($)
+  await says($, 'Add the goal box')
+  w.onceLinksAreRead = endsLeavingAPullRequestOpen(w)
+  expect((await box($, ASKED)).deny).toBe('No box yet: the agent "Fix issue 1702" is still running.')
+  expect(await cards()).toEqual([])
+  expect((await box($, ASKED, 'b2')).deny).toBe(STILL_OPEN.replace('danwright32/overture#4694', 'danwright32/claude-config#1700'))
+})
+
+test('an agent that ends and leaves a pull request open while the pull requests are being read still holds the close this session card (#5882)', withAll, async ($, on) => {
+  const { w, clock } = world(on)
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  await stopped($)
+  await turnEnds($, { answer: 'Merged and live.' })
+  w.agents = [WORKING]
+  w.onceLinksAreRead = endsLeavingAPullRequestOpen(w)
+  await clock.advance(QUIET_MS)
+  expect(w.pinned).toHaveLength(0)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: ['the agent "Fix issue 1702" is still running'] })
+})
 
 // #4886: the open pull requests of every repository the session touched are read through the
 // GitHub allowance floor, as one run, so a stop on one repository's read holds the others.
