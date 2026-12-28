@@ -806,6 +806,16 @@ check("path_on_a_machine: a path under a folder no list names is one where it is
       got is not None and "root of a disk" in got and asked == ["/weird/place/x.html"], (got, asked))
 check("path_on_a_machine: and is none where it is not there, as a route of the app is not",
       sg.path_on_a_machine("(drawn from /weird/place/x.html).", **NOWHERE) is None)
+import time  # noqa: E402
+
+began = time.monotonic()
+got = sg.path_on_a_machine("a" * 120000, **NOWHERE)
+took = time.monotonic() - began
+check("path_on_a_machine: a run of 120,000 letters with no address in it is read in under 3 seconds, never a letter at a time "
+      "from every letter", got is None and took < 3, "took %.2f seconds" % took)
+check("path_on_a_machine: a web address after a long run of letters is still left alone, and a path after one still refused",
+      sg.path_on_a_machine("%s http://127.0.0.1:3000%s/list" % ("a" * 50000, USERS_ROOT), **NOWHERE) is None
+      and sg.path_on_a_machine("%s %s/list" % ("a.b-c+1" * 8000, USERS_ROOT), **NOWHERE) is not None)
 for there in ("%s/dashboard/settings" % HOME_ROOT, "%s/dashboard" % HOME_ROOT):
     asked = []
     got = sg.path_on_a_machine("the tab goes to %s/dashboard/settings." % HOME_ROOT, home=NOBODY,
