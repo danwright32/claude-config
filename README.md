@@ -2588,14 +2588,16 @@ link). A short reference starts the line or follows a character that cannot be p
 (anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
 parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
 `notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
-underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. A link's number
+ends the same way, underscores that close emphasis aside. Outside a link,
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
 page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
 github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
 read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
 printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
-those lines are skipped and listed by number. Status words are read with names taken out of the
+those lines are skipped and listed by number, unless a letter or digit is joined to the number
+(`#4open`, `#7_x`), which names no issue. Status words are read with names taken out of the
 line: each reference, any other link, what an inline link points at together with its title, and
 a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
 link's own text included, is read as a status.
