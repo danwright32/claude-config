@@ -2588,14 +2588,16 @@ link). A short reference starts the line or follows a character that cannot be p
 (anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
 parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
 `notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
-underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. A link's number
+ends the same way, underscores that close emphasis aside. Outside a link,
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
 page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
 github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
 read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
 printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
-those lines are skipped and listed by number. Status words are read with names taken out of the
+those lines are skipped and listed by number, unless a letter or digit is joined to the number
+(`#4open`, `#7_x`), which names no issue. Status words are read with names taken out of the
 line: each reference, any other link, what an inline link points at together with its title, and
 a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
 link's own text included, is read as a status.
@@ -17007,7 +17009,8 @@ The confirm step says the Trash in one line, its count and total, and
 `review-check.sh --entries trash --plan <plan>` lists its entries, writing nothing, when Dan asks.
 
 `skills/disk-clean/scan.sh` is the half of that flow that removes nothing (claude-config#1806). It
-is not write free: it writes the scan record, and the review page writes itself and its nonce into
+is not write free: it writes the scan record, and `scratchpad-owners` beside it once it has read the
+session transcripts (#5890), and the review page writes itself and its nonce into
 the folder it is given, which the skill names to Dan, and with `--clear-clipboard` empties the
 clipboard first. Inside the folders it judges it changes
 nothing, which is why the worktrees kind reads with `git --no-optional-locks status`: a plain
@@ -17024,6 +17027,23 @@ Xcode build caches, build folders, Docker, Playwright browsers, Claude Code temp
 worktrees whose repository is gone, transcripts, the kinds below for what Claude Code sessions leave
 behind, runaway logs, forgotten tools and large personal files. Each module answers `scan` and
 `judge <target>`, and `disk-remove.sh` runs the same judge again just before removing anything.
+
+Claude Code keeps a session's temp files at `/private/tmp/claude-<uid>/<project>/<session id>`, and
+since 2.1.335 often puts its scratchpad at `s/<12 digits>/scratchpad` beside those, a path naming no
+session (#5890). `claude-temp.sh` offers a folder of either shape once its session is in no
+`~/.claude/sessions/*.json` and nothing in it was changed or opened in 30 days. Whose an `s` folder
+is comes from the session's own transcript, whose `environment` rows name the scratchpad
+(`attachment.snapshot.scratchpadDirectory`). So one that no transcript names is shown and never
+offered, however old, and one any live session's transcript names is kept. The whole kind is
+unmeasured when the session list cannot be read, or is empty while Claude Code runs; an `s` folder
+is when a transcript could not be read. Transcripts are read only once an `s` folder has passed the
+30 day rule: 8.6 GB of them took 94 seconds on the personal MacBook on 2026-12-28. The scan keeps
+what they said in `~/.claude/state/disk-clean/scratchpad-owners`, with each one's size, inode and
+times and a checksum of the whole, so the judge that runs before each removal reads only the
+transcripts that are new or changed since. A damaged file makes that judge answer unmeasured until
+the next scan writes it again. Claude Code
+deletes a transcript about 30 days after its last write, and from then on its `s` folder waits for
+the next restart, which empties `/private/tmp`.
 
 What a session leaves on disk, measured on the personal MacBook on 2026-11-18 (claude-config#3235),
 has a kind each. Offered, past each kind's own rule and the 30 day floor below: tool output beside
@@ -18098,7 +18118,13 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   deletes its contents after `cleanupPeriodDays`. `hooks/lib/session_notes.py` decides the folder
   for every caller; `hooks/session-notes-folder.sh` (SessionStart) makes it and tells the session,
   pointing at a `handoff.md` already there and copying one still in the scratchpad in once, never
-  over a note already in the folder. Agents dispatched by the session get their working folders
+  over a note already in the folder. The scratchpad is the one the session's own transcript names
+  (its `environment` rows), newest first, and the path built from the project and session id only
+  where the transcript names none (#5890). A folder outside this user's Claude Code temp folder,
+  reached through a link, owned by somebody else or named for another session is never copied from,
+  nor is a note that is itself a link, not a regular file or not this user's. Where a `handoff.md`
+  is there and refused, the session and Dan are told at session start, along with any older note
+  copied in its place. Agents dispatched by the session get their working folders
   under it, and `scratchpad-subagent-gate.sh` refuses a subagent's write into its root as it does
   the scratchpad's. It is said once per band of the line (330K, 660K, ... of work) and again after a
   compaction brings the session back under it, never on every call.
