@@ -84,7 +84,7 @@ check "the closing part moves Status to In progress on reporting" \
   "$(grep -qF 'Status to `In progress`' <<< "$step4" && echo ok || echo "no In progress step")"
 check "the closing part moves Status to Done" \
   "$(grep -qF 'to `Done`' <<< "$step4" && echo ok || echo "no Done step")"
-row_text="$(grep -oE '[^`]*[Ww]ith slack_update_list_record set row <record id>[^`]*' <<< "$step4" | head -1)"
+row_text="$(grep -oE '[^`]*slack_update_list_record (set|on) row <record id>[^`]*' <<< "$step4" | head -1)"
 in_step4() {
   check "$1" "$(grep -qF -- "$2" <<< "$step4" && echo ok || echo "no '$2' in step 4")"
 }
@@ -101,24 +101,27 @@ in_step4 "a row that needs another look keeps its record id and gets a new date"
   'keeps its record id and gets a new Start Date, Status `Waiting` and Reminder Saved unticked'
 in_step4 "a check whose data was too thin to call counts as needing another look" \
   'data too thin to call'
-in_row "the row itself says Done needs no question" 'Done, without asking me,'
+in_row "the row itself names the tool, the row, the list and the column" \
+  'slack_update_list_record on row <record id>, list F0CB5JMEM2P, column people:'
+in_row "the row itself says In progress on reporting" 'In progress on report;'
+in_row "the row itself says Done needs no question" "else Done, don't ask,"
 in_row "the row itself holds Done while a follow on is open" \
   'once no follow on is open'
 in_row "the row itself says no call means Waiting with a new date, never Done" \
-  'another look or no call: Waiting, never Done, new Start Date, untick Reminder Saved'
-in_row "the row itself sends a moved date to the reminder card" 'do check-later step 8;'
+  'another look or no call: Waiting, new date (check-later part 7), never Done;'
 in_step4 "whoever moves the date tells Dan and pins the reminder card" \
   'tells Dan the new date and pins the reminder card as step 8 says'
-kept_whole="Check #2220 in Bidspoke: read the issue and its comment headed Check later, 2026-10-23. Tell me in plain words whether the gate passed, and post it on #2220 as a comment. Ask me with a picker before closing, deleting, rolling back or changing a setting, and propose a short numbered plan for my approval before building. ${row_text/<record id>/Rec0123456789}"
-check "the parts a long draft keeps whole fit in 600 characters with the closing sentence" \
-  "$([ -n "$row_text" ] && [ "${#kept_whole}" -le 600 ] && echo ok || echo "${#kept_whole} characters, closing sentence: ${row_text:-none found}")"
+short_facts='Due 9 AM ET. Pass: 0 failures in 7 days.'
+long_draft="Check #2220 and #2231 in lightroom-mcp-intonation: read both and #2220's comment headed Check later, 2026-10-23. $short_facts Tell me in plain words whether it passed, and comment it on #2220. Ask me with a picker before closing, deleting, rolling back or changing a setting; propose a short numbered plan for my approval before building. ${row_text/<record id>/Rec0123456789}"
+check "a draft with a long repository name, two issues and ${#short_facts} characters of parts 3 and 4 fits in 600 with the closing sentence" \
+  "$([ -n "$row_text" ] && [ "${#long_draft}" -le 600 ] && echo ok || echo "${#long_draft} characters, closing sentence: ${row_text:-none found}")"
 check "the row no longer leaves a check with no call at In progress" \
   "$(grep -qi 'no call means it stays In progress' <<< "$step4" && echo "step 4 still says it" || echo ok)"
 mistakes="$(awk '/^## Common mistakes/{on=1; next} /^## /{on=0} on' "$SKILL" 2>/dev/null)"
 check "the mistakes table names asking which finished rows to mark Done" \
   "$(grep -qF 'Asking Dan which finished rows to mark Done' <<< "$mistakes" && echo ok || echo "no such row in the table")"
 check "the closing part names the row by its record id" \
-  "$(grep -qi 'names the row by its record id and the list id, never by its Task' <<< "$step4" && grep -qF 'set row <record id> on list F0CB5JMEM2P' <<< "$step4" && echo ok || echo "the closing part does not name the row by its record id")"
+  "$(grep -qi 'names the row by its record id and the list id, never by its Task' <<< "$step4" && echo ok || echo "the closing part does not name the row by its record id")"
 check "a long draft keeps the closing part whole" \
   "$(grep -qi 'keeps parts 1, 5, 6 and 7 whole' <<< "$step4" && echo ok || echo "closing part not kept whole on overflow")"
 check "step 7 writes the record id back into the Description" \

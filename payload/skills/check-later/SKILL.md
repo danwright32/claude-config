@@ -154,12 +154,12 @@ drafts of about 300 words (some 1,800 characters) overflowed the list. Its parts
      for the old date.
 
    The sentence names the row by its record id and the list id, never by its Task, because a text
-   match can find no row or the wrong one: `With slack_update_list_record set row <record id>
-   on list F0CB5JMEM2P, column people: In progress as you report; another look or no call: Waiting,
-   never Done, new Start Date, untick Reminder Saved, do check-later step 8; else Done, without
-   asking me, once no follow on is open.` The record id does not exist until the row is added, so the draft
-   carries `<record id>` and step 7 fills it in; an update to an existing row (step 5) uses that
-   row's id from the start.
+   match can find no row or the wrong one: `Use slack_update_list_record on row <record id>,
+   list F0CB5JMEM2P, column people: In progress on report; another look or no call: Waiting, new
+   date (check-later part 7), never Done; else Done, don't ask, once no follow on is open.` The
+   cold session has this skill on disk, so the sentence sends it here for how to move a date. The
+   record id does not exist until the row is added, so the draft carries `<record id>` and step 7
+   fills it in; an update to an existing row (step 5) uses that row's id from the start.
 
 When the draft runs past 600 characters, the detail moves into a comment on the issue, never into a
 longer Description: the facts of part 3 (times, ids, tables, numbers, the source to read instead of
