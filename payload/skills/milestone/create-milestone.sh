@@ -691,12 +691,18 @@ while [[ "$i" -lt "$n" ]]; do
     [[ "$oq" == no ]] && ib="$ib"$'\n\n## Open questions\n\nNone'
     sess_line="$(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../hooks/lib" 2>/dev/null && pwd)/claude-session-line.sh" 2>/dev/null)" || sess_line=""
     [[ -n "$sess_line" ]] && ib="$ib"$'\n\n'"$sess_line"
-    iss_url="$(gh issue create --repo "$repo" --title "$it" --body "$ib" --milestone "$ms_ref" "${label_args[@]}" 2>&1)"
-    if [[ $? -ne 0 ]]; then
-      echo "ISSUE-FAILED title=$it: $iss_url" >&2
+    iss_err="$(mktemp)"
+    iss_url="$(gh issue create --repo "$repo" --title "$it" --body "$ib" --milestone "$ms_ref" "${label_args[@]}" 2>"$iss_err")"
+    iss_rc=$?
+    iss_said="$(cat "$iss_err")"
+    rm -f "$iss_err"
+    if [[ $iss_rc -ne 0 ]]; then
+      echo "ISSUE-FAILED title=$it: ${iss_said:-no reason was given (exit $iss_rc)}" >&2
+      [[ -n "$iss_url" ]] && echo "gh also printed: $iss_url" >&2
       failed=$((failed + 1))
     else
       echo "ISSUE $iss_url"
+      [[ -n "$iss_said" ]] && echo "ISSUE-NOTE title=$it: $iss_said" >&2
     fi
   fi
   i=$((i + 1))
