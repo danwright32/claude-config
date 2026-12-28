@@ -21427,8 +21427,8 @@ version so two copies writing at once lose nothing; a list that cannot be read i
 never as no job running. A copy goes to the session registry for the leftover judge. Each minute it
 looks at each job: one repeating a pass of up to four lines or silent ten minutes is said to Claude
 once a spell, except a command piped through `tail` or `head`, which hold its output back, and is
-judged by whether its process group still runs rather than by its silence (one whose group cannot be
-read is judged by its output, #1583), and a poll loop whose repeated pass holds an error is stopped
+judged by whether its processes still run, as measured below, rather than by its silence (one whose
+processes cannot be read is judged by its output, #1583), and a poll loop whose repeated pass holds an error is stopped
 by itself. A job whose command sends its standard output to a file of its own (`> log 2>&1`, read by
 mod-kit's write reader when the job is recorded, the files kept on its record as `logs`) is judged
 quiet only once that file has stopped growing too, and the quiet notice names it, or says it could
@@ -21442,7 +21442,7 @@ dropped once that measure says it has ended, since a subagent's end notice never
 that drops on it and a TaskStop of an ended job is an error result (#1387); a check that cannot
 answer keeps the job. A job traced to the session's own process group, which lasts as long as the
 session, is measured by its own processes instead: it has ended once nothing holds its output file or
-a log it writes to open and every process in the group is known to be the session's. A process there
+a log it writes to open (a file that is not there is held by nobody) and every process in the group is known to be the session's. A process there
 that could be the job's keeps it: one left to launchd, or one the session started that is not known
 to have started before the job's call or after the job was recorded (#5003). The turn end is never refused. Leftovers are judged at session start only once
 the Claude Code process that started them has gone (read from the job's process group, never from

@@ -54,6 +54,7 @@ export type WatchedJob = {
   outputPath: string
   pgid: number | null
   startedAt: number
+  calledAt?: number
   kept?: WatchedJobKept
   owner?: { id: string; name: string }
   /**
@@ -85,7 +86,6 @@ export type JobWatch = {
   toldLookFailed: boolean
   harness?: string
   measured?: 'runs' | 'unknown'
-  calledAt?: number
   stoppable?: ({ group: number; whole: boolean; own: number[]; claude: boolean } | { group: number; unread: true }) & { session?: true }
   stalledBy?: 'silent' | 'repeating'
   /** #1976: each of the job's logs by path, with its size at the last look that could read it. */

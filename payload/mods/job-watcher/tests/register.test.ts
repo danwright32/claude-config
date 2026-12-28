@@ -221,7 +221,7 @@ type World = {
    * #1976: the files a job sends its output to, by path: their size and when each last changed
    * (seconds), or unreadable; the test may change them as it goes.
    */
-  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean; heldBy?: number }>
+  logs?: Record<string, { size: number; mtime?: number; unreadable?: boolean; heldBy?: number; missing?: boolean }>
   slowCallMs?: number
   /** #2132: mod-kit refuses the hold on job-watcher's reload with this, as an older or missing mod-kit would. */
   holdFails?: string
@@ -334,6 +334,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     }
     if (cmd === 'lsof') {
       const log = o.logs?.[args[args.length - 1] ?? '']
+      if (log?.missing) return res(1, '', `lsof: status error on ${args[args.length - 1]}: No such file or directory`)
       if (log) return log.heldBy === undefined ? res(1, '') : ok(`${log.heldBy}\n`)
       const i = byPath(args[args.length - 1])
       const j = list[i]
@@ -424,6 +425,7 @@ const world = (on: On, jobOrJobs: Job | Job[], o: World = {}) => {
     const log = o.logs?.[path]
     if (log) {
       w.logStats.push(path)
+      if (log.missing) return refusedStat('ENOENT')
       if (log.unreadable) return refusedStat('EACCES')
       return statOf(log.size, log.mtime ?? 0)
     }
@@ -614,7 +616,7 @@ test('a background job is recorded with its process group, traced through its ou
   const w = world(on, { tail: 'starting\n', size: 9 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
 })
 
 test('a poll loop that only ever repeats an error is stopped by itself, and Claude is told', withDeps, async ($, on) => {
@@ -644,10 +646,6 @@ test('a job gone silent for ten minutes is not stopped, but Claude is told', wit
   expect(contextOf(next)).toMatch(/no new output/)
 })
 
-// #1583: a Bidspoke merge helper piped through tail -6 read as stalled while it waited, healthy, in
-// the merge queue: tail writes nothing until its input ends. Such a job is judged by whether its
-// process group still runs, never by new output; one whose group cannot be read is judged by its
-// output as before, since nothing better was measured.
 const HELD = 'bash ~/.claude/hooks/lib/merge-when-ready.sh 2733 | tail -6'
 test('a job piped through tail is judged by whether it runs: silent and running is never stalled (#1583)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
@@ -714,7 +712,7 @@ test('a job sending its output to a log it keeps writing is never quiet (#1976)'
   const w = world(on, { tail: '', size: 0 }, { logs: { [MLOG]: log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: LOGGED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, logs: [MLOG] }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, logs: [MLOG] }])
   await minutes(clock, 31, log)
   expect(noticesOf(await $.tool.call(STATUS))).not.toMatch(/no new output/)
   expect((await jobsOf($)).map(j => [j.state, j.stall, j.quietMs])).toEqual([['running', null, null]])
@@ -745,7 +743,7 @@ test('a job teeing its output to a log is judged by its output alone, as before 
   const w = world(on, { tail: '', size: 0 }, { logs: { '/tmp/test.log': log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: TEED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: TEED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: TEED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   await minutes(clock, 11, log)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(TEED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
   expect(w.logStats).toEqual([])
@@ -757,7 +755,7 @@ test('a job whose redirect target the reader cannot name is judged by its output
   const w = world(on, { tail: '', size: 0 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: UNNAMED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: UNNAMED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: UNNAMED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   await minutes(clock, 11)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(UNNAMED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
   expect(w.logStats).toEqual([])
@@ -781,7 +779,7 @@ test('a write reader that cannot be asked records the job as before and says so 
   const w = world(on, { tail: '', size: 0 }, { logs: { [MLOG]: log } })
   await start($)
   await $.tool.call({ tool: 'Bash', command: LOGGED, run_in_background: true } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: LOGGED, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   expect(w.debug.join('\n')).toMatch(/job-watcher: could not read where background job job1 \(.*\) sends its output, so it is judged by its output file alone: /)
   await minutes(clock, 11, log)
   expect(noticesOf(await $.tool.call(STATUS))).toContain(`Background job job1 (${shortCommand(LOGGED)}) has had no new output for 11 minutes. Stop it with TaskStop`)
@@ -1049,7 +1047,7 @@ test('a job whose look throws does not stop the look at the jobs after it', with
   // On the look that finds the second job silent, the first has ended and the registry write that
   // forgets it fails.
   first.gone = true
-  first.failExtraOf = JSON.stringify([{ id: 'job2', command: 'npm run dev', outputPath: outOf('job2'), pgid: 502, startedAt: 0 }])
+  first.failExtraOf = JSON.stringify([{ id: 'job2', command: 'npm run dev', outputPath: outOf('job2'), pgid: 502, startedAt: 0, calledAt: 0 }])
   await clock.advance(MIN + 1)
   const next = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
   expect(contextOf(next)).toContain('job2 (npm run dev) has had no new output')
@@ -1277,7 +1275,7 @@ test('a keep whose registry write fails still keeps the job, and Claude is told 
   world(on, job)
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as never)
-  job.failExtraOf = JSON.stringify([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, kept: { name: 'dev server', reason: 'needed', quiet: false, at: 0 } }])
+  job.failExtraOf = JSON.stringify([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, kept: { name: 'dev server', reason: 'needed', quiet: false, at: 0 } }])
   const r = (await $.tool.call(keep({ task_id: 'job1', name: 'dev server', reason: 'needed' }))) as { result?: unknown; deny?: string; context?: string[] }
   expect(r.deny).toBeUndefined()
   expect(String(r.result)).toContain('Kept job1')
@@ -2474,6 +2472,22 @@ test("a job in the session's own process group is finished only once nothing hol
   expect(await jobsOf($)).toEqual([])
 })
 
+for (const absent of ['log', 'output file']) {
+  test(`a job in the session's own process group whose ${absent} is not there is judged by the processes in the group (#5003)`, withDeps, async ($, on) => {
+    const clock = mock.clock(on, { now: 0 })
+    const job: Job = { tail: '', size: 0, pgid: 9100, members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 0 } }
+    world(on, job, { session: SESSION, clock, logs: { [MLOG]: { size: 0, missing: absent === 'log' } } })
+    await startSessionJob($, false, LOGGED)
+    if (absent === 'log') job.holder = 'none'
+    else job.missing = true
+    await $.tool.call(STATUS)
+    expect((await jobsOf($)).length).toBe(1)
+    job.members = SESSION_ONLY
+    await $.tool.call(STATUS)
+    expect(await jobsOf($)).toEqual([])
+  })
+}
+
 test("a command moved to the background is not taken for the session's own because its shell is older than the move (#5003)", withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   const job: Job = { tail: 'running\n', size: 8, pgid: 9100, members: `${SESSION_ONLY}9110 9100 node\n`, startedAtMs: { 9110: 1_000 } }
@@ -2502,7 +2516,7 @@ test('a finished job that cannot be told from the session group it is in is said
   job.owner = 'error'
   const unread = contextOf(await $.tool.call({ tool: 'Bash', command: 'git status' } as never))
   expect(unread).toBe(
-    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output open and every process left in that group is known to be the session's.",
+    "Claude Code has finished background job job1 (npm test), but whether anything it started still runs could not be read: ps could not read its process group 9100. TaskStop has no task to stop, and process group 9100 is the session's own, where the job's processes cannot be told apart from the session's, so never kill the group: keep it with mcp__job-watcher__keep_job and a reason if it is still needed; it is dropped once nothing holds its output open and every process left in that group is known to be the session's.",
   )
 })
 
@@ -2652,7 +2666,7 @@ test('a command moved to the background at its timeout is recorded and named lik
   const w = world(on, { tail: 'running tests\n', size: 14 })
   await start($)
   await $.tool.call({ tool: 'Bash', command: 'slow npm test' } as never)
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'slow npm test', outputPath: OUT, pgid: 501, startedAt: 0 }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'slow npm test', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0 }])
   const next = await $.tool.call({ tool: 'Bash', command: 'git status' } as never)
   expect(contextOf(next)).toContain(`${REMINDER} background job job1 (slow npm test)`)
 })
@@ -2916,7 +2930,7 @@ test("a job a background agent started is recorded and listed as that agent's (#
   const w = world(on, { tail: 'listening on 3000\n', size: 18 }, { agents: [AGENT] })
   await start($)
   await $.tool.call(asAgent({ tool: 'Bash', command: 'npm run dev', run_in_background: true }))
-  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
+  expect(w.extra[w.extra.length - 1]).toEqual([{ id: 'job1', command: 'npm run dev', outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
   expect(await jobsOf($)).toEqual([{ id: 'job1', label: 'npm run dev', runMs: 0, kept: false, stuck: false, state: 'running', owner: 'fix CI', ownerId: 'a1', stall: null, quietMs: null }])
 })
 
@@ -3563,7 +3577,7 @@ test("an agent's foreground command moved to the background at Claude Code's lim
   const w = world(on, { tail: '', size: 0 }, { agents: [AGENT] })
   await start($)
   await $.tool.call(asAgent({ tool: 'Bash', command: CAPPED_SUITE }))
-  expect(lastRecs(w)).toEqual([{ id: 'job1', command: CAPPED_SUITE, outputPath: OUT, pgid: 501, startedAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
+  expect(lastRecs(w)).toEqual([{ id: 'job1', command: CAPPED_SUITE, outputPath: OUT, pgid: 501, startedAt: 0, calledAt: 0, owner: { id: 'a1', name: 'fix CI' } }])
 })
 test('a command moved at that limit is on the list the status bar shows, and named on the results of the agent that ran it (#4005)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
@@ -3692,13 +3706,6 @@ test('an entry of the in flight list that names no task is passed over, and the 
   expect(r.block).toContain(`${HOLD} mon1 (gh run watch 99)`)
 })
 
-// #1387: on 2026-10-20 a merge helper a subagent ran in the foreground timed out into the background
-// (buzcb3opu), exited 0, and went on being named as running until the next minute's look. Its end
-// notice reached the subagent inside its own turn, never as a prompt this conversation submitted, so
-// the watcher's drop on that notice never ran; and TaskStop, answering that no such task existed, was
-// an error result the watcher took as nothing. Reproduced in a live subagent on 2026-10-20: a job
-// that had exited, its output held by nobody and its end notice delivered, was still named on the
-// next tool result. So a job is measured by the process group it traced before it is named or held.
 test('a job whose process has ended is not named on the next result, though no end notice or look came (#1387)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   const job: Job = { tail: 'exit 0\n', size: 7 }
@@ -3777,15 +3784,6 @@ test('an untraced job whose output nobody holds any more is dropped before it is
   expect(w.extra[w.extra.length - 1]).toEqual([])
 })
 
-// #1517: in a PET session on 2026-10-22 a job a subagent left (b2kmw3u3u) was named for hours as
-// running and not progressing after that agent finished, and TaskStop answered "No task found", so
-// the remedy the reminder named could never work. Measured live on 2.1.309 (2026-10-23): Claude Code
-// reports a background job completed as soon as its shell exits, while a process the shell started
-// runs on in the job's process group, holding its output file; a TaskStop then answers that the task
-// is not running, and for an id it no longer knows, "No task found with ID". So the watcher reads
-// what Claude Code says of the job (the in flight list sent with the agent's stop) beside its own
-// measure of the job's process group. Claude Code's word alone never ends a job: one whose group
-// still runs is still named, with a remedy that works, and one that cannot be measured says so.
 const FINISHED = 'Claude Code has finished background job'
 const BUILD = 'cd /repo && bash build.sh'
 const reminderOf = (r: unknown) => ((r as { context?: string[] }).context ?? []).find(c => c.startsWith(FINISHED) || c.startsWith(REMINDER)) ?? ''
