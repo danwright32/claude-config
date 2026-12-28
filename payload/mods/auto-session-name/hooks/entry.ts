@@ -25,14 +25,27 @@ export const respaced = (name: string): string => {
   return plain.length > 1 && plain.endsWith('.') ? plain.slice(0, -1) : `${plain}.`
 }
 
-export type Gap = { account: string; looks: number; isSwitched: boolean }
+export type Gap = { account: string; looks: number; isSwitched: boolean; since?: number }
+export type Try = { account: string; outcome: 'asked' | 'connected' | 'failed'; at: number; count?: number }
 
 const BY_HAND_LOOKS = 2
 
 export const isByHand = (gap: Gap): boolean => !gap.isSwitched && gap.looks >= BY_HAND_LOOKS
 
-export const gapAfter = (before: Gap, account: string): Gap =>
-  account === before.account ? { ...before, looks: Math.min(before.looks + 1, BY_HAND_LOOKS) } : { account, looks: 0, isSwitched: true }
+export const gapAfter = (before: Gap, account: string, now: number): Gap =>
+  account === before.account ? { ...before, looks: Math.min(before.looks + 1, BY_HAND_LOOKS) } : { account, looks: 0, isSwitched: true, since: now }
+
+const SETTLE_MS = 13_000
+const AGAIN_MS = [60_000, 5 * 60_000]
+
+export const isSettled = (gap: Gap, now: number): boolean => gap.since !== undefined && now - gap.since >= SETTLE_MS
+
+export const triesOf = (tried: Try | null | undefined): number => (tried ? (tried.count ?? 1) : 0)
+
+export const isLastTry = (tried: Try): boolean => triesOf(tried) > AGAIN_MS.length
+
+export const mayTry = (tried: Try | null | undefined, now: number): boolean =>
+  !tried || (tried.outcome === 'failed' && !isLastTry(tried) && now - tried.at >= (AGAIN_MS[triesOf(tried) - 1] ?? Infinity))
 
 export type Label = { name: string; during: string | null }
 

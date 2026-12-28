@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { accountKey, isInPlace, labelAfter, labelText, planFor, respaced, titleOf } from '../hooks/entry.ts'
 
 const seen = { entry: 'e1', account: 'a:o' }
-const live = (name: string, source: string) => ({ entry: 'e2', name, source })
+const live = (name: string, source: string) => ({ entry: 'e2', name, source, isWaiting: false })
 
 test('an account is known by its account and organization, and unknown or signed out has no key', async () => {
   expect(accountKey({ accountUuid: 'a', organizationUuid: 'o' })).toBe('a:o')
