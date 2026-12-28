@@ -42,14 +42,37 @@ import Testing
     #expect(why.contains("/nonexistent/node"))
   }
 
+  func runPastItsLimit(
+    startingAt firstLimit: Duration, _ script: (_ readyFile: String) -> String
+  ) async throws -> (ready: String, started: ContinuousClock.Instant) {
+    var limit = firstLimit
+    while limit < Self.slowRunnerCeiling {
+      let readyFile = FileManager.default.temporaryDirectory.appendingPathComponent("al-\(UUID().uuidString).ready").path
+      defer { try? FileManager.default.removeItem(atPath: readyFile) }
+      let started = ContinuousClock.now
+      let outcome = await runner.run(sh(script(readyFile)), timeout: limit)
+      try #require(outcome == .timedOut)
+      try #require(ContinuousClock.now - started < Self.slowRunnerCeiling)
+      if let written = try? String(contentsOfFile: readyFile, encoding: .utf8), written.hasSuffix("\n") {
+        return (written.trimmingCharacters(in: .whitespacesAndNewlines), started)
+      }
+      limit *= 2
+    }
+    throw ChildNeverReady(longestLimit: limit / 2)
+  }
+
+  struct ChildNeverReady: Error, CustomStringConvertible {
+    let longestLimit: Duration
+    var description: String {
+      "no run got as far as the child saying it was ready, the longest with a limit of \(longestLimit), so the kill was never tested"
+    }
+  }
+
   @Test func passingTheLimitKillsTheWholeGroupGrandchildrenIncluded() async throws {
-    let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("al-\(UUID().uuidString).pid").path
-    defer { try? FileManager.default.removeItem(atPath: pidFile) }
-    let started = ContinuousClock.now
-    let outcome = await runner.run(sh("sleep \(Self.childSleepSeconds) & echo $! > '\(pidFile)'; wait"), timeout: .milliseconds(500))
-    #expect(outcome == .timedOut)
-    #expect(ContinuousClock.now - started < Self.slowRunnerCeiling)
-    let grandchild = try #require(Int32(String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    let (pid, started) = try await runPastItsLimit(startingAt: .milliseconds(500)) { readyFile in
+      "sleep \(Self.childSleepSeconds) & echo $! > '\(readyFile)'; wait"
+    }
+    let grandchild = try #require(Int32(pid))
     var gone = false
     repeat {
       gone = kill(grandchild, 0) != 0 && errno == ESRCH
@@ -58,10 +81,10 @@ import Testing
     #expect(gone, "the grandchild \(grandchild) outlived the time limit")
   }
 
-  @Test func aChildThatIgnoresTerminateIsKilled() async {
-    let started = ContinuousClock.now
-    let outcome = await runner.run(sh("trap '' TERM; sleep \(Self.childSleepSeconds)"), timeout: .milliseconds(300))
-    #expect(outcome == .timedOut)
-    #expect(ContinuousClock.now - started < Self.slowRunnerCeiling)
+  @Test func aChildThatIgnoresTerminateIsKilled() async throws {
+    let (ready, _) = try await runPastItsLimit(startingAt: .milliseconds(300)) { readyFile in
+      "trap '' TERM; echo ready > '\(readyFile)'; sleep \(Self.childSleepSeconds)"
+    }
+    #expect(ready == "ready")
   }
 }

@@ -966,12 +966,6 @@ const measure = async ($: EngineInterface, job: Job, w: Watch, live: Live, quiet
   return 'unknown'
 }
 
-// #1517: Claude Code has finished the job by its own word (a list sent with a subagent's stop, or
-// the status in its task notification, #1579), which alone never ends it: only the measure of its processes does. What it changes is the remedy.
-// TaskStop of a task Claude Code has finished answers "is not running" or "No task found" (both
-// measured on 2.1.309), so a job whose shell ended while what it started runs on in its group is
-// ended by signal (L1011), never by TaskStop: by its traced group when every process in it is the
-// job's, else by the job's own pids, else not at all (stoppableOf).
 const finishedByHarness = (w: Watch | undefined): boolean => w?.harness !== undefined && harnessFinished(w.harness)
 // #4791: who is in a finished job's group is read only then, since only then is a kill advised. A
 // look given up meanwhile writes nothing (#706).

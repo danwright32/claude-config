@@ -2256,9 +2256,6 @@ test('a job Claude Code reports as ended is no longer named, without waiting for
   expect(w.extra[w.extra.length - 1]).toEqual([])
 })
 
-// #1579 (the #706 decision kept, its wording changed): a job Claude Code reports as completed whose
-// process group still runs stays named, as finished rather than running, since TaskStop then answers
-// "is not running (status: completed)" (measured on 2.1.309), so the remedy is its traced group.
 test('a report of a job whose process group still runs keeps it named, as finished, with a remedy that works (what it started outlived it)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   world(on, { tail: 'serving\n', size: 8, members: EXITED_LEADER })
