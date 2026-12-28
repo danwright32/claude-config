@@ -3,7 +3,8 @@
 // browser run, a mod's band against a settled terminal design, is in test-score-adapters.sh.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,7 +154,7 @@ test("the built document is the design's own frame with the band put in place, f
  * reports(doc, side): the DR_FRAME report the frame leaves, copied to plain values, null for none;
  * side is "design" or "built". reader: the settled file's designFrameTrouble, none when left out, as a
  * file made before claude-config#1539 has. screens(doc): the terminal windows the band script counted. */
-function fakeBrowser({ reports = () => null, reader = null, screens = () => 1, checks = null } = {}) {
+function fakeBrowser({ reports = () => null, reader = null, screens = () => 1, checks = null, png = PNG } = {}) {
   const log = [];
   const page = (viewport) => {
     const me = { viewport, content: null, shots: [] };
@@ -175,7 +176,7 @@ function fakeBrowser({ reports = () => null, reader = null, screens = () => 1, c
         if (typeof arg === "string") return `<!doctype html><html><head></head><body>frame ${arg}</body></html>`;
         return true;
       },
-      screenshot: async (opts) => { me.shots.push(opts); return PNG; },
+      screenshot: async (opts) => { me.shots.push(opts); return png; },
       close: async () => {},
     };
   };
@@ -218,7 +219,69 @@ test("a design frame the mod's fixture draws no band for is recorded as not draw
   const cap = await capture(o, fakeBrowser(), FRAMES, { gitState: git, kit });
   assert.match(cap.frames[1].builtError, /fixture .* draws no band for frame f2/);
   assert.deepEqual(cap.frames[1].checks, []);
+  assert.equal(cap.frames[1].builtError, "the mod's fixture band.screen.json draws no band for frame f2");
+  assert.equal(cap.build, `status-bar's band, from band.screen.json, held to the mod by ${GOOD.provenBy}`);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a terminal capture names the mod's fixture by its path inside the repository, and its score posts (claude-config#5734)", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "capture-terminal-post.")));
+  const repo = join(root, "app");
+  const here = dirname(fileURLToPath(import.meta.url));
+  const scoreTool = join(here, "..", "design_score.py");
+  mkdirSync(join(repo, "docs", "design"), { recursive: true });
+  mkdirSync(join(repo, "mods", "status-bar", "tests"), { recursive: true });
+  assert.equal(spawnSync("git", ["init", "-q", repo]).status, 0);
+  const design = join(repo, "docs", "design", "band.html");
+  writeFileSync(design, '<!doctype html><html><body>\n'
+    + '<script type="application/json" id="decision-map">{"decisions": [{"id": "D1", "decision": "The band names the failing pull request", "requirement": "1"}]}</script>\n'
+    + '<script type="application/json" id="design-frames">{"frames": [{"id": "f1", "width": 4}], "kind": "terminal"}</script>\n'
+    + '</body></html>\n');
+  writeFileSync(join(repo, "docs", "design", "band.checks.js"), "window.DESIGN_CHECKS = [];");
+  const mod = join(repo, "mods", "status-bar", "tests", "band.screen.json");
+  writeFileSync(mod, JSON.stringify({ ...GOOD, frames: [GOOD.frames[0]] }));
+  const picture = join(root, "picture.png");
+  const drawn = spawnSync("python3", ["-B", "-c",
+    "import sys; sys.path.insert(0, sys.argv[1]); import pngio; pngio.write_png(sys.argv[2], 4, 3, bytes([200, 180, 160, 255]) * 12)",
+    join(here, ".."), picture], { encoding: "utf8" });
+  assert.equal(drawn.status, 0, drawn.stderr);
+  const b = fakeBrowser({ checks: () => [{ id: "D1", ok: true, detail: "" }], png: readFileSync(picture) });
+  const out = join(root, "cap");
+  const cap = await capture({ design, mod, out, channel: "chrome", repo }, b, [{ id: "f1", width: 4 }], { gitState: git, kit });
+
+  const scored = spawnSync("python3", ["-B", scoreTool, "score", out], { encoding: "utf8" });
+  assert.equal(scored.status, 0, scored.stdout + scored.stderr);
+  const score = JSON.parse(readFileSync(join(out, "score.json"), "utf8"));
+  assert.equal(score.verdict, "matched");
+
+  const fake = join(root, "gh");
+  const bin = join(root, "bin");
+  mkdirSync(fake);
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), `#!/bin/bash\nexec python3 -B '${join(here, "fake_gh.py")}' "$@"\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  writeFileSync(join(fake, "accounts"), "someone\n");
+  writeFileSync(join(fake, "calls.log"), "");
+  writeFileSync(join(fake, "routes.json"), JSON.stringify([
+    { args: ["pr", "view", "12", "--repo", "acme/widgets", "--json", "number,url,headRefOid,milestone"],
+      out: { number: 12, url: "https://github.com/acme/widgets/pull/12", headRefOid: "c".repeat(40), milestone: null } },
+    { args: ["pr", "comment"], out: "" }]));
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH: fake };
+  for (const name of ["GH_REPO", "GH_TOKEN", "GHA_RUN", "GHA_FAKE_ALLOWANCE", "GH_ALLOWANCE_FLOOR"]) delete env[name];
+  const posted = spawnSync("python3", ["-B", scoreTool, "post", join(out, "score.json"), "--repo", "acme/widgets", "--pr", "12"],
+    { encoding: "utf8", env });
+  const said = posted.stdout + posted.stderr;
+  assert.equal(posted.status, 1, said);
+  assert.match(said, /posted on https:\/\/github\.com\/acme\/widgets\/pull\/12/);
+  const comments = readFileSync(join(fake, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+    .filter((c) => c.args[0] === "pr" && c.args[1] === "comment");
+  assert.equal(comments.length, 1, said);
+  assert.ok(comments[0].bodyFile.includes("from mods/status-bar/tests/band.screen.json"), comments[0].bodyFile);
+  assert.ok(!comments[0].bodyFile.includes(root), comments[0].bodyFile);
+
+  assert.equal(cap.build, `status-bar's band, from mods/status-bar/tests/band.screen.json, held to the mod by ${GOOD.provenBy}`);
+  assert.deepEqual(Object.keys(score).filter((k) => JSON.stringify(score[k]).includes(root)), ["designFile"]);
+  rmSync(root, { recursive: true, force: true });
 });
 
 test("a fixture frame the design does not declare is refused, never left out quietly", async () => {
