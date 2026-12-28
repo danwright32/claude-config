@@ -249,9 +249,7 @@ type World = {
   links: string[]
   /** What `gh pr list --state open` answers per repository; absent answers an empty list. */
   open: Record<string, Gh>
-  /** #5882: what `gh pr list --state open` answers for a repository on its nth ask, counted from 0 across the accounts asked as. */
-  openAs?: Record<string, (nth: number) => Gh>
-  /** #5882: the accounts gh lists as logged in; absent lists one. */
+  openAs?: Record<string, (nthAskOfRepo: number) => Gh>
   accounts?: string[]
   /** #4886: every read through the GitHub allowance floor is refused, as a stopped run's are. */
   floorStops?: boolean
