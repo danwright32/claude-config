@@ -15123,7 +15123,13 @@ bigger version of the fix, and that archived records stay readable for one year.
   out at a time, by a lease on `sweep:settled` that lapses after 30 minutes, or at once where
   the session holding it is not in a list of open sessions that can be believed. The lease is
   given up by a versioned write, only where the record is still that run's to write, so a lease
-  another session took after a run overran is left as that session wrote it. The words Dan typed
+  another session took after a run overran is left as that session wrote it. The sessions seen
+  closed and the folders seen gone, kept in the same record, are saved as soon as the records are
+  judged, before any is moved (#5716), by the same versioned write under the same check of whose
+  turn it is. Until then they were saved only as the lease was given up, so a run on 2026-12-23
+  that took 32 minutes lost its turn at 30 and its list with it. A run that began with no room
+  for its lease saves them once it has one, and where another run has saved its own list by then,
+  that list stays. The words Dan typed
   at a question are left out of its archive line, and `archive.jsonl` is pruned once a day of
   lines over `ARCHIVE_KEEP_DAYS` (365) old and of any typed words an older line holds. The line
   of a pass that ended is never pruned (Dan, 2026-12-21: "Keep them for good").
@@ -15166,7 +15172,8 @@ bigger version of the fix, and that archived records stay readable for one year.
 - **Said to Dan.** A session is told once when the store is past 80% of its limit after a
   clearing out (`STORE_WARN_SHARE`), in place of the 3 MiB line. Each clearing out writes a
   `swept` line with its mode, what it moved by kind, what it could not read, the characters and
-  keys left and how long it took; the review prints the newest whole one as how full the store
+  keys left and how long it took, and a `sweep-began` line as it starts, with the same `began`
+  time, so one that never ended is on record (#5716); the review prints the newest whole one as how full the store
   is. The weekly Slack line is unchanged.
 - **The baseline.** A branch whose pass ended and was archived must get no fresh pass when a Mac
   is seeded again, so the seeder searches `archive.jsonl` for ended passes where a branch holds

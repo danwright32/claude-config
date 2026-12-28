@@ -22469,7 +22469,11 @@ that write is then tried once more, and only a
 second refusal reaches the session, saying how full the store is and which of six things
 happened (records are still moving out, another session holds the turn and since when, the
 archive file could not be written so the finished records stay, records moved out and it is
-still full, nothing in it is finished, or the clearing out failed). A clearing out that stopped
+still full, nothing in it is finished, or the clearing out failed). A clearing out writes a
+`sweep-began` line as it starts, and its `swept` line, written once it ends, carries the same
+`began`, so one that never ended is a `sweep-began` with no `swept` beside it. It saves the
+sessions it saw closed before it moves any record, so a clearing out cut off or overtaken while
+it moves them leaves that list to the next one (#5716). A clearing out that stopped
 early says why in its `swept` line (`cutShortBy`), and only one that ran out of the time a tool
 call has carries on after the call. The
 `swept` line of such a clearing out carries the store's size before it (`charsBefore`) beside the

@@ -367,6 +367,7 @@ const datesIn = (kept: unknown): Record<string, string> => {
   if (isFields(kept)) for (const [name, at] of Object.entries(kept)) if (typeof at === 'string' && !Number.isNaN(Date.parse(at))) dates[name] = at
   return dates
 }
+const sameDates = (a: Record<string, string>, b: Record<string, string>): boolean => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([name, at]) => b[name] === at)
 const stampIn = (kept: unknown): Stamp => {
   if (!isFields(kept) || kept.v !== 1) return { v: 1, closed: {}, gone: {} }
   const isLeased = typeof kept.began === 'string' && !Number.isNaN(Date.parse(kept.began)) && typeof kept.by === 'string'
@@ -382,7 +383,7 @@ export type CutShort ={ by: 'out-of-time' } | { by: 'archive-not-written' } | { 
 export type Cleared =
   | { ran: false; why: 'nothing-kept' | 'not-due' }
   | { ran: false; why: 'busy'; leaseBegan: number; isThisSessions: boolean }
-  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number | null; idle: string[] | null; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; ms: number }
+  | { ran: true; cutShort: CutShort | null; pruned: Pruned | null; openSessions: 'believed' | OpenListNotBelieved | null; archived: Record<string, number>; unbuiltPicks: number; raced: number; unread: number | null; idle: string[] | null; keptPasses: number; keptOffers: number; charsBefore: number | null; chars: number; keys: number; began: string; ms: number }
 
 const settledRef = { plugin: 'bigger-is-better', key: 'settled' } as const
 
@@ -475,6 +476,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   if (first.held === 'theirs') return { ran: false, why: 'busy', leaseBegan: first.leaseBegan, isThisSessions: first.isThisSessions }
   const stamp = first.stamp
   let hasLease = first.held === 'mine'
+  await event($, 'sweep-began', { mode, began: myLease.began, keys: keys.length })
 
   const deadline = mode === 'full' ? began + RELIEF_MS : undefined
   const late = async () => deadline !== undefined && (await $.clock.now()) > deadline
@@ -499,6 +501,43 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
   let charsBefore: number | null = null
   let judging: Judged | undefined
   let gone = stamp.gone
+  let closed = stamp.closed
+  let lastInTheStore: { closed: Record<string, string>; gone: Record<string, string> } = { closed: stamp.closed, gone: { ...stamp.gone } }
+  const listsSaved = async (when: 'before-the-move' | 'at-the-end'): Promise<void> => {
+    let readRefused: unknown
+    for (let tries = 0; tries < TRIES; tries++) {
+      let kept: Awaited<ReturnType<typeof readAt>>
+      try {
+        kept = await readAt($, SETTLED_KEY)
+      } catch (err) {
+        readRefused = err
+        continue
+      }
+      const current = stampIn(kept.value)
+      const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : cutShort?.by !== 'turn-taken' && current.began === stamp.began && current.by === stamp.by
+      if (!isStillThisRunsToWrite) return
+      const isSavedByAnotherRunSince = !sameDates(current.gone, lastInTheStore.gone) || Object.entries(current.closed).some(([session, at]) => lastInTheStore.closed[session] !== at)
+      const tookItselfOutSince = (session: string) => lastInTheStore.closed[session] !== undefined && current.closed[session] === undefined
+      const lists = isSavedByAnotherRunSince
+        ? { closed: current.closed, gone: current.gone }
+        : { closed: Object.fromEntries(Object.entries(closed).filter(([session]) => !tookItselfOutSince(session))), gone }
+      const turn = when === 'before-the-move' && current.began !== undefined && current.by !== undefined ? { began: current.began, by: current.by } : {}
+      try {
+        if (!(await wroteAt($, SETTLED_KEY, { v: 1, ...lists, ...turn } satisfies Stamp, kept.version))) continue
+      } catch (err) {
+        if (overLimit(err) === undefined) throw err
+        return
+      }
+      closed = lists.closed
+      gone = lists.gone
+      lastInTheStore = { closed, gone: { ...gone } }
+      return
+    }
+    if (readRefused !== undefined) throw readRefused
+    throw new Error(`the record of whose turn it is changed under ${TRIES} tries to write it`)
+  }
+  const listsSavedBeforeTheMove = () =>
+    step($, 'save the sessions it has seen closed before it moves any record', 'they are saved only once this clearing out ends', () => listsSaved('before-the-move'))
   const values = new Map<string, unknown>()
   try {
     for (const [i, key] of keys.entries()) {
@@ -523,6 +562,8 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
         gone[w.key] = firstSeenGone
         if (began - Date.parse(firstSeenGone) > KEEP_DAYS * DAY_MS) bundles.push([w.key])
       }
+      closed = found.closed
+      await listsSavedBeforeTheMove()
       let chunk: { key: string; value: unknown; version: number; set: number }[] = []
       const flushed = async (): Promise<boolean> => {
         const moving = chunk
@@ -557,6 +598,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
             return false
           }
           hasLease = next.held === 'mine'
+          if (hasLease) await listsSavedBeforeTheMove()
         }
         return true
       }
@@ -582,31 +624,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     }
     if (isDaily) pruned = await prunedWhileTheTurnIsThisRuns()
   } finally {
-    await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_TAKEN_FOR_STOPPED_AFTER_MS / 60_000} minutes old`, async () => {
-      let readRefused: unknown
-      for (let tries = 0; tries < TRIES; tries++) {
-        let kept: Awaited<ReturnType<typeof readAt>>
-        try {
-          kept = await readAt($, SETTLED_KEY)
-        } catch (err) {
-          readRefused = err
-          continue
-        }
-        const current = stampIn(kept.value)
-        const isStillThisRunsToWrite = hasLease ? current.began === myLease.began && current.by === mine : cutShort?.by !== 'turn-taken' && current.began === stamp.began && current.by === stamp.by
-        if (!isStillThisRunsToWrite) return
-        const tookItselfOutSince = (session: string) => stamp.closed[session] !== undefined && current.closed[session] === undefined
-        const closed = Object.fromEntries(Object.entries(judging?.closed ?? stamp.closed).filter(([session]) => !tookItselfOutSince(session)))
-        try {
-          if (await wroteAt($, SETTLED_KEY, { v: 1, closed, gone } satisfies Stamp, kept.version)) return
-        } catch (err) {
-          if (overLimit(err) === undefined) throw err
-          return
-        }
-      }
-      if (readRefused !== undefined) throw readRefused
-      throw new Error(`the record of whose turn it is changed under ${TRIES} tries to write it`)
-    })
+    await step($, 'give up its turn at clearing out the store', `no other session clears the store out until that turn is ${LEASE_TAKEN_FOR_STOPPED_AFTER_MS / 60_000} minutes old`, () => listsSaved('at-the-end'))
   }
   if (cutShort === null && isDaily) await wrote($, SWEPT_KEY, began)
   const count = (prefix: string) => [...values.keys()].filter(k => k.startsWith(prefix)).length
@@ -627,6 +645,7 @@ export async function clearedOut($: EngineInterface, mode: Mode): Promise<Cleare
     charsBefore,
     chars,
     keys: values.size,
+    began: myLease.began,
     ms: ended - began,
   }
   if (cutShort === null && judging !== undefined) await fullSaid($, chars, judging.unread)
@@ -663,6 +682,7 @@ export async function clearedSaid($: EngineInterface, mode: Mode, c: Cleared & {
     limit: STORE_LIMIT,
     ...(refused !== undefined ? { platformWould: refused.chars, platformLimit: refused.limit, writeChars: refused.writeChars } : {}),
     keys: c.keys,
+    began: c.began,
     ms: c.ms,
     keepDays: KEEP_DAYS,
   })
