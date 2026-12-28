@@ -243,6 +243,34 @@ elsewhere.sh"*) check "a hook named only by a suite that is not installed beside
   *) check "a hook named only by a suite that is not installed beside it counts as uncovered" "the repo's tests/ answered for it, which the installed copy cannot see" ;;
 esac
 
+unread_hooks() {
+  local out rc
+  out="$(LC_ALL=C awk -v want="$3" 'FILENAME == ARGV[1] { got[$0] = 1; next }
+    $0 != "" { n++; if (!($0 in got)) print }
+    END { if (n + 0 != want + 0) print "the list of hooks to look for holds " n + 0 " of " want }' "$1" "$2" 2>&1)"; rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" -eq 0 ] || echo "the comparison ended with exit $rc, so nothing it did not name is known to have been read"
+}
+printf 'a.sh\nb.sh\nlib/c.py\n' > "$TMPROOT/three.txt"; cp "$TMPROOT/three.txt" "$TMPROOT/same-three.txt"
+printf 'a.sh\nlib/c.py\n' > "$TMPROOT/two.txt"
+: > "$TMPROOT/none.txt"
+unread_is() {
+  local got
+  got="$(unread_hooks "$2" "$3" 3)"
+  # shellcheck disable=SC2254
+  case "$got" in
+    $4) check "$1" ok ;;
+    *) check "$1" "it answered: [$got]" ;;
+  esac
+}
+unread_is "#5223 two whole lists that agree leave no hook unread" "$TMPROOT/three.txt" "$TMPROOT/same-three.txt" ''
+unread_is "#5223 a list of hooks read that is cut short names the hook it lost" "$TMPROOT/two.txt" "$TMPROOT/three.txt" 'b.sh'
+unread_is "#5223 an empty list of hooks read names every hook" "$TMPROOT/none.txt" "$TMPROOT/three.txt" $'a.sh\nb.sh\nlib/c.py'
+unread_is "#5223 a missing list of hooks read is said, never no hook unread" "$TMPROOT/not-there.txt" "$TMPROOT/three.txt" '*the comparison ended with exit*'
+unread_is "#5223 a list of hooks to look for that is cut short is said, never no hook unread" "$TMPROOT/three.txt" "$TMPROOT/two.txt" '*holds 2 of 3'
+unread_is "#5223 an empty list of hooks to look for is said, never no hook unread" "$TMPROOT/three.txt" "$TMPROOT/none.txt" '*holds 0 of 3'
+unread_is "#5223 a missing list of hooks to look for is said, never no hook unread" "$TMPROOT/three.txt" "$TMPROOT/not-there.txt" '*the comparison ended with exit*'
+
 printf 'naked-lib.py\nnaked.sh\nspool.sh\nsomething-that-left.sh\n' > "$TMPROOT/stale-baseline.txt"
 stale="$(comm -13 <(uncovered_now "$FIX") <(read_baseline "$TMPROOT/stale-baseline.txt"))"
 [ "$stale" = "something-that-left.sh" ] \
@@ -305,14 +333,14 @@ else
   dir_real="$(cd "$DIR" && pwd -P)"; root_real="$(cd "$ROOT" && pwd -P)"
   rel="${dir_real#"$root_real"/}"
   if repo_list="$(bash "$DIR/lib/repo-files.sh" "$ROOT" "$rel/*.sh" "$rel/*.py" 2>&1)"; then
-    # Of what the repository lists, the hooks by the ratchet's own reading: in the folder or its
-    # lib/, never a suite or the runner. hooks_in, run over the folder, gives the other side.
     listed="$(printf '%s\n' "$repo_list" | awk -v pre="$rel/" 'index($0, pre) == 1 { r = substr($0, length(pre) + 1); n = split(r, p, "/"); b = p[n]
       if ((n == 1 || (n == 2 && p[1] == "lib")) && b !~ /^test-/ && b != "run-all-tests.sh") print r }' | LC_ALL=C sort -u)"
-    unread="$(LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(hooks_in "$DIR" | LC_ALL=C sort -u) | grep -v '^$' || true)"
+    printf '%s\n' "$listed" > "$TMPROOT/listed-hooks.txt"
+    hooks_in "$DIR" > "$TMPROOT/read-hooks.txt"
     n_listed="$(printf '%s\n' "$listed" | grep -c . || true)"
     [ "${n_listed:-0}" -ge 100 ] && check "the repository lists the hooks under $rel" ok \
       || check "the repository lists the hooks under $rel" "it lists only ${n_listed:-no} hooks there, so the comparison with what the ratchet read would mean nothing"
+    unread="$(unread_hooks "$TMPROOT/read-hooks.txt" "$TMPROOT/listed-hooks.txt" "${n_listed:-0}" 2>&1)"
     [ -z "$unread" ] && check "the ratchet read every hook the repository lists under $rel" ok \
       || check "the ratchet read every hook the repository lists under $rel" "it did not read these, so it cannot vouch for them:
 $(printf '%s\n' "$unread" | sed 's/^/    /')"
