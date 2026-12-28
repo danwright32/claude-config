@@ -14192,6 +14192,14 @@ twice. Since #4582 the batch's dialog counts as a dialog on each of its rows: a 
 asked in another session is left out of the batch, and each row holds this session's record while the
 dialog is open ("One dialog on a question or an offer at a time", below).
 
+Since #5841 a job nothing was built for is no row of it. Every other due question of a release
+waiting there is handed back beside the batch, or beside its refusal, to be asked by itself: one
+whose job had nothing built, one whose offer held no bigger version, and one Dan typed at that has
+no reply yet. The question put to Dan says nothing of them, the session's answer names them, and
+one `owed-not-batched` line in `events.jsonl` holds their ids. How far a job got is measured as the
+batch is made, so a row whose words were kept from an earlier reading is left out too. Until then
+such a question was dropped from the answer with no word of it.
+
 Since #4644 a hook cut after a batch's dialog closed answers row by row (`unfinishedBatch` in
 `hooks/owed.ts`). Until then the catch read the store
 under the batch's id, found nothing and said his answer was not recorded, whatever rows held one.

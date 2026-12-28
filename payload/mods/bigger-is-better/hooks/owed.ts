@@ -2418,29 +2418,35 @@ const endedRef = { plugin: 'bigger-is-better', key: 'owedBatchEnded' } as const
 const NOTHING_ON_IT = 'Start nothing on the strength of this answer. Tell Dan so in one line'
 const listOf = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
-// The questions a batch may hold, oldest first: this session's or this repository's, each measured
-// and put into words first. One Dan is being asked in another session is no row of it, as a turn
-// end is not held for it: `elsewhere` holds each such question's record of that dialog.
-async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row: BatchRow }[]; elsewhere: { id: string; asking: Asking }[] }> {
+async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row: BatchRow }[]; alone: Owed[]; elsewhere: { id: string; asking: Asking }[] }> {
   const session = await $.session.id()
   const here = await mainAt($, await $.session.cwd())
   const now = await $.clock.now()
   const own: { process?: Process } = {}
-  const found: { owed: Owed; row: Omit<BatchRow, 'reached'> }[] = []
+  const found: { owed: Owed; row: BatchRow }[] = []
+  const alone: Owed[] = []
   const elsewhere: { id: string; asking: Asking }[] = []
-  for (const o of (await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))) {
+  const waiting = (await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))
+  for (const o of waiting.sort((a, b) => a.at.localeCompare(b.at))) {
     const worded = await wordedOr($, await passDue($, o))
+    if (worded.due === undefined || worded.answer !== undefined) continue
+    if (worded.asking !== undefined && (await askedElsewhere($, worded, own, now, 'it is asked here like one nobody is asking'))) {
+      elsewhere.push({ id: worded.id, asking: worded.asking })
+      continue
+    }
     const row = batchRowOf(worded)
-    if (row === undefined) continue
-    if (worded.asking !== undefined && (await askedElsewhere($, worded, own, now, 'it is asked here like one nobody is asking'))) elsewhere.push({ id: worded.id, asking: worded.asking })
-    else found.push({ owed: worded, row })
+    if (row !== undefined && found.length === BATCH_MAX) continue
+    const built = row === undefined ? 'nothing' : await builtUnder($, worded)
+    if (row === undefined || built === 'nothing') alone.push(worded)
+    else found.push({ owed: worded, row: { ...row, reached: built === 'merge-unknown' ? 'unknown' : built } })
   }
-  const rows: { owed: Owed; row: BatchRow }[] = []
-  for (const f of found.sort((a, b) => a.owed.at.localeCompare(b.owed.at)).slice(0, BATCH_MAX)) {
-    const built = await builtUnder($, f.owed)
-    if (built !== 'nothing') rows.push({ owed: f.owed, row: { ...f.row, reached: built === 'merge-unknown' ? 'unknown' : built } })
-  }
-  return { found: rows, elsewhere }
+  return { found, alone, elsewhere }
+}
+
+const besideBatch = (alone: readonly Owed[], nowMs: number): string => {
+  if (!alone.length) return ''
+  const one = alone.length === 1
+  return `\n${listOf(alone.map(o => o.id))} ${one ? 'is' : 'are'} not in this batch, and Dan is still owed an answer on ${one ? 'it' : 'each'}. Ask him ${one ? 'it by itself' : 'each by itself, one at a time'}: call AskUserQuestion with exactly the input on the line under it and nothing beside it.${alone.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(alone, nowMs)}`
 }
 
 // What the session is told of the questions left out of a batch: where Dan is being asked each.
@@ -2477,21 +2483,23 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
   const problem = batchProblem(input)
   if (problem !== undefined) return { deny: problem }
   const made = await step($, 'word the keep or build bigger questions as one', 'nothing was asked and nothing is recorded', async (): Promise<Answer> => {
-    const { found, elsewhere } = await batchable($)
+    const { found, alone, elsewhere } = await batchable($)
+    const now = await $.clock.now()
+    const beside = besideBatch(alone, now)
+    if (alone.length) await event($, 'owed-not-batched', { owed: alone.map(o => o.id), why: 'asked-alone' })
     const there = elsewhere.length ? ` ${leftOut(elsewhere)}` : ''
     if (elsewhere.length) await event($, 'owed-not-batched', { owed: elsewhere.map(x => x.id), why: 'asked-elsewhere' })
     if (!found.length)
       return {
         deny: elsewhere.length
-          ? `${there.trim()} No other keep or build bigger question waits on Dan here, so there is nothing to ask together here. Tell Dan in one line where ${elsewhere.length === 1 ? 'it waits' : 'they wait'} for him.`
-          : `No keep or build bigger question waits on Dan here, so there is nothing to ask together. A question of another kind is asked by itself, with the input its own line hands you.`,
+          ? `${there.trim()} No other keep or build bigger question waits on Dan here, so there is nothing to ask together here. Tell Dan in one line where ${elsewhere.length === 1 ? 'it waits' : 'they wait'} for him.${beside}`
+          : `No keep or build bigger question waits on Dan here, so there is nothing to ask together. A question of another kind is asked by itself, with the input its own line hands you.${beside}`,
       }
     const ids = found.map(f => f.row.id)
     const waiting = `Those waiting: ${found.map(f => `${f.row.id} (${f.row.job})`).join('; ')}${there ? `.${there}` : ''}`
     const wanted = input.bigger as string[]
     const stray = wanted.find(x => !ids.includes(x))
-    if (stray !== undefined) return { deny: `"bigger" names ${stray}, which is no keep or build bigger question waiting here. ${waiting}` }
-    const now = await $.clock.now()
+    if (stray !== undefined) return { deny: `"bigger" names ${stray}, which is no keep or build bigger question waiting here. ${waiting}${beside}` }
     const bigger = ids.filter(x => wanted.includes(x))
     const asked = input.choose === true ? [...bigger, ...ids.filter(x => !bigger.includes(x))].slice(0, TICK_ROWS) : ids
     const later = ids.filter(x => !asked.includes(x))
@@ -2510,7 +2518,7 @@ async function takeBatch($: EngineInterface, input: Record<string, unknown>, cal
     await event($, 'owed-batched', { batch: b.id, owed: asked, form: b.form, recommended: b.recommended })
     const source = `${OWED_SOURCE}:${b.id}`
     return {
-      result: `${GUARD_SAID} worded ${many(asked.length, 'question')} as one, batch ${b.id}: ${listOf(asked)}.${there}${later.length ? ` ${many(later.length, 'more question')} ${later.length === 1 ? 'is' : 'are'} asked after it.` : ''} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}`,
+      result: `${GUARD_SAID} worded ${many(asked.length, 'question')} as one, batch ${b.id}: ${listOf(asked)}.${there}${later.length ? ` ${many(later.length, 'more question')} ${later.length === 1 ? 'is' : 'are'} asked after it.` : ''} Ask Dan now with AskUserQuestion and ${HANDED} ${JSON.stringify({ questions: [b.question], metadata: { source } })}${beside}`,
     }
   })
   return 'said' in made ? unkept(made, AGAIN) : made.value

@@ -22635,9 +22635,10 @@ for them, tick boxes for up to three and one stated answer for more (beside choo
 which asks them as tick boxes, up to three to a picker, one picker after another), and each is
 recorded as a single pick is. That picker is a dialog on each of its questions: the record of an
 open dialog is written on every one before he is asked and taken off each as a single dialog's is,
-and the batch tool leaves out a question he is being asked in another session and says where. The
-hold is a `classic.Stop` hook, which runs only while the managed settings file keeps Claude Code's
-security default out of first place; without it the list at each start still stands
+and the batch tool leaves out a question he is being asked in another session and says where. A job
+nothing was built for is no row of it: its own question is handed back to be asked by itself
+(#5841). The hold is a `classic.Stop` hook, which runs only while the managed settings file keeps
+Claude Code's security default out of first place; without it the list at each start still stands
 (`docs/mods-design.md`, "Urgent patches and work while Dan is away"). Since #4182
 `mcp__bigger-is-better__result` records what a job built under Dan's pick of a bigger version came
 to, for the main session only: `label` (measured, estimated or after-ship), `measured`, `number`,

@@ -92,6 +92,65 @@ test('#5792: each row of a batch says how far its own job got when the batch is 
   expect(lines.at(-1)).toBe('Recommended: leave all 4 as they stand. Each was a small fix.')
 })
 
+const untouched = (w: TW, k: number) => {
+  const branch = `quiet-${k}`
+  w.store[`owed:t${k}`] = { ...(w.store[`owed:t${k}`] as object), subject: `${APP}@${branch}`, main: APP, branch }
+  w.trees[`${APP}/.claude/worktrees/${branch}`] = onBranch(branch, [])
+}
+
+test('#5841: a job nothing was built for is no row of the batch, and its own question is handed back beside it, so every job is asked about once', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  untouched(w, 3)
+  const made = await batch($, { bigger: [], why: WHY })
+  const call = callIn(made)
+  expect(call.questions[0]?.options.map(o => o.label)).toEqual(['None of these: leave each as it stands (Recommended)', 'Making the report page faster', 'Making report 2 faster'])
+  expect(JSON.stringify(call)).not.toMatch(/report 3|not built|nothing/i)
+  const beside = said(made).split('\n').slice(1).join('\n')
+  expect(beside).toContain('t3 is not in this batch')
+  expect(beside).toContain('"question": "t3"')
+  expect(beside).toContain('No version of making report 3 faster was built: build which?')
+  expect(beside).not.toMatch(/"question": "t[12]"/)
+  w.ctl.answer = 'None of these: leave each as it stands (Recommended)'
+  expect((await ask($, call)).deny).toBeUndefined()
+  const own = (await $.tool.call({ tool: 'mcp__bigger-is-better__recommend', tool_use_id: 'r3', question: 't3', why: WHY, recommend: 'asked' } as never)) as R
+  w.ctl.answer = callIn(own).questions[0]?.options.find(o => o.label.endsWith('(Recommended)'))?.label
+  expect((await ask($, callIn(own))).deny).toBeUndefined()
+  expect(answers(w).map(l => l.owed)).toEqual(['t1', 't2', 't3'])
+  expect((await end($, w)).block).toBeUndefined()
+})
+
+test('#5841: where every job waiting had nothing built, or a recommended id is one that had nothing built, the batch asks nothing and hands back each question to ask by itself', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 3)
+  untouched(w, 3)
+  const stray = (await batch($, { bigger: ['t3'], why: WHY })).deny
+  expect(stray).toContain('"bigger" names t3, which is no keep or build bigger question waiting here')
+  expect(stray).toContain('No version of making report 3 faster was built: build which?')
+  untouched(w, 1)
+  untouched(w, 2)
+  const none = (await batch($, { bigger: [], why: WHY }, 'b2')).deny
+  expect(none).toContain('No keep or build bigger question waits on Dan here')
+  for (const [id, job] of [['t1', 'the report page'], ['t2', 'report 2'], ['t3', 'report 3']] as const) {
+    expect(none).toContain(`"question": "${id}"`)
+    expect(none).toContain(`No version of making ${job} faster was built: build which?`)
+  }
+})
+
+test('#5841: a question Dan typed at, and one he was shown whose job now holds no work, are each handed back by themselves too', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await night($, on, 4)
+  const at = new Date(T0).toISOString()
+  const t2 = w.store['owed:t2'] as { parts: object }
+  w.store['owed:t2'] = { ...t2, parts: { ...t2.parts, typed: [{ at, day: '2026-12-03', words: 'what does it cost?' }] } }
+  const t3 = w.store['owed:t3'] as { parts: { wording: number } }
+  w.store['owed:t3'] = { ...t3, parts: { ...t3.parts, lastAsked: { at, session: 's1', wording: t3.parts.wording } } }
+  untouched(w, 3)
+  const made = await batch($, { bigger: [], why: WHY })
+  expect(callIn(made).questions[0]?.options.map(o => o.label)).toEqual(['None of these: leave each as it stands (Recommended)', 'Making the report page faster', 'Making report 4 faster'])
+  const beside = said(made).split('\n').slice(1).join('\n')
+  expect(beside).toContain('t2 and t3 are not in this batch')
+  expect(beside).toContain('"question": "t2"')
+  expect(beside).toContain('"question": "t3"')
+})
+
 test('words Dan typed, no answer, the dialog closing by itself and a row ticked beside None record nothing, and every row is still owed', KIT_SCOPE_LIVE, async ($, on) => {
   const w = await night($, on, 3)
   const call = callIn(await batch($, { bigger: [], why: WHY }))
