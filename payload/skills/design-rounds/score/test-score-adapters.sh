@@ -822,36 +822,46 @@ func writeInSRGB(_ image: CGImage, to url: URL) throws {
     guard CGImageDestinationFinalize(dest) else { throw CocoaError(.fileWriteUnknown) }
 }
 
-@MainActor func giveNoWholeMultiple(reporting scale: Double) {
-    DesignScoreCapture.displays = {
-        [DesignScoreDisplay(points: CGSize(width: 1920, height: 1200), pixels: CGSize(width: 1920 * scale, height: 1200 * scale),
-                            scale: scale, asleep: false)]
+enum PlainPicture: String {
+    case whole, broken
+
+    var image: CGImage {
+        let (wide, high) = self == .whole ? (200, 120) : (182, 110)
+        return CGContext(data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: 0,
+                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
     }
+}
+
+@MainActor func giveNoWholeMultiple(plain: PlainPicture) {
+    DesignScoreCapture.plainHandedBack = { _ in plain.image }
     DesignScoreCapture.handedBack = { $0.cropping(to: CGRect(x: 0, y: 0, width: $0.width - 1, height: $0.height - 1))! }
 }
 
-@MainActor func onADisplay<T>(reporting scale: Double, _ work: () throws -> T) rethrows -> T {
-    let (displays, handedBack) = (DesignScoreCapture.displays, DesignScoreCapture.handedBack)
-    defer { (DesignScoreCapture.displays, DesignScoreCapture.handedBack) = (displays, handedBack) }
-    giveNoWholeMultiple(reporting: scale)
+@MainActor func puttingBackWhatIsReplaced<T>(_ work: () throws -> T) rethrows -> T {
+    let (plain, handedBack) = (DesignScoreCapture.plainHandedBack, DesignScoreCapture.handedBack)
+    defer { (DesignScoreCapture.plainHandedBack, DesignScoreCapture.handedBack) = (plain, handedBack) }
     return try work()
+}
+
+@MainActor func standDown(_ why: String) throws -> Never {
+    if let folder = ProcessInfo.processInfo.environment["CAPTURE_WINDOW"] {
+        try why.write(toFile: folder + "/display.txt", atomically: true, encoding: .utf8)
+    }
+    throw XCTSkip(why)
 }
 
 @MainActor func measured<T>(_ work: () throws -> T) throws -> T {
     do {
         return try work()
     } catch DesignScoreCaptureError.displayScale(let why) {
-        if let folder = ProcessInfo.processInfo.environment["CAPTURE_WINDOW"] {
-            try why.write(toFile: folder + "/display.txt", atomically: true, encoding: .utf8)
-        }
-        throw XCTSkip(why)
+        try standDown(why)
     }
 }
 
 final class ProofTests: XCTestCase {
     override func setUp() {
-        guard let scale = ProcessInfo.processInfo.environment["PROOF_DISPLAY_SCALE"].flatMap(Double.init) else { return }
-        MainActor.assumeIsolated { giveNoWholeMultiple(reporting: scale) }
+        guard let plain = ProcessInfo.processInfo.environment["PROOF_PLAIN_WINDOW"].flatMap(PlainPicture.init) else { return }
+        MainActor.assumeIsolated { giveNoWholeMultiple(plain: plain) }
     }
 
     /// Where the window server hands this process no picture of its own window, the capture has
@@ -930,11 +940,14 @@ final class ProofTests: XCTestCase {
         try measured { try DesignScoreCapture.render(AnyView(KnownView()), width: 40, height: 30, to: folder.appendingPathComponent("known-built.png")) }
     }
 
-    @MainActor func refusal(onADisplayReporting scale: Double) throws -> Error? {
+    @MainActor func refusal(plain: PlainPicture) throws -> Error? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("design-score-refused-\(UUID().uuidString).png")
         var thrown: Error?
         do {
-            try onADisplay(reporting: scale) { try DesignScoreCapture.render(AnyView(settled), width: 40, height: 30, to: file) }
+            try puttingBackWhatIsReplaced {
+                giveNoWholeMultiple(plain: plain)
+                try DesignScoreCapture.render(AnyView(settled), width: 40, height: 30, to: file)
+            }
         } catch {
             thrown = error
         }
@@ -945,23 +958,40 @@ final class ProofTests: XCTestCase {
         return thrown
     }
 
-    @MainActor func testADisplayOfNoWholeScaleIsTheReasonGiven() throws {
+    @MainActor func testADisplayThatPicturesAPlainWindowAtNoWholeMultipleIsTheReasonGiven() throws {
         try needWindowPictures()
-        let refused = try refusal(onADisplayReporting: 1.8)
+        let refused = try refusal(plain: .broken)
         guard case DesignScoreCaptureError.displayScale(let why)? = refused else {
-            return XCTFail("a picture of no whole multiple on a display at scale 1.8 threw \(String(describing: refused))")
+            return XCTFail("a picture of no whole multiple beside a plain window of none threw \(String(describing: refused))")
         }
         XCTAssertTrue(why.contains("no whole multiple of the 40 by 30 points it shows"), why)
-        XCTAssertTrue(why.hasSuffix("1 display: 1920 by 1200 points in 3456 by 2160 pixels at scale 1.8"), why)
+        XCTAssertTrue(why.hasSuffix("a plain window of 100 by 60 points pictured 182 by 110 pixels"), why)
     }
 
-    @MainActor func testTheSamePictureOnADisplayOfWholeScaleIsTheCapturesFault() throws {
+    @MainActor func testTheSamePictureBesideAPlainWindowOfAWholeMultipleIsTheCapturesFault() throws {
         try needWindowPictures()
-        let refused = try refusal(onADisplayReporting: 2)
+        let refused = try refusal(plain: .whole)
         guard case DesignScoreCaptureError.render(let why)? = refused else {
-            return XCTFail("a picture of no whole multiple on a display at scale 2 threw \(String(describing: refused))")
+            return XCTFail("a picture of no whole multiple beside a plain window of one threw \(String(describing: refused))")
         }
-        XCTAssertTrue(why.hasSuffix("1 display: 1920 by 1200 points in 3840 by 2400 pixels at scale 2"), why)
+        XCTAssertTrue(why.contains("no whole multiple of the 40 by 30 points it shows"), why)
+        XCTAssertTrue(why.hasSuffix("a plain window of 100 by 60 points pictured 200 by 120 pixels"), why)
+    }
+
+    @MainActor func testTheRealPlainWindowIsPicturedAtAWholeMultiple() throws {
+        try needWindowPictures()
+        let before = NSApplication.shared.windows.filter(\.isVisible).count
+        let plain = try puttingBackWhatIsReplaced {
+            DesignScoreCapture.plainHandedBack = { $0 }
+            return try DesignScoreCapture.plainWindow()
+        }
+        XCTAssertLessThanOrEqual(NSApplication.shared.windows.filter(\.isVisible).count, before, "the plain window is left open")
+        if plain.isWholeMultiple { return }
+        let own = try XCTUnwrap(windowPicture(of: Color.white, width: 100, height: 60, front: false))
+        if own.width % 100 == 0, own.height * 100 == own.width * 60 {
+            return XCTFail("\(plain.words), and this test's own window of 100 by 60 points \(own.width) by \(own.height)")
+        }
+        try standDown("\(plain.words), with \(DesignScoreDisplay.words(DesignScoreDisplay.attached()))")
     }
 
     @MainActor func testAFadeStartedAsTheViewAppearsIsPicturedAtItsEnd() throws {
@@ -1061,25 +1091,25 @@ HTML
   done
   cp -R "$T/swift-match" "$T/swift-forced"
   cp "$T/swift-forced/capture.json" "$T/swift-forced.before"
-  mkdir -p "$T/forced-1.8" "$T/forced-2"
+  mkdir -p "$T/forced-broken" "$T/forced-whole"
   display_unmeasured() {
     [ -s "$1/display.txt" ] && printf "the SwiftUI adapter's snapshot tests, not measured on this display: %s\n" "$(cat "$1/display.txt")"
   }
-  forced_scale() {
-    PROOF_DISPLAY_SCALE="$1" CAPTURE_MATCH="$T/swift-forced" CAPTURE_WINDOW="$T/forced-$1" \
+  forced_plain() {
+    PROOF_PLAIN_WINDOW="$1" CAPTURE_MATCH="$T/swift-forced" CAPTURE_WINDOW="$T/forced-$1" \
       swift_xctest_run "$PKG" "$T/forced-$1.log" --skip-build --filter 'testAsDesigned|testAViewThatChangesAndThenStops'
   }
   verdict="$(CAPTURE_MATCH="$T/swift-match" CAPTURE_OFF="$T/swift-off" CAPTURE_WINDOW="$T/swift-window" swift_xctest_run "$PKG" "$T/swift.log")"
   if [ "${verdict%% *}" != unmeasured ] && [ ! -s "$T/swift-window/unmeasured.txt" ]; then
-    forced="$(forced_scale 1.8)"
-    display_unmeasured "$T/forced-1.8" > "$T/forced-1.8.txt"
-    if [ "$forced" = ran ] && said "Executed 2 tests, with 2 tests skipped and 0 failures" "$T/forced-1.8.log" \
-      && said "no whole multiple of the .* with 1 display: 1920 by 1200 points in 3456 by 2160 pixels at scale 1.8$" "$T/forced-1.8.txt"; then ok; else bad "a display of no whole scale is not measured, with its state said, and fails no snapshot test ($forced)" "$(grep -E 'error:|Executed' "$T/forced-1.8.log")"; fi
+    forced="$(forced_plain broken)"
+    display_unmeasured "$T/forced-broken" > "$T/forced-broken.txt"
+    if [ "$forced" = ran ] && said "Executed 2 tests, with 2 tests skipped and 0 failures" "$T/forced-broken.log" \
+      && said "no whole multiple of the .* with [0-9]* display.* points in .* pixels at scale .* a plain window of 100 by 60 points pictured 182 by 110 pixels$" "$T/forced-broken.txt"; then ok; else bad "a display that pictures a plain window at no whole multiple either is not measured, with its state said, and fails no snapshot test ($forced)" "$(grep -E 'error:|Executed' "$T/forced-broken.log")"; fi
     python3 "$SCORE" score "$T/swift-forced" > "$T/swift-forced.score" 2>&1; rc=$?
     if [ "$rc" -eq 2 ] && [ ! -e "$T/swift-forced/f1-built.png" ] && cmp -s "$T/swift-forced/capture.json" "$T/swift-forced.before"; then ok; else bad "a picture of no whole multiple gives no design score and leaves the capture as it was (rc=$rc)" "$(cat "$T/swift-forced.score")"; fi
-    forced="$(forced_scale 2)"
-    if [ "$forced" = failed ] && said "Executed 2 tests, with 2 failures" "$T/forced-2.log" && ! display_unmeasured "$T/forced-2"; then ok; else bad "the same picture on a display of whole scale fails the snapshot tests ($forced)" "$(grep -E 'error:|Executed' "$T/forced-2.log")"; fi
-    if [ "$(grep 'error: .*no whole multiple' "$T/forced-2.log" | grep -c 'with 1 display: 1920 by 1200 points in 3840 by 2400 pixels at scale 2')" -eq 2 ] && ! said "be removed" "$T/forced-2.log"; then ok; else bad "each failure names the picture and the display, never the test's own cleanup" "$(grep 'error:' "$T/forced-2.log")"; fi
+    forced="$(forced_plain whole)"
+    if [ "$forced" = failed ] && said "Executed 2 tests, with 2 failures" "$T/forced-whole.log" && ! display_unmeasured "$T/forced-whole"; then ok; else bad "the same picture beside a plain window of a whole multiple fails the snapshot tests ($forced)" "$(grep -E 'error:|Executed' "$T/forced-whole.log")"; fi
+    if [ "$(grep 'error: .*no whole multiple' "$T/forced-whole.log" | grep -c 'a plain window of 100 by 60 points pictured 200 by 120 pixels')" -eq 2 ] && ! said "be removed" "$T/forced-whole.log"; then ok; else bad "each failure names both pictures' sizes, never the test's own cleanup" "$(grep 'error:' "$T/forced-whole.log")"; fi
   fi
   if [ "${verdict%% *}" = unmeasured ]; then
     unmeasured_part "the SwiftUI adapter's snapshot tests were not run: ${verdict#unmeasured }"
@@ -1093,7 +1123,7 @@ HTML
     # A test that was skipped or never ran would leave the assertions below reading an old folder (L288).
     # The tests that judge their own pictures have no other line here, so this one is also their
     # verdict.
-    if said "Executed 15 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all fifteen snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
+    if said "Executed 16 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all sixteen snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
     # The shared capture's picture against a window screenshot of the same view (claude-config#5278).
     # The screenshot is at the scale the window is drawn at, so it is brought to one pixel a point
     # here, by the mean of each square of pixels, and compared by the score's own rule. Both are

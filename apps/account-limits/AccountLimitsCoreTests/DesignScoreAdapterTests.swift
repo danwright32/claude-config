@@ -225,10 +225,12 @@ struct DisplayScaleIsNotMeasured: SuiteTrait, TestTrait, TestScoping {
   init() throws {
     fixture = try DesignFixture.load()
     design = try SettledDesign.load()
-    if let scale = ProcessInfo.processInfo.environment["DESIGN_SCORE_PROOF_SCALE"].flatMap(Double.init) {
-      DesignScoreCapture.displays = {
-        [DesignScoreDisplay(points: CGSize(width: 1920, height: 1200), pixels: CGSize(width: 1920 * scale, height: 1200 * scale), scale: scale, asleep: false)]
-      }
+    let sizes = ["whole": (200, 120), "broken": (182, 110)]
+    if let (wide, high) = ProcessInfo.processInfo.environment["DESIGN_SCORE_PROOF_PLAIN_WINDOW"].flatMap({ sizes[$0] }) {
+      let plain = try #require(CGContext(
+        data: nil, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+      DesignScoreCapture.plainHandedBack = { _ in plain }
       DesignScoreCapture.handedBack = { $0.cropping(to: CGRect(x: 0, y: 0, width: $0.width - 1, height: $0.height - 1))! }
     }
   }

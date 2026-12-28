@@ -128,8 +128,8 @@ PY
 
 # --- 2. The app's side.
 adapter_run(){
-  local action="$1" tests="$2" capture="$3" at="$4" scale="$5" summary
-  TEST_RUNNER_DESIGN_SCORE_CAPTURE="$capture" TEST_RUNNER_DESIGN_SCORE_DISPLAY="$at/display.txt" TEST_RUNNER_DESIGN_SCORE_PROOF_SCALE="$scale" \
+  local action="$1" tests="$2" capture="$3" at="$4" plain="$5" summary
+  TEST_RUNNER_DESIGN_SCORE_CAPTURE="$capture" TEST_RUNNER_DESIGN_SCORE_DISPLAY="$at/display.txt" TEST_RUNNER_DESIGN_SCORE_PROOF_PLAIN_WINDOW="$plain" \
     xcodebuild "$action" -project "$PROJECT" -scheme AccountLimits -destination platform=macOS -only-testing:"AccountLimitsCoreTests/DesignScoreAdapterTests$tests" \
     -derivedDataPath "$OUT/derived-data" -resultBundlePath "$at/tests.xcresult" CODE_SIGNING_ALLOWED=NO > "$at/xcodebuild.log" 2>&1
   rc=$?
@@ -138,25 +138,25 @@ adapter_run(){
   failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"finishTime".*/\1/p')"
   undrawn="$(printf '%s' "$summary" | sed -n 's/.*"expectedFailures":\([0-9][0-9]*\),"failedTests":[0-9][0-9]*,"finishTime".*/\1/p')"
 }
-for scale in 1.8 2; do
-  mkdir -p "$RUN/scale-$scale"
-  cp -R "$CAP" "$RUN/scale-$scale/capture"
+for plain in broken whole; do
+  mkdir -p "$RUN/plain-$plain"
+  cp -R "$CAP" "$RUN/plain-$plain/capture"
 done
-adapter_run test "" "$CAP" "$RUN" "${DESIGN_SCORE_PROOF_SCALE:-}"
+adapter_run test "" "$CAP" "$RUN" "${DESIGN_SCORE_PROOF_PLAIN_WINDOW:-}"
 main_rc=$rc main_passed=$passed main_failed=$failed main_undrawn=${undrawn:-0}
 if [ -n "$passed" ] && [ -n "$failed" ]; then
-  at="$RUN/scale-1.8"
-  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" 1.8
-  same "a display of no whole scale is not measured, neither a pass nor a failure" "exit 0, 0 passed, 0 failed, 1 not drawn" \
+  at="$RUN/plain-broken"
+  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" broken
+  same "a display that pictures a plain window at no whole multiple either is not measured, neither a pass nor a failure" "exit 0, 0 passed, 0 failed, 1 not drawn" \
     "exit $rc, $passed passed, $failed failed, $undrawn not drawn"
-  same "what is said of it names the display's state" "1" \
-    "$(grep -c 'no whole multiple of the .* with 1 display: 1920 by 1200 points in 3456 by 2160 pixels at scale 1.8$' "$at/display.txt" 2>/dev/null)"
+  same "what is said of it names both pictures' sizes and the display's state" "1" \
+    "$(grep -c 'no whole multiple of the .* with [0-9]* display.* points in .* pixels at scale .* a plain window of 100 by 60 points pictured 182 by 110 pixels$' "$at/display.txt" 2>/dev/null)"
   python3 "$SCORE/design_score.py" score "$at/capture" > "$at/score.txt" 2>&1
-  same "no frame is scored from a display of no whole scale" "exit 2, web, 0 pictures of the build" \
+  same "no frame is scored from a picture of no whole multiple" "exit 2, web, 0 pictures of the build" \
     "exit $?, $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platform"])' "$at/capture/capture.json"), $(find "$at/capture" -name '*-built.png' | wc -l | tr -d ' ') pictures of the build"
-  at="$RUN/scale-2"
-  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" 2
-  same "the same picture on a display of whole scale fails" "exit 65, 0 passed, 1 failed, 0 not drawn, nothing said to be the display's" \
+  at="$RUN/plain-whole"
+  adapter_run test-without-building "/theCaptureFolderTheRunnerNamesIsFilledIn()" "$at/capture" "$at" whole
+  same "the same picture beside a plain window of a whole multiple fails" "exit 65, 0 passed, 1 failed, 0 not drawn, nothing said to be the display's" \
     "exit $rc, $passed passed, $failed failed, $undrawn not drawn, $([ -e "$at/display.txt" ] && echo "said to be the display's" || echo "nothing said to be the display's")"
 fi
 rc=$main_rc passed=$main_passed failed=$main_failed undrawn=$main_undrawn
