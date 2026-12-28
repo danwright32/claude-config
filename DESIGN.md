@@ -6317,7 +6317,8 @@ merge one untested.
   a head whose opening will be run again. The two refusals are cases of their own (`OPENS READY`,
   `SWITCH NOT READ`) and not `RECORD NOT READ`, whose sentence is about a review that could not be
   judged (L11). A draft is passed with nothing read, so `--draft` is always a way on, and the
-  switch costs a call to GitHub only for an opening that is no draft.
+  switch costs a call to GitHub only for an opening that is no draft and for a `gh pr ready` that
+  marks a pull request ready for review (#5014). A `gh pr ready --undo` or `--help` asks nothing.
 - **The gate's read of the switch runs on the gate's time.** The reader's wait for a gh call
   (`READ_SECONDS`) is longer than the time to the gate's stop (`GB_STOP`), so a gh that hung ended
   as the stop's `RECORD NOT READ`, whose sentence is about a review. The gate now hands the reader what `gb_left` says is left of the time

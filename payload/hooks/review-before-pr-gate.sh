@@ -63,7 +63,8 @@ could_open() {
 # One line a refusal in a ledger beside the lessons review's (pr-opening-refusals.tsv in its state
 # folder), tab separated: when (seconds), the case or cases, the repository as GitHub names it,
 # the branch, the head. Only what RESOLVED is written: a repository once a checkout of it was
-# found, a branch and its head once the branch was found in that checkout, and a dash before
+# found (a marking's once its command or its folder's origin named it as owner/name, with no
+# checkout asked for), a branch and its head once the branch was found in that checkout, and a dash before
 # that, so no word of the command that named nothing goes in, and no path. Past LEDGER_BYTES the
 # file is set aside as one older file (.1, replacing the one before) and a new one begun, so the
 # two together stay under twice that size.
@@ -124,7 +125,7 @@ not_read() { led_cases="RECORD NOT READ"; refuse "Refusing to open the pull requ
 not_told() {
   local holds="names gh and then pr"
   [ "$could_by" = pair ] && holds="holds a pair of braces or a word cut by a quote or a backslash that can make gh and pr"
-  led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request, and one is not opened unjudged. $WHY"; }
+  led_cases="RECORD NOT READ"; refuse "Refusing this command, which $holds: RECORD NOT READ: $1 It may open a pull request or mark one ready for review, and neither is done unjudged. $WHY"; }
 # Every function of theirs it calls is checked, since a library of another version can load
 # without one, and an unknown command answers as if the command opened nothing.
 if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
@@ -134,7 +135,7 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null \
   not_told "lib/merge-target.sh or lib/push-scope.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
 if ! . "$HOOK_DIR/lib/pr-opening.sh" 2>/dev/null \
-  || ! declare -F po_opening_words po_gh_lowered po_checkout_slug po_missing po__switch_written >/dev/null; then
+  || ! declare -F po_opening_words po_gh_lowered po_checkout_slug po_missing po__switch_written po_ready_words po_marks_in_folder >/dev/null; then
   could_open || exit 0
   not_told "lib/pr-opening.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so it cannot tell whether this command opens a pull request, or on which branch. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
 fi
@@ -167,9 +168,9 @@ if ! parsed="$(ps_parse_payload "$payload" segmented)"; then
   # The shared refusal prints the pattern that matched with its stars taken off, as the word the
   # payload names, so each pattern is gh alone in one spelling: pr after it was found just above.
   # It exits, so it runs in a shell of its own and the next step is added to what it said.
-  ( ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request" '*gh*' '*GH*' '*Gh*' '*gH*' ); unparsed_rc=$?
+  ( ps_unparsed_refuse "$payload" review-before-pr-gate.sh - "an opening of a pull request or a marking of one ready for review" '*gh*' '*GH*' '*Gh*' '*gH*' ); unparsed_rc=$?
   [ "$unparsed_rc" -eq 2 ] || exit "$unparsed_rc"
-  printf '%s\n' "What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate could not read the call it was handed, so it cannot say whether a review of the branch is still running, and the pull request stays unopened until it can." >&2
+  printf '%s\n' "What to do next: run the command again as it is. If this refusal comes back, report it to Dan with these words: the gate could not read the call it was handed, so it cannot say whether the command opens a pull request or marks one ready for review, and neither is done until it can." >&2
   exit 2
 fi
 # The command and the folder, either side of the first separator, from one match: taking them by
@@ -194,7 +195,29 @@ case "$command" in
     command="$(po_gh_lowered "$command")" \
       || not_read "this command names gh in another letter case and it could not be written out as gh (sed failed), so whether it opens a pull request could not be read. Write gh in lower case, then run the command again." ;;
 esac
-ps_is_gh_pr_create "$command" || exit 0
+opens=1
+ps_is_gh_pr_create "$command" || opens=0
+po_ready_words "$command" \
+  || not_told "lib/pr-opening.sh could not read whether this command marks a pull request ready for review (gh pr ready). Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this command again."
+[ "$opens" = 1 ] || [ "$PO_MARKS" -ge 1 ] || exit 0
+
+DUT_FILE=".claude/drafts-until-turn.json"
+DUT_TELL="tell Dan the SWITCH NOT READ line above: the merge helper and the old pull request sorter both stop on a draft there until the switch reads on or off"
+READY_WHY="A draft marked ready before its turn is tested at once, and that run is thrown away when the pull request ahead of it merges, so it is tested again at its turn. Left a draft it is tested once, by the run that starts when lib/merge-when-ready.sh marks it ready (claude-config#5014, #5018)."
+mark_slug=""
+ready_refuse() {
+  local case_name="$1" in_short="$2" case_sentence="$3" next_step="$4"
+  led_cases="$case_name"
+  refuse "Refusing to mark the pull request ready for review: $in_short
+$case_name: $case_sentence
+What to do next: $next_step
+$READY_WHY"
+}
+ready_unread() {
+  local what_was_not_read="$1" next_step="$2"
+  ready_refuse "SWITCH NOT READ" "whether ${mark_slug:-its repository}'s drafts wait for their turn could not be read." \
+    "$what_was_not_read Where that switch is on only lib/merge-when-ready.sh marks a pull request ready for review." "$next_step"
+}
 
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
@@ -204,7 +227,7 @@ ps_is_gh_pr_create "$command" || exit 0
 # THE GATE'S OWN TIME (claude-config#4715). Claude Code ends this hook at the limit its
 # registration gives it and then refuses the call with nothing of the gate's said, so the gate
 # ends its own run first and says what it was reading (lib/gate-budget.sh). Everything from here
-# on, which is every step that reads a review, is the function judge_opening, run in a shell of
+# on, which is every step that reads a review, is the function judge_call, run in a shell of
 # its own against a stop this shell keeps. Time that runs out is a refusal like any other record
 # the gate could not read, never a pass.
 #
@@ -219,6 +242,8 @@ GB_STOP=45
 GB_BUDGET=40
 if ! . "$HOOK_DIR/lib/gate-budget.sh" 2>/dev/null \
   || ! declare -F gb_supervise gb_test_settings gb_left gb_phase gb_run_printed gb_refused >/dev/null; then
+  [ "$opens" = 1 ] \
+    || ready_unread "lib/gate-budget.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the drafts switch was not asked for." "Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this gh pr ready again."
   not_read "lib/gate-budget.sh is missing beside review-before-pr-gate.sh, or is not the version this gate reads with, so the gate could not keep its own time inside the ${GB_LIMIT}s Claude Code gives it, and the reviews of the branch were not asked. Reinstall the hooks with claude-sync pull, which this gate does not refuse, then run this gh pr create again."
 fi
 gb_test_settings REVIEW_BEFORE_PR
@@ -232,7 +257,79 @@ out_of_time() {
   if [ -f "$GB_DIR/led" ]; then { read -r led_repo; read -r led_branch; read -r led_head; } < "$GB_DIR/led"; fi
   # A run stopped while it was writing an answer of its own is not left unheard.
   gb_run_printed
+  [ "$opens" = 1 ] \
+    || ready_unread "$GB_SAID Nothing here is a finding about the pull request: the step named did not finish in time, because this Mac is busy or because the step hung." "Run this gh pr ready again as it is. If this refusal comes back, leave the pull request a draft and report it to Dan with these words: the gate ran out of time while it was $GB_PHASE, so it cannot say whether the repository's drafts wait for their turn."
   not_read "$GB_SAID Nothing here is a finding about the branch: the step named did not finish in time, because this Mac is busy or because the step hung. What to do next: run this gh pr create again as it is. If this refusal comes back, report it to Dan with these words: the gate ran out of time while it was $GB_PHASE, so it cannot say whether a review of the branch is still running, and the pull request stays unopened until it can."
+}
+
+dut_ask() {
+  local repository="$1"
+  gb_phase "reading whether $repository opens its pull requests as drafts ($DUT_FILE on its default branch, lib/drafts_until_turn.py)"
+  gb_left
+  dut_said="$(DRAFTS_UNTIL_TURN_GH="" python3 "$HOOK_DIR/lib/drafts_until_turn.py" read --repo "$repository" --any-account --within "$GB_LEFT" 2>&1 </dev/null)"; dut_rc=$?
+}
+
+judge_marking() {
+  local named folders folders_rc folder slugs="" seen=$'\n' slug
+  local name_it="Name the repository in the command with --repo <owner>/<name> and run this gh pr ready again, or leave the pull request a draft."
+  gb_phase "reading which repository this gh pr ready marks a pull request in"
+  while IFS= read -r named; do
+    [ -n "$named" ] || continue
+    [[ "$named" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+      || ready_unread "the repository this gh pr ready marks a pull request in could not be read as <owner>/<name> from the repository the command names (${named:0:120}), so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "Write the repository out as --repo <owner>/<name> and run this gh pr ready again, or leave the pull request a draft."
+    slugs+="$named"$'\n'
+  done <<< "$PO_MARK_REPOS"
+  if [ "$PO_MARK_UNNAMED" -ge 1 ]; then
+    [ -n "$cwd" ] \
+      || ready_unread "the hook payload names no folder for this call (its cwd is empty or missing) and the command names no repository, so the repository this gh pr ready marks a pull request in could not be read." "$name_it"
+    command -v git >/dev/null 2>&1 \
+      || ready_unread "git is not on PATH and the command names no repository, so the repository this gh pr ready marks a pull request in could not be read from its folder." "$name_it"
+    folders="$(ps_repo_dirs "$command" "$cwd" po_marks_in_folder 2>&1)"; folders_rc=$?
+    case "$folders_rc" in
+      0) ;;
+      1) folders="$cwd" ;;
+      *) ready_unread "the folder this gh pr ready runs in could not be told (${folders%$'\n'}), and the command names no repository." "$name_it" ;;
+    esac
+    while IFS= read -r folder; do
+      [ -n "$folder" ] || continue
+      po_checkout_slug "$folder" "" \
+        || ready_unread "the repository this gh pr ready marks a pull request in could not be read: $folder is not inside a git repository, and the command names none." "$name_it"
+      [ -n "$PO_SLUG" ] \
+        || ready_unread "the repository this gh pr ready marks a pull request in could not be read as <owner>/<name> from origin's address in $PO_TOP, so its drafts switch ($DUT_FILE on its default branch) could not be asked for." "$name_it"
+      slugs+="$PO_SLUG"$'\n'
+    done <<< "$folders"
+  fi
+  [ -f "$HOOK_DIR/lib/drafts_until_turn.py" ] \
+    || ready_unread "$HOOK_DIR/lib/drafts_until_turn.py is missing, and it is the one reader of a repository's drafts switch ($DUT_FILE on its default branch)." "Reinstall the hooks with claude-sync pull, then run this gh pr ready again."
+  command -v python3 >/dev/null 2>&1 \
+    || ready_unread "python3 is not on PATH, and lib/drafts_until_turn.py reads a repository's drafts switch ($DUT_FILE on its default branch) with it." "Install python3, then run this gh pr ready again."
+  while IFS= read -r slug; do
+    [ -n "$slug" ] || continue
+    case "$seen" in *$'\n'"$slug"$'\n'*) continue ;; esac
+    seen+="$slug"$'\n'
+    mark_slug="$slug"; led_repo="$slug"; led_known
+    dut_ask "$slug"
+    case "$dut_rc:$dut_said" in
+      0:on)
+        [ -z "$PO_MARK_UNREAD" ] \
+          || ready_refuse "MARKED READY BY HAND" "whether it makes a draft cannot be read, and $slug's drafts wait for their turn to merge." \
+            "whether this gh pr ready makes a draft cannot be read as gh will get it: the word ${PO_MARK_UNREAD:0:80} is expanded by the shell before gh sees it, so it can switch the --undo off again. $slug's drafts switch ($DUT_FILE on its default branch) is on." \
+            "To make the pull request a draft, write the pull request's number out and run it again: gh pr ready --undo <number> --repo $slug. To get it merged, leave it a draft: lib/merge-when-ready.sh marks it ready for review at its turn to merge."
+        ready_refuse "MARKED READY BY HAND" "$slug's drafts wait for their turn to merge." \
+          "this gh pr ready marks a draft ready for review, and $slug's drafts switch ($DUT_FILE on its default branch) is on." \
+          "Leave the pull request a draft. Once it is ready to merge, start its merge with bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo $slug --squash --delete-branch, run from inside a checkout of $slug, with that repository's own merge method in place of --squash. The helper waits for the pull request's turn, marks it ready for review at its turn to merge, and merges it once its checks pass. A pull request already marked ready is made a draft again with gh pr ready --undo <number> --repo $slug, which this gate passes." ;;
+      0:off|"0:off "*) ;;
+      "2:broken "*)
+        ready_unread "$slug's drafts switch ($DUT_FILE on its default branch) says neither on nor off: ${dut_said#broken }." "Leave the pull request a draft, and $DUT_TELL." ;;
+      "2:unread "*)
+        ready_unread "whether $slug opens its pull requests as drafts ($DUT_FILE on its default branch) could not be read: ${dut_said#unread }." "Run this gh pr ready again as it is. If this refusal comes back, leave the pull request a draft, and $DUT_TELL." ;;
+      *)
+        ready_unread "lib/drafts_until_turn.py answered about $slug's drafts switch ($DUT_FILE on its default branch) with exit $dut_rc and the words '${dut_said:0:300}', which is none of its answers." "Reinstall the hooks with claude-sync pull, so the gate and its reader are of one version, then run this gh pr ready again." ;;
+    esac
+  done <<< "$slugs"
+  mark_slug=""; led_repo=""
+  led_known
+  return 0
 }
 
 # The rest of the gate, to the end of the file. Its lines stand at the margin, as a gate's do.
@@ -325,9 +422,7 @@ WORKTREES
   fi
 }
 
-DUT_FILE=".claude/drafts-until-turn.json"
 DUT_WHY="A pull request opened ready where a repository's drafts switch is on is tested on every push before its turn to merge, and the run it gets at its turn is its second or third. Opened as a draft it is tested once, by the run that starts when lib/merge-when-ready.sh marks it ready (claude-config#5018, #5605)."
-DUT_TELL="tell Dan the SWITCH NOT READ line above: the merge helper and the old pull request sorter both stop on a draft there until the switch reads on or off"
 dut_refuse() {
   local case_name="$1" in_short="$2" case_sentence="$3" next_step="$4"
   led_cases="$case_name"
@@ -362,9 +457,7 @@ if [ "${PO_DRAFT:-0}" != 1 ] || [ -n "${PO_DRAFT_UNREAD:-}" ]; then
     || dut_not_read "$HOOK_DIR/lib/drafts_until_turn.py is missing, and it is the one reader of $slug's drafts switch ($DUT_FILE on its default branch)." "Reinstall the hooks with claude-sync pull, then run this gh pr create again."
   command -v python3 >/dev/null 2>&1 \
     || dut_not_read "python3 is not on PATH, and lib/drafts_until_turn.py reads $slug's drafts switch ($DUT_FILE on its default branch) with it." "Install python3, then run this gh pr create again."
-  gb_phase "reading whether $slug opens its pull requests as drafts ($DUT_FILE on its default branch, lib/drafts_until_turn.py)"
-  gb_left
-  dut_said="$(DRAFTS_UNTIL_TURN_GH="" python3 "$HOOK_DIR/lib/drafts_until_turn.py" read --repo "$slug" --any-account --within "$GB_LEFT" 2>&1 </dev/null)"; dut_rc=$?
+  dut_ask "$slug"
   case "$dut_rc:$dut_said" in
     0:on)
       [ -z "$PO_DRAFT_UNREAD" ] \
@@ -605,4 +698,9 @@ if [ -n "$behind" ]; then
 fi
 exit 0
 }
-gb_supervise judge_opening out_of_time
+judge_call() {
+  [ "$PO_MARKS" -lt 1 ] || judge_marking
+  [ "$opens" = 1 ] || exit 0
+  judge_opening
+}
+gb_supervise judge_call out_of_time
