@@ -1,4 +1,4 @@
-export type Live = { entry: string | null; name: string; source: string }
+export type Live = { entry: string | null; name: string; source: string; isWaiting: boolean }
 export type LiveIo = {
   home: () => Promise<string | undefined>
   id: () => Promise<string>
@@ -18,7 +18,7 @@ export const liveOf = (text: string, sessionId: string): Live | null => {
   if (typeof parsed !== 'object' || parsed === null) return null
   const record = parsed as Record<string, unknown>
   if (record.sessionId !== sessionId) return null
-  return { entry: word(record.bridgeSessionId) || null, name: word(record.name), source: word(record.nameSource) }
+  return { entry: word(record.bridgeSessionId) || null, name: word(record.name), source: word(record.nameSource), isWaiting: record.status === 'waiting' }
 }
 
 export const liveRecord = async (io: LiveIo): Promise<Live | null> => {

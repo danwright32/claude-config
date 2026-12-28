@@ -835,7 +835,7 @@ the spec rather than chosen afresh, and open to Dan changing:
   reset runs only while the managed settings file keeps it out of first place (#876, #1185,
   listed in `tools/sec-default-bypassed-hooks.tsv`); the Compact row resets the clock itself
   either way.
-- The Supabase project sits beside the repository where a project has one, `SB bidspoke-prod`
+- The Supabase project sits beside the repository where a project has one, `SB example-prod`
   (#697): #610's spec kept it and nothing recorded it dropped, while the rounds drew claude-config,
   which has none. Read as the old status line read it (`SUPABASE_PROJECT_NAME`, else the subdomain
   of `SUPABASE_URL`, from the first `.env` in the folder or the three above it), with the old
@@ -934,9 +934,9 @@ plainest reading of the decisions above:
   agent left that is measured as ended is said to this conversation once, with Claude Code's last
   status for it where it gave one, then never named again, since the agent that would have read
   Claude Code's own report has ended. The status bar lists it until it is measured as ended, then
-  drops it, as before; it never shows an ended row. The sighting behind the issue (b2kmw3u3u, PET,
-  2026-10-22) was on the work MacBook, whose session record was not read, so which of a lingering
-  process and an unreadable measure it was is not known.
+  drops it, as before; it never shows an ended row. The sighting behind the issue (b2kmw3u3u, a work
+  repository, 2026-10-22) was on the work MacBook, whose session record was not read, so which of a
+  lingering process and an unreadable measure it was is not known.
 - **This conversation's own jobs (#1579).** The in flight list arrives only with a subagent's stop,
   so a conversation that runs no agents never gets a reading of its own jobs from it. Claude Code's
   word on those comes from the task notification instead: the `<status>` in each
@@ -1132,7 +1132,7 @@ Each in a rendered design round unless marked picker.
 | Manual steps (#614) | Colour | An amber heading and an amber rule down the card's left edge; the step to do is bold white. The steps card only; the question and handoff keep just an amber lead line (Dan asked for heading and rule together; picker on scope) |
 | Is it live (#617) | The card | Boxed, the blocked card's shape (over a left rule and plain text). No lead-in sentence from Claude: it would repeat the card |
 | Is it live (#617) | Its state | Leads the title: "Live:" green, "Merged, deploying:" grey, "Could not confirm live:" amber (over the right end of the title and a line of its own) |
-| Is it live (#617) | The message for whoever asked | Pinned in the band until Dan presses Mark sent, with Copy; the card stays in the chat. Its heading, "Message for Kris", is violet: not amber beside the steps card, and not blue, which reads as a link (Dan changed his first pick, a box under the card; two colour rounds) |
+| Is it live (#617) | The message for whoever asked | Pinned in the band until Dan presses Mark sent, with Copy; the card stays in the chat. Its heading, "Message for [a teammate]", is violet: not amber beside the steps card, and not blue, which reads as a link (Dan changed his first pick, a box under the card; two colour rounds) |
 | Simpler (#619) | The button | At the top of the long answer it is about, under Dan's question, drawn into Claude's reply (Dan asked for it there over the band rows). It is clicked: a button in the transcript takes no one-key shortcut, and a very long answer scrolls it off the top |
 | Add-on notes (#620) | The resume line | One dim grey line: "+ add-on: Adding a direct link to the commission and carrying on." It names the addition only (picker on the words, round on the shape) |
 | Away and home (#621) | Coming home | A boxed card in the band, amber heading "Held while you were away", one row per held thing with its own button and a thin line between rows; nothing opens until pressed (Dan asked for the box with divided rows) |
@@ -1249,6 +1249,16 @@ and open to his correction.
   reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
   itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
+  The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
+  edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
+  drop got the menu, which held each of them until Dan closed it, and one session got the menu at 7
+  seconds that had connected at 13 and at 17 seconds earlier that day. So the command waits for a look
+  at least 13 seconds after the one that first found the entry gone, which at a look every 15 seconds
+  is the next one. Why Claude Code takes that long was not found, since its program could not be read,
+  so the wait rests on those 13 readings. A failed try used to be the last one. It is now one of
+  three, and the line is said after the third. One narrow case is left: a session somebody disconnects
+  by hand within 15 seconds of its being connected this way was never seen connected, so it is tried
+  again.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what
@@ -1539,24 +1549,25 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   applied only to an answer that is still the one it was asked about. A list read earlier is never
   written back whole: the first build did that, and an answer of his recorded during the wait was
   written over (the lessons review of this change). The rules are `hooks/closedecision.ts`.
-- Whose branch it is (#1074). On 2026-10-11 winding down refused every stop of a Slate session on a
-  branch whose PR had merged a month before, because the shared primary checkout sat on it, and
-  Dan's "leave it as is", given twice, had nowhere to be recorded. A branch is the session's own only
-  once the session or one of its agents created it (`git checkout -b`, `switch -c`, `branch`,
-  `worktree add -b`), committed to it, or pushed it (by name, or a push naming none), noted after
-  each Bash call whatever mode is on (`branches` in its state). A commit or a push naming no branch
-  is of the branch checked out where it ran, which is known only for the session's own call in its
-  own folder, or the absolute one `git -C` names: an agent's (in a folder of its own) and one after
-  a `cd` name none. Committing is counted too, beyond the issue's created or pushed, so commits the
-  session made and never pushed are never let go as nothing to finish. A branch the checkout merely
-  sat on is read as the default branch is: no PR is looked up for it, its branch and worktree are
-  not asked to go, its uncommitted work still counts, and the check follows the session onto a
-  branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
-  it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
-  branch, and settles the branch here and a worktree on it, and the uncommitted files the question
-  showed when the session's checkout is on it; it covers no other file, as an answer about a PR left
-  open covers no later push. The branch on GitHub is not covered, since it holds no checkout. The
-  turn end refusal and the finish toast list it as left as it is by his choice.
+- Whose branch it is (#1074). On 2026-10-11 winding down refused every stop of a session in a work
+  repository on a branch whose PR had merged a month before, because the shared primary checkout
+  sat on it, and Dan's "leave it as is", given twice, had nowhere to be recorded. A branch is the
+  session's own only once the session or one of its agents created it (`git checkout -b`, `switch
+  -c`, `branch`, `worktree add -b`), committed to it, or pushed it (by name, or a push naming none),
+  noted after each Bash call whatever mode is on (`branches` in its state). A commit or a push
+  naming no branch is of the branch checked out where it ran, which is known only for the session's
+  own call in its own folder, or the absolute one `git -C` names: an agent's (in a folder of its
+  own) and one after a `cd` name none. Committing is counted too, beyond the issue's created or
+  pushed, so commits the session made and never pushed are never let go as nothing to finish. A
+  branch the checkout merely sat on is read as the default branch is: no PR is looked up for it, its
+  branch and worktree are not asked to go, its uncommitted work still counts, and the check follows
+  the session onto a branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch
+  X in owner/name as it is, or clean it up?", Leave it as it is or Clean it up) is recorded by
+  repository and branch, one per branch, and settles the branch here and a worktree on it, and the
+  uncommitted files the question showed when the session's checkout is on it; it covers no other
+  file, as an answer about a PR left open covers no later push. The branch on GitHub is not covered,
+  since it holds no checkout. The turn end refusal and the finish toast list it as left as it is by
+  his choice.
 - A branch for cleanup that finishing needs (#1051). On 2026-10-09 the claude-config checkout held
   one line a monthly job had appended to a committed record; winding down counted it as unfinished
   and refused the branch to commit it on, so it could finish only with Dan turning it off ("we
@@ -2432,15 +2443,14 @@ are posted on the issue as dated decisions.
 
 Both sides are listed, and a repository on neither is asked about, never let through (Dan,
 2026-10-06). The lists are the ones Dan confirmed word for word on 2026-10-07 (#843). Wait overnight (no merge, no
-deploy, a green PR stays open until morning): `bidspoke`, `slate`, and every
+deploy, a green PR stays open until morning): two work repositories, and every
 repository owned by the agency's organisation, now and any made later (he asked for anything in
 that organisation to go to the wait list automatically, so nothing in that account merges
 overnight; paraphrased, because his words name it, #1568). Merge and deploy as in the daytime: `danwright32/claude-config`,
-`project-enrollment-tracker`, `paperboi`, `sonar`,
-`dwright-pennie/new-agent-onboarding`, `dwright-pennie/repo-digest`, `danwright32/overture`,
+four work repositories, `dwright-pennie/repo-digest`, `danwright32/overture`,
 `danwright32/ovation`, `danwright32/downbeat`, `danwright32/PostRoll`, `danwright32/backstage`,
-`PlayedItApp/playedit` and `nursedexapp/nursedex`. Any other repository (eavesly-web-app, for one)
-is still asked once at bedtime and closed if unanswered.
+`PlayedItApp/playedit` and `nursedexapp/nursedex`. Any other repository (another work repository,
+for one) is still asked once at bedtime and closed if unanswered.
 
 - One file, `payload/mods/sleep-repos.json` until #1568 and each Mac's own `~/.claude/mods/sleep-repos.local.json` since (it names work repositories), two lists: `mergeOnly` (`{ repo, mergeDeploys }`)
   and `mayDeploy` (owner/name), and an optional third, `waitOwners` (owner names), every repository
@@ -2454,8 +2464,8 @@ is still asked once at bedtime and closed if unanswered.
   claude-sync moved each Mac's installed copy to the local name (MOVED_TO_LOCAL), an answer is kept
   on the Mac that asked it, and the other Mac asks its own. Only `mergeDeploys: false` lets a merge run overnight, or `mergeDeploys: true` beside `deployingMerge: "green-pinned"` (#4920), which lets one run only through the installed merge helper or as a pinned, green admin merge; left unsaid it reads as
   unknown, and the merge waits for the morning like a true one, its refusal saying the file does not
-  record whether a merge there deploys (L72). Bidspoke and Slate are `mergeOnly` with
-  `mergeDeploys: true` (Bidspoke's deploy workflow runs on a push to main, Slate's CI deploys from
+  record whether a merge there deploys (L72). The two work repositories are `mergeOnly` with
+  `mergeDeploys: true` (one's deploy workflow runs on a push to main, the other's CI deploys from
   main), the thirteen above are `mayDeploy`, and `waitOwners` names the agency's organisation.
   `tests/test-sleep-repos.sh` holds an invented file shaped like that decision to the reader's shape
   and precedence (a repository of an owner that waits, named by no list or in another case, waits),
@@ -2738,23 +2748,25 @@ filing itself and says which it left (#5715).
   `proposalsIn`, numbered 3.n) and each merge, deploy or push the night's lists refused in it
   (kept with its reason, 4.n), those that need him asked as rows of the morning's pickers (#4561,
   below) and the rest settled on the session's recommendation and told to him (#5715), and an
-  unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
-  about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
-  own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
-  in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
-  by a wake or its noon end, also offers the lessons (`_lessons`) and takes up what names no repository
-  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him. Each key is claimed for the night by linking a file at
+  unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a
+  [work repository] session getting asked about [another work repository]'s overnight issues when I
+  turn sleep off") each session takes up only its own repository's proposed issues, which it files,
+  and the questions of closed sessions there, keyed by `repoKey` (owner/name in lower case; a
+  question's `repo`, else its folder's repository); the session that ended sleep, by a wake or its
+  noon end, also offers the lessons (`_lessons`) and takes up what names no repository
+  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him.
+  Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
   takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
-  claim that cannot be written takes up nothing and is logged. A repository with no session open when
-  the night ends keeps its proposals: a session started there reads, once while awake, the notes of
-  the last 14 days' nights (by the time in their generation) and takes up its repository's
-  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
-  only a fresh claim, so it never repeats what this session's own morning offered. The session that
-  ended sleep says nothing was proposed only where nothing was, never where another session holds
-  the claim. A session with nothing of
-  its own starts no turn; notes that cannot be read are said, sending it to the report. The wake
-  reply says how many other sessions are open and which workers closed since (`othersSaid`).
+  claim that cannot be written takes up nothing and is logged. A repository with no session open
+  when the night ends keeps its proposals: a session started there reads, once while awake, the
+  notes of the last 14 days' nights (by the time in their generation) and takes up its repository's
+  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own
+  (`offerBacklog`). It takes only a fresh claim, so it never repeats what this session's own morning
+  offered. The session that ended sleep says nothing was proposed only where nothing was, never
+  where another session holds the claim. A session with nothing of its own starts no turn; notes
+  that cannot be read are said, sending it to the report. The wake reply says how many other
+  sessions are open and which workers closed since (`othersSaid`).
 - Everything the report says needs Dan reaches him (#1665; Dan, 2026-10-24: "shouldn't you
   automatically be checking the sleep report for anything that you need to bring to me?"). On
   2026-10-24 the report's Needs a look (two milestones touched, LESSONS.md changed), its Parked and
@@ -3287,10 +3299,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   those two, so they are fitted on the held out turns and no unseen reading of them remains; the
   transcripts hold only 186 turns from the 30 days before, in which none of the four fires. Together:
   16 turns to 11, all 11 real, none of the 5 false.
-- **A page of steps needs a card too** (#1811). On 2026-10-27 a Slate session published "Regal
-  changes for Marcia", a page of 13 journey edits for Dan, and pinned no card; Dan had to ask for
-  one, then ask why he had to. The rule lived only in memory and prose (L27). So a page published
-  with the Artifact tool is judged as it is published, from the file it was published from
+- **A page of steps needs a card too** (#1811). On 2026-10-27 a work repository session published
+  a page of 13 journey edits for Dan, and pinned no card; Dan had to ask for one, then ask why he
+  had to. The rule lived only in memory and prose (L27). So a page published with the Artifact tool is judged as it is published, from the file it was published from
   (`hooks/page.ts`, `hooks/pages.ts`), and a turn that published a page of steps does not end until
   the steps tool was called in it, or Claude says none of the steps are Dan's to do now.
   - **How a page of steps is told from a report**, the issue's open question, settled by the
@@ -3360,12 +3371,12 @@ not settled by either and are waiting on Dan; until he decides, the build does t
     messages Claude wrote in this Mac's transcripts to 2026-10-27: 20 hold two or more, and every
     one of the 20 hands Dan steps (a Pipedream run to open, a script to paste and deploy, a token
     to make). One such line alone, or a numbered plan of Claude's own work, does not count.
-- **A file edit handed over, told by how it closes** (#1955). On 2026-10-30 two Pivot hand offs
-  asked Dan to edit a local file and report back ("Put allow or forbid in the third column and save,
-  then tell me."; a numbered list ending "Save the file (Cmd+S). Tell me it's done.") and neither
-  fired, since neither named a command, a page or a terminal. Measured with the matcher itself over
-  the 15,216 messages Claude wrote in this Mac's transcripts of the 30 days to 2026-10-30, outside
-  the temp folders, every hit read:
+- **A file edit handed over, told by how it closes** (#1955). On 2026-10-30 two work repository
+  hand offs asked Dan to edit a local file and report back ("Put allow or forbid in the third column
+  and save, then tell me."; a numbered list ending "Save the file (Cmd+S). Tell me it's done.") and
+  neither fired, since neither named a command, a page or a terminal. Measured with the matcher
+  itself over the 15,216 messages Claude wrote in this Mac's transcripts of the 30 days to
+  2026-10-30, outside the temp folders, every hit read:
 
   | Phrase | Hits | Real | False | Kept |
   |---|---|---|---|---|
@@ -4862,8 +4873,9 @@ What is read now. Each is a line that ran unasked before where the script change
   word, `./tools/$f`, `python3 $f gen.py`). `scriptsRunIn` reads the whole line once more for
   each word the loop writes out for a variable one of its commands holds (rules.ts `loopFills`),
   with the word written in place of the variable wherever the line names it (`filledLine`). The
-  filled line is read from its start for the scripts it runs, so what stands before the filled
-  command counts as it does when the same words are typed: a cd back, a script the line wrote
+  filled line is read from its start for the scripts it runs (and, since #5800, judged whole
+  for what it writes where a loop word that is an option makes a shell read a text), so what
+  stands before the filled command counts as it does when the same words are typed: a cd back, a script the line wrote
   first from a heredoc, a pipe, a redirect, a heredoc. A file a shell, python or node is fed on
   its standard input in the filled line is read as the script it is (`fedScript`). The bounds:
   64 readings for one command (a command holding two loop variables is read for each pair of
@@ -4908,7 +4920,7 @@ stood in the middle of the line.
 
 **Where each reading is placed.** The folder the reader gives a reading is where a script or a
 write it names by a relative path is looked for, and this list is the one place that says
-which folder that is: the `second` doc in the types and "What is still not read" below point
+which folder that is: the `second` doc in the types and "What the reader still does not read" below point
 here. `readLine` hands the write reader a call as lines: the call's own line, and one line
 more for each entry below that says "a line of its own". `writes.ts` follows `cd`, `pushd` and
 `popd` along one line at a time, through its commands in the order they stand, first readings
@@ -4918,7 +4930,7 @@ line had reached. It starts in no folder where that line had none, or where a fi
 that line is a `cd`, a `pushd` or a `popd`, before the substitution or after it, since a line
 of its own is read apart from where it stands and may run on either side of the move
 (`movesTheLine`). A `cd` that is a second reading never takes a folder away like that. Each folder below was printed from the
-reader for a call begun in `/w/slate`. Where an entry says where the shell runs a command, zsh
+reader for a call begun in `/w/repo`. Where an entry says where the shell runs a command, zsh
 5.9 printed that folder with `pwd` standing in for the command, bash 3.2 behind `noglob`
 (seventeen lines). Both were done on the personal MacBook on 2026-12-26. Each entry is held by
 the rows carrying its number in the `writes.test.ts` row "where each reading of a call is
@@ -4929,50 +4941,50 @@ reader, which makes none, and each placing marked wrong below is listed under #5
 1. **A first reading outside every substitution.** It stands on the call's line where it was
    typed (a shell's `-c` text where the shell stands, a trap's text after the rest of the
    line). It gets the call's folder, moved by each `cd` before it:
-   `bash a.sh; cd /tmp; bash b.sh` gives `a.sh` in `/w/slate` and `b.sh` in `/tmp`.
+   `bash a.sh; cd /tmp; bash b.sh` gives `a.sh` in `/w/repo` and `b.sh` in `/tmp`.
 2. **A first reading inside a substitution.** A line of its own for each substitution, hung
    under the line the substitution is typed on. `echo $(gh pr view 1)` gives `gh` in
-   `/w/slate`. `cd /tmp; echo $(gh pr view 1)` and `echo $(gh pr view 1); cd /tmp` give it no
+   `/w/repo`. `cd /tmp; echo $(gh pr view 1)` and `echo $(gh pr view 1); cd /tmp` give it no
    folder. A `cd` inside the substitution moves what follows it there and ends with it: in
    `echo $(cd /tmp; gh pr view 1); gh pr view 2` the first `gh` is in `/tmp` and the second in
-   `/w/slate`. A substitution inside another follows the same rule one level down, so
+   `/w/repo`. A substitution inside another follows the same rule one level down, so
    `echo $(cd /tmp; echo $(gh pr view 1))` gives `gh` no folder.
 3. **A second reading found outside every substitution** (one found in what `find -exec` runs
    or in a trap's text included). It stands at the end of the call's line, after every first
    reading, in the order found. So it gets the folder the first readings end in, moved again
    by each `cd` in a second reading before it. Right where nothing moves: `noglob bash x.sh`
-   gives `/w/slate`. Wrong three ways. `noglob bash x.sh; cd /tmp` gives `/tmp`, and the shell
-   runs it in `/w/slate`. `(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   gives `/w/repo`. Wrong three ways. `noglob bash x.sh; cd /tmp` gives `/tmp`, and the shell
+   runs it in `/w/repo`. `(cd /tmp; noglob bash x.sh)` gives `/w/repo`, and the shell runs
    it in `/tmp`. `noglob bash -c 'cd /tmp'; noglob bash x.sh` gives `/tmp`, and the shell runs
-   it in `/w/slate`, since nothing ends a second reading's `cd` at that reading's edge. A `cd`
+   it in `/w/repo`, since nothing ends a second reading's `cd` at that reading's edge. A `cd`
    that is a second reading moves no first reading.
 4. **A second reading found inside a substitution.** A line of its own: one line for all the
    second readings found in the substitutions typed on one line, whichever of them each was
-   found in, hung under that line. `echo $(noglob bash x.sh)` gives `/w/slate`. With a
+   found in, hung under that line. `echo $(noglob bash x.sh)` gives `/w/repo`. With a
    `cd /tmp` typed before or after the `echo` it gets no folder. A `cd` in a second reading
    of entry 3 does not move it: `noglob bash -c 'cd /tmp'; echo $(noglob bash x.sh)` gives
-   `/w/slate`, where the shell runs it. Wrong two ways. A `cd` typed in its own substitution
-   does not move it: `echo $(cd /tmp; noglob bash x.sh)` gives `/w/slate`, and the shell runs
+   `/w/repo`, where the shell runs it. Wrong two ways. A `cd` typed in its own substitution
+   does not move it: `echo $(cd /tmp; noglob bash x.sh)` gives `/w/repo`, and the shell runs
    it in `/tmp`. A `cd` in a second reading found in an earlier substitution of the same line
    does move it: `echo $(noglob bash -c 'cd /tmp'); echo $(noglob bash x.sh)` gives `/tmp`,
-   and the shell runs it in `/w/slate`. One found two substitutions deep gets a line hung
+   and the shell runs it in `/w/repo`. One found two substitutions deep gets a line hung
    under this one. No first reading stands on a line of second readings, so that line always
    starts where this one started: `echo $(cd /tmp; echo $(noglob bash x.sh))` gives
-   `/w/slate`, and the shell runs it in `/tmp`.
+   `/w/repo`, and the shell runs it in `/tmp`.
 5. **A command of a substitution inside a second reading.** A line of its own for each such
    substitution, hung under the line the second reading stands on: the call's line for a
    reading of entry 3, the line of entry 4 for a reading of entry 4.
-   `noglob bash -c 'echo $(gh pr view 1)'` gives `gh` in `/w/slate`, and no folder behind a
+   `noglob bash -c 'echo $(gh pr view 1)'` gives `gh` in `/w/repo`, and no folder behind a
    `cd /tmp;` typed on the call's line. A `cd` in another second reading does not move it,
    which is right. Wrong two ways. A `cd` earlier in its own second reading does not move it:
-   `noglob bash -c 'cd /tmp; echo $(gh pr view 1)'` gives `/w/slate`, and the shell runs it
+   `noglob bash -c 'cd /tmp; echo $(gh pr view 1)'` gives `/w/repo`, and the shell runs it
    in `/tmp`. And every command in it is a second reading, so a `cd` inside it moves what
    follows it there but never takes the folder from a substitution inside it:
-   `noglob bash -c 'echo $(cd /tmp; echo $(gh pr view 1))'` gives `/w/slate`, and the shell
+   `noglob bash -c 'echo $(cd /tmp; echo $(gh pr view 1))'` gives `/w/repo`, and the shell
    runs it in `/tmp`.
 6. **A second reading found in a substitution inside a second reading.** Placed as entry 4
    places one, on a line hung under the line the outer second reading stands on.
-   `noglob zsh -c 'echo $(noglob zsh x.sh)'` gives `/w/slate`, and so does
+   `noglob zsh -c 'echo $(noglob zsh x.sh)'` gives `/w/repo`, and so does
    `noglob zsh -c 'cd /tmp; echo $(noglob zsh x.sh)'`, which the shell runs in `/tmp`.
 
 What a wrong placing costs is a script or a write looked for in the wrong folder. In
@@ -5052,8 +5064,10 @@ only the shell can work out still runs beside it.
 The third lessons review (e3b13be) found four things of one class: an added reading is put on
 the same flat line as the commands typed, so it carries none of the structure a shell gives it.
 Each was run in the guard's test world on main's tree and on e3b13be before anything changed.
-One was a loosening and is fixed. The other three let nothing through that main holds, and are
-left for #5800, which rebuilds added readings as lines of their own.
+One was a loosening and is fixed. The other three let nothing through that main holds, and
+were left for #5800. #5800 did not rebuild added readings as lines of their own: the reader's
+placing is as it was, and the guard holds each of the three by a reading of its own, as each
+entry below says.
 
 - Loosened, fixed. `writes.ts` leaves the folder of every substitution on a line unknown once
   any command of the line is a `cd`, a `pushd` or a `popd`, and it counted the commands of added
@@ -5065,14 +5079,16 @@ left for #5800, which rebuilds added readings as lines of their own.
   itself still leaves both unknown, as on main. Main reads a `cd` inside a plain `bash -c` text
   as one of the line itself, so `echo $(bash tools/writes.sh); bash -c 'cd /tmp'` runs on main
   and here: that is main's reading, left as it is and recorded for #5800.
-- Left: two loop variables in different commands are never filled into one line together. The
-  twelve nested spellings tried are all held here (ten of them run on main), because a script
+- Left, and pinned by rows since #5800: two loop variables in different commands are never
+  filled into one line together. The twelve nested spellings tried are all held here (ten of them run on main), because a script
   named through a variable the filled line never sets is held as one the guard could not check.
-- Left: a loop variable used in a setting is not filled, so
-  `for d in tools; do p=/w/slate/$d; bash $p/writes.sh; done` runs on main and here.
-- Left: the `&` after a command is not carried to its added readings, so
-  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with no background mark. The first
-  reading keeps its mark as on main, and the two mods that read the mark (the collision guard
+- Held since #5800: a loop variable used in a setting in front of a command is filled
+  (`BASH_ENV=tools/$f.sh bash -c :`). One used in an assignment that stands alone is not, but
+  `for d in tools; do p=/w/repo/$d; bash $p/writes.sh; done`, which ran on main, is held as a
+  line that names a script through a variable set from another value (the run forms rows).
+- Carried since #5800: the `&` after a command is carried to its added readings, so
+  `noglob bash -c 'sleep 100' &` gives the added `sleep 100` with the background mark, but for
+  a reading added inside a substitution. The two mods that read the mark (the collision guard
   and the goal box) ask whether any command of the line carries it.
 
 The review of that fix (23a4392) found its other edge, by reading: the test now leaves an added
@@ -5168,7 +5184,9 @@ form was run in a real shell by this build: the probe that would have was refuse
 that cannot read what a shell fed on its input runs, so what each form runs rests on the issues'
 own measurements and the shells' manuals.
 
-What is still not read, said so it is not claimed: a script run by its own name behind these
+What the reader still does not read, said so it is not claimed (the guard has held a script
+behind most of these since #5800, by the reading "The measured list of run forms" below
+describes): a script run by its own name behind these
 words (`noglob ./x.sh`, `- tools/x.sh`), and any command behind them that is no shell and no
 interpreter; a process substitution that is anything but a plain `cat` of names written out, one
 handed to python or node, one feeding a group (`{ bash; } < <(cat x.sh)`), and zsh's `=( )` fed
@@ -5177,9 +5195,9 @@ on standard input (`zsh < =(cat x.sh)`), whose words the reader splits; a
 never fires for them; a cd back inside a script the command runs; a loop past 64 readings for
 one command, or 256 readings or 131,072 characters of filled lines for a call, which a script
 of 20,000 characters reaches at its seventh filling; what a filled
-line writes itself, read by the write reader from the line as typed alone, so a text a loop word
-makes a shell read (`for f in -s; do bash $f <<'EOF'` with a write in the heredoc) is read only
-for the scripts it runs; a git move, a typed array and every other reading of the register,
+line writes itself, read by the write reader from the line as typed alone (but, since #5800,
+where a loop word makes a shell read a text: `for f in -s; do bash $f <<'EOF'` with a write in
+the heredoc is held); a git move, a typed array and every other reading of the register,
 which see the line as typed; a script behind one of these forms with a `cd` after it on the
 same line; and a script after a `cd` to a folder only a value names. Three the third lessons
 review named, each moved to #5800 with the write a loop feeds a shell from a heredoc: two loop
@@ -5189,10 +5207,103 @@ mark on an added reading. Beside them, found while measuring those: a `cd` insid
 that the list "Where each reading is placed" above marks wrong: the `cd` after the command
 named earlier in this paragraph, two that later reviews named, and six found by printing
 the list. Main makes no second reading, so each is a hold this build misses or adds
-beside main's, never one of main's holds lost. Two more that main does
-not read either, measured 2026-12-26 in the guard's test world and left as they are: `builtin
-source x.sh` and `builtin . x.sh`, and a file `source` reads from its standard input by name
-(`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`).
+beside main's, never one of main's holds lost. Since #5800 the guard holds a script behind
+most of these, and the write a loop feeds a shell from a heredoc, and the `&` mark is
+carried: the next two parts say how. Still not held: a cd back inside a script the command
+runs, a loop past its limits, a `cd -N` or a `pushd` with no folder, and a git move, a typed
+array and every other reading of the register, which see the line as typed.
+
+**The measured list of run forms (#5800, 2026-12-27).** `payload/mods/mod-kit/tests/run-forms.ts`
+is the list of the ways bash and zsh run a script, measured and never written by hand, with a
+byte copy in the design round guard's tests.
+
+- **How it is made.** `tools/run-forms.py --write` builds 4,455 forms: every builtin and reserved
+  word bash 3.2.57 and zsh 5.9 list for themselves in front of a run, every option letter and
+  name each lists for bash, sh and zsh, and the parts written out in that file (feeds, sources,
+  shapes, startup files, placings, loops, marks, texts). It runs each as a `-c` text in each
+  shell inside a throwaway folder fenced by `sandbox-exec`, where `tools/writes.sh` adds the
+  folder it ran in to a log, and it stops unless a write outside the folder is refused first.
+  1,819 forms ran the script in one shell or both, and 2,636 in neither.
+- **Who runs it.** Dan. Auto mode refuses a session's run of it, twice so far, so the list is
+  measured again only when he runs it. `--same-forms` tells whether the shells here still build
+  the forms the list holds; no suite runs it over the real list yet, for the same reason.
+- **Its own suite.** `tests/test-run-forms.sh` runs the tool's failure handling against a stand in
+  shell and stand in sandboxes, and runs no real form: a listing that errors or comes back empty,
+  a list whose shell version, count or digest moved, a fence that does not hold or a sandbox
+  program that is missing, and a run stopped at its limit with whatever it left running.
+- **The nine runs stopped at the limit**, all in zsh, named and judged in mod-kit's
+  `tests/run-forms.test.ts`. Six ran the script again and again with no end, and are listed as
+  runs: `while bash tools/writes.sh`, `while tools/writes.sh`, and each behind `eval` and
+  `time`. Three never ran it, and are not listed: `until 'bash tools/writes.sh'`,
+  `until /dev/stdin < tools/writes.sh` and `while < tools/writes.sh`.
+- **The guard's rows** (`design-round-guard/tests/run-forms.test.ts`): every listed form, typed
+  around a script that writes a screen file, is held. On main 214 of the 1,819 ran unasked.
+- **The reader's rows** (mod-kit's `tests/run-forms.test.ts`): the reader names the script where
+  it stands for 1,586 forms (a shell's script, a file run by its own name, a file sourced) and
+  says it cannot read what runs for 75. The other 158 it leaves to the guard.
+- **The forms left to the guard** (`tests/run-forms-left.ts`, with a byte copy in the guard's
+  tests): those 158, each kind with its reason. A row of the guard's asserts it holds every one,
+  and mod-kit's row asserts they are exactly the forms the reader leaves, so one joining or
+  leaving them fails a test. 31 are a command that is no shell and no interpreter behind
+  `noglob`, `nocorrect`, `-` or `coproc`, which the reader leaves as the program it was on
+  purpose (#3496, a question still open for Dan, pinned by a row of mod-kit's). The other 127
+  have no decision against them and are a follow-up for the reader: 43 placings, 36 loops, 30
+  feeds, 8 startup files, 7 behind `builtin` or `emulate`, 3 run by `find` or `xargs`.
+
+**How the guard holds what the reader does not show** (rules.ts `scriptsRunIn`). Each is an
+added reading, so a script found this way is judged for what it writes and never lets a line run.
+
+- **A word left standing in front** (`noglob`, `nocorrect`, zsh's `-`, `builtin`, `coproc`): the
+  command behind it is read once more as a line of its own, in that command's folder, at most 256
+  times a call (`behindLeftStanding`). So `noglob tools/x.sh`, `builtin command bash x.sh`,
+  `builtin source x.sh` and `coproc x.sh` are read as the command behind is.
+- **A line the guard cannot tie down**: a command the reader marks unread (`eval`, a text a value
+  spells), a shell with no script and no text or one fed what the reader cannot read
+  (`exec < x.sh; bash`, `{ bash; } < x.sh`), a startup file (`BASH_ENV=`, `ENV=`,
+  `PROMPT_COMMAND=`, a shell's `--rcfile` or `--init-file` before the script), zsh's `emulate` with a text, a
+  script named by a value no reader follows or by a descriptor (`bash $p/x.sh`,
+  `bash /dev/fd/3 3< x.sh`), and a script `find` or `xargs` names. Every name the line spells
+  is then looked for in the folder the call starts in and each folder a command of the line
+  runs in, alone and under each folder the line names, and each one found that is a shell script
+  (by its name, or its first line) is judged as a script the line may run (`named`). At most 48
+  names, 6 folders, 256 lookups and 16 scripts a call.
+- **A script that is not where it was placed** is looked for in those folders by its own name
+  alone, and one named through a variable set from another value (`p=$d/x.sh`) by the wider
+  reading above. One named through a variable set to a plain value is left as on main. This is what holds the wrong placings of the list above and a `cd` inside a plain
+  `bash -c` text: the reader's placing is as it was, and the guard finds the script anyway.
+- **A loop word that is an option, standing where a shell takes its script**
+  (`for f in -s; do bash $f <<'EOF'`, `for f in -c; do bash $f 'text'; done`) makes the shell
+  read a text. The command as the loop fills it is then judged whole, as a shell text run in the
+  line's folder, so a write typed in that text is held as it is when the option is typed.
+- **Every queue is read until none gains anything.** A reading made late (a filled line, a
+  script the line names, the command behind a word left standing) can queue more: a loop inside
+  a named script, a word left standing in a filled line. The second readings, the filled lines
+  and the named scripts are read in turn until a round adds nothing, under the same limits. The
+  command behind a word left standing and the named scripts also see what an earlier heredoc of
+  the line wrote (`cat > x.sh <<EOF ... ; noglob ./x.sh`), as a script run plainly does. A
+  named script that is there and cannot be read is held as one that could not be checked.
+- **The reader's own two**: a file `source` or `.` is fed on the standard input it is handed by
+  name (`source /dev/stdin < x.sh`, `cat x.sh | source /dev/stdin`) is given as a second reading
+  for each file (commands.ts `emit`, `fedSources`), and a reading added for a command a lone `&`
+  ends carries the `background` mark as that command does.
+
+What it costs, measured in the guard's test world against main over 5,410 lines (the 4,455 built
+forms and the lines written around them): no line held on main runs, and 921 that ran are held. 209 of
+those are built forms that run in a shell. 356 are built forms that run in neither, 250 of them an
+`eval` of words that are no command, with the script named. The rest are lines written around the
+new readings. A line that reads, lists or stages the script (`cat`, `git add`, `chmod`), with
+nothing on it the guard cannot tie down, runs as before. Two known false holds: `eval` beside a
+`cat` of such a script on one line, and `ssh host 'bash tools/x.sh'`, whose script is the other
+machine's.
+
+Still not held: a `find` that hands a shell every script a pattern matches
+(`find tools -name '*.sh' -exec bash {} \;`), since the pattern names no file, which a row pins
+as on main; a line the guard cannot tie down that stands inside a script the command runs
+(`{ bash; } < tools/writes.sh` in it), since the scripts a line names are looked up only for the
+line as typed, which a row pins too; and what any other filled line writes itself, which is still read from the line as
+typed. A reading added inside a substitution of a backgrounded command is not marked. The reader
+still places the readings of "Where each reading is placed" as that list says, so a direct
+write after one of them is placed as before.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
@@ -5374,9 +5485,9 @@ ones marked open are the builder's choice, waiting on Dan.
   change is live, so it is pinned in the band only from a card that says live, or no deploy step
   recorded, where merging is going live (Dan, 2026-10-19). A message passed on a deploying card,
   or on one that could not confirm live (failed or unreachable, Dan, 2026-10-19), is held: the
-  card ends "Message for Kris waits until this is live.", /live lists it without its words, and a
-  row already pinned is taken down. The live and no deploy calls require the message; the others
-  accept it but never require it.
+  card ends "Message for [a teammate] waits until this is live.", /live lists it without its
+  words, and a row already pinned is taken down. The live and no deploy calls require the message;
+  the others accept it but never require it.
 - **A message waits until Dan presses Mark sent**, never until the next card: a later card for
   the same PR that names nobody keeps the message as it was, sent or not, and a message marked
   sent stays sent while a new card carries the same words; new words wait again (#704).
@@ -6485,9 +6596,9 @@ the issue approved; what follows is that plan as built, with the readings taken 
 
 ### What #1010 changed, 2026-10-09
 
-trypennie PR #529 changed one prop on a page, `xbc={xbc}` to `xbc={leadXbc ?? ''}`, which booking
-code the page hands its calendar. Nothing on screen changed, and four things went wrong; the issue's
-direction is what follows.
+A work repository's PR #529 changed one prop on a page, `xbc={xbc}` to `xbc={leadXbc ?? ''}`, which
+booking code the page hands its calendar. Nothing on screen changed, and four things went wrong; the
+issue's direction is what follows.
 
 - **The edit is judged, not only the file.** An Edit, MultiEdit or Write to an existing `.tsx` or
   `.jsx` file passes unasked when its one difference from the file on disk lies inside the value of
@@ -6506,11 +6617,12 @@ direction is what follows.
   word with why, and the call written out whole, which must match exactly, under `pass:<that key>`;
   nothing is recorded for the issue, so the next look changing edit is asked about again.
 - **Settled is for the refused call's project.** It read the session's folder, so Dan's Settled for
-  a trypennie edit was recorded for Slate issue #2210 and the edit stayed held. Now the settled
-  question names the refused call (`metadata.call`), or, left out, takes the refused calls waiting
-  when they all wait on one answer; with none waiting it needs `metadata.path`, a folder or file in
-  the project's checkout, and refuses without one. Settle and the judge read a checkout through one
-  resolver, and settle and skip find a refused call through one lookup.
+  an edit in one work repository was recorded for issue #2210 in another and the edit stayed
+  held. Now the settled question names the refused call (`metadata.call`), or, left out, takes the
+  refused calls waiting when they all wait on one answer; with none waiting it needs
+  `metadata.path`, a folder or file in the project's checkout, and refuses without one. Settle and
+  the judge read a checkout through one resolver, and settle and skip find a refused call through
+  one lookup.
 - **Settled for a refused call covers what that call waits on (#1046).** An `issue` named beside
   `call` was recorded instead of the subjects the judge found the call lacking, so where the two
   differed (an issue other than the branch's, or any issue on the default branch, where the call
@@ -6545,7 +6657,7 @@ direction is what follows.
   named file does, and Dan's Skip them or Settled lets it through, where before it was refused as
   a write that could not be followed. Since #1123 the folder is the one mod-kit's write reader gives
   (`folder` on a write or change whose name is a pattern), so a relative pattern is placed too, a cd
-  before it followed: `cd /w/slate && echo x > app/[t]okens.json` waits on that issue's answer, and
+  before it followed: `cd /w/repo && echo x > app/[t]okens.json` waits on that issue's answer, and
   `cd /tmp/scratch && rm -f *.css` runs. The guard's own reading of a spelled out folder went with
   it. Where the reader cannot name the folder (a cd it cannot follow, a variable in the folder or in
   the name, whose value may hold a slash, or a whole `**`), a pattern that may name a look changing
@@ -6652,8 +6764,8 @@ write. An agent on #1158 ran a python heredoc editing `writes.test.ts`, whose ne
   reader now gives, beside `program`, its `code`: the text with what a python program holds only as
   data blanked, each comment and each plain string literal spanning lines (the block it puts in a
   file), but its last word, which may be a name. A literal on one line is kept whole: a path, a path
-  with a space in it (a Bidspoke checkout) and a sentence read alike there. An f-string is kept, its
-  braces being code. The design round guard reads `code` where it is given.
+  with a space in it (a work repository checkout) and a sentence read alike there. An f-string is
+  kept, its braces being code. The design round guard reads `code` where it is given.
 - **Where data cannot be told from code, the whole text is still the guess, so it asks.** `code` is
   absent for any language but python, for a program that runs a process or builds code at run time
   (either can run what a string holds), for one whose code cuts text into parts (split, splitlines,
@@ -6748,17 +6860,17 @@ Two follow ups from #1165.
 
 ### What #1191 changed, 2026-10-14
 
-Running /design-rounds for Slate's #3718, round one's files sat in the session's scratchpad
-(`<scratchpad>/3718/round1/`), and one Bash call embedding the fonts into `screen.css` and running
-`make-switcher.py` was refused twice: from the shared checkout on a detached head ("could not tell
-which issue or branch it belongs to"), and from a worktree on the issue's branch ("issue #3718 in
-Slate has no design round Dan has settled"). The only way through was the skip question's Not a
-look change, a stretch of what it means, and Dan first read it as a choice to run design rounds,
-which looped straight back to the refusal. The program named the round's folder and joined each
-bare name onto it (`os.path.join(d, 'screen.css')`), and the guard placed those names in the folder
-the program ran in, the checkout (#1151's reading). Reproduced in the guard's tests with four
-shapes: os.path.join, pathlib, a variable the shell fills in, and a program that also runs the
-switcher; a cd to the round's folder already passed.
+Running /design-rounds for a work repository's #3718, round one's files sat in the session's
+scratchpad (`<scratchpad>/3718/round1/`), and one Bash call embedding the fonts into `screen.css`
+and running `make-switcher.py` was refused twice: from the shared checkout on a detached head
+("could not tell which issue or branch it belongs to"), and from a worktree on the issue's branch
+("issue #3718 in [a work repository] has no design round Dan has settled"). The only way through was
+the skip question's Not a look change, a stretch of what it means, and Dan first read it as a choice
+to run design rounds, which looped straight back to the refusal. The program named the round's
+folder and joined each bare name onto it (`os.path.join(d, 'screen.css')`), and the guard placed
+those names in the folder the program ran in, the checkout (#1151's reading). Reproduced in the
+guard's tests with four shapes: os.path.join, pathlib, a variable the shell fills in, and a program
+that also runs the switcher; a cd to the round's folder already passed.
 
 - **The session's scratchpad is known by Claude Code's own temp folder and the session's id.**
   Claude Code hands every session `<temp>/claude-<uid>/<project>/<session id>/scratchpad`, where
@@ -6809,12 +6921,12 @@ with a space in it and a sentence read alike there, so the sentence read as two 
 
 - **A one line literal is told from a sentence by its shape and its use** (mod-kit `code.ts`,
   `pathShaped` and `pathUses`). It is kept when it is only a path: no space in it, or from the root,
-  the home folder or `./` (a Bidspoke checkout's spaces are a folder's). Otherwise it is kept when the
-  program uses it as a path: passed to open, pathlib's classes, any function of os, os.path, shutil,
-  glob, io and the like (under any name an import gives them), a Path's joinpath, rename and the
-  rest, a Path's replace (never a str's), or pathlib's `/`; or it is the whole value of a name used
-  so. Anything else (an argument of print, of a str's replace or join, of the program's own
-  function) is a sentence, and blanked as a block spanning lines is.
+  the home folder or `./` (a work repository checkout's spaces are a folder's). Otherwise it is kept
+  when the program uses it as a path: passed to open, pathlib's classes, any function of os,
+  os.path, shutil, glob, io and the like (under any name an import gives them), a Path's joinpath,
+  rename and the rest, a Path's replace (never a str's), or pathlib's `/`; or it is the whole value
+  of a name used so. Anything else (an argument of print, of a str's replace or join, of the
+  program's own function) is a sentence, and blanked as a block spanning lines is.
 - **A name added onto a folder in a variable is that folder's** (design round guard `rules.ts`
   `addedOntoFolder`). Measuring the change found an Ovation program editing
   `W+"/docs/design/clients.html"` that had been held only because a sentence it puts into PRD.md
@@ -6940,18 +7052,18 @@ guard now works out from the code which parts of a mod's `.ts` hook files feed w
 
 - **A typed answer to "Is this design settled?" counts as Not yet** (Dan, 2026-10-19: "a typed
   response should always count as not settled"). A typed answer there is nearly always feedback on
-  the design ("not yet, there is too much dead space in the boxes", a Slate round that day), and
-  asking the same question again at once handed it back to him before the feedback was acted on. So
-  it does what choosing Not yet does: nothing is recorded and no toast is shown, and Claude is told
-  to take his words as the next round's feedback and to ask whether the design is settled only once
-  he has seen that round (rules.ts `settledTypedSaid`). Only choosing Settled ever settles; typing
-  the word settles nothing. A typed answer to the skip question is unchanged: it records nothing, is
-  said in mod-kit's one wording with a toast, and the same question is asked again, since a refused
-  edit waits on that answer and there is no round for words to feed.
+  the design ("not yet, there is too much dead space in the boxes", a work repository round that
+  day), and asking the same question again at once handed it back to him before the feedback was
+  acted on. So it does what choosing Not yet does: nothing is recorded and no toast is shown, and
+  Claude is told to take his words as the next round's feedback and to ask whether the design is
+  settled only once he has seen that round (rules.ts `settledTypedSaid`). Only choosing Settled ever
+  settles; typing the word settles nothing. A typed answer to the skip question is unchanged: it
+  records nothing, is said in mod-kit's one wording with a toast, and the same question is asked
+  again, since a refused edit waits on that answer and there is no round for words to feed.
 
 ### What #1524 changed, 2026-10-23
 
-On 2026-10-22 in Slate, committing the settled design for the Slack channel picker
+On 2026-10-22 in a work repository, committing the settled design for the Slack channel picker
 (`docs/design/slack-channel-picker.html`, written by `make-settled.py` after Dan answered Settled
 for #2438) on its follow up issue #4074 was held as a look change and needed his Skip them. The file
 is the design record itself and changes no screen. Dan, 2026-10-23, on #1524: "Let it through". His
@@ -9106,7 +9218,7 @@ first, with the merge command itself an ordinary one, and each was run with real
     measured for `merge`, `rebase` and `pull` as the value). Or the value is one of git's
     options that takes a word (`-C`, `-c`, `--namespace`, `--git-dir`), so the word after it is
     git's command and no move, where the reader as it was read on to a move behind it
-    (`git --attr-source -C /w/slate merge x`, which git answers "'/w/slate' is not a git
+    (`git --attr-source -C /w/repo merge x`, which git answers "'/w/repo' is not a git
     command"). Where a move stands at the word git takes for its command, each of these values
     is held (`git --attr-source merge merge x`, `git --attr-source -C merge x`).
   - 42 are held both ways for a different reason: the command is judged as the one git runs,
@@ -10163,6 +10275,10 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   seen at a create, 144 at a merge, 13 at a view, 638 while an agent worked), so one only viewed and
   left open holds the box too, the conservative side. GitHub is asked once per repository, as each
   account gh is logged in to; a repository it cannot be asked about holds the box, saying why.
+  The one exception (#5882) is a repository GitHub says it cannot find as every account gh lists,
+  each of them asked: its pull requests hold neither the box nor the close this session card, and
+  the box names them as not counted. An account that could not be asked, or a list of accounts that
+  could not be read or names none, still holds both, naming what was not asked.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
@@ -10211,11 +10327,15 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     made for prompts whose call would show the box behind the review; this prompt asks for no
     box, and is held all the same, which is the side that sends less. It is held, not spent: the
     close step is taken back, the reason says the session was not asked and why, and the session
-    can be asked once that review is on record as answered, but only before another turn begins.
-    Once another turn has begun the review is one of an earlier turn, which nothing on record can
-    answer: the session can then be asked only after Dan's next message, once that request has
-    its own box. The reason has words for each of the two (`review` and `review earlier` in
-    `carriedReason`), chosen by which one `leave` says held the prompt. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
+    can be asked once that review is on record as answered, before another turn begins.
+    Once another turn has begun the review is one of an earlier turn: the session can then be
+    asked once it is marked answered from a later turn while the record still holds it (#5039),
+    or after Dan's next message, once that request has its own box. The reason has words for
+    each of the two (`review` and `review earlier` in `carriedReason`), chosen by which one
+    `leave` says held the prompt. Since #5039 both name the same ways out ("once that review
+    is on record as answered, or after Dan's next message once that request has its own Goal
+    accomplished box").
+    Dan is not told the box is waiting, since it has been shown, and a prompt sent over
     a record that could not be read is said to him as one about carried steps. This case came
     with the merge of #3869 and was not put to Dan before it was built.
   - *Not pulled here:* a second way out for a prompt that asks for no box, so that an unanswered
@@ -12949,7 +13069,8 @@ that rule, 2026-12-07) makes the exception below.
     over it. The result tool refuses a result for it in those words (`result-refused`, why
     `newer-format`).
   - A result that reads under no format: the result tool records a new one over it. What the
-    store held goes to `errors.jsonl` first, whole, in the `replaced` field of an error line,
+    store held goes to `errors.jsonl` first as its shape alone, in the `shape` field of an error
+    line, with none of its text (#5579),
     and where that line is not written nothing is written over it. Before this the tool failed
     on such a result, so a hold for it would have had no end.
   - A read the store failed: the same merge is sent again.
@@ -12958,7 +13079,8 @@ that rule, 2026-12-07) makes the exception below.
     deleted files are then asked about under that pick, as for any branch claimed twice.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
     with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
-    claim over such a pass at its own key, its value whole in `errors.jsonl` first, and only
+    claim over such a pass at its own key, its shape in `errors.jsonl` first with none of its
+    text, and only
     once the claim stands removes any other pass of that branch that does not read, each kept
     the same way. A claim that fails has therefore taken nothing away, and the merge stays
     held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
@@ -12998,8 +13120,8 @@ that rule, 2026-12-07) makes the exception below.
   and his answer to a short or unjudged result is gone and is asked again where the new result
   is short or unjudged. What stays in the store: the question the old result had asked
   (`owed:`) until it is answered or swept. The record beside the old result (`resultAsked:`) is
-  removed as any new result removes it, and is not kept in `errors.jsonl`. The old result itself
-  is whole in `errors.jsonl`.
+  removed as any new result removes it, and is not kept in `errors.jsonl`. Of the old result
+  itself only the shape is kept there, so none of its text can be read back.
 - **A job known only by a record of claimed jobs that does not read, whose offer cannot be read
   either.** A result needs the kind of work and what it is for. They are taken from the record's
   own entry for the branch where that still says them in values of the lists, then from the live
@@ -13013,7 +13135,7 @@ that rule, 2026-12-07) makes the exception below.
   holds every merge of a branch of that name until the branch is claimed again; for work built
   under an exemption that means an offer, a pick and a claim. A record a newer guard wrote under
   the same format number (a new allowed value and no raised format) reads here as one of no
-  format, so it is held for and its way out writes over or removes it, its value kept in
+  format, so it is held for and its way out writes over or removes it, only its shape kept in
   `errors.jsonl`: a change this guard cannot read has to raise the format.
 
 ### What the guard did with a record it could not read, before #4600

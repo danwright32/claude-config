@@ -604,7 +604,7 @@ def _slack_labels_over(label, passed, labels):
     if total <= limit:
         return []
     return ["wording-length: the wording is %d characters with the labels of its buttons that act (%d of them, %d "
-            "characters); the limit is %d (list, code block and link not counted)"
+            "characters); the limit is %d (bullet sentences count; short list labels, code block and link do not)"
             % (total, len(labels), letters, limit)]
 
 
