@@ -59,7 +59,7 @@ ran /check-later, the session already started this skill, or a row was already w
 | Column | Key | What goes in it |
 |---|---|---|
 | Task | `name` | Short imperative naming the issues: `Check the first Salesforce canary (#2173)` |
-| Status | `people` | `Waiting` when written; the cold session moves it to `In progress`, then `Done`, or back to `Waiting` with a new Start Date when it needs another look (step 4, part 7) |
+| Status | `people` | `Waiting` when written; the cold session moves it to `In progress`, then `Done`, and whoever moves its Start Date sets it back to `Waiting` (step 4, part 7) |
 | Description | `Col07QBFU85SB` | The one line prompt (step 4) |
 | Start Date | `Col0CAWEL5RFH` | `YYYY-MM-DD` |
 | Project | `Col0CBFHLQX44` | A select: read its options, never assume them |
@@ -177,8 +177,8 @@ step for it (step 8).
 Read every row (follow `next_cursor`). A row whose Task or Description names the same issue is a
 match. Where the draft says something the row does not, update that row, and keep the row's old text for
 step 9. Where the draft adds nothing, leave the row. Where the two are different checks on one issue,
-add a second row. An update that changes Start Date also sets Reminder Saved to false, because the
-reminder Dan set is for the old date.
+add a second row. An update that changes Start Date moves the row as step 4, part 7 says, so it also
+sets Status to `Waiting` and Reminder Saved to false, whatever the row held before.
 
 ### 6. Decide each draft
 
@@ -233,6 +233,6 @@ them changed or taken off the list.
 | A 300 word Description | At most 600 characters; the facts go in a comment on the issue it names |
 | Moving a Sunday evening end to Monday 9:00 AM | Keep the exact ET time the wait ends |
 | A prompt that leans on this session ("as discussed") | Name every fact, id and time the cold session needs |
-| A Description that ends at the report, so the row stays `Waiting` after the work is done | Part 7: the cold session sets `In progress` as it reports, then `Done` at once when it proposed no follow on, or once every approved one is finished |
+| A Description that ends at the report, so the row stays `Waiting` after the work is done | Part 7: the cold session sets `In progress` as it reports, then `Done` at once when it needs no other look and proposed no follow on, or once every approved one is finished |
 | Asking Dan which finished rows to mark Done | Part 7: set it with no picker; a row that needs another look gets a new Start Date instead |
 | Naming the row for the cold session by its Task | Its record id, written in after the add and read back |
