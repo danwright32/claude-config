@@ -560,6 +560,57 @@ judge claude-temp "$CT/$U4"
 check "claude temp judge: a folder find could not wholly read is unmeasured" "$(has "$JUDGED" "unmeasured: part of it could not be read")"
 chmod 700 "$CT/$U4/locked"
 
+fresh
+CTR="$(cd -P "$DC_TMPDIR" && pwd -P)/claude-$uid"
+TRS="$H/.claude/projects/-Users-x-Apps-proj"
+U5=55555555-5555-4555-8555-555555555555; U6=66666666-6666-4666-8666-666666666666; U7=77777777-7777-4777-8777-777777777777
+mkdir -p "$TRS" "$H/.claude/sessions" "$CTR/-Users-x-Apps-proj/$U5/scratchpad"
+env_row() { printf '{"parentUuid":null,"attachment":{"type":"environment","snapshot":{"workingDirectory":"/x","scratchpadDirectory":"%s"}},"type":"attachment","sessionId":"%s"}\n' "$2" "$1"; }
+shared_folder() { mkdir -p "$CTR/s/$1/scratchpad"; printf 'x\n' > "$CTR/s/$1/scratchpad/f"; old "$CTR/s/$1"; }
+for n in 100000000001 100000000002 100000000003 100000000004 100000000005 100000000006; do shared_folder "$n"; done
+touch "$CTR/s/100000000006/scratchpad/f"
+old "$CTR/-Users-x-Apps-proj/$U5"
+{ env_row "$U5" "$CTR/s/100000000001/scratchpad"; env_row "$U5" "$CTR/s/100000000005/scratchpad"; env_row "$U5" "$CTR/s/100000000006/scratchpad"; } > "$TRS/$U5.jsonl"
+{ env_row "$U6" "$CTR/s/100000000002/scratchpad"; env_row "$U6" "$CTR/s/100000000005/scratchpad"; } > "$TRS/$U6.jsonl"
+{ env_row "$U5" "$CTR/s/100000000004/scratchpad"
+  printf '{"type":"user","message":{"content":"{\\"attachment\\":{\\"type\\":\\"environment\\",\\"snapshot\\":{\\"scratchpadDirectory\\":\\"%s\\"}}}"},"sessionId":"%s"}\n' "$CTR/s/100000000003/scratchpad" "$U7"
+} > "$TRS/$U7.jsonl"
+printf '{"pid":1,"sessionId":"%s","cwd":"/x"}\n' "$U6" > "$H/.claude/sessions/1.json"
+run_scan --only claude-temp
+check "claude temp, s folders: one an ended session's transcript names, unused for 30 days, is offerable" "$(eq "$(state_of "$CTR/s/100000000001")" offerable)"
+check "claude temp, s folders: by deleting it" "$(eq "$(method_of "$CTR/s/100000000001")" delete)"
+check "claude temp, s folders: a folder of the older shape beside them is still offerable" "$(eq "$(state_of "$CTR/-Users-x-Apps-proj/$U5")" offerable)"
+check "claude temp, s folders: a live session's is not offerable, however old" "$(has "$(state_of "$CTR/s/100000000002")" "not offerable: a live session ($U6)")"
+check "claude temp, s folders: one no transcript names is not offerable, however old, and says why" "$(has "$(state_of "$CTR/s/100000000003")" "not offerable: no session's transcript names it")"
+check "claude temp, s folders: a row under another session's id ties nothing" "$(has "$(state_of "$CTR/s/100000000004")" "not offerable: no session's transcript names it")"
+check "claude temp, s folders: one an ended and a live session both name is the live one's" "$(has "$(state_of "$CTR/s/100000000005")" "not offerable: a live session ($U6)")"
+check "claude temp, s folders: one changed today is not offerable, though its session ended" "$(has "$(state_of "$CTR/s/100000000006")" "not offerable: changed within 30 days")"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp judge, s folders: an ended session's is offerable" "$(eq "$JUDGED" offerable)"
+judge claude-temp "$CTR/s/100000000002"
+check "claude temp judge, s folders: a live session's is not" "$(has "$JUDGED" "not offerable: a live session ($U6)")"
+judge claude-temp "$CTR/s/100000000003"
+check "claude temp judge, s folders: one nothing names is not" "$(has "$JUDGED" "not offerable: no session's transcript names it")"
+judge claude-temp "$CTR/s"
+check "claude temp judge, s folders: the s folder itself is not" "$(has "$JUDGED" "not offerable: it is not a Claude Code session folder")"
+floor_checks claude-temp "$CTR/s/100000000001" "$CTR/s/100000000001/scratchpad/f" folder
+mkdir -p "$DC_TMPDIR/elsewhere/scratchpad"; printf 'x\n' > "$DC_TMPDIR/elsewhere/scratchpad/f"; old "$DC_TMPDIR/elsewhere"
+ln -s "$DC_TMPDIR/elsewhere" "$CTR/s/100000000007"
+mkdir -p "$CTR/s/100000000008"; ln -s "$DC_TMPDIR/elsewhere/scratchpad" "$CTR/s/100000000008/scratchpad"; touch -t "$OLD" "$CTR/s/100000000008"
+{ env_row "$U5" "$CTR/s/100000000007/scratchpad"; env_row "$U5" "$CTR/s/100000000008/scratchpad"; } >> "$TRS/$U5.jsonl"
+judge claude-temp "$CTR/s/100000000007"
+check "claude temp judge, s folders: a link is not, whatever names it" "$(has "$JUDGED" "not offerable: ")"
+judge claude-temp "$CTR/s/100000000008"
+check "claude temp judge, s folders: nor is one whose scratchpad is a link" "$(has "$JUDGED" "not offerable: it is not a scratchpad folder of this user's reached without a link")"
+chmod 000 "$TRS/$U7.jsonl"
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp judge, s folders: with a transcript that cannot be read, whose it is is unmeasured" "$(has "$JUDGED" "unmeasured: the session transcripts could not all be read")"
+chmod 600 "$TRS/$U7.jsonl"
+rm -f "$H/.claude/sessions/1.json"
+dc_stub ps 'echo "/usr/local/bin/claude"'
+judge claude-temp "$CTR/s/100000000001"
+check "claude temp judge, s folders: an empty session map while Claude Code runs is unmeasured" "$(has "$JUDGED" "unmeasured: the session map")"
+
 # ================================================================================================
 # Worktrees: clean, pushed and merged only, by gh; a gh failure is unmeasured, never merged
 # ================================================================================================

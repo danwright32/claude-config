@@ -16996,6 +16996,19 @@ worktrees whose repository is gone, transcripts, the kinds below for what Claude
 behind, runaway logs, forgotten tools and large personal files. Each module answers `scan` and
 `judge <target>`, and `disk-remove.sh` runs the same judge again just before removing anything.
 
+Claude Code keeps a session's temp files at `/private/tmp/claude-<uid>/<project>/<session id>`, and
+since 2.1.335 often puts its scratchpad at `s/<12 digits>/scratchpad` beside those, a path naming no
+session (#5890). `claude-temp.sh` offers a folder of either shape once its session is in no
+`~/.claude/sessions/*.json` and nothing in it was changed or opened in 30 days. Whose an `s` folder
+is comes from the session's own transcript, whose `environment` rows name the scratchpad
+(`attachment.snapshot.scratchpadDirectory`). So one that no transcript names is shown and never
+offered, however old, and one any live session's transcript names is kept. The whole kind is
+unmeasured when the session list cannot be read, or is empty while Claude Code runs; an `s` folder
+is when a transcript could not be read. Transcripts are read only once an `s` folder has passed the
+30 day rule: 8.6 GB of them took 94 seconds on the personal MacBook on 2026-12-28. Claude Code
+deletes a transcript about 30 days after its last write, and from then on its `s` folder waits for
+the next restart, which empties `/private/tmp`.
+
 What a session leaves on disk, measured on the personal MacBook on 2026-11-18 (claude-config#3235),
 has a kind each. Offered, past each kind's own rule and the 30 day floor below: tool output beside
 transcripts (`transcript-extras.sh`: a session's `tool-results` folder once its transcript is gone
@@ -18069,7 +18082,11 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   deletes its contents after `cleanupPeriodDays`. `hooks/lib/session_notes.py` decides the folder
   for every caller; `hooks/session-notes-folder.sh` (SessionStart) makes it and tells the session,
   pointing at a `handoff.md` already there and copying one still in the scratchpad in once, never
-  over a note already in the folder. Agents dispatched by the session get their working folders
+  over a note already in the folder. The scratchpad is the one the session's own transcript names
+  (its `environment` rows), newest first, and the path built from the project and session id only
+  where the transcript names none (#5890). A folder outside this user's Claude Code temp folder,
+  reached through a link, owned by somebody else or named for another session is never copied from,
+  and the session and Dan are told at session start. Agents dispatched by the session get their working folders
   under it, and `scratchpad-subagent-gate.sh` refuses a subagent's write into its root as it does
   the scratchpad's. It is said once per band of the line (330K, 660K, ... of work) and again after a
   compaction brings the session back under it, never on every call.
