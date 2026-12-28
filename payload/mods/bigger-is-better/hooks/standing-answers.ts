@@ -47,7 +47,11 @@ const OUTSIDE_SLACK = [
 
 const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : [])
 
-const wordingUnseen = (offer: AnyOffer): boolean => offer.whatItIsFor === 'alert or automated message' && textsIn(offer).some(text => OUTSIDE_SLACK.some(way => way.test(text)))
+const wordingUnseen = (offer: AnyOffer): boolean => {
+  if (offer.whatItIsFor !== 'alert or automated message') return false
+  const texts = textsIn(offer)
+  return !texts.some(text => /\bslack\b/i.test(text)) || texts.some(text => OUTSIDE_SLACK.some(way => way.test(text)))
+}
 
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
   if (offer.kindOfWork === 'visual design' || wordingUnseen(offer)) return undefined

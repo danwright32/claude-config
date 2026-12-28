@@ -14089,11 +14089,12 @@ it when it would have asked:
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
-nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is
-neither a visual design nor a message whose offer says it goes to customers or by any way but Slack,
-and nothing in it says it cannot be undone. The line Dan is shown names what both versions take away. A Slack alert is settled like any other job since 2026-12-27 (#5884),
-because Dan sees its wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
-asked of him.
+nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is not
+a visual design, and nothing in it says it cannot be undone. An alert or automated message also has to
+name Slack in its offer, and to mention no customer it goes to and no other way of sending that
+`standing-answers.ts` lists. The line Dan is shown names what both versions take away. A Slack alert
+has been settled since 2026-12-27 (#5884), because Dan sees its wording before it merges. Where Dan
+wants the other version, the offer sent again with `replaces` is asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
 the weekly review counts it apart from his own picks. The session lists each under "Decided for you" in

@@ -15,7 +15,7 @@ const PLAIN = [
   ['bigger.removes', []],
   ['bigger.recurringCost', 'none'],
 ].reduce((o, [path, value]) => withPath(o, path as string, value), TWO as Record<string, unknown>)
-const ALERT = withPath(PLAIN, 'whatItIsFor', 'alert or automated message')
+const ALERT = { ...PLAIN, whatItIsFor: 'alert or automated message', subject: 'the Slack alert for a failed job' }
 const both = (asked: string[], bigger: string[]) => withPath(withPath(PLAIN, 'asked.removes', asked), 'bigger.removes', bigger)
 type Kept = { state: string; picked?: Record<string, unknown> }
 
@@ -58,10 +58,10 @@ test('an offer of no bigger version is settled too, and nothing says he agreed t
 for (const [what, input] of [
   ['both versions take the same things away', both(['The hourly line', 'The daily total'], ['The hourly line', 'The daily total'])],
   ['both take the same things away, listed in another order and case', both(['The hourly line', 'The daily total'], ['the daily total.', 'The hourly line'])],
-  ['the job is an alert', ALERT],
+  ['the job is a Slack alert', ALERT],
   ['the job is an alert and the offer speaks of the text it shows', withPath(ALERT, 'bigger.what', 'Shorten the text the alert shows, and name the page the reader opens.')],
   ['the job is an alert about customers that is sent to nobody outside', withPath(ALERT, 'bigger.what', 'Post the count of customers whose call failed.')],
-  ['the job is a Slack alert and both take the same things away', { ...both(['The hourly line'], ['The hourly line']), whatItIsFor: 'alert or automated message', subject: 'the Slack alert for a failed job' }],
+  ['the job is a Slack alert and both take the same things away', { ...ALERT, ...both(['The hourly line'], ['The hourly line']), whatItIsFor: ALERT.whatItIsFor, subject: ALERT.subject }],
 ] as const)
   test(`the recommended version is taken and Dan is not asked where ${what}`, KIT, async ($, on) => {
     const w = await opened($, on)
@@ -205,7 +205,9 @@ for (const [what, input] of [
   ['is an alert posted to Teams', withPath(ALERT, 'bigger.what', 'Post to Microsoft Teams when the nightly job fails.')],
   ['is an automated message to a customer, with no channel named', withPath(ALERT, 'bigger.what', 'Send an automated message to the customer when the job fails.')],
   ['is a reminder that tells customers something', withPath(ALERT, 'bigger.what', 'Remind each customer the day before.')],
-  ['is an alert whose subject says it is an SMS', withPath(ALERT, 'subject', 'the SMS reminder')],
+  ['is an alert whose subject says it is an SMS', withPath(ALERT, 'subject', 'the SMS and Slack reminder')],
+  ['is an alert that never says where it is sent', withPath(ALERT, 'subject', 'the alert for a failed job')],
+  ['is an alert sent some way no list names', { ...withPath(ALERT, 'bigger.what', 'Call the on-call person when the nightly job fails.'), subject: 'the alert for a failed job' }],
   ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
   ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],
   ['takes something away and has no bigger version', withPath(NONE, 'asked.removes', ['The hourly line'])],

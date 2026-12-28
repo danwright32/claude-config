@@ -96,7 +96,7 @@ export const OFFER_SCHEMA = {
   type: 'object',
   properties: {
     kindOfWork: { type: 'string', enum: [...KINDS_OF_WORK], description: 'The kind of work this job is.' },
-    whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for.' },
+    whatItIsFor: { type: 'string', enum: [...WHAT_IT_IS_FOR], description: 'What the work is for. For an alert or automated message, say in the what of each version where it is sent and to whom, naming Slack where it is posted there: one that does not name Slack is always asked about.' },
     replaces: words(
       'Only where this is a job offered again: the id of the earlier offer of this session whose bigger version Dan picked and under which nothing was claimed or dispatched. It is kept beside the offer, never in it, and an id that names no such pick is refused.',
     ),
@@ -154,7 +154,7 @@ export const OFFER_DESCRIPTION =
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor a message sent to customers or by any way but Slack), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
+  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor an alert or automated message, unless its offer names Slack and no customer or other way it is sent), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
   'Everywhere else only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again. ' +
   'Where the job was offered before in this session, Dan picked its bigger version and nothing was built under that pick, say so with replaces: once he answers this offer, that earlier pick no longer counts as one still to be built. Where he wants the version his standing answer did not take, send the offer again with replaces naming it, whichever version was taken.'
 
