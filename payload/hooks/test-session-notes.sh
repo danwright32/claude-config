@@ -136,6 +136,168 @@ check "6 registered on SessionStart" "hooks/session-notes-folder.sh" "$reg"
 check "6 the status bar's compact tool names the same root" ".claude/state/session-notes" "$(cat "$DIR/../mods/status-bar/hooks/register.ts")"
 check "6 the context line notice uses this library" "session_notes" "$(cat "$DIR/lib/context_size.py")"
 
+mkdir -p "$WORK/projects/$KEY"
+ROOT_REAL="$(cd -P "$WORK/tmp" && pwd -P)/claude-$UID_NOW"
+row(){ python3 -c '
+import json, sys
+kind, session, folder = sys.argv[1:4]
+snapshot = {"workingDirectory": "/opt/work", "scratchpadDirectory": folder}
+if kind == "environment":
+    d = {"attachment": {"type": "environment", "snapshot": snapshot}, "type": "attachment", "sessionId": session}
+else:
+    d = {"type": "user", "message": {"content": json.dumps({"attachment": {"type": "environment", "snapshot": snapshot}})}, "sessionId": session}
+print(json.dumps(d, separators=(",", ":")))' "$1" "$2" "$3"; }
+new_session(){ SID="0a1b2c3d-1111-2222-3333-$1"; TR="$WORK/projects/$KEY/$SID.jsonl"; NOTE="$CLAUDE_HOME/state/session-notes/$KEY/$SID/handoff.md"; BUILT="$ROOT_REAL/$KEY/$SID/scratchpad"; : > "$TR"; }
+note_in(){ mkdir -p "$1"; printf '%s\n' "$2" > "$1/handoff.md"; }
+resume(){ OUT="$(fire "$SID" "$TR" "$CWD" resume)"; CTX="$(field "$OUT" additionalContext)"; SYS="$(field "$OUT" system)"; }
+
+new_session 000000000701
+NEW="$ROOT_REAL/s/123456789701/scratchpad"
+note_in "$NEW" "From the folder the session names."
+note_in "$BUILT" "From the built path."
+row environment "$SID" "$NEW" >> "$TR"
+printf '{"type":"assistant","sessionId":"%s"}\n' "$SID" >> "$TR"
+resume
+check_eq "7 a note is carried from the folder the session's transcript names" "From the folder the session names." "$(cat "$NOTE" 2>/dev/null)"
+check "7 and the session is told which folder" "$NEW/handoff.md" "$CTX"
+check_eq "7 the scratchpad's copy stays where it was" "From the folder the session names." "$(cat "$NEW/handoff.md")"
+check_eq "7 nothing about it is put in front of Dan" "" "$SYS"
+
+new_session 000000000702
+note_in "$BUILT" "From the older shape."
+row environment "$SID" "$BUILT" >> "$TR"
+resume
+check_eq "7 a folder of the older shape that the transcript names is carried from too" "From the older shape." "$(cat "$NOTE" 2>/dev/null)"
+
+new_session 000000000703
+NEW="$ROOT_REAL/s/123456789703/scratchpad"; mkdir -p "$NEW"
+note_in "$BUILT" "From the built path."
+row environment "$SID" "$NEW" >> "$TR"
+resume
+check_eq "7 a built path the session does not name is never read" "" "$(cat "$NOTE" 2>/dev/null)"
+
+new_session 000000000704
+NEW="$ROOT_REAL/s/123456789704/scratchpad"; mkdir -p "$NEW"
+note_in "$BUILT" "From before the folder changed."
+row environment "$SID" "$BUILT" >> "$TR"
+row environment "$SID" "$NEW" >> "$TR"
+resume
+check_eq "7 a session given a second folder still has the note from its first" "From before the folder changed." "$(cat "$NOTE" 2>/dev/null)"
+
+new_session 000000000705
+NEW="$ROOT_REAL/s/123456789705/scratchpad"
+note_in "$NEW" "Somebody else's."
+row environment "0a1b2c3d-1111-2222-3333-000000000799" "$NEW" >> "$TR"
+row user "$SID" "$NEW" >> "$TR"
+resume
+check_eq "7 a row of another session, or a row only quoted in a message, names nothing" "" "$(cat "$NOTE" 2>/dev/null)"
+
+new_session 000000000706
+OTHER="$ROOT_REAL/$KEY/0a1b2c3d-1111-2222-3333-000000000799/scratchpad"
+note_in "$OTHER" "Another session's."
+row environment "$SID" "$OTHER" >> "$TR"
+resume
+check_eq "7 a folder named for another session is never carried from" "" "$(cat "$NOTE" 2>/dev/null)"
+check "7 and that is said" "named for another session" "$SYS"
+
+new_session 000000000707
+note_in "$WORK/elsewhere/scratchpad" "Outside."
+row environment "$SID" "$WORK/elsewhere/scratchpad" >> "$TR"
+resume
+check_eq "7 a folder outside Claude Code's temp folder is never carried from" "" "$(cat "$NOTE" 2>/dev/null)"
+check "7 and that is said too" "outside" "$SYS"
+row environment "$SID" "$ROOT_REAL/s/../../../elsewhere/scratchpad" > "$TR"
+resume
+check_eq "7 nor is one that climbs out of it" "" "$(cat "$NOTE" 2>/dev/null)"
+
+new_session 000000000708
+mkdir -p "$ROOT_REAL/s/123456789708"
+ln -s "$WORK/elsewhere/scratchpad" "$ROOT_REAL/s/123456789708/scratchpad"
+row environment "$SID" "$ROOT_REAL/s/123456789708/scratchpad" >> "$TR"
+resume
+check_eq "7 a folder that is a link is never carried from" "" "$(cat "$NOTE" 2>/dev/null)"
+check "7 and the link is said" "link" "$SYS"
+
+new_session 000000000709
+row environment "$SID" "$ROOT_REAL/s/123456789709/scratchpad" >> "$TR"
+resume
+check_eq "7 a folder a restart emptied is ordinary, so nothing is said to Dan" "" "$SYS"
+
+new_session 000000000711
+NEW="$ROOT_REAL/s/123456789711/scratchpad"; mkdir -p "$NEW"
+ln -s "$WORK/elsewhere/scratchpad/handoff.md" "$NEW/handoff.md"
+row environment "$SID" "$NEW" >> "$TR"
+resume
+check_eq "8 a note that is itself a link is never copied in" "" "$(cat "$NOTE" 2>/dev/null)"
+check "8 and that is said" "$NEW/handoff.md is a link" "$SYS"
+rm "$NEW/handoff.md"; mkdir "$NEW/handoff.md"
+resume
+check "8 a note that is not a regular file is said too" "$NEW/handoff.md is not a regular file" "$SYS"
+
+new_session 000000000712
+mkdir -p "$ROOT_REAL/s/123456789712"
+ln -s "$WORK/elsewhere/scratchpad" "$ROOT_REAL/s/123456789712/scratchpad"
+note_in "$BUILT" "The older note."
+row environment "$SID" "$BUILT" >> "$TR"
+row environment "$SID" "$ROOT_REAL/s/123456789712/scratchpad" >> "$TR"
+resume
+check_eq "8 with a newer folder refused, the older one's note is still carried" "The older note." "$(cat "$NOTE" 2>/dev/null)"
+check "8 and the session hears the newer one was refused" "s/123456789712/scratchpad is reached through a link" "$CTX"
+check "8 and which note it got" "copied there from the scratchpad ($BUILT/handoff.md)" "$CTX"
+check "8 Dan hears the refusal" "s/123456789712/scratchpad is reached through a link" "$SYS"
+check "8 and which note was copied in" "$BUILT/handoff.md" "$SYS"
+
+new_session 000000000713
+mkdir -p "$WORK/moved/scratchpad"
+row environment "$SID" "$WORK/moved/scratchpad" >> "$TR"
+row environment "$SID" "$ROOT_REAL/$KEY/0a1b2c3d-1111-2222-3333-000000000798/scratchpad" >> "$TR"
+resume
+check_eq "8 a refused folder holding no handoff.md is not put in front of Dan" "" "$SYS"
+
+owner="$(python3 - "$DIR/lib" "$ROOT_REAL/s/123456789701/scratchpad/handoff.md" 2>&1 <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import session_notes
+target, real = sys.argv[2], os.lstat
+class Theirs:
+    def __init__(self, st):
+        self.st_mode, self.st_uid = st.st_mode, st.st_uid + 1
+print("own:", session_notes.note_fault(target))
+os.lstat = lambda p, **k: Theirs(real(p, **k)) if p == target else real(p, **k)
+print("theirs:", session_notes.note_fault(target))
+PY
+)"
+check "8 this user's own note passes the check" "own: None" "$owner"
+check "8 a note another user owns does not" "theirs: not this user's" "$owner"
+
+owner="$(python3 - "$DIR/lib" "$ROOT_REAL/s/123456789701/scratchpad" 2>&1 <<'PY'
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import session_notes
+target, real = sys.argv[2], os.lstat
+class Theirs:
+    def __init__(self, st):
+        self.st_mode, self.st_uid = st.st_mode, st.st_uid + 1
+print("own:", session_notes.folder_fault(target, "none"))
+os.lstat = lambda p, **k: Theirs(real(p, **k)) if p == target else real(p, **k)
+print("theirs:", session_notes.folder_fault(target, "none"))
+PY
+)"
+check "7 a real folder of this user's passes the check" "own: None" "$owner"
+check "7 a folder another user owns does not" "theirs: not this user's" "$owner"
+
+if [ "$(id -u)" != 0 ]; then
+  new_session 000000000710
+  row environment "$SID" "$ROOT_REAL/s/123456789701/scratchpad" >> "$TR"; chmod 000 "$TR"
+  resume
+  check "7 a transcript that cannot be read is said, never taken as naming nothing" "transcript could not be read" "$SYS"
+  chmod 600 "$TR"
+else
+  echo "SUITE-PART-UNMEASURED a transcript that cannot be read: running as root, which ignores file permissions"
+fi
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
