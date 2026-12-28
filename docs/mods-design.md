@@ -2384,8 +2384,8 @@ are posted on the issue as dated decisions.
   nowhere to post an answer and is left to the morning report.
 - At `/sleep`, under the same `preparing` marker and in the same 10 minute round as phase 7's
   repository questions, after them: every `notes/*.jsonl` is read, the questions about a worker's
-  repository kept, one already answered dropped (`state/sleep/answered/<key>.json`, one per
-  repository, issue and words), and each issue read once with `gh issue view` under any logged in
+  repository kept, one Dan has already answered dropped (`answersReader`, #5399, below) and named in
+  the night summary with his answer, and each issue read once with `gh issue view` under any logged in
   account (a closed one drops its questions; one that cannot be read is still asked about, ranked
   last). The same words on two nights or two issues are one question.
 - Order: a question more issues wait on first; then the one whose issue has the fewest questions
@@ -2751,21 +2751,56 @@ filing itself and says which it left (#5715).
   below) and the rest settled on the session's recommendation and told to him (#5715), and an
   unanswered picker kept for the next time Dan writes there. Since #1286 (Dan, 2026-10-17: "I'm in a Slate session getting asked
   about Bidspoke's overnight issues when I turn sleep off") each session takes up only its
-  own repository's proposed issues, which it files, and the questions of closed sessions there, keyed by `repoKey` (owner/name
-  in lower case; a question's `repo`, else its folder's repository); the session that ended sleep,
-  by a wake or its noon end, also offers the lessons (`_lessons`) and takes up what names no repository
-  (`_unattributed`), filing its issues and taking up its questions, asking only those that need him. Each key is claimed for the night by linking a file at
+  own repository's proposed issues, which it files, keyed by `repoKey` (owner/name in lower case);
+  the session that ended sleep, by a wake or its noon end, also offers the lessons (`_lessons`) and
+  files the issues that name no repository (`_unattributed`). Each key is claimed for the night by linking a file at
   `~/.claude/state/sleep/offered/<generation>/<key>` (`claimOffer`), so of two sessions exactly one
   takes it up, and a session's own earlier claim is still its own when its morning is asked again; a
   claim that cannot be written takes up nothing and is logged. A repository with no session open when
   the night ends keeps its proposals: a session started there reads, once while awake, the notes of
   the last 14 days' nights (by the time in their generation) and takes up its repository's
-  unclaimed issues, which it files, and the questions of closed sessions there, in a turn of its own (`offerBacklog`). It takes
+  unclaimed issues, which it files, and its unclaimed rows (#4931, below), in a turn of its own (`offerBacklog`). It takes
   only a fresh claim, so it never repeats what this session's own morning offered. The session that
   ended sleep says nothing was proposed only where nothing was, never where another session holds
   the claim. A session with nothing of
   its own starts no turn; notes that cannot be read are said, sending it to the report. The wake
   reply says how many other sessions are open and which workers closed since (`othersSaid`).
+- Each session is asked only about its own repository (#4931; Dan, 2026-12-11: "Don't worry about
+  other repos. And file an issue so that all repos only ask about their own items"). Every row of the
+  night says which repository it is about: a question by its `repo` or its folder (a worktree counts
+  as its repository), and every row of `needs.json` by its `repo`, null where it is about none.
+  `handsOver` in `hooks/nightrows.ts` gives each question, Needs a look row and Parked and failed row
+  to one session: the one that noted it, where that is open in the row's repository; else a session
+  open there; else the session that ended sleep. A row about no repository goes to the session that
+  noted it while that is open, else to the one that ended sleep. A session that cannot ask Dan, or a
+  window that only shows another, is no session there. `rowTaker` claims each group (repository and
+  noting session) by a file beside the proposals' claims, so of two sessions one asks it, and `_rows`
+  there says the night was shared out this way. The session that ended sleep is told how many rows went
+  where (`leftToOthersSaid`), since it reads the whole report. Rows nobody claimed, because the session
+  they were left to closed first, are taken by the next session started in that repository; a row about
+  no repository only once the night is a day old, so a session at its first minute never takes it from
+  the one that ended sleep. With the open sessions unread, each session asks what it noted.
+- A question Dan answered is not asked again (#5399). On 2026-12-18 he answered two questions in one
+  session's morning picker, and an hour later another session was handed the same two. One reader,
+  `answersReader` in `hooks/answered.ts`, says whether he has answered: the before bed round uses it,
+  `stillOpen` uses it at wake and for an earlier night, and `answeredBeforeAsking` uses it as a picker
+  of 3.n questions is about to open. It reads every saved answer (`state/sleep/answered/`), then the
+  decision comments and the ticked Open questions of the issues the question names, each issue read
+  once however many questions name it.
+  - It matches by the issue and the words, never by a number a session gave. `questionKey` leaves out
+    the issue in front, the choices after, case, spacing, markup, quote marks and closing punctuation;
+    one other word is another question. Measured on 349 different night questions and 214 saved
+    answers: no two questions differed only by what is left out, so nothing looser was needed, and a
+    looser match could drop a real question, which is worse than asking twice. An answer saved with no
+    issue settles a question that names one, or the other way round, only where it was given after the
+    question was noted.
+  - Only Dan's own answer counts. A comment is text anybody may write on a public repository, so one in
+    the decision form counts where GitHub says the viewer wrote it, that its author owns the repository,
+    or that its author is an account `gh` is signed in to on this Mac (`isDans`). Being a member or a
+    collaborator is not enough. A ticked question counts where such an account wrote the issue. An answer
+    a session settled for him is never taken for his.
+  - What it drops is named in one line with his answer (11.n, or the night summary). A read that fails
+    never drops a question: it is asked, saying which check could not be made.
 - Everything the report says needs Dan reaches him (#1665; Dan, 2026-10-24: "shouldn't you
   automatically be checking the sleep report for anything that you need to bring to me?"). On
   2026-10-24 the report's Needs a look (two milestones touched, LESSONS.md changed), its Parked and
@@ -2775,10 +2810,10 @@ filing itself and says which it left (#5715).
   sections' rows beside the notes, `notes/<generation>.needs.json`, from the same build, each Parked
   and failed row with its note's `by`, `repo` and `cwd`, and `final` true only from the wake render
   (`needsIn` in `hooks/wake.ts` reads it; nothing in the mod derives a row of its own). The session
-  that ended the night hands over Needs a look (7.n), read after its wake render, and says so when
-  that render did not finish; each session hands over its own Parked and failed rows (8.n), and one
-  that names no session or whose session has closed is handed over by the session that ended sleep,
-  whatever its repository, so a repository with no session open never keeps it from Dan. Each
+  that ended the night reads Needs a look (7.n) after its wake render, and says so when that render
+  did not finish. Since #4931 those rows and the Parked and failed ones (8.n) each go to one session
+  of their own repository, or to the one that ended sleep (above), so a repository with no session
+  open never keeps one from Dan. Each
   action the ban list refuses at the call (#834) is kept in the session's held list as `banned` and
   taken up at its morning (9.n), the refusal telling Claude it is kept; a Bash call with no
   command keeps nothing. Every row and action is in the one data block. Those that need him are rows of
@@ -2832,13 +2867,19 @@ filing itself and says which it left (#5715).
   An answer moves the pickers on only where the one answered is still the one kept, so a set built
   while a dialog was open is not lost.
   What the morning's rows rest on is kept in the session's state too (`morningRows`, written whole by
-  `keepRows` in `morningwire.ts` after every change and read once by a copy of the mod with fresh memory):
+  `writeRows` in `morningwire.ts` after every change and read once, by `readRows`, by a copy of the mod
+  with fresh memory):
   the rows the wake prompt numbered, which were put to him, the morning each picker was built for, the
   night questions that are his, the number each night question was given, the rows a session settled
   whose record failed, and what he ticked that the session was told to do later. On 2026-12-27 the
   installed mod was replaced between the wake prompt and the tool call, the rows were in memory only,
   and the tool answered that there was no morning (#5123). A reload now loses none of it; where that
-  state cannot be read the tool says so and that the rows are still owed. What he ticked while pickers
+  state cannot be read the tool says so and that the rows are still owed. Unread is never taken for
+  none (#5873): `changeRows` keeps a change in memory and writes nothing until a read succeeds, then
+  replays it over what was stored, and numbers given meanwhile start at 3.501 so none repeats a stored
+  one. An answer whose number matches no question is said on screen with his words. A picker that comes
+  back as a failed call leaves its rows waiting and hands over what he ticked before it. Which questions
+  only he can answer (`facts`) goes on to the next morning with the question. What he ticked while pickers
   were left is handed to the session to do as soon as a later picker comes back unanswered or the tool
   is called with nothing, and is said again with the last picker, so a tick never waits on a question
   he has not answered. A row of an earlier morning whose answer could not be posted stays in the

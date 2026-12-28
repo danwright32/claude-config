@@ -23291,7 +23291,8 @@ is as many as the dialog can offer beside going to sleep, is not asked: it is le
 saying why, and its issue is not worked that night. An item that records a decision ("Decided by
 ..." or "Decided: ...", opening the line or a sentence after its question) is not asked either: it
 is checked off as it is written and the night summary says so, and so is an item your dated
-decision comment on the issue already answers. An item that says there are no open questions
+decision comment on the issue already answers. A question you have answered anywhere before, in any
+session, is not asked again, only named with your answer (claude-config#5399, below). An item that says there are no open questions
 ("None", "None yet.", "N/A", "No open questions") asks nothing and holds nothing back.
 `require-issue-fields.sh` refuses a new issue whose open item is a statement or a decision, and
 says what to write instead. A question noted on an earlier night with no answers or no question is
@@ -23306,6 +23307,16 @@ and is taken up in the morning, asked only where it needs you (#5715). A questio
 only named with when you skipped it; your next `/sleep` asks it again (claude-config#4377). An
 answer you give in a morning picker is posted on its issue and checked off there, as a bedtime
 answer is.
+
+**A question you answered is not asked again** (claude-config#5399). Before bed, when you wake, and
+again as a morning picker is about to open, the mod looks for your answer in the answers every
+session on this Mac saved, then in the dated decision comments and the ticked Open questions of the
+issue the question is about. The question must be on the same issue in the same words. Capital
+letters, spacing, markup and end punctuation make no difference; one other word does, since a
+question lost is worse than one asked twice. A question it finds answered is named in one line with
+your answer. A decision comment, and a tick, counts only from the account that owns the repository
+or one `gh` is signed in to on this Mac, because anybody may write a comment on a public
+repository. If GitHub cannot be read, the question is asked and says the check could not be made.
 `/sleep` refuses when the Mac is on battery, so plug it in first; the refusal also comes up as a
 notification, so you see it even when the session it answered in is not in front. If the charger is
 pulled during the night you get one notification saying so, and one more when it is plugged back in. It keeps the Mac awake until the
@@ -23329,14 +23340,16 @@ own morning to you, the one you woke it in at once and every other at its next m
 when sleep ends by itself at noon). Each session summarises its night if it worked, delivers what
 it held, and asks every question and held merge or deploy that needs you, settling the rest on its
 own recommendation, so nothing you have to answer, decide or approve exists only
-in the report. Each session files only its own repository's proposed issues, and takes up the questions
-of sessions that have since closed there (#1286); the session that ended sleep also takes up what
-names no repository: it files the issues, puts the lessons to you, and asks only the questions that
-need you. Each repository's proposals are claimed for the night
+in the report. Each session files only its own repository's proposed issues (#1286), and asks only
+about its own repository (claude-config#4931): the questions, the failed and parked work and the
+rows that need a look each go to one session open there, the one that noted it where that is still
+open. What belongs to a repository with no session open, or to none, goes once to the session that
+ended sleep, which also files the issues that name no repository, puts the lessons to you, and says
+how many rows went to other sessions. Each repository's proposals are claimed for the night
 (`~/.claude/state/sleep/offered/`), so no two sessions take them up.
-A repository with no session open when sleep ends keeps its proposals and those
-questions: apart from any morning, the next session started there finds them (in the last 14 days
-of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
+A repository with no session open when sleep ends keeps its proposals, and a session that closed
+before asking leaves its rows: apart from any morning, the next session started there finds them (in
+the last 14 days of nights) and takes them up once, in a turn of its own. A session with nothing of its own starts no turn. A picker left unanswered is not
 dropped: that session asks it again the next time you write to it. While sleep is on, every live
 session with somebody at its prompt, in every project, shows one step on its manual steps card,
 "When you are up, end sleep mode", and ending sleep, by any route, takes it off every card (the
@@ -23594,10 +23607,12 @@ to done note.
 The morning after, Dan gets a short summary in the chat and pickers, and nothing else to read
 (#5123, #5035). Every row that needs him is asked in pickers of one question each, tick boxes for
 the merges, the held actions and the report's rows, up to three to a picker: his answer to one hands
-the session the next. One he closes or leaves waiting stays owed and comes back the next time he
-writes, and one he types into is asked again once what he said is answered. None ticked beside a row
+the session the next. One he closes, leaves waiting, or that comes back as a failed call stays owed
+and comes back the next time he writes, and one he types into is asked again once what he said is answered. None ticked beside a row
 brings one question that settles which he meant. Rows an earlier morning in the same session left
-waiting are asked after the later morning's own. A parked row whose tick would only pick it up now,
+waiting are asked after the later morning's own. If the rows a session keeps cannot be read, it
+writes nothing over them, and an answer it cannot match to a question is said on his screen with his
+words (claude-config#5873). A parked row whose tick would only pick it up now,
 while what it waits on has not happened, is not asked: the mod names it in one line on his screen.
 `tests/test-morning-pickers.sh` runs a morning of 16 rows through picker manners' own rule and scope
 modes' own tool together, and fails where any picker of it is refused, holds two questions or loses
