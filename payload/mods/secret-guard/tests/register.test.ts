@@ -32,6 +32,61 @@ test('a command that prints a secret is refused and a toast says so', withKit, a
   })
 })
 
+for (const command of ['env', 'declare -p']) {
+  test(`the card of a command that prints the whole environment keeps the sentence settled with Dan: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command, tool_use_id: 'e1' } as never)
+    expect(w.reached).not.toContain('Bash')
+    expect(w.cards[w.cards.length - 1]).toEqual({
+      toolUseId: 'e1',
+      guard: 'Secret guard',
+      reason: 'This would print every environment variable.',
+      safeWay: 'Check it without printing: test -n, its length, or gh auth status.',
+    })
+  })
+
+  test(`the session is told the names only form when a command prints the whole environment: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    const r = await $.tool.call({ tool: 'Bash', command, tool_use_id: 'e2' } as never)
+    expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
+      'Blocked: this would print every environment variable. List the names only: typeset + in zsh, or compgen -e in bash.',
+    )
+    expect(w.reached).not.toContain('Bash')
+  })
+}
+
+for (const command of ['typeset +', 'compgen -e']) {
+  test(`the form the refusal names runs: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    expect(w.reached).toContain('Bash')
+  })
+}
+
+for (const command of ["emulate sh -c 'cat .env'", "eval 'cat .env'", `eval "emulate sh -c 'cat .env'"`, "X=.env; eval 'cat $X'", `X=.env; eval "eval 'cat $X'"`]) {
+  test(`the text a command runs is read as a command too: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    const r = await $.tool.call({ tool: 'Bash', command, tool_use_id: 't1' } as never)
+    expect(String((r as { text?: string }).text ?? (r as { deny?: string }).deny)).toBe(
+      'Blocked: this would print the secrets in .env. Check it without printing: test -n, its length, or gh auth status.',
+    )
+    expect(w.reached).not.toContain('Bash')
+  })
+}
+
+for (const command of ["emulate sh -c 'test -f .env'", "X=notes.txt; eval 'cat $X'", "PY=/usr/bin/env; eval 'ls'"]) {
+  test(`text a command runs that prints nothing still runs: ${command}`, withKit, async ($, on) => {
+    const w = world(on)
+    await start($)
+    await $.tool.call({ tool: 'Bash', command } as never)
+    expect(w.reached).toContain('Bash')
+  })
+}
+
 test('an ordinary command runs', withKit, async ($, on) => {
   const w = world(on)
   await start($)
