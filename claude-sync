@@ -13307,7 +13307,7 @@ hook_suite_select(){   # $1 = the runner  $2 = a folder of this run's own to wor
   fi
   cut -f1 "$d/map" > "$d/paths"
   HSS_OF="$(grep -c . "$d/paths")"
-  touched_suites_pick "$d" "$CLAUDE_HOME" "this pull" || { HSS_WHY="the suites could not be read to tell which name a file this pull wrote"; return 0; }
+  touched_suites_pick "$d" "$CLAUDE_HOME" "this pull" || { HSS_WHY="the suites could not be read to tell which name or reach a file this pull wrote"; return 0; }
   if [ -s "$d/cannot" ]; then
     n="$(grep -c . "$d/cannot")"; first="$(cut -f1 "$d/cannot" | sed -n 1p)"
     HSS_WHY="which suites test $first$( [ "$n" -gt 1 ] && printf ' and %s other file(s)' "$(( n - 1 ))") could not be told: no suite can name it alone, or the config does not list it"

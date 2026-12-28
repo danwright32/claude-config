@@ -66,7 +66,8 @@
 #
 # which prints the walk's six lines again with these changes. A green second answer becomes
 # unmeasured when a row kept in STREAK_RECORD's rows-seen from an earlier push is in none of
-# main's newest trees, and the rows this push judged are kept there for the next. Where the second
+# main's newest trees, unless RETIRED in gate-cost-rows.py names it (a list that cannot be read lets
+# nothing go), and the rows this push judged are kept there for the next. Where the second
 # answer is unmeasured it counts the pushes to main in a row that had no green or red second
 # answer, from the count the push before left in STREAK_RECORD, and at DRIFT_UNANSWERED of them
 # the second answer is red,
@@ -190,7 +191,7 @@ neither(){ # neither <why>: main's history could not be read, so no question has
 # by the clock that stops the walk.
 settle(){
   local walk="$1" rc="$2" record="${STREAK_RECORD:-}" gone="" kept="" before=0 now=0 n="" started=""
-  local seen_before="" seen_now="" carried="" vanished="" n_vanished=0
+  local seen_before="" seen_now="" carried="" vanished="" n_vanished=0 retired=""
   val(){ sed -n "s/^$1=//p" "$walk" 2> /dev/null | sed -n 1p; }
   streak="$(val cold-streak)"; streak_why="$(val cold-streak-why)"
   drift="$(val cost-drift)"; drift_why="$(val cost-drift-why)"
@@ -223,21 +224,16 @@ settle(){
     wnow=$((wbefore + 1))
     rwait_why="$rwait_why That is $wnow push(es) to main in a row with no green or slow runner wait answer."
   fi
-  # A ROW THAT STOPS BEING PRINTED. The walk reads a row from main's newest trees alone, so a row
-  # missing from enough of them is in none, and the walk answers on the rows left. The rows each
-  # push judged are kept beside the count, and a row kept from an earlier push that the walk judged
-  # nothing of now is held unmeasured, never green, on every push until it is back or the kept
-  # record is deleted. A walk that judged no row at all says nothing of which rows there are, so
-  # the rows kept before are kept as they were.
   carried="$seen_before"
   if [ -z "$gone" ] && grep -q '^cost-rows-seen=' "$walk" 2> /dev/null; then
     seen_now="$(val cost-rows-seen)"
-    vanished="$(tr ',' '\n' <<< "$seen_before" | grep . | grep -vxF -f <(tr ',' '\n' <<< "$seen_now" | grep .) | sort -u | paste -s -d, -)"
+    retired="$(python3 -B "$ROWS" retired)" || retired=""
+    vanished="$(tr ',' '\n' <<< "$seen_before" | grep . | grep -vxF -f <({ tr ',' '\n' <<< "$seen_now"; printf '%s\n' "$retired"; } | grep .) | sort -u | paste -s -d, -)"
     carried="$(printf '%s\n%s\n' "$seen_now" "$vanished" | tr ',' '\n' | grep . | sort -u | paste -s -d, -)"
   fi
   if [ -n "$vanished" ]; then
     n_vanished="$(tr ',' '\n' <<< "$vanished" | grep -c .)"
-    gone_rows="$n_vanished of the drafts gate's cost rows $([ "$n_vanished" -eq 1 ] && echo was || echo were) read on an earlier push to main and $([ "$n_vanished" -eq 1 ] && echo is || echo are) in none of main's newest trees now: ${vanished//,/, }. Whether $([ "$n_vanished" -eq 1 ] && echo it has || echo they have) run close to $([ "$n_vanished" -eq 1 ] && echo its || echo their) limit is not known, so this check gives no green answer until $([ "$n_vanished" -eq 1 ] && echo it is || echo they are) read again. If a row was taken out of the suites on purpose, delete the Actions caches named claude-config-cold-drift-main-* and it is let go (#4370)."
+    gone_rows="$n_vanished of the drafts gate's cost rows $([ "$n_vanished" -eq 1 ] && echo was || echo were) read on an earlier push to main and $([ "$n_vanished" -eq 1 ] && echo is || echo are) in none of main's newest trees now: ${vanished//,/, }. Whether $([ "$n_vanished" -eq 1 ] && echo it has || echo they have) run close to $([ "$n_vanished" -eq 1 ] && echo its || echo their) limit is not known, so this check gives no green answer until $([ "$n_vanished" -eq 1 ] && echo it is || echo they are) read again. If a row was taken out of the suites on purpose, add it to RETIRED in tools/gate-cost-rows.py and it is let go (#4370, #5663)."
     case "$drift" in
       green) drift=unmeasured; drift_why="$gone_rows The rows read: $drift_why" ;;
       *) drift_why="$drift_why $gone_rows" ;;
