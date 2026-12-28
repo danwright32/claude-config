@@ -300,46 +300,6 @@ const readWithin = async (after: (ms: number, fn: () => void) => { cancel: () =>
   return new Map(out)
 }
 
-const listedOrAgain = async (
-  after: (ms: number, fn: () => void) => { cancel: () => void },
-  clockNow: () => Promise<number>,
-  askedAt: number,
-  list: () => Promise<Listing[]>,
-): Promise<{ entries: Listing[] | null; failed: string[]; leftMs: number }> => {
-  const failed: string[] = []
-  try {
-    return { entries: await list(), failed, leftMs: LIST_MS }
-  } catch (err) {
-    failed.push(whyOf(err))
-  }
-  const secondTimedOut = () =>
-    new Error(
-      `session-registry listed the sessions folder again after a first listing failed (${failed[0]}), and the second did not answer before the list's ${LIST_MS / 1000} seconds were up, so it cannot say which sessions are open`,
-    )
-  const leftAfterFirst = LIST_MS - ((await clockNow()) - askedAt)
-  if (leftAfterFirst <= 0)
-    throw new Error(
-      `session-registry's first listing of the sessions folder failed (${failed[0]}) and left none of the list's ${LIST_MS / 1000} seconds to list it again, so it cannot say which sessions are open`,
-    )
-  let timer: { cancel: () => void } | undefined
-  const timeUp = new Promise<'expired'>(resolve => {
-    timer = after(leftAfterFirst, () => resolve('expired'))
-  })
-  const second = list().then(
-    (entries): Listing[] | null => entries,
-    (err: unknown) => {
-      failed.push(whyOf(err))
-      return null
-    },
-  )
-  const entries = await Promise.race([second, timeUp]).finally(() => timer?.cancel())
-  if (entries === 'expired') throw secondTimedOut()
-  if (!entries) return { entries, failed, leftMs: 0 }
-  const leftMs = LIST_MS - ((await clockNow()) - askedAt)
-  if (leftMs <= 0) throw secondTimedOut()
-  return { entries, failed, leftMs }
-}
-
 // Clears out what has ended, once per session start so no edit pays for it (#633, #911). A record
 // that ended over an hour ago moves to the archive (the cutoff above), never deleted on the way; the
 // archive's day folders go once the whole day is 7 days past, so a record is kept at least 7 days
@@ -649,19 +609,48 @@ export const register: Register = on => {
         }
         const now = await built.clock.now()
         const dir = dirOf(h)
-        const listing = await listedOrAgain(
-          (ms, fn) => built.clock.after(ms, fn),
-          () => built.clock.now(),
-          now,
-          () => built.fs.list(dir),
-        )
-        if (!listing.entries) {
-          out.unreadable.push(`the sessions folder (listed twice: ${[...new Set(listing.failed)].join(', then ')})`)
-          return out
+        let stopped = false
+        let timer: { cancel: () => void } | undefined
+        const sinceFirstAsked = new Promise<'expired'>(resolve => {
+          timer = built.clock.after(LIST_MS, () => {
+            stopped = true
+            resolve('expired')
+          })
+        })
+        const listingFailures: string[] = []
+        let entries: Listing[] | null = null
+        try {
+          entries = await built.fs.list(dir)
+        } catch (err) {
+          listingFailures.push(whyOf(err))
         }
-        if (listing.failed.length)
-          built.ui.log(`session-registry: the first listing of the sessions folder failed (${listing.failed[0]}), and the second answered`, { to: 'debug' })
-        const files = recordsIn(listing.entries)
+        const firstFailed = entries === null
+        if (!entries) {
+          if (stopped)
+            throw new Error(
+              `session-registry's first listing of the sessions folder failed (${listingFailures[0]}) and left none of the list's ${LIST_MS / 1000} seconds to list it again, so it cannot say which sessions are open`,
+            )
+          const second = built.fs.list(dir).then(
+            (got): Listing[] | null => got,
+            (err: unknown) => {
+              listingFailures.push(whyOf(err))
+              return null
+            },
+          )
+          const got = await Promise.race([second, sinceFirstAsked])
+          if (got === 'expired')
+            throw new Error(
+              `session-registry listed the sessions folder again after a first listing failed (${listingFailures[0]}), and the second did not answer before the list's ${LIST_MS / 1000} seconds were up, so it cannot say which sessions are open`,
+            )
+          if (!got) {
+            timer?.cancel()
+            out.unreadable.push(`the sessions folder (listed twice: ${[...new Set(listingFailures)].join(', then ')})`)
+            return out
+          }
+          built.ui.log(`session-registry: the first listing of the sessions folder failed (${listingFailures[0]}), and the second answered`, { to: 'debug' })
+          entries = got
+        }
+        const files = recordsIn(entries)
         // A closed record whose file the listing shows unchanged since it was last read is taken as
         // read then (#911): only open records and changed files cost a read. A listing without sizes
         // and times gives no such answer, and every record is read, said once in the debug log (L289).
@@ -709,15 +698,17 @@ export const register: Register = on => {
         const listed = new Set(files.map(e => e.name))
         for (const name of seen.keys()) if (!listed.has(name)) seen.delete(name)
 
-        let stopped = false
         let read = 0
-        let timer: { cancel: () => void } | undefined
-        const expired = new Promise<'expired'>(resolve => {
-          timer = built.clock.after(listing.leftMs, () => {
-            stopped = true
-            resolve('expired')
-          })
-        })
+        const expired = firstFailed
+          ? sinceFirstAsked
+          : new Promise<'expired'>(resolve => {
+              timer?.cancel()
+              stopped = false
+              timer = built.clock.after(LIST_MS, () => {
+                stopped = true
+                resolve('expired')
+              })
+            })
         const work = (async () => {
           const got = await readMany(p => built.fs.read(p).finally(() => void read++), toRead.map(n => `${dir}/${n}`), () => stopped)
           for (const ent of files) {
