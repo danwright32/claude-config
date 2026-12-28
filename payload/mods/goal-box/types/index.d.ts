@@ -95,7 +95,8 @@ declare module 'claude-code' {
        * `earlier`: found at the end of a turn that has since passed. Null when neither, and once
        * he types.
        */
-      reviewOpen: { earlier: boolean; now: boolean } | null
+      reviewOpen: { earlier: boolean; now: boolean; at?: number } | null
+      metHeld: { id: string; until: 'turn' | 'typed' } | null
       /**
        * #3843: why the review's record could not be read at a turn's end of the main conversation
        * since Dan last typed a message; null when every reading since came back, once a prompt

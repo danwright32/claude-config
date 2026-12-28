@@ -1928,6 +1928,17 @@ test('with no account hidden the card suggests the account with the most room', 
   await ui.unmount()
 })
 
+test('R80: the card never suggests a deleted account, and still suggests one that is not deleted and has room', withKit, async ($, on) => {
+  const note = JSON.stringify({ v: 1, mac: 'Dans-MacBook-Pro', deleted: { [await accountKey('acct-work', 'org-1')]: T0 - HOUR } })
+  const { clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [`${GH}readings/.deleted-Dans-MacBook-Pro.json`]: note } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  expect(await shown(ui)).toContain('This account is low. Side has room')
+  expect(await shown(ui)).not.toContain('Work')
+  await ui.unmount()
+})
+
 test('the card never suggests an account hidden on this Mac, and still suggests one that is shown and has room (R64)', withKit, async ($, on) => {
   const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [HIDDEN]: await hiding('acct-work') } })
   await start($, clock)

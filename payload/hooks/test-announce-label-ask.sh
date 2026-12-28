@@ -634,7 +634,13 @@ done
 check "R2 and none of them wrote the record" "$([ ! -e "$STORE/record.jsonl" ] && echo ok || cat "$STORE/record.jsonl")"
 r="$(run "$FORGED | python3 $LIBRARY check --repo acme/widget --hash $H --pr 7 --claim")"
 check "the refusal says only a hook writes his approval, the forms that read, and how to ask him" "$([[ "$r" == *"only a hook writes"*"announce-approval.py list"*"without --claim"*"AskUserQuestion"* ]] && echo ok || echo "$r")"
-# A program on standard input that names the library is not a command this hook can read.
+SCOPED_LIST='`python3 ~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`'
+names_scoped_list() { refused "$1" && [[ "$1" == *"$SCOPED_LIST"* && "$1" != *'announce-approval.py list`'* ]]; }
+check "#4760 the refusal of a command running the library names the listing for one pull request, never the whole record's" "$(names_scoped_list "$r" && echo ok || echo "$r")"
+r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "x"}))' "$STORE/record.jsonl")")"
+check "#4760 the refusal of a Write of the record names it too" "$(names_scoped_list "$r" && echo ok || echo "$r")"
+r="$(run "rm -rf $STORE")"
+check "#4760 and so does the refusal of a shell command naming the record" "$(names_scoped_list "$r" && echo ok || echo "$r")"
 r="$(run "python3 - <<'PY'
 import importlib.util
 spec = importlib.util.spec_from_file_location('a', '$LIBRARY')

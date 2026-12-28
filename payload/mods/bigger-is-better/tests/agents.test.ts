@@ -16,7 +16,7 @@ import {
 import { KINDS_OF_WORK, WHAT_IT_IS_FOR } from '../hooks/offer.ts'
 import { readOwed } from '../hooks/owed.ts'
 import * as A from '../hooks/agents.ts'
-import { CLAIM_DESCRIPTION, CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
+import { CLAIM_DESCRIPTION, CLAIM_SCHEMA, EXEMPT_REASONS, KEEP_DAYS, PASS_IDLE_DAYS, PASS_KINDS, issueSubject } from '../hooks/passes.ts'
 import { HUNDRED, NONE, TWO } from './fixtures.ts'
 import { FORMAT_4_JUDGE } from './stored-format-4.ts'
 import { APP, KIT, KIT_SCOPE_LIVE, OLD_RELEASE, answered, answeredUnread, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -514,6 +514,24 @@ test('a later session dispatches a phase issue an earlier one covered under Danâ
   expect(dispatchesKept(w)[0]).toMatchObject({ issue: 15, offer: 'o1', session: 's2' })
   expect((await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)).deny).toBeUndefined()
   expect(passesKept(w).find(p => p.subject === `${APP}@worktree-agent-a1`)).toMatchObject({ kind: 'claimed', offer: 'o1', session: 's2', agent: 'a1' })
+})
+
+test('#4186: a cover that ended for its days without use binds no later session, and a dispatch under a cover is a use of it', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, COVER, { offer: 'o1', issues: [15, 16], path: APP })).deny).toBeUndefined()
+  w.tctl.session = 's2'
+  await w.clock.advance(PASS_IDLE_DAYS * DAY - HOUR)
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })).deny).toBeUndefined()
+  await w.clock.advance(2 * HOUR)
+  expect((await tool($, DISPATCH, { issue: 15, offer: 'o1', path: APP })).deny).toBeUndefined()
+  const r = await tool($, DISPATCH, { issue: 16, offer: 'o1', path: APP })
+  expect(r.deny).toBe(
+    'Offer o1 was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with mcp__bigger-is-better__offer and ask him. Issue #16 of app was covered under it, and that pass ended after 14 days without use.',
+  )
+  expect(dispatchesKept(w).map(d => d.issue)).toEqual([15])
+  expect((await tool($, DISPATCH, { issue: 16, exempt: SMALL, path: APP })).deny).toBeUndefined()
+  expect(dispatchesKept(w).map(d => d.issue).sort()).toEqual([15, 16])
 })
 
 test('a later session dispatches a phase issue under the offer an earlier one covered it under, after another offer covered the same issue, and under no offer that never covered it', KIT, async ($, on) => {
@@ -1483,7 +1501,7 @@ test("#4768: a builder's claim written over a pass the guard kept and could not 
   const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(r.deny).toBeUndefined()
   expect(said(r)).toContain(
-    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: it is kept in ~/.claude-bigger-is-better/errors.jsonl.',
+    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.',
   )
   expect(w.decisions().filter(l => l.kind === 'claimed').at(-1)).toMatchObject({ offer: 'o1', agent: 'a1', replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] })
   expect(builderPasses(w).map(p => p.kind)).toEqual(['claimed'])
