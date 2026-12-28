@@ -19986,7 +19986,13 @@ input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a 
 substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
 and run through a loop variable mod-kit leaves as written, where the whole line is read
 once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
-node script, one run by its own path or fed on standard input), while a script named by a relative
+node script, one run by its own path or fed on standard input) and, where a loop word that is an
+option makes a shell read a text, for what that text writes. Since #5800 it also reads a script
+sourced behind `builtin`, one `source` is fed on the standard input it names, the command behind
+`noglob`, `nocorrect`, `-`, `builtin` or `coproc` whatever it is, and, where it cannot tie down
+what a line runs (`eval`, a startup file, a shell fed by a group or a descriptor, `find` or
+`xargs` handing a shell a file), each shell script the line names, all checked against the
+measured list of run forms in mod-kit's tests; while a script named by a relative
 path after `cd -`,
 `cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
 added to the ones made before, and a script read only that way is judged for what it writes and
