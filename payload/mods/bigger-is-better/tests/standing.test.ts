@@ -15,6 +15,8 @@ const PLAIN = [
   ['bigger.removes', []],
   ['bigger.recurringCost', 'none'],
 ].reduce((o, [path, value]) => withPath(o, path as string, value), TWO as Record<string, unknown>)
+const ALERT = withPath(PLAIN, 'whatItIsFor', 'alert or automated message')
+const both = (asked: string[], bigger: string[]) => withPath(withPath(PLAIN, 'asked.removes', asked), 'bigger.removes', bigger)
 type Kept = { state: string; picked?: Record<string, unknown> }
 
 const opened = async ($: T$, on: Parameters<typeof treeWorld>[1], file: string | undefined = standing('versions')) => {
@@ -52,6 +54,18 @@ test('an offer of no bigger version is settled too, and nothing says he agreed t
   expect(kept(w).picked).toMatchObject({ picked: 'none-bigger-confirmed', by: 'standing' })
   expect(said(r)).not.toContain('He agrees')
 })
+
+for (const [what, input] of [
+  ['both versions take the same things away', both(['The hourly line', 'The daily total'], ['The hourly line', 'The daily total'])],
+  ['both take the same things away, listed in another order and case', both(['The hourly line', 'The daily total'], ['the daily total.', 'The hourly line'])],
+  ['the job is an alert', ALERT],
+  ['the job is a Slack alert and both take the same things away', { ...both(['The hourly line'], ['The hourly line']), whatItIsFor: 'alert or automated message', subject: 'the Slack alert for a failed job' }],
+] as const)
+  test(`the recommended version is taken and Dan is not asked where ${what}`, KIT, async ($, on) => {
+    const w = await opened($, on)
+    await offer($, input)
+    expect(kept(w).picked?.picked).toBe('bigger')
+  })
 
 test('Dan is shown one line naming what was decided for him, and the version not taken', KIT, async ($, on) => {
   const w = await opened($, on)
@@ -170,7 +184,15 @@ test('the weekly review counts a pick his standing answer made apart from the on
 })
 
 for (const [what, input] of [
-  ['is a message other people are sent', { ...PLAIN, whatItIsFor: 'alert or automated message' }],
+  ['is an alert sent by email', withPath(ALERT, 'bigger.what', 'Email the team lead when the nightly job fails.')],
+  ['is an alert sent as a text message', withPath(ALERT, 'asked.what', 'Send a text message when the nightly job fails.')],
+  ['is an alert whose subject says it is an SMS', withPath(ALERT, 'subject', 'the SMS reminder')],
+  ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
+  ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],
+  ['takes something away and has no bigger version', withPath(NONE, 'asked.removes', ['The hourly line'])],
+  ['says in what it takes away that the loss is for good', both(['Deletes the old rows for good'], ['Deletes the old rows for good'])],
+  ['takes the same things away and deletes a file', withPath(both(['The hourly line'], ['The hourly line']), 'bigger.removesPaths', ['src/old.ts'])],
+  ['is a visual design whose versions take the same things away', withPath(both(['The hourly line'], ['The hourly line']), 'kindOfWork', 'visual design')],
   ['drops a table', withPath(PLAIN, 'bigger.what', 'Drops the old runs table once the new one is filled.')],
   ['overwrites data', withPath(PLAIN, 'bigger.risk', 'A wrong key overwrites customer records.')],
 ] as const)

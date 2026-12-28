@@ -14088,9 +14088,11 @@ it when it would have asked:
 | `lessons` | A lesson its picker would have shown is approved for its one Edit | ask-before-saving |
 | `reminders` | A dated check goes on the list as drafted | the `check-later` skill |
 
-A version can be undone where it removes nothing, deletes no file, adds no recurring cost and touches
-no safety control, the job is neither a visual design nor a message to other people, and nothing in it
-says it cannot be undone. Where Dan wants the other version, the offer sent again with `replaces` is
+A version can be undone where it takes away nothing the other version keeps (with no second version,
+nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is
+neither a visual design nor an alert sent by email, text, letter or push notification, and nothing in
+it says it cannot be undone. A Slack alert is settled like any other job since 2026-12-27 (#5884),
+because Dan sees its wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 
 A decision taken this way is recorded as his standing answer and its date, never as a pick he made, and
