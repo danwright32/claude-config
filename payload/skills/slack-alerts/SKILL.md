@@ -22,7 +22,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | Slot | What goes in it |
 |---|---|
 | 1. First line | One bold sentence that says what happened and names the thing, with its numbers. On an urgent message a mention comes first, on the same line: `<!here>`, or the one person the project's CLAUDE.md names instead. |
-| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most. |
+| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
 | 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do, each labeled with who and when (`Open Maya Ortiz's booking at 4:05 PM ET, Oct 19`). |
