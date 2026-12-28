@@ -226,5 +226,133 @@ FAKE_GH_SWITCH='{}' fire "$REPO" "$CREATE"
 check "#5605 D19 an opening with no --draft keeps its own sentence" "This gh pr create opens no draft as gh reads its words, so it would open the pull request ready for review" "$err"
 check "#5605 D19 and its own step" "Run this gh pr create again with --draft added, and tell Dan" "$err"
 
+echo "a session does not mark a draft ready where the repository's drafts wait for their turn (claude-config#5014)"
+READY='gh pr ready 12'
+HELPER_SAID="bash ~/.claude/hooks/lib/merge-when-ready.sh <number> --repo acme/widget"
+reset_state; new_tx; clean_review
+rm -f "$FAKE_LOG/gh-calls"
+reviews_before="$(calls)"
+FAKE_GH_SWITCH="$ON" fire "$REPO" "$READY"
+check_eq "#5014 R1 a gh pr ready where the switch is on is refused" "2" "$rc"
+check "#5014 R1 it says the marking is what was refused" "Refusing to mark the pull request ready for review: acme/widget's drafts wait for their turn to merge." "$err"
+check "#5014 R1 it names the case, the repository and its switch" "MARKED READY BY HAND: this gh pr ready marks a draft ready for review, and acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) is on." "$err"
+check "#5014 R1 it says what to run instead, with the command" "Leave the pull request a draft. Once it is ready to merge, start its merge with $HELPER_SAID --squash --delete-branch" "$err"
+check "#5014 R1 it says the helper marks it ready at its turn" "marks it ready for review at its turn to merge" "$err"
+check "#5014 R1 it says why" "A draft marked ready before its turn is tested at once" "$err"
+check_not "#5014 R1 and it is not called an opening" "open the pull request" "$err"
+check_not "#5014 R1 nor a record that was not read" "NOT READ" "$err"
+check_eq "#5014 R1 the switch was asked for once, through the one reader" "$SWITCH_READ" "$(gh_calls)"
+check_eq "#5014 R1 the refusal left its line in the ledger, under its own case, with no branch read" "MARKED READY BY HAND	acme/widget	-	-" "$(cut -f2- "$LEDGER" 2>/dev/null | tail -n 1)"
+check_eq "#5014 R1 and no review was started for it" "$reviews_before" "$(calls)"
+
+for c in 'gh pr ready' 'gh pr ready 12 --repo acme/widget' 'gh -R acme/widget pr ready 12' 'rtk gh pr ready 12' 'GH pr ready 12' \
+         'cd . && gh pr ready 12' "bash -c 'gh pr ready 12'" 'gh pr ready --undo=false 12' 'gh pr ready --undo --undo=false 12' \
+         'gh pr ready feat/sync' 'gh pr ready https://github.com/acme/widget/pull/12' 'gh pr ready -- --undo' \
+         'gh pr ready 12 -R=acme/widget' 'gh pr ready 12 && gh pr view 12' 'gh pr ready --undo 12; gh pr ready 12'; do
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5014 R2 a marking gh reads as one is refused where the switch is on: $c" "2" "$rc"
+  check "#5014 R2 as one made by hand: $c" "MARKED READY BY HAND: " "$err"
+done
+
+for c in 'gh pr ready --undo 12' 'gh pr ready 12 --undo' 'gh pr ready --undo' 'gh pr ready --undo=true 12' \
+         'gh pr ready --undo=false --undo 12' 'gh -R acme/widget pr ready --undo 12' 'rtk gh pr ready --undo 12' \
+         "bash -c 'gh pr ready --undo 12'" 'gh pr ready --help' 'gh pr ready -h' 'gh pr ready 12 --help'; do
+  rm -f "$FAKE_LOG/gh-calls"
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5014 R3 a gh pr ready that makes a draft or only prints passes where the switch is on, with nothing asked: $c" "0||" "$rc|$out$err|$(gh_calls)"
+done
+
+for c in 'echo "gh pr ready 12"' 'grep -rn "gh pr ready" payload/hooks' "printf '%s\n' 'gh pr ready 12'" \
+         'git commit -m "never run gh pr ready by hand"' 'gh issue create --title "refuse gh pr ready" --body b' \
+         'gh pr view 12' 'gh pr checks 12' 'gh pr edit 12 --title "ready"' 'gh pr comment 12 --body "gh pr ready is the helper own step"' \
+         $'cat > notes.md <<\'EOF\'\ngh pr ready 12\nEOF' 'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo acme/widget --squash --delete-branch'; do
+  rm -f "$FAKE_LOG/gh-calls"
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5014 R4 a command that only names the words, or runs the merge helper, passes where the switch is on, with nothing asked: $c" "0||" "$rc|$out$err|$(gh_calls)"
+done
+
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH='{"enabled": false}' fire "$REPO" "$READY"
+check_eq "#5014 R5 where the switch is off a gh pr ready goes through, in silence" "0|" "$rc|$out$err"
+check_eq "#5014 R5 on the one read of the switch" "$SWITCH_READ" "$(gh_calls)"
+rm -f "$FAKE_LOG/gh-calls"
+lines_before="$(ledger_lines)"
+fire "$REPO" "$READY"
+check_eq "#5014 R5 in a repository with no switch a gh pr ready goes through, in silence" "0|" "$rc|$out$err"
+check_eq "#5014 R5 once the repository itself answered" "$SWITCH_READ"$'\n'"api repos/acme/widget --silent" "$(gh_calls)"
+check_eq "#5014 R5 neither wrote a line to the ledger" "$lines_before" "$(ledger_lines)"
+
+FAKE_GH_SWITCH='{}' fire "$REPO" "$READY"
+check_eq "#5014 R6 a switch that says neither on nor off refuses a gh pr ready" "2" "$rc"
+check "#5014 R6 as a marking, not an opening" "Refusing to mark the pull request ready for review: whether acme/widget's drafts wait for their turn could not be read." "$err"
+check "#5014 R6 it names the case and what is wrong with the file" "SWITCH NOT READ: acme/widget's drafts switch (.claude/drafts-until-turn.json on its default branch) says neither on nor off: the file has no enabled set to true or false" "$err"
+check "#5014 R6 it says what to do next" "Leave the pull request a draft, and tell Dan the SWITCH NOT READ line above" "$err"
+check_not "#5014 R6 and it is not read as on" "MARKED READY BY HAND" "$err"
+check_eq "#5014 R6 under its own case in the ledger" "SWITCH NOT READ	acme/widget	-	-" "$(cut -f2- "$LEDGER" 2>/dev/null | tail -n 1)"
+FAKE_GH_SWITCH='{}' fire "$REPO" 'gh pr ready --undo 12'
+check_eq "#5014 R6 and a gh pr ready --undo goes through there" "0|" "$rc|$out$err"
+FAKE_GH_SWITCH="$ON" FAKE_GH_SWITCH_FAIL='error connecting to api.github.com' fire "$REPO" "$READY"
+check_eq "#5014 R7 a switch that could not be read refuses a gh pr ready" "2" "$rc"
+check "#5014 R7 saying it could not be read, with gh's own words" "SWITCH NOT READ: whether acme/widget opens its pull requests as drafts (.claude/drafts-until-turn.json on its default branch) could not be read: " "$err"
+check "#5014 R7 gh's words" "error connecting to api.github.com" "$err"
+check "#5014 R7 and what to do next" "Run this gh pr ready again as it is. If this refusal comes back, leave the pull request a draft, and tell Dan" "$err"
+FAKE_GH_SWITCH="$ON" FAKE_GH_REPO_HIDDEN=1 fire "$REPO" "$READY"
+check_eq "#5014 R7 a repository no account here can see is never read as one with no switch" "2" "$rc"
+check "#5014 R7 it is a switch that could not be read" "no account gh is logged in as here could read acme/widget" "$err"
+GATE="$NODUT/review-before-pr-gate.sh"
+cp "$GATE_WHOLE" "$NODUT/"; rm -rf "$NODUT/lib"; cp -RL "$DIR/lib" "$NODUT/lib"; rm -f "$NODUT/lib/drafts_until_turn.py"
+fire "$REPO" "$READY"
+check_eq "#5014 R8 with lib/drafts_until_turn.py missing a gh pr ready is refused, not passed unread" "2" "$rc"
+check "#5014 R8 naming the case and the file" "SWITCH NOT READ: $NODUT/lib/drafts_until_turn.py is missing" "$err"
+GATE="$GATE_WHOLE"
+
+PLAIN="$WORKDIR/plain"; mkdir -p "$PLAIN"
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH="$ON" fire "$PLAIN" 'gh pr ready 12 --repo acme/widget'
+check_eq "#5014 R9 a marking by --repo from a folder that is no checkout is refused where that repository's switch is on" "2|$SWITCH_READ" "$rc|$(gh_calls)"
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH="$ON" fire "$REPO" 'gh pr ready 12 --repo other/thing'
+check_eq "#5014 R9 the switch asked for is the named repository's, not the folder's" "2|api repos/other/thing/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw" "$rc|$(gh_calls)"
+check "#5014 R9 and the refusal names it" "other/thing's drafts switch" "$err"
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH="$ON" fire "$PLAIN" 'gh pr ready https://github.com/other/thing/pull/12'
+check_eq "#5014 R9 a pull request named by its address is read in the repository the address names" "2|api repos/other/thing/contents/.claude/drafts-until-turn.json -H Accept: application/vnd.github.raw" "$rc|$(gh_calls)"
+rm -f "$FAKE_LOG/gh-calls"
+fire "$PLAIN" "$READY"
+check_eq "#5014 R10 a marking that names no repository, from a folder that is no checkout, is refused" "2" "$rc"
+check "#5014 R10 as a switch that could not be read, saying what could not" "SWITCH NOT READ: the repository this gh pr ready marks a pull request in could not be read: $PLAIN is not inside a git repository" "$err"
+check "#5014 R10 and how to name it" "with --repo <owner>/<name>" "$err"
+check_eq "#5014 R10 with nothing asked of GitHub" "" "$(gh_calls)"
+fire "$NOSLUG" "$READY"
+check "#5014 R10 so is one in a repository origin's address does not name" "SWITCH NOT READ: the repository this gh pr ready marks a pull request in could not be read as <owner>/<name> from origin's address in " "$err"
+fire "$REPO" 'gh pr ready 12 --repo ghe.example.com/acme/widget'
+check "#5014 R10 and one whose --repo is no <owner>/<name>" "SWITCH NOT READ: the repository this gh pr ready marks a pull request in could not be read as <owner>/<name> from the repository the command names (ghe.example.com/acme/widget)" "$err"
+# shellcheck disable=SC2016
+fire "$REPO" 'gh pr ready 12 --repo "$SLUG"'
+# shellcheck disable=SC2016
+check "#5014 R10 or is a word the shell expands" 'could not be read as <owner>/<name> from the repository the command names ($SLUG)' "$err"
+
+# shellcheck disable=SC2016
+for c in 'gh pr ready --undo $PR' 'gh pr ready "$@" --undo' 'gh pr ready --undo `cat number`'; do
+  FAKE_GH_SWITCH="$ON" fire "$REPO" "$c"
+  check_eq "#5014 R11 an --undo beside a word the shell expands is refused where the switch is on: $c" "2" "$rc"
+  check "#5014 R11 as one whose --undo cannot be read as gh will get it: $c" "MARKED READY BY HAND: whether this gh pr ready makes a draft cannot be read as gh will get it" "$err"
+  check "#5014 R11 with the step that passes: $c" "write the pull request's number out" "$err"
+done
+
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH="$ON" fire "$REPO" 'gh pr create --draft --fill && gh pr ready'
+check_eq "#5014 R12 a draft opened and marked ready in one command is refused for the marking" "2" "$rc"
+check "#5014 R12 by its case" "MARKED READY BY HAND: " "$err"
+rm -f "$FAKE_LOG/gh-calls"
+FAKE_GH_SWITCH='{"enabled": false}' fire "$REPO" 'gh pr ready 12 --repo acme/widget; gh pr ready 13 --repo other/thing'
+check_eq "#5014 R12 two markings in two repositories ask for each one's switch" "0|2" "$rc|$(gh_calls | grep -c 'drafts-until-turn')"
+
+rm -f "$FAKE_LOG/gh-calls"
+HOOK_TESTS_RUNNING=1 REVIEW_BEFORE_PR_BUDGET_SECONDS=4 FAKE_GH_SWITCH_HANG=50 fire "$REPO" "$READY"
+check_eq "#5014 R13 a gh that hangs on the switch is refused inside the gate's time" "2" "$rc"
+check "#5014 R13 as a switch that could not be read" "SWITCH NOT READ: whether acme/widget opens its pull requests as drafts (.claude/drafts-until-turn.json on its default branch) could not be read: " "$err"
+check_not "#5014 R13 and not as the gate's own stop" "RECORD NOT READ" "$err"
+
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

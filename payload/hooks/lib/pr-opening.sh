@@ -189,9 +189,84 @@ po_opening_words() {
   done <<SEGMENTS
 $segs
 SEGMENTS
-  PO_REPO="${PO_REPO//[\"\']/}"; PO_HEAD="${PO_HEAD//[\"\']/}"; PO_BASE="${PO_BASE//[\"\']/}"
+  PO_HEAD="${PO_HEAD//[\"\']/}"; PO_BASE="${PO_BASE//[\"\']/}"
   # gh takes the repository as owner/name, with or without the host in front, and the branch as
   # name or owner:name.
-  PO_REPO="${PO_REPO#https://github.com/}"; PO_REPO="${PO_REPO#github.com/}"; PO_REPO="${PO_REPO%.git}"
+  po__repo_named "$PO_REPO"; PO_REPO="$PO__NAMED"
   PO_HEAD="${PO_HEAD##*:}"
+}
+
+po__repo_named() {
+  PO__NAMED="${1//[\"\']/}"
+  PO__NAMED="${PO__NAMED#https://github.com/}"; PO__NAMED="${PO__NAMED#github.com/}"; PO__NAMED="${PO__NAMED%.git}"
+}
+
+po__ready_target() {
+  local target="${1//[\"\']/}" path
+  if po__expands "$target"; then
+    [ -n "$PO__R_EXPANDS" ] || PO__R_EXPANDS="$target"
+    return 0
+  fi
+  case "$target" in
+    *://*)
+      path="${target#*://}"
+      case "$path" in
+        github.com/*/*/pull/*) path="${path#github.com/}"; PO__R_REPOS+="${path%%/pull/*}"$'\n' ;;
+        *) PO__R_REPOS+="$target"$'\n' ;;
+      esac ;;
+  esac
+}
+
+po__ready_read() {
+  local w n i arguments=0 value
+  PO__R_UNDO=0; PO__R_PRINTS=0; PO__R_REPOS=""; PO__R_EXPANDS=""
+  n="${#PS_RUN_ARGS[@]}"; i=0
+  while [ "$i" -lt "$n" ]; do
+    w="${PS_RUN_ARGS[$i]}"; i=$((i + 1))
+    if [ "$arguments" = 1 ]; then po__ready_target "$w"; continue; fi
+    case "$w" in
+      --) arguments=1 ;;
+      --undo) PO__R_UNDO=1 ;;
+      --undo=*) case "${w#*=}" in 1|t|T|TRUE|true|True) PO__R_UNDO=1 ;; *) PO__R_UNDO=0 ;; esac ;;
+      --help|-h) PO__R_PRINTS=1 ;;
+      --repo|-R)
+        value=""
+        [ "$i" -ge "$n" ] || value="${PS_RUN_ARGS[$i]}"
+        i=$((i + 1))
+        po__repo_named "$value"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
+      --repo=*) po__repo_named "${w#*=}"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
+      -R?*) value="${w#-R}"; po__repo_named "${value#=}"; PO__R_REPOS+="$PO__NAMED"$'\n' ;;
+      -*) if po__expands "$w" && [ -z "$PO__R_EXPANDS" ]; then PO__R_EXPANDS="$w"; fi ;;
+      *) po__ready_target "$w" ;;
+    esac
+  done
+  PO__R_MARKS=1
+  if [ -z "$PO__R_EXPANDS" ] && { [ "$PO__R_UNDO" = 1 ] || [ "$PO__R_PRINTS" = 1 ]; }; then PO__R_MARKS=0; fi
+  return 0
+}
+
+po_marks_in_folder() {
+  case "$1" in *pr*) ;; *) return 1 ;; esac
+  ps_runs_gh "$1" pr ready </dev/null || return 1
+  po__ready_read
+  [ "$PO__R_MARKS" = 1 ] && [ -z "$PO__R_REPOS" ]
+}
+
+po_ready_words() {
+  local seg segs
+  PO_MARKS=0; PO_MARK_REPOS=""; PO_MARK_UNNAMED=0; PO_MARK_UNREAD=""
+  [ -z "$(po_missing)" ] || return 2
+  segs="$(mt_command_segments "$1")" || return 2
+  while IFS= read -r seg; do
+    [ -n "$seg" ] || continue
+    case "$seg" in *pr*) ;; *) continue ;; esac
+    ps_runs_gh "$seg" pr ready </dev/null || continue
+    po__ready_read
+    [ "$PO__R_MARKS" = 1 ] || continue
+    PO_MARKS=$((PO_MARKS + 1))
+    if [ -n "$PO__R_REPOS" ]; then PO_MARK_REPOS+="$PO__R_REPOS"; else PO_MARK_UNNAMED=$((PO_MARK_UNNAMED + 1)); fi
+    if [ -z "$PO_MARK_UNREAD" ] && { [ "$PO__R_UNDO" = 1 ] || [ "$PO__R_PRINTS" = 1 ]; }; then PO_MARK_UNREAD="$PO__R_EXPANDS"; fi
+  done <<SEGMENTS
+$segs
+SEGMENTS
 }
