@@ -289,7 +289,7 @@ const readOwed4: OwedReader = (id, x) => {
   if (!words(x.session) || (x.headless !== null && typeof x.headless !== 'boolean')) return { unread: 'it does not say what session wrote it' }
   if (!words(x.called)) return { unread: 'it does not say what a list calls it' }
   const made = asked(x.parts as Parameters<typeof asked>[0])
-  if ('fault' in made) return { unread: `its parts do not read as a question (${made.fault})` }
+  if ('fault' in made) return { unread: `its parts do not read as a question (${made.unquoted})` }
   const parts = made.asked
   const owed: Owed = { v: 4, id, kind: x.kind, subject: x.subject, main: x.main, branch: x.branch, lasting: x.lasting, shown: x.shown, at: x.at, session: x.session, headless: x.headless, called: x.called, parts }
   if (x.offer !== undefined) {

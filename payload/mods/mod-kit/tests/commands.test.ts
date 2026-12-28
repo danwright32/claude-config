@@ -2844,6 +2844,13 @@ describe('the commands a lone & puts in the background (#3770)', () => {
     expect(bg("bash -c 'p1 &'")).toEqual(['p1'])
     expect(bg('p1 $(p2) &')).toEqual(['p2', 'p1'])
   })
+  test('#5800: a reading added for a command a lone & ends is marked as that command is, and one added for a command that is not is left unmarked', () => {
+    const marks = (cmd: string) => pipeline(cmd).map(c => `${c.second ? 'added ' : ''}${c.words.join(' ')}${c.background ? ' &' : ''}`)
+    expect(marks('noglob bash x.sh &')).toEqual(['noglob bash x.sh &', 'added bash x.sh &'])
+    expect(marks('noglob bash x.sh & noglob bash y.sh')).toEqual(['noglob bash x.sh &', 'noglob bash y.sh', 'added bash x.sh &', 'added bash y.sh'])
+    expect(marks('source /dev/stdin < x.sh &')).toEqual(['source /dev/stdin < x.sh &', 'added source x.sh < x.sh &'])
+    expect(marks('noglob bash x.sh; sleep 5 &')).toEqual(['noglob bash x.sh', 'sleep 5 &', 'added bash x.sh'])
+  })
   test('&&, a redirect, |&, a case clause\'s ;& and a quoted or escaped & mark nothing', () => {
     for (const cmd of ['p1 && p2', 'p1 > f 2>&1', 'p1 &> f', 'p1 |& p2', "case x in a) p1 ;& b) p2 ;; esac", "echo 'a & b'", 'echo "a & b"', 'echo a\\&b', 'p1 >&2'])
       expect(bg(cmd)).toEqual([])
@@ -2865,6 +2872,20 @@ describe('the words a shell runs the next command behind, each read as written a
     test(`${cmd}: the command as typed, as before, then the shell it runs with its script`, () => {
       expect(read(cmd)).toEqual([{ words: typed }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: [by] }])
     })
+  test('#5800: source and . handed their own standard input by name with a file fed there, by a redirect or by a cat piped to them, are read a second time as sourcing that file, behind builtin too, each file a cat names read so; the reading given before stands first as it was, and a text fed there, another descriptor, a file sourced by its name and any other command handed that name add nothing', () => {
+    const unread = 'run as text by source from its standard input, which cannot be read, so what it runs cannot be read'
+    expect(read('source /dev/stdin < x.sh')).toEqual([{ words: ['source', '/dev/stdin', '<', 'x.sh'], unread }, { words: ['source', 'x.sh', '<', 'x.sh'], behind: ['/dev/stdin'] }])
+    expect(read('. /dev/fd/0 < x.sh')).toEqual([{ words: ['.', '/dev/fd/0', '<', 'x.sh'], unread }, { words: ['.', 'x.sh', '<', 'x.sh'], behind: ['/dev/fd/0'] }])
+    expect(read('builtin source /dev/stdin < x.sh').at(-1)).toEqual({ words: ['builtin', 'source', 'x.sh', '<', 'x.sh'], behind: ['/dev/stdin'] })
+    expect(read('cat x.sh y.sh | source /dev/stdin').slice(2)).toEqual([{ words: ['source', 'x.sh'], behind: ['/dev/stdin'] }, { words: ['source', 'y.sh'], behind: ['/dev/stdin'] }])
+    expect(pipeline('source /dev/stdin < x.sh; ls').map(c => c.second === true)).toEqual([false, false, true])
+    expect(pipeline("bash -c 'source /dev/stdin < x.sh'; ls").map(c => [c.words[0], c.second === true, c.behind])).toEqual([['source', false, ['bash']], ['ls', false, undefined], ['source', true, ['bash', '/dev/stdin']]])
+    for (const cmd of ["source /dev/stdin <<'EOF'\np2 x\nEOF", "source /dev/stdin <<< 'p2 x'", 'source x.sh', 'source /dev/fd/3 3< x.sh', 'echo /dev/stdin < x.sh', 'source /dev/stdin']) expect({ cmd, added: pipeline(cmd).some(c => c.second) }).toEqual({ cmd, added: false })
+  })
+  test('#5800, lessons review: source fed its own standard input by any of its names is not read again as sourcing itself, so a cat that names it several times is read at once and only the files beside it are added', () => {
+    for (const cmd of ['source /dev/stdin < /dev/stdin', '. /dev/fd/0 < /proc/self/fd/0', 'cat /dev/stdin /dev/stdin /dev/fd/0 /proc/self/fd/0 | source /dev/stdin']) expect({ cmd, added: pipeline(cmd).some(c => c.second) }).toEqual({ cmd, added: false })
+    expect(read('cat /dev/stdin x.sh /dev/stdin | source /dev/stdin').slice(2)).toEqual([{ words: ['source', 'x.sh'], behind: ['/dev/stdin'] }])
+  })
   test('the added reading stands after every command of the line, so the commands before it are the ones the line gave without it, in their places', () => {
     expect(read('noglob bash x.sh; echo done')).toEqual([{ words: ['noglob', 'bash', 'x.sh'] }, { words: ['echo', 'done'] }, { words: ['bash', 'x.sh'], script: { files: ['x.sh'] }, behind: ['noglob'] }])
     expect(read("bash -c 'noglob bash x.sh; p1'; p2")).toEqual([
