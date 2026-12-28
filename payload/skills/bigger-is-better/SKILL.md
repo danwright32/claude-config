@@ -579,8 +579,9 @@ is not such a case until #5019 lands: the guard refuses a release there, so ask 
    offer still waits, and nothing built under a release counts as his choice of a version. Say in
    your report that the bigger version waits as the guard's question.
 4. On his return the guard lists the question at the next session start in that repository, and
-   stops that session's turn end with the question to ask, in its own words: stop at what was
-   built, or build the bigger version too. It is asked once you have recommended an answer, and
+   stops that session's turn end with the question to ask, in its own words: stop there, or build
+   the bigger version too. The question says how far the job got: merged, committed but not
+   merged, started, or that the guard could not tell. It is asked once you have recommended an answer, and
    the hold says how. Building the bigger version is a new job with an offer of its own. Where
    git shows nothing was built under the release, the question offers both versions again. Where
    no version of the offer takes anything away or deletes a file, the version he chooses there

@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { CUT_MARK, asked, askedPicker, dialogText } from '../hooks/asked.ts'
+import { handedKey } from '../hooks/handed.ts'
 import { askFault, rowsAt } from '../hooks/mod-kit/shown.ts'
 import { ROWS_ABOVE_QUESTION, pickerRows } from '../hooks/offer.ts'
 import { OWED_SOURCE, releasedParts, urgentParts, type Owed } from '../hooks/owed.ts'
@@ -182,7 +183,7 @@ test('R1, R2, R3, R4: back after a job was built with a bigger version kept, Dan
     question: [
       'The bigger version of making the report page faster: build it as well?',
       '',
-      `What you asked for was built on ${T0_DAY}, while you slept.`,
+      `What you asked for is committed but not merged. It went ahead on ${T0_DAY}, while you slept.`,
       '',
       "Risk: a failed nightly run leaves yesterday's figures",
       '',
@@ -225,7 +226,7 @@ test('R1, R4: back after a job with no bigger version was built, Dan is asked wh
     question: [
       'The job on 12-faster-report in app: look for a bigger version of it?',
       '',
-      `It was built as you asked on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
+      `What you asked for is committed but not merged. It went ahead on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`,
       '',
       'No bigger version was offered then: one retry covers every refusal in 90 days of the export log, all of which cleared within a minute.',
       '',
@@ -738,6 +739,99 @@ for (const [why, set] of UNREADABLE)
     expect(w.logs.filter(l => l.startsWith(`${FAILED}read whether anything was built`)).length > 0).toBe(why.startsWith('the reading ran out of time'))
   })
 
+const JOB_BRANCH = '12-faster-report'
+const MERGED_PR = [{ number: 31, mergedAt: iso(T0 + HOUR) }]
+const wentAhead = (reached: string) => `${reached} It went ahead on ${T0_DAY}, while you slept.`
+const worded = async ($: T$, w: TW, chose = 'keep') => {
+  await end($, w)
+  const call = await recommended($, 't1', chose, 'It is enough for now.')
+  return { text: textOf(call).split('\n'), labels: labelsOf(call), called: kept(w, 't1').called }
+}
+const claimedBy = async (w: TW, branch: string, tree: object = {}) => {
+  const subject = `${APP}@${branch}`
+  w.store[await handedKey(subject)] = { v: 1, subject, main: APP, branch, lasting: true, session: 's1', at: iso(T0), released: 'o1' }
+  w.trees[`${APP}/.claude/worktrees/${branch}`] = onBranch(branch, [], tree)
+}
+
+test('#5792: a released job whose pull request merged is said to be merged, also once its branch is gone, and one that merged before the release is not', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, BUILT)
+  w.tctl.lists[JOB_BRANCH] = [{ number: 31, mergedAt: iso(T0 - HOUR) }]
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+  await w.clock.advance(HOUR)
+  w.tctl.lists[JOB_BRANCH] = MERGED_PR
+  w.trees[APP] = onBranch('main')
+  const now = await worded($, w)
+  expect(now.text).toContain(wentAhead('What you asked for is merged.'))
+  expect(now.labels).toEqual(['Stop at what was built (Recommended)', 'Build the bigger version too'])
+  expect(now.called).toBe('what was built as asked while you were asleep for 12-faster-report in app')
+})
+
+test('#5792: a released job with only uncommitted work is said to be started, and nothing Dan reads says it was built', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, [], { status: ' M src/report.ts' })
+  const now = await worded($, w)
+  expect(now.text).toContain(wentAhead('What you asked for is started but not committed.'))
+  expect(now.labels).toEqual(['Stop at what you asked for (Recommended)', 'Build the bigger version too'])
+  expect(now.called).toBe('what was started as asked while you were asleep for 12-faster-report in app')
+  expect(now.text.join('\n')).not.toMatch(/was built/)
+})
+
+test('#5792: with no bigger version offered, the question says how far the job got, and its second answer says built only where the work is committed', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, NONE, [], { status: ' M src/export.ts' })
+  const now = await worded($, w)
+  expect(now.text).toContain(`What you asked for is started but not committed. It went ahead on ${T0_DAY}, while you slept: Retry the nightly export once when the file server refuses it.`)
+  expect(now.labels).toEqual(['Leave it as asked (Recommended)', 'Look for a bigger version'])
+})
+
+const NOT_KNOWN: [string, (w: TW) => void][] = [
+  ['GitHub does not answer', w => void (w.tctl.lists[JOB_BRANCH] = 'HTTP 502')],
+  ['GitHub lists a pull request without its merge time', w => void (w.tctl.lists[JOB_BRANCH] = [{ number: 31 }])],
+  ['git keeps no name for the default branch', w => void (w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, noOriginHead: true }))],
+  ['every commit is on the default branch and no pull request says how', w => void (w.trees[APP] = onBranch(JOB_BRANCH, [12], { commits: BUILT, onMain: true }))],
+]
+for (const [why, set] of NOT_KNOWN)
+  test(`#5792: work whose merge could not be read is never said to be merged, unmerged or started: ${why}`, KIT_SCOPE_LIVE, async ($, on) => {
+    const w = await released($, on, TWO, BUILT)
+    set(w)
+    const now = await worded($, w)
+    expect(now.text[0]).toBe('The bigger version of making the report page faster: build it?')
+    expect(now.text).toContain('The guard could not tell whether it was merged.')
+    expect(`${why}: ${now.text.join('\n')}`).not.toMatch(/is merged|not merged|is started|was built/)
+    expect(now.labels).toEqual(['Leave the job as it stands (Recommended)', 'Build the bigger version'])
+    expect(kept(w, 't1').parts.answers.map(a => (a as { tells?: string }).tells ?? '').filter(t => t.includes('could not tell whether what he asked for was merged, so find that first'))).toHaveLength(2)
+    expect(lines(w, 'released-merge-unread')).toHaveLength(why.startsWith('GitHub') ? 1 : 0)
+  })
+
+test('#5792: a job an agent claimed and has nothing to show for is only started, and one built on two branches is merged only once both are', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO)
+  await claimedBy(w, 'agent-a')
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is started but not committed.'))
+  await w.clock.advance(HOUR)
+  await claimedBy(w, 'agent-b', { commits: BUILT })
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+  await w.clock.advance(HOUR)
+  w.tctl.lists['agent-b'] = MERGED_PR
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is merged.'))
+  await w.clock.advance(HOUR)
+  await claimedBy(w, 'agent-a', { commits: BUILT })
+  expect((await worded($, w)).text).toContain(wentAhead('What you asked for is committed but not merged.'))
+})
+
+test('#5792: GitHub is asked once for a job while its question is worded, recommended on and held for, and once for a repository while it does not answer', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await released($, on, TWO, BUILT)
+  await worded($, w)
+  await end($, w)
+  const asks = () => w.counts.gh.filter(a => a[1] === 'pr' && a[2] === 'list').length
+  expect(asks()).toBe(1)
+  await w.clock.advance(HOUR)
+  for (const branch of ['agent-a', 'agent-b']) {
+    await claimedBy(w, branch, { commits: BUILT })
+    w.tctl.lists[branch] = 'HTTP 502'
+  }
+  await end($, w)
+  await end($, w)
+  expect(asks()).toBe(2)
+})
+
 // ---- The list at a session start ----
 
 /** A later session in the same checkout and the same store, and what its start logged. */
@@ -963,13 +1057,13 @@ test('R8: each of the questions, at its longest and asked again after he typed, 
     ['deeper fix', urgentParts({ ...URGENT_DUE, shown, broken: long(160), due: { at, by: 'merged', pr: 123456 } }, at), 'deeper'],
     ['deeper fix, live', urgentParts({ ...URGENT_DUE, shown, broken: long(160), due: { at, by: 'live', pr: 123456 } }), 'patch'],
     ['deeper fix, not seen to merge', urgentParts({ ...URGENT_DUE, shown, broken: long(160), due: undefined }), 'patch'],
-    ...(['built', 'nothing', 'unknown'] as const).flatMap((built): [string, ReturnType<typeof releasedParts>, string][] => [
+    ...(['merged', 'committed', 'started', 'nothing', 'unknown', 'merge-unknown'] as const).flatMap((built): [string, ReturnType<typeof releasedParts>, string][] => [
       [`bigger kept, ${built}`, releasedParts(two, { built, offer }), 'bigger'],
       [`bigger kept, ${built}, its offer gone`, releasedParts(two, { built }), 'bigger'],
       [`none offered, ${built}`, releasedParts(none, { built }), 'look-again'],
     ]),
   ]
-  expect(cases).toHaveLength(12)
+  expect(cases).toHaveLength(21)
   for (const [name, parts, chose] of cases) {
     const made = asked({ ...parts, ...again, recommend: { chose, why: long(40), at, session: 's1' } })
     if ('fault' in made) throw new Error(`${name}: ${made.fault}`)
@@ -982,7 +1076,7 @@ test('R8: each of the questions, at its longest and asked again after he typed, 
     for (const a of parts.answers) expect(a.label.length).toBeGreaterThan(0)
   }
   // A long promise is cut and marked, never dropped.
-  const promise = asked({ ...releasedParts({ ...RELEASED, bigger: 'Precompute the report nightly.', promises: `${long(500)} ${long(500)}` }, { built: 'built' }), recommend: { chose: 'keep', why: 'It is fast enough.', at, session: 's1' } })
+  const promise = asked({ ...releasedParts({ ...RELEASED, bigger: 'Precompute the report nightly.', promises: `${long(500)} ${long(500)}` }, { built: 'merged' }), recommend: { chose: 'keep', why: 'It is fast enough.', at, session: 's1' } })
   if ('fault' in promise) throw new Error(promise.fault)
   expect(dialogText(promise.asked)).toMatch(/You get: the nightly table .* \(cut\)/)
 })
@@ -1022,6 +1116,12 @@ test('R12, R14: a deeper fix question is not yet due in the weekly review until 
 // ---- The settled design ----
 
 const SETTLED_AT = '2026-12-03T15:00:00.000Z'
+const withDayFactOf5792 = <T extends object>(sample: T): T => {
+  const text = JSON.stringify(sample)
+  const now = text.replace(/(?:What you asked for was built|It was built as you asked) on /g, 'What you asked for is merged. It went ahead on ')
+  if (now === text) throw new Error('the settled sample no longer holds the sentence #5792 reworded')
+  return JSON.parse(now) as T
+}
 
 /** The parts the guard builds for each of the four samples, the answer its sample recommends, and the sample. */
 const settledCases = () => {
@@ -1038,8 +1138,8 @@ const settledCases = () => {
   const none: Owed = { ...RELEASED, shown: 'rename-export in app', absent: 'away', asked: 'Rename the export button to Download.', basis: 'the label is set in one place' }
   return [
     [urgentParts(URGENT_DUE, URGENT_DUE.due?.at), 'deeper', q.deeper],
-    [releasedParts(two, { built: 'built', offer }), 'bigger', q.returnBigger],
-    [releasedParts(none, { built: 'built' }), 'look-again', q.returnNone],
+    [releasedParts(two, { built: 'merged', offer }), 'bigger', withDayFactOf5792(q.returnBigger)],
+    [releasedParts(none, { built: 'merged' }), 'look-again', withDayFactOf5792(q.returnNone)],
     [releasedParts(two, { built: 'nothing', offer }), 'bigger', q.returnNothing],
   ] as const
 }

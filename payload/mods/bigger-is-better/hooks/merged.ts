@@ -146,7 +146,7 @@ async function answered($: EngineInterface, main: string, args: string[]): Promi
 }
 
 // The pull requests of `branch` merged since `sinceMs`, earliest first, as GitHub lists them. Throws where it cannot be asked.
-async function branchMerged($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
+export async function branchMerged($: EngineInterface, main: string, branch: string, sinceMs: number): Promise<Merged[]> {
   const listed = await answered($, main, ['pr', 'list', '--head', branch, '--state', 'merged', '--json', 'number,mergedAt', '--limit', '20'])
   if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
   return sinceOnly(

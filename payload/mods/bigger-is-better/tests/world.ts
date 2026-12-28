@@ -637,9 +637,10 @@ export const engine = (store: Record<string, unknown> = {}, state: Record<string
  * A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. `commits` holds when each commit on its branch was made.
  * `rebasing` is the branch a rebase in progress is rebasing, on a checkout whose HEAD holds a commit: mod-kit answers that branch, with `issues` as its issues.
  * `reftable` is a checkout whose refs are kept in tables: its HEAD file holds a fixed stand-in whatever `head` says the checkout is on.
+ * `onMain` says every commit on its branch is on the remote's default branch too, and `noOriginHead` that git keeps no name for that branch.
  * `made` is when git made a linked worktree, in milliseconds, MADE where a test gives none: one made again at the same path has another.
  */
-export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true }
+export type Tree = { main: string; head: string; gitdir?: string; made?: number; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null; commits?: string[]; rebasing?: string; reftable?: true; onMain?: true; noOriginHead?: true }
 
 /** When git made a linked worktree a test gives no time for. */
 export const MADE = 1_797_000_000_000
@@ -1019,6 +1020,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         const since = Date.parse((argv.find(a => a.startsWith('--since=')) ?? '').slice('--since='.length))
         const on = beside.find(([, o]) => o.head.trim() === `ref: ${ref}`)
         if (on === undefined || Number.isNaN(since)) return answer({ exitCode: 128, stdout: '', stderr: `fatal: bad revision '${ref}'` })
+        if (argv.includes('^refs/remotes/origin/HEAD')) {
+          if (on[1].noOriginHead) return answer({ exitCode: 128, stdout: '', stderr: "fatal: bad revision '^refs/remotes/origin/HEAD'" })
+          if (on[1].onMain) return answer(ok(''))
+        }
         return answer(ok((on[1].commits ?? []).some(at => Date.parse(at) >= since) ? '1111111111111111111111111111111111111111\n' : ''))
       }
       if (argv.includes('for-each-ref')) {

@@ -3,7 +3,8 @@ import type { BiggerIsBetterOwed } from '../types/index.d.ts'
 import { ASKED_NAME, BIGGER_NAME, GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import { CUT_MARK, TYPED_MAX, asked, askedPicker, dialogText, labelShown, recordText, rowsFact, sessionCuts, type Asked, type Parts, type Typed } from './asked.ts'
-import { BATCH_MAX, LISTED_ROWS, batchChoices, batchOf, namedRows, readBatch, type Batch, type BatchRow } from './batch.ts'
+import { BATCH_MAX, LISTED_ROWS, batchChoices, batchOf, namedRows, readBatch, stand, type Batch, type BatchRow } from './batch.ts'
+import { branchMerged } from './merged.ts'
 import { TICK_ROWS, sameQuestion, ticksIn } from './mod-kit/morningpicker.ts'
 import { BIGGER_IS_BETTER_OWED_SOURCE, biggerOwed } from './mod-kit/biggerisbetter.ts'
 import { handedReleased, handedUrgent, type Handed } from './handed.ts'
@@ -434,8 +435,8 @@ const labelOf = (o: Owed, chose: string): string =>
 
 // ---- The question a job's own record asks ----
 
-/** Whether anything was built under a release, as git answers: `unknown` where it could not be read. */
-export type Built = 'built' | 'nothing' | 'unknown'
+/** How far a release got, as git and GitHub answer: `unknown` where whether anything was built could not be read, `merge-unknown` where work was found and whether it merged could not. */
+export type Built = 'merged' | 'committed' | 'started' | 'nothing' | 'unknown' | 'merge-unknown'
 /**
  * What a release's question takes from its stored offer: the job's subject, each fact of its two
  * versions the offer's own picker draws, whether the offer still waits on Dan's choice (`waits`),
@@ -464,13 +465,15 @@ type Came = 'picked' | 'stood' | 'other' | 'again'
 const CAME: Record<Came, string> = { picked: PICK_RECORDED, stood: 'already your pick on its offer', other: 'no pick, as its offer holds another pick of yours', again: OFFERED_AGAIN }
 
 const THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you slept', headless: 'with nobody at the prompt' }
-const COULD_NOT_TELL = 'The guard could not tell whether it was built.'
+const COULD_NOT_TELL = { unknown: 'The guard could not tell whether it was built.', 'merge-unknown': 'The guard could not tell whether it was merged.' }
+const GOT_TO = { merged: 'What you asked for is merged.', committed: 'What you asked for is committed but not merged.', started: 'What you asked for is started but not committed.' }
+const LISTED_AS: Record<Built, string> = { merged: 'built', committed: 'built', started: 'started', nothing: 'to be built', unknown: 'to be built', 'merge-unknown': 'to be built' }
 const capital = (s: string): string => `${s.slice(0, 1).toUpperCase()}${s.slice(1)}`
 const labeled = (label: string, value: string): string => labeledFact(label, value).join(' ')
 
 // What a list calls each of the two.
 const urgentCalled = (o: Owed): string => `the deeper fix after the urgent patch for ${o.shown}`
-const releasedCalled = (o: Owed, built: Built): string => `what was ${built === 'built' ? '' : 'to be '}built as asked ${ABSENT_THEN[o.absent ?? 'away']} for ${o.shown}`
+const releasedCalled = (o: Owed, built: Built): string => `what was ${LISTED_AS[built]} as asked ${ABSENT_THEN[o.absent ?? 'away']} for ${o.shown}`
 
 /**
  * The deeper fix question of an urgent patch's record: the patch, and the day it merged, was live
@@ -504,11 +507,11 @@ export const urgentParts = (o: Owed, mergedAt?: string): Parts => {
 const AS_ASKED = 'asked'
 
 /**
- * The on return question of a release's record, by whether anything was built under it. Built, it
- * asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
+ * The on return question of a release's record, by how far it got. Merged, committed or started, it
+ * says which and asks about the bigger version that was kept, or whether to look for one. Nothing built, it says
  * so and offers what was offered as a choice still to make: while the offer waits and removes
  * nothing, an answer that names a version is recorded on it as his pick. Where whether anything
- * was built could not be read, it says the guard could not tell, and never that it was built. The
+ * was built, or whether it merged, could not be read, it says the guard could not tell. The
  * job is named by its offer's subject; one with no subject is "the job on" its branch, and the
  * day's fact ends with what was asked for.
  */
@@ -519,10 +522,10 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
   const when = `on ${day}, ${THEN[o.absent ?? 'away']}${subject === undefined ? `: ${bare(o.asked ?? '')}.` : '.'}`
   const about = (what: string): Parts['about'] => ({ kind: 'happened', what, day })
   const header = 'On return'
-  const unknown = at.built === 'unknown'
-  // Told with either answer where the guard could not tell: the session finds out before it builds on it.
-  const find = unknown ? ' The guard could not tell whether what he asked for was built, so find that first and tell him.' : ''
-  const went = [`It went ahead as you asked ${when}`, COULD_NOT_TELL]
+  const { built } = at
+  const unknown = built === 'unknown' || built === 'merge-unknown'
+  const find = unknown ? ` The guard could not tell whether what he asked for was ${built === 'unknown' ? 'built' : 'merged'}, so find that first and tell him.` : ''
+  const went = built === 'nothing' ? [] : unknown ? [`It went ahead as you asked ${when}`, COULD_NOT_TELL[built]] : [`${GOT_TO[built]} It went ahead ${when}`]
   // An answer that names a version is his pick of the offer where picksOn says so: the hook that
   // reads his answer writes it there and tells the session so, and what the answer `tells` here is
   // what the session is told where no pick was written. Anywhere else the job is offered again.
@@ -542,9 +545,9 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
     return {
       header,
       about: about(capital(job)),
-      facts: unknown ? [...went, none] : [`It was built as you asked ${when}`, none],
+      facts: [...went, none],
       question: 'Look for a bigger version of it?',
-      answers: [look, unknown ? stands('no bigger version is looked for.') : { chose: 'keep', label: 'Leave it as built', does: 'nothing more is built', tells: 'no bigger version is looked for.' }],
+      answers: [look, unknown ? stands('no bigger version is looked for.') : { chose: 'keep', label: built === 'started' ? 'Leave it as asked' : 'Leave it as built', does: 'nothing more is built', tells: 'no bigger version is looked for.' }],
     }
   }
   const said = at.offer?.versions
@@ -567,13 +570,13 @@ export const releasedParts = (o: Owed, at: { built: Built; offer?: OfferSaid }):
   return {
     header,
     about: about(`The bigger version of ${job}`),
-    facts: unknown ? [...went, ...alone] : [`What you asked for was built ${when}`, ...alone],
+    facts: [...went, ...alone],
     question: unknown ? 'Build it?' : 'Build it as well?',
     answers: unknown
       ? [{ chose: 'bigger', label: 'Build the bigger version', does: 'a new job, offered to you first', tells: build }, stands('the bigger version is not built.')]
       : [
           { chose: 'bigger', label: 'Build the bigger version too', does: 'a new job, offered to you first', tells: build },
-          { chose: 'keep', label: 'Stop at what was built', does: 'the bigger version is not built', tells: 'the bigger version is not built.' },
+          { chose: 'keep', label: built === 'started' ? 'Stop at what you asked for' : 'Stop at what was built', does: 'the bigger version is not built', tells: 'the bigger version is not built.' },
         ],
   }
 }
@@ -615,7 +618,7 @@ export const BATCH_TOOL = `mcp__${MOD}__batch`
 const BIGGER_OF = 'The bigger version of '
 // A question the batch holds: a released one, due, built from parts with exactly the two answers
 // that build the bigger version or keep what was built, and no typed words waiting on a reply.
-const batchRowOf = (o: Owed): BatchRow | undefined => {
+const batchRowOf = (o: Owed): Omit<BatchRow, 'reached'> | undefined => {
   const p = o.parts
   if (o.kind !== 'released' || o.answer !== undefined || o.due === undefined || p === undefined) return undefined
   if (p.answers.length !== 2 || p.answers[0]?.chose !== 'bigger' || p.answers[1]?.chose !== 'keep') return undefined
@@ -1055,30 +1058,68 @@ export async function releaseAbsence($: EngineInterface): Promise<{ absent: Excl
 
 // ---- A job's own question put into words ----
 
-// Whether anything was built under a release: a branch an agent was handed under it, a commit on
-// its own branch since, or a checkout of that branch holding a changed file. `unknown` where git
-// does not answer or the branch is gone. A reading that throws is said. Never throws.
+const gitAt = ($: EngineInterface, main: string, ...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', main, ...args], { timeoutMs: GIT_MS })
+
+async function workOn($: EngineInterface, main: string, ref: string, at: string): Promise<'committed' | 'started' | 'nothing' | 'unknown'> {
+  const since = await gitAt($, main, 'rev-list', '-n', '1', `--since=${at}`, ref, '--')
+  if (since.exitCode !== 0) return 'unknown'
+  if (since.stdout.trim() !== '') return 'committed'
+  const trees = await gitAt($, main, 'worktree', 'list', '--porcelain')
+  if (trees.exitCode !== 0) return 'unknown'
+  for (const tree of trees.stdout.split('\n\n')) {
+    const said = tree.split('\n')
+    if (!said.includes(`branch ${ref}`)) continue
+    const root = said.find(l => l.startsWith('worktree '))?.slice('worktree '.length)
+    if (root === undefined) return 'unknown'
+    const status = await statusRun($, root, GIT_MS, (argv, init) => ran($, argv, init))
+    if (status.exitCode !== 0) return 'unknown'
+    if (statusFiles(status.stdout).length > 0) return 'started'
+  }
+  return 'nothing'
+}
+
+const MERGE_KEPT_MS = 2 * 60 * 1000
+const mergesRef = { plugin: 'bigger-is-better', key: 'owedMerges' } as const
+
+async function mergedSince($: EngineInterface, main: string, branch: string, at: string): Promise<boolean | undefined> {
+  const now = await $.clock.now()
+  const kept = Object.fromEntries(Object.entries((await $.state.get(mergesRef)).value ?? {}).filter(([, x]) => now - x.at < MERGE_KEPT_MS))
+  const mine = JSON.stringify([main, branch, at])
+  const held = kept[mine] ?? kept[main]
+  if (held !== undefined) return held.merged ?? undefined
+  try {
+    const merged = (await branchMerged($, main, branch, Date.parse(at))).length > 0
+    await $.state.set(mergesRef, { ...kept, [mine]: { at: now, merged } })
+    return merged
+  } catch (err) {
+    await event($, 'released-merge-unread', { main, branch, error: clip(msg(err)) })
+    await $.state.set(mergesRef, { ...kept, [main]: { at: now, merged: null } })
+    return undefined
+  }
+}
+
+async function reachedOn($: EngineInterface, main: string, branch: string, at: string): Promise<Built> {
+  const ref = `refs/heads/${branch}`
+  const work = await workOn($, main, ref, at)
+  if (work === 'nothing') return 'nothing'
+  const merged = await mergedSince($, main, branch, at)
+  if (merged === true) return 'merged'
+  if (work === 'unknown') return 'unknown'
+  if (merged === undefined) return 'merge-unknown'
+  if (work === 'started') return 'started'
+  const apart = await gitAt($, main, 'rev-list', '-n', '1', `--since=${at}`, '^refs/remotes/origin/HEAD', ref, '--')
+  return apart.exitCode === 0 && apart.stdout.trim() !== '' ? 'committed' : 'merge-unknown'
+}
+
+const LEAST_FIRST = ['unknown', 'merge-unknown', 'started', 'committed', 'merged'] as const
+
 async function builtUnder($: EngineInterface, o: Owed): Promise<Built> {
   const read = await step($, `read whether anything was built for ${clip(o.shown)}`, 'its question says the guard could not tell', async (): Promise<Built> => {
-    if (o.offer !== undefined && (await handedReleased($, o.offer)).handed.length > 0) return 'built'
-    if (o.branch === null) return 'unknown'
-    const git = (...args: string[]) => ran($, ['git', '--no-optional-locks', '-C', o.main, ...args], { timeoutMs: GIT_MS })
-    const ref = `refs/heads/${o.branch}`
-    const since = await git('rev-list', '-n', '1', `--since=${o.at}`, ref, '--')
-    if (since.exitCode !== 0) return 'unknown'
-    if (since.stdout.trim() !== '') return 'built'
-    const trees = await git('worktree', 'list', '--porcelain')
-    if (trees.exitCode !== 0) return 'unknown'
-    for (const tree of trees.stdout.split('\n\n')) {
-      const said = tree.split('\n')
-      if (!said.includes(`branch ${ref}`)) continue
-      const root = said.find(l => l.startsWith('worktree '))?.slice('worktree '.length)
-      if (root === undefined) return 'unknown'
-      const status = await statusRun($, root, GIT_MS, (argv, init) => ran($, argv, init))
-      if (status.exitCode !== 0) return 'unknown'
-      if (statusFiles(status.stdout).length > 0) return 'built'
-    }
-    return 'nothing'
+    const handed = o.offer === undefined ? [] : (await handedReleased($, o.offer)).handed
+    const places: { main: string; branch: string | null }[] = handed.length > 0 ? handed : [o]
+    const reached = new Set<Built>()
+    for (const { main, branch } of places) reached.add(branch === null ? 'unknown' : await reachedOn($, main, branch, o.at))
+    return LEAST_FIRST.find(r => reached.has(r)) ?? (handed.length > 0 ? 'started' : 'nothing')
   })
   return 'said' in read ? 'unknown' : read.value
 }
@@ -1613,7 +1654,7 @@ async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promi
         const together = rows.length > 1 ? rows : []
         const single = hold.filter(o => !together.includes(o))
         const each = `call AskUserQuestion with exactly the input on the line under it and nothing beside it. The words are the guard's own, and only his choice in the dialog closes one.${single.some(o => wants(o) !== undefined) ? ` ${OR_RECOMMEND}` : ''}\n${callsFor(single, now)}`
-        const asOne = `${together.length} of them ask whether to build a bigger version of a job built as asked: ask them together: call ${loadFirst(BATCH_TOOL)} with "bigger" (the ids whose bigger version you recommend building next, or an empty list) and "why" (one line of why), and ask with the input it hands back. They are:\n${together.map(o => `${o.id}: ${batchRowOf(o)?.job ?? ''}`).join('\n')}`
+        const asOne = `${together.length} of them ask whether to build a bigger version of a job that went ahead as asked: ask them together: call ${loadFirst(BATCH_TOOL)} with "bigger" (the ids whose bigger version you recommend building next, or an empty list) and "why" (one line of why), and ask with the input it hands back. They are:\n${together.map(o => `${o.id}: ${batchRowOf(o)?.job ?? ''}`).join('\n')}`
         block = `${GUARD_SAID} owes Dan ${many(hold.length, 'question')} before this turn ends. ${together.length ? `${asOne}${single.length ? `\nAsk each of the other ${single.length} now: ${each}` : ''}` : `Ask each one now: ${each}`}`
         await event($, 'owed-held', { owed: hold.map(o => o.id) })
       }
@@ -2351,14 +2392,14 @@ const WHY_MAX = 100
 export const BATCH_SCHEMA = {
   type: 'object',
   properties: {
-    bigger: { type: 'array', items: { type: 'string' }, description: 'The ids of the questions whose bigger version you recommend building next: an empty list where you recommend keeping each as built.' },
+    bigger: { type: 'array', items: { type: 'string' }, description: 'The ids of the questions whose bigger version you recommend building next: an empty list where you recommend leaving each as it stands.' },
     why: text(`One line of why you recommend that, at most ${WHY_MAX} characters. Dan reads it under the rows.`),
     choose: { type: 'boolean', description: 'True only once Dan chose to pick the rows himself: the rows are then asked as tick boxes, up to three to a picker, one picker after another.' },
   },
   required: ['bigger', 'why'],
 } as const
 export const BATCH_DESCRIPTION =
-  'Word the keep or build bigger questions the guard owes Dan as one question, in place of one picker each: every job built as asked while he was gone that has a bigger version on offer. Up to three are tick boxes, more are one stated answer. It answers with the exact AskUserQuestion input to ask him with, in a picker of its own. Each row\'s answer is recorded on its own question, from his choice in the dialog alone.'
+  'Word the keep or build bigger questions the guard owes Dan as one question, in place of one picker each: every job that went ahead as asked while he was gone and has a bigger version on offer, with how far each got. Up to three are tick boxes, more are one stated answer. It answers with the exact AskUserQuestion input to ask him with, in a picker of its own. Each row\'s answer is recorded on its own question, from his choice in the dialog alone.'
 
 const idList = (v: unknown, name: string): string[] => (Array.isArray(v) && v.every(x => typeof x === 'string' && OFFER_ID.test(x)) ? [] : [`"${name}" must be a list of question ids`])
 export const batchProblem = (input: Record<string, unknown>): string | undefined => {
@@ -2385,7 +2426,7 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
   const here = await mainAt($, await $.session.cwd())
   const now = await $.clock.now()
   const own: { process?: Process } = {}
-  const found: { owed: Owed; row: BatchRow }[] = []
+  const found: { owed: Owed; row: Omit<BatchRow, 'reached'> }[] = []
   const elsewhere: { id: string; asking: Asking }[] = []
   for (const o of (await allOwed($)).owed.filter(o => o.answer === undefined && o.kind === 'released' && (o.session === session || o.main === here))) {
     const worded = await wordedOr($, await passDue($, o))
@@ -2394,7 +2435,12 @@ async function batchable($: EngineInterface): Promise<{ found: { owed: Owed; row
     if (worded.asking !== undefined && (await askedElsewhere($, worded, own, now, 'it is asked here like one nobody is asking'))) elsewhere.push({ id: worded.id, asking: worded.asking })
     else found.push({ owed: worded, row })
   }
-  return { found: found.sort((a, b) => a.owed.at.localeCompare(b.owed.at)).slice(0, BATCH_MAX), elsewhere }
+  const rows: { owed: Owed; row: BatchRow }[] = []
+  for (const f of found.sort((a, b) => a.owed.at.localeCompare(b.owed.at)).slice(0, BATCH_MAX)) {
+    const built = await builtUnder($, f.owed)
+    if (built !== 'nothing') rows.push({ owed: f.owed, row: { ...f.row, reached: built === 'merge-unknown' ? 'unknown' : built } })
+  }
+  return { found: rows, elsewhere }
 }
 
 // What the session is told of the questions left out of a batch: where Dan is being asked each.
@@ -2618,14 +2664,14 @@ const leftTold = (b: Batch): string[] => {
 }
 
 // What the session is told of the rows that hold Dan's answer: each bigger version he chose by its
-// name, how many are kept as built, and the questions it is recorded on.
+// name, how many are left as they stand, and the questions it is recorded on.
 const batchTold = (b: Batch, done: readonly { o: Owed; chose: string }[]): string[] => {
   const names = new Map(namedRows(b).map(p => [p.key, p.label]))
   const bigger = done.filter(d => d.chose === 'bigger')
   const keeps = done.length - bigger.length
   return [
     ...bigger.map(d => `Dan chose ${labelOf(d.o, 'bigger')} for ${names.get(d.o.id) ?? d.o.id}: ${d.o.parts?.answers.find(a => a.chose === 'bigger')?.tells ?? 'it is recorded.'}`),
-    ...(keeps && !bigger.length ? [`Dan kept ${keeps === 1 ? 'it' : keeps === 2 ? 'both' : `all ${keeps}`} as built: no bigger version is built.`] : keeps ? [`The other ${keeps} ${keeps === 1 ? 'is' : 'are'} kept as built.`] : []),
+    ...(keeps && !bigger.length ? [`Dan left ${keeps === 1 ? 'it' : keeps === 2 ? 'both' : `all ${keeps}`} as ${stand(keeps)}: no bigger version is built.`] : keeps ? [`The other ${keeps} ${keeps === 1 ? 'is' : 'are'} left as ${stand(keeps)}.`] : []),
     ...(done.length ? [`Recorded on ${listOf(done.map(d => d.o.id))}.`] : []),
   ]
 }
@@ -2762,7 +2808,7 @@ async function askedBatch($: EngineInterface, e: Record<string, unknown>, next: 
   // A stated answer names only the first rows, so every row is put on his screen in the guard's own words first.
   if (b.rows.length > LISTED_ROWS)
     await step($, `name the rows of batch ${b.id} to Dan`, 'the rows past those the question lists are not named on his screen', async () =>
-      $.ui.log(`${GUARD_SAID}: the ${b.rows.length} jobs its question is about: ${namedRows(b).map((p, i) => `${i + 1}. ${p.label}`).join('; ')}`),
+      $.ui.log(`${GUARD_SAID}: the ${b.rows.length} jobs its question is about: ${namedRows(b).map((p, i) => `${i + 1}. ${p.label} (${p.reached})`).join('; ')}`),
     )
   const r = await next(e as never)
   // The write of an answer takes a row's record off with it; any other end of the dialog leaves it to this.

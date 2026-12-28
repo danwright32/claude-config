@@ -13997,20 +13997,41 @@ parts holds for these.
   the patch, skip the deeper fix", which left a recommendation of it 26 characters of reason).
   One asked before the patch was seen to merge is worded again when it is, at a new wording
   number and without its recommendation.
-- **Whether anything was built under a release is measured** (`builtUnder`): a branch an agent
-  was handed under the release, a commit on the job's branch since the release
-  (`git rev-list -n 1 --since=<the release's time> <branch>`), or a checkout of that branch with
-  a changed file. It answers built, nothing or unknown, unknown where git does not answer or the
-  branch is gone. Until Dan is first shown the question it is measured again each time it is
+- **How far a release got is measured** (`builtUnder`), on each branch an agent was handed under
+  the release, or on the job's own branch where none was. Until #5792 any work at all was worded
+  as built. Now it answers one of six:
+  - **merged:** GitHub lists a pull request of the branch merged since the release
+    (`branchMerged` in `hooks/merged.ts`). It is asked only where git found work or could not
+    read the branch, which is what a merged and deleted branch looks like.
+  - **committed:** a commit on the branch since the release
+    (`git rev-list -n 1 --since=<the release's time> <branch>`), at least one of which is not on
+    the remote's default branch, and no merged pull request.
+  - **started:** a checkout of the branch with a changed file and no commit, or a branch an agent
+    claimed with nothing on it yet.
+  - **merge-unknown:** work was found, and GitHub did not answer, or git could not compare the
+    branch with the remote's default branch, or every commit is already on that branch with no
+    pull request to say how.
+  - **unknown:** git does not answer or the branch is gone, and no merged pull request is found.
+  - **nothing.**
+
+  With several branches the job is said to be as far as the least far of those that hold work, so
+  merged means each of them is. GitHub's answer is kept two minutes for a branch, and a failure
+  two minutes for the repository, so one outage costs one wait and not one for each question. A
+  failure leaves a `released-merge-unread` line in `events.jsonl`, and the question itself says it
+  could not tell. Until Dan is first shown the question it is measured again each time it is
   about to be held for, noted, asked, recommended on or listed, and worded again where its
   words changed, at a new wording number and without its recommendation; a recommendation sent
   for the older words is refused with the question as it now stands.
-  - **Built, a bigger version kept:** "The bigger version of <job>: build it as well?", with
-    the day it was built, the bigger version's Risk and Recurring cost in the offer's words
+  - **Merged, committed or started, a bigger version kept:** "The bigger version of <job>: build
+    it as well?", with which it is ("What you asked for is merged.", "What you asked for is
+    committed but not merged." or "What you asked for is started but not committed."), the day it
+    went ahead, the bigger version's Risk and Recurring cost in the offer's words
     (`versionsSaid`, a read only export of `hooks/offer.ts`) and what it promises. "Build the
-    bigger version too" is a new job with an offer of its own.
-  - **Built, no bigger version offered:** "<Job>: look for a bigger version of it?", with why
-    none was offered. An offer of no bigger version holds no name for its job, so the job is
+    bigger version too" is a new job with an offer of its own. The other answer is "Stop at what
+    was built", or "Stop at what you asked for" where the job is only started.
+  - **The same with no bigger version offered:** "<Job>: look for a bigger version of it?", with
+    how far it got and why none was offered. The other answer is "Leave it as built", or "Leave it
+    as asked" where the job is only started. An offer of no bigger version holds no name for its job, so the job is
     "the job on <branch> in <repository>" and the day's fact ends with what was asked for.
   - **Nothing built** (Dan, 2026-12-06: "Ship it, file a follow-up (Recommended)" and "Day as
     the first fact (Recommended)"): "No version of <job> was built: build which?", in lower
@@ -14025,7 +14046,8 @@ parts holds for these.
     constructor draws such a question closed up, and no other question sets it.
   - **Unknown** (Dan, 2026-12-06: "Say it couldn't tell (Recommended)"): the question is never
     worded as built. Its facts say it went ahead as he asked and "The guard could not tell
-    whether it was built.", and either answer tells the session to find that out first.
+    whether it was built." (or "whether it was merged.", where work was found), and either answer
+    tells the session to find that out first.
 - **A pick given on return** (#4556; Dan chose it as a follow up to #4403 on 2026-12-06: "Ship
   it, file a follow-up (Recommended)"). Until then an answer to the nothing built question was
   no pick, so the session made the offer again and he picked twice. Now "Build the bigger
@@ -14125,16 +14147,17 @@ parts holds for these.
 - **The list at a session start measures before it names** (Dan, 2026-12-06: "Check at start
   (Recommended)"). Each release the list is about to name is measured and put into words
   first, so git runs once for each waiting release at each start where Dan is at the prompt.
-  The list says "what was built as asked ..." only where something was built, and "what was to
-  be built as asked ..." where nothing was, where the guard could not tell, and where the
-  question could not be put into words.
+  The list says "what was built as asked ..." only where the work is merged or committed, "what
+  was started as asked ..." where it is only started, and "what was to be built as asked ..." where
+  nothing was, where the guard could not tell, and where the question could not be put into words.
 - **The weekly review counts an on return question from the day it is kept.** A `released`
   line was never counted as due, so one left unanswered never showed as overdue (R14).
 - **The settled design** is the same page as #4402's, `docs/design/bigger-is-better-questions.html`,
   redrawn for these four as the guard words them. The decisions that changed (D4, D8, D9, D11,
   D12, D21 and D28 to D31) keep what they said before in their reasons. The fixture marks the
   nothing built sample `closed`, and `tests/owed-asked.test.ts` holds the four samples to what
-  the guard draws for them, to the character.
+  the guard draws for them, to the character, but for one sentence: since #5792 the guard says how
+  far a job got where two samples say it was built, and the page is redrawn only on Dan's word.
 - **The check's list.** `tests/test-bigger-is-better-asked.sh` lists the parts of these
   questions and the write that words a record as PARTS, and the writes of a job's own record
   under a kind of their own, RECORD. No picker is listed as not moved, and a list that relists
@@ -14147,16 +14170,19 @@ parts holds for these.
 The morning of 2026-12-06 asked 16 on return questions one picker each, and Dan chose to keep what
 was built 16 times. `mcp__bigger-is-better__batch` (`hooks/batch.ts`, wired in `hooks/owed.ts`) asks
 every on return question that is due, released and unanswered, with the answers "Build the bigger
-version too" and "Keep what was built", in one picker under `bigger-is-better-owed:<batch id>`. The
+version too" and one that leaves the job as it is, in one picker under
+`bigger-is-better-owed:<batch id>`. Since #5792 it says "2 jobs went ahead as you asked" and never
+that they were built, and each row says how far its own job got, measured as the batch is made:
+merged; committed, not merged; started, not committed; or how far it got is not known. The
 session passes `bigger`, the ids it recommends building bigger, and `why`, one line. Up to three
 questions are tick boxes with an answer that ticks none. More than three are one stated answer
-("Keep all 16 as built", or "Build the bigger version of 1 and 2") beside "Choose which myself",
+("Leave all 16 as they stand", or "Build the bigger version of 1 and 2") beside "Choose which myself",
 after which the tool called again with `choose` asks them as tick boxes, three to a picker, each answer
 naming the call for the next (#5123). Past eight rows the guard also prints every row's name in the transcript
 before the dialog. Each row is recorded exactly as a single pick is (`changedOwed` and the
 `owed-answered` line), with what was recommended, and only from Dan's choice in that dialog: a typed
 reply and a closed dialog record nothing, and None ticked beside a job is settled by the same question of
-two answers the morning's pickers use (#5794). One left unticked is kept as built, which the question
+two answers the morning's pickers use (#5794). One left unticked is left as it stands, which the question
 says. The batch is kept in the guard's own
 state (`owedBatch`), one a session. The turn end hold names the tool where two or more such
 questions are due. After a night of sleep mode it is asked the same way, in its own picker, once the

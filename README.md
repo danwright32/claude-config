@@ -22587,8 +22587,9 @@ The hold hands the session the question to ask under a `bigger-is-better-owed:<i
 mod's own words: keep the patch or start the deeper fix; stop at what was built or build the bigger
 version too. Since #4403 these questions are built from parts like the result questions below, out
 of the job's own record, and asked only with the session's recommendation. The on return question
-says what git shows was built under the release: where nothing was, it offers both versions again,
-and where the guard could not tell, it says so and never words the job as built. Since #4556 the
+says how far the release got, as git and GitHub show it: merged, committed but not merged, or
+started (#5792). Where nothing was built it offers both versions again, and where the guard could
+not tell, it says so and never words the job as any of the three. Since #4556 the
 version Dan chooses at the nothing built question is his pick, where no version of the offer takes
 anything away or deletes a file: the mod writes it to the offer, which is still waiting, with the
 write the offer's own picker uses, so the offer is not asked again and the session claims it. It is
