@@ -14109,8 +14109,15 @@ hold_receive_stretch(){
   case "$n" in ''|*[!0-9]*) return 0 ;; esac
   write_receive_stretch "$line" "$1"
 }
+receive_stretch_so_far(){
+  local since="$1" now
+  now="$(date +%s)"
+  case "$since" in ''|*[!0-9]*) since="$now" ;; esac
+  printf 'no shared commit has been applied here since one was found to have failed its tests %s (failed results read: %s)' "$(age_in_words "$(( now - since ))")" "$2"
+}
 receive_stretch_words(){
   case "$1" in
+    failed) printf "The newest one failed its tests, and nothing here receives config until a green commit lands. Look at the failing run: %s" "$(ci_run_hint)" ;;
     unreadable) printf "Whether the newest one passes its tests could not be read. Each automatic sync asks again, and applies it anyway once that has been unreadable for %s." "$(duration_in_words "${SYNC_CI_UNREADABLE_AFTER:-10800}")" ;;
     pending) printf "The newest one is still being tested, or its test run has yet to start. It applies here once its tests pass." ;;
     canceled) printf "The tests of the newest one were canceled, so no result is coming for it. Push again, or run '%s' yourself if you know it is good." "$(receive_command)" ;;
@@ -14232,15 +14239,13 @@ ci_gate_blocks_pull(){   # [$1 = the shared head this run fetched] -> 0 when the
       # unlike an unreadable verdict, a red one is something a person can act on, so the escape is
       # to tell them rather than to lower the gate (L42).
       if [ "$rd_age" -ge "$rd_window" ] 2>/dev/null; then
-        # RUNS, not commits. The count is how many times an automatic tick found the head red, and
-        # several of those are routinely the same commit, so the nearest looking helper renders it
-        # as "2 commits" and says something that is not true twice over (L11, L118).
-        echo "claude-sync: and it has been red for $(duration_in_words "$rd_age") now, over $rd_n run(s) in a row. Nothing on this Mac receives config until a green commit lands, so this needs fixing rather than waiting: look at the failing run with '$(ci_run_hint)'." >&2
+        local rd_so_far; rd_so_far="$(receive_stretch_so_far "$rd_since" "$rd_n")"
+        echo "claude-sync: $rd_so_far. Nothing on this Mac receives config until a green commit lands, so this needs fixing rather than waiting: look at the failing run with '$(ci_run_hint)'." >&2
         # Told ONCE, on the transition, not on every automatic tick. A notification repeated every
         # few minutes is what teaches somebody to dismiss the whole channel (L36).
         if [ -z "$rd_told" ]; then
           rd_told="$rd_now"
-          notify "receiving is stuck: the shared repo has been red for $(duration_in_words "$rd_age")"
+          notify "receiving is stuck: $rd_so_far"
         fi
       else
         notify "not applied: the shared repo's head failed CI"
@@ -17097,14 +17102,8 @@ sync_stuck_records(){
         if [ "$n" -gt 0 ] 2>/dev/null; then
           first="$(awk 'NR==1{print $1}' "$CI_RED_SINCE_FILE" 2>/dev/null)"
           case "$first" in ''|*[!0-9]*) first="" ;; esac
-          local verdict; verdict="$(receive_stretch_verdict)"
-          if [ "$verdict" = failed ]; then
-            printf 'receiving\t%s\t%s\t%s\n' "$n" "${first:--}" \
-              "receiving is stuck: the shared repo's newest commit has failed its tests $n time(s) in a row, the first $(age_in_words "$(( now - ${first:-$now} ))"). Nothing here receives config until a green commit lands. Look at the failing run: $(ci_run_hint)"
-          else
-            printf 'receiving\t%s\t%s\t%s\n' "$n" "${first:--}" \
-              "receiving is stuck: no shared commit has been applied here since one was found to have failed its tests, first $(age_in_words "$(( now - ${first:-$now} ))"). $(receive_stretch_words "$verdict")"
-          fi
+          printf 'receiving\t%s\t%s\t%s\n' "$n" "${first:--}" \
+            "receiving is stuck: $(receive_stretch_so_far "$first" "$n"). $(receive_stretch_words "$(receive_stretch_verdict)")"
         fi ;;
     esac
   fi
@@ -17750,11 +17749,7 @@ mods_lag_causes(){
   esac
   while IFS=$'\t' read -r kind count first sentence; do
     [ "$kind" = receiving ] || continue
-    if [ "$(receive_stretch_verdict)" = failed ]; then
-      echo "the CI gate is holding every receive: the shared repo's newest commit has failed its tests $count time(s) in a row"
-    else
-      echo "no shared commit has been applied here since one was found to have failed its tests (said above)"
-    fi
+    echo "$(receive_stretch_so_far "$first" "$count") (said above)"
   done <<CAUSEEOF
 $(sync_stuck_records)
 CAUSEEOF

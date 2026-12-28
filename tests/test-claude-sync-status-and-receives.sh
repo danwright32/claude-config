@@ -337,7 +337,7 @@ dbg "#1535 status with every cause present: $out_ml3"
 check "#1535 a held watcher is named as a cause" \
   "line_has \"\$out_ml3\" 'likely cause' 'held'"
 check "#1535 a shared repo failing its tests is named as a cause" \
-  "line_has \"\$out_ml3\" 'likely cause' 'failed its tests'"
+  "line_has \"\$out_ml3\" 'likely cause' 'failed its tests' 'failed results read: 3' && ! line_has \"\$out_ml3\" 'likely cause' 'in a row'"
 check "#1535 an installed watcher that is not running is named as a cause" \
   "line_has \"\$out_ml3\" 'likely cause' 'watcher is installed but not running'"
 check "#1535 and a cause that is no longer true is no longer named" \
