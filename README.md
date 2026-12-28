@@ -3859,8 +3859,9 @@ session, its transcript and the picker's id, or the library could not be asked):
 an answer of his would be lost. It says so to Dan and to the session in the same words (one notice
 through `hooks/lib/hook-notice.sh`, on exit 0, the picker being already answered), with what reads
 his answer into the record for each of the two pickers it may have been (the label command for an
-approval of wording; a Bash call that runs `create-milestone.sh`, or a merge typed in that session,
-for whether a feature is announced), and that nothing is lost if it was neither.
+approval of wording; a Bash call that runs `create-milestone.sh` or the dev update's `gather.js`, or
+a merge typed in that session, for whether a feature is announced), and that nothing is lost if it
+was neither.
 
 What bounds it: one call reads back at most fifty sessions' transcripts, one pass each, and only
 while its 12 seconds last (`CHECK_SECONDS`): a call out of time stops before the next session. At
@@ -4161,8 +4162,9 @@ How his answer reaches the record is the path an approval takes (#3789, above). 
 noted when he answers it, by its ids alone like every picker, and a hook that asks later reads the
 session's transcript and writes one `decided` line for the picker (`answer` yes, no or other), or a
 `settled` line for one that was no answer of his. Two hooks ask: the merge gate, at the merge, and
-`hooks/announce-label-ask.sh`, on a Bash call that runs `create-milestone.sh` by name, since the
-helper's own question reads the record only. The discovery picker is the record's second source
+`hooks/announce-label-ask.sh`, on a Bash call that runs `create-milestone.sh` or the dev update's
+`gather.js` by name, since the question each asks reads the record only.
+The discovery picker is the record's second source
 (`NOTED_SOURCES`) and has its own judge. Each judge gives a line to a noted picker of its own
 source, settles one that names no source the record reads, and gives the other source's picker no
 line at all, so whichever hook reads a session first, the other judge still finds its picker
@@ -4171,21 +4173,37 @@ no feature) is settled once it has been read and said, as an approval picker tha
 is. What that costs: a session whose only unjudged picker belongs to the other judge is read again,
 and counts among the fifty one call reads, until the other judge has asked.
 
-The command line a session can run reads the record only. The library's three verbs for this
-(`decision`, `milestone-line`, `finishes`) are the helper's and the gate's to run from inside those
-scripts; a session's own Bash command running one is refused by the label hook, which knows only
-`list` and `check` as forms that read. A description or answer file handed to them is read whole or
-refused, never cut.
+The command line a session can run reads the record only. The library's four verbs for this
+(`decision`, `milestone-line`, `finishes`, `owed`) are the helper's, the gate's and the dev update's
+to run from inside those scripts; a session's own Bash command running one is refused
+by the label hook, which knows only `list` and `check` as forms that read. A description or
+answer file handed to them is read whole or refused, never cut.
+
+**The dev update names a finished milestone nobody announced (#3805).** The gate judges one pull
+request at one moment, so it never sees a last issue closed by hand, by a commit message or by a
+merge in GitHub's own page, or one moved to another milestone. So on every run
+`skills/pennie-dev-update/gather.js` reads every milestone, open and closed, of each repository that
+announces, in pages of 100, and names each one still owed an announcement until it is settled, with
+the picker to ask him. The library's `owed` judges a milestone by the gate's own rule (`_owes`, the
+one function both call): its line or the record says yes, no issue is open in it, and the record
+holds no announcement that GitHub says merged for it and no `Not announcing` of his. A milestone
+closed on GitHub with issues still open is not finished, and nor is one that never had an issue. A
+milestone or a page that could not be
+read is said as unread, with how many were read, and the run goes on.
 
 Known edge: a feature whose last open issue is cleanup rather than the release asks him at that
-point. Not covered: a merge made in GitHub's own page, which skips every gate here; a milestone
-whose line was edited by hand in GitHub; an answer given on one Mac, which the other does not
-know and asks for again; and a change that deserved an announcement that nobody proposed one for.
+point, and an announcement whose pull request closed no issue of the milestone, or merged in
+GitHub's own page, leaves no line naming it, so the dev update asks about that milestone. Not
+covered: a repository missing from this Mac's registry; a change made in GitHub's own page to a
+milestone's line, where the record holds no answer of his; an answer given on one Mac,
+which the other does not know and asks for again; and a change that deserved an announcement that
+nobody proposed one for.
 
 `hooks/test-announce-approval.sh` holds the picker's rules, the line and the two judges,
 `hooks/test-changelog-tag.sh` the gate (its #3669 section), `hooks/test-announce-label-ask.sh` the
-reading in before the helper runs, `hooks/test-announce-answer-note.sh` the note, and
-`skills/milestone/test-create-milestone.sh` the helper.
+reading in before the helper or the dev update runs, `hooks/test-announce-answer-note.sh` the note,
+`skills/milestone/test-create-milestone.sh` the helper, and
+`skills/pennie-dev-update/test-pennie-dev-update-scripts.sh` the dev update's read.
 
 A merge a program runs meets the same gates (claude-config#4485). The gates are hooks on a Bash
 command, so a `gh pr merge` inside a Makefile, a Python file, a package script or a Monitor's
