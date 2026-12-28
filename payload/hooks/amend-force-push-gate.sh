@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
 #
 # amend-force-push-gate.sh
 # Claude Code PreToolUse(Bash) hook: refuse a SUBAGENT's git command that rewrites a commit it already
@@ -32,10 +33,8 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
-# Only a subagent's git command is judged, and only one naming an amend or a push, so nearly every
-# call leaves before python starts, and the main session's before any library loads.
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
-# A pair of braces can make each of those words with none of
+# A pair of braces can make words with none of
 # them in the text (`git pu{sh,sh}`, `git commit -{-amend,-no-edit}`, `env -u {X,gi}t push`,
 # claude-config#5178), so a command holding one is read whatever it names. In the payload a {
 # of the command is one no " follows: every { of the JSON around it opens a key. So can a quote

@@ -399,8 +399,8 @@ A job already under way when the guard arrived on a Mac (a branch with an open p
 with a commit in the 14 days before that came after any pull request of its that merged) has a
 pass of its own and is not held; an older branch, or one with no commit since its pull request
 merged, got none, and work picked up again on it needs a pass like any new job. A Mac the guard
-seeded before that rule keeps the passes it gave, one for every branch with commits of its own,
-so an old or merged branch there is not held. A
+seeded before that rule is seeded again under it (#5051), so an old or merged branch there has no
+pass either. Any pass, a seeded one too, ends after 14 days without use. A
 reviewer's branch, a repository kept under a system temp folder (a session's scratchpad
 is one), and an agent's probe in a linked worktree on no branch are written down and never
 refused, though a push from that worktree with no pass is. Put the pass
@@ -410,14 +410,16 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 - **Dan picked a version.** Call `mcp__bigger-is-better__claim` with `offer`, the id of the offer
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
   to change. The guard shows him a line naming the offer and the version he chose. On a branch
-  that names an issue the claim lasts until the guard sees that branch's pull request merge. On any
+  that names an issue the claim lasts until the guard sees that branch's pull request merge, or
+  until it has gone 14 days without use. On any
   other branch it lasts for this session. A checkout in the middle of a rebase counts as on the
   branch being rebased. A claim from a checkout on no branch is refused, since no merge could end
   it and no result could be recorded for it: check out the job's branch there, or name a path in
   the worktree the job is built in, and send it again. The path is one that
   is on disk already: for a job in a worktree, the worktree's folder once it is made. A claim
-  written over a live claim under another offer says so in its answer, naming the offer it
-  replaced. Where the guard kept passes for that subject that it could not read, the answer says
+  written over a claim under another offer that still passed says so in its answer, naming the
+  offer it replaced. Where the guard kept passes for that subject that it could not read, the
+  answer says
   the claim replaced them and where each is kept, to a builder as to the main session, and a
   cover's answer says the same for each issue. Put every bigger version he picks on record, by
   this call, a cover or a dispatch: while this session holds a bigger pick that none of them names
@@ -427,7 +429,8 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
   first, since it is not shown at the session start, then call it with `offer`,
   `issues` (the phase issues, by number) and `path`, the checkout of their repository. A branch
   that names one of those issues is then built under that offer, in any session, until its pull
-  request merges.
+  request merges, or until that issue's pass has gone 14 days without use, a phase not yet
+  started included.
 - **The job is exempt.** Load `mcp__bigger-is-better__exempt` with ToolSearch first, then call it
   with `reason` first, then `why` in a
   few words of your own, then `kindOfWork` and `whatItIsFor` from the lists an offer uses, and
@@ -716,8 +719,16 @@ record beside that promise before it merges, and the guard holds the merge until
    script, an alias, GitHub's API, the website), and says it in the session once it finds one.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
-picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
-until its bar is set (#4186).
+picked stated, for a job picked as asked or built while he was away too. It holds nothing for
+size: that bar only logs until merges have been sized for two weeks and the count is taken again
+(#5847). It writes the size once a reading of its own finds the pull request merged, and tries
+again at the next reading where the size could not be written. One still open when its merge
+command returns is read again for a day, while the session that ran the command is still
+running. A merge those readings never find, one that finishes after that session has ended
+(#5860), and the oldest of more than 20 waiting in one session are not sized.
+
+A pass ends 14 days after its last use. A change on that branch is then refused as a new job:
+make the offer again, or declare the exemption that fits.
 
 ## An exempt pairing
 
@@ -753,8 +764,10 @@ Run it with
 `node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
 and add `--since` with a day as YYYY-MM-DD to count from that day on. It writes no file. It lists
 every exempt pairing with how many jobs went through under it and the call that has Dan asked
-again, and it lists a pairing for exemption only once it has enough of his picks. A pairing with
-fewer prints as not yet measured: do not ask him to exempt that one because of the review.
+again, and it lists a pairing for exemption only once it has 8 of his picks or more, some of them
+between two versions, with at least half of those going to the version asked for. A pairing with
+fewer picks prints as not yet measured, and one with 8 or more that falls short of that half is
+not listed: do not ask him to exempt either because of the review.
 <!-- shared:begin -->
 ## A better idea found mid-build
 

@@ -204,11 +204,19 @@ extension DesignFixture {
 
   /// The Settings window as the app draws this scenario: every account, hidden or not. `unsaved`
   /// names the account whose switch was just pressed and could not be saved, if the frame draws that.
-  func settingsModel(_ name: String, unsaved: String?) throws -> SettingsModel {
+  func settingsModel(_ name: String, unsaved: String?, edits: [AccountEditEvent] = [], secondsLater: Int64 = 0) throws -> SettingsModel {
     guard let scenario = scenarios[name] else { throw DesignFixtureError.noScenario(name) }
     let hidden = Set(scenario.hidden ?? [])
     let accounts = scenario.accounts ?? []
     if let unsaved, !accounts.contains(where: { $0.name == unsaved }) { throw DesignFixtureError.noAccount(unsaved, scenario: name) }
-    return SettingsModel(rows: accounts.map { SettingsRow(id: $0.name, name: $0.name, on: !hidden.contains($0.name), notSaved: $0.name == unsaved) })
+    let editing = edits.reduce(AccountEditing()) { $0.after($1, now: At.now).editing }
+    let now = At.now + secondsLater * 1_000
+    return SettingsModel(
+      rows: accounts.map {
+        SettingsRow(
+          id: $0.name, name: $0.name, on: !hidden.contains($0.name), notSaved: $0.name == unsaved, canDelete: !$0.inUse,
+          says: editing.problem(for: $0.name), renaming: editing.field(for: $0.name, now: now))
+      },
+      sheet: editing.sheet(now: now), canEdit: !editing.isUnderWay)
   }
 }

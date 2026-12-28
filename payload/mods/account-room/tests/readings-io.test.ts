@@ -88,7 +88,7 @@ test('a repository this account cannot see is named as not found, and an empty o
   const unseen = world((_, path) => (path === 'user' ? ok({ login: 'someone' }) : refused(404, 'Not Found')))
   expect(await readEveryMac(unseen.io, REPO)).toMatchObject({ ok: false, kind: 'not-found', status: 404 })
   const empty = world((_, path) => (path === BASE ? ok({ full_name: REPO }) : refused(404, 'This repository is empty.')))
-  expect(await readEveryMac(empty.io, REPO)).toEqual({ ok: true, value: { files: [], unavailable: [] } })
+  expect(await readEveryMac(empty.io, REPO)).toEqual({ ok: true, value: { files: [], notes: [], unavailable: [] } })
 })
 
 test('a readings file that does not parse is named for its Mac, and the other Macs are still read', async () => {

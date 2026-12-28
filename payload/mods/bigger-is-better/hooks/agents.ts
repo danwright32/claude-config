@@ -32,7 +32,9 @@ import {
   live,
   offerFault,
   oneOf,
+  PASS_IDLE_DAYS,
   passKey,
+  passesNow,
   pathFault,
   pickedHere,
   placed,
@@ -43,6 +45,7 @@ import {
   replacedBy,
   replacedSaid,
   sha256,
+  stamped,
   strangers,
   unkept,
   versionOf,
@@ -443,12 +446,14 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
   const session = await $.session.id()
   const now = await $.clock.now()
   // The pass the issue itself carries, which the cover tool wrote from Dan's answer.
-  const coverStep = await step($, `read what issue #${issue} is already built under`, 'nothing was dispatched', async (): Promise<Pass | undefined> => {
-    const held = await heldAt($, await passKey(name, true, session), name)
-    return live(held.pass) ? held.pass : undefined
+  const coverStep = await step($, `read what issue #${issue} is already built under`, 'nothing was dispatched', async (): Promise<{ key: string; covered?: Pass; idle?: Pass }> => {
+    const key = await passKey(name, true, session)
+    const held = await heldAt($, key, name)
+    if (passesNow(held.pass, now)) return { key, covered: held.pass }
+    return live(held.pass) ? { key, idle: held.pass } : { key }
   })
   if ('said' in coverStep) return unkept(coverStep, DISPATCH_AGAIN)
-  const covered = coverStep.value
+  const { covered, idle } = coverStep.value
   const route = ROUTE_FIELDS.find(f => input[f] !== undefined) ?? 'exempt'
   if (route !== 'offer' && covered?.from === 'dan') {
     const under = covered.offer !== undefined ? `Dan's pick (offer ${covered.offer})` : "a pass from Dan's own answer"
@@ -469,7 +474,8 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return covered.offer === id || (await claimedUnder($, id)).jobs.some(j => j.subject === name && j.ended === undefined)
     })
     if ('said' in boundStep) return unkept(boundStep, DISPATCH_AGAIN)
-    const offer = await pickedHere($, id, 'dispatch', boundStep.value)
+    const wasCovered = idle?.kind === 'claimed' && idle.offer === id ? ` ${of} was covered under it, and that pass ended after ${PASS_IDLE_DAYS} days without use.` : ''
+    const offer = await pickedHere($, id, 'dispatch', boundStep.value, 'dispatch', wasCovered)
     if (!('stored' in offer)) return offer
     const stored = offer.stored
     const v = versionOf(stored)
@@ -589,6 +595,8 @@ async function takeDispatch($: EngineInterface, input: Record<string, unknown>, 
       return urgentOtherIssue($, tieTo, tie.other, main)
     }
   }
+  if (covered !== undefined && covered.offer !== undefined && covered.offer === to.next.offer)
+    await step($, `mark the pass of issue #${issue} used by this dispatch`, `its ${PASS_IDLE_DAYS} days without use still count from its last use`, () => stamped($, { pass: covered, key: coverStep.value.key }))
   const replaced = replacedSaid(kept.replaced !== undefined ? [{ what: 'dispatch', route: routeOf(kept.replaced) }] : [])
   await $.ui.log(to.line)
   await logged($, DECISIONS, 'dispatched', { ...to.record, ...replaced }, `write the decisions line for the dispatch of issue #${issue}`, `the dispatch stands in the guard's store and is missing from ${DECISIONS}`)
@@ -714,7 +722,8 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`
-  // What a tool's pass replaced is the live pass it was written over and nothing else: keepPass sets
+  // What a tool's pass replaced is the pass it was written over, where that one still passed
+  // (`passesNow`), and nothing else: keepPass sets
   // a pass that does not read aside only for a claim under Dan's pick, so the answers below say
   // nothing of one.
   const replacedOf = (k: Parameters<typeof replacedBy>[0]) => replacedSaid(replacedBy(k))

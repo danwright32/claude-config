@@ -169,6 +169,8 @@ public actor FiguresReader {
   private let timeout: Duration
   private let send: @Sendable (AppEvent) async -> Void
   private var running = false
+  private var turns: [CheckedContinuation<Void, Never>] = []
+  var waiting: Int { turns.count }
 
   public init(
     runner: any ProcessRunning, clock: any WallClock, files: any FileStore, paths: AppPaths,
@@ -189,11 +191,38 @@ public actor FiguresReader {
     // Set before the first suspension, so a second call arriving during the run sees it.
     guard !running else { return false }
     running = true
-    defer { running = false }
+    defer { endTurn() }
+    await figures()
+    return true
+  }
 
+  public func edit(_ edit: AccountEdit) async -> EditOutcome {
+    if running {
+      await withCheckedContinuation { turns.append($0) }
+    } else {
+      running = true
+    }
+    defer { endTurn() }
+    let record = await start(edit)
+    if case .exited(let code, _, _) = record.outcome {
+      if helperWroteCodes.contains(code) { await show(record) }
+      if code == EditOutcome.savedWithNoBoardCode { await figures() }
+    }
+    return EditOutcome(record.outcome)
+  }
+
+  private func endTurn() {
+    if turns.isEmpty { running = false } else { turns.removeFirst().resume() }
+  }
+
+  private func figures() async {
+    await show(await start(nil))
+  }
+
+  private func start(_ edit: AccountEdit?) async -> RunRecord {
     let startedAt = clock.nowMs()
     let outcome: RunOutcome
-    switch spec() {
+    switch spec(edit) {
     case .refused(let why): outcome = .couldNotStart(why)
     case .spec(let spec): outcome = await runner.run(spec, timeout: timeout)
     }
@@ -203,6 +232,10 @@ public actor FiguresReader {
     } catch {
       FileHandle.standardError.write(Data("account limits: could not record a run in \(paths.runs): \(error.localizedDescription)\n".utf8))
     }
+    return record
+  }
+
+  private func show(_ record: RunRecord) async {
     await send(.readerFinished(record))
 
     // Read even when the reader did not start, so a board written earlier is still shown.
@@ -213,7 +246,6 @@ public actor FiguresReader {
       board = .unreadable(error.localizedDescription)
     }
     await send(.boardRead(board))
-    return true
   }
 
   /// Starts a run every `cadence`, counted from each start, until cancelled.
@@ -234,7 +266,7 @@ public actor FiguresReader {
     case refused(String)
   }
 
-  private func spec() -> Prepared {
+  private func spec(_ edit: AccountEdit?) -> Prepared {
     let install: InstallRecord
     switch InstallRecord.load(files: files, path: paths.install) {
     case .refused(let why): return .refused(why)
@@ -253,7 +285,7 @@ public actor FiguresReader {
     folders += ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     return .spec(ProcessSpec(
       executable: install.node,
-      arguments: [install.helper, "--out", paths.board, "--board-version", String(BoardDecoder.version), "--repo", install.repo],
+      arguments: [install.helper, "--out", paths.board, "--board-version", String(BoardDecoder.version), "--repo", install.repo] + (edit?.arguments ?? []),
       environment: ["PATH": folders.joined(separator: ":"), "HOME": paths.home]
     ))
   }

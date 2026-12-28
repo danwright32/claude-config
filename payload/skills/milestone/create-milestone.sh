@@ -77,6 +77,12 @@ OQ_GATE="${OPEN_QUESTIONS_GATE:-$HERE/../../hooks/issue_field_gate.py}"
   echo "labels-lib.sh is missing beside create-milestone.sh, so the plan's labels cannot be checked. Nothing was filed." >&2
   exit 1
 }
+# shellcheck source=public-text-check.sh
+. "$HERE/public-text-check.sh" || {
+  echo "WORK-NAME-CHECK-DID-NOT-RUN public-text-check.sh is missing beside create-milestone.sh, so whether the plan's text names a work organization or repository could not be checked. No name was found, because none was looked for. Reinstall the skills with claude-sync pull." >&2
+  echo "ABORTED: no issues were filed, and nothing was created." >&2
+  exit 14
+}
 
 repo="${1:-}"
 plan="${2:-}"
@@ -428,6 +434,65 @@ if [[ -n "$plan_labels" ]]; then
   rm -f "$label_err"
 fi
 
+label_place() {
+  local want n=0 k l own
+  want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  while [[ "$n" -lt "$n_issues" ]]; do
+    if [[ -n "$(jq -r ".issues[$n].title // empty" "$plan")" ]]; then
+      own="$(jq -r "(.issues[$n].labels // []) | length" "$plan" 2>/dev/null)"
+      k=0
+      while IFS= read -r l; do
+        [[ -z "$l" ]] && continue
+        k=$((k + 1))
+        if [[ "$(printf '%s' "$l" | tr '[:upper:]' '[:lower:]')" == "$want" ]]; then
+          if [[ "$own" =~ ^[1-9] ]]; then
+            printf "issue %d's label %d" "$((n + 1))" "$k"
+          else
+            printf "the plan's label %d" "$k"
+          fi
+          return 0
+        fi
+      done <<<"$(labels_for "$n")"
+    fi
+    n=$((n + 1))
+  done
+  printf 'a label the plan would create'
+}
+
+new_label_description="Category first used by the plan for ${title:0:60}"
+ptc_open
+ptc_text "the title" "$title"
+ptc_text "the description" "$description"
+i=0
+while [[ "$i" -lt "$n_issues" ]]; do
+  if ! it="$(jq -r ".issues[$i].title // empty" "$plan")"; then
+    ptc_unread "issue $((i + 1))'s title"
+  fi
+  if [[ -n "$it" ]]; then
+    if ! ib="$(jq -r ".issues[$i].body // \"\"" "$plan")"; then
+      ptc_unread "issue $((i + 1))'s body"
+    fi
+    ptc_text "issue $((i + 1))'s title" "$it"
+    ptc_text "issue $((i + 1))'s body" "$ib"
+  fi
+  i=$((i + 1))
+done
+while IFS= read -r l; do
+  [[ -z "$l" ]] && continue
+  ptc_text "$(label_place "$l")" "$l"
+done <<<"$missing_labels"
+if [[ -n "$missing_labels" ]]; then
+  ptc_text "a new label's description (the title's first 60 characters)" "$new_label_description"
+fi
+ptc_check "$repo"
+plan_text_rc=$?
+ptc_close
+if [[ "$plan_text_rc" -ne 0 ]]; then
+  echo "ABORTED: no issues were filed, and nothing was created." >&2
+  exit "$plan_text_rc"
+fi
+text_checked="$(ptc_digest "$repo" "$title" "$description")"
+
 # --- the milestone's own refusals, before anything is written ---------------
 # The plan's own issue count is passed through, so the "2 or more issues" threshold
 # is enforced on this path too rather than only on the ad hoc filing paths. A plan
@@ -445,7 +510,7 @@ ensure_args=("$repo" "$title" --create-approved --for-issues "$((n_issues - comp
 # here. Only a change on GitHub between this read and the real resolution below, a
 # milestone created or closed in those seconds, can still refuse after the labels exist.
 if [[ -z "$dry" && -n "$missing_labels" ]]; then
-  pre_out="$(DRY_RUN=1 bash "$ENSURE" "${ensure_args[@]}" 2>&1)"
+  pre_out="$(DRY_RUN=1 MILESTONE_TEXT_CHECKED="$text_checked" bash "$ENSURE" "${ensure_args[@]}" 2>&1)"
   pre_rc=$?
   if [[ "$pre_rc" -ne 0 ]]; then
     printf '%s\n' "$pre_out"
@@ -474,7 +539,7 @@ if [[ -n "$missing_labels" ]]; then
       echo "WOULD-CREATE-LABEL $l"
       continue
     fi
-    lb_create "$repo" "$l" "ededed" "Category first used by the plan for ${title:0:60}" "$label_err"
+    lb_create "$repo" "$l" "ededed" "$new_label_description" "$label_err"
     case $? in
       0) echo "CATEGORY-LABEL-CREATED $l" ;;
       3) echo "CATEGORY-LABEL-EXISTS $l" ;;
@@ -490,7 +555,7 @@ if [[ -n "$missing_labels" ]]; then
 fi
 
 # --- resolve the milestone through the shared helper ----------------------
-ms_out="$(bash "$ENSURE" "${ensure_args[@]}" 2>&1)"
+ms_out="$(MILESTONE_TEXT_CHECKED="$text_checked" bash "$ENSURE" "${ensure_args[@]}" 2>&1)"
 ms_rc=$?
 
 printf '%s\n' "$ms_out"

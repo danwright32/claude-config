@@ -9,8 +9,7 @@
 # five suites, dealt by their measured cost and kept together where one section makes the fixtures
 # another reads (claude-config#3624): test-slack-drafts-code-loaders.sh itself, -data-names,
 # -package-runs, -python and -shell-input. Every check is as it was, and a comment saying "above"
-# or "below" means in whichever of the five holds it. Every other judgement of the gate is in
-# test-slack-drafts-only-gate.sh and the five suites split from it (#3575).
+# or "below" means in whichever of the five holds it.
 #
 # The world they all run in (the gate under test, the throwaway folder and its judgement cache,
 # POST) is lib/slack-drafts-gate-harness.sh, the one place each of them takes it from. The helper
@@ -57,7 +56,7 @@ print(json.dumps({"session_id": "f6017250-8f33-47ac-bbb2-b82a7c319d0d",
 bash_input() { python3 -c 'import json, sys; print(json.dumps({"command": sys.argv[1], "description": "d"}))' "$1"; }
 
 RC=0; OUT=""; ERR=""
-run_raw() { # run_raw <stdin text>
+run_raw() {
   local errf; errf="$(mktemp "${TMPDIR:-/tmp}/slack-gate-err.XXXXXXXX")"
   OUT="$(printf '%s' "$1" | bash "$HOOK" 2>"$errf")"; RC=$?
   ERR="$(cat "$errf")"; rm -f "$errf"
