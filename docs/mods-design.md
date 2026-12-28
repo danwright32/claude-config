@@ -1132,7 +1132,7 @@ Each in a rendered design round unless marked picker.
 | Manual steps (#614) | Colour | An amber heading and an amber rule down the card's left edge; the step to do is bold white. The steps card only; the question and handoff keep just an amber lead line (Dan asked for heading and rule together; picker on scope) |
 | Is it live (#617) | The card | Boxed, the blocked card's shape (over a left rule and plain text). No lead-in sentence from Claude: it would repeat the card |
 | Is it live (#617) | Its state | Leads the title: "Live:" green, "Merged, deploying:" grey, "Could not confirm live:" amber (over the right end of the title and a line of its own) |
-| Is it live (#617) | The message for whoever asked | Pinned in the band until Dan presses Mark sent, with Copy; the card stays in the chat. Its heading, "Message for Kris", is violet: not amber beside the steps card, and not blue, which reads as a link (Dan changed his first pick, a box under the card; two colour rounds) |
+| Is it live (#617) | The message for whoever asked | Pinned in the band until Dan presses Mark sent, with Copy; the card stays in the chat. Its heading, "Message for [a teammate]", is violet: not amber beside the steps card, and not blue, which reads as a link (Dan changed his first pick, a box under the card; two colour rounds) |
 | Simpler (#619) | The button | At the top of the long answer it is about, under Dan's question, drawn into Claude's reply (Dan asked for it there over the band rows). It is clicked: a button in the transcript takes no one-key shortcut, and a very long answer scrolls it off the top |
 | Add-on notes (#620) | The resume line | One dim grey line: "+ add-on: Adding a direct link to the commission and carrying on." It names the addition only (picker on the words, round on the shape) |
 | Away and home (#621) | Coming home | A boxed card in the band, amber heading "Held while you were away", one row per held thing with its own button and a thin line between rows; nothing opens until pressed (Dan asked for the box with divided rows) |
@@ -3300,9 +3300,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   transcripts hold only 186 turns from the 30 days before, in which none of the four fires. Together:
   16 turns to 11, all 11 real, none of the 5 false.
 - **A page of steps needs a card too** (#1811). On 2026-10-27 a work repository session published
-  "Regal changes for Marcia", a page of 13 journey edits for Dan, and pinned no card; Dan had to ask
-  for one, then ask why he had to. The rule lived only in memory and prose (L27). So a page
-  published with the Artifact tool is judged as it is published, from the file it was published from
+  a page of 13 journey edits for Dan, and pinned no card; Dan had to ask for one, then ask why he
+  had to. The rule lived only in memory and prose (L27). So a page published with the Artifact tool is judged as it is published, from the file it was published from
   (`hooks/page.ts`, `hooks/pages.ts`), and a turn that published a page of steps does not end until
   the steps tool was called in it, or Claude says none of the steps are Dan's to do now.
   - **How a page of steps is told from a report**, the issue's open question, settled by the
@@ -5486,9 +5485,9 @@ ones marked open are the builder's choice, waiting on Dan.
   change is live, so it is pinned in the band only from a card that says live, or no deploy step
   recorded, where merging is going live (Dan, 2026-10-19). A message passed on a deploying card,
   or on one that could not confirm live (failed or unreachable, Dan, 2026-10-19), is held: the
-  card ends "Message for Kris waits until this is live.", /live lists it without its words, and a
-  row already pinned is taken down. The live and no deploy calls require the message; the others
-  accept it but never require it.
+  card ends "Message for [a teammate] waits until this is live.", /live lists it without its
+  words, and a row already pinned is taken down. The live and no deploy calls require the message;
+  the others accept it but never require it.
 - **A message waits until Dan presses Mark sent**, never until the next card: a later card for
   the same PR that names nobody keeps the message as it was, sent or not, and a message marked
   sent stays sent while a new card carries the same words; new words wait again (#704).
