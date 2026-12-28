@@ -2274,9 +2274,6 @@ test('a report of a job whose process group still runs keeps it named, as finish
   expect((await jobsOf($)).length).toBe(1)
 })
 
-// #4791: a finished job's traced group can be one it does not own, such as the Claude Code
-// session's. A job's own processes are the ones its exited shell, the group's leader, left to
-// launchd and their children in the group; a group holding anything else is never advised as a whole.
 test('a finished job whose process group is the Claude Code session is never advised a group kill, and nothing in it is named to stop (#4791)', withDeps, async ($, on) => {
   mock.clock(on, { now: 0 })
   world(on, { tail: 'waiting\n', size: 8, pgid: 83183, members: '83183 1201 claude\n83190 83183 caffeinate\n' })
