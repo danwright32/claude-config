@@ -15,7 +15,9 @@ const PLAIN = [
   ['bigger.removes', []],
   ['bigger.recurringCost', 'none'],
 ].reduce((o, [path, value]) => withPath(o, path as string, value), TWO as Record<string, unknown>)
-type Kept = { state: string; picked?: Record<string, unknown> }
+const ALERT = { ...PLAIN, whatItIsFor: 'alert or automated message', sentTo: 'our own Slack' }
+const both = (asked: string[], bigger: string[]) => withPath(withPath(PLAIN, 'asked.removes', asked), 'bigger.removes', bigger)
+type Kept = { state: string; offer: Record<string, unknown>; picked?: Record<string, unknown> }
 
 const opened = async ($: T$, on: Parameters<typeof treeWorld>[1], file: string | undefined = standing('versions')) => {
   const w = treeWorld($, on)
@@ -53,12 +55,63 @@ test('an offer of no bigger version is settled too, and nothing says he agreed t
   expect(said(r)).not.toContain('He agrees')
 })
 
+for (const [what, input] of [
+  ['both versions take the same things away', both(['The hourly line', 'The daily total'], ['The hourly line', 'The daily total'])],
+  ['both take the same things away, listed in another order and case', both(['The hourly line', 'The daily total'], ['the daily total.', 'The hourly line'])],
+  ['the job is an alert in our own Slack', ALERT],
+  ['the job is a Slack alert and both take the same things away', { ...both(['The hourly line'], ['The hourly line']), whatItIsFor: ALERT.whatItIsFor, sentTo: ALERT.sentTo }],
+] as const)
+  test(`the recommended version is taken and Dan is not asked where ${what}`, KIT, async ($, on) => {
+    const w = await opened($, on)
+    await offer($, input)
+    expect(kept(w).picked?.picked).toBe('bigger')
+  })
+
 test('Dan is shown one line naming what was decided for him, and the version not taken', KIT, async ($, on) => {
   const w = await opened($, on)
   await offer($, PLAIN)
   expect(w.logs).toEqual([
     'Decided for you under your standing answer: the bigger version of making the report page faster. Precompute the report nightly and serve it from a table. Say so to have the version you asked for instead. Offer o1.',
   ])
+})
+
+for (const [what, sentTo, says] of [
+  ['says nothing of where it is sent', undefined, 'missing "sentTo"'],
+  ['says where it is sent in words of its own', 'Slack and email', '"sentTo" is outside its list'],
+] as const)
+  test(`an offer of an alert that ${what} is refused, and nothing is stored`, KIT, async ($, on) => {
+    const w = await opened($, on)
+    const r = await offer($, { ...ALERT, sentTo })
+    expect(r.deny).toContain(says)
+    expect(r.deny).toContain('our own Slack; anywhere else')
+    expect(r.deny).toContain('Nothing was stored')
+    expect(w.store['offer:o1']).toBeUndefined()
+    expect(w.events().filter(l => l.kind === 'refused')).toHaveLength(1)
+  })
+
+test('an offer of an alert with other faults too is told of every one at once', KIT, async ($, on) => {
+  await opened($, on)
+  const r = await offer($, { ...withPath(ALERT, 'bigger.ceilingBasis', undefined), sentTo: undefined })
+  expect(r.deny).toContain('missing "sentTo"')
+  expect(r.deny).toContain('missing "bigger.ceilingBasis"')
+  expect(r.deny?.match(/refused this offer/g)).toHaveLength(1)
+  expect(r.deny).toContain('Put each of those right')
+})
+
+test('where a message is sent is on the decisions line and never in the stored offer', KIT, async ($, on) => {
+  const w = await opened($, on)
+  await offer($, ALERT)
+  expect(kept(w).offer).not.toHaveProperty('sentTo')
+  expect(w.decisions().find(l => l.kind === 'offered')).toMatchObject({ offer: 'o1', sentTo: 'our own Slack' })
+})
+
+test('Dan is told what is taken away where both versions take it away', KIT, async ($, on) => {
+  const w = await opened($, on)
+  const r = await offer($, both(['The hourly line.', 'The daily total'], ['The hourly line.', 'The daily total']))
+  expect(w.logs).toEqual([
+    'Decided for you under your standing answer: the bigger version of making the report page faster. Precompute the report nightly and serve it from a table. Both versions take away: The hourly line; The daily total. Say so to have the version you asked for instead. Offer o1.',
+  ])
+  expect(said(r)).toContain('with the version not taken and what both versions take away')
 })
 
 test('the decisions line says the pick was his standing answer and never a picker he read', KIT, async ($, on) => {
@@ -170,7 +223,14 @@ test('the weekly review counts a pick his standing answer made apart from the on
 })
 
 for (const [what, input] of [
-  ['is a message other people are sent', { ...PLAIN, whatItIsFor: 'alert or automated message' }],
+  ['is labeled a background job and says it sends messages anywhere but our own Slack', { ...PLAIN, whatItIsFor: 'background job', sentTo: 'anywhere else' }],
+  ['is an alert sent anywhere but our own Slack', { ...ALERT, sentTo: 'anywhere else' }],
+  ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
+  ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],
+  ['takes something away and has no bigger version', withPath(NONE, 'asked.removes', ['The hourly line'])],
+  ['says in what it takes away that the loss is for good', both(['Deletes the old rows for good'], ['Deletes the old rows for good'])],
+  ['takes the same things away and deletes a file', withPath(both(['The hourly line'], ['The hourly line']), 'bigger.removesPaths', ['src/old.ts'])],
+  ['is a visual design whose versions take the same things away', withPath(both(['The hourly line'], ['The hourly line']), 'kindOfWork', 'visual design')],
   ['drops a table', withPath(PLAIN, 'bigger.what', 'Drops the old runs table once the new one is filled.')],
   ['overwrites data', withPath(PLAIN, 'bigger.risk', 'A wrong key overwrites customer records.')],
 ] as const)
