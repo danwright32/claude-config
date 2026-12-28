@@ -21853,8 +21853,9 @@ given in `review/session-reflection.md`, which is handed over in every turn a re
 `hooks/lib/review-record.py` is the record's one owner: two files beside the session's transcript
 (`<transcript>.review-handed.json` and `<transcript>.review-answered.json`), each written whole and
 moved into place, an answer naming the hand over it answers. A record belongs to one turn, told by
-the `promptId` of the transcript's last user line, so a later prompt of any origin ends only what it says of "this turn": the
-record alone holds no later turn, and what holds one is what the mod keeps of each turn's end,
+the `promptId` of the transcript's last user line, so a later prompt of any origin ends only
+what it says of "this turn": the record alone holds no later turn, and what holds one is what
+the mod keeps of each turn's end,
 told below. Until Dan types, the hand over on file can still be answered from a later turn
 (#5039): `answered` marks the newest review handed over since his last typed message and says it
 marked one of an earlier turn, and `state` reports it beside none as `earlier` (handed or
