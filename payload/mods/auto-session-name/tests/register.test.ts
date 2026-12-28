@@ -1,5 +1,5 @@
 import { expect, mock } from 'claude-code/testing'
-import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { never, test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
@@ -214,7 +214,7 @@ const world = (on: On, o: Opts = {}) => {
     if (clock.now() - w.dropped < MENU_MS) {
       w.menus += 1
       w.live = { ...(w.live as LiveRecord), status: 'waiting' }
-      return new Promise<never>(() => {})
+      return never()
     }
     const how = Array.isArray(o.connect) ? (o.connect[w.connects.length - 1] ?? 'opens') : (o.connect ?? 'opens')
     if (how === 'throws') throw new Error('remote-control is not available to plugins')
