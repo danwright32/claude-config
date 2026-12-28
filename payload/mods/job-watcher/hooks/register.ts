@@ -530,14 +530,6 @@ const groupMembers = async ($: EngineInterface, pgid: number): Promise<Member[] 
   return members.length ? members : 'unknown'
 }
 
-// #4791: what of a finished job's process group is safe to stop. The job's shell is its group's
-// leader, and a finished job's shell has exited, so a group whose leader still runs is someone
-// else's (launchd starts Terminal and the desktop app too) and nothing in it is the job's. Otherwise
-// the job's own processes are the ones its exited shell left to launchd (pid 1) and, inside the
-// group, their children. A process whose parent runs outside the group (the Claude Code process, an
-// agent's shell, a terminal) is not the job's, nor is anything under it, nor any process named
-// claude wherever it sits, and a group holding one named claude is the session's: Claude Code's own
-// group can hold a process left to launchd that it started itself.
 const isClaudeCode = (m: Member) => m.name.split('/').pop() === 'claude'
 const stoppableOf = (group: number, members: Member[]): NonNullable<JobWatch['stoppable']> => {
   const own = new Set<number>()
@@ -1300,12 +1292,6 @@ const JUDGES = ['claude-haiku-5-5', 'claude-sonnet-5-5']
 const JUDGE_MS = 30_000
 const STOP_SETTLE_MS = 2_000
 
-// Whether a running process still owns a job's process group. Claude Code starts each background
-// job as a group of its own whose leader is its child, and a process that exits leaves its children
-// to launchd, pid 1 (both measured 2026-10-04: the job's zsh had the claude process for its parent,
-// and a child left behind by its exited shell had 1). So a group in which some process has a parent
-// outside the group other than launchd belongs to a process still running. A group with nobody left
-// in it is owned by nothing; anything ps cannot say is unknown, never taken as either.
 const ownedByRunning = async ($: EngineInterface, pgid: number): Promise<boolean | 'unknown'> => {
   const members = await groupMembers($, pgid)
   if (members === 'none') return false
@@ -2151,14 +2137,6 @@ export const register: Register = on => {
     }
   })
 
-  // Claude Code's notice that a job ended names it (#706): it is dropped then, on the watcher's own
-  // evidence that its group has ended, rather than at the next minute's look. One whose shell ended
-  // while what it started runs on in its group stays on the record, named as finished (below).
-  // #1579: the status the notice gives the job is what Claude Code says of it, recorded as a
-  // subagent's stop records its list's (#1517), so one it has finished whose group still runs is
-  // named as finished, with a signal as the remedy (its group, its own pids or none, see
-  // stoppableOf), since TaskStop then answers "not running". A
-  // notice with no status (a Monitor event) says nothing of the job.
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)
     if (e.origin.kind !== 'task-notification') return result

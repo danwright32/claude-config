@@ -130,10 +130,6 @@ const startedText = (id: string) => `Command running in background with ID: ${id
 const res = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
 const ok = (stdout: string) => res(0, stdout)
 
-// One background job on the Mac beneath the watcher, writing to its own output file; the test sets
-// its output. gone: its process group has no processes left. stop: how Claude Code answers a
-// TaskStop. holder: who holds its output file open (held, the job; none, nobody; error, lsof
-// fails). killed: what kill does to its group (ok ends it, survives leaves it running, fails).
 type Job = {
   tail: string
   size: number
