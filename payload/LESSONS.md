@@ -5965,6 +5965,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge whether another writer moved a field by that field's own prior value, never the record's last modified time, which any write to any field moves.
 
 ## Security and privacy
+- **L954. On a route anyone can call, key a duplicate or rate limit on the thing it protects, never on a header the caller picks: a new value escapes it.**
+  (bidspoke#6087, 2026-12-28)
+  NO CHECK: whether a caller controls the key depends on each route's own sign in
 - **L1045. A diff a reviewer or gate judges must be made with --text, --no-ext-diff and --no-textconv; otherwise the repository under review decides what is shown, and a code file git calls binary is read by nobody.**
   (claude-config#5718, 2026-12-24)
   NO CHECK: which git diff calls feed a reviewer is a design fact no scan can see
