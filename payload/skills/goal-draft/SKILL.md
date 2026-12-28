@@ -115,7 +115,7 @@ replaces the session's card, so carry over every step still open on it.
 at the same place as one step, so with one title for every session a second session could not pin its
 goal on the same night (claude-config#5743). Where `ListAgents` cannot be called, gives no name, or
 lists another session under the same name, write "session " and the first 8 characters of this
-session's id instead, which is the name of its notes folder.
+session's id instead. Its notes folder is named by the whole id.
 
 Then reply with the line in one code block, say it is on the clipboard and the steps card, and list
 any item the script left out with why.
