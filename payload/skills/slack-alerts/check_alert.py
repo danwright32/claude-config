@@ -78,8 +78,11 @@ HIDDEN = re.compile(r"\band (\d[\d,]*) more\b")
 LABELLED_LINE = re.compile(r"^\*[^*\n]{1,40}:\*")
 LIST_MARKS = (BULLET + " ", "- ")
 RUN_ON_WORDS = 8
-CLOSED_SENTENCE = re.compile(r"(?<![.!?\s])[.!?](?!\.)[^\w\s]*(?=$|\s+[^\w\s]*[A-Z])")
-SHORT_FORM = re.compile(r"\b(?:[A-Za-z]|Inc|Ltd|Co|Corp|Jr|Sr|Dr|Mr|Mrs|Ms|St|Ave|Blvd|No|vs|etc)$")
+CLOSED_SENTENCE = re.compile(r"(?<![.!?\s])[.!?](?!\.)[^\w\s]*(?=$|\s+[^\w\s]*[A-Z0-9])")
+SHORT_FORM = re.compile(
+    r"(?:(?<![\w'" + chr(0x2019) + r"])[A-Za-z]|\b(?:Inc|Ltd|Co|Corp|Jr|Sr|Dr|Mr|Mrs|Ms|St|Ave|Blvd|No|vs|etc"
+    r"|[Aa]pprox|Ext|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec))$"
+)
 SENTENCE_END = re.compile(r"(?<=[.!?])[\"')]*\s+(?=[\"'(]*[A-Z0-9])")
 GENERIC_TITLE = re.compile(r"\b(?:alert|alerts|notification|notice|warning)$", re.I)
 RECOVERY_OPENING = re.compile(r"^Recovered: \S+(?: \S+){2,}")

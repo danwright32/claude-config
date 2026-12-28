@@ -370,7 +370,13 @@ class Coverage(unittest.TestCase):
             ("The nightly export stopped at the step", False),
             ("Acme Holdings Inc.", False),
             ("Sam W.", False),
+            ("The disk is full. 40 orders are waiting", True),
+            ("Nobody knows why it can't.", True),
+            (f"Nobody knows why it can{CURLY_APOSTROPHE}t.", True),
             ("Dr. Lee, Room 4", False),
+            ("Dock No. 4, 3.5 tons", False),
+            ("Ridgeway Dental, Nov. 14 at 9:30 a.m. 4 seats", False),
+            ("Approx. 40 orders", False),
             ("Introductory call with...", False),
             ("Queue row: 8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3", False),
             *((label, False) for label in SHORT_LIST + LINKED_NAMES),
@@ -975,7 +981,8 @@ class TheSkill(unittest.TestCase):
     def test_it_says_which_list_lines_count_toward_the_wording(self):
         flat = " ".join(self.skill.split())
         for words in ("a list line counts with them when it holds a sentence",
-                      f"{check_alert.RUN_ON_WORDS} or more words with no comma or colon"):
+                      f"{check_alert.RUN_ON_WORDS} or more words with no comma or colon",
+                      "counting only words with a lowercase letter"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
     def test_it_holds_no_long_dash(self):
