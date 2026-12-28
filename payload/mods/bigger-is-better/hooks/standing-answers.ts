@@ -37,24 +37,21 @@ const plainly = (text: string): string => text.trim().replace(/\.$/, '').toLower
 
 const saysNone = (text: string, none: string): boolean => plainly(text) === none
 
-const OUTSIDE_SLACK = [
-  /\b(?:e-?mail(?:s|ed|ing)?|sms|text(?:s|ed|ing)|text messages?|(?:by|via|a) text|letters?|push notifications?)\b/i,
-  /(?:^|[.;:,] *|\b(?:to|and|or|then|will|it|that) )text (?:the|a|an|each|every|whoever|them|him|her)\b/i,
-  /(?:^|[.;:,] *|\b(?:to|and|or|then|will|it|that) )page (?:the (?:on|person|team|owner|engineer)|whoever|somebody|someone|them)\b/i,
-  /\b(?:phone calls?|voice ?mails?|pagers?|pagerduty|whatsapp|microsoft teams|teams (?:post|message|channel)s?)\b/i,
-  /\b(?:to|send|sends|tell|tells|notify|notifies|message|messages|remind|reminds|reach|reaches) (?:(?:the|a|an|each|every|our|all) )?(?:customer|client|borrower|consumer|applicant)s?\b/i,
-]
+const MESSAGE = 'alert or automated message'
 
-const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : [])
+export const SENT_TO = ['our own Slack', 'anywhere else'] as const
 
-const wordingUnseen = (offer: AnyOffer): boolean => {
-  if (offer.whatItIsFor !== 'alert or automated message') return false
-  const texts = textsIn(offer)
-  return !texts.some(text => /\bslack\b/i.test(text)) || texts.some(text => OUTSIDE_SLACK.some(way => way.test(text)))
+export type SentTo = (typeof SENT_TO)[number]
+
+export const readSentTo = (offer: Record<string, unknown>, sentTo: unknown): { sentTo?: SentTo } | { problem: string } => {
+  if (offer.whatItIsFor !== MESSAGE) return {}
+  const known = SENT_TO.find(place => place === sentTo)
+  if (known !== undefined) return { sentTo: known }
+  return { problem: `${sentTo === undefined ? 'missing "sentTo"' : '"sentTo" is outside its list'}, which says where an ${MESSAGE} is sent, one of: ${SENT_TO.join('; ')}` }
 }
 
-export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
-  if (offer.kindOfWork === 'visual design' || wordingUnseen(offer)) return undefined
+export const settledPick = (offer: AnyOffer, sentTo?: SentTo): StoredPick | undefined => {
+  if (offer.kindOfWork === 'visual design' || (offer.whatItIsFor === MESSAGE && sentTo !== 'our own Slack')) return undefined
   const version = 'bigger' in offer ? offer[offer.recommended] : offer.asked
   const other = 'bigger' in offer ? offer[offer.recommended === 'bigger' ? 'asked' : 'bigger'] : undefined
   const goneEitherWay = new Set(other?.removes.map(plainly))

@@ -29,7 +29,7 @@ import { replacedTold, toolParts, unkept } from './passes.ts'
 import { event } from './records.ts'
 import { picksUnnamed } from './results.ts'
 import { step } from './step.ts'
-import { whosePick, standingSince } from './standing-answers.ts'
+import { readSentTo, whosePick, standingSince } from './standing-answers.ts'
 import { offeredAgain, pickKept, pickListed, picksBy, type Unclaimed } from './unclaimed.ts'
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
@@ -92,10 +92,16 @@ async function unbuiltNow($: EngineInterface, justStored: string): Promise<strin
 }
 
 async function offered($: EngineInterface, input: Record<string, unknown>, callId: unknown, agent: string | null): Promise<{ deny: string } | { result: string }> {
-  const { replaces, ...offer } = input
+  const { replaces, sentTo: place, ...offer } = input
   const id = await offerId($, callId)
+  const read = readSentTo(offer, place)
+  if ('problem' in read) {
+    const deny = `${GUARD_SAID} refused this offer: ${read.problem}. Nothing was stored. Put it right and send the whole offer again.`
+    await event($, 'refused', { offer: id, agent, problem: deny, why: 'sent-to' })
+    return { deny }
+  }
   if (replaces === undefined) {
-    const taken = await takeOffer($, offer, id, agent)
+    const taken = await takeOffer($, offer, id, agent, undefined, read.sentTo)
     if ('deny' in taken) return taken
     // An agent cannot know which job an earlier pick of the session was, so only the main session is told.
     return { result: `${taken.stored}${agent === null ? await unbuiltNow($, id) : ''} ${taken.ask}` }
@@ -105,7 +111,7 @@ async function offered($: EngineInterface, input: Record<string, unknown>, callI
   if ('said' in old) return unkept(old, 'Send the offer again, and if it fails again tell Dan.')
   const found: Old = old.value
   if (!('pick' in found)) return refusedReplaces($, id, agent, found.why, found.said)
-  const taken = await takeOffer($, offer, id, agent, replaces)
+  const taken = await takeOffer($, offer, id, agent, replaces, read.sentTo)
   if ('deny' in taken) return taken
   if (taken.unkept !== undefined) return { result: `${taken.stored} ${taken.unkept} ${capital(whosePick(found.pick.since).his)} under offer ${replaces} still counts as one nothing was built under: tell him so in one line. ${taken.ask}` }
   const by = whosePick(found.pick.since)
