@@ -441,14 +441,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       if (sub === 'log origin/main --since=90.days --numstat -M --format=%x1e%s') {
         if (ctl.slowLogOnce) {
           ctl.slowLogOnce = false
-          // Killed at the timeout it was given, as $.process.run is (lessons review of adb5a9e):
-          // the shared ranking then fails by a rejection, not by running out of time.
-          const wait = DEADLINE_MS + 500
-          if (timeoutMs !== undefined && timeoutMs < wait) {
-            await clock.sleep(timeoutMs)
-            return { deny: `git log was still running after ${timeoutMs} ms` } as never
-          }
-          await clock.sleep(wait)
+          await clock.sleep(DEADLINE_MS + 500)
         }
         return answer(ok(ctl.numstat ?? NUMSTAT))
       }

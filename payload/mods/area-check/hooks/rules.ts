@@ -12,7 +12,6 @@ import { ownFolderPath, tempWord } from './mod-kit/scriptvars.ts'
 export const RULE_VERSION = 2
 /** Claude Code's budget for a hook, measured at 10 s (docs/mods-design.md, standing rule 4). */
 export const BUDGET_MS = 10_000
-/** One deadline for the whole read of a file's facts, under 75% of the budget (L743). */
 export const DEADLINE_MS = 7_000
 /**
  * The most files a folder a command writes may hold that the area check could hold, for each to be

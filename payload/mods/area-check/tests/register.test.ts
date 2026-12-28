@@ -1,7 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, SWEEP_MS, UNREAD_TTL_MS } from '../hooks/rules.ts'
-import * as rules from '../hooks/rules.ts'
+import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, RULE_VERSION, SWEEP_MS, UNREAD_TTL_MS, rankingKey, readingUse } from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
 import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
@@ -706,8 +705,7 @@ test('a reading made at another head of the default branch judges an edit only w
 })
 
 test('a kept growth reading is never used for another repository, another default branch or an older rule version, or once it is over a day old (#4595)', KIT, async () => {
-  const { readingUse } = rules as unknown as { readingUse: (kept: Record<string, unknown> | undefined, want: Record<string, unknown>) => string }
-  const kept = { key: rules.rankingKey('dan/app', SHA, T0), repo: 'dan/app', rev: 'origin/main', rule: rules.RULE_VERSION, at: T0 }
+  const kept = { key: rankingKey('dan/app', SHA, T0), repo: 'dan/app', rev: 'origin/main', rule: RULE_VERSION, at: T0 }
   const want = { repo: 'dan/app', rev: 'origin/main', sha: SHA, now: T0 + 60_000 }
   expect(readingUse(kept, want)).toBe('same')
   expect(readingUse(kept, { ...want, sha: 'ffff00' })).toBe('stand-in')
@@ -715,8 +713,8 @@ test('a kept growth reading is never used for another repository, another defaul
   expect(readingUse(undefined, want)).toBe('none')
   expect(readingUse(kept, { ...want, repo: 'dan/other' })).toBe('none')
   expect(readingUse(kept, { ...want, rev: 'origin/master' })).toBe('none')
-  expect(readingUse({ ...kept, rule: rules.RULE_VERSION - 1 }, want)).toBe('none')
-  expect(readingUse({ ...kept, rule: rules.RULE_VERSION - 1 }, { ...want, sha: 'ffff00' })).toBe('none')
+  expect(readingUse({ ...kept, rule: RULE_VERSION - 1 }, want)).toBe('none')
+  expect(readingUse({ ...kept, rule: RULE_VERSION - 1 }, { ...want, sha: 'ffff00' })).toBe('none')
   expect(readingUse(kept, { ...want, sha: 'ffff00', now: T0 + DAY_MS + 1 })).toBe('none')
   expect(readingUse(kept, { ...want, sha: 'ffff00', now: T0 - 1 })).toBe('none')
 })
@@ -757,7 +755,49 @@ test('a growth read past its own limit is stopped, and the edit waiting on it is
   expect(logsRun(w)).toBe(2)
 })
 
-// Lessons review of 42547b6: the same for a shared issue read another edit started.
+test('a folder write judged while an older reading stands in is held as unread, so a file added at the new head is never passed over (#4595)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [...ISSUES, GEN_ISSUE] })
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  w.ctl.sha = 'ffff00'
+  w.ctl.folders.push(`${APP}/gen`)
+  w.ctl.tracked = [TRACKED, 'gen/f1.ts'].join('\n')
+  w.files[`${APP}/gen/f1.ts`] = 'x'
+  w.ctl.logMs = SLOW_LOG_MS
+  const p = $.tool.call({ tool: 'Bash', tool_use_id: 'b1', command: FIND_GEN } as never)
+  await w.clock.advance(DEADLINE_MS + 100)
+  const why = refusal((await p) as R)
+  expect(why).toContain('gen reaches every file under it')
+  expect(why).toContain('cannot be listed')
+  expect(w.records().find(x => x.kind === 'unread')).toMatchObject({ word: 'gen', decision: 'held' })
+})
+
+test("an edit judged by an older reading is matched to its issues without that reading's list of tracked files, so a file removed since cannot hide an issue naming the edited one (#4595)", KIT, async ($, on) => {
+  const twin: Issue = { number: 60, title: 'Split the big module', body: 'big.ts does everything', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
+  const w = world($, on, { issues: [...ISSUES, twin] })
+  w.ctl.numstat = QUIET_NUMSTAT
+  w.ctl.tracked = [TRACKED, 'legacy/big.ts'].join('\n')
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  w.ctl.sha = 'ffff00'
+  w.ctl.tracked = TRACKED
+  w.ctl.logMs = SLOW_LOG_MS
+  const r = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(refusal(r).length).toBeGreaterThan(0)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['issues'], shown: [60], growthHead: SHA })
+})
+
+test('an edit judged by an older reading says on its record why the read for the new head last failed (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  w.ctl.sha = 'ffff00'
+  w.ctl.logMs = READ_LIMIT_MS + 20_000
+  await editFor($ as never, w, SLACK, 'c2', DEADLINE_MS + 100)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', head: 'ffff00', growthHead: SHA })
+  expect(w.judged()[1]?.growthReadFailed).toBeUndefined()
+  await w.clock.advance(READ_LIMIT_MS)
+  await editFor($ as never, w, BIG, 'c3', DEADLINE_MS + 100)
+  expect(w.judged()[2]).toMatchObject({ path: 'src/big.ts', decision: 'held', head: 'ffff00', growthHead: SHA, growthReadFailed: `git log was still running after ${READ_LIMIT_MS} ms` })
+})
+
 test("a later edit sharing an issue read that ran out of the first edit's time reads again, within its own deadline", KIT, async ($, on) => {
   const w = world($, on)
   let first = true

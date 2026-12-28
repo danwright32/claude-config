@@ -9772,7 +9772,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   saying `refusedBeneath`.
 - **Off the edit's path.** Whether the file was there is asked before the call runs; everything else
   runs once the call has returned, so observing costs a session nothing. Every read for one file
-  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), so the week also measures
+  runs under one deadline of 7 seconds, under 75% of a hook's 10 (L743), except the growth read,
+  which since #4595 has its own 45 second limit and which an edit waits on for 7 seconds at most,
+  so the week also measures
   whether the hold could have answered in time (`ms` on each record, and `not read within 7
   seconds` when it could not).
 - **The facts.** Issues naming the file (decision 4), matched every way `issuesNaming` reads: full
@@ -9792,8 +9794,9 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   mod-kit's `askAnyAccount` (decision 12), and kept in the mod's store per repository for an hour, a
   failed read for ten minutes; the session's own repository is read at session start, so its first
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
-  each with its reason, and the growth bar still applies. The growth ranking is kept in memory
-  under its repository, origin head sha, day and rule version (L573).
+  each with its reason, and the growth bar still applies. One growth reading is kept in memory
+  for each repository, carrying the head, day and rule version that `readingUse` checks (L573,
+  #4595); a newer head's reading replaces it.
 - **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
   days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
   (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
@@ -9810,7 +9813,11 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   the edit's deadline, and for a day at most; another repository, another default branch or
   another rule version, never. A reading standing in for another head can hold a file, but never
   settles a quiet one: the edit is not claimed, its record carries `growthHead`, and the file is
-  judged again at its next edit. The ranking is the 10 fastest growing large files over 90 days,
+  judged again at its next edit. Where the read for the new head has failed, that record says why
+  in `growthReadFailed`. A command reaching a whole folder is never judged by a stand in, whose
+  list of tracked files is the older head's: it is held as one whose files cannot be listed, as it
+  was before, so a file added since is not passed over, and an edit's issues are matched without
+  that list, as they were before, so a file removed since cannot hide one. The ranking is the 10 fastest growing large files over 90 days,
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.

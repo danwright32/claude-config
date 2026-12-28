@@ -101,17 +101,6 @@ import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 import { declinedNote, engineFacts, namedReaders, type Named } from './named.ts'
 import { COMMAND_WHAT, decidable, nextUnjudged, notJudgedProblem, passOf, proceedRecorded, proceeded, unjudgedCard, unjudgedReaderProblem, unjudgedRefusal, type Unjudged } from './unjudged.ts'
 
-// The area check (claude-config#1506), phase 2 (#1509): the HOLD. Dan, 2026-10-22: sessions build
-// in fragile areas without noticing that the area already has open structural issues, or is growing
-// fast with nothing filed against it. Phase 1 (#1508) observed for a week; its log set the bar. Now the
-// first Edit, Write, MultiEdit or NotebookEdit a session makes to each existing source or test file
-// (decisions 2 and 3), or a Bash command writing one (#2142, read by mod-kit's $.modkit.writes), is held when an open structural issue at p0 to p2 names the file (Dan's choice,
-// 2026-11-02) or the file crosses the growth bar, and the session decides with the decide tool:
-// proceed with a reason, fold a shown issue in, or restructure, which asks Dan (decision 7). The main
-// session is held at tool.check, beneath the settings hooks; a subagent at tool.call, for itself
-// (decision 8). The facts are read on the call's path under one deadline below 75% of a hook's 10
-// second budget (L743); a read past it is UNREAD, and only growth can then hold.
-
 const MOD = 'area-check'
 const judgedRef = { plugin: 'area-check', key: 'judged' } as const
 const errorsRef = { plugin: 'area-check', key: 'errors' } as const
@@ -295,7 +284,7 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
 }
 
 type Reading = KeptReading & { sha: string; ranked: Ranked; tracked: string[] }
-type RankFacts = (Reading & { madeAt?: string }) | { unread: string; sha: string | null }
+type RankFacts = (Reading & { madeAt?: string; readFailed?: string }) | { unread: string; sha: string | null }
 type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
 const READINGS_KEPT = 8
 const readings = new Map<string, Reading>()
@@ -366,8 +355,8 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
     } catch (err) {
       if (!(err instanceof Late)) throw err
       const last = readings.get(repo)
-      if (last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in') return { ...last, sha: head, madeAt: last.sha }
       const before = failure ?? growthFailures.get(repo)
+      if (last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in') return { ...last, sha: head, madeAt: last.sha, ...(before ? { readFailed: before } : {}) }
       return { unread: before ? `${LATE}, and the read before it failed (${before})` : LATE, sha }
     }
     return { unread: failure ?? 'the read that finished was for another head of the default branch', sha }
@@ -564,7 +553,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
       : Promise.resolve(null),
   ])
-  const tracked = 'tracked' in ranked ? ranked.tracked : []
+  const tracked = 'tracked' in ranked && !ranked.madeAt ? ranked.tracked : []
   const bar = barFor(repo)
   const matches = issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, tracked, bar.folderMax)
   const own = [...new Set([...b.issues, ...goal.issues])]
@@ -587,6 +576,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       mergeBase,
       head: ranked.sha,
       ...('madeAt' in ranked && ranked.madeAt ? { growthHead: ranked.madeAt } : {}),
+      ...('readFailed' in ranked && ranked.readFailed ? { growthReadFailed: ranked.readFailed } : {}),
       ...extra,
       why: j.why,
       shown: j.shown,
@@ -873,6 +863,7 @@ const underTree = async ($: EngineInterface, path: string, max: number): Promise
   if (!repo) return { paths: [] }
   const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo)])
   if (!('tracked' in ranked)) return { unread: `the files under it cannot be listed (${ranked.unread})` }
+  if (ranked.madeAt) return { unread: 'the files under it cannot be listed (growth was last read at another head of the default branch, and the read for this one has not finished)' }
   const rel = path === b.root ? '' : relTo(path, b.root)
   const held = heldUnder(rel, { tracked: ranked.tracked, top: ranked.ranked.top, issues: issues.state === 'unread' ? [] : issues.issues })
   if (held.length > max) return { unread: `${held.length} files under it could be held, more than the ${max} the area check judges one by one (among them ${held.slice(0, 3).join(', ')})` }
