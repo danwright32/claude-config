@@ -37,11 +37,17 @@ const plainly = (text: string): string => text.trim().replace(/\.$/, '').toLower
 
 const saysNone = (text: string, none: string): boolean => plainly(text) === none
 
-const SENT_OUTSIDE_SLACK = /\b(?:e-?mail(?:s|ed|ing)?|sms|text(?:s|ed|ing)|text messages?|(?:by|via) text|letters?|push notifications?)\b/i
+const OUTSIDE_SLACK = [
+  /\b(?:e-?mail(?:s|ed|ing)?|sms|text(?:s|ed|ing)|text messages?|(?:by|via|a) text|letters?|push notifications?)\b/i,
+  /(?:^|[.;:,] *|\b(?:to|and|or|then|will|it|that) )text (?:the|a|an|each|every|whoever|them|him|her)\b/i,
+  /(?:^|[.;:,] *|\b(?:to|and|or|then|will|it|that) )page (?:the (?:on|person|team|owner|engineer)|whoever|somebody|someone|them)\b/i,
+  /\b(?:phone calls?|voice ?mails?|pagers?|pagerduty|whatsapp|microsoft teams|teams (?:post|message|channel)s?)\b/i,
+  /\b(?:to|send|sends|tell|tells|notify|notifies|message|messages|remind|reminds|reach|reaches) (?:(?:the|a|an|each|every|our|all) )?(?:customer|client|borrower|consumer|applicant)s?\b/i,
+]
 
 const textsIn = (value: unknown): string[] => (typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(textsIn) : [])
 
-const wordingUnseen = (offer: AnyOffer): boolean => offer.whatItIsFor === 'alert or automated message' && textsIn(offer).some(text => SENT_OUTSIDE_SLACK.test(text))
+const wordingUnseen = (offer: AnyOffer): boolean => offer.whatItIsFor === 'alert or automated message' && textsIn(offer).some(text => OUTSIDE_SLACK.some(way => way.test(text)))
 
 export const settledPick = (offer: AnyOffer): StoredPick | undefined => {
   if (offer.kindOfWork === 'visual design' || wordingUnseen(offer)) return undefined

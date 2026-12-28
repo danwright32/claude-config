@@ -14090,8 +14090,8 @@ it when it would have asked:
 
 A version can be undone where it takes away nothing the other version keeps (with no second version,
 nothing at all), deletes no file, adds no recurring cost and touches no safety control, the job is
-neither a visual design nor an alert sent by email, text, letter or push notification, and nothing in
-it says it cannot be undone. A Slack alert is settled like any other job since 2026-12-27 (#5884),
+neither a visual design nor a message whose offer says it goes to customers or by any way but Slack,
+and nothing in it says it cannot be undone. The line Dan is shown names what both versions take away. A Slack alert is settled like any other job since 2026-12-27 (#5884),
 because Dan sees its wording before it merges. Where Dan wants the other version, the offer sent again with `replaces` is
 asked of him.
 

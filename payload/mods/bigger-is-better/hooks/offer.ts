@@ -154,7 +154,7 @@ export const OFFER_DESCRIPTION =
   'Write the fields in the order given, the recommendation last. Where the version asked for is already at its ceiling, send noBigger with why, in place of bigger. ' +
   'An offer with a field missing, a label outside its list, a size that is not numbers, or a reason that says nothing is refused and nothing is stored. ' +
   'An accepted offer is stored, and the answer hands you the exact AskUserQuestion call to make: the guard words that picker itself and refuses any other text under its source. ' +
-  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor an alert sent by email, text, letter or push notification), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
+  'Where his standing answer covers the offer (the recommended version can be undone, costs nothing new, deletes no file, takes away nothing the other version keeps, touches no safety control and is neither a visual design nor a message sent to customers or by any way but Slack), the recommended version is taken for him, he is not asked, and the answer says so; an offer sent with replaces is always asked. ' +
   'Everywhere else only Dan choosing a version in that dialog records a pick. Where he chooses Explain in a page, the guard writes the page and says what to do with it, and the same call is asked again. ' +
   'Where the job was offered before in this session, Dan picked its bigger version and nothing was built under that pick, say so with replaces: once he answers this offer, that earlier pick no longer counts as one still to be built. Where he wants the version his standing answer did not take, send the offer again with replaces naming it, whichever version was taken.'
 
@@ -948,13 +948,17 @@ export async function offerId($: EngineInterface, callId: unknown): Promise<stri
  */
 export type Taken = { deny: string } | { stored: string; ask: string; unkept?: string }
 
+const goneEitherWay = (s: Stored): string[] => ('bigger' in s.offer ? s.offer[s.picked?.picked === 'bigger' ? 'bigger' : 'asked'].removes : [])
+
 const settledLine = (s: Stored): string => {
   const offer = s.offer
   const end = `Offer ${s.id}.`
   const of = 'subject' in offer ? ` of ${bare(offer.subject)}` : ''
   if (!('bigger' in offer)) return `Decided for you under your standing answer: no bigger version is worth offering, so the version you asked for is built. ${bare(offer.asked.what)}. Say so to have a bigger version looked for. ${end}`
   const [name, what, other] = s.picked?.picked === 'bigger' ? ['the bigger version', offer.bigger.what, 'the version you asked for'] : ['the version you asked for', offer.asked.what, 'the bigger version']
-  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}. Say so to have ${other} instead. ${end}`
+  const gone = goneEitherWay(s)
+  const lost = gone.length === 0 ? '' : ` Both versions take away: ${gone.map(bare).join('; ')}.`
+  return `Decided for you under your standing answer: ${name}${of}. ${bare(what)}.${lost} Say so to have ${other} instead. ${end}`
 }
 
 async function settledFor($: EngineInterface, id: string, offer: Offer, agent: string | null): Promise<Taken | undefined> {
@@ -966,7 +970,7 @@ async function settledFor($: EngineInterface, id: string, offer: Offer, agent: s
   const { kept, stood } = held.value
   if (!stood) await decisionLine($, kept)
   await step($, `show Dan what was decided for him on offer ${id}`, 'the pick stands, and he was not shown the line', async () => $.ui.log(settledLine(kept)))
-  const listed = `List it under "Decided for you" in your reply, with the version not taken. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
+  const listed = `List it under "Decided for you" in your reply, with the version not taken${goneEitherWay(kept).length === 0 ? '' : ' and what both versions take away'}. Where he wants the other one, send the whole offer again with replaces set to ${id}: he is then asked, and his answer is the one built.`
   return {
     stored: `Offer ${id} is stored, and Dan is not asked.`,
     ask:

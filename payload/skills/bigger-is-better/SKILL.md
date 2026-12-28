@@ -283,11 +283,12 @@ every problem at once. Put each right and send the whole offer again.
 Dan gave a standing answer for choices that can be undone (2026-12-22, kept with the
 guard's other standing answers). Where the version you recommend takes away nothing the other
 version keeps (with no second version, nothing at all), deletes no file, adds no recurring cost
-and touches no safety control, and the job is neither a visual design nor an alert sent by email,
-text, letter or push notification, the guard records it as chosen by that answer and shows him a
-line. A Slack alert is settled too (Dan, 2026-12-27, #5884): he sees its wording in a design round
-before it merges. So name the channel of an alert that is not a Slack one. The tool's answer then
-says which version to build and hands you no picker: claim it, build it, and list it under "Decided
+and touches no safety control, and the job is neither a visual design nor an alert or message whose
+offer says it goes to customers or by any way but Slack, the guard records it as chosen by that
+answer and shows him a line, which names anything both versions take away. A Slack alert is settled
+too (Dan, 2026-12-27, #5884): he sees its wording in a design round before it merges. The guard
+knows where a message goes only from the offer's words, so name who gets it and how. The tool's
+answer then says which version to build and hands you no picker: claim it, build it, and list it under "Decided
 for you" in the reply with the version not taken. Where he wants
 the other one, send the whole offer again with `replaces` set to that offer's id: he is then asked,
 and his answer is the one built, even after a claim. State those facts as they

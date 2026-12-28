@@ -59,6 +59,8 @@ for (const [what, input] of [
   ['both versions take the same things away', both(['The hourly line', 'The daily total'], ['The hourly line', 'The daily total'])],
   ['both take the same things away, listed in another order and case', both(['The hourly line', 'The daily total'], ['the daily total.', 'The hourly line'])],
   ['the job is an alert', ALERT],
+  ['the job is an alert and the offer speaks of the text it shows', withPath(ALERT, 'bigger.what', 'Shorten the text the alert shows, and name the page the reader opens.')],
+  ['the job is an alert about customers that is sent to nobody outside', withPath(ALERT, 'bigger.what', 'Post the count of customers whose call failed.')],
   ['the job is a Slack alert and both take the same things away', { ...both(['The hourly line'], ['The hourly line']), whatItIsFor: 'alert or automated message', subject: 'the Slack alert for a failed job' }],
 ] as const)
   test(`the recommended version is taken and Dan is not asked where ${what}`, KIT, async ($, on) => {
@@ -73,6 +75,15 @@ test('Dan is shown one line naming what was decided for him, and the version not
   expect(w.logs).toEqual([
     'Decided for you under your standing answer: the bigger version of making the report page faster. Precompute the report nightly and serve it from a table. Say so to have the version you asked for instead. Offer o1.',
   ])
+})
+
+test('Dan is told what is taken away where both versions take it away', KIT, async ($, on) => {
+  const w = await opened($, on)
+  const r = await offer($, both(['The hourly line.', 'The daily total'], ['The hourly line.', 'The daily total']))
+  expect(w.logs).toEqual([
+    'Decided for you under your standing answer: the bigger version of making the report page faster. Precompute the report nightly and serve it from a table. Both versions take away: The hourly line; The daily total. Say so to have the version you asked for instead. Offer o1.',
+  ])
+  expect(said(r)).toContain('with the version not taken and what both versions take away')
 })
 
 test('the decisions line says the pick was his standing answer and never a picker he read', KIT, async ($, on) => {
@@ -187,6 +198,13 @@ for (const [what, input] of [
   ['is an alert sent by email', withPath(ALERT, 'bigger.what', 'Email the team lead when the nightly job fails.')],
   ['is an alert sent as a text message', withPath(ALERT, 'asked.what', 'Send a text message when the nightly job fails.')],
   ['is an alert sent by text', withPath(ALERT, 'asked.plan', 'When the job fails, whoever is on call is told by text.')],
+  ['is an alert that texts whoever is on call', withPath(ALERT, 'bigger.what', 'Text the on-call person when the nightly job fails.')],
+  ['is an alert that is a text', withPath(ALERT, 'bigger.what', 'Send whoever is on call a text when the nightly job fails.')],
+  ['is an alert that pages somebody', withPath(ALERT, 'bigger.what', 'Page the on-call person when the nightly job fails.')],
+  ['is an alert made as a phone call', withPath(ALERT, 'bigger.what', 'Make a phone call when the nightly job fails.')],
+  ['is an alert posted to Teams', withPath(ALERT, 'bigger.what', 'Post to Microsoft Teams when the nightly job fails.')],
+  ['is an automated message to a customer, with no channel named', withPath(ALERT, 'bigger.what', 'Send an automated message to the customer when the job fails.')],
+  ['is a reminder that tells customers something', withPath(ALERT, 'bigger.what', 'Remind each customer the day before.')],
   ['is an alert whose subject says it is an SMS', withPath(ALERT, 'subject', 'the SMS reminder')],
   ['takes away something the other version keeps', both(['The hourly line'], ['The hourly line', 'The daily total'])],
   ['takes away something else than the other version does', both(['The daily total'], ['The hourly line'])],
