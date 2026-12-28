@@ -110,7 +110,6 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const logs: string[] = []
   const appended: Record<string, string> = {}
   const passed: string[] = []
-  const timeouts: number[] = []
   const limits: [string, number][] = []
   const cards: Record<string, unknown>[] = []
   const asked: { question: string; options: { label: string }[] }[] = []
@@ -364,7 +363,6 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     }
     if (argv[0] === '__sessions') return answer(ok(JSON.stringify({ open: [{ sessionId: 's1', transcriptPath: '/t/s1.jsonl' }], closed: [], unreadable: [], selfId: 's1' })))
     ran.push(line)
-    if (typeof timeoutMs === 'number') timeouts.push(timeoutMs)
     if (typeof timeoutMs === 'number') limits.push([line, timeoutMs])
     // The read of one branch's decisions (#2143): the decision files, any .rotating file, then the
     // log, filtered as READ_SCRIPT's awk filters them (the repo suite proves the real script).
@@ -472,7 +470,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const judged = () => records().filter(r => r.kind === 'judged')
   // Every file the mod appended to, by its path (#2906).
   const written = () => Object.keys(appended).filter(f => appended[f])
-  return { clock, ctl, ran, logs, passed, timeouts, limits, store, files, records, judged, written, cards, asked, notes, holds, tools, toolDescriptions }
+  return { clock, ctl, ran, logs, passed, limits, store, files, records, judged, written, cards, asked, notes, holds, tools, toolDescriptions }
 }
 
 export type T$ = { tool: { call: (e: never) => Promise<unknown> }; session: { start: (e: never) => Promise<unknown> }; prompt: { submit: (e: never) => Promise<unknown> } }

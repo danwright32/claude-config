@@ -553,7 +553,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       ? gitIn($, d, b.root, ['merge-base', 'HEAD', `origin/${b.defaultBranch}`]).then(s => s.trim() || null).catch(() => null)
       : Promise.resolve(null),
   ])
-  const tracked = 'tracked' in ranked && !ranked.madeAt ? ranked.tracked : []
+  const tracked = 'tracked' in ranked && (!ranked.madeAt || ranked.madeAt === ranked.sha) ? ranked.tracked : []
   const bar = barFor(repo)
   const matches = issues.state === 'unread' ? [] : issuesNaming(rel, issues.issues, tracked, bar.folderMax)
   const own = [...new Set([...b.issues, ...goal.issues])]
@@ -863,7 +863,7 @@ const underTree = async ($: EngineInterface, path: string, max: number): Promise
   if (!repo) return { paths: [] }
   const [issues, ranked] = await Promise.all([issuesFor($, repo, d), ranking($, d, b.root, b.defaultBranch, repo)])
   if (!('tracked' in ranked)) return { unread: `the files under it cannot be listed (${ranked.unread})` }
-  if (ranked.madeAt) return { unread: 'the files under it cannot be listed (growth was last read at another head of the default branch, and the read for this one has not finished)' }
+  if (ranked.madeAt && ranked.madeAt !== ranked.sha) return { unread: 'the files under it cannot be listed (growth was last read at another head of the default branch, and the read for this one has not finished)' }
   const rel = path === b.root ? '' : relTo(path, b.root)
   const held = heldUnder(rel, { tracked: ranked.tracked, top: ranked.ranked.top, issues: issues.state === 'unread' ? [] : issues.issues })
   if (held.length > max) return { unread: `${held.length} files under it could be held, more than the ${max} the area check judges one by one (among them ${held.slice(0, 3).join(', ')})` }

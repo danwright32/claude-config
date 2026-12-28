@@ -9814,10 +9814,12 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   another rule version, never. A reading standing in for another head can hold a file, but never
   settles a quiet one: the edit is not claimed, its record carries `growthHead`, and the file is
   judged again at its next edit. Where the read for the new head has failed, that record says why
-  in `growthReadFailed`. A command reaching a whole folder is never judged by a stand in, whose
-  list of tracked files is the older head's: it is held as one whose files cannot be listed, as it
-  was before, so a file added since is not passed over, and an edit's issues are matched without
-  that list, as they were before, so a file removed since cannot hide one. The ranking is the 10 fastest growing large files over 90 days,
+  in `growthReadFailed`. A stand in made at another head lends only its growth
+  list, since its list of tracked files is that older head's: a command reaching a whole folder is
+  held as one whose files cannot be listed, as it was before, so a file added since is not passed
+  over, and an edit's issues are matched without that list, as they were before, so a file removed
+  since cannot hide one. A stand in for the same head on a later day keeps its list, which is
+  current. The ranking is the 10 fastest growing large files over 90 days,
   which one more commit seldom changes, and without the stand in every move of origin's head would
   leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
   newer read first so that no hold made before this change is lost.

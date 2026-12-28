@@ -785,6 +785,32 @@ test("an edit judged by an older reading is matched to its issues without that r
   expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['issues'], shown: [60], growthHead: SHA })
 })
 
+test('a folder write judged by a reading of the same head from an earlier day is judged by the files under it, whose list is current (#4595)', KIT, async ($, on) => {
+  const w = genWorld($, on, 1)
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  await w.clock.advance(10 * 3_600_000)
+  w.ctl.logMs = SLOW_LOG_MS
+  const p = $.tool.call({ tool: 'Bash', tool_use_id: 'b1', command: FIND_GEN } as never)
+  await w.clock.advance(DEADLINE_MS + 100)
+  const held = refusal((await p) as R)
+  await w.clock.advance(3_000)
+  expect(held).toContain('which writes gen/f1.ts.')
+  expect(w.records().filter(x => x.kind === 'unread')).toEqual([])
+})
+
+test("an edit judged by a reading of the same head from an earlier day keeps that reading's list of tracked files, which is current (#4595)", KIT, async ($, on) => {
+  const twin: Issue = { number: 60, title: 'Split the big module', body: 'big.ts does everything', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
+  const w = world($, on, { issues: [...ISSUES, twin] })
+  w.ctl.numstat = QUIET_NUMSTAT
+  w.ctl.tracked = [TRACKED, 'legacy/big.ts'].join('\n')
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  await w.clock.advance(10 * 3_600_000)
+  w.ctl.logMs = SLOW_LOG_MS
+  const r = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(r.result).toBe('done')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', matches: [], head: SHA, growthHead: SHA })
+})
+
 test('an edit judged by an older reading says on its record why the read for the new head last failed (#4595)', KIT, async ($, on) => {
   const w = world($, on)
   await editFor($ as never, w, STRIPE, 'c1', 100)
