@@ -94,6 +94,8 @@ test('an offer of an alert with other faults too is told of every one at once', 
   const r = await offer($, { ...withPath(ALERT, 'bigger.ceilingBasis', undefined), sentTo: undefined })
   expect(r.deny).toContain('missing "sentTo"')
   expect(r.deny).toContain('missing "bigger.ceilingBasis"')
+  expect(r.deny?.match(/refused this offer/g)).toHaveLength(1)
+  expect(r.deny).toContain('Put each of those right')
 })
 
 test('where a message is sent is on the decisions line and never in the stored offer', KIT, async ($, on) => {
