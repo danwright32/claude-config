@@ -21,9 +21,6 @@
 # built is no score and never a match, and the verdict printed is the scorer's own. Whether the
 # build matches the design is that verdict, printed on the DESIGN SCORE line, and this suite does
 # not fail on a build that does not match yet.
-#
-# Where node, the shared Playwright or Xcode is missing the score cannot be measured, and it says so
-# on a SUITE-PART-UNMEASURED line, never counting it as passed (L411).
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {

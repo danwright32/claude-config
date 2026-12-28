@@ -1092,6 +1092,7 @@ HTML
   cp -R "$T/swift-match" "$T/swift-forced"
   cp "$T/swift-forced/capture.json" "$T/swift-forced.before"
   mkdir -p "$T/forced-broken" "$T/forced-whole"
+  snapshot_tests=16
   display_unmeasured() {
     [ -s "$1/display.txt" ] && printf "the SwiftUI adapter's snapshot tests, not measured on this display: %s\n" "$(cat "$1/display.txt")"
   }
@@ -1118,12 +1119,13 @@ HTML
   elif [ -s "$T/swift-window/unmeasured.txt" ]; then
     unmeasured_part "the SwiftUI adapter's snapshot tests drew nothing: $(cat "$T/swift-window/unmeasured.txt")"
   elif display_unmeasured "$T/swift-window" > "$T/display.txt"; then
+    if said "Executed $snapshot_tests tests, with [0-9]* tests* skipped and 0 failures" "$T/swift.log"; then ok; else bad "all $snapshot_tests snapshot tests ran, some not measured on this display and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
     unmeasured_part "$(cat "$T/display.txt")"
   else
     # A test that was skipped or never ran would leave the assertions below reading an old folder (L288).
     # The tests that judge their own pictures have no other line here, so this one is also their
     # verdict.
-    if said "Executed 16 tests, with 0 failures" "$T/swift.log"; then ok; else bad "all sixteen snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
+    if said "Executed $snapshot_tests tests, with 0 failures" "$T/swift.log"; then ok; else bad "all $snapshot_tests snapshot tests ran, none skipped and none failed" "$(grep -E 'error:|Executed' "$T/swift.log")"; fi
     # The shared capture's picture against a window screenshot of the same view (claude-config#5278).
     # The screenshot is at the scale the window is drawn at, so it is brought to one pixel a point
     # here, by the mean of each square of pixels, and compared by the score's own rule. Both are
