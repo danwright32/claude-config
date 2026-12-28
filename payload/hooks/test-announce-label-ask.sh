@@ -579,7 +579,8 @@ done
 r="$(call Write "$(python3 -c 'import json, sys; print(json.dumps({"file_path": sys.argv[1], "content": "the record is at state/announce-approvals"}))' "$WORK/notes.md")")"
 check "a Write elsewhere that only mentions the record passes" "$(passed "$r" && echo ok || echo "$r")"
 for cmd in "printf '{\"kind\": \"approved\"}' >> $STORE/record.jsonl" "cd $WORK/state && cp /dev/null announce-approvals/record.jsonl" \
-           "python3 -c 'open(\"$STORE/record.jsonl\", \"a\").write(\"x\")'" "rm -rf $STORE" "tee $STORE/record.jsonl < /dev/null"; do
+           "python3 -c 'open(\"$STORE/record.jsonl\", \"a\").write(\"x\")'" "rm -rf $STORE" "tee $STORE/record.jsonl < /dev/null" \
+           ">> $STORE/record.jsonl cat /tmp/keys" "2>/dev/null >$STORE/record.jsonl git log -1"; do
   r="$(run "$cmd")"
   check "R2 a shell command naming the record that is not one only reading it is refused: $cmd" "$(refused "$r" && [[ "$r" == *"is not one that only reads it"* ]] && echo ok || echo "$r")"
 done

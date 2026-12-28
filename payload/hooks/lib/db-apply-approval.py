@@ -847,17 +847,19 @@ def _is_reader(words, sw, subs, also=()):
             and not any(w.startswith(GIT_ACTING) for w in words))
 
 
-def _words_of(text, sw, strip, found=None):
-    return sw.command_words(strip(sw.command_rest(text)[0], found))
+def _simple_command(text, sw, strip):
+    body, assigns = sw.command_rest(text)
+    redirects = []
+    strip(text, redirects)
+    return sw.command_words(strip(body)), redirects, assigns
 
 
 def _only_reads(text, sw, strip, subs, also=()):
     """Whether one simple command reads and writes nothing: a reader from LIST_READERS, a word in
     also, or git with a subcommand in subs and none of GIT_ACTING, every redirection an input, a
     descriptor copy or /dev/null."""
-    found = []
-    words = _words_of(text, sw, strip, found)
-    for op, target in found:
+    words, redirects, _ = _simple_command(text, sw, strip)
+    for op, target in redirects:
         if ">" not in op:
             continue
         if target == "/dev/null" or (op.endswith("&") and re.fullmatch(r"\d+|-", target)):
@@ -982,10 +984,8 @@ def record_shell_change(command, cwd, sw, strip):
     runs_no_text, runs_input, readers = not sw.read_crudely(command, here), False, []
     harmless, others = [], []
     for folder, text, _, unread, _ in sw.every_command(command, here):
-        redirects, folder = [], folder or here
-        body, assigns = sw.command_rest(text)
-        words = sw.command_words(strip(body))
-        strip(text, redirects)
+        folder = folder or here
+        words, redirects, assigns = _simple_command(text, sw, strip)
         program = os.path.basename(words[0]) if words else ""
         if _writes_git_hook(folder, redirects):
             runs_no_text = False
