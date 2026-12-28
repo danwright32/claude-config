@@ -12,11 +12,6 @@
 #     an end of turn review (an instruction in the hooks' own review/ folder), never for another
 #     Stop hook that builds its reason the same way;
 #   the last step marks that hand over answered, and a later hand over is not answered by it;
-#   the next prompt, of any origin, ends the turn: the state word is this turn's own review, and a
-#     review handed over in an earlier turn reads as none there;
-#   until Dan types, the hand over on file can be answered from a later turn and is reported as the
-#     earlier review beside none; one from before his last message is never reached back to
-#     (claude-config#5039);
 #   a Stop hook's feedback and a tool's result are the same turn;
 #   a record that cannot be read is said (exit 3 and why), never read as none or as answered, and a
 #     hand over that cannot be written is said in the reason Dan sees;
@@ -54,7 +49,7 @@ mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR" "$TMPDIR"
 unset CLAUDE_DETACHED_RUN CLAUDE_CODE_SESSION_ID CLAUDE_TRANSCRIPT_ROOT CLAUDE_REVIEW_RECORD_MIDWRITE CLAUDE_REVIEW_REASON_FORCE_FAIL
 
 python3 -I -B - "$DIR" "$WORK" <<'PY'
-import contextlib, glob, importlib.util, io, json, os, re, stat, subprocess, sys
+import contextlib, datetime, glob, importlib.util, io, json, os, re, stat, subprocess, sys, time
 
 hooks, work = sys.argv[1], sys.argv[2]
 RECORD = os.path.join(hooks, 'lib', 'review-record.py')
@@ -93,8 +88,13 @@ def record(*args, env=None):
 # on a real session's transcript on 2026-11-27 (L48): 2481 of its 2484 user lines carried a promptId,
 # it changed at each of the 177 prompts of any origin, and a Stop hook's feedback line (isMeta, a
 # string) and every tool result carried the promptId of the turn they belong to.
-def user(pid, text=None, meta=False, origin=None, source=None):
-    o = {'type': 'user', 'isSidechain': False, 'sessionId': 's', 'message': {'role': 'user', 'content': text if text is not None else [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}}
+def stamp(at=None):
+    at = time.time() if at is None else at
+    return datetime.datetime.fromtimestamp(int(at), datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S') + '.%03dZ' % int(at % 1 * 1000)
+
+
+def user(pid, text=None, meta=False, origin=None, source=None, typed=None):
+    o = {'type': 'user', 'isSidechain': False, 'sessionId': 's', 'timestamp': stamp(typed), 'message': {'role': 'user', 'content': text if text is not None else [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]}}
     if pid is not None:
         o['promptId'] = pid
     if meta:
@@ -301,11 +301,17 @@ add(ts, [NOTICE('p2'), json.dumps(side), assistant()])
 said("a subagent's line marked as typed is not Dan typing in this conversation", earlier(ts), ('none', 'handed'))
 
 
-def queued_attachment(kind='human', mode='prompt', sidechain=False, what='queued_command'):
-    attachment = {'type': what, 'commandMode': mode, 'delivery_id': 'd1', 'origin': {'kind': kind}, 'prompt': 'one more thing', 'source_uuid': 'u1', 'timestamp': '2026-12-27T05:00:00.000Z'}
+def queued_attachment(kind='human', mode='prompt', sidechain=False, what='queued_command', typed=None):
+    attachment = {'type': what, 'commandMode': mode, 'delivery_id': 'd1', 'origin': {'kind': kind}, 'prompt': 'one more thing', 'source_uuid': 'u1', 'timestamp': stamp(typed)}
     if kind == 'human':
         attachment['humanTurn'] = True
-    return json.dumps({'type': 'attachment', 'isSidechain': sidechain, 'sessionId': 's', 'uuid': 'a1', 'parentUuid': 'u0', 'timestamp': '2026-12-27T05:00:00.000Z', 'attachment': attachment})
+    return json.dumps({'type': 'attachment', 'isSidechain': sidechain, 'sessionId': 's', 'uuid': 'a1', 'parentUuid': 'u0', 'timestamp': attachment['timestamp'], 'attachment': attachment})
+
+
+def unstamped(line):
+    o = json.loads(line)
+    del o['timestamp']
+    return json.dumps(o)
 
 
 tq = transcript('queued', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
@@ -333,6 +339,39 @@ tb = transcript('queued-before', [DAN('p1'), assistant('Edit'), queued_attachmen
 record('handed', '--transcript', tb)
 add(tb, [NOTICE('p2'), assistant()])
 said("a message Dan typed in the hand over's own turn before that turn's last line came before the hand over, and does not end it", earlier(tb), ('none', 'handed'))
+for what, typed, want in (
+    ("typed after the hand over, in the hand over's own turn and before a later line of that turn, is him typing: the review is not reached back to", 1, ('none', None)),
+    ('typed before the hand over and delivered after it came before the hand over, and does not end it', -1, ('none', 'handed')),
+):
+    ta = transcript('queued-after', [DAN('p1'), assistant('Edit'), user('p1'), assistant()])
+    record('handed', '--transcript', ta)
+    add(ta, [queued_attachment(typed=load(HANDED(ta)).get('at') + typed), assistant('Bash'), user('p1'), assistant()])
+    said("a message Dan %s (while the hand over's turn is still the current one the review is that turn's own)" % what, state(ta), 'handed')
+    add(ta, [NOTICE('p2'), assistant()])
+    said('a message Dan %s' % what, earlier(ta), want)
+    code, out, err = record('answered', '--transcript', ta)
+    check('and the last step in the woken turn marks %s (%s)' % ('nothing' if want[1] is None else 'that review', what[:40]), None if code == 0 and os.path.exists(ANSWERED(ta)) == (want[1] is not None) else 'exit %d, out %r, answered file there: %r' % (code, out, os.path.exists(ANSWERED(ta))))
+    for name in (HANDED(ta), ANSWERED(ta)):
+        if os.path.exists(name):
+            os.remove(name)
+for what, lines, more in (
+    ("a queued command attachment of his in the hand over's turn that names no time", [DAN('p1'), assistant('Edit'), user('p1'), assistant()], [unstamped(queued_attachment()), user('p1'), assistant()]),
+    ("the hand over's turn began with a line of his that names no time", [unstamped(DAN('p1')), assistant('Edit'), user('p1'), assistant()], []),
+):
+    tu = transcript('no-time', lines)
+    record('handed', '--transcript', tu)
+    add(tu, more + [NOTICE('p2'), assistant()])
+    said('%s: whether he typed since the hand over cannot be told, so the review is not reached back to' % what, earlier(tu), ('none', None))
+    os.remove(HANDED(tu))
+for what, before in (
+    ('began with a line of his that names no time', unstamped(DAN('p0'))),
+    ('was started by a task notification, and the one before that holds a queued command attachment of his that names no time', None),
+):
+    tw = transcript('walk-ends', ([DAN('p9'), assistant('Bash'), unstamped(queued_attachment()), user('p9'), assistant()] if before is None else []) + [before or NOTICE('p0'), assistant(), NOTICE('p1'), assistant('Edit'), user('p1'), assistant()])
+    record('handed', '--transcript', tw)
+    add(tw, [NOTICE('p2'), assistant()])
+    said("the walk back ends where the hand over's turn began: the turn before it %s, and is not weighed" % what, earlier(tw), ('none', 'handed'))
+    os.remove(HANDED(tw))
 
 tn = transcript('0a1b2c3d-woken', [DAN('p1'), assistant('Edit'), user('p1'), assistant()], folder=os.path.join(work, 'projects-woken', '-Users-somebody-repo'))
 record('handed', '--transcript', tn)

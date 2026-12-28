@@ -8,7 +8,6 @@ import { HELD_SAY, TOOL, YOURS_DONE, heldTail } from './box.ts'
  */
 export const REVIEWS_OFF_SUFFIX = '.skip-stop-hooks'
 
-/** How long the read of the record may take: one file read backwards to its last prompt, two small files. */
 export const REVIEW_STATE_MS = 10_000
 
 /** Where the sync installs the record's one owner. */
@@ -26,13 +25,14 @@ const quoted = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
  */
 export const answeredCommand = (transcript: string): string => `python3 ~/.claude/hooks/lib/review-record.py answered --transcript ${quoted(transcript)}`
 
+export type EarlierReview = { state: 'handed' | 'answered'; at: number }
+
 /**
  * What the record says of this turn's review, or why it could not be read. `handedAt` is when the
  * review was handed over, in milliseconds, where the record gives a time: the prompt about a steps
  * card worked through is not sent when a review handed over after the card emptied has asked for
  * the box already (#3864). A record with no usable time has none, and decides nothing there.
  */
-export type EarlierReview = { state: 'handed' | 'answered'; at: number }
 export type ReviewSeen = { state: 'none' | 'handed' | 'answered'; handedAt?: number; earlier?: EarlierReview }
 export type ReviewRead = ReviewSeen | { unread: string }
 
@@ -213,14 +213,6 @@ const ASKED_ONCE = 'If no review is handed to you when the turn ends, you are as
 const NOT_ASKED_AGAIN =
   "Nothing asks you to call this tool again when this turn ends: that is done once for a request, and for this one it has been done or a review handed over for it was left unanswered. The box for this request now comes through a review that is handed to you and answered, or is asked for once after Dan's next message."
 
-// What a refusal says where a review of an earlier turn was left unanswered and Dan has not typed
-// since. No prompt of the mod started such a turn (register.ts leave sends none while that review
-// stands), so the session called unasked. This turn's own review, whatever it comes to, does not
-// stand in for the earlier one. Where the record no longer holds the earlier review the refusal
-// names no command and tells the session not to call again as that review's last step: the box
-// is asked for after Dan's next message (register.ts askOwed). It does not say "once": a met
-// /goal's box refused here can be asked for twice, by the later ask and then, where no box was
-// shown, by the goal's own prompt.
 const UNTIL_TYPED =
   "No box yet: an end of turn review handed to you in an earlier turn is not on record as answered and Dan has not typed since. The record no longer holds that review, so no command can mark it answered now, and the box waits for his next message, whatever this turn's own review comes to. Finish any review handed to you for this turn, do not call this tool again as its last step, and end your turn without the box. You are asked for it at the end of a turn after Dan's next message."
 const EARLIER_OPEN = (command: string) =>
@@ -259,8 +251,8 @@ export const promptedUnreadText = (why: string, about = 'the Goal accomplished b
 
 export const waitingText = (kind: 'request' | 'goal'): string =>
   kind === 'goal'
-    ? 'The Goal accomplished box for the met /goal is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message, or sooner if that review is answered first.'
-    : 'The Goal accomplished box is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message, or sooner if that review is answered first.'
+    ? 'The Goal accomplished box for the met /goal is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message.'
+    : 'The Goal accomplished box is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message.'
 
 /**
  * What the session is told, once, at a turn's end after a message Dan typed, when the box of an

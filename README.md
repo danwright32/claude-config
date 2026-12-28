@@ -21871,6 +21871,13 @@ newest transcripts: 1,530 such attachment lines in 7 files, 18 of them his, the 
 same message, and after 10 of them the next turn began with a line not marked as his. Where
 the two sides differ over a message, the mod's own note decides
 what holds the box, as before. A hand over from before his last message is not reached back to.
+That holds inside the hand over's own turn too, where a later line of the same turn follows his
+message: the walk goes back through that whole turn, and a line of his there counts by its
+`timestamp` against the hand over's time, typed after it or not. A line of his that names no
+time counts as typed after it. Measured on 2026-12-27 over the 400 newest transcripts: every one
+of 24,570 user lines and 1,625 queued command attachment lines carries a `timestamp` in the one
+form read, and an attachment line's is the time the message was queued (within a second of the
+attachment's own on all 1,625), so it can be earlier than the line before it in the file.
 One record holds one hand over, so a later hand over replaces it and the record says nothing
 more of the one replaced. The mod runs its `state` command before it shows a box:
 handed over and not answered refuses the box and names the command; nothing handed over refuses it
@@ -21897,8 +21904,11 @@ is kept, a prompt for the box of the
 request under way is given up for that request where it falls due, whether or not that turn end
 could have sent it, a refusal promises no message, and Dan is told in one line he sees, once per
 request, that the box is waiting on the review (his choice of 2026-11-27: "One line, then one
-later ask"). The line says the box is asked for after his next message, or sooner if that review
-is answered first (the last clause since #5039). A review found answered at a later end of the same
+later ask"). The line says only that the box is asked for after his next message. Where the
+prompt held was the later ask, which is kept and not given up, that review marked answered sends
+it sooner (#5039); the line does not promise that, because for a met /goal's own prompt and for
+a prompt already given up nothing comes sooner, and telling the cases apart takes more than the
+line can know when it is said. A review found answered at a later end of the same
 turn ends what that turn end kept. One answered in a later turn ends it too (#5039), where the
 record still holds that very review, matched by the time it was handed over: the mod reads the
 record again as a main conversation command naming the record's file comes back, at a call for
@@ -22013,7 +22023,9 @@ records this file wrote for transcripts that are no longer there (told by the fi
 and by a record's own fields), and its own temp files more than an hour old, and leaves
 everything else. While Dan is asleep the reviews stand down and nothing is held for a review still
 to come; one handed over before he fell asleep and not answered holds the box as it does while he
-is awake. Nothing is held in a conversation the reviews are switched off for (the
+is awake. A review of an earlier turn that the record says is answered ends what the mod kept
+of it while he is asleep too, so its prompts are not held past it (#5039), and that reading
+holds no call. Nothing is held in a conversation the reviews are switched off for (the
 Stop hooks' own `<transcript>.skip-stop-hooks` file), where the box shows as it did.
 `payload/hooks/test-review-record.sh` holds the record and its writers, and
 `tests/test-goal-box-review-record.sh` holds the mod's two commands, and that switch's name, to
@@ -22088,12 +22100,9 @@ and why, and the line about a waiting box is not said (the box has been shown). 
 then be asked once that review is on record as answered: before another turn begins, or from a
 later turn while the record still holds it (#5039), or after Dan's next message, once that
 request has its own box. The reason written says which review held the prompt, one handed over
-this turn or one of an earlier turn, and names the ways out. For an earlier turn's review it
-reads, since #5039, "it can be asked once that review is on record as answered, or after Dan's
-next message once that request has its own Goal accomplished box". For this turn's review it
-still reads "once that review is on record as answered before another turn begins, or after
-Dan's next message", which leaves out that the review can since #5039 be answered from a later
-turn too; that sentence was not changed. No answer of Dan's holds this prompt until he types:
+this turn or one of an earlier turn, and since #5039 both name the same ways out: "it can be
+asked once that review is on record as answered, or after Dan's next message once that request
+has its own Goal accomplished box". No answer of Dan's holds this prompt until he types:
 the case was not put to him (docs/mods-design.md, the goal box's close card). A pin
 that threw may still have left its step
 on the steps card, so the next turn start takes it back, unless manual steps is not loaded.

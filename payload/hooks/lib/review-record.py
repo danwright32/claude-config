@@ -23,9 +23,7 @@ WHO CALLS WHAT.
             CLAUDE_CODE_SESSION_ID, which a Bash call carries, under CLAUDE_TRANSCRIPT_ROOT
             (default ~/.claude/projects).
   state     the goal box mod, before it shows a box. One JSON line on stdout:
-            {"state": "none" | "handed" | "answered", "turn": ..., "handed_at": ..., "label": ...},
-            and with "none", "earlier": "handed" | "answered" and "earlier_at", its time, where
-            the hand over on file is of an earlier turn and Dan has not typed since.
+            {"state": "none" | "handed" | "answered", "turn": ..., "handed_at": ..., "label": ...}.
 
 WHERE. Two files beside the session's transcript, as the kill switch (`.skip-stop-hooks`) is:
   <transcript>.review-handed.json     {"v": 1, "turn": <key or null>, "id": <fresh>, "at": <epoch s>, "label": ...}
@@ -37,11 +35,7 @@ a hand over writes a fresh id, an answer names the id it answers, and a later ha
 id that no earlier answer names. Every write is a whole file written under another name and moved
 into place, so two writers at once leave one whole record and a reader never sees half of one.
 
-THE TURN. A record belongs to one turn, and the next prompt of any origin ends that turn: a review
-handed over in an earlier turn reads as none for the new one, and so does an answer left from one.
-Until Dan types, that hand over can still be answered from a later turn, and `state` reports it as
-`earlier` (claude-config#5039; README "Mods" says how his message is told in the transcript). The
-turn's key is the `promptId` of the transcript's
+THE TURN. A record belongs to one turn. The turn's key is the `promptId` of the transcript's
 last user line. Measured on a real session's transcript on 2026-11-27: 2481 of 2484 user lines
 carried one, it changed at each of 177 prompts (Dan's own, a mod's, a subagent's hand back), and a
 Stop hook's feedback line and every tool result carried the id of the turn they belong to.
@@ -66,6 +60,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import datetime
 import glob
 import importlib.util
 import json
@@ -152,28 +147,49 @@ def queued_by_dan(obj):
     return obj.get("type") == "attachment" and isinstance(attachment, dict) and attachment.get("type") == "queued_command" and typed_by_dan(attachment)
 
 
-def untyped_since(transcript, recorded):
+def line_time(obj):
+    stamp = obj.get("timestamp")
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+    except ValueError:
+        return None
+
+
+def typed_after(obj, at):
+    typed = line_time(obj)
+    return typed is None or typed > at
+
+
+def untyped_since(transcript, recorded, at):
     marks = DANS_MARKS + (recorded.encode("ascii", errors="strict"),) if PLAIN_TURN.match(recorded) else None
+    in_turn = False
     try:
         reader = _lines_from_end()
         with open(transcript, "rb") as f:
             for raw in reader(f, [0]):
-                if marks is not None and not any(mark in raw for mark in marks):
+                if marks is not None and not any(mark in raw for mark in marks) and not (in_turn and b'"promptId"' in raw):
                     continue
                 obj = _main_line(raw)
                 if obj is None:
                     continue
                 if queued_by_dan(obj):
-                    return False
+                    if typed_after(obj, at):
+                        return False
+                    continue
                 if obj.get("type") != "user":
                     continue
-                if obj.get("promptId") == recorded:
+                pid = obj.get("promptId")
+                if pid == recorded:
+                    in_turn = True
+                elif in_turn and isinstance(pid, str) and pid:
                     return True
-                if typed_by_dan(obj):
+                if typed_by_dan(obj) and (not in_turn or typed_after(obj, at)):
                     return False
     except Exception as exc:
         raise Unreadable("the transcript at %s could not be read (%s)" % (transcript, exc))
-    return False
+    return in_turn
 
 
 def read_record(path):
@@ -306,7 +322,7 @@ def handed_since_typed(transcript):
         )
     if recorded == turn:
         return turn, handed, False
-    if untyped_since(transcript, recorded):
+    if untyped_since(transcript, recorded, at):
         return turn, handed, True
     return turn, None, False
 

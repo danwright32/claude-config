@@ -48,11 +48,9 @@ import { CARRIED_RETRIES, CHECK_CARRIED, CLOSE_HEADING, CLOSE_TITLE, HELD_AWAY, 
 //    Every prompt of this mod that asks for the box, and the box itself, goes out through one
 //    function (leave), which sends no prompt for a box, a met /goal's included, while a review
 //    found handed over and not answered at a turn's end stands, and refuses a call made in a later
-//    turn while it does, whatever that later turn's own review comes to: the record is read at
-//    every turn's end of the main conversation and what it finds is kept until Dan types or
-//    that review is marked answered (readAtEnd, #5039). Dan is told in a line he sees, once
-//    per request, and once a message he typed has begun another request the held box is asked
-//    for once at a later turn's end (askOwed).
+//    turn while it does, whatever that later turn's own review comes to. Dan is told in a line
+//    he sees, once per request, and once a message he typed has begun another request the held
+//    box is asked for once at a later turn's end (askOwed).
 //    A met /goal's box still to be asked for is kept in the mod's own list (keepMet), since
 //    Claude Code's record forgets a met goal once a new /goal is set.
 //    What is left for Dan alone is not work still open (#3864): the tool's description says what
@@ -829,19 +827,9 @@ const asleepNow = async ($: EngineInterface): Promise<boolean> => {
   }
 }
 
-/**
- * What the review's record says of this turn, read by its one owner for this session's transcript,
- * with the last step's command for that transcript; or null where no review can be handed over:
- * with the hooks' switch file beside this conversation's transcript they are off for it and the
- * record is not asked, and while Dan is asleep they stand down, so nothing is held for a review
- * still to come. A review already handed over this turn and not answered is a question still open
- * whenever sleep mode began, so the record is asked while he is asleep too, and that one reading
- * holds as it does while he is awake. A switch that cannot be checked is
- * taken as not set: the box then waits as usual, and the message at the turn's end covers a review
- * that never comes. Both places that ask the record ask it here: a call for the box (reviewNow),
- * and every turn's end of the main conversation (readAtEnd). `asleep` says the reading was taken
- * while he is asleep, where a review left unanswered in an earlier turn holds no call.
- */
+const handedNow = (read: ReviewRead): boolean => 'state' in read && read.state === 'handed'
+const earlierAnswered = (read: ReviewRead): boolean => 'state' in read && read.earlier?.state === 'answered'
+
 const recordNow = async ($: EngineInterface): Promise<{ read: ReviewRead; command: string; asleep: boolean } | null> => {
   const asleep = await asleepNow($)
   const t = await transcriptNow($)
@@ -859,7 +847,7 @@ const recordNow = async ($: EngineInterface): Promise<{ read: ReviewRead; comman
   } catch (err) {
     read = { unread: errorText(err, MOD) }
   }
-  if (asleep && !('state' in read && read.state === 'handed')) return null
+  if (asleep && !handedNow(read) && !earlierAnswered(read)) return null
   return { read, command: answeredCommand(t.path), asleep }
 }
 
@@ -869,7 +857,7 @@ const recordNow = async ($: EngineInterface): Promise<{ read: ReviewRead; comman
  */
 const reviewNow = async ($: EngineInterface, prompts: number): Promise<ReviewWait> => {
   const record = await keepNow($)
-  if (!record) return null
+  if (!record || (record.asleep && !handedNow(record.read))) return null
   const seq = (await $.state.get(closeSeqRef)).value ?? 0
   const work = (await $.state.get(reviewWorkRef)).value
   const spent = (await $.state.get(reviewAskedRef)).value

@@ -10216,9 +10216,9 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     asked once it is marked answered from a later turn while the record still holds it (#5039),
     or after Dan's next message, once that request has its own box. The reason has words for
     each of the two (`review` and `review earlier` in `carriedReason`), chosen by which one
-    `leave` says held the prompt. Since #5039 the second names both ways out ("once that review
+    `leave` says held the prompt. Since #5039 both name the same ways out ("once that review
     is on record as answered, or after Dan's next message once that request has its own Goal
-    accomplished box"); the first still says "before another turn begins" and was not changed.
+    accomplished box").
     Dan is not told the box is waiting, since it has been shown, and a prompt sent over
     a record that could not be read is said to him as one about carried steps. This case came
     with the merge of #3869 and was not put to Dan before it was built.
@@ -10300,8 +10300,7 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   review asked for the box with the card gone, and a second ask at the same turn's end gets the
   one line said twice. A record spent over an unanswered review leaves the request's box owed,
   as the question about shipped work does: Dan is told in the one line, which says the box is
-  asked for after his next message, or sooner if that review is answered first (#5039), and the
-  later ask keeps the first of those. The record waits for a
+  asked for after his next message, and the later ask keeps that promise. The record waits for a
   later turn end while a met `/goal`'s box is still to be shown, because the call the prompt
   asks for would show that goal's box in the request's place, and while an agent, a merge, a
   deploy or an open pull request holds the box, so the prompt is not sent while the tool is

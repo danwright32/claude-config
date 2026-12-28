@@ -1573,8 +1573,8 @@ test('carried steps not yet checked while an end of turn review stands unanswere
   expect(w.withdrawn).toEqual([CLOSE_TITLE])
   expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
   expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review handed over this turn is not on record as answered/)
-  // While its turn is still the current one the review can be answered on record, and his message ends it too.
-  expect(reasonsOf(w)?.reasons[0]).toMatch(/, so it can be asked once that review is on record as answered before another turn begins, or after Dan's next message once that request has its own Goal accomplished box$/)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/ and the goal box sends no prompt while one is, so it can be asked once that review is on record as answered, or after Dan's next message once that request has its own Goal accomplished box$/)
+  expect(reasonsOf(w)?.reasons[0]).not.toMatch(/before another turn begins/)
   // Held, not spent: a later end of the same turn finds the review answered, and the session is asked.
   w.review = reviewSays('answered')
   await quietEnd($, clock)
@@ -3926,8 +3926,8 @@ test("the note that a box was shown without waiting belongs to its request: a la
 // sees, once per request. Once a message he typed has begun another request, the box held in the
 // earlier one is asked for once, at the end of a turn with no unanswered review and nothing in
 // flight. `seen` holds only what he sees; the debug log is not in it.
-const WAITING_LINE = 'The Goal accomplished box is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message, or sooner if that review is answered first.'
-const WAITING_GOAL_LINE = 'The Goal accomplished box for the met /goal is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message, or sooner if that review is answered first.'
+const WAITING_LINE = 'The Goal accomplished box is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message.'
+const WAITING_GOAL_LINE = 'The Goal accomplished box for the met /goal is waiting on an end of turn review that is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message.'
 const ASKS_OWED = 'GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST.'
 const NOT_DANS = ['plugin', 'task-notification', 'peer', 'compact', 'schedule', 'handoff']
 // A call for the box refused in a turn that changed something, whose review is then handed over
@@ -5569,6 +5569,36 @@ test("the later ask held over a review left unanswered since Dan's last message 
   await turnEnds($)
   expect(sentKinds(submitted)).toEqual(['OWED'])
 })
+
+test("an earlier review marked answered while Dan is asleep ends the hold on the mod's prompts: the later ask goes out at that turn's end (#5039)", withAll, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'And the weekly one')
+  await edits(w, $, 'e2')
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  w.asleep = true
+  w.review = reviewEarlier('answered')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+})
+
+for (const [which, at] of [['the review the mod kept', FIRST_AT], ['another review', SECOND_AT]] as const)
+  test(`an earlier review read as answered while Dan is asleep holds no call, where it is ${which}: a turn that changed something still shows the box there (#5039, #3843)`, withAll, async ($, on) => {
+    const { w, cards } = world(on)
+    await leftUnanswered(w, $)
+    w.asleep = true
+    w.review = reviewEarlier('answered', at)
+    await says($, 'A notice', NOTICE)
+    await turnStarts($, 't2')
+    await edits(w, $, 'e2')
+    expect((await box($, ASKED, 'asleep')).deny).toBeUndefined()
+    expect((await cards()).map(c => c.toolUseId)).toEqual(['asleep'])
+  })
 
 test("carried steps held over a review left unanswered in an earlier turn: once that review is marked answered from a later turn the session is asked at that turn's quiet end, before Dan types (#5039, #3817)", withAll, async ($, on) => {
   const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
