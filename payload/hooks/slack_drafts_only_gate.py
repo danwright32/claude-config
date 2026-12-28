@@ -1040,12 +1040,7 @@ PY_BANG = re.compile(r"^#!.*\b(python[0-9.]*|pypy[0-9.]*)\b")
 PY_ENV_CHANGE = re.compile(r"(^|[^A-Za-z0-9_])(PATH|PYTHONHOME|PYTHONUSERBASE|VIRTUAL_ENV|CONDA_PREFIX)\+?="
                            r"|(^|[\s;&|(`])(source|\.|activate|conda|pyenv|mamba|micromamba|eval|function)(\s|$)"
                            r"|\(\s*\)\s*\{")
-# The entry a PYTHONPATH gains where an export of it is read in text the reader gave up on
-# (Judge.exported_path, claude-config#3878): where Python looks from that entry on is not known. A
-# path under /dev/null names no folder, so every reader of the list passes it over as a folder that
-# is not there, and being an entry it stays through each copy made of the list. PY_PATH_DOUBT is
-# how a refusal names such a path.
-PY_PATH_UNREAD = "/dev/null/a PYTHONPATH exported in text this gate could not read"
+PY_PATH_UNREAD ="/dev/null/a PYTHONPATH exported in text this gate could not read"
 PY_PATH_DOUBT = "a PYTHONPATH exported in text this gate could not read as commands for certain"
 # Read when a file cannot be parsed as Python by this python3: each import statement's first line.
 PY_IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+\(?([^#\n)]*)|import[ \t]+([^#\n]+))",
@@ -1252,19 +1247,11 @@ COPIERS = {"cp": "tS", "gcp": "tS", "mv": "tS", "gmv": "tS", "install": "BDfghlM
 # Long options whose value may be the next word. GNU's --backup takes one only as --backup=CONTROL, so
 # it is not here: the word after it is a file.
 COPIER_LONG_VALUED = {"--target-directory", "--suffix", "--mode", "--owner", "--group"}
-# Programs that remove a path or make a directory of it and write no text. Nothing is noted of what
-# such a path holds, but in a text the reader gave up on it is touched from then on (note_touched).
 ROUGH_REMAKERS = frozenset({"rm", "grm", "rmdir", "grmdir", "unlink", "gunlink", "mkdir", "gmkdir"})
 MADE_DEPTH = 8  # how many copied directories deep a lookup follows (made_from)
-# How many things one path may be held to hold (Judge.ways), and how many times one call is
-# judged, once for each choice of them (Readings). Past either the path is one the gate could not
-# read, so nothing is ever left unjudged by a count.
 MAX_WAYS = 12
 MAX_READINGS = 96
 WAYS_PAST = "more writes than this gate reads one at a time, after text it could not read as commands for certain"
-# An empty mapping nothing can be written to: what a note kept for a text the reader gave up on
-# is with the switch off (Judge.plain). A class's own namespace is read through this type, and
-# making it from one keeps the gate from importing a module for it.
 NO_NOTES = type(type.__dict__)({})
 WAY_LONG = ("writes that leave it longer than this gate reads of one file, after text it could not read as "
             "commands for certain")
@@ -2295,20 +2282,6 @@ def budget_clock():
 
 
 class Readings:
-    """Which of the things a path may hold each run of the judgement reads it as (Judge.reading,
-    claude-config#3878). A path that text the reader gave up on touched may hold what a later write
-    puts there or what it held before, and no shell ever holds one after the other, so the gate
-    never reads the two as one text, where a held file with no newline at its end would take the
-    text after it as its own words. main() judges the call once for each, after the judgement
-    that keeps nothing of such a text has allowed it, and refuses it when any of those runs
-    refuses. The first run reads every such path as the write written last leaves it.
-
-    A run is told what to read at each choice it meets, in order (forced), reads the first at
-    every choice after those, and keeps what it read with how many there were to read (taken).
-    another() sets the next run: the last choice with one left moves on, the choices before it
-    stay. unsteady is set when a run meets fewer to choose from than the run before it did at the
-    same place, which a gate that reads a call the same way twice never does."""
-
     def __init__(self):
         self.forced, self.taken, self.runs, self.unsteady = [], [], 1, False
 
@@ -2422,15 +2395,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # them in the order the commands run; made_from reads them.
         self.made = {}
         self.made_dirs = {}
-        # Those two hold each path as the write written last leaves it. Where that write may not
-        # have happened as it is written (note_set), what else the path may hold: {file: [the
-        # pieces of each other text]} and {directory: [(another directory it may be a copy of, its
-        # name)]}. Each is a text or a folder of its own, read alone and never after another
-        # (ways). And the paths a text the reader gave up on has touched, or that have since
-        # taken from one: by real path, and as patterns where the word naming one cannot be
-        # worked out (touched, claude-config#3878). With the switch off (plain) each is empty and
-        # cannot be written: a write that reached one would raise, and the call would be refused
-        # as one the gate could not judge, never read by a note the switch was to keep out.
         self.made_also = NO_NOTES if plain else {}
         self.made_dirs_kept = NO_NOTES if plain else {}
         self.rough_touched = frozenset() if plain else set()
@@ -2547,10 +2511,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             signal.setitimer(signal.ITIMER_REAL, 0)
 
     def again(self):
-        """A fresh judge for the next run of one call's judgement (Readings), on this one's clock
-        and budget: the time is the call's, however many times it is judged. Nothing one run
-        noted or worked out reaches the next but which reading comes next. The judge it gives
-        keeps what a text given up on leaves (never plain), whichever kind this one is."""
         nxt = Judge(self.sw, self.readings)
         nxt.clock, nxt.budget, nxt.started, nxt.overran = self.clock, self.budget, self.started, self.overran
         if self.clock is time.monotonic and hasattr(signal, "setitimer"):
@@ -2558,8 +2518,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return nxt
 
     def one_of_several(self):
-        """For a refusal found in a run that read some path as other than the write written last
-        leaves it: words saying so, since the reason then names what that path may still hold."""
         if not any(pick for pick, _ in self.readings.taken):
             return ""
         return (" (read as one of the things a path may hold after text this gate could not read as commands "
@@ -2621,9 +2579,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
     def made_from(self, path, depth=0):
         """What an earlier command of this call wrote path from, as [(kind, path or text, name)], or
         None when nothing did. A file under a directory copied earlier is the same file under the
-        directory it was copied from, followed MADE_DEPTH copies deep. Where the path may hold
-        more than one thing (made_ways), this is the one this run of the judgement reads it as
-        (reading), and one too long to read whole is one the gate could not read (way_long)."""
+        directory it was copied from, followed MADE_DEPTH copies deep."""
         found = self.made_ways(path, depth)
         if len(found) == 1:
             return found[0]
@@ -2634,23 +2590,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return way
 
     def noted(self):
-        """Whether an earlier command of this call wrote a file or copied a directory by name."""
         return bool(self.made or self.made_dirs or self.made_also or self.made_dirs_kept)
 
     def noted_files(self):
-        """The real path of each file an earlier command of this call wrote by name, every write
-        taken to have happened as it is written."""
         return list(self.made)
 
     def noted_beside(self):
-        """The real path of each file noted only as one that may be there (made_also and no note
-        of its own, a copy noted beside). No shell may ever have made it, so a reader may judge
-        it with whatever it judges without it and never in the place of any of that."""
         return [real for real in self.made_also if real not in self.made]
 
     def made_ways(self, path, depth=0):
-        """Each thing made_from can give for path, as it gives it, the write written last first:
-        each of ways() with what a write to a path that could not be worked out may add to it."""
         if not (self.noted() or self.made_unknown or self.made_maybe or self.made_code or self.made_git):
             return [None]
         if "\0" in path and not (self.noted() or self.made_unknown):
@@ -2671,10 +2619,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return [(list(found or []) + guessed) if guessed else found for found in known]
 
     def made_from_known(self, real, depth):
-        """What real holds from the writes noted by name with the switch off (plain), every write
-        taken to have happened as it is written: the file's own note, else the same file under
-        the directory that the nearest copied directory above it was copied from. One thing,
-        where ways() gives each thing the path may hold."""
+        """made_from for a path written by name."""
         if real in self.made:
             return self.made[real]
         head = real
@@ -2695,26 +2640,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     @staticmethod
     def same_way(a, b):
-        """Whether two of the things a path may hold are the same one; nothing noted is one thing."""
         return (a or []) == (b or [])
 
     def ways(self, real, depth=0):
-        """The one reader of the notes (made, made_dirs, made_also, made_dirs_kept): each thing
-        real may hold from the writes noted by name, as pieces [(kind, path or text, name)], or
-        None where that is nothing. Each is a file of its own, read alone and never after another:
-        a shell holds one of them, and a file with no newline at its end, or one longer than the
-        gate reads, read in front of the next would take it as its own words or hide it
-        (claude-config#3878).
-
-        First what the write written last leaves, with every write taken to have happened as it
-        is written: the file's own note, else the same file under the directory that the nearest
-        copied directory above it was copied from last. Then what else it may hold: the same file
-        under each other directory one above it may be a copy of, and each other text noted for
-        the file itself (made_also). Past MAX_WAYS of them the last is one the gate could not
-        read."""
         found, others = [self.made[real]] if real in self.made else [None], []
-        # first: True until the reading above is found, False once it is and a directory further
-        # up is still read on, None where no directory above is read (the file has its own note).
         head, first = real, (None if real in self.made else True)
         while first is not None and (self.made_dirs or self.made_dirs_kept) and depth < MADE_DEPTH:
             parent = os.path.dirname(head)
@@ -2732,8 +2661,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 found, under = under[:1], under[1:]
             others += under
             if cames[0] is not None:
-                # A directory above this one is read on only where this one may be no copy at
-                # all (None among them), and then as one more thing the file may hold.
                 first = False if None in cames else None
         for way in others + self.made_also.get(real, []):
             if not any(self.same_way(way, known) for known in found):
@@ -2743,8 +2670,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return found
 
     def under_ways(self, came, rel, depth):
-        """ways() for the file rel under a directory copied from came, (a directory, its name):
-        each thing the same file under that directory may hold, with the file on disk there."""
         src_dir, label = came
         src = os.path.join(src_dir, rel)
         out = []
@@ -2756,29 +2681,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return out
 
     def reading(self, key, found):
-        """Which of found, the things a path may hold, this run of the judgement reads it as:
-        the same one for as long as they are the same things, the first until Readings says
-        another."""
         key = (key, repr(found))
         if key not in self.read_as:
             self.read_as[key] = self.readings.choose(len(found))
         return self.read_as[key]
 
     def way_long(self, real, way):
-        """Whether way, one of several things real may hold, is longer than the gate reads of a
-        file (MAX_FILE). Read to that length, whatever came after the cut would be judged by
-        nothing, so it is one the gate could not read."""
         try:
             parts = self.parts_of(real, way, MAX_FILE + 1, None)
         except OSError:
-            return False  # not there to read: content() raises the same to whoever reads it
+            return False
         return sum(len(data) for _, data in parts) > MAX_FILE
 
     def dir_ways(self, real):
-        """The one reader of the directory notes: each (directory, its name) real may be a copy
-        of from the copies noted by name, None for no copy at all. First the copy written last
-        (made_dirs), then each other it may be (made_dirs_kept). With the switch off (plain) the
-        copy written last is the one thing it is."""
         found = [self.made_dirs.get(real)]
         if self.plain:
             return found
@@ -2788,15 +2703,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return found
 
     def dir_from(self, real):
-        """(The directory, its name) this run reads real as copied from by an earlier command, or
-        None: of dir_ways, the one this run of the judgement reads (reading)."""
         found = self.dir_ways(real)
         return found[self.reading(("dir", real), found)] if len(found) > 1 else found[0]
 
     def dir_noted(self, real):
-        """Whether this run reads real as a directory an earlier command copied."""
         if None not in self.dir_ways(real):
-            return True  # a copy whichever it is read as
+            return True
         return self.dir_from(real) is not None
 
     def is_file(self, path):
@@ -2831,7 +2743,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return self.parts_of(path, self.made_from(path), limit, part)
 
     def parts_of(self, path, pieces, limit, part):
-        """content_parts for a path made from pieces, as made_from gives them."""
 
         def wanted(data):
             return part is None or (part == "binary") == self.binary(data)
@@ -2986,8 +2897,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     if v is None or not v.startswith("-"):
                         self.note_unreadable(a, v, d, f"{name}, from a word that cannot be worked out",
                                              copier=True)
-                # Unless mv took it: in text the reader gave up on it may be gone now, as in
-                # note_copy, and is touched after the targets are noted (claude-config#3878).
                 if name in ("mv", "gmv") and taken and self.read_roughly():
                     for a, v in taken:
                         self.note_touched(a, v, d)
@@ -3565,8 +3474,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return made
 
     def ways_of(self, word, d):
-        """pieces_of for each thing the file named word may hold (made_ways), the write written
-        last first, with none chosen: a copy leaves its target holding whichever its source held."""
         path = os.path.realpath(self.resolve(word, d))
         out = []
         for way in self.made_ways(path):
@@ -3585,46 +3492,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
     def note_set(self, target, d, pieces=None, came=None, sources=(), append=False, doubt=None, beside=False,
                  more=()):
-        """The one place a note is set: what the file target holds (pieces), or the directory
-        target was copied from (came). Returns target's real path.
-
-        The write is always noted as the one written last (made, made_dirs), over the one before
-        it. That is close to what a judge with the switch off notes and is not the same (a copy
-        from a path it holds as unread is noted here and not there), so nothing relies on it:
-        main() has such a judge refuse first. An append is what a shell makes it: what the file
-        held, then the text added.
-
-        What the target held is gone for certain only where the text being read is read whole
-        and neither the target nor any of sources, the real paths a copy takes from, has been
-        touched by a text the reader gave up on (touched). Anywhere else the write may not happen
-        as it is written. In such a text it may be words a shell only prints. After one, the
-        source or the target may be another thing than the gate holds it to be, a directory where
-        it reads a file or a path that is gone, and a copy then fails whole and leaves the target
-        as it was: `cp post.sh b`, a heredoc given up on holding `rm calm.sh` and `cp -R calmdir
-        calm.sh`, then `cp -R calm.sh b; bash b` runs the post. So there the note also gains:
-        each thing the target may have held before stays one more thing it may hold (made_also,
-        made_dirs_kept, None there for a directory that was no copy before). Each is kept apart,
-        and ways() reads them one at a time, never one after another. The target has then taken
-        from something touched, so it is touched itself and whatever takes from it gains too.
-
-        sources is given for a copy alone. A write of printed text empties its target before
-        anything is read, so what the target held is gone whatever the text's source turns out
-        to be, and only a touched target makes that note gain. more is each other thing a
-        copy's source may hold (ways_of), which the target may then hold as well.
-
-        beside is for a second reading of a copy already noted as it is written (a source that
-        may be a file where the gate reads a directory, note_one), and doubt, a piece for a copy
-        that may not write target (copied_onto), makes it one too: such a reading is only one
-        more thing the target may hold, and never the write written last.
-
-        In a text given up on, and with doubt, the file may also hold something the gate could
-        not read, and every file under a directory copied there is unread (claude-config#3878).
-
-        With the switch off (plain) none of that is kept: the write is noted as it is written,
-        over the one before it, and that is all."""
         real = os.path.realpath(self.resolve(target, d))
         if self.plain:
-            self.read_roughly()  # which says a text given up on was met (rough_met), and no more
+            self.read_roughly()
             if came is not None:
                 self.made_dirs[real] = came
             if pieces is not None:
@@ -3674,12 +3544,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return real
 
     def touched(self, real, under=True):
-        """Whether a text the reader gave up on has touched real, or real has since taken from a
-        path one touched (note_set): written, copied or moved onto, moved away, made or removed
-        (note_touched), it or a path under it or above it, since a directory is another thing once
-        anything under it is and a file is gone once a directory above it is. With under False a
-        path under it does not count: whatever was done below a directory, it is one still.
-        With the switch off (plain) no path is."""
         if self.plain:
             return False
         for t in self.rough_touched:
@@ -3688,9 +3552,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return any(fnmatch.fnmatchcase(real, pat) for pat in self.rough_touched_pats)
 
     def note_touched(self, raw, value, d):
-        """A path a text the reader gave up on removes, makes or moves away: nothing is noted of
-        what it holds, and it is touched from then on (touched). Where the word cannot be worked
-        out, or names a pattern, every path it can name is."""
         if value is not None and not re.search(r"[*?\[]", value):
             self.rough_touched.add(os.path.realpath(self.resolve(value, d)))
         else:
@@ -3701,17 +3562,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return os.path.isdir(real) or self.dir_noted(real)
 
     def dir_unsure(self, real):
-        """Whether real, a directory to the gate, is a path a text the reader gave up on touched
-        or one that took from such a path (note_set): itself, by a pattern that can name it, or
-        through a directory above it. What made it a directory may be words a shell only prints,
-        or it may have been removed and a file put there, so the path may be a file, and a copy
-        to it or from it is noted both ways (claude-config#3878)."""
         return self.touched(real, under=False)
 
     def copied_onto(self):
-        """The piece a path gains where a copy into it as a directory may be a copy onto it as a
-        file (dir_unsure): which of the two a shell does cannot be told, so what the path holds
-        from then on cannot be read."""
         return [("unknown", None, "" if self.shell.get("on_disk") else
                  "a copy to a path that only text this gate could not read as commands for certain makes a folder")]
 
@@ -3802,7 +3655,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         else:
             srcs, dest = ops[:-1], ops[-1]
             into = not no_dir and (len(srcs) > 1 or dest.endswith("/") or self.is_dir(dest, d))
-            # Into a directory that may still be a file (dir_unsure): the copy may write that path.
             onto = into and len(srcs) == 1 and not dest.endswith("/") \
                 and self.dir_unsure(os.path.realpath(self.resolve(dest, d)))
         for src in srcs:
@@ -3818,27 +3670,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     where = os.path.dirname(self.resolve(target, d))
                 self.note_one(src, where, target, d, doubt)
             if name in ("mv", "gmv") and self.read_roughly():
-                self.note_touched(src, src, d)  # after its targets are noted: it may be gone now
+                self.note_touched(src, src, d)
 
     def note_one(self, src, where, target, d, doubt=None):
-        """One source copied to one target: a directory to every file under it, a file to its text.
-        doubt is the piece the target gains where the copy may not write it (copied_onto): it is
-        then noted as a write in a text the reader gave up on is, added to what the target held."""
+        """One source copied to one target: a directory to every file under it, a file to its text."""
         src_real = os.path.realpath(self.resolve(src, where))
         real = os.path.realpath(self.resolve(target, d))
         if src_real == real:
             return
         beside = False
         if os.path.isdir(src_real) or self.dir_noted(src_real):
-            # Noted as a directory copied from this source even in a text given up on, so that a
-            # later copy, move or run of it is followed to the source as in text read whole.
             self.note_set(target, d, came=(src_real, src.rstrip("/") or src), sources=[src_real], doubt=doubt)
-            # A source that may be a file (dir_unsure) leaves a target that may be one too.
             if not self.dir_unsure(src_real):
                 return
             beside = True
-        # Each thing the source may hold is one the target may hold, the first as the copy is
-        # written. A source that may hold nothing leaves the target as it was (note_set keeps that).
         found = self.ways_of(src, where)
         others = [way for way in found[1:] if way]
         if found[0]:
@@ -3847,20 +3692,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             self.note_set(target, d, pieces=others[0], sources=[src_real], doubt=doubt, beside=True, more=others[1:])
 
     def read_roughly(self):
-        """The piece every write gains where the text being read could only be read by the crude cut
-        (lib/shell-words.py crude_commands), else []. That cut lists whatever MAY be a command,
-        words inside quotes included, which a shell only prints. Noted as any other write, such a
-        pretend write would replace what the gate holds for the file: after `cp post.sh made.sh`,
-        the line `echo 'a $(printf true > made.sh) b'`, in a script with a quote left open further
-        down, would leave made.sh read as `true`, and `bash made.sh` after it allowed
-        (claude-config#3837). So in such a text a write only ever adds: what the file held before
-        is kept, and the file also holds something the gate could not read, which refuses a later
-        run of it as one that could not be checked."""
         if not self.shell.get("crude"):
             return []
         if self.plain:
-            # The one place the switch meets such a text: it is read as text read whole, and
-            # the judge says it met one, so main() has the call judged again without the switch.
             self.rough_met = True
             return []
         return [("unknown", None, "" if self.shell.get("on_disk") else
@@ -4443,7 +4277,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if not interp or not self.py_cmd.get("plain"):
             return False
         if self.path_unread():
-            return False  # it may be in a folder of a PYTHONPATH the gate could not read (exported_path)
+            return False
         path = self.resolve(interp, self.py_cmd["cwd"]) if "/" in interp else None
         # A bare name is the first on the PATH, as the shell finds it (shutil.which is not used:
         # importing shutil costs 4 ms on every call the gate reads). An empty or relative entry is
@@ -4489,7 +4323,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             return []
         for base in list(inserts[0]) + [root] + self.py_cmd["path"]:
             if base == PY_PATH_UNREAD and not self.plain:
-                return False  # where Python looks from here on is not known (exported_path)
+                return False
             found = self.raw_resolve(base, module) if isinstance(base, tuple) else self.resolve_in(base, 0, module, names)
             if found is not None:
                 return found
@@ -6966,9 +6800,6 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.shell["zero"], self.next_zero = self.next_zero, None
         self.shell["ran"], self.next_ran = self.next_ran, None
         self.shell["parent"] = saved  # the text that runs this one, whose output carries it (#2913)
-        # A text that a command of a text the reader gave up on runs or sources may never be run,
-        # where that command is quoted words, so its writes are noted as that text's own are
-        # (read_roughly, claude-config#3878).
         self.shell["crude"] = bool(saved.get("crude"))
         self.next_script, self.next_cwd_known, self.next_on_disk, self.next_program = None, True, False, None
         handed, self.next_handed = self.next_handed, None
@@ -6981,7 +6812,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 starts = [p["start"] for p in parts]
             except self.sw.Unreadable:
                 parts, starts = [], []  # read by the crude cut, so no command's place is known
-                self.shell["crude"] = True  # and a write it lists may be quoted words (read_roughly)
+                self.shell["crude"] = True
             # The command of a package script that the words after the script's name land in: the one
             # they are written inside, as the shell reads text added to the end of a line, which a
             # command inside a substitution earlier in it is not (script_handed, claude-config#3143).
@@ -7229,18 +7060,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 self.exported = saved_exported
 
     def exported_path(self, named):
-        """What an export of PYTHONPATH naming the folders named leaves exported. In a text the
-        reader gave up on (read_roughly) the export may be words a shell only prints, or a real one
-        whose value the crude cut split, so which folders are exported after it is not known
-        (claude-config#3878): the path is PY_PATH_UNREAD alone, the entry at which a later Python's
-        imports stop being placed (resolve_py). No folder is kept beside it, the ones exported
-        before included: every reader of the path stops at that entry, so one would decide nothing."""
         return [PY_PATH_UNREAD] if self.read_roughly() else named
 
     def path_unread(self):
-        """Whether the PYTHONPATH the Python being judged starts with holds the entry an export in
-        a text given up on leaves (exported_path). With the switch off (plain) no export leaves
-        one, so a folder of that very name on the path is the folder that is not there."""
         return not self.plain and PY_PATH_UNREAD in self.py_cmd["path"]
 
     def rest_of(self, text):

@@ -270,9 +270,7 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
             """The names the shell hands a program for word: each name a glob in it matches on disk or
             in a file written earlier in this command, in the folder it is read from, or the word
             itself where it holds no glob or matches nothing (bash hands an unmatched glob on as
-            written). After those, each name the glob matches among the files that only may be
-            there (noted_beside): no shell may have made one, so it is listed with the others or
-            with the word and never decides whether the word is (claude-config#3878)."""
+            written)."""
             if not glob.has_magic(word):
                 return [word]
             base = d or os.getcwd()
