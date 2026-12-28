@@ -1249,6 +1249,16 @@ and open to his correction.
   reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
   itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
+  The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
+  edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
+  drop got the menu, which held each of them until Dan closed it, and one session got the menu at 7
+  seconds that had connected at 13 and at 17 seconds earlier that day. So the command waits for a look
+  at least 13 seconds after the one that first found the entry gone, which at a look every 15 seconds
+  is the next one. Why Claude Code takes that long was not found, since its program could not be read,
+  so the wait rests on those 13 readings. A failed try used to be the last one. It is now one of
+  three, and the line is said after the third. One narrow case is left: a session somebody disconnects
+  by hand within 15 seconds of its being connected this way was never seen connected, so it is tried
+  again.
 - A session that opens with only an image (#1085, Dan's decision on the issue, 2026-10-12: "wait for
   Dan's own words") is named from his first message with words. If he has sent only images for 3
   turns, it is named from Claude's first reply that describes one, and replies that only ask what

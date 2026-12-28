@@ -19094,13 +19094,19 @@ says more than the computer's name.
 An account switch also closes every open session's entry, and Claude Code opens the next one only at
 that session's next message. In that gap the mod runs `/remote-control` with the session's name,
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
-(#5821), and leaves the name on this Mac as it was. It does this once for each switch, only for a
-session that was connected before it and has a name, and never during a turn, when the command would
-wait and find the session connected. A session whose entry two looks in a row found gone before the
+(#5821), and leaves the name on this Mac as it was. It does this only for a session that was
+connected before the switch and has a name, and never during a turn, when the command would wait and
+find the session connected, or while a dialog is open, when it would queue behind it. It waits until
+the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude Code goes on
+treating the session as connected for a while, and a `/remote-control` that comes too soon opens a
+menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to 10 seconds
+after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected.
+A session whose entry two looks in a row found gone before the
 account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
-`/remote-control` that reaches a connected session. When the command is refused, or no entry is
-open 15 seconds after it answers, or it has not answered in 3 minutes, one line says so and the
-next entry is named as above.
+`/remote-control` that reaches a connected session. A try fails when the command is refused, when no
+entry is open 15 seconds after it answers, or when it has not answered in 3 minutes. It is tried
+again a minute later and once more 5 minutes after that; when the third try fails too, one line says
+so. An entry Claude Code opens itself in the meantime is named as above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
