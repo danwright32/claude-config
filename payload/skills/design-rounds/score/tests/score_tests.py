@@ -464,6 +464,32 @@ rc, out, _ = score(make("no-capture", lambda s: s.__setitem__("capture", None)))
 check("a folder with no capture is no score", rc == 2 and "capture.json" in out, out)
 rc, out, _ = score(make("bad-capture", lambda s: s.__setitem__("capture", "{ not json")))
 check("a capture that is not JSON is no score", rc == 2, out)
+
+
+def names_no_folder(d, data, key):
+    said = json.dumps((data or {}).get(key))
+    return bool(data) and d not in said and os.path.realpath(d) not in said
+
+
+for name, mutate, named in [
+        ("gone-picture", lambda s: s["images"].__setitem__("f1", (rgba_image(FW, FH, LIGHT), (FW, FH), None, None)), "f1-built.png"),
+        ("unread-capture", lambda s: s.__setitem__("capture", "{ not json"), "capture.json"),
+        ("absent-capture", lambda s: s.__setitem__("capture", None), "capture.json"),
+        ("other-capture", lambda s: s["capture"].__setitem__("format", "something-else"), "capture.json")]:
+    d = make(name, mutate)
+    rc, out, data = score(d)
+    check("a score left unmeasured by %s names the file by its name in the capture folder (%s)" % (name, named),
+          rc == 2 and named in json.dumps((data or {}).get("unmeasured")), out)
+    check("and its reasons do not say where the capture folder is on this Mac (%s), so the score can still be posted" % name,
+          names_no_folder(d, data, "unmeasured"), json.dumps((data or {}).get("unmeasured")))
+d = make("diff-not-written")
+os.makedirs(os.path.join(d, "f1-diff.png"))
+rc, out, data = score(d)
+check("a diff picture that could not be written is a note, by its name, on a score that is still measured",
+      rc == 0 and data["verdict"] == "matched" and any("f1-diff.png could not be written" in n for n in data["notes"]),
+      out + json.dumps(data["notes"]))
+check("and the note does not say where the capture folder is on this Mac, so a matched score can still be posted",
+      names_no_folder(d, data, "notes"), json.dumps(data["notes"]))
 rc, out, _ = score(make("wrong-version", lambda s: s["capture"].__setitem__("version", 2)))
 check("a capture in a version the score does not read is no score", rc == 2 and "version" in out, out)
 rc, out, _ = score(make("no-frames-block", lambda s: s.__setitem__("frames", None)))
