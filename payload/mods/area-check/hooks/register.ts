@@ -33,6 +33,7 @@ import {
   DEADLINE_MS,
   FOLDER_JUDGE_MAX,
   GROWTH_DAYS,
+  GROWTH_READ_MS,
   ISSUE_LIMIT,
   ISSUES_TTL_MS,
   RULE_VERSION,
@@ -48,6 +49,7 @@ import {
   parseNumstat,
   rank,
   rankingKey,
+  readingUse,
   sizeCandidates,
   toCached,
   ASK_SOURCE,
@@ -86,6 +88,7 @@ import {
   type CachedIssue,
   type Decision,
   type Held,
+  type KeptReading,
   type Question,
   type Ranked,
   type ShellRun,
@@ -195,16 +198,6 @@ const runIn = async ($: EngineInterface, d: Deadline, argv: string[], init: { en
   return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr }
 }
 
-// ---- A read several edits share ----
-//
-// The issue list and the growth ranking are each read once however many edits want them at once. A
-// shared read runs under the deadline of the edit (or the session start's warm) that started it, so
-// it can fail for that one's lack of time while an edit that joined it still has some: by running out
-// (Late), by a command killed at its timeout, or by anything else. Lessons reviews of 5a4148a, 42547b6
-// and adb5a9e found that one cause at a time; it is one rule, kept here once: an edit that JOINED a
-// read which then failed, for whatever reason, starts it again, once, under its own deadline. An edit
-// that started the read itself is not retried, so in a real outage the edit that started a read pays
-// for one, and an edit that joined it for one more of its own, never further.
 const shared = async <T>(
   $: EngineInterface,
   d: Deadline,
@@ -212,7 +205,6 @@ const shared = async <T>(
   key: string,
   start: (d: Deadline) => Promise<T>,
   failed: (r: T) => boolean,
-  keep: boolean,
 ): Promise<T> => {
   const begin = () => {
     const p = start(d)
@@ -220,8 +212,7 @@ const shared = async <T>(
     const drop = () => {
       if (map.get(key) === p) map.delete(key)
     }
-    // A failed read is never kept, so the next edit reads again; a good one only where `keep` says.
-    p.then(r => (!keep || failed(r) ? drop() : undefined), drop)
+    p.then(drop, drop)
     return p
   }
   const had = map.get(key)
@@ -294,7 +285,7 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
   if (fresh(cached, now)) return cached
   try {
     // What a read finds replaces whatever the cache held, a late read another edit left included.
-    return await shared($, d, inflight, repo, own => readIssues($, repo, own), r => r.state === 'unread', false)
+    return await shared($, d, inflight, repo, own => readIssues($, repo, own), r => r.state === 'unread')
   } catch (err) {
     if (!(err instanceof Late)) throw err
     const late: IssuesFacts = { at: now, state: 'unread', why: LATE }
@@ -303,16 +294,52 @@ const issuesFor = async ($: EngineInterface, repo: string, d: Deadline): Promise
   }
 }
 
-// ---- Growth: from origin's default branch, keyed on its head, the day and the rule version ----
-
-type RankFacts = { key: string; sha: string; ranked: Ranked; tracked: string[] } | { unread: string; sha: string | null }
-const rankings = new Map<string, Promise<RankFacts>>()
-const RANKINGS_KEPT = 8
+type Reading = KeptReading & { sha: string; ranked: Ranked; tracked: string[] }
+type RankFacts = (Reading & { madeAt?: string }) | { unread: string; sha: string | null }
+type GrowthRead = { key: string; done: Promise<Reading | { unread: string }> }
+const READINGS_KEPT = 8
+const readings = new Map<string, Reading>()
+const growthReads = new Map<string, GrowthRead>()
+const growthFailures = new Map<string, string>()
 
 const gitIn = async ($: EngineInterface, d: Deadline, root: string, args: string[], okCodes: number[] = [0]) => {
   const r = await runIn($, d, ['git', '-C', root, ...args])
   if (!okCodes.includes(r.exitCode)) throw new Error(`git ${args[0]} failed: ${firstLine(r.stderr) || `exit ${r.exitCode}`}`)
   return r.stdout
+}
+
+const readGrowth = async ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): Promise<Reading | { unread: string }> => {
+  try {
+    const own: Deadline = { at: (await $.clock.now()) + GROWTH_READ_MS }
+    const [log, tree] = await Promise.all([
+      gitIn($, own, root, ['log', rev, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
+      gitIn($, own, root, ['ls-tree', '-r', '--name-only', rev]),
+    ])
+    const growth = parseNumstat(log)
+    const bar = barFor(repo)
+    const cands = sizeCandidates(growth, bar)
+    const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', rev, '--', ...cands], [0, 1]), rev) : {}
+    const reading: Reading = { key, repo, rev, rule: RULE_VERSION, at: await $.clock.now(), sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
+    readings.delete(repo)
+    readings.set(repo, reading)
+    while (readings.size > READINGS_KEPT) readings.delete(readings.keys().next().value as string)
+    growthFailures.delete(repo)
+    return reading
+  } catch (err) {
+    const unread = err instanceof Late ? `not read within ${GROWTH_READ_MS / 1000} seconds` : msg(err)
+    growthFailures.set(repo, unread)
+    return { unread }
+  }
+}
+
+const beginGrowthRead = ($: EngineInterface, root: string, rev: string, repo: string, head: string, key: string): GrowthRead => {
+  const run: GrowthRead = { key, done: Promise.resolve().then(() => readGrowth($, root, rev, repo, head, key)) }
+  growthReads.set(repo, run)
+  const drop = () => {
+    if (growthReads.get(repo) === run) growthReads.delete(repo)
+  }
+  run.done.then(drop, drop)
+  return run
 }
 
 const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBranch: string | null, repo: string): Promise<RankFacts> => {
@@ -322,21 +349,28 @@ const ranking = async ($: EngineInterface, d: Deadline, root: string, defaultBra
   try {
     sha = (await gitIn($, d, root, ['rev-parse', '--verify', `${rev}^{commit}`])).trim()
     const head = sha
-    const key = rankingKey(repo, head, await $.clock.now())
-    const make = async (own: Deadline): Promise<RankFacts> => {
-      const [log, tree] = await Promise.all([
-        gitIn($, own, root, ['log', rev, `--since=${GROWTH_DAYS}.days`, '--numstat', '-M', '--format=%x1e%s']),
-        gitIn($, own, root, ['ls-tree', '-r', '--name-only', rev]),
-      ])
-      const growth = parseNumstat(log)
-      const bar = barFor(repo)
-      const cands = sizeCandidates(growth, bar)
-      const sizes = cands.length ? parseLineCounts(await gitIn($, own, root, ['grep', '-c', '', rev, '--', ...cands], [0, 1]), rev) : {}
-      return { key, sha: head, ranked: rank(growth, sizes, bar), tracked: tree.split('\n').filter(Boolean) }
+    const now = await $.clock.now()
+    const key = rankingKey(repo, head, now)
+    const kept = readings.get(repo)
+    if (kept && readingUse(kept, { repo, rev, sha: head, now }) === 'same') return kept
+    let failure: string | undefined
+    try {
+      for (let joined = growthReads.has(repo), tries = 0; tries < 2; tries += 1) {
+        const run = growthReads.get(repo) ?? beginGrowthRead($, root, rev, repo, head, key)
+        const r = await within($, d, run.done)
+        if ('ranked' in r && r.key === key) return r
+        failure = 'unread' in r ? r.unread : failure
+        if (!joined) break
+        joined = false
+      }
+    } catch (err) {
+      if (!(err instanceof Late)) throw err
+      const last = readings.get(repo)
+      if (last && readingUse(last, { repo, rev, sha: head, now: await $.clock.now() }) === 'stand-in') return { ...last, sha: head, madeAt: last.sha }
+      const before = failure ?? growthFailures.get(repo)
+      return { unread: before ? `${LATE}, and the read before it failed (${before})` : LATE, sha }
     }
-    const r = await shared($, d, rankings, key, make, () => false, true)
-    while (rankings.size > RANKINGS_KEPT) rankings.delete(rankings.keys().next().value as string)
-    return r
+    return { unread: failure ?? 'the read that finished was for another head of the default branch', sha }
   } catch (err) {
     return { unread: err instanceof Late ? LATE : msg(err), sha }
   }
@@ -552,6 +586,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
       branch: b.branch,
       mergeBase,
       head: ranked.sha,
+      ...('madeAt' in ranked && ranked.madeAt ? { growthHead: ranked.madeAt } : {}),
       ...extra,
       why: j.why,
       shown: j.shown,
@@ -569,7 +604,7 @@ const judgeEdit = async ($: EngineInterface, tool: string, id: string, path: str
     })
 
   if (j.decision === 'quiet') {
-    const read = issues.state !== 'unread' && 'ranked' in ranked
+    const read = issues.state !== 'unread' && 'ranked' in ranked && !ranked.madeAt
     // Another edit claiming it meanwhile has logged it already.
     if (read && !(await claim($, key))) return PASS
     await record({ decision: 'quiet' })

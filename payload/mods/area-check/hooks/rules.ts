@@ -778,6 +778,18 @@ export const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0,
 /** The ranking's key: the repository, its origin default head, the day and the rule version (L573, L40). */
 export const rankingKey = (repo: string, sha: string, ms: number): string => `${repo} ${sha} ${dayOf(ms)} v${RULE_VERSION}`
 
+export const GROWTH_READ_MS = 45_000
+export const GROWTH_STAND_IN_MS = 24 * 3_600_000
+
+export type KeptReading = { key: string; repo: string; rev: string; rule: number; at: number }
+
+export const readingUse = (kept: KeptReading | undefined, want: { repo: string; rev: string; sha: string; now: number }): 'same' | 'stand-in' | 'none' => {
+  if (!kept || kept.repo !== want.repo || kept.rev !== want.rev || kept.rule !== RULE_VERSION) return 'none'
+  if (kept.key === rankingKey(want.repo, want.sha, want.now)) return 'same'
+  const age = want.now - kept.at
+  return age >= 0 && age <= GROWTH_STAND_IN_MS ? 'stand-in' : 'none'
+}
+
 export type Judged = { decision: 'would_hold' | 'quiet'; why: ('issues' | 'growth')[]; shown: number[]; excluded: number[] }
 
 /**

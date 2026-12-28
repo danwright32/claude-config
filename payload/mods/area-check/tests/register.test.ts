@@ -1,6 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, SWEEP_MS, UNREAD_TTL_MS } from '../hooks/rules.ts'
+import * as rules from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
 import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, ghLists, refusal, said, world, type Issue, type R } from './world.ts'
@@ -595,13 +596,16 @@ test('the path reader failing makes the issues UNREAD, saying so', KIT, async ($
 })
 
 
-test('every read runs under one deadline below 75% of the budget, and a read past it is UNREAD as timed out, the edit going on', KIT, async ($, on) => {
+test("every read on the edit's path runs under one deadline below 75% of the budget, the growth read under its own limit, and a read past the deadline is UNREAD as timed out, the edit going on", KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.gh = () => 'slow'
   const p = $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: SLACK, old_string: 'a', new_string: 'b' } as never)
   await w.clock.advance(DEADLINE_MS + 2000)
   expect(((await p) as R).result).toBe('done')
-  expect(Math.max(...w.timeouts)).toBeLessThanOrEqual(DEADLINE_MS)
+  const ofGrowthRead = (l: string) => [' log origin/main ', ' ls-tree ', ' grep -c '].some(s => l.includes(s))
+  expect(Math.max(...w.limits.filter(([l]) => !ofGrowthRead(l)).map(([, ms]) => ms))).toBeLessThanOrEqual(DEADLINE_MS)
+  expect(w.limits.filter(([l]) => ofGrowthRead(l)).length).toBe(3)
+  expect(Math.max(...w.limits.filter(([l]) => ofGrowthRead(l)).map(([, ms]) => ms))).toBeLessThanOrEqual(READ_LIMIT_MS)
   expect(w.judged()[0]).toMatchObject({ issues: { state: 'unread', why: `not read within ${DEADLINE_MS / 1000} seconds` } })
 })
 
@@ -616,10 +620,7 @@ test('the ranking is reused for the same origin head on the same day, and made a
   expect(numstats()).toBe(2)
 })
 
-// Lessons reviews of 5a4148a and adb5a9e: a ranking another edit started runs under that edit's
-// deadline, so it fails when that edit's time is spent (here its git log is killed at the timeout it
-// was given), and a later edit sharing it, whose own time remains, makes the ranking again.
-test("a later edit sharing a ranking that failed for lack of the first edit's time makes its own, within its own deadline", KIT, async ($, on) => {
+test("a later edit sharing a growth read the first edit ran out of time for is judged by it once it finishes, within its own deadline", KIT, async ($, on) => {
   const w = world($, on)
   w.ctl.slowLogOnce = true
   const a = $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: SLACK, old_string: 'a', new_string: 'b' } as never)
@@ -628,8 +629,132 @@ test("a later edit sharing a ranking that failed for lack of the first edit's ti
   await w.clock.advance(DEADLINE_MS + 3000)
   await Promise.all([a, b])
   const [first, second] = w.judged()
-  expect(first).toMatchObject({ path: 'src/lib/slack.ts', growth: { unread: `git log was still running after ${DEADLINE_MS} ms` } })
+  expect(first).toMatchObject({ path: 'src/lib/slack.ts', growth: { unread: `not read within ${DEADLINE_MS / 1000} seconds` } })
   expect(second).toMatchObject({ path: 'src/big.ts', decision: 'held', growth: { net: 800, crosses: true } })
+})
+
+const READ_LIMIT_MS = 45_000
+const SLOW_LOG_MS = 9_100
+const DAY_MS = 24 * 3_600_000
+const BIG = `${APP}/src/big.ts`
+const STRIPE = `${APP}/src/pay/stripe.ts`
+const QUIET_NUMSTAT = ['\x1eSmall change', '10\t2\tsrc/big.ts'].join('\n')
+const logsRun = (w: ReturnType<typeof world>) => w.ran.filter(l => l.includes(' log origin/main ')).length
+const growthOf = (record: Record<string, unknown> | undefined) => (record?.growth ?? {}) as { unread?: string }
+const editFor = async ($: { tool: { call: (e: never) => Promise<unknown> } }, w: ReturnType<typeof world>, path: string, id: string, ms: number) => {
+  const p = $.tool.call({ tool: 'Edit', tool_use_id: id, file_path: path, old_string: 'a', new_string: 'b' } as never)
+  await w.clock.advance(ms)
+  return (await p) as R
+}
+
+test("a growth read slower than an edit's deadline runs to its end and judges the next edit (#4595)", KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  await editFor($ as never, w, STRIPE, 'c1', DEADLINE_MS + 100)
+  expect(typeof growthOf(w.judged()[0]).unread).toBe('string')
+  await w.clock.advance(3_000)
+  const r = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['growth'], growth: { net: 800, crosses: true } })
+  expect(logsRun(w)).toBe(1)
+})
+
+test('a second first edit at the same head does not wait the growth deadline once a read for it finished (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  await editFor($ as never, w, STRIPE, 'c1', DEADLINE_MS + 100)
+  await w.clock.advance(3_000)
+  await editFor($ as never, w, SLACK, 'c2', DEADLINE_MS + 100)
+  await editFor($ as never, w, BIG, 'c3', DEADLINE_MS + 100)
+  const [, second, third] = w.judged()
+  expect(second).toMatchObject({ path: 'src/lib/slack.ts', growth: { net: 8, crosses: false } })
+  expect(second?.ms as number).toBeLessThan(1_000)
+  expect(third).toMatchObject({ path: 'src/big.ts', growth: { net: 800, crosses: true } })
+  expect(third?.ms as number).toBeLessThan(1_000)
+  expect(logsRun(w)).toBe(1)
+})
+
+test('an edit made while no growth read has ever finished is logged unread, never as no growth, and a file over the bar is held at its next edit once growth is read (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  const first = await editFor($ as never, w, BIG, 'c1', DEADLINE_MS + 100)
+  expect(first.result).toBe('done')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'quiet' })
+  expect(Object.keys(growthOf(w.judged()[0]))).toEqual(['unread'])
+  await w.clock.advance(3_000)
+  const again = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(refusal(again)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['growth'], growth: { crosses: true } })
+})
+
+test('a reading made at another head of the default branch judges an edit only while the read for the new head runs, and never settles the file (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = QUIET_NUMSTAT
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  w.ctl.sha = 'ffff00'
+  w.ctl.numstat = undefined
+  w.ctl.logMs = SLOW_LOG_MS
+  const stoodIn = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(stoodIn.result).toBe('done')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', head: 'ffff00', growthHead: SHA, growth: { net: 8, crosses: false } })
+  await w.clock.advance(3_000)
+  const held = await editFor($ as never, w, BIG, 'c3', DEADLINE_MS + 100)
+  expect(refusal(held)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(w.judged()[2]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['growth'], head: 'ffff00', growth: { net: 800, crosses: true } })
+  expect(w.judged()[2]?.growthHead).toBeUndefined()
+  expect(logsRun(w)).toBe(2)
+})
+
+test('a kept growth reading is never used for another repository, another default branch or an older rule version, or once it is over a day old (#4595)', KIT, async () => {
+  const { readingUse } = rules as unknown as { readingUse: (kept: Record<string, unknown> | undefined, want: Record<string, unknown>) => string }
+  const kept = { key: rules.rankingKey('dan/app', SHA, T0), repo: 'dan/app', rev: 'origin/main', rule: rules.RULE_VERSION, at: T0 }
+  const want = { repo: 'dan/app', rev: 'origin/main', sha: SHA, now: T0 + 60_000 }
+  expect(readingUse(kept, want)).toBe('same')
+  expect(readingUse(kept, { ...want, sha: 'ffff00' })).toBe('stand-in')
+  expect(readingUse(kept, { ...want, now: T0 + DAY_MS })).toBe('stand-in')
+  expect(readingUse(undefined, want)).toBe('none')
+  expect(readingUse(kept, { ...want, repo: 'dan/other' })).toBe('none')
+  expect(readingUse(kept, { ...want, rev: 'origin/master' })).toBe('none')
+  expect(readingUse({ ...kept, rule: rules.RULE_VERSION - 1 }, want)).toBe('none')
+  expect(readingUse({ ...kept, rule: rules.RULE_VERSION - 1 }, { ...want, sha: 'ffff00' })).toBe('none')
+  expect(readingUse(kept, { ...want, sha: 'ffff00', now: T0 + DAY_MS + 1 })).toBe('none')
+  expect(readingUse(kept, { ...want, sha: 'ffff00', now: T0 - 1 })).toBe('none')
+})
+
+test('two growth reads never run at once for one repository, and the read for a new head starts once the one before it has ended (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  const a = $.tool.call({ tool: 'Edit', tool_use_id: 'c1', file_path: STRIPE, old_string: 'a', new_string: 'b' } as never)
+  await w.clock.advance(1_000)
+  w.ctl.sha = 'ffff00'
+  const b = $.tool.call({ tool: 'Edit', tool_use_id: 'c2', file_path: SLACK, old_string: 'a', new_string: 'b' } as never)
+  await w.clock.advance(1_000)
+  const c = $.tool.call({ tool: 'Edit', tool_use_id: 'c3', file_path: SLACK, old_string: 'a', new_string: 'b' } as never)
+  await w.clock.advance(DEADLINE_MS + 200)
+  await Promise.all([a, b, c])
+  expect(w.ctl.logsPeak).toBe(1)
+  expect(logsRun(w)).toBe(1)
+  const later = await editFor($ as never, w, BIG, 'c4', DEADLINE_MS + 100)
+  expect(refusal(later)).toContain('Rough: grew 800 lines net in 90 days')
+  expect(w.judged().at(-1)).toMatchObject({ path: 'src/big.ts', decision: 'held', head: 'ffff00', growthHead: SHA })
+  expect(w.ctl.logsPeak).toBe(1)
+  expect(logsRun(w)).toBe(2)
+})
+
+test('a growth read past its own limit is stopped, and the edit waiting on it is logged unread with why (#4595)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = READ_LIMIT_MS + 20_000
+  await editFor($ as never, w, STRIPE, 'c1', DEADLINE_MS + 100)
+  await w.clock.advance(READ_LIMIT_MS - DEADLINE_MS - 100 - 2_000)
+  const r = await editFor($ as never, w, BIG, 'c2', DEADLINE_MS + 100)
+  expect(r.result).toBe('done')
+  expect(w.ctl.logLimits[0]).toBe(READ_LIMIT_MS)
+  expect(Math.max(...w.ctl.logLimits.map(Number))).toBeLessThanOrEqual(READ_LIMIT_MS)
+  expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'quiet' })
+  expect(Object.keys(growthOf(w.judged()[1]))).toEqual(['unread'])
+  expect(growthOf(w.judged()[1]).unread).toContain(`git log was still running after ${READ_LIMIT_MS} ms`)
+  expect(w.ctl.logsPeak).toBe(1)
+  expect(logsRun(w)).toBe(2)
 })
 
 // Lessons review of 42547b6: the same for a shared issue read another edit started.

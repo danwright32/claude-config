@@ -9794,6 +9794,36 @@ observing half, so it has no surface of its own: no card, no question, nothing d
   edit rarely waits. A list at the 1,000 limit is TRUNCATED and one that could not be read UNREAD,
   each with its reason, and the growth bar still applies. The growth ranking is kept in memory
   under its repository, origin head sha, day and rule version (L573).
+- **The growth read runs to its end** (#4595). The read of growth (`git log --numstat -M` over 90
+  days, the tracked files, the candidates' sizes) has a limit of its own, 45 seconds
+  (`GROWTH_READ_MS`), and no longer the 7 second deadline of the edit that started it. On
+  2026-12-27 and 28 that log took 8.8 to 9.1 seconds in this repository at a load of about 20, so
+  it was stopped at every first edit and never kept: 2,800 of 2,800 judged changes here had growth
+  unread. An edit still waits its own 7 seconds at most. The read goes on once the edit's hook has
+  returned, one read at a time for each repository, and the reading it finishes is kept in memory
+  for that repository. Measured on Claude Code 2.1.358 with a headless probe: a process started in
+  a `tool.call` hook and in a `tool.check` hook ran 14 and 40 seconds past the hook's return and
+  its result reached the mod, and one given a limit was stopped at it.
+  Which edits a kept reading judges (`readingUse` in rules.ts): its own head, on its own day and
+  rule version, at once and with no wait; another head of the same default branch, or the same
+  head on a later day, only while the read for the current head runs and has not finished inside
+  the edit's deadline, and for a day at most; another repository, another default branch or
+  another rule version, never. A reading standing in for another head can hold a file, but never
+  settles a quiet one: the edit is not claimed, its record carries `growthHead`, and the file is
+  judged again at its next edit. The ranking is the 10 fastest growing large files over 90 days,
+  which one more commit seldom changes, and without the stand in every move of origin's head would
+  leave edits unjudged again for as long as the read takes. The edit waits its 7 seconds for the
+  newer read first so that no hold made before this change is lost.
+  A read that fails, or is stopped at its limit, is UNREAD with its reason, never no growth: the
+  edit waiting on it says why, and so does each later edit that has no reading (`not read within 7
+  seconds, and the read before it failed (...)`). An edit that joined a read which then failed
+  starts one more, once, inside its own deadline, as it did before.
+  The limit sits under the 60 seconds Claude Code waits for a hook's process when a headless turn
+  ends (measured: with a child still running, the next turn and the session's exit each came 60
+  seconds after the turn's result, against 1 second with none, and no child was left once the
+  session had exited). So a headless session can end up to 45 seconds later where a read is still
+  running, and no git process outlives the session. Whether a session with a person at it waits the
+  same way between turns is not measured.
 - **The record.** `~/.claude-area-check/log.jsonl`, this Mac only, appended a line at a time so two
   sessions cannot lose each other's lines: `loaded` per session start (a week with none is the mod
   not loading, never no firings, L90), `judged` per file (decision, why, the issues shown and left
