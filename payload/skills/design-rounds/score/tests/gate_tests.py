@@ -386,6 +386,46 @@ for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -fstate=open",
     routes(comments=[comment(NOT_MATCHED)])
     rc, reason, out = gate(cmd)
     check("#5319 %r closes nothing and is let through" % cmd, rc == 0 and not reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -fstate_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f=state_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=duplicate -Fstate_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -if state_reason=completed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f $'state_reason=completed'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -f$'state_reason=completed'",
+            "gh issue close 9 --reason 'not planned' -rcompleted",
+            "gh issue close 9 --reason duplicate -r=completed",
+            "gh issue close 9 -r'not planned'",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -iq -h",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -it -h",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -ih",
+            "gh api -iq repos/acme/widgets/issues/9 -f state=closed"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, which a joined short flag excuses in no reading gh makes, is judged" % cmd, "below 100%" in reason, out)
+for cmd in ["gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=not_planned -fstate_reason=not_planned",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -f state=closed -f state_reason=duplicate -ftitle=renamed",
+            "gh api -X PATCH repos/acme/widgets/issues/9 -fstate=closed -f state_reason=not_planned",
+            "gh issue close 9 --reason 'not planned' -r'not planned'",
+            "gh issue close 9 --reason duplicate -cdone"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, abandoning the design in every reading, is let through below 100%%" % cmd, rc == 0 and not reason, out)
+elsewhere = os.path.join(T, "elsewhere")
+subprocess.run(["git", "init", "-q", elsewhere], check=True, capture_output=True)
+subprocess.run(["git", "-C", elsewhere, "remote", "add", "origin", "https://github.com/other/thing.git"], check=True, capture_output=True)
+for cmd in ["gh issue close 9 -Racme/widgets",
+            "gh issue close 9 -R=acme/widgets",
+            "gh issue close -Racme/widgets 9",
+            "gh issue close 9 -R other/thing -Racme/widgets",
+            "gh issue close 9 --repo other/thing -R acme/widgets",
+            "gh issue delete 9 -Racme/widgets --yes"]:
+    routes(comments=[comment(NOT_MATCHED)])
+    rc, reason, out = gate(cmd, cwd=elsewhere)
+    check("#5319 %r, run from a checkout of another repository, is judged in the repository it names" % cmd,
+          "below 100%" in reason, out)
+routes(comments=[comment(NOT_MATCHED)])
+rc, reason, out = gate("gh issue close 9 -R acme/widgets", cwd=elsewhere)
+check("#5319 the repository named apart is judged from a checkout of another repository, as it was", "below 100%" in reason, out)
 
 # 5b. Closed as not planned (Dan, 2026-10-20, claude-config#1405) or as a duplicate (Dan,
 # 2026-10-21, claude-config#1424), the design was abandoned, and that close is let through below
@@ -462,6 +502,25 @@ check("a design milestone with no Match issue left is refused", "holds no Match 
 routes(milestone=MS, milestone_issues=[PLAIN_ISSUE])
 rc, reason, out = gate("gh api -X DELETE repos/acme/widgets/milestones/3")
 check("deleting a design milestone is judged as closing it", "holds no Match" in reason, out)
+for cmd in ["gh api -XDELETE repos/acme/widgets/milestones/3",
+            "gh api -X=DELETE repos/acme/widgets/milestones/3",
+            "gh api -iXDELETE repos/acme/widgets/milestones/3",
+            "gh api -iX DELETE repos/acme/widgets/milestones/3",
+            "gh api -Xdelete repos/acme/widgets/milestones/3",
+            "gh api -X GET -X DELETE repos/acme/widgets/milestones/3",
+            "gh api --method GET -XDELETE repos/acme/widgets/milestones/3",
+            "gh api -X $'DELETE' repos/acme/widgets/milestones/3",
+            "gh api repos/acme/widgets/milestones/3 -X$'DELETE'"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r, a design milestone deleted below 100%% with the method joined to its flag, is refused" % cmd,
+          "below 100%" in reason, out)
+for cmd in ["gh api -XGET repos/acme/widgets/milestones/3",
+            "gh api -iXGET repos/acme/widgets/milestones/3",
+            "gh api -XPATCH repos/acme/widgets/milestones/3 -ftitle=DELETE"]:
+    routes(comments=[comment(NOT_MATCHED)], milestone=MS, milestone_issues=[PLAIN_ISSUE, MATCH_ISSUE])
+    rc, reason, out = gate(cmd)
+    check("#5319 %r deletes and closes nothing and is let through" % cmd, rc == 0 and not reason, out)
 routes(milestone={"number": 3, "title": "Plain", "description": "no design"}, milestone_issues=[PLAIN_ISSUE])
 rc, reason, out = gate("gh api -X PATCH repos/acme/widgets/milestones/3 -f state=closed")
 check("closing a milestone with no design is let through", not reason, out)
