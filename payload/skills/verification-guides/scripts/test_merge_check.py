@@ -3457,6 +3457,29 @@ class NextSteps(unittest.TestCase):
         said(mc.verdict(f.dir, home=f.home), "GitHub's compare of %s with the head was not JSON: " % SHOT[:7],
              ". " + SHOTS_RETRY)
 
+    def test_a_pictures_block_whose_commit_id_is_no_commit_id_is_malformed_and_no_file_is_read_by_it(self):
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        words = "WORDS OF A FILE THE BLOCK NAMED"
+        for what, bad, planted in (
+                ("starting with a slash", os.path.join(outside, "elsewhere"), lambda f: os.path.join(outside, "elsewhere.err")),
+                ("holding ..", "../elsewhere", lambda f: os.path.join(f.dir, "elsewhere.err")),
+                ("of the wrong length", HEAD[:39], lambda f: os.path.join(f.dir, "compare", HEAD[:39] + ".err")),
+                ("with a line break", HEAD + "\n", lambda f: os.path.join(f.dir, "compare", HEAD + "\n.err"))):
+            with self.subTest(what):
+                f, _ = self.pictured()
+                body = f.view["body"].replace('"head_sha": "%s"' % HEAD, '"head_sha": %s' % json.dumps(bad))
+                self.assertNotEqual(body, f.view["body"], "the fixture's block names its commit as this case expects")
+                f.view["body"] = body
+                f.save()
+                os.makedirs(os.path.join(f.dir, "compare"), exist_ok=True)
+                write(planted(f), words)
+                out = mc.verdict(f.dir, home=f.home, final=True)
+                self.assertEqual(shot_kinds(out), ["screenshots-malformed"])
+                self.assertIn("is not a commit id", out["text"])
+                self.assertIn("Write it again with run_session.py screenshots", out["text"])
+                self.assertNotIn(words, out["text"])
+
     def pictured(self):
         f = self.fresh()
         f.areas = with_screens(areas_doc())

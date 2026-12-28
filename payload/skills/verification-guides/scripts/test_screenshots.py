@@ -670,6 +670,25 @@ class Judging(Base):
         body, _ = self.good_body()
         self.assertEqual(self.kinds(self.judge(body + "\n" + body)), ["screenshots-malformed"])
 
+    def test_a_block_whose_commit_id_is_no_commit_id_is_malformed_and_asks_github_for_nothing(self):
+        body, _ = self.good_body()
+        for bad in ("/tmp/elsewhere", "../../elsewhere", HEAD[:39], HEAD + "1", HEAD + "\n", HEAD[:39] + "A", 7, None):
+            with self.subTest(bad=bad):
+                named = body.replace('"head_sha": "%s"' % HEAD, '"head_sha": %s' % json.dumps(bad))
+                self.assertNotEqual(named, body)
+                found = s.parse_block(named)
+                self.assertIsNone(found["manifest"])
+                self.assertIn("is not a commit id", "; ".join(found["errors"]))
+                out = self.judge(named, head="2" * 40)
+                self.assertEqual(self.kinds(out), ["screenshots-malformed"])
+                self.assertIn("Write it again with run_session.py screenshots", out["problems"][0]["message"])
+                self.assertEqual(out["need"], {"compares": [], "listings": [], "repo": False})
+
+    def test_a_block_whose_commit_id_is_one_is_read_as_it_was(self):
+        body, m = self.good_body()
+        self.assertEqual(s.parse_block(body)["manifest"]["head_sha"], HEAD)
+        self.assertEqual(self.judge(body, head="2" * 40)["need"]["compares"], [HEAD])
+
 
 RID_O = "20261110T220000Z-2222222-0a0b0c"
 ABOVE = "## What and why\r\n\r\nThe list pages.  \r\n\r\n"
