@@ -1546,7 +1546,7 @@ class _Verdict:
         m, changed, unread = found["manifest"], None, []
         retry = "Try the merge again, or take the pictures again at %s: pictures taken at the head need none of these" \
                 " reads" % self.head[:7]
-        if m and m["head_sha"] != self.head:
+        if m and m["head_sha"] != self.head and shots.written_here(found, self.home):
             q = _Asked(unread.append, "the pictures", m["head_sha"], retry)
             changed = self.changed_since(q, areas, touched, pr_files, final)
         out = shots.judge(areas, touched, body, self.head, private, listings, changed, home=self.home)

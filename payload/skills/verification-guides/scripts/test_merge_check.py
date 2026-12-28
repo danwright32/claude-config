@@ -3477,8 +3477,27 @@ class NextSteps(unittest.TestCase):
                 out = mc.verdict(f.dir, home=f.home, final=True)
                 self.assertEqual(shot_kinds(out), ["screenshots-malformed"])
                 self.assertIn("is not a commit id", out["text"])
-                self.assertIn("Write it again with run_session.py screenshots", out["text"])
+                self.assertIn("Delete the block from the pull request's description by hand, then write it again with"
+                              " run_session.py screenshots", out["text"])
                 self.assertNotIn(words, out["text"])
+
+    def test_a_pictures_block_not_written_here_is_refused_before_any_file_is_read_on_its_word(self):
+        f = self.fresh()
+        f.areas = with_screens(areas_doc())
+        f.repo = {"full_name": SLUG, "private": False}
+        publish_block(f)
+        f.view["headRefOid"] = NOW
+        f.receipt(RID_OLD, NOW)
+        f.comments = [comment(record(sha=NOW, rid=RID_OLD))]
+        f.pin = "required " + NOW
+        body = f.view["body"].replace('"schema"', ' "schema"', 1)
+        self.assertNotEqual(body, f.view["body"])
+        f.view["body"] = body
+        f.save()
+        write(os.path.join(f.dir, "compare", SHOT + ".err"), "WORDS OF THE COMPARE FILE")
+        out = mc.verdict(f.dir, home=f.home, final=True)
+        self.assertEqual(shot_kinds(out), ["screenshots-edited"])
+        self.assertNotIn("WORDS OF THE COMPARE FILE", out["text"])
 
     def pictured(self):
         f = self.fresh()

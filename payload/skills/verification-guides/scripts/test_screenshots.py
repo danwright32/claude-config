@@ -681,7 +681,8 @@ class Judging(Base):
                 self.assertIn("is not a commit id", "; ".join(found["errors"]))
                 out = self.judge(named, head="2" * 40)
                 self.assertEqual(self.kinds(out), ["screenshots-malformed"])
-                self.assertIn("Write it again with run_session.py screenshots", out["problems"][0]["message"])
+                self.assertIn("Delete the block from the pull request's description by hand, then write it again with"
+                              " run_session.py screenshots", out["problems"][0]["message"])
                 self.assertEqual(out["need"], {"compares": [], "listings": [], "repo": False})
 
     def test_a_block_whose_commit_id_is_one_is_read_as_it_was(self):
@@ -838,6 +839,20 @@ class Writing(Base):
                 self.assertEqual(kind, "screenshots-body-markers")
                 self.assertIn("by hand", msg)
                 self.assertEqual((self.body(), len(self.gh.posts("git/blobs")), len(self.edits())), (body, uploads, edits))
+
+    def test_a_block_whose_commit_id_is_no_commit_id_is_refused_until_deleted_by_hand_and_then_written(self):
+        self.write()
+        good = self.body()
+        bad = good.replace('"head_sha": "%s"' % HEAD, '"head_sha": "../../elsewhere"')
+        self.assertNotEqual(bad, good)
+        self.gh.pull(7, bad)
+        kind, msg = self.refused()
+        self.assertEqual(kind, "screenshots-body-markers")
+        self.assertIn("is not a commit id", msg)
+        self.assertIn("by hand", msg)
+        self.gh.pull(7, bad.replace(s.parse_block(bad)["text"], ""))
+        self.write()
+        self.assertEqual(self.judge(self.body())["problems"], [])
 
     def test_the_body_as_it_reads_right_before_the_edit_is_the_one_written_into(self):
         def someone_edits(method, rest):
