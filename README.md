@@ -19210,13 +19210,19 @@ says more than the computer's name.
 An account switch also closes every open session's entry, and Claude Code opens the next one only at
 that session's next message. In that gap the mod runs `/remote-control` with the session's name,
 which gives the new entry the name exactly as it is written, with no "Chat on" and no hyphens
-(#5821), and leaves the name on this Mac as it was. It does this once for each switch, only for a
-session that was connected before it and has a name, and never during a turn, when the command would
-wait and find the session connected. A session whose entry two looks in a row found gone before the
+(#5821), and leaves the name on this Mac as it was. It does this only for a session that was
+connected before the switch and has a name, and never during a turn, when the command would wait and
+find the session connected, or while a dialog is open, when it would queue behind it. It waits until
+the second look that finds the entry gone, 15 to 30 seconds after the drop: Claude Code goes on
+treating the session as connected for a while, and a `/remote-control` that comes too soon opens a
+menu the session then sits on. At a real switch on 2026-12-27 all 7 commands sent 2 to 10 seconds
+after the drop opened it, and the 6 sent that day 12 to 27 seconds after one connected.
+A session whose entry two looks in a row found gone before the
 account changed was disconnected by hand, so it is left that way. mod-kit cancels a mod's
-`/remote-control` that reaches a connected session. When the command is refused, or no entry is
-open 15 seconds after it answers, or it has not answered in 3 minutes, one line says so and the
-next entry is named as above.
+`/remote-control` that reaches a connected session. A try fails when the command is refused, when no
+entry is open 15 seconds after it answers, or when it has not answered in 3 minutes. It is tried
+again a minute later and once more 5 minutes after that; when the third try fails too, one line says
+so. An entry Claude Code opens itself in the meantime is named as above.
 The name is made fresh, with one Haiku call and no retry, only
 for a session that has none at a switch. Where a reconnect on the same account leaves a placeholder
 in the record (`nameSource` is `derived`), the known name is set again as it was. A label Claude
@@ -20102,7 +20108,13 @@ input (`bash /dev/stdin < x.sh`), handed to a shell, to `source` or to `.` as a 
 substitution that is a plain `cat` of files, or fed to a shell from one (`bash < <(cat x.sh)`),
 and run through a loop variable mod-kit leaves as written, where the whole line is read
 once more for each word the loop writes out, for the scripts it then runs (a shell's, a python or
-node script, one run by its own path or fed on standard input), while a script named by a relative
+node script, one run by its own path or fed on standard input) and, where a loop word that is an
+option makes a shell read a text, for what that text writes. Since #5800 it also reads a script
+sourced behind `builtin`, one `source` is fed on the standard input it names, the command behind
+`noglob`, `nocorrect`, `-`, `builtin` or `coproc` whatever it is, and, where it cannot tie down
+what a line runs (`eval`, a startup file, a shell fed by a group or a descriptor, `find` or
+`xargs` handing a shell a file), each shell script the line names, all checked against the
+measured list of run forms in mod-kit's tests; while a script named by a relative
 path after `cd -`,
 `cd ~-`, `cd $OLDPWD` or `popd` is refused as one the guard could not find; each is a reading
 added to the ones made before, and a script read only that way is judged for what it writes and
@@ -22599,7 +22611,14 @@ asking opens with both. They reach no issue, no record file and no night note. O
 the mod shows them back to him itself: at a session start with him at the prompt, no more than once
 a week, it lists each result question he typed at with his words, the reply and how he answered,
 read from its store. The guard writes them to none of its logs, and they stay on this Mac: Claude
-Code keeps what a session start shows in that session's transcript file (#4402). Once the job has
+Code keeps what a session start shows in that session's transcript file (#4402). That holds for a
+record the mod cannot read too (#5579): what `errors.jsonl` keeps of a stored value that did not
+read is its shape (the name of each field, its type, the length of each text and list, and each
+number and true or false as it is) and none of its text, wherever in the value the text stands, a
+field's name is shown only where it is one bare name of letters and digits, and the reason a
+question is said not to read quotes nothing from the question. So such a value is written over for
+good: only its shape is kept. Lines written to `errors.jsonl` before #5579 are left as they were
+and may hold a stored value whole, under `replaced`. Once the job has
 shipped, closing the gap and rolling it back are each a new job: the session is told to make an
 offer for it and ask him before its first change, and his answer writes no pass. A hook on Bash
 holds a merge before it runs, only for a command read as merging a pull request and only where the
@@ -22620,10 +22639,11 @@ has not allowed, a pass kept for the pull request's branch or for an issue it cl
 record of an offer's claimed jobs that names that branch while its pass names another offer. One
 job's failure no longer drops another job's hold. A record a newer version of the mod wrote is
 cleared by pulling the config and starting a new session; a result that reads under no format by
-recording the result again, which writes over it once the old value is kept in `errors.jsonl`;
+recording the result again, which writes over it once the old value's shape is kept in
+`errors.jsonl`;
 an offer that reads under no format by putting the files back or by a new offer Dan picks a
 version of; a pass that reads under no format by claiming the work again under an offer Dan
-picked (the claim tool for a branch, the cover tool for an issue), which sets that pass aside in
+picked (the claim tool for a branch, the cover tool for an issue), which keeps that pass's shape in
 `errors.jsonl` and writes the new one; and a record of claimed jobs that reads under no format by
 the result of its offer, since the branch it names is judged as a job that still owes it. A job
 with no result whose offer is gone or reads under no format gets one too: the result tool keeps
