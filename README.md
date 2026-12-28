@@ -17465,6 +17465,28 @@ read is no fault; where the preview does read one, the comment says to reopen th
 the code again, since a score posted while it stays closed changes nothing. `design_score.py post` leaves the list out
 of a comment it would make longer than GitHub takes, saying so, and that score is then not carried.
 
+A score comment is public, so `score_github.score_comment` names the settled design by its path
+inside the repository, in `designFile` as in `design`, and refuses to build a comment from a score
+that still says where files are on the Mac that made it (claude-config#5734): a path that starts at
+the root of a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a
+`file:` address or this Mac's own home folder, in any key or value at any depth, or a design that
+is in no git repository. It refuses a score that read no design at all, too, whatever else the
+score holds. `design_score.py post` then posts nothing, names the field and never prints the
+value. A web address and a route of the app are left alone, with two limits. A route of two folders
+or more is refused where its first folder is one a disk has (`private`, `var`, `tmp`, `opt`,
+`Users` and the others in `DISK_ROOTS`) or where that path exists on this Mac, and is written as
+its whole web address instead. A route
+whose first folder is `home`, `root` or `github` reads the same as a folder on a Linux machine, so
+it is posted only where it holds no dot, does not start with a folder a build machine keeps there
+(`runner` under `home`; `workspace`, `home`, `workflow` and `file_commands` under `github`) and its
+first two folders are not on this Mac's disk. One that fails any of those is refused, and the
+refusal says to write the route as its whole web address. What the check cannot see is a path
+from another machine that reads as a route: one under those three names with no dot in it, or one
+whose first folder is not in `DISK_ROOTS` and that is not on this Mac (`/srv/app/page.tsx`). Those
+are posted, as a route would be.
+The gate and the reopen check never read `designFile`, so a comment posted before this and one
+posted after are judged alike.
+
 A Match issue is one whose body carries the mark itself, the HTML comment `create-milestone.sh`
 writes, outside code (#1394): an issue that documents the mark by quoting it in inline code, a fenced
 block or an indented block is not one, because GitHub shows a quoted mark as text. The one reader is

@@ -111,8 +111,13 @@ def run(w, *extra, state=None, now="2026-10-20T12:00:00Z"):
 
 
 def posted(w, n=9):
-    # The mark itself, never the bare word: a score comment carries the scratch folder's path.
     return [c["body"] for c in w.repo(REPO).comments.get(n, []) if "<!-- design-score-reopen {" in c["body"]]
+
+
+def comment_before_5734(score, at="2026-10-19T20:00:00Z"):
+    c = score_comment(score, at)
+    c["body"] = c["body"].replace('"designFile":%s' % json.dumps(DESIGN), '"designFile":%s' % json.dumps(score["designFile"]))
+    return c
 
 
 # 1. A Match issue closed at 100% is left alone.
@@ -120,6 +125,18 @@ w = world()
 rc, out, _ = run(w)
 check("a Match issue closed at 100% is left alone", rc == 0 and w.repo(REPO).issues[9]["state"] == "closed"
       and w.writes() == [], out + json.dumps(w.writes()))
+check("control: a comment as posted before claude-config#5734 names the design by its place on the Mac, and one posted now "
+      "by its path inside the repository",
+      sg.read_score_comment(comment_before_5734(MATCHED)["body"]) == MATCHED and os.path.isabs(MATCHED["designFile"])
+      and sg.read_score_comment(score_comment(MATCHED)["body"]) == dict(MATCHED, designFile=DESIGN))
+w = world(comments=[comment_before_5734(MATCHED)])
+rc, out, _ = run(w)
+check("a Match issue closed at 100% on a score posted before claude-config#5734 is left alone as well",
+      rc == 0 and w.repo(REPO).issues[9]["state"] == "closed" and w.writes() == [], out + json.dumps(w.writes()))
+w = world(comments=[comment_before_5734(BELOW)])
+rc, out, _ = run(w)
+check("and one closed below 100% on such a score is reopened, as on a score posted now",
+      w.repo(REPO).issues[9]["state"] == "open" and len(posted(w)) == 1, out)
 
 # 1b. Closed by the squash merge of a branch that was brought up to date after it was scored
 # (claude-config#4474): the commit it was closed on has a new tree, and the score is carried to it when
