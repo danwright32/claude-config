@@ -721,6 +721,29 @@ check("a score that read no design is not posted", rc == 2 and "nothing posted" 
 check("and the refusal says the score read no design, never that the design is in no repository, and what to do",
       "read no design" in out and "in no git repository" not in out and "score again" in out, out)
 check("and never prints where that design is", work not in out and os.path.realpath(work) not in out, out)
+no_cap = os.path.join(work, "no-capture-read")
+os.makedirs(no_cap)
+with open(os.path.join(no_cap, "capture.json"), "w") as fh:
+    fh.write("{ not json")
+proc = subprocess.run([sys.executable, SCORE, "score", no_cap], capture_output=True, text=True)
+with open(os.path.join(no_cap, "score.json")) as fh:
+    NO_CAPTURE = json.load(fh)
+check("control: a capture that could not be read leaves a score with no design, no design file and no place on this Mac",
+      proc.returncode == 2 and NO_CAPTURE["design"] is None and NO_CAPTURE["designFile"] is None
+      and work not in json.dumps(NO_CAPTURE) and os.path.realpath(work) not in json.dumps(NO_CAPTURE),
+      proc.stdout + str(NO_CAPTURE))
+rc, out = post_score(NO_CAPTURE, "no-capture.json")
+check("a score that read no capture, so no design, is not posted either",
+      rc == 2 and "nothing posted" in out and calls() == [], out)
+check("and the refusal says the score read no design and what to do", "read no design" in out and "score again" in out, out)
+for name, score in [("no design file named", variant(design=None, designFile=None)),
+                    ("an empty design", variant(design="", designFile=None))]:
+    try:
+        sg.posted_score(score, home=NOBODY, exists=lambda path: False)
+        refused = ""
+    except sg.Unpostable as err:
+        refused = str(err)
+    check("a score with %s is refused as one that read no design" % name, "read no design" in refused, refused)
 
 routed = variant(build="/reports")
 routed["decisions"]["rows"][0]["detail"] = ("the link goes to /reports/weekly, as docs/design/capacity.html draws it; "

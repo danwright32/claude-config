@@ -957,9 +957,10 @@ nothing of where files are on the Mac that made the score (claude-config#5734). 
 nothing, and names the field, where any value in the score holds a path that starts at the root of
 a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a `file:` address
 or this Mac's home folder, or where the design is in no git repository: commit the design to the
-app's repository, capture and score again, then post that score. A web address, a route of the app
-such as `/reports` and a path inside the repository are posted as they are. The score file on disk
-is left as it was.
+app's repository, capture and score again, then post that score. A score that read no design is
+not posted either: fix what it says kept the design from being read, then score again. A web
+address, a route of the app such as `/reports` and a path inside the repository are posted as they
+are. The score file on disk is left as it was.
 
 One kind of route is not always posted. A route whose first folder is `home`, `root` or `github`
 reads the same as a folder on a Linux machine. It is posted where it holds no dot, does not start

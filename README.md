@@ -17470,8 +17470,9 @@ inside the repository, in `designFile` as in `design`, and refuses to build a co
 that still says where files are on the Mac that made it (claude-config#5734): a path that starts at
 the root of a disk, a path that starts at a drive letter (`C:\...`, `D:/...`), a `~/` path, a
 `file:` address or this Mac's own home folder, in any key or value at any depth, or a design that
-is in no git repository. `design_score.py post` then posts nothing, names the field and never
-prints the value. A web address and a route of the app are left alone, with one limit. A route
+is in no git repository. It refuses a score that read no design at all, too, whatever else the
+score holds. `design_score.py post` then posts nothing, names the field and never prints the
+value. A web address and a route of the app are left alone, with one limit. A route
 whose first folder is `home`, `root` or `github` reads the same as a folder on a Linux machine, so
 it is posted only where it holds no dot, does not start with a folder a build machine keeps there
 (`runner` under `home`; `workspace`, `home`, `workflow` and `file_commands` under `github`) and its

@@ -480,7 +480,7 @@ for name, mutate, named in [
     rc, out, data = score(d)
     check("a score left unmeasured by %s names the file by its name in the capture folder (%s)" % (name, named),
           rc == 2 and named in json.dumps((data or {}).get("unmeasured")), out)
-    check("and its reasons do not say where the capture folder is on this Mac (%s), so the score can still be posted" % name,
+    check("and its reasons do not say where the capture folder is on this Mac (%s)" % name,
           names_no_folder(d, data, "unmeasured"), json.dumps((data or {}).get("unmeasured")))
 d = make("diff-not-written")
 os.makedirs(os.path.join(d, "f1-diff.png"))
@@ -488,7 +488,7 @@ rc, out, data = score(d)
 check("a diff picture that could not be written is a note, by its name, on a score that is still measured",
       rc == 0 and data["verdict"] == "matched" and any("f1-diff.png could not be written" in n for n in data["notes"]),
       out + json.dumps(data["notes"]))
-check("and the note does not say where the capture folder is on this Mac, so a matched score can still be posted",
+check("and the note does not say where the capture folder is on this Mac",
       names_no_folder(d, data, "notes"), json.dumps(data["notes"]))
 rc, out, _ = score(make("wrong-version", lambda s: s["capture"].__setitem__("version", 2)))
 check("a capture in a version the score does not read is no score", rc == 2 and "version" in out, out)

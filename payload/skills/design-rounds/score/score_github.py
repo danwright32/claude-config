@@ -357,11 +357,11 @@ def _inside_a_repository(design):
 
 def posted_score(score, home=None, exists=None):
     posted = dict(score)
+    if not isinstance(posted.get("design"), str) or not posted["design"]:
+        raise Unpostable(NO_DESIGN_READ)
+    if not _inside_a_repository(posted["design"]):
+        raise Unpostable(NO_REPOSITORY)
     if isinstance(posted.get("designFile"), str):
-        if not posted.get("design"):
-            raise Unpostable(NO_DESIGN_READ)
-        if not _inside_a_repository(posted["design"]):
-            raise Unpostable(NO_REPOSITORY)
         posted["designFile"] = posted["design"]
     _refuse_places(_places_in(posted, "", home, exists))
     return posted
