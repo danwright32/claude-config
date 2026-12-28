@@ -346,6 +346,9 @@ refused "ROUND 4 an address held whole in a substitution" 'gh api -X POST "$(gh 
 refused "ROUND 4 an address in a variable, the post implied by a field" 'URL=repos/o/r/actions/runs/100/rerun; gh api "$URL" -f enable_debug_logging=true' "cannot be read before the command runs"
 passed "ROUND 4 a comment that says rerun and holds one backtick" "gh api -X POST repos/o/r/issues/5/comments -f body='please rerun the \` job'"
 passed "ROUND 4 a comment that says rerun and opens a substitution it never closes" "gh api -X POST repos/o/r/issues/5/comments -f body='rerun with \$( once'"
+passed "ROUND 5 a comment that says rerun, gh's own placeholders in the address" "gh api repos/{owner}/{repo}/issues/5/comments -f body='please rerun the job'"
+passed "ROUND 5 a comment that says rerun, the issue in a variable" "gh api repos/o/r/issues/\$N/comments -f body='please rerun the job'"
+refused "ROUND 5 the run and the last part of the address in variables" 'WHAT=rerun; gh api -X POST repos/o/r/actions/runs/$ID/$WHAT' "cannot be read before the command runs"
 passed "ROUND 4 a read of an address in a variable" 'URL=repos/o/r/actions/runs/100; gh api "$URL" --jq .rerun_url'
 passed "ROUND 4 a read cut into words" 'gh api repos/o/r/actions/runs/$(cat id) --jq .rerun_url'
 passed "ROUND 4 a post to an address in a variable that names no rerun" 'gh api -X POST "$URL" -f body=hello'

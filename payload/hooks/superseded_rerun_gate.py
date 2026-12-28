@@ -200,6 +200,28 @@ def _cut(words):
     return None
 
 
+GH_FILLS = re.compile(r"\{(?:owner|repo|branch)\}")
+SUBSTITUTED = re.compile(r"\$\([^)]*\)|`[^`]*`")
+RERUN_AREAS = ("actions", "check-runs", "check-suites")
+
+
+def _may_rerun(endpoint):
+    bare = SUBSTITUTED.sub("$", GH_FILLS.sub("x", endpoint.split("?")[0]))
+    if not made_as_it_runs(bare):
+        return False
+    parts = [part for part in bare.split("/") if part]
+    if not parts or made_as_it_runs(parts[0]):
+        return True
+    last = parts[-1]
+    if not made_as_it_runs(last):
+        return last.startswith("rerun") or last == "rerequest"
+    if "repos" in parts:
+        area = parts[parts.index("repos") + 3:][:1]
+        if area and not made_as_it_runs(area[0]) and area[0] not in RERUN_AREAS:
+            return False
+    return True
+
+
 def api_rerun(words, rerun):
     method, body, endpoint, host = None, False, None, None
     joined = " ".join(words)
@@ -227,7 +249,7 @@ def api_rerun(words, rerun):
     run, job, suite = RUN_PATH.search(endpoint), JOB_PATH.search(endpoint), SUITE_PATH.search(endpoint)
     check = CHECK_PATH.search(endpoint)
     if not run and not job and not suite and not check:
-        if posts and rerun.named and made_as_it_runs(endpoint):
+        if posts and rerun.named and _may_rerun(endpoint):
             unknown(endpoint, "the address")
         return None
     if made_as_it_runs(method):
