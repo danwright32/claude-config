@@ -1,22 +1,9 @@
-// read_lines.js: reads every line and node off the Regal journey editor canvas (claude-config#1853).
-//
-// Run the whole file in the editor tab with the browser tools' JavaScript tool; its last value is
-// JSON text. Save that text to a file and compare it with the snapshot:
-//
-//   python3 ~/.claude/skills/regal-journey-edits/jdiff.py diff <snapshot.json> <canvas.json>
-//
-// The canvas is React Flow. Each line is a g.react-flow__edge whose aria-label is
-// "Edge from <source node id> to <target node id>", and each node a div.react-flow__node holding its
-// id in data-id; those ids are the ones fetch-journey's flow uses. The exit a line leaves from
-// (sourceHandle) is not in the markup. It is read from React's own props on the element when the
-// page exposes them, and otherwise left out ("handle" absent), for jdiff to take from the snapshot
-// or to report as not read. It reads only; it changes nothing on the page.
-//
-// A line it cannot read is listed under "unreadable", never skipped, and a page with no canvas
-// returns an "error", so neither can reach jdiff as a canvas with fewer lines.
-(function () {
+(function (options) {
   "use strict";
   var EDGE_LABEL = /^Edge from (\S+) to (\S+)$/;
+  var ROWS_TEXT_MAX = 900;
+  var ROWS_TEXTS_PER_PART = 20;
+  var CHECK_MODULUS = 4294967291;
   var out = {
     source: "react-flow canvas",
     page: typeof location !== "undefined" && location ? String(location.href) : null,
@@ -33,9 +20,6 @@
     return testid.indexOf("rf__edge-") === 0 ? testid.slice("rf__edge-".length) : null;
   }
 
-  // React keeps the rendering component's props on a fiber hung off the element under a key such
-  // as __reactFiber$<random>. The edge component's props are a few levels up and carry
-  // source, target and sourceHandle.
   function handleOf(el, from, to) {
     var keys = Object.keys(el);
     for (var k = 0; k < keys.length; k++) {
@@ -50,6 +34,81 @@
       }
     }
     return { found: false };
+  }
+
+  function compact(part) {
+    function refuse(why) {
+      return { source: out.source, format: "compact 1", error: why };
+    }
+    if (typeof part !== "number" || part < 1 || part % 1 !== 0) {
+      return refuse("run the compact read as {part: 1}, then {part: 2} and so on when it says there are more parts");
+    }
+    if (out.error) return refuse(out.error);
+
+    var number = Object.create(null);
+    var count = 0;
+    var rows = [];
+    var checked = [];
+    function add(sure, label) {
+      checked.push(sure);
+      rows.push(label === undefined ? sure : sure + "|" + label);
+    }
+    function safeLabel(text) {
+      return text.slice(0, 60).replace(/[\ud800-\udbff]$/, "").replace(/[%=|\u0000-\u001f]/g, function (c) {
+        return "%" + ("0" + c.charCodeAt(0).toString(16)).slice(-2);
+      });
+    }
+    function edgeWithoutEnds(line) {
+      return line.edge.split(line.from).map(function (piece) {
+        return piece.split(line.to).map(encodeURIComponent).join(">");
+      }).join("<");
+    }
+    function exitOf(line) {
+      if (!("handle" in line)) return "?" + (line.edge ? edgeWithoutEnds(line) : "");
+      return line.handle === null ? "-" : ":" + encodeURIComponent(String(line.handle));
+    }
+
+    out.nodes.forEach(function (node) {
+      if (number[node.id]) return;
+      number[node.id] = ++count;
+      add("n|" + count + "|" + encodeURIComponent(node.id), safeLabel(node.label));
+    });
+    out.lines.forEach(function (line) {
+      [line.from, line.to].forEach(function (id) {
+        if (number[id]) return;
+        number[id] = ++count;
+        add("e|" + count + "|" + encodeURIComponent(id));
+      });
+      add("l|" + number[line.from] + "|" + number[line.to] + "|" + exitOf(line));
+    });
+    out.unreadable.forEach(function (item) {
+      add("u|" + encodeURIComponent(JSON.stringify(item).slice(0, 200)));
+    });
+
+    var check = 0;
+    var all = checked.join("\n");
+    for (var c = 0; c < all.length; c++) check = (check * 31 + all.charCodeAt(c)) % CHECK_MODULUS;
+
+    var texts = [];
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r].length > ROWS_TEXT_MAX) return refuse("an id or an exit on this canvas is too long for the compact read: " + rows[r].slice(0, 200));
+      var last = texts.length - 1;
+      if (last >= 0 && texts[last].length + 1 + rows[r].length <= ROWS_TEXT_MAX) texts[last] += "\n" + rows[r];
+      else texts.push(rows[r]);
+    }
+    var parts = Math.ceil(texts.length / ROWS_TEXTS_PER_PART);
+    if (part > parts) return refuse("there is no part " + part + ": this read has " + parts);
+    return {
+      source: out.source,
+      format: "compact 1",
+      page: out.page === null ? null : out.page.split(/[?#]/)[0],
+      part: part,
+      parts: parts,
+      check: check,
+      nodeCount: out.nodes.length,
+      lineCount: out.lines.length,
+      rows: texts.slice((part - 1) * ROWS_TEXTS_PER_PART, part * ROWS_TEXTS_PER_PART),
+    };
   }
 
   var seen = {};
@@ -90,5 +149,5 @@
   if (out.lines.length === 0 && out.nodes.length === 0 && out.unreadable.length === 0) {
     out.error = "no React Flow canvas on this page (no .react-flow__edge or .react-flow__node elements); open the journey in the editor and wait for it to draw";
   }
-  return JSON.stringify(out);
+  return options === undefined ? JSON.stringify(out) : compact(options && options.part);
 })();

@@ -124,10 +124,13 @@ called. Keep every file in this session's scratchpad.
    the journey was.
 2. **Prove the page script reads this canvas, before the first edit.** Fit the whole journey on
    screen (the fit view control), so every node is drawn. Run all of `read_lines.js` in the editor
-   tab with the browser tools' JavaScript tool, save the text it returns, and diff it:
+   tab with the browser tools' JavaScript tool, with its last line, `})();`, changed to
+   `})({part: 1});`. That is the compact read. Save the text it returns to a file exactly as it came.
+   When it says `"parts"` is more than 1, run it again with `{part: 2}` and so on, changing nothing on
+   the canvas in between, and give `jdiff.py` every part:
 
    ```bash
-   python3 ~/.claude/skills/regal-journey-edits/jdiff.py diff snap-481.json canvas-481-before.json
+   python3 ~/.claude/skills/regal-journey-edits/jdiff.py diff snap-481.json canvas-481-before-1.json canvas-481-before-2.json
    ```
 
    It must say No differences. Anything else means the script is not reading this canvas, or the
@@ -136,11 +139,47 @@ called. Keep every file in this session's scratchpad.
 3. **Before Save as Live, read the canvas again and diff it against the same snapshot.** The lines
    removed and added must be exactly the card's line moves, each from the exit the card names. A
    line listed as "exit not read from the canvas" leaves a node with more than one exit, and the
-   page did not expose which: check that one line's exit on the canvas before saving.
+   page did not expose which: check that one line's exit on the canvas before saving. "Exits not
+   read from the canvas, taken from the snapshot" names lines whose two ends were read and whose exit
+   was not: check those exits on the canvas too.
 4. **After Save as Live, read back the saved version and diff it** (`fetch-journey` again, saved to a
    new file, then `jdiff.py diff` against the snapshot). It lists every line and every node setting
    that changed; anything the card did not ask for is undone before real runs reach it. Moving a
    node on the canvas and Regal's live counts are not settings, so they are never listed.
+
+### Clicking a node
+
+**Never click the middle of a node without checking the point first.** Every line has a delete button
+at its midpoint, and it can sit on top of a node. On 2026-12-17 a click on the middle of a node
+deleted an unrelated line from another node's Yes exit, and only the diff before the save caught it.
+Right before each click on a node, with the canvas still, run all of `click_point.js` in the editor
+tab with its last line, `})();`, changed to `})("<the node's id>");`. It asks
+`document.elementFromPoint` what is really under the point and answers one of two ways:
+
+- `x` and `y`, a point where nothing covers the node and no button or connection handle is within 4
+  pixels. It is measured in the page's own pixels, in a view `viewportWidth` by `viewportHeight`: when
+  the screenshot you click on is another size, scale both numbers first. Click there and nowhere else.
+- an `error`, when the node is off the screen or every point tried is covered. Do not click. Zoom in
+  or move the canvas, then run it again.
+
+Clicking is still never proof: the canvas read of step 3 is what shows no line was lost.
+
+### The two reads
+
+Both come from `read_lines.js`, which reads only and changes nothing on the page. The canvas is React
+Flow: each line's two ends are in its label, and the exit it leaves from is not in the markup, so the
+script takes it from React's own data on the element where the page exposes it.
+
+- **Compact** (`{part: 1}`), the one to use. The Claude in Chrome JavaScript tool cuts a string at
+  1,000 characters, a list at 100 entries and the whole answer at 51,200 characters, and blanks a
+  string holding `=` with `;` or `&` (read in the extension's own code, versions 1.0.122 and 1.0.124,
+  on 2026-12-28). The compact read stays inside all of them. It lists each node once, with its whole
+  id, and writes each line as the numbers of its two nodes and its exit, so no id is ever shortened.
+  A journey of 130 nodes and 200 lines fits in one part. `jdiff.py` refuses it when a part is left
+  out, two parts come from different reads, or a row was changed or dropped while saving (a
+  slip in a node's label is not noticed, and the label is only used to name a new node).
+- **Full** (the file run as it is), for a browser tool with no such limits. It hands back one long
+  text, 40 KB and more on a large journey, which the Claude in Chrome tool cuts short.
 
 `jdiff.py` exits 0 for no differences, 1 when it lists some, and 2 when a file could not be read or
 is not what it should be (a missing file, a different journey, a line the page script could not
@@ -156,4 +195,8 @@ page.
 checks `jdiff.py` against `tests/journey_v1.json`, shaped on a real fetch-journey result with every
 id and name invented, and runs `read_lines.js` under node against `tests/canvas.html`, React Flow's
 markup for the same journey: a line removed, a line added, a line moved between exits, a changed
-setting, identical inputs exiting 0, and every unreadable input exiting 2.
+setting, identical inputs exiting 0, and every unreadable input exiting 2. The compact read and
+`click_point.js` run there behind a stand in for the browser tool's limits. The largest canvas on
+record gave a full read of a little over 40 KB, so made up journeys stand for size: 130 nodes and 200
+lines (a full read of 51 KB) in one part, and 400 nodes and 700 lines in three. As of 2026-12-28
+neither has been run in the live editor.

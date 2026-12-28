@@ -4,6 +4,7 @@
 
     jdiff.py snap <fetch-journey.json> <snapshot.json>
     jdiff.py diff <snapshot.json> <canvas.json | fetch-journey.json>
+    jdiff.py diff <snapshot.json> <compact part 1.json> [<compact part 2.json> ...]
 
 snap  Reads the Regal MCP's fetch-journey (or fetch-journey-version) result for the version about
       to be edited, either the JSON itself or the tool's saved file of it, and writes a snapshot of
@@ -11,8 +12,10 @@ snap  Reads the Regal MCP's fetch-journey (or fetch-journey-version) result for 
       the edit is the only record of what the journey was.
 
 diff  Compares a snapshot against either
-        the page script's output (read_lines.js run in the editor), listing exactly the lines
-        removed and added on the canvas, and the nodes added or missing; or
+        the page script's output (read_lines.js run in the editor), full or compact, listing
+        exactly the lines removed and added on the canvas, and the nodes added or missing. A compact
+        read is given with every one of its parts, in any order, and is refused when a part is left
+        out, comes from another read, or was not saved as the page handed it back; or
         a later fetch-journey of the saved version, listing every line and every node setting that
         changed (the read back after saving).
 
@@ -30,9 +33,12 @@ import os
 import re
 import sys
 from collections import Counter
+from urllib.parse import unquote
 
 SNAP_FORMAT = "regal-journey-edits jdiff snapshot 1"
 CANVAS_SOURCE = "react-flow canvas"
+COMPACT_FORMAT = "compact 1"
+CHECK_MODULUS = 4294967291
 LAYOUT_KEYS = {"position", "positionAbsolute", "width", "height", "selected", "dragging", "id"}
 LIVE_DATA_KEYS = {"analyticsData"}
 NAME_KEYS = ("label", "name", "nodeName", "title", "conditionalName", "webhookName", "updateContactName")
@@ -207,6 +213,78 @@ def setting_changes(a, b, path=""):
     return []
 
 
+def is_compact(obj):
+    return isinstance(obj, dict) and obj.get("source") == CANVAS_SOURCE and obj.get("format") == COMPACT_FORMAT
+
+
+def is_count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def compact_rows(parts, paths):
+    by_part = {}
+    for obj, path in zip(parts, paths):
+        if obj.get("error"):
+            raise InputError(f"the page script reported an error, so no lines were read: {obj['error']}")
+        if (not all(is_count(obj.get(k)) for k in ("part", "parts", "check", "nodeCount", "lineCount"))
+                or not 1 <= obj["part"] <= obj["parts"]
+                or not isinstance(obj.get("rows"), list) or not all(isinstance(r, str) for r in obj["rows"])):
+            raise InputError(f"{path} is not a whole part of a compact read; save the text the page script returned again")
+        if obj["part"] in by_part:
+            raise InputError(f"part {obj['part']} of the compact read was given twice")
+        by_part[obj["part"]] = obj
+    if len({(o["parts"], o["check"], o["nodeCount"], o["lineCount"], o.get("page")) for o in parts}) != 1:
+        raise InputError("these parts come from different reads of the canvas, so they do not fit together; read every part again")
+    total = parts[0]["parts"]
+    missing = [n for n in range(1, total + 1) if n not in by_part]
+    if missing:
+        raise InputError("the compact read is incomplete: missing " + ", ".join(f"part {n} of {total}" for n in missing))
+    return [row for n in range(1, total + 1) for text in by_part[n]["rows"] for row in text.split("\n")]
+
+
+def edge_with_ends(text, src, dst):
+    return "".join(src if piece == "<" else dst if piece == ">" else unquote(piece) for piece in re.split("([<>])", text))
+
+
+def expand_compact(parts, paths):
+    rows = compact_rows(parts, paths)
+    not_saved_whole = InputError("the rows of this compact read are not the ones the page script returned (a row was changed, "
+                                 "dropped or cut short when it was saved); save its text again")
+    check = 0
+    for c in "\n".join("|".join(row.split("|")[:3]) if row.startswith("n|") else row for row in rows):
+        check = (check * 31 + ord(c)) % CHECK_MODULUS
+    if check != parts[0]["check"]:
+        raise not_saved_whole
+    ids, lines, nodes, unreadable = {}, [], [], []
+    try:
+        for row in rows:
+            kind, *cells = row.split("|")
+            if kind == "n":
+                number, nid, label = cells
+                ids[number] = unquote(nid)
+                nodes.append({"id": ids[number], "label": unquote(label)})
+            elif kind == "e":
+                number, nid = cells
+                ids[number] = unquote(nid)
+            elif kind == "l":
+                src, dst, exit_text = ids[cells[0]], ids[cells[1]], cells[2]
+                line = {"edge": None, "from": src, "to": dst}
+                if exit_text.startswith("?"):
+                    line["edge"] = edge_with_ends(exit_text[1:], src, dst) or None
+                else:
+                    line["handle"] = None if exit_text == "-" else unquote(exit_text[1:])
+                lines.append(line)
+            elif kind == "u":
+                unreadable.append(unquote(cells[0]))
+            else:
+                raise not_saved_whole
+    except (ValueError, KeyError, IndexError):
+        raise not_saved_whole
+    if len(lines) != parts[0]["lineCount"]:
+        raise not_saved_whole
+    return {"source": CANVAS_SOURCE, "page": parts[0].get("page"), "lines": lines, "nodes": nodes, "unreadable": unreadable}
+
+
 # ---- the two comparisons
 
 
@@ -241,6 +319,7 @@ def diff_canvas(snap, canvas, path):
     snap_edges = {l["edge"]: l for l in snap["lines"]}
     single = single_exit_nodes(snap)
     after = Counter()
+    from_snapshot = []
     for i, l in enumerate(canvas["lines"]):
         if not isinstance(l, dict) or not l.get("from") or not l.get("to"):
             raise InputError(f"{path}: lines[{i}] has no from or to")
@@ -250,6 +329,8 @@ def diff_canvas(snap, canvas, path):
             known = snap_edges.get(l.get("edge"))
             if known and known["from"] == l["from"] and known["to"] == l["to"]:
                 handle = known["handle"]
+                if handle is not None:
+                    from_snapshot.append((l["from"], handle, l["to"]))
             elif l["from"] in single:
                 handle = None
             else:
@@ -269,7 +350,12 @@ def diff_canvas(snap, canvas, path):
         out.extend("  " + describe_node(n, snap["nodes"]) for n in missing)
     head = (f"journey {snap['journey'].get('friendlyId')} \"{snap['journey'].get('name')}\": "
             f"snapshot of version {snap['journey']['version']}, compared with the editor canvas")
-    return head, out, count + len(added_nodes) + len(missing)
+    notes = []
+    if from_snapshot:
+        notes.append(f"Exits not read from the canvas ({len(from_snapshot)}), taken from the snapshot by the line's id; "
+                     "check on the canvas that each still leaves from this exit:")
+        notes.extend("  " + describe_line(k, snap["nodes"], labels) for k in sorted(from_snapshot, key=str))
+    return head, out, count + len(added_nodes) + len(missing), notes
 
 
 def diff_saved(snap, later, path):
@@ -324,12 +410,20 @@ def cmd_snap(src, dst):
     return 0
 
 
-def cmd_diff(snap_path, other_path):
+def cmd_diff(snap_path, other_paths):
     snap = load_snapshot(snap_path)
-    other = load_json(other_path, "file to compare")
+    others = [load_json(p, "file to compare") for p in other_paths]
+    other, other_path, notes = others[0], other_paths[0], []
+    if any(is_compact(o) for o in others):
+        for o, p in zip(others, other_paths):
+            if not is_compact(o):
+                raise InputError(f"{p} is not a part of a compact read, and the files given with it are")
+        other = expand_compact(others, other_paths)
+    elif len(others) > 1:
+        raise InputError("several files can only be the parts of one compact read, and these are not")
     if isinstance(other, dict) and other.get("source") == CANVAS_SOURCE:
-        head, out, count = diff_canvas(snap, other, other_path)
-        compared = "every line and every node on the canvas"  # the canvas carries no settings
+        head, out, count, notes = diff_canvas(snap, other, other_path)
+        compared = "every line and every node on the canvas" + (", but for the exits named below," if notes else "")
     elif isinstance(other, dict) and "flow" in other:
         head, out, count = diff_saved(snap, other, other_path)
         compared = "every line and every node setting"
@@ -338,8 +432,10 @@ def cmd_diff(snap_path, other_path):
     print(head)
     if count == 0:
         print(f"No differences: {compared} matches the snapshot.")
+        if notes:
+            print("\n".join(notes))
         return 0
-    print("\n".join(out))
+    print("\n".join(out + notes))
     print(f"DIFFERENCES: {count}")
     return 1
 
@@ -351,8 +447,8 @@ def main(argv):
     try:
         if len(argv) == 3 and argv[0] == "snap":
             return cmd_snap(argv[1], argv[2])
-        if len(argv) == 3 and argv[0] == "diff":
-            return cmd_diff(argv[1], argv[2])
+        if len(argv) >= 3 and argv[0] == "diff":
+            return cmd_diff(argv[1], argv[2:])
     except InputError as e:
         print(f"jdiff: {e}", file=sys.stderr)
         return 2
