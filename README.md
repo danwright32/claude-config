@@ -4195,8 +4195,9 @@ Known edge: a feature whose last open issue is cleanup rather than the release a
 point, and an announcement whose pull request closed no issue of the milestone, or merged in
 GitHub's own page, leaves no line naming it, so the dev update asks about that milestone. Not
 covered: a repository missing from this Mac's registry; a change made in GitHub's own page to a
-milestone's line, where the record holds no answer of his; an answer given on one Mac, which the other does not
-know and asks for again; and a change that deserved an announcement that nobody proposed one for.
+milestone's line, where the record holds no answer of his; an answer given on one Mac,
+which the other does not know and asks for again; and a change that deserved an announcement that
+nobody proposed one for.
 
 `hooks/test-announce-approval.sh` holds the picker's rules, the line and the two judges,
 `hooks/test-changelog-tag.sh` the gate (its #3669 section), `hooks/test-announce-label-ask.sh` the
