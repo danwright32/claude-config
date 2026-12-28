@@ -204,6 +204,41 @@ out="$(python3 "$TOOL" --root "$U" --since 2026-11-10T00:00:00+00:00 --until 202
 is "an unreadable transcript does not stop the report" 0 "$rc"
 check "it is counted as unreadable, not as an agent that never ran" $'agents=1\tsessions=1\tagent_hours=0.07\tdropped_short=0\tworkflow_agents=0\tbad_lines=0\tunreadable=2' "$out"
 
+T="$WORK/twice"; mkdir -p "$T/-proj-t/s6/subagents"
+cat > "$T/-proj-t/s6/subagents/agent-t1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:40Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:00:41Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:20:41Z","message":{"content":[]}}
+{"timestamp":"2026-11-10T10:21:41Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$T" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call written again after its result is not open, so the 20 idle minutes after it are not running time (41 + 60 seconds)" "agent_hours=0.03" "$out"
+check "and its 40 seconds in the shell are counted once" $'TIME\tshell=40%' "$out"
+
+E="$WORK/earlier"; mkdir -p "$E/-proj-e/s7/subagents"
+cat > "$E/-proj-e/s7/subagents/agent-e1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T09:00:00Z","cwd":"/work/early","message":{"id":"m1","model":"model-early","usage":{"output_tokens":9999},"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T09:00:40Z","cwd":"/work/early","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:00:41Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:20:41Z","message":{"content":[]}}
+{"timestamp":"2026-11-10T10:21:41Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$E" --since 2026-11-10T10:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call answered before the window and written again inside it is not open (0 + 60 seconds)" "agent_hours=0.02" "$out"
+check "and nothing else is taken from before the window" $'BY_MODEL\tnone\tagents=1\tagent_hours=0.02\tout_per_hour=0\trequests_per_hour=0\tshell=0%' "$out"
+absent "not even its working folder" $'BY_REPO\tearly' "$out"
+
+R="$WORK/running"; mkdir -p "$R/-proj-r/s8/subagents"
+cat > "$R/-proj-r/s8/subagents/agent-r1.jsonl" <<'EOF'
+{"timestamp":"2026-11-10T10:00:00Z","cwd":"/work/alpha","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:30Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm test"}}]}}
+{"timestamp":"2026-11-10T10:00:40Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}
+{"timestamp":"2026-11-10T10:01:40Z","message":{"content":[]}}
+EOF
+out="$(python3 "$TOOL" --root "$R" --since 2026-11-10T00:00:00+00:00 --until 2026-11-11T00:00:00+00:00 --cap 7 2>&1)"
+check "a call written again before its result keeps its first start (40 of 100 seconds)" $'TIME\tshell=40%' "$out"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

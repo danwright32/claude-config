@@ -232,9 +232,11 @@ heredoc_left "the labeler ends a heredoc whose marker is quoted at its end at th
 x
 EOF
 git push origin main' 'cat|git push origin main'
-heredoc_left "the labeler leaves a here string and the line after it as they are" \
-  "cat <<<'one two'
-ls" "cat <<<'one two'|ls"
+heredoc_left "the labeler keeps a here string whole and takes out only the body of the heredoc on the same line" \
+  "cat <<<'one two'; cat <<EOF
+rm -rf build
+EOF
+ls" "cat <<<'one two'; cat|ls"
 
 for text in 'ls project-sync-w12' 'cat project_sync' 'gh api repos/someone/thing/pulls' 'gh pr list --repo org2/w83' 'see org1/w7#12'; do
   printf '%s\n' "$text" >"$TMP/slug.txt"
