@@ -210,11 +210,13 @@ def _may_rerun(endpoint):
     if not made_as_it_runs(bare):
         return False
     parts = [part for part in bare.split("/") if part]
-    if not parts or made_as_it_runs(parts[0]):
+    if not parts:
         return True
     last = parts[-1]
     if not made_as_it_runs(last):
         return last.startswith("rerun") or last == "rerequest"
+    if made_as_it_runs(parts[0]):
+        return True
     if "repos" in parts:
         area = parts[parts.index("repos") + 3:][:1]
         if area and not made_as_it_runs(area[0]) and area[0] not in RERUN_AREAS:

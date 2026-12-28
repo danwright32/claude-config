@@ -14081,7 +14081,9 @@ repositories: it asks GitHub about the run the command names.
   form and `cd` the rerun was written with.
 - **When it cannot tell.** A rerun that names no run (gh would ask at its own prompt), or gives its
   run, job, repository or method as a variable or a substitution, is refused in words that say
-  which. So is one whose `GH_TOKEN` is written any other way than the account form or a plain
+  which. So is a `gh api` post, in a command that names a rerun anywhere, whose whole address or
+  the part where the rerun would stand comes from a variable or a substitution; an address whose
+  written part shows another place (a comment on an issue, say) passes, and so does a read. So is one whose `GH_TOKEN` is written any other way than the account form or a plain
   value (an account exported earlier in the call without quotes among them, which the reader cuts
   into words, while a quoted export of the account form is read), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
   token is set on a line of its own or exported with no value, since whether gh is given it cannot
