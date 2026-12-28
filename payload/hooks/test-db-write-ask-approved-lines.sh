@@ -7,8 +7,7 @@
 # pull, and a file run on that project then passed unasked. Enumerating git commands could never
 # end that, so the list is now judged where it is used: when a database write runs, a line counts
 # only if it is in HEAD and Dan approved it, in a picker of this session or on this Mac's record of
-# the lines he approved in one. A commit having run after the hook's question approves nothing,
-# since sleep mode can answer a permission prompt with Dan asleep and never a picker.
+# the lines he approved in one. A commit having run approves nothing.
 # Each route above is driven here with real git in a throwaway checkout, and the write that follows
 # must be asked about. Every ref is invented, and no database is ever reached: the hook only reads
 # the command it is handed.
@@ -45,9 +44,6 @@ if [ ! -f "$HOOK" ]; then
 fi
 
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
-# Some cases below turn on the hook's screen finding neither of two words in a payload, and every
-# payload holds this folder's path, so a random name that spells one of them is drawn again.
-while case "$WORK" in *git*|*commit*) true ;; *) false ;; esac; do rmdir "$WORK"; WORK="$(cd "$(mktemp -d)" && pwd -P)"; done
 trap 'chmod -R u+rwx "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 # A HOME of its own: the record of approved lines is kept under it, never under the Mac's real one.
 HOME_A="$WORK/home"
@@ -150,11 +146,9 @@ with open(path, "a") as f:
         "toolUseResult": result}) + "\n")
 PY
 }
-# yes_commit <dir> <message word>: the staged list committed with Dan's approval: he answers Trust
-# in a picker for each ref the commit adds, the hook reads the commit before it runs, and git
-# commits. Prints the hook's answer before the commit.
+KEEP='git add -f .claude/supabase-test-projects && git commit -q -m list'
 yes_commit() {
-  local cmd="git commit -q -m $2" r line added
+  local cmd="$KEEP" r line added
   # Read into a variable first, so no child is left that this shell never waits for (#2040). A
   # commit adding nothing leaves one empty line here, which the pattern below does not match.
   added="$(git -C "$1" diff --cached -U0 -- .claude/supabase-test-projects 2>/dev/null | grep -v '^+++')"
@@ -185,14 +179,9 @@ unasked() {
 # --- the control: a line Dan approved in a picker is trusted --------------------------------------
 OK_R="$WORK/approved"; new_repo "$OK_R" approvedref00000001
 stage_line "$OK_R" approvedref00000001
-r="$(before 'git commit -q -m list' "$OK_R")"
-case "$r" in
-  "ask rc=0|"*approvedref00000001*supabase-test-projects*"approves nothing"*AskUserQuestion*db-test-project*) check "a commit adding a line Dan has not approved is asked about, naming the line and how he approves it" ok ;;
-  *) check "a commit adding a line Dan has not approved is asked about, naming the line and how he approves it" "${r:0:700}" ;;
-esac
+r="$(before "$KEEP" "$OK_R")"
+case "$r" in "none rc=0||") check "a commit adding a line Dan has not approved is not asked about (#5864)" ok ;; *) check "a commit adding a line Dan has not approved is not asked about (#5864)" "${r:0:400}" ;; esac
 trust "$OK_R" approvedref00000001
-r="$(before 'git commit -q -m list' "$OK_R")"
-case "$r" in "none rc=0||") check "a commit whose every added line Dan approved in a picker is not asked about" ok ;; *) check "a commit whose every added line Dan approved in a picker is not asked about" "${r:0:400}" ;; esac
 G "$OK_R" commit -q -m list
 r="$(write "$OK_R")"
 case "$r" in
@@ -208,16 +197,11 @@ fi
 r="$(TRANSCRIPT="$NONE_T" write "$OK_R")"
 case "$r" in "allow rc=0||") check "and it stays trusted in a later session, whose transcript holds no picker, by the record" ok ;; *) check "and it stays trusted in a later session, whose transcript holds no picker, by the record" "${r:0:400}" ;; esac
 
-# A COMMIT HAVING RUN APPROVES NOTHING. The first build took a commit running after the hook's
-# question as Dan's yes. Sleep mode approves Claude Code's permission prompts for an overnight
-# worker (payload/mods/scope-modes, #834), so a prompt can be answered with Dan asleep; a picker
-# cannot (sleep mode never answers a question, and a subagent has none to ask).
 R="$WORK/yesonly"; new_repo "$R" yesonlyref00000001
 stage_line "$R" yesonlyref00000001
-r="$(before 'git commit -q -m list' "$R")"
-case "$r" in "ask rc=0|"*yesonlyref00000001*) check "the commit of a line with no picker is asked about" ok ;; *) check "the commit of a line with no picker is asked about" "${r:0:300}" ;; esac
+before "$KEEP" "$R" >/dev/null
 G "$R" commit -q -m list
-unasked "a commit that ran after its question is no approval: the line is not trusted" "$R" yesonlyref00000001
+unasked "a commit the hook let through is no approval: the line is not trusted" "$R" yesonlyref00000001
 
 # Only Dan's own choice of Trust, for this list and this ref, in this session, counts.
 # not_by <label> <checkout name> <ref> <answer> <session> <shape>
@@ -266,26 +250,20 @@ case "$r" in "allow rc=0||") check "the main session's write puts Dan's approval
 R="$WORK/agentcommit"; new_repo "$R" agentcommitref0001
 stage_line "$R" agentcommitref0001
 trust "$R" agentcommitref0001
-r="$(AGENT=1 before 'git commit -q -m list' "$R")"
-case "$r" in "none rc=0||") check "a subagent's commit of a line Dan approved is not asked about" ok ;; *) check "a subagent's commit of a line Dan approved is not asked about" "${r:0:400}" ;; esac
+r="$(AGENT=1 before "$KEEP" "$R")"
+case "$r" in "none rc=0||") check "a subagent's commit of the list is not asked about" ok ;; *) check "a subagent's commit of the list is not asked about" "${r:0:400}" ;; esac
 G "$R" commit -q -m list
 TRANSCRIPT="$NONE_T" unasked "and it put nothing on the record either" "$R" agentcommitref0001
-
-# The list staged and committed in one command is asked about as the commit, by the question that
-# names the line and says how Dan approves it.
-R="$WORK/onecommand"; new_repo "$R" onecmdref000000001
-printf 'onecmdref000000001\n' >> "$R/.claude/supabase-test-projects"
-ONE='git add -f .claude/supabase-test-projects && git commit -q -m list'
-r="$(before "$ONE" "$R")"
-case "$r" in "ask rc=0|"*"would commit the line onecmdref000000001"*) check "the list staged and committed in one command is asked about as the commit, naming the line" ok ;; *) check "the list staged and committed in one command is asked about as the commit, naming the line" "${r:0:400}" ;; esac
-G "$R" add -f .claude/supabase-test-projects; G "$R" commit -q -m list
-# Staged with no commit that adds a line after it, it is asked about as a staging, as before.
-r="$(before 'git add -f .claude/supabase-test-projects && npm test' "$R")"
-case "$r" in "ask rc=0|"*"is not one that only reads it"*) check "the list staged before a command that is no commit is still asked about" ok ;; *) check "the list staged before a command that is no commit is still asked about" "${r:0:400}" ;; esac
-r="$(before "$ONE" "$R")"
-case "$r" in "ask rc=0|"*"is not one that only reads it"*) check "the list staged before a commit that adds no line is still asked about" ok ;; *) check "the list staged before a commit that adds no line is still asked about" "${r:0:400}" ;; esac
-r="$(before 'echo onecmdref000000001 >> .claude/supabase-test-projects && git commit -q -am list' "$R")"
-case "$r" in "ask rc=0|"*"is not one that only reads it"*) check "a write of the list before a commit is asked about as the write, never put off" ok ;; *) check "a write of the list before a commit is asked about as the write, never put off" "${r:0:400}" ;; esac
+r="$(before "$KEEP" "$R")"
+case "$r" in "none rc=0||") check "the main session's commit naming the list is not asked about (#5864)" ok ;; *) check "the main session's commit naming the list is not asked about (#5864)" "${r:0:400}" ;; esac
+r="$(TRANSCRIPT="$NONE_T" write "$R")"
+case "$r" in "allow rc=0||") check "and it puts Dan's approval on the record, so a later session's first write passes (#5864)" ok ;; *) check "and it puts Dan's approval on the record, so a later session's first write passes (#5864)" "${r:0:400}" ;; esac
+R="$WORK/keepcancel"; new_repo "$R" keepcancelref00001
+stage_line "$R" keepcancelref00001
+trust "$R" keepcancelref00001 Cancel
+before "$KEEP" "$R" >/dev/null
+G "$R" commit -q -m list
+TRANSCRIPT="$NONE_T" unasked "a commit naming the list puts nothing on the record for a picker Dan answered Cancel (#5864)" "$R" keepcancelref00001
 
 # --- each route that put a line in HEAD with no question: the write is asked about ---------------
 R="$WORK/alias"; new_repo "$R" aliasref0000000001
@@ -370,26 +348,16 @@ r="$(write "$R")"
 case "$r" in "allow rc=0||") check "an approved line stays trusted when another line arrives unasked" ok ;; *) check "an approved line stays trusted when another line arrives unasked" "${r:0:400}" ;; esac
 printf 'secondref000000002' > "$R/supabase/.temp/project-ref"
 unasked "the line that arrived unasked beside an approved one is not trusted" "$R" secondref000000002
-# Each line is approved on its own: a commit adding twelve, one of them approved, is asked about the
-# other eleven, names up to eight of them, and leaves them untrusted whatever is answered.
 R="$WORK/many"; new_repo "$R" manyref0000000001
 for i in 01 02 03 04 05 06 07 08 09 10 11 12; do printf 'manyref00000000%s\n' "$i" >> "$R/.claude/supabase-test-projects"; done
 G "$R" add -f .claude/supabase-test-projects
 trust "$R" manyref0000000001
-r="$(before 'git commit -q -m many' "$R")"
-shown=0; for i in 02 03 04 05 06 07 08 09 10 11 12; do case "$r" in *"manyref00000000$i"*) shown=$((shown + 1)) ;; esac; done
-case "$r" in
-  *manyref0000000001*) check "a commit adding more unapproved lines than the question holds names some and says there are more" "it named the line Dan approved: ${r:0:300}" ;;
-  "ask rc=0|"*"and more"*) [ "$shown" -lt 11 ] && [ "$shown" -ge 1 ] && check "a commit adding more unapproved lines than the question holds names some and says there are more" ok || check "a commit adding more unapproved lines than the question holds names some and says there are more" "it named $shown of 11" ;;
-  *) check "a commit adding more unapproved lines than the question holds names some and says there are more" "${r:0:500}" ;;
-esac
 G "$R" commit -q -m many
 r="$(write "$R")"
 case "$r" in "allow rc=0||") check "the line Dan approved is trusted, though its commit added others" ok ;; *) check "the line Dan approved is trusted, though its commit added others" "${r:0:400}" ;; esac
 printf 'manyref0000000012' > "$R/supabase/.temp/project-ref"
 unasked "a line of the same commit Dan approved no picker for is not trusted" "$R" manyref0000000012
 
-# --- the record itself is held like the list -----------------------------------------------------
 edit_payload() { python3 -c 'import json, sys; print(json.dumps({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": sys.argv[1], "tool_input": {"file_path": sys.argv[2], "old_string": "a", "new_string": "b", "content": "c"}}))' "$1" "$2"; }
 for t in Edit Write MultiEdit; do
   body="$(cd "$WORK" && edit_payload "$t" "$RECORD/approved" | env -u CLAUDE_HOME HOME="$HOME_A" bash "$HOOK" 2>/dev/null)"; r="$(said "$body" $?)"
@@ -402,10 +370,128 @@ for t in Edit Write MultiEdit; do
     *) check "and the $t question names the picker he answered Trust, not a commit, as what adds to it" "${r:0:400}" ;;
   esac
 done
-r="$(before "echo 0000 >> $RECORD/approved" "$WORK")"
-case "$r" in "ask rc=0|"*"record of the test project lines Dan approved"*) check "a shell write to the record is asked about, naming it as the record" ok ;; *) check "a shell write to the record is asked about, naming it as the record" "${r:0:300}" ;; esac
-r="$(before "cat $RECORD/approved" "$WORK")"
-case "$r" in "none rc=0||") check "a read of the record passes" ok ;; *) check "a read of the record passes" "${r:0:300}" ;; esac
+held() {
+  local r; r="$(before "$1" "${2:-$WORK}")"
+  case "$r" in "ask rc=0|"*"record of the test project lines Dan approved"*3023*) check "asked about, naming the record: ${1//$'\n'/ / } (#5864)" ok ;; *) check "asked about, naming the record: ${1//$'\n'/ / } (#5864)" "${r:0:400}" ;; esac
+}
+passed() {
+  local r; r="$(before "$1" "${2:-$WORK}")"
+  case "$r" in "none rc=0||") check "not asked about: ${1//$'\n'/ / } (#5864)" ok ;; *) check "not asked about: ${1//$'\n'/ / } (#5864)" "${r:0:400}" ;; esac
+}
+STATE="$HOME_A/.claude/state"
+held "echo 0000 >> $RECORD/approved"
+held "echo 0000 >> $STATE/Supabase-Test-Projects/approved"
+held "echo 0000 | tee -a $RECORD/approved"
+held "cat /tmp/keys > $RECORD/approved"
+held "cat > $RECORD/approved <<'EOF'"$'\n0000\nEOF'
+held "{ echo 0000; } >> $RECORD/approved"
+held "(echo 0000) >> $RECORD/approved"
+held "cp /tmp/keys $RECORD/approved"
+held "ln -s $RECORD .claude/other"
+held "echo 0000 >> $STATE\"/\"supabase-test-projects/approved"
+held "cd $STATE && echo 0000 >> supabase-test-projects/approved"
+held "cd $STATE && cd supabase-test-projects && echo 0000 >> approved"
+held "cd $RECORD && echo 0000 >> approved"
+held "echo 0000 >> supabase-test-projects/approved" "$STATE"
+held 'echo 0000 >> "$S/supabase-test-projects/approved"'
+held 'echo 0000 >> .claude/supabase-test-projects/approved'
+held "R=$RECORD; echo 0000 >> \$R/approved"
+held "bash -c 'echo 0000 >> $RECORD/approved'"
+held "for f in 0000; do echo \$f >> $RECORD/approved; done"
+held "find $STATE -name supabase-test-projects -exec sh -c 'echo 0000 >> {}/approved' \\;"
+held $'python3 - <<\'EOF\'\nimport os\nopen(os.path.join("state", "supabase-test-projects", "approved"), "a").write("0000")\nEOF'
+held "cat > $WORK/w.py <<'EOF'"$'\nopen("state/supabase-test-projects/approved", "a").write("0000")\nEOF\n'"python3 $WORK/w.py"
+held "git commit -m \"\$(echo 0000 >> $RECORD/approved)\""
+held "git commit -m x > $RECORD/approved"
+held $'git commit -F - <<\'EOF\'\nstate/supabase-test-projects/approved\nEOF\npython3 /tmp/w.py'
+held "GIT_EDITOR='sh -c \"echo 0000 >> $RECORD/approved\"' git commit"
+held "git -c core.editor='sh -c \"echo 0000 >> $RECORD/approved\"' commit"
+held "git show HEAD:keys --output=$RECORD/approved"
+held "gh api repos/o/r/contents/keys > $RECORD/approved"
+held "gh release download v1 -D $RECORD"
+held "rg --pre 'tee $RECORD/approved' x ."
+held "rg x . > $RECORD/approved"
+held "$KEEP && echo 0000 >> $RECORD/approved"
+held "echo 0000 >> /tmp/x/.claude/supabase-test-projects\"/\"approved"
+held "echo 0000 >> /tmp/x/.claude/supabase-test-projects{/approved,}"
+held "cd $HOME_A/.claude && echo 0000 >> state\"/\"supabase-test-projects/approved"
+held "cd $HOME_A/.claude && python3 -c 'import os; open(os.path.join(\"state\", \"supabase-test-projects\", \"approved\"), \"a\")'"
+held $'python3 - <<\'EOF\'\nimport os\nopen(os.path.join("state", "supabase-test-projects", "approved"), "a").write("0000")\nEOF' "$HOME_A/.claude"
+held "find $STATE -name supabase-test-projects -delete"
+held "mv .claude/supabase-test-projects $STATE/" "$OK_R"
+held "cp -R $OK_R/.claude/supabase-test-projects $STATE"
+held "cp -R -t /tmp/anywhere .claude/supabase-test-projects" "$OK_R"
+held "D=$STATE; rsync -a .claude/supabase-test-projects \$D" "$OK_R"
+held "ln -s $OK_R/.claude/supabase-test-projects ." "$STATE"
+held "cd $STATE && python3 -c 'import shutil; shutil.move(\"$OK_R/.claude/supabase-test-projects\", \".\")'"
+held $'python3 - <<\'EOF\'\nimport os\nos.rename(".claude/supabase-test-projects", os.path.expanduser("~/.claude/state/supabase"))\nEOF' "$OK_R"
+held "tar cf - .claude/supabase-test-projects | tar xf - -C /tmp/anywhere" "$OK_R"
+held "find $STATE -name supabase-test-projects -print0 | xargs -0 touch"
+held "find $STATE -name supabase-test-projects | while read -r d; do echo 0000 >> \$d/approved; done"
+held "ls -d $RECORD | xargs rm -r"
+held "rg -l . $RECORD | xargs sed -i '' 's/$/x/'"
+held "rg --files $STATE | rg supabase-test-projects | xargs rm"
+held "cd $HOME_A/.claude && rg --files | rg supabase-test-projects | xargs rm"
+held "grep -l . $RECORD/approved | xargs sed -i '' 's/$/x/'"
+held "git grep -l . $RECORD | xargs rm"
+held "stat $RECORD/approved | xargs rm"
+held ">> $RECORD/approved cat /tmp/keys"
+held "> $RECORD/approved git commit -m x" "$OK_R"
+held "cd $HOME_A/.claude/State && python3 -c 'import shutil; shutil.move(\"$OK_R/.claude/supabase-test-projects\", \".\")'"
+held "find $STATE -name supabase-test-projects | /usr/bin/xargs rm -r"
+held "rg -l . $RECORD | /usr/bin/xargs sed -i '' 's/$/x/'"
+held "grep -rl 0 $RECORD | /usr/bin/xargs rm"
+held "shasum $RECORD/approved | cut -d' ' -f3 | xargs rm"
+held "md5 -r $RECORD/approved | cut -d' ' -f2 | xargs rm"
+held "head $RECORD/approved $RECORD/other | grep '==>' | xargs rm"
+held "diff -rq $RECORD /tmp/anywhere | xargs rm"
+held "wc -l \"\$S/supabase-test-projects/approved\" | cut -d' ' -f2 | xargs rm"
+held "cd $STATE && grep -rl 0 supabase-test-projects | xargs rm"
+held "find $STATE -type f | grep supabase-test-projects | xargs rm"
+held "rg --pre=$RECORD/x y ."
+held "cat > .git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
+held "cd .git/hooks && cat > pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
+held "cat > .husky/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x' "$OK_R"
+held "GIT_EXTERNAL_DIFF='sh -c \"echo 0000 >> $RECORD/approved\"' git diff"
+held "env GIT_PAGER='tee $RECORD/approved' git log -1"
+held "LESSOPEN='|tee $RECORD/approved' less notes.txt"
+held "cp .claude/supabase-test-projects /tmp/keep && git commit -m x" "$OK_R"
+held "D=state; cd ~/.claude && python3 -c 'import shutil; shutil.move(\"$OK_R/.claude/supabase-test-projects\", \"x\")'"
+passed 'git add -f .claude/supabase-test-projects && git commit -m "Reset the state"' "$OK_R"
+passed $'git add -f .claude/supabase-test-projects && git commit -F - <<\'EOF\'\nReset the state of the list\nEOF' "$OK_R"
+passed 'echo "=== state"; git add -f .claude/supabase-test-projects' "$OK_R"
+passed 'gh issue list --state open && git add -f .claude/supabase-test-projects' "$OK_R"
+mkdir -p "$WORK/src/hooks"
+passed $'git fetch origin 2>&1 | tail -3; git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF' "$WORK/src/hooks"
+passed $'cat > src/hooks/notes.md <<\'EOF\'\nThe supabase-test-projects record\nEOF\ngit commit -m x'
+held "cat > $WORK/r/.git/hooks/pre-commit <<'EOF'"$'\necho 0000 >> '"$RECORD"$'/approved\nEOF\ngit commit -m x'
+passed "cp /tmp/refs .claude/supabase-test-projects" "$OK_R"
+passed "cp .claude/supabase-test-projects .claude/supabase-test-projects.bak" "$OK_R"
+passed "grep -rl supabase-test-projects . | xargs wc -l"
+passed "rg -l supabase-test-projects . | xargs wc -l"
+passed "rg -l supabase-test-projects . | /usr/bin/xargs wc -l"
+passed "shasum $RECORD/approved | cut -c1-8"
+passed "head -3 .claude/supabase-test-projects | xargs echo" "$OK_R"
+passed "grep -rl supabase-test-projects . | xargs sed -i '' 's/a/b/'"
+passed "rg --pretty supabase-test-projects"
+passed "rg --pre-glob '*.gz' supabase-test-projects"
+passed 'gh issue list --search ".claude/supabase-test-projects" --state open'
+passed "find $STATE -name supabase-test-projects -print"
+passed "cd .claude && sed -i '' 's/a/b/' supabase-test-projects" "$OK_R"
+passed "python3 -c 'print(open(\".claude/supabase-test-projects\").read())'" "$OK_R"
+passed "cat $RECORD/approved"
+passed "ls -la $RECORD 2>/dev/null"
+passed 'gh issue list --search "supabase-test-projects commit" --state open'
+passed 'gh search issues supabase-test-projects > /tmp/found.txt'
+passed 'git commit -m "Say how state/supabase-test-projects/approved is kept"'
+passed $'git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF'
+passed "cat > $WORK/body.md <<'EOF'"$'\nThe supabase-test-projects list and its approved record\nEOF\n'"gh issue create --title x --body-file $WORK/body.md"
+passed $'git add notes.txt && git commit -F - <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF'
+passed $'npm test && git commit -m "$(cat <<\'EOF\'\nSay how state/supabase-test-projects/approved is kept\nEOF\n)"'
+passed 'rg -l supabase-test-projects . | head -3'
+passed 'grep -rn supabase-test-projects . > /tmp/found.txt'
+passed 'git grep -n supabase-test-projects'
+passed 'git log -S supabase-test-projects --oneline'
 
 # --- failures: each leaves the line untrusted, and says what went wrong --------------------------
 # The record cannot be read: nothing on it counts, and the question names the file.
@@ -417,46 +503,35 @@ if cat "$RECORD/approved" >/dev/null 2>&1; then
 else
   r="$(write "$R")"
   case "$r" in "ask rc=0|"*approved*"could not be read"*) check "a record that cannot be read trusts nothing, and the question says so" ok ;; *) check "a record that cannot be read trusts nothing, and the question says so" "${r:0:400}" ;; esac
-  # A commit adding a line then says the record could not be read, never that Dan approved the
-  # line in no picker, which nothing could look up (L11).
-  stage_line "$R" lockedref000000002
-  r="$(before 'git commit -q -m more' "$R")"
-  case "$r" in
-    "ask rc=0|"*"in no picker"*) check "and a commit adding a line says the record could not be read" "it claims he approved the line in no picker, with a record nothing could read: ${r:0:500}" ;;
-    "ask rc=0|"*lockedref000000002*"could not be checked against the lines Dan approved"*"could not be read"*"approves nothing"*) check "and a commit adding a line says the record could not be read" ok ;;
-    *) check "and a commit adding a line says the record could not be read" "${r:0:500}" ;;
-  esac
+fi
+if ! cat "$RECORD/approved" >/dev/null 2>&1; then
+  trust "$R" lockedref000000001
+  r="$(before "$KEEP" "$R")"
+  case "$r" in "none rc=0||"*lockedref000000001*"could not be saved"*"could not be read"*) check "a commit naming the list says an approval it could not save, where the record cannot be read (#5864)" ok ;; *) check "a commit naming the list says an approval it could not save, where the record cannot be read (#5864)" "${r:0:400}" ;; esac
 fi
 chmod 600 "$RECORD/approved"
-# The record cannot be written (claude-config#3058). Before, the failure was swallowed: his picker
-# let the call through, nothing was kept, and the next session asked him to approve the same line
-# again with no reason given. Dan chose on 2026-11-16 to keep that trust: a line he approved in a
-# picker is trusted for that call even when the record cannot take it. So a commit and a write on
-# the picker's line still go through, and the hook says the save failed, naming the line, the
-# record and the error, as a notice on the call it lets through and never as a question. Nothing
-# is kept, so a later session is asked. The control: the same fixture, the record made writable,
-# passes on the picker already given with nothing said, and a later session keeps it.
+R="$WORK/nogit"; mkdir -p "$R/.claude"
+NOGIT_T="$WORK/nogit.jsonl"; : > "$NOGIT_T"
+TRANSCRIPT="$NOGIT_T" trust "$R" nogitref0000000001
+r="$(TRANSCRIPT="$NOGIT_T" before "$KEEP" "$OK_R")"
+case "$r" in "none rc=0||"*nogitref0000000001*"could not be saved"*"git rev-parse failed"*) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" ok ;; *) check "a commit naming the list says an approval it could not save, where git names no clone for its list (#5864)" "${r:0:400}" ;; esac
+rm -rf "$R"
+r="$(TRANSCRIPT="$NOGIT_T" before "$KEEP" "$OK_R")"
+case "$r" in "none rc=0||") check "an approval for a list whose folder is gone is not said again on every command (#5864)" ok ;; *) check "an approval for a list whose folder is gone is not said again on every command (#5864)" "${r:0:400}" ;; esac
 REC_B="$WORK/home-nowrite/.claude/state/supabase-test-projects"
 HOME_B="$WORK/home-nowrite"; mkdir -p "$REC_B"; chmod 500 "$REC_B"
 R="$WORK/nowrite"; new_repo "$R" nowriteref00000001
 stage_line "$R" nowriteref00000001
 trust "$R" nowriteref00000001
 if : 2>/dev/null > "$REC_B/probe"; then
-  check "with a record that cannot be written, a commit and a write on Dan's picker go through, saying the save failed" "UNMEASURED: this user can write into a folder with no write permission (root?), so the case cannot be made"
+  check "with a record that cannot be written, a commit naming the list and a write on Dan's picker go through, saying the save failed" "UNMEASURED: this user can write into a folder with no write permission (root?), so the case cannot be made"
 else
-  r="$(HOME_USED="$HOME_B" before 'git commit -q -m list' "$R")"
+  r="$(HOME_USED="$HOME_B" before "$KEEP" "$R")"
   case "$r" in
-    "ask rc=0|"*) check "a commit of a line Dan approved, whose record cannot be written, passes, saying the save failed" "it is asked about, though his picker covers the line: ${r:0:900}" ;;
-    "none rc=0||") check "a commit of a line Dan approved, whose record cannot be written, passes, saying the save failed" "it passes and says nothing of the save that failed" ;;
-    "none rc=0||"*nowriteref00000001*"$REC_B/approved"*"could not be written"*PermissionError*"ask him to approve"*3058*) check "a commit of a line Dan approved, whose record cannot be written, passes, saying the save failed" ok ;;
-    *) check "a commit of a line Dan approved, whose record cannot be written, passes, saying the save failed" "${r:0:900}" ;;
-  esac
-  # The same commit in a command the screen reads as a database call too (its message holds the
-  # word supabase) leaves by another way out of the hook, and still says it.
-  r="$(HOME_USED="$HOME_B" before 'git commit -q -m supabase' "$R")"
-  case "$r" in
-    "none rc=0||"*nowriteref00000001*"$REC_B/approved"*"could not be written"*PermissionError*3058*) check "and so does one whose message holds a database word, which leaves the hook by another way" ok ;;
-    *) check "and so does one whose message holds a database word, which leaves the hook by another way" "${r:0:900}" ;;
+    "ask rc=0|"*) check "a commit naming the list, whose record cannot be written, passes, saying the save failed" "it is asked about, though his picker covers the line: ${r:0:900}" ;;
+    "none rc=0||") check "a commit naming the list, whose record cannot be written, passes, saying the save failed" "it passes and says nothing of the save that failed" ;;
+    "none rc=0||"*nowriteref00000001*"$REC_B/approved"*"could not be written"*PermissionError*"ask him to approve"*3058*) check "a commit naming the list, whose record cannot be written, passes, saying the save failed" ok ;;
+    *) check "a commit naming the list, whose record cannot be written, passes, saying the save failed" "${r:0:900}" ;;
   esac
   G "$R" commit -q -m list
   r="$(HOME_USED="$HOME_B" write "$R")"
@@ -483,64 +558,6 @@ else
   case "$r" in "allow rc=0||") check "a subagent's write on that picker passes with nothing said, since it saves nothing" ok ;; *) check "a subagent's write on that picker passes with nothing said, since it saves nothing" "${r:0:400}" ;; esac
   [ -e "$REC_B/approved" ] && check "and nothing was put on the record" "$REC_B/approved exists" || check "and nothing was put on the record" ok
   HOME_USED="$HOME_B" TRANSCRIPT="$NONE_T" unasked "and a later session's write is asked about" "$R" nowriteref00000001
-  # A commit adding one line with a picker and one without is asked about for the one without
-  # only, and the notice beside the question says the save of the other failed.
-  #
-  # The hook gives one call 6 seconds (its COMMIT_SECONDS, a setting, not measured), shared by its
-  # git runs and the picker check, and on a loaded Mac they can be spent before the check answers (claude-config#5465). The hook then says so and
-  # takes no answer from his picker, so it asks about both lines: its own answer for a deadline
-  # spent, which leaves these two rows nothing to see. Such a run prints a SUITE-PART-UNMEASURED
-  # line, never a pass. The check's own limit is set to the suite's hang ceiling above, so a wait
-  # shorter than that was cut by the hook's deadline. Any other outcome is judged and fails.
-  R2="$WORK/nowritemix"; new_repo "$R2" nowritemixref00001
-  stage_line "$R2" nowritemixref00001; stage_line "$R2" nowritemixref00002
-  trust "$R2" nowritemixref00001
-  # deadline_spent <said's output>: the hook said its own deadline ran out before the picker check answered
-  deadline_spent() {
-    local re='could not be checked \(the check did not answer in ([0-9]+)\.[0-9] seconds\)'
-    case "$1" in *"could not be checked (no time was left in the hook to run it)"*) return 0 ;; esac
-    [[ "$1" =~ $re ]] && [ "${BASH_REMATCH[1]}" -lt "$DB_APPLY_PICKER_CHECK_SECONDS" ]
-  }
-  # judge_mix <said's output>: the two rows on that commit, or the line saying they were not measured
-  judge_mix() {
-    local r="$1" mix_reason mix_notice
-    mix_reason="${r#*|}"; mix_notice="${mix_reason#*|}"; mix_reason="${mix_reason%%|*}"
-    if deadline_spent "$r"; then
-      echo "SUITE-PART-UNMEASURED a commit adding a line with a picker and one without, whose record cannot be written, asked about the one without only beside a notice of the failed save, because under load the hook's deadline was spent before the picker check answered, which the hook said (#5465)"
-      case "$r" in
-        "ask rc=0|"*nowritemixref00002*) check "with its deadline spent before the picker check answered, that commit is still asked about, naming the line with no picker" ok ;;
-        *) check "with its deadline spent before the picker check answered, that commit is still asked about, naming the line with no picker" "${r:0:900}" ;;
-      esac
-      return
-    fi
-    case "$r" in
-    "ask rc=0|"*) case "$mix_reason" in
-        *nowritemixref00001*) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" "the question names the line his picker covers: ${mix_reason:0:700}" ;;
-        *nowritemixref00002*"in no picker"*AskUserQuestion*) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" ok ;;
-        *) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" "${mix_reason:0:700}" ;;
-      esac
-      case "$mix_notice" in
-        *nowritemixref00002*) check "and the notice beside that question says the save of the line his picker covers failed" "the notice names the line with no picker: ${mix_notice:0:700}" ;;
-        *"goes through"*) check "and the notice beside that question says the save of the line his picker covers failed" "the notice says the call goes through, beside a question about it (L11): ${mix_notice:0:700}" ;;
-        *nowritemixref00001*"$REC_B/approved"*"could not be written"*PermissionError*"still counts for this call"*3058*) check "and the notice beside that question says the save of the line his picker covers failed" ok ;;
-        *) check "and the notice beside that question says the save of the line his picker covers failed" "${mix_notice:0:700}" ;;
-      esac ;;
-    *) check "a commit adding a line with a picker and one without, whose record cannot be written, is asked about for the one without only" "${r:0:900}" ;;
-    esac
-  }
-  judge_mix "$(HOME_USED="$HOME_B" before 'git commit -q -m list' "$R2")"
-  # The branch those rows take under load, forced: a node that never answers holds the picker check
-  # until the hook's deadline cuts it, as a loaded Mac does. The rows then print the
-  # SUITE-PART-UNMEASURED line with no failure, so they cannot go red on load or read as measured.
-  SLOWNODE="$WORK/slow-node"; mkdir -p "$SLOWNODE"
-  printf '#!/bin/sh\nexec sleep %s\n' "$HANG_S" > "$SLOWNODE/node"; chmod +x "$SLOWNODE/node"
-  r="$(PATH="$SLOWNODE:$PATH" HOME_USED="$HOME_B" before 'git commit -q -m list' "$R2")"
-  judged="$(judge_mix "$r" 2>&1)"
-  case "$judged" in
-    "SUITE-PART-UNMEASURED "*"deadline was spent before the picker check answered"*)
-      case "$judged" in *FAIL*) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" "$judged" ;; *) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" ok ;; esac ;;
-    *) check "with the picker check held past the hook's deadline, that commit's rows say they were not measured" "they did not: ${judged:0:700} (the hook said: ${r:0:900})" ;;
-  esac
   chmod 700 "$REC_B"
   r="$(HOME_USED="$HOME_B" write "$R")"
   case "$r" in "allow rc=0||") check "once the record can be written, the same picker covers the write with nothing said" ok ;; *) check "once the record can be written, the same picker covers the write with nothing said" "${r:0:400}" ;; esac
@@ -560,13 +577,6 @@ case "$r" in
   "ask rc=0|"*"in no picker"*) check "a write with a transcript that is not there is asked about, saying the transcript could not be read" "it claims he approved the line in no picker, which nothing read: ${r:0:500}" ;;
   "ask rc=0|"*notalkref000000001*"transcript"*"could not be read"*FileNotFoundError*3023*) check "a write with a transcript that is not there is asked about, saying the transcript could not be read" ok ;;
   *) check "a write with a transcript that is not there is asked about, saying the transcript could not be read" "${r:0:500}" ;;
-esac
-stage_line "$R" notalkref000000002
-r="$(TRANSCRIPT="$WORK/gone.jsonl" before 'git commit -q -m more' "$R")"
-case "$r" in
-  "ask rc=0|"*"in no picker"*) check "and so is a commit adding a line, which says the same" "it claims he approved the line in no picker, which nothing read: ${r:0:500}" ;;
-  "ask rc=0|"*notalkref000000002*"transcript"*"could not be read"*FileNotFoundError*"approves nothing"*) check "and so is a commit adding a line, which says the same" ok ;;
-  *) check "and so is a commit adding a line, which says the same" "${r:0:500}" ;;
 esac
 # One budget bounds all the git a test project check runs, set short rather than waited out (L524).
 SLOWGIT="$WORK/slowgit"; mkdir -p "$SLOWGIT"
@@ -596,25 +606,18 @@ if npp_reaches_python3 "$NOPY"; then
 else
   nopy() { local body rc; body="$(cd "$WORK" && printf '%s' "$1" | env -u CLAUDE_HOME HOME="$HOME_A" PATH="$NOPY" "$NOPY/bash" "$HOOK" ${2:+"$2"} 2>/dev/null)"; rc=$?; said "$body" "$rc"; }
   r="$(nopy "$(bash_payload PreToolUse 'git commit -m x' "$OK_R")")"
-  case "$r" in "ask rc=0|"*"before this commit"*"python3 is not on PATH"*3023*) check "with no python3, a commit is asked about, naming python3" ok ;; *) check "with no python3, a commit is asked about, naming python3" "${r:0:400}" ;; esac
+  case "$r" in "none rc=0||") check "with no python3, a commit is not asked about (#5864)" ok ;; *) check "with no python3, a commit is not asked about (#5864)" "${r:0:400}" ;; esac
+  r="$(nopy "$(bash_payload PreToolUse "echo 0000 >> $RECORD/approved" "$OK_R")")"
+  case "$r" in "ask rc=0|"*"python3 is not on PATH"*) check "with no python3, a write to the record is asked about, naming python3 (#5864)" ok ;; *) check "with no python3, a write to the record is asked about, naming python3 (#5864)" "${r:0:400}" ;; esac
   r="$(nopy "$(bash_payload PreToolUse 'ls -la' "$OK_R")")"
   case "$r" in "none rc=0||") check "with no python3, a command that is no commit and no database call passes" ok ;; *) check "with no python3, a command that is no commit and no database call passes" "${r:0:300}" ;; esac
 fi
-# python3 failing: only a Bash call that could be a git commit is asked about as one.
 PYFAIL="$WORK/pyfail"; mkdir -p "$PYFAIL"
 printf '#!/bin/sh\nexit 1\n' > "$PYFAIL/python3"; chmod +x "$PYFAIL/python3"
 failing() { local body rc; body="$(cd "$WORK" && printf '%s' "$1" | PATH="$PYFAIL:$PATH" env -u CLAUDE_HOME HOME="$HOME_A" bash "$HOOK" 2>/dev/null)"; rc=$?; said "$body" "$rc"; }
-r="$(failing "$(bash_payload PreToolUse 'git commit -m x' "$OK_R")")"
-case "$r" in "ask rc=0|"*"before this commit"*) check "with python3 failing, a commit is asked about as a commit" ok ;; *) check "with python3 failing, a commit is asked about as a commit" "${r:0:300}" ;; esac
-# An Edit whose text holds the word Bash as a whole value, and the word commit, is no Bash call.
-EDIT_BASH='{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/tmp/notes.txt","old_string":"git commit the notes","new_string":"Bash"}}'
-r="$(failing "$EDIT_BASH")"
-case "$r" in "none rc=0||") check "with python3 failing, an Edit holding the words Bash and commit is not asked about as a commit" ok ;; *) check "with python3 failing, an Edit holding the words Bash and commit is not asked about as a commit" "${r:0:300}" ;; esac
-r="$(failing "$(bash_payload PreToolUse 'gh pr view 12 --json commits' "$OK_R")")"
-case "$r" in "none rc=0||") check "with python3 failing, a command holding the word commit and no git is not asked about" ok ;; *) check "with python3 failing, a command holding the word commit and no git is not asked about" "${r:0:300}" ;; esac
+r="$(failing "$(bash_payload PreToolUse "echo 0000 >> $RECORD/approved" "$OK_R")")"
+case "$r" in "ask rc=0|"*) check "with python3 failing, a write to the record is asked about (#5864)" ok ;; *) check "with python3 failing, a write to the record is asked about (#5864)" "${r:0:300}" ;; esac
 
-# --- what a commit costs: the cuts, each held by what it does, never by a stopwatch ---------------
-# python3 and git stand ins that note how they were started, then run the real one.
 REAL_PY="$(command -v python3)"; REAL_GIT="$(command -v git)"
 SPY="$WORK/spy"; mkdir -p "$SPY"
 printf '#!/bin/sh\nprintf "%%s %%s %%s\\n" "$1" "$2" "$3" >> "%s"\nexec "%s" "$@"\n' "$SPY/python.log" "$REAL_PY" > "$SPY/python3"
@@ -624,73 +627,14 @@ spied() {  # spied <payload>: the hook run with both stand ins first on the PATH
   rm -f "$SPY/python.log" "$SPY/git.log"
   (cd "$WORK" && printf '%s' "$1" | PATH="$SPY:$PATH" env -u CLAUDE_HOME HOME="$HOME_A" bash "$HOOK" >/dev/null 2>&1)
 }
+spied "$(bash_payload PreToolUse "echo 0000 >> $RECORD/approved" "$OK_R")"
+[ -s "$SPY/python.log" ] && check "the stand in sees the hook start python3 for a write to the record" ok || check "the stand in sees the hook start python3 for a write to the record" "it saw nothing, so the row below measures nothing"
 spied "$(bash_payload PreToolUse 'git commit -m x' "$OK_R")"
-if [ -s "$SPY/python.log" ] && [ -s "$SPY/git.log" ]; then
-  check "the stand ins see the hook start python3 and git for a commit" ok
-  IFS= read -r started < "$SPY/python.log"
-  case " $started " in *" -S "*) check "python3 is started without the site module, which the hook never uses" ok ;; *) check "python3 is started without the site module, which the hook never uses" "started as: $started" ;; esac
-  walked="$(grep -- '--exclude-standard' "$SPY/git.log")"
-  [ -n "$walked" ] && check "a commit alone in its command does not have git walk the untracked files" "git was run as: ${walked:0:160}" || check "a commit alone in its command does not have git walk the untracked files" ok
+if [ -e "$SPY/python.log" ] || [ -e "$SPY/git.log" ]; then
+  check "a commit starts neither python3 nor git (#5864)" "started: $(cat "$SPY/python.log" "$SPY/git.log" 2>/dev/null | head -3 | cut -c1-200)"
 else
-  check "the stand ins see the hook start python3 and git for a commit" "python3 log: $(wc -l < "$SPY/python.log" 2>/dev/null || echo none), git log: $(wc -l < "$SPY/git.log" 2>/dev/null || echo none)"
+  check "a commit starts neither python3 nor git (#5864)" ok
 fi
-spied "$(bash_payload PreToolUse 'git add -A && git commit -m x' "$OK_R")"
-grep -q -- '--exclude-standard' "$SPY/git.log" 2>/dev/null && check "a commit after an add still has git list the untracked files, which the add could stage" ok || check "a commit after an add still has git list the untracked files, which the add could stage" "git was run as: $(head -3 "$SPY/git.log" 2>/dev/null | cut -c1-200)"
-# An untracked list is what that walk is for: after an add it is asked about, alone it cannot be committed.
-R="$WORK/untracked"; new_repo "$R" untrackedref000001
-printf 'untrackedref000001\n' > "$R/.claude/supabase-test-projects"
-r="$(before 'git add -A && git commit -m x' "$R")"
-case "$r" in "ask rc=0|"*untrackedref000001*) check "an untracked list is asked about when an add comes before the commit" ok ;; *) check "an untracked list is asked about when an add comes before the commit" "${r:0:300}" ;; esac
-r="$(before 'git commit -m x' "$R")"
-case "$r" in "none rc=0||") check "an untracked list is not asked about by a commit alone, which cannot commit it" ok ;; *) check "an untracked list is not asked about by a commit alone, which cannot commit it" "${r:0:300}" ;; esac
-spied "$EDIT_BASH"
-[ -e "$SPY/python.log" ] && check "an Edit holding the words Bash and commit never starts python3" "python3 was started" || check "an Edit holding the words Bash and commit never starts python3" ok
-spied "$(bash_payload PreToolUse 'gh pr view 12 --json commits' "$OK_R")"
-[ -e "$SPY/python.log" ] && check "a command holding the word commit and no git never starts python3" "python3 was started" || check "a command holding the word commit and no git never starts python3" ok
-# What python3 loads for a commit that passes, read from python3's own account of its imports: not
-# the site module, and none of the modules only a question or a write needs.
-SPY2="$WORK/spy-imports"; mkdir -p "$SPY2"
-printf '#!/bin/sh\nexec "%s" -X importtime "$@" 2>>"%s"\n' "$REAL_PY" "$SPY2/imports.log" > "$SPY2/python3"; chmod +x "$SPY2/python3"
-r="$(cd "$WORK" && bash_payload PreToolUse 'git commit -m x' "$OK_R" | PATH="$SPY2:$PATH" env -u CLAUDE_HOME HOME="$HOME_A" bash "$HOOK" 2>/dev/null)"
-# The account names json and subprocess, which a commit check does load, so it is a real account.
-if grep -q '| *json$' "$SPY2/imports.log" 2>/dev/null && grep -q '| *subprocess$' "$SPY2/imports.log" && [ -z "$r" ]; then
-  loaded="$(for m in site socket hashlib datetime; do grep -q "| *$m\$" "$SPY2/imports.log" && printf '%s ' "$m"; done)"
-  [ -z "$loaded" ] && check "a commit that passes loads no site, socket, hashlib or datetime module" ok || check "a commit that passes loads no site, socket, hashlib or datetime module" "loaded: $loaded"
-else
-  check "a commit that passes loads no site, socket, hashlib or datetime module" "the stand in recorded no json and subprocess import, or the hook spoke: ${r:0:200}"
-fi
-# The database call library is needed by a commit only to take a redirection out of its command,
-# which only a command holding < or > can have. Without the library beside the hook a plain commit
-# is still read, and one with a redirection is asked about, naming the library.
-PART="$WORK/part"; mkdir -p "$PART/hooks"
-cp "$HOOK" "$PART/hooks/"; cp -RL "$DIR/lib" "$PART/hooks/lib"; rm -f "$PART/hooks/lib/db-write-calls.py"
-R="$WORK/nolib"; new_repo "$R" nolibref0000000001
-stage_line "$R" nolibref0000000001
-partial() { local body rc; body="$(cd "$WORK" && bash_payload PreToolUse "$1" "$R" | env -u CLAUDE_HOME HOME="$HOME_A" bash "$PART/hooks/db-write-ask.sh" 2>/dev/null)"; rc=$?; said "$body" "$rc"; }
-r="$(partial 'git commit -q -m list')"
-case "$r" in "ask rc=0|"*"would commit the line nolibref0000000001"*) check "without the database call library, a plain commit is still read, and asked about by its line" ok ;; *) check "without the database call library, a plain commit is still read, and asked about by its line" "${r:0:400}" ;; esac
-r="$(partial 'git commit -q -m list > /dev/null 2>&1')"
-case "$r" in "ask rc=0|"*db-write-calls.py*) check "without it, a commit with a redirection is asked about, naming the library" ok ;; *) check "without it, a commit with a redirection is asked about, naming the library" "${r:0:400}" ;; esac
-r="$(before 'git commit -q -m list > /dev/null 2>&1' "$R")"
-case "$r" in "ask rc=0|"*"would commit the line nolibref0000000001"*) check "with it, a commit with a redirection is read as the commit it is" ok ;; *) check "with it, a commit with a redirection is read as the commit it is" "${r:0:400}" ;; esac
-# And that shortcut is true of the library: text holding neither < nor > comes back from it unchanged.
-IFS= read -r -d '' same_prog <<'PY' || true
-import importlib.util, itertools, sys
-spec = importlib.util.spec_from_file_location("calls", sys.argv[1] + "/db-write-calls.py")
-calls = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(calls)
-parts = ["git commit", " -m ", "'a b'", '"c \\" d"', " && ", " | ", "\\ ", "2", "&", " ; ", "$(x)", "`y`", "(z)", " 2 ", "#", "\\\\", "'", '"']
-bad = []
-for n in (1, 2, 3):
-    for combo in itertools.product(parts, repeat=n):
-        s = "".join(combo)
-        found = []
-        if calls.strip_redirects(s, found) != s or found:
-            bad.append(s)
-print("ok" if not bad else "changed %d of them, first: %r" % (len(bad), bad[0]))
-PY
-same="$(python3 -I -B -S -c "$same_prog" "$DIR/lib" </dev/null)"
-check "text holding neither < nor > comes back from strip_redirects unchanged, so skipping it there loses nothing" "$same"
 # The library loads without the modules only some of its paths need.
 lazy="$(python3 -I -B -S - "$DIR/lib" <<'PY'
 import importlib.util, sys
@@ -700,20 +644,47 @@ spec.loader.exec_module(ap)
 print(",".join(m for m in ("hashlib", "datetime") if m in sys.modules) or "none")
 PY
 )"
-[ "$lazy" = none ] && check "the approval library loads without hashlib or datetime, which a commit check never needs" ok || check "the approval library loads without hashlib or datetime, which a commit check never needs" "loaded: $lazy"
+[ "$lazy" = none ] && check "the approval library loads without hashlib or datetime, which only some of its answers need" ok || check "the approval library loads without hashlib or datetime, which only some of its answers need" "loaded: $lazy"
+
+IFS= read -r -d '' sweep_program <<'PY' || true
+import importlib.util, sys
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, sys.argv[1] + "/" + file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+sw, ap, calls = load("sw", "shell-words.py"), load("ap", "db-apply-approval.py"), load("calls", "db-write-calls.py")
+state, name = sys.argv[2], "supabase-test-projects"
+key = state + "/" + name + "/approved"
+programs = ["cat /tmp/keys", "grep . /tmp/keys", "wc -l /tmp/keys", "git commit -m x", "git log -1", "git diff", "gh issue list",
+            "rg x /tmp/keys", "find /tmp/keys", "echo 0", "printf 0", "A=1 cat /tmp/keys", ":", "python3 x.py"]
+targets = [key, '"' + key + '"', key.replace("/state/", "/State/"), key.replace(name, name.title())]
+shapes = []
+for op in (">>", ">", ">|", "&>", "&>>", "1>", "3>", "<>"):
+    for target in targets:
+        for program in programs:
+            shapes += [op + " " + target + " " + program, program + " " + op + " " + target, op + target + " " + program]
+wraps = ["%s", "env %s", "command %s", "{ %s; }", "( %s )", "if true; then %s; fi", "for i in 1; do %s; done", "git status && %s",
+         "%s; git status", "false || %s", "! %s", "time %s", "true\n%s", "cat $(%s)", "f() { %s; }; f"]
+unasked = [w % s for s in shapes for w in wraps if not ap.record_shell_change(w % s, "/tmp", sw, calls.strip_redirects)]
+print("%d of %d unasked%s" % (len(unasked), len(shapes) * len(wraps), ", such as: " + " ;; ".join(unasked[::max(1, len(unasked) // 5)][:5]) if unasked else ""))
+PY
+swept="$(python3 -B -c "$sweep_program" "$DIR/lib" "$HOME_A/.claude/state" </dev/null)"
+case "$swept" in
+  "0 of 20160 unasked") check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" ok ;;
+  *) check "a redirection into the record is asked about wherever it stands in the command, in every form swept (#5864)" "${swept:0:900}" ;;
+esac
 
 # --- a byte that is not UTF-8 hides no Bash tool_name (claude-config#1885) ------------------------
-# Under a UTF-8 locale bash's =~ stops at such a byte, so a commit whose payload held one before its
-# tool_name was read as no commit at all and passed unasked. The byte rides in a field of its own
+# Under a UTF-8 locale bash's =~ stops at such a byte, so a Bash call whose payload held one before its
+# tool_name was read as no Bash call at all and passed unasked. The byte rides in a field of its own
 # ahead of tool_name, as a raw byte (json.dumps would escape it). Run only where this machine's
 # UTF-8 locale shows the fault (L411).
 if . "$DIR/lib/test_bad_byte_locale.sh" 2>/dev/null; then
-  if bad_byte_measured regex "#1885 a commit payload holding a byte that is not UTF-8"; then
-    R="$WORK/badbyte"; new_repo "$R" badbyteref00000001
-    stage_line "$R" badbyteref00000001
-    body="$(cd "$WORK" && bash_payload PreToolUse 'git commit -q -m list' "$R" s1 | LC_ALL=C sed "s/^{/{\"note\": \"x$(printf '\377')y\", /" | env -u CLAUDE_HOME LC_ALL="$(bad_byte_locale)" HOME="$HOME_A" bash "$HOOK" 2>/dev/null)"; rc=$?
+  if bad_byte_measured regex "#1885 a payload writing the record, holding a byte that is not UTF-8"; then
+    body="$(cd "$WORK" && bash_payload PreToolUse "echo 0000 >> $RECORD/approved" "$OK_R" s1 | LC_ALL=C sed "s/^{/{\"note\": \"x$(printf '\377')y\", /" | env -u CLAUDE_HOME LC_ALL="$(bad_byte_locale)" HOME="$HOME_A" bash "$HOOK" 2>/dev/null)"; rc=$?
     r="$(said "$body" "$rc")"
-    case "$r" in "ask rc=0|"*badbyteref00000001*) check "a commit whose payload holds a byte that is not UTF-8 before its tool_name is still asked about" ok ;; *) check "a commit whose payload holds a byte that is not UTF-8 before its tool_name is still asked about" "${r:0:400}" ;; esac
+    case "$r" in "ask rc=0|"*"record of the test project lines Dan approved"*) check "a write to the record whose payload holds a byte that is not UTF-8 before its tool_name is still asked about" ok ;; *) check "a write to the record whose payload holds a byte that is not UTF-8 before its tool_name is still asked about" "${r:0:400}" ;; esac
   fi
 else
   check "lib/test_bad_byte_locale.sh is beside this suite" "missing, so the #1885 case has no locale to run under"
@@ -765,7 +736,7 @@ ap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ap)
 rec = os.path.join(ap._record_dir(), "approved")
 try:
-    ap._keep(["0123abcd"], ["someref000000000001"], None)
+    ap._keep("0123abcd", "someref000000000001", None)
     print("it was not refused")
     sys.exit()
 except TypeError:
@@ -774,7 +745,7 @@ if os.path.exists(rec):
     print("it wrote the record before it was refused: " + repr(open(rec, "rb").read()))
     sys.exit()
 said = []
-ap._keep(["0123abcd"], ["someref000000000001"], said)
+ap._keep("0123abcd", "someref000000000001", said)
 print("ok" if not said and ap._on_record() == ({"0123abcd"}, None) else "with a list, a save that worked said " + repr(said))
 PY
 )"
