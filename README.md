@@ -16978,7 +16978,8 @@ The confirm step says the Trash in one line, its count and total, and
 `review-check.sh --entries trash --plan <plan>` lists its entries, writing nothing, when Dan asks.
 
 `skills/disk-clean/scan.sh` is the half of that flow that removes nothing (claude-config#1806). It
-is not write free: it writes the scan record, and the review page writes itself and its nonce into
+is not write free: it writes the scan record, and `scratchpad-owners` beside it once it has read the
+session transcripts (#5890), and the review page writes itself and its nonce into
 the folder it is given, which the skill names to Dan, and with `--clear-clipboard` empties the
 clipboard first. Inside the folders it judges it changes
 nothing, which is why the worktrees kind reads with `git --no-optional-locks status`: a plain
