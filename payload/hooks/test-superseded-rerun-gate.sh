@@ -25,14 +25,23 @@ BIN="$WORK/bin"
 REPO="$WORK/repo"
 OTHER="$WORK/other"
 EMPTY="$WORK/empty"
-mkdir -p "$BIN" "$REPO" "$OTHER" "$EMPTY"
+mkdir -p "$BIN" "$REPO" "$OTHER" "$EMPTY" "$WORK/home" "$WORK/tmp"
 
 cat > "$BIN/gh" <<'GH'
 #!/bin/bash
 D="$FAKE_GH_DIR"
-printf '%s\tPWD=%s\tGH_REPO=%s\n' "$*" "$PWD" "${GH_REPO-}" >> "$D/calls"
+MADE_UP="SECRET""VALUE-"
+tok="${GH_TOKEN-${GITHUB_TOKEN-}}"
+case "$tok" in "$MADE_UP"*) mark="${tok#"$MADE_UP"}" ;; "") mark=none ;; *) mark=other ;; esac
+printf '%s\tPWD=%s\tGH_REPO=%s\tGH_HOST=%s\tTOKEN=%s\n' "${*//$MADE_UP/}" "$PWD" "${GH_REPO-}" "${GH_HOST-}" "$mark" >> "$D/calls"
+if [ "$1 ${2-} ${3-}" = "auth token -u" ]; then
+  [ "${4-}" = missing-acct ] && { echo "no oauth token found for github.com account missing-acct" >&2; exit 1; }
+  printf '%s%s\n' "$MADE_UP" "${4-}"
+  exit 0
+fi
 [ -e "$D/slow" ] && sleep "$(cat "$D/slow")"
 [ -e "$D/fail" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+[ -e "$D/leak" ] && { echo "HTTP 401: Bad credentials for $tok" >&2; exit 1; }
 case "$1 ${2-}" in
   "run view")
     [ -f "$D/run-$3.json" ] || { echo "could not find any workflow run with ID $3" >&2; exit 1; }
@@ -49,6 +58,7 @@ case "$1 ${2-}" in
   "api "*)
     case " $* " in *" -X "*|*" --method"*|*" -f "*|*" -F "*|*" --field"*|*" --raw-field"*|*" --input"*) echo "$*" >> "$D/writes"; exit 99 ;; esac
     id="${2##*/}"
+    case "$id" in "runs?check_suite_id="*) id="${id#*=}"; [ -f "$D/suite-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }; cat "$D/suite-$id"; exit 0 ;; esac
     [ -f "$D/job-$id" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
     cat "$D/job-$id" ;;
   *) echo "unexpected gh call: $*" >&2; exit 98 ;;
@@ -79,7 +89,11 @@ scenario(){
   rm -rf "$FX"; mkdir -p "$FX"; : > "$FX/calls"
   run_json 100 40 111 "Deploy production" main completed failure > "$FX/run-100.json"
   printf '100\n' > "$FX/job-700"
+  printf '100\n' > "$FX/suite-900"
   case "$1" in
+    shell-branch)
+      run_json 100 40 111 "Deploy production" 'feat/a;b$c' completed failure > "$FX/run-100.json"
+      list_json 42:completed:success 40:completed:failure > "$FX/list-111-feat_a;b\$c.json" ;;
     success)     list_json 42:completed:success 41:completed:failure 40:completed:failure > "$FX/list-111-main.json" ;;
     in-progress) list_json 41:in_progress: 40:completed:failure > "$FX/list-111-main.json" ;;
     queued)      list_json 41:queued: 40:completed:failure > "$FX/list-111-main.json" ;;
@@ -125,7 +139,13 @@ payload_for(){
 }
 run_hook(){
   payload_for "$1" "${2:-$REPO}" > "$WORK/in.json"
-  OUT="$(cd "$REPO" && env -u GH_REPO -u GH_HOST PATH="$BIN:$PATH" FAKE_GH_DIR="$FX" HOOK_TIME_OFF=1 SUPERSEDED_RERUN_SECONDS="${SECONDS_GIVEN:-}" bash "$HOOK" < "$WORK/in.json" 2>&1)"; RC=$?
+  OUT="$(cd "$REPO" && env -u GH_REPO -u GH_HOST -u GH_TOKEN -u GITHUB_TOKEN HOME="$WORK/home" TMPDIR="$WORK/tmp" PATH="$BIN:$PATH" FAKE_GH_DIR="$FX" HOOK_TIME_OFF=1 SUPERSEDED_RERUN_SECONDS="${SECONDS_GIVEN:-}" bash "$HOOK" < "$WORK/in.json" 2>&1)"; RC=$?
+}
+no_value(){
+  case "$OUT" in *SECRETVALUE*) bad "$1: the token's value is in what the gate said: ${OUT:0:400}"; return ;; esac
+  local held
+  held="$(grep -rl SECRETVALUE "$WORK" 2>/dev/null | grep -v -x -F "$WORK/in.json")"
+  if [ -z "$held" ]; then ok; else bad "$1: the token's value was written to: $held"; fi
 }
 no_write(){ [ ! -e "$FX/writes" ] || bad "$1: the gate itself ran a gh call that writes: $(head -3 "$FX/writes")"; }
 refused(){
@@ -227,7 +247,62 @@ for want in refuse pass; do
   each "gh api rerun, method implied by a field" "gh api repos/o/r/actions/runs/100/rerun -f enable_debug_logging=true"
   each "gh api a job's rerun" "gh api -X POST /repos/o/r/actions/jobs/700/rerun" "repos/o/r/actions/jobs/700"
   each "gh api a full address" "gh api -X POST https://api.github.com/repos/o/r/actions/runs/100/rerun" "run view 100 -R github.com/o/r"
+  each "FINDING 2 gh api -iX POST" "gh api -iX POST repos/o/r/actions/runs/100/rerun" "run view 100 -R o/r"
+  each "FINDING 2 gh api -iXPOST" "gh api -iXPOST repos/o/r/actions/runs/100/rerun" "run view 100 -R o/r"
+  each "FINDING 2 gh api -iX=post -fa=b" "gh api -iX=post -fa=b repos/o/r/actions/runs/100/rerun"
+  each "FINDING 3 the method in front of api" "gh -X POST api repos/o/r/actions/runs/100/rerun" "run view 100 -R o/r"
+  each "FINDING 4 -Ro/r" "gh run rerun 100 -Ro/r" "run view 100 -R o/r"
+  each "FINDING 4 -j700" "gh run rerun -j700" "actions/jobs/700"
+  each "FINDING 4 -dj700" "gh run rerun -dj700" "actions/jobs/700"
+  each "FINDING 4 -dR o/r" "gh run rerun -dR o/r 100" "run view 100 -R o/r"
+  each "the run behind --" "gh run rerun --failed -- 100"
+  each "FINDING 1 an account named on the command" 'GH_TOKEN=$(gh auth token -u other-acct) gh run rerun 100' "TOKEN=other-acct"
+  asked "FINDING 1 the account's token is asked for" "auth token -u other-acct"
+  each "FINDING 1 an account named in GITHUB_TOKEN" 'GITHUB_TOKEN=$(gh auth token -u other-acct) gh run rerun 100 --failed' "TOKEN=other-acct"
+  each "FINDING 1 an account by env" 'env GH_TOKEN=$(gh auth token -u other-acct) gh run rerun --job 700' "TOKEN=other-acct"
+  each "FINDING 1 a token written out" 'GH_TOKEN=SECRETVALUE-lit gh run rerun 100' "TOKEN=lit"
+  no_value "FINDING 1 a token written out ($want)"
+  each "TRIED a check suite asked for again" "gh api -X POST repos/o/r/check-suites/900/rerequest" "check_suite_id=900"
+  each "TRIED a check run asked for again" "gh api -X POST repos/o/r/check-runs/700/rerequest" "actions/jobs/700"
 done
+
+echo "the fresh deploy the refusal names runs as printed: the same repository, account and folder, the branch quoted"
+scenario success
+refused "FINDING 5 the fresh deploy, plain" "gh run rerun 100" ": gh workflow run 111 --ref main, or"
+refused "FINDING 5 the fresh deploy, -R" "gh run rerun 100 -R o/r" ": gh workflow run 111 --ref main -R o/r, or"
+refused "FINDING 5 the fresh deploy, GH_REPO" "GH_REPO=o/r gh run rerun 100" ": GH_REPO=o/r gh workflow run 111 --ref main, or"
+refused "FINDING 5 the fresh deploy, GH_REPO exported" "export GH_REPO=o/r; gh run rerun 100" ": GH_REPO=o/r gh workflow run 111 --ref main, or"
+refused "FINDING 5 the fresh deploy, GH_HOST" "GH_HOST=gh.example GH_REPO=o/r gh run rerun 100" ": GH_HOST=gh.example GH_REPO=o/r gh workflow run 111 --ref main, or"
+refused "FINDING 5 the fresh deploy, a cd in front" "cd $OTHER && gh run rerun 100" ": cd $OTHER && gh workflow run 111 --ref main, or"
+refused "FINDING 5 the fresh deploy, an account" 'GH_TOKEN=$(gh auth token -u other-acct) gh run rerun 100' ': GH_TOKEN=$(gh auth token -u other-acct) gh workflow run 111 --ref main, or'
+no_value "FINDING 5 the fresh deploy, an account"
+refused "FINDING 5 the fresh deploy, a token written out" 'GH_TOKEN=SECRETVALUE-lit gh run rerun 100' ": gh workflow run 111 --ref main, or" "with the same GH_TOKEN"
+no_value "FINDING 5 the fresh deploy, a token written out"
+scenario shell-branch
+refused "FINDING 5 the fresh deploy, a branch holding shell characters" "gh run rerun 100" ": gh workflow run 111 --ref 'feat/a;b\$c', or"
+
+echo "an account or a token the gate cannot read is refused by name, and no token's value is ever said or written"
+scenario newest
+refused "FINDING 1 a token in a variable" 'GH_TOKEN=$TOK gh run rerun 100' "GH_TOKEN" "cannot be read before the command runs"
+never_asked "FINDING 1 a token in a variable"
+refused "FINDING 1 a token from another command" 'GITHUB_TOKEN=$(cat ~/.tok) gh run rerun 100' "GITHUB_TOKEN" "cannot be read before the command runs"
+refused "FINDING 1 an account exported earlier, which the reader gives in another shape" 'export GH_TOKEN=$(gh auth token -u other-acct); gh run rerun 100' "GH_TOKEN" "cannot be read before the command runs"
+refused "FINDING 1 a token added to" 'GH_TOKEN+=x gh run rerun 100' "GH_TOKEN" "cannot be read before the command runs"
+refused "FINDING 1 a repository added to" 'GH_REPO+=x gh run rerun 100' "GH_REPO" "cannot be read before the command runs"
+never_asked "FINDING 1 forms that cannot be read"
+refused "FINDING 1 an account with no token on this Mac" 'GH_TOKEN=$(gh auth token -u missing-acct) gh run rerun 100' "missing-acct" "GitHub could not be read" "no token"
+scenario success
+: > "$FX/leak"
+refused "FINDING 1 gh repeating the account's token in its error" 'GH_TOKEN=$(gh auth token -u other-acct) gh run rerun 100' "GitHub could not be read" "Bad credentials"
+no_value "FINDING 1 gh repeating the account's token in its error"
+refused "FINDING 1 gh repeating a written token in its error" 'GH_TOKEN=SECRETVALUE-lit gh run rerun 100' "GitHub could not be read" "Bad credentials"
+no_value "FINDING 1 gh repeating a written token in its error"
+scenario newest
+refused "TRIED GH_REPO set on a line of its own" "GH_REPO=o/r; export GH_REPO; gh run rerun 100" "GH_REPO" "line of its own"
+refused "TRIED GH_REPO exported with no value" "export GH_REPO; gh run rerun 100" "GH_REPO" "line of its own"
+refused "TRIED a token set on a line of its own" 'GH_TOKEN=SECRETVALUE-lit; gh run rerun 100' "GH_TOKEN" "line of its own"
+no_value "TRIED a token set on a line of its own"
+never_asked "TRIED settings on a line of their own"
 
 echo "a form the gate cannot settle is refused in words that say so"
 scenario newest
@@ -252,6 +327,7 @@ passed "gh run view" "gh run view 100 --log-failed"
 passed "gh run list" "gh run list --workflow deploy.yml --limit 5"
 passed "gh run watch" "gh run watch 100"
 passed "a fresh deploy" "gh workflow run deploy.yml --ref main"
+passed "a read of a check suite" "gh api repos/o/r/check-suites/900/rerequest"
 never_asked "reads and a fresh deploy"
 
 echo "a mention passes without asking GitHub"

@@ -10121,8 +10121,8 @@ claude-config, one list of the pull requests based on it
 
 2026-12-28: a median of 0.004 seconds a call on `ls -la` and 0.012 on `git push -u origin
 feature/x`, 20 runs one after another on the personal MacBook at a load average of 17 to 20, timed
-from outside, since a command that holds no `rerun`, no pair of braces and no word cut by quoting
-leaves before python starts; 0.100 on `grep -n rerun notes.txt` and 0.122 on `echo gh run rerun
+from outside, since a command that holds no `rerun` or `rerequest`, no pair of braces and no word
+cut by quoting leaves before python starts; 0.100 on `grep -n rerun notes.txt` and 0.122 on `echo gh run rerun
 100`, which the judge reads twice and passes without asking GitHub. A real rerun adds GitHub's own
 answers, two reads for a run and three for a job, and was not timed through the real gh
 
@@ -14043,7 +14043,12 @@ repositories: it asks GitHub about the run the command names.
   id>`, whose run GitHub is asked to name; `-R`, `--repo` and `GH_REPO`, written on the command, by
   `env` or exported earlier in the call; a `cd` in front, since gh finds the repository from the
   folder; and `gh api` with a POST (written, or implied by a field) to
-  `.../actions/runs/<id>/rerun`, `.../rerun-failed-jobs` or `.../actions/jobs/<id>/rerun`. The
+  `.../actions/runs/<id>/rerun`, `.../rerun-failed-jobs` or `.../actions/jobs/<id>/rerun`, and to
+  `.../check-runs/<id>/rerequest` and `.../check-suites/<id>/rerequest`, which rerun the same jobs
+  by another address (a job's check run carries the job's id, and GitHub names a check suite's
+  run; both read on this repository on 2026-12-28). Flags are read as gh reads them: a value glued
+  to its short flag (`-Ro/r`, `-j700`, `-XPOST`), a cluster of short flags letter by letter (`-iX
+  POST`), a flag written in front of the subcommand (`gh -X POST api ...`) and a run behind `--`. The
   command is read word by word through `lib/shell-words.py`, twice, as `check-command-rules.sh`
   reads its own, so a mention (an echo, a grep pattern, a commit message, a heredoc no shell
   reads) passes, and so does a read of the same address, `--help`, `gh run view` and `gh workflow
@@ -14061,11 +14066,25 @@ repositories: it asks GitHub about the run the command names.
 - **What it asks GitHub.** Only reads, and only for a real rerun: `gh run view` for the run, then
   `gh run list` for the newest 100 runs of that workflow on that branch, and where all 100 are
   newer and none has succeeded or is in progress, one more list for the newest success. A job is
-  one more read, of the job. They run in the folder, and with the `GH_REPO` and `GH_HOST`, the
-  command itself would run with, as the account gh is using in the session.
+  one more read, of the job, and a check suite one more, of its runs. They run in the folder, and
+  with the `GH_REPO` and `GH_HOST`, the command itself would run with, and as the account it would
+  run as: `GH_TOKEN=$(gh auth token -u <account>)` on the command (or `GITHUB_TOKEN`, which gh
+  reads second) is read as `stacked-branch-delete-gate.sh` reads it, by the one account form
+  `lib/shell-words.py` holds, and that account's token is fetched for the reads; a token written
+  out is handed to them as it is; with neither, they run as the account gh is using in the
+  session. A token's value is never said: it is taken out of anything gh prints before a refusal
+  quotes it, the fresh deploy a refusal names carries the account form and never a written token,
+  and the gate writes no file.
+- **The fresh deploy it names** is written to run as printed: `gh workflow run <workflow id> --ref
+  <branch>` with the branch quoted for the shell, and the same `-R`, `GH_REPO`, `GH_HOST`, account
+  form and `cd` the rerun was written with.
 - **When it cannot tell.** A rerun that names no run (gh would ask at its own prompt), or gives its
   run, job, repository or method as a variable or a substitution, is refused in words that say
-  which. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
+  which. So is one whose `GH_TOKEN` is written any other way than the account form or a plain
+  value (an account exported earlier in the call among them, which the reader gives in another
+  shape), one that adds to a setting with `+=`, and one that comes after `GH_REPO`, `GH_HOST` or a
+  token is set on a line of its own or exported with no value, since whether gh is given it cannot
+  be told; each names the setting and never its value. When GitHub cannot be read (gh fails, is missing, answers with something that is no run,
   or does not answer within 20 seconds in all, inside the hook's limit of 30), the rerun is
   refused, saying it was not judged, never let through unchecked. That holds for a run that is no
   deploy too, since which workflow a run belongs to is itself GitHub's to say. With python3, the

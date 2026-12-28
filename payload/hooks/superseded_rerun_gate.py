@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -24,16 +25,21 @@ RERUN_ALONE = {"--failed", "-d", "--debug"}
 HELP = {"--help", "-h"}
 API_VALUED = {
     "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field", "--input", "-q", "--jq",
-    "-t", "--template", "--hostname", "--cache", "-p", "--preview",
+    "-t", "--template", "--hostname", "--cache", "-p", "--preview", "-R", "--repo",
 }
 API_METHOD = {"-X", "--method"}
 API_BODY = {"-f", "--raw-field", "-F", "--field", "--input"}
 RUN_PATH = re.compile(r"(?:^|/)actions/runs/([^/?#]+)/(?:rerun|rerun-failed-jobs)/?(?:[?#].*)?\Z")
-JOB_PATH = re.compile(r"(?:^|/)actions/jobs/([^/?#]+)/rerun/?(?:[?#].*)?\Z")
-REPO_PATH = re.compile(r"(?:^|/)repos/([^/]+)/([^/]+)/actions/")
+JOB_PATH = re.compile(r"(?:^|/)(?:actions/jobs/([^/?#]+)/rerun|check-runs/([^/?#]+)/rerequest)/?(?:[?#].*)?\Z")
+SUITE_PATH = re.compile(r"(?:^|/)check-suites/([^/?#]+)/rerequest/?(?:[?#].*)?\Z")
+REPO_PATH = re.compile(r"(?:^|/)repos/([^/]+)/([^/]+)/(?:actions|check-runs|check-suites)/")
 ADDRESS = re.compile(r"https?://([^/]+)/", re.I)
 FILLED = re.compile(r"(?:\{[a-z]+\}|:[a-z]+)\Z")
-SETTINGS = ("GH_REPO", "GH_HOST")
+PLACES = ("GH_HOST", "GH_REPO")
+TOKENS = ("GH_TOKEN", "GITHUB_TOKEN")
+WATCHED = PLACES + TOKENS
+ACCOUNT_OPENS = "$(gh auth token -u "
+HIDDEN = "<token>"
 
 sw = None
 _door = []
@@ -89,16 +95,24 @@ def unknown(word, what):
 
 
 class Rerun:
-    def __init__(self, folder, env):
+    def __init__(self, folder, moved):
         self.folder = folder
-        self.env = env
+        self.moved = moved
+        self.env = {}
         self.repo = None
+        self.account = None
+        self.token = None
         self.runs = []
         self.jobs = []
+        self.suites = []
 
     def said(self):
-        parts = ["run %s" % r for r in self.runs] + ["job %s" % j for j in self.jobs]
+        parts = (["run %s" % r for r in self.runs] + ["job %s" % j for j in self.jobs]
+                 + ["check suite %s" % s for s in self.suites])
         return " and ".join(parts)
+
+    def key(self):
+        return (self.folder, tuple(sorted(self.env.items())), self.account, self.token)
 
 
 def _number(word, what):
@@ -116,33 +130,56 @@ def _repo(word):
     return word
 
 
-def run_rerun(words, rerun):
-    k, n = 0, len(words)
+def _flags(words, valued, alone=None):
+    k, n, plain = 0, len(words), False
     while k < n:
         word = words[k]
         k += 1
-        if word in HELP:
-            return None
-        name, glued, value = word.partition("=")
-        kind = RERUN_VALUED.get(name) if word.startswith("-") else None
-        if kind:
-            if not glued:
-                if k >= n:
-                    raise Unsettled("ends at %s with no value after it. Write the value" % word)
-                value = words[k]
-                k += 1
-            if kind == "repo":
-                rerun.repo = _repo(value)
-            else:
-                rerun.jobs.append(_number(value, "the job's id"))
-        elif word in RERUN_ALONE:
+        if plain or not word.startswith("-") or word == "-":
+            yield None, word
             continue
-        elif word.startswith("-") and len(word) > 1:
+        if word == "--":
+            plain = True
+            continue
+        if word.startswith("--"):
+            name, glued, value = word.partition("=")
+            names = [(name, value if glued else None, bool(glued))]
+        else:
+            names, letters = [], word[1:]
+            for at, letter in enumerate(letters):
+                rest = letters[at + 1:]
+                if "-" + letter in valued:
+                    names.append(("-" + letter, rest[1:] if rest.startswith("=") else rest, bool(rest)))
+                    break
+                names.append(("-" + letter, None, False))
+        for name, value, glued in names:
+            if name in valued:
+                if not glued:
+                    if k >= n:
+                        raise Unsettled("ends at %s with no value after it. Write the value" % name)
+                    value = words[k]
+                    k += 1
+                yield name, value
+            elif alone is None or name in alone or name in HELP:
+                yield name, ""
+            else:
+                yield name, None
+
+
+def run_rerun(words, rerun):
+    for flag, value in _flags(words, RERUN_VALUED, RERUN_ALONE):
+        if flag is None:
+            rerun.runs.append(_number(value, "the run's id"))
+        elif flag in HELP:
+            return None
+        elif value is None:
             raise Unsettled("is written with %s, which this gate does not know of gh run rerun, so which run it "
                             "reruns cannot be told. Write it as gh run rerun <run id>, with --failed, --job <job "
-                            "id> or --repo <owner>/<repo> where they are meant" % shown(word))
-        else:
-            rerun.runs.append(_number(word, "the run's id"))
+                            "id> or --repo <owner>/<repo> where they are meant" % shown(flag))
+        elif RERUN_VALUED.get(flag) == "repo":
+            rerun.repo = _repo(value)
+        elif RERUN_VALUED.get(flag) == "job":
+            rerun.jobs.append(_number(value, "the job's id"))
     if not rerun.runs and not rerun.jobs:
         raise Unsettled("names no run and no job, so gh would ask which run at its own prompt, and which run it "
                         "reruns cannot be told before it runs. Write the run's id: gh run rerun <run id>")
@@ -151,31 +188,19 @@ def run_rerun(words, rerun):
 
 def api_rerun(words, rerun):
     method, body, endpoint, host = None, False, None, None
-    k, n = 0, len(words)
-    while k < n:
-        word = words[k]
-        k += 1
-        if word.startswith("-") and len(word) > 1:
-            name, glued, value = word.partition("=")
-            if name in API_VALUED or (len(word) > 2 and not word.startswith("--") and word[:2] in API_VALUED):
-                if name not in API_VALUED:
-                    name, value, glued = word[:2], word[2:], "="
-                if not glued:
-                    value = words[k] if k < n else ""
-                    k += 1
-                if name in API_METHOD:
-                    method = value
-                elif name in API_BODY:
-                    body = True
-                elif name == "--hostname":
-                    host = value
-            continue
-        if endpoint is None:
-            endpoint = word
+    for flag, value in _flags(words, API_VALUED):
+        if flag is None:
+            endpoint = value if endpoint is None else endpoint
+        elif flag in API_METHOD:
+            method = value
+        elif flag in API_BODY:
+            body = True
+        elif flag == "--hostname":
+            host = value
     if endpoint is None:
         return None
-    run, job = RUN_PATH.search(endpoint), JOB_PATH.search(endpoint)
-    if not run and not job:
+    run, job, suite = RUN_PATH.search(endpoint), JOB_PATH.search(endpoint), SUITE_PATH.search(endpoint)
+    if not run and not job and not suite:
         return None
     if method is None:
         method = "POST" if body else "GET"
@@ -185,8 +210,10 @@ def api_rerun(words, rerun):
         return None
     if run:
         rerun.runs.append(_number(run.group(1), "the run's id"))
+    elif job:
+        rerun.jobs.append(_number(job.group(1) or job.group(2), "the job's id"))
     else:
-        rerun.jobs.append(_number(job.group(1), "the job's id"))
+        rerun.suites.append(_number(suite.group(1), "the check suite's id"))
     place = REPO_PATH.search(endpoint)
     at = ADDRESS.match(endpoint)
     if at:
@@ -194,58 +221,92 @@ def api_rerun(words, rerun):
         host = "github.com" if host.lower() == "api.github.com" else host
     if host is not None and made_as_it_runs(host):
         unknown(host, "the host")
-    if place:
-        owner, name = place.group(1), place.group(2)
-        if FILLED.match(owner) and FILLED.match(name):
-            if host:
-                rerun.env["GH_HOST"] = host
-        elif made_as_it_runs(owner) or made_as_it_runs(name):
-            unknown(owner + "/" + name, "the repository")
-        else:
-            rerun.repo = (host + "/" if host else "") + owner + "/" + name
-    else:
+    if not place:
         raise Unsettled("posts to %s, which names a rerun and no repository this gate can read. Write the "
                         "address as repos/<owner>/<repo>/actions/runs/<run id>/rerun" % shown(endpoint))
+    owner, name = place.group(1), place.group(2)
+    if FILLED.match(owner) and FILLED.match(name):
+        if host:
+            rerun.env["GH_HOST"] = host
+    elif made_as_it_runs(owner) or made_as_it_runs(name):
+        unknown(owner + "/" + name, "the repository")
+    else:
+        rerun.repo = (host + "/" if host else "") + owner + "/" + name
     return rerun
 
 
-def _settings(pairs, into):
-    for pair in pairs:
-        name, eq, value = pair.partition("=")
-        if eq and name in SETTINGS:
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            into[name] = value
+def _watched(pair):
+    name, eq, value = pair.partition("=")
+    added = name.endswith("+")
+    name = name[:-1] if added else name
+    return (name, bool(eq), added, value) if name in WATCHED else None
+
+
+def _given(rerun, given):
+    for name in PLACES:
+        if name in given:
+            if made_as_it_runs(given[name]):
+                unknown(given[name], name)
+            rerun.env.setdefault(name, given[name])
+    name = next((t for t in TOKENS if given.get(t)), None)
+    if name is None or (name == "GITHUB_TOKEN" and os.environ.get("GH_TOKEN")):
+        return
+    value = given[name]
+    written = "GH_TOKEN=" + value + " "
+    form = sw.DATA_TOKEN_PREFIX.match(written)
+    if form and form.end() == len(written) and value.startswith(ACCOUNT_OPENS):
+        rerun.account = value[len(ACCOUNT_OPENS):-1]
+    elif "$" in value or "`" in value:
+        raise Unsettled("sets %s in a form whose value cannot be read before the command runs, so which GitHub "
+                        "account the rerun runs as cannot be told. The one form read is %s=$(gh auth token -u "
+                        "<account>): write that, or leave it out to run as the session's own account"
+                        % (name, name))
+    else:
+        rerun.token = value
 
 
 def reruns(command, cwd):
-    exported, found = {}, []
+    exported, loose, found = {}, set(), []
     for folder, text, _wrapper, _why, _depth in sw.every_command(command, cwd):
         rest, settings = sw.command_rest(text)
         words = sw.tool_words(rest)
+        pairs = [got for got in map(_watched, settings.split("\n")) if got]
         if not words:
+            loose.update(name for name, _eq, _added, _value in pairs)
             continue
         if words[0] == "export" or (words[0] in ("typeset", "declare") and "-x" in words):
-            _settings(words[1:], exported)
+            for name, eq, added, value in filter(None, map(_watched, words[1:])):
+                if eq and not added:
+                    exported[name] = value
+                    loose.discard(name)
+                else:
+                    loose.add(name)
             continue
         got = sw.gh_command(words)
         if not got:
             continue
         sub, act, front, after = got
-        env = dict(exported)
-        _settings(settings.split("\n"), env)
-        rerun = Rerun(folder, env)
+        rerun = Rerun(folder, bool(folder) and bool(cwd) and folder != cwd)
         if sub == "run" and act == "rerun":
             rerun = run_rerun(front + after, rerun)
         elif sub == "api":
-            rerun = api_rerun(after, rerun)
+            rerun = api_rerun(front + after, rerun)
         else:
             continue
         if rerun is None:
             continue
-        for name, value in rerun.env.items():
-            if made_as_it_runs(value):
-                unknown(value, name)
+        given = dict(exported)
+        for name, _eq, added, value in pairs:
+            if added:
+                raise Unsettled("adds to %s with +=, so its value cannot be read before the command runs. Write "
+                                "the whole value on the rerun" % name)
+            given[name] = value
+        left = sorted(loose - {name for name, _eq, _added, _value in pairs})
+        if left:
+            raise Unsettled("comes after %s is set on a line of its own, or exported with no value, so whether "
+                            "gh is given it, and with what value, cannot be told from the command. Write it on "
+                            "the rerun itself, as %s=<value> gh run rerun <run id>" % (left[0], left[0]))
+        _given(rerun, given)
         found.append(rerun)
     return found
 
@@ -255,22 +316,46 @@ class GitHub:
         self.until = time.monotonic() + seconds
         self.limit = "%d second%s" % (seconds, "" if seconds == 1 else "s")
         self.answers = {}
+        self.tokens = {}
 
     def ask(self, rerun, args):
-        key = (tuple(args), rerun.folder, tuple(sorted(rerun.env.items())))
+        key = (tuple(args), rerun.key())
         if key not in self.answers:
             self.answers[key] = self._ask(rerun, args)
         return self.answers[key]
 
+    def _token(self, account):
+        if account not in self.tokens:
+            code, out, _err = self._run(["gh", "auth", "token", "-u", account], dict(os.environ), None)
+            token = out.strip()
+            if code != 0 or not token:
+                raise Unread("no token for the GitHub account %s could be read on this Mac (gh auth token -u %s "
+                             "failed), so GitHub cannot be asked as the account the rerun runs as"
+                             % (account, account))
+            self.tokens[account] = token
+        return self.tokens[account]
+
     def _ask(self, rerun, args):
-        left = self.until - time.monotonic()
-        if left <= 0:
-            raise Unread("GitHub did not answer within %s, the time this gate gives it" % self.limit)
         env = dict(os.environ)
         env.update(rerun.env)
+        secret = self._token(rerun.account) if rerun.account else rerun.token
+        if secret:
+            env["GH_TOKEN"] = secret
+        folder = rerun.folder if rerun.folder and os.path.isdir(rerun.folder) else None
+        code, out, err = self._run(args, env, folder)
+        if secret:
+            out, err = out.replace(secret, HIDDEN), err.replace(secret, HIDDEN)
+        if code != 0:
+            raise Unread("%s failed, exit %d, saying: %s" % (shown(" ".join(args[:4])), code, shown(err or out)))
+        return out
+
+    def _run(self, args, env, folder):
+        left = self.until - time.monotonic()
+        asked = shown(" ".join(args[:4]))
+        if left <= 0:
+            raise Unread("GitHub did not answer within %s, the time this gate gives it" % self.limit)
         env["GH_PROMPT_DISABLED"] = "1"
         env["NO_COLOR"] = "1"
-        folder = rerun.folder if rerun.folder and os.path.isdir(rerun.folder) else None
         try:
             child = subprocess.Popen(args, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -285,27 +370,34 @@ class GitHub:
                 pass
             child.communicate()
             raise Unread("GitHub did not answer within %s, the time this gate gives it (it was asked %s)"
-                         % (self.limit, shown(" ".join(args[:4])))) from None
-        if child.returncode != 0:
-            said = (err or out).decode("utf-8", "replace")
-            raise Unread("%s failed, exit %d, saying: %s" % (shown(" ".join(args[:4])), child.returncode, shown(said)))
-        return out.decode("utf-8", "replace")
+                         % (self.limit, asked)) from None
+        return child.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
 def _repo_words(rerun):
     return ["-R", rerun.repo] if rerun.repo else []
 
 
-def _job_run(github, rerun, job):
+def _api_place(rerun, rest):
     if rerun.repo:
         parts = rerun.repo.split("/")
         host = ["--hostname", parts[0]] if len(parts) == 3 else []
-        path = "repos/%s/%s/actions/jobs/%s" % (parts[-2], parts[-1], job)
-    else:
-        host, path = [], "repos/{owner}/{repo}/actions/jobs/%s" % job
-    said = github.ask(rerun, ["gh", "api", path] + host + ["--jq", ".run_id"]).strip()
+        return ["gh", "api", "repos/%s/%s/%s" % (parts[-2], parts[-1], rest)] + host
+    return ["gh", "api", "repos/{owner}/{repo}/" + rest]
+
+
+def _job_run(github, rerun, job):
+    said = github.ask(rerun, _api_place(rerun, "actions/jobs/%s" % job) + ["--jq", ".run_id"]).strip()
     if not said.isdigit():
         raise Unread("GitHub named no run for job %s (it said: %s)" % (job, shown(said)))
+    return said
+
+
+def _suite_runs(github, rerun, suite):
+    said = github.ask(rerun, _api_place(rerun, "actions/runs?check_suite_id=%s" % suite)
+                      + ["--jq", ".workflow_runs[].id"]).split()
+    if not said or not all(word.isdigit() for word in said):
+        raise Unread("GitHub named no run for check suite %s (it said: %s)" % (suite, shown(" ".join(said))))
     return said
 
 
@@ -330,6 +422,17 @@ def _newer(rows, number, what):
         if row["number"] > number:
             newer.append(row)
     return sorted(newer, key=lambda row: -row["number"])
+
+
+def fresh_deploy(rerun, workflow, branch):
+    parts = [name + "=" + shlex.quote(rerun.env[name]) for name in PLACES if name in rerun.env]
+    if rerun.account:
+        parts.append("GH_TOKEN=%s%s)" % (ACCOUNT_OPENS, rerun.account))
+    parts.append("gh workflow run %d --ref %s" % (workflow, shlex.quote(branch)))
+    if rerun.repo:
+        parts.append("-R " + shlex.quote(rerun.repo))
+    command = " ".join(parts)
+    return "cd %s && %s" % (shlex.quote(rerun.folder), command) if rerun.moved else command
 
 
 def superseded(github, rerun, run):
@@ -357,7 +460,6 @@ def superseded(github, rerun, run):
         return None
     sha = view.get("headSha") if isinstance(view.get("headSha"), str) else ""
     commit = " (%s)" % sha[:8] if sha else ""
-    fresh = "gh workflow run %s --ref %s%s" % (workflow, branch, " -R " + rerun.repo if rerun.repo else "")
     where = " (%s)" % winner["url"] if isinstance(winner.get("url"), str) and winner["url"] else ""
     if winner.get("status") == "completed":
         state = "has succeeded"
@@ -367,12 +469,13 @@ def superseded(github, rerun, run):
         state = "is in progress (GitHub says %s)" % shown(winner.get("status"))
         harm = "landing after it, it would undo it just the same"
         fix = "Let number %d finish, or start a fresh deploy on %s instead" % (winner["number"], branch)
+    same = " Run it with the same GH_TOKEN the rerun was written with." if rerun.token else ""
     return ("this reruns run %s of the deploy workflow \"%s\" on %s, which is that workflow's run number %d, and a "
             "newer run of it on %s, number %d%s, %s. A rerun deploys the old run's own commit%s, not the "
-            "branch's newest, so %s. %s: %s, or the way that repository starts its deploys. A workflow counts "
+            "branch's newest, so %s. %s: %s, or the way that repository starts its deploys.%s A workflow counts "
             "as a deploy when its name holds \"deploy\" %s"
             % (run, shown(name), branch, number, branch, winner["number"], where, state, commit, harm, fix,
-               fresh, ISSUE))
+               fresh_deploy(rerun, workflow, branch), same, ISSUE))
 
 
 def _seconds():
@@ -386,6 +489,8 @@ def _judge(github, found):
     for rerun in found:
         try:
             runs = list(rerun.runs) + [_job_run(github, rerun, job) for job in rerun.jobs]
+            for suite in rerun.suites:
+                runs += _suite_runs(github, rerun, suite)
             for run in runs:
                 refusal = superseded(github, rerun, run)
                 if refusal:
@@ -406,7 +511,6 @@ def verdict(command, cwd=""):
     if why:
         return "unread", why
     cwd = cwd if isinstance(cwd, str) else ""
-
     github = GitHub(_seconds())
 
     def read():

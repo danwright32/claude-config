@@ -8,13 +8,13 @@ payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 
 # shellcheck source=lib/brace-pair.sh
 { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
-case "$payload" in *rerun*) ;; *) bp_holds_pair "$payload" || exit 0 ;; esac
+case "$payload" in *rerun*|*rerequest*) ;; *) bp_holds_pair "$payload" || exit 0 ;; esac
 
 ISSUE="(claude-config#5210)"
 WORD='(^|[^A-Za-z0-9_.~-]|\\[nt])'
 WORD_END='([^A-Za-z0-9_./~-]|$)'
 NAMES_GH="${WORD}gh${WORD_END}"
-NAMES_RERUN='rerun'
+NAMES_RERUN='rerun|rerequest'
 
 not_judged() {
   local text="$payload"
