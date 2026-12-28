@@ -488,7 +488,8 @@ give it. It makes the page one self contained document, every stylesheet the pag
 font and image inlined and every script taken out, and names anything it could not inline in its first
 comment. That includes a style rule the browser reads back with empty values and whose source it could
 not read or match, which is drawn without those values, often a border (claude-config#5754), and the
-shadow root of any element that has one, which is not copied. The comment also names each stylesheet
+open shadow root of any element that has one, which is not copied. A closed shadow root is not copied
+either and cannot be detected, so the comment never names one. The comment also names each stylesheet
 left out because the page has it switched off, and says when an element's own `style` holds values as
 the page drew them, which do not follow a theme (claude-config#5874).
 

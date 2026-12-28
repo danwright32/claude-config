@@ -150,7 +150,15 @@ async (options) => {
   const missing = [];
   const leftOut = [];
   const reasonOf = (e) => String(e && e.message ? e.message : e);
-  const toData = async (url) => {
+  const once = (work) => {
+    const done = new Map();
+    return (href) => {
+      if (!done.has(href)) done.set(href, work(href));
+      return done.get(href);
+    };
+  };
+  const readText = once(async (href) => (await read(href)).text());
+  const toData = once(async (url) => {
     try {
       const res = await read(url);
       const blob = await res.blob();
@@ -164,7 +172,7 @@ async (options) => {
       missing.push(url + " (" + reasonOf(e) + ")");
       return null;
     }
-  };
+  });
   const inlineUrls = async (css, base) => {
     const found = [...css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g)];
     let out = css;
@@ -225,7 +233,7 @@ async (options) => {
     base: sheet.href || location.href,
     name: nameOf(sheet),
     source: async () => {
-      if (sheet.href) return (await read(sheet.href)).text();
+      if (sheet.href) return readText(sheet.href);
       if (sheet.ownerNode) return sheet.ownerNode.textContent;
       throw new Error("a script wrote it");
     },
@@ -292,7 +300,7 @@ async (options) => {
     return out.join("\n");
   };
   const rulesFromSource = async (href) => {
-    const source = (await (await read(href)).text()).replace(COMMENTS, (all, token) => token || "/**/");
+    const source = (await readText(href)).replace(COMMENTS, (all, token) => token || "/**/");
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(source);
     for (const { before } of cutAt(source, ";")) {
@@ -324,14 +332,14 @@ async (options) => {
   const titledOff = (sheet) => {
     const links = sheet.ownerNode && sheet.ownerNode.relList;
     if (!sheet.title && !(links && links.contains("alternate"))) return "";
-    if (!matchMedia(sheet.media.mediaText || "all").matches) {
-      return "its media does not match this window, so whether its title is the one in use cannot be told";
-    }
+    const media = sheet.media.mediaText;
     const at = sheet.insertRule("*|*:root { --capture-chrome-on: 1 !important; }", sheet.cssRules.length);
     try {
+      if (media) sheet.media.mediaText = "all";
       const on = getComputedStyle(document.documentElement).getPropertyValue("--capture-chrome-on").trim() === "1";
       return on ? "" : "an alternate or titled stylesheet the page does not have in use";
     } finally {
+      if (media) sheet.media.mediaText = media;
       sheet.deleteRule(at);
     }
   };
@@ -358,7 +366,7 @@ async (options) => {
     if (host.shadowRoot) shadowed.set(host.localName, (shadowed.get(host.localName) || 0) + 1);
   }
   for (const [host, count] of shadowed) {
-    missing.push("the shadow root of " + (count === 1 ? "a <" : "each of " + count + " <") + host + "> (its markup and its stylesheets)");
+    missing.push("the open shadow root of " + (count === 1 ? "a <" : "each of " + count + " <") + host + "> (its markup and its stylesheets)");
   }
   const root = document.documentElement.cloneNode(true);
   const AS_WRITTEN = /^(?:margin|padding|inset|scroll|grid-template)|^(?:top|right|bottom|left)$/;
@@ -383,6 +391,13 @@ async (options) => {
       }
     }
   };
+  await refillEmptied();
+  for (const { copy, drawn } of styled) {
+    if (drawn.size && /url\(/i.test(copy.getAttribute("style"))) {
+      copy.style.setProperty("--capture-chrome-rewrite", "1");
+      copy.style.removeProperty("--capture-chrome-rewrite");
+    }
+  }
   await refillEmptied();
   for (const { copy } of styled) {
     for (const { before } of cutAt(copy.style.cssText, ";")) {
@@ -452,7 +467,7 @@ async (options) => {
       " values as the page drew them, since the browser reads these back empty: " + [...redrawn].join(", ")
     : "";
   const note = "<!-- " + ("captured from " + location.href + " at " + window.innerWidth + " wide on " + new Date().toISOString() +
-    (missing.length ? "; NOT inlined, so drawn without: " + missing.join("; ")
+    (missing.length ? "; NOT inlined, so drawn without: " + [...new Set(missing)].join("; ")
       : leftOut.length ? "; every stylesheet the page draws with, and every font and image, inlined"
         : "; every stylesheet, font and image inlined") +
     leftOutNote + redrawnNote + policyNote + themeNote).replace(/--(?=!?>)/g, "- -") + " -->";

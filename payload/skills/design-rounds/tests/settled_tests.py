@@ -1787,6 +1787,7 @@ window.addEventListener("DOMContentLoaded", function () {
 <style title="Usual">#usual { border: 5px solid rgb(5, 5, 5); }</style>
 <style title="Other">#other { border: 9px solid rgb(9, 9, 9); }</style>
 <style title="Usual" media="print">#usual { border: 9px solid rgb(9, 9, 9); }</style>
+<style title="Other" media="print">#usual { border: 8px solid rgb(8, 8, 8); }</style>
 <link rel="alternate stylesheet" title="Spare" href="css/alternate.css">
 <link rel="alternate stylesheet" title="Chosen" href="css/chosen.css">""" % other, """
   document.styleSheets[1].disabled = true; document.styleSheets[2].disabled = true; document.styleSheets[3].disabled = true;
@@ -1814,8 +1815,11 @@ window.addEventListener("DOMContentLoaded", function () {
     check("#5874 the note names each stylesheet left out for being switched off, one it could not have read included",
           says_all_inlined(note) and "every stylesheet, font" not in note
           and all(part in note for part in (own + "css/off.css", other + "css/print.css", own + "css/alternate.css",
-                                            "an inline stylesheet (", 'titled "Other"', 'titled "Usual"'))
+                                            "an inline stylesheet (", 'titled "Other"'))
           and "css/chosen.css" not in note, note or shown)
+    check("#5874 a titled stylesheet in use whose media does not match this window is kept inside its media, and one not in use is not",
+          re.search(r"@media print \{\s*#usual \{ border: 9px", got.get("doc", "")) is not None and 'titled "Usual"' not in note
+          and "border: 8px" not in got.get("doc", "border: 8px"), note or shown)
     check("#5874 finding out which titled stylesheets are on leaves nothing behind in the copy",
           "capture-chrome-on" not in got.get("doc", "capture-chrome-on"), shown)
 
@@ -1845,7 +1849,7 @@ window.addEventListener("DOMContentLoaded", function () {
 """, {"csp": ""}, body=cells("scripted") + "<x-card></x-card><x-card></x-card>")
     note = first_comment(got.get("doc"))
     check("#5874 what the copy cannot carry of a shadow root, its attached stylesheets included, is named",
-          "NOT inlined" in note and "<x-card>" in note and "shadow root" in note, note or shown)
+          "NOT inlined" in note and "<x-card>" in note and "the open shadow root of" in note, note or shown)
     check("#5874 a rule in an attached stylesheet that reads back empty is named, there being no source to read",
           "#scripted" in note and "a stylesheet attached from script" in note and "border-top-width" in note, note or shown)
 
@@ -1863,6 +1867,8 @@ window.addEventListener("DOMContentLoaded", function () {
          'el.style.borderWidth = "var(--w)"; el.style.borderTopWidth = "1px";'),
         ("beside", "as the server sent it, beside a picture that is inlined into the attribute",
          ' style="background: url(mark.svg); %s"' % SIDED, ""),
+        ("tinted", "as the server sent it, a picture beside a variable and then its color set apart",
+         ' style="background: url(mark.svg) var(--tint); background-color: red"', ""),
         ("plain", "a border with no variable and then one side", "",
          'el.style.border = "1px solid rgb(5, 5, 5)"; el.style.borderBottom = "none";'),
         ("whole", "one whole border through a variable", "", 'el.style.border = "1px solid var(--line)";'),
@@ -1870,7 +1876,7 @@ window.addEventListener("DOMContentLoaded", function () {
          'el.style.padding = "var(--w)"; el.style.paddingTop = "9px"; el.style.margin = "var(--auto)"; el.style.marginTop = "5px";'),
     )
     got, shown = border_run("styles-inline.html",
-                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; --auto: 0 auto; } p { border: 9px solid rgb(9, 9, 9); } "
+                            "<style>:root { --line: rgb(1, 2, 3); --w: 3px; --auto: 0 auto; --tint: repeat-x; } p { border: 9px solid rgb(9, 9, 9); } "
                             "#important { border: 8px solid rgb(8, 8, 8) !important; }</style>",
                             "var el;\n" + "\n".join('el = document.getElementById("%s"); %s' % (one, run) for one, _, _, run in FORMS), {"csp": ""},
                             body="".join('<p id="%s"%s><b>x</b></p>' % (one, attr) for one, _, attr, _ in FORMS)
@@ -1884,10 +1890,21 @@ window.addEventListener("DOMContentLoaded", function () {
     check("#5874 a margin kept that way is kept as the page has it, never as the pixels it came to at this width",
           'margin: 5px auto 0px;">' in spread, spread or shown)
     check("#5874 the note says which values were written into style attributes as drawn, and on how many elements",
-          says_all_inlined(note) and "style attribute of 7 elements hold" in note and "border-top-width" in note
-          and "margin-right" in note and "background" not in note, note or shown)
+          says_all_inlined(note) and "style attribute of 8 elements hold" in note and "border-top-width" in note
+          and "margin-right" in note, note or shown)
     check("#5874 a picture a style attribute names is inlined too, so the note's every image is so",
           own + "mark.svg" in got.get("fetched", []) and "url(mark.svg)" not in got.get("doc", "url(mark.svg)"), shown)
+    tinted = "".join(re.findall(r'<p id="tinted"[^>]*>', got.get("doc", "")))
+    check("#5874 so is one written beside a variable, where the browser reads the address back empty",
+          "data:image/svg+xml" in tinted, tinted or shown)
+
+    got, shown = border_run("styles-repeated.html", "<style>#one { background: url(mark.svg); }</style>", "", {"csp": ""},
+                            body="".join('<p id="%s" style="background: url(%s)"><b>x</b></p>' % (one, name) for one, name in
+                                         (("one", "mark.svg"), ("two", "mark.svg"), ("three", "lost.svg"), ("four", "lost.svg"))))
+    note = first_comment(got.get("doc"))
+    reads = {name: got.get("fetched", []).count(own + name) for name in ("mark.svg", "lost.svg")}
+    check("#5874 a picture many elements name is read once, and one that cannot be read is named once",
+          reads == {"mark.svg": 1, "lost.svg": 1} and note.count("lost.svg") == 1, repr(reads) + "\n" + (note or shown))
 
     got, shown = border_run("styles-root.html", "<style>:root { --line: rgb(1, 2, 3); }</style>",
                             'document.documentElement.style.colorScheme = "light";', {"csp": ""}, body=cells("under"),
