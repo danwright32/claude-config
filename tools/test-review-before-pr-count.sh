@@ -206,10 +206,12 @@ printf '%s\tRECORD NOT READ\t-\t-\t-\n' "$((now - 7200))" > "$LED.1"
 printf '%s\tCHECK NOT PASSED\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 900))" >> "$LED"
 printf '%s\tOPENS READY\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 800))" >> "$LED"
 printf '%s\tSWITCH NOT READ\tacme/widget\tfeat/QUAGGABRANCH\t0123abc\n' "$((now - 700))" >> "$LED"
+printf '%s\tMARKED READY BY HAND\tacme/widget\t-\t-\n' "$((now - 600))" >> "$LED"
 led_before="$(shasum "$LED" "$LED.1")"
 out="$(python3 -I "$TOOL" --records "$REC" --days 30 --ledger "$LED" 2>&1)"; rc=$?
 check_eq "a count with a ledger exits 0" "0" "$rc"
-check_eq "it counts the refusals in the window, the older file's among them" "6" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "it counts the refusals in the window, the older file's among them" "7" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "#5014 by case: a draft marked ready by hand where the repository's drafts wait for their turn" "1" "$(count_of "$out" "RECORDED:   as MARKED READY BY HAND")"
 check_eq "by case: a head that had not passed its opening check" "1" "$(count_of "$out" "RECORDED:   as CHECK NOT PASSED")"
 check_eq "#5605 by case: an opening with no --draft where the repository's drafts wait for their turn" "1" "$(count_of "$out" "RECORDED:   as OPENS READY")"
 check_eq "#5605 by case: a drafts switch that could not be read" "1" "$(count_of "$out" "RECORDED:   as SWITCH NOT READ")"
@@ -222,7 +224,7 @@ check_not "and it does not say there is no ledger" "no ledger of refusals" "$out
 check_eq "every line printed is still a count under a fixed label" "" "$(grep -v -E "$fixed" <<< "$out")"
 check_eq "and the ledger was not changed" "$led_before" "$(shasum "$LED" "$LED.1")"
 out="$(AI_REVIEW_STATE_DIR="$WORK/state" python3 -I "$TOOL" --records "$REC" --days 30 2>&1)"
-check_eq "with no --ledger it reads the one in the lessons review's state folder" "6" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
+check_eq "with no --ledger it reads the one in the lessons review's state folder" "7" "$(count_of "$out" "RECORDED: refusals the guard wrote to its ledger in those days")"
 
 echo "the success figures: pushes after opening, and opened to merged (claude-config#4358)"
 # Openings in a main session's record and in a subagent's, each with the answer gh pr create
