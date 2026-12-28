@@ -983,6 +983,7 @@ bash_call(){ python3 -c 'import json, sys; print(json.dumps({"command": sys.argv
   judged check-zsh-builtins.sh        Bash "$(bash_call "zsh -c 'log show --last 1m'")" '{}' refuse
   judged check-zsh-words.sh           Bash "$(bash_call "zsh -c 'G=\"git -C /x/y\"; \$G status'")" '{}' refuse
   judged check-command-rules.sh       Bash "$(bash_call 'gh auth switch')" '{}' refuse
+  judged superseded-rerun-gate.sh     Bash "$(bash_call 'gh run rerun 5')" '{}' refuse
   judged check-screenshot-window.sh   Bash "$(bash_call 'screencapture -x /tmp/shot.png')" '{}' refuse
   judged check-wrapped-commands.sh    Bash "$(bash_call 'eval $CMD && git status')" '{}' refuse
   judged stacked-branch-delete-gate.sh Bash "$(bash_call 'git push origin :feat/x')" '{}' refuse
