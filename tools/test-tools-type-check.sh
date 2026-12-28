@@ -73,11 +73,9 @@ check_tools(){
       include => [],
     });
   ' "$copy" > "$copy/tsconfig.json" || { echo "the compiler's settings could not be written"; return 1; }
-  out="$("$compiler" -p "$copy" --noEmit --listFiles 2>&1)"; rc=$?
+  out="$(cd "$copy" && "$compiler" -p "$copy" --noEmit --listFiles 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
-    if grep -q 'error TS' <<<"$out"; then
-      grep 'error TS' <<<"$out" | sed "s#^[^(]*$copy/##; s#^\(\.\./\)*##"
-    else
+    if ! grep 'error TS' <<<"$out"; then
       echo "the compiler exited $rc without naming a type error: $out"
     fi
     return 1
@@ -111,6 +109,10 @@ printf '%s\n' 'import { Same } from "./one.ts"' 'import { Same as Other } from "
 got="$(check_tools "$W/copy" "$TSC")"; rc=$?
 check "an error whose words name a file still says where it is" \
   "$([ "$rc" -ne 0 ] && [[ "$got" == "tools/added-later/new-tool.ts(3,14): error TS2322"*"import("* ]] && echo ok || echo "rc $rc, got: ${got:0:400}")"
+mkdir -p "$W/beside"
+got="$(cd "$W/beside" && check_tools "$W/copy" "$TSC")"; rc=$?
+check "and says it the same way from a folder beside the copy" \
+  "$([ "$rc" -ne 0 ] && [[ "$got" == "tools/added-later/new-tool.ts(3,14): error TS2322"* ]] && echo ok || echo "rc $rc, got: ${got:0:400}")"
 rm -rf "$W/copy/tools/added-later"
 
 turn="$W/copy/payload/mods/manual-steps/hooks/turn.ts"
