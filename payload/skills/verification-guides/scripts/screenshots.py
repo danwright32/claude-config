@@ -598,7 +598,6 @@ AGAIN = "Try the merge again: this is a read of GitHub that failed, and no new r
 
 
 def written_here(found, home=None):
-    """True only where the block parse_block found is one written from its receipt on this machine."""
     m = found["manifest"]
     if not m:
         return False

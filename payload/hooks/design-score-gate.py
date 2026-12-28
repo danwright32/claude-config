@@ -31,6 +31,11 @@ CLOSED AS NOT PLANNED (Dan, 2026-10-20, claude-config#1405) OR AS A DUPLICATE (D
 claude-config#1424), the design was abandoned, and the close is let through below 100%:
 `gh issue close --reason "not planned"`, `--reason duplicate`, `--duplicate-of <n>`, or a REST close
 sending state_reason=not_planned or state_reason=duplicate (score_github.abandons, the one predicate).
+Only a reason written apart from its flag excuses a close (`-f state_reason=not_planned`,
+`-r duplicate`, or a long flag's own `--reason=duplicate`), and only when no other reading of the
+command contradicts it: one written only against a short flag (`-fstate_reason=not_planned`,
+`-r'not planned'`) or only in a dollar quote excuses nothing, and one written so that differs from
+the reason written apart stops the excuse (claude-config#5319).
 Any other reason, another case (gh takes `Duplicate` but closes as completed), two different
 reasons, an empty --duplicate-of, or a reason that cannot be read (an --input file) is judged as the
 completed close it may be; a GraphQL closeIssue is refused whatever its reason. A milestone has no
@@ -239,9 +244,6 @@ def _fields(words):
 
 
 def _spread(words, with_value, value_shorts, alone_shorts):
-    """words with each short flag gh reads out of one word written as words of its own: -XDELETE
-    and -X=DELETE as -X DELETE, -ifstate=closed as -i -f state=closed, and -if with the next word
-    as its value. A flag written apart keeps its value as typed, and so does every word past --."""
     out, i = [], 0
     while i < len(words):
         w = words[i]
@@ -284,7 +286,6 @@ def _reasons(fields):
 
 
 def _close_reasons(words):
-    """Every reason a gh issue close's words give, as the REST API's state_reason."""
     reasons = [GH_REASONS.get(r) for r in _flag_values(words, ["-r", "--reason"], ISSUE_FLAGS_WITH_VALUE)]
     # gh closes as a duplicate when --duplicate-of names an issue; an empty one names
     # none, and gh then closes as completed, so it is read as no reason it knows.
