@@ -209,6 +209,29 @@ else
   check "a line that is not JSON is named by its line in the file, comments and blank lines counted" "exit $rc: $(printf '%s\n' "$out" | head -3)"
 fi
 
+cat >"$TMP/route-before-5853.txt" <<'LINE'
+if ! command -v psql >/dev/null; then echo "psql is not installed, so nothing ran"; false; elif [ ! -f .env.local ]; then echo "there is no .env.local here, so nothing ran"; false; elif url="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?DATABASE_URL=//p' .env.local | head -n 1 | tr -d "\"'")"; [ -z "$url" ]; then echo "DATABASE_URL is not set in .env.local, so nothing ran"; false; else psql "$url" -X -1 -v ON_ERROR_STOP=1 -f change.sql; fi
+LINE
+node -e '
+  const fs = require("fs")
+  const [skill, before, out] = process.argv.slice(1)
+  const routes = fs.readFileSync(skill, "utf8").split("\n").map(l => l.trim()).filter(l => /^if .*command -v psql.*\.env\.local/.test(l))
+  if (routes.length !== 1) throw new Error(`${routes.length} lines of ${skill} are the psql route, 1 expected`)
+  const reader = "do case"
+  if (!routes[0].includes(reader)) console.log(`the route holds no "${reader}", so nothing was changed for the printing row`)
+  const commands = { route: routes[0], before: fs.readFileSync(before, "utf8").trim(), printing: routes[0].replace(reader, "do echo \"$line\"; case") }
+  fs.writeFileSync(out, Object.entries(commands).map(([id, command]) => JSON.stringify({ id, cwd: "/Users/dev/work/app1", command })).join("\n") + "\n")
+' "$ROOT/payload/skills/db-apply/SKILL.md" "$TMP/route-before-5853.txt" "$TMP/route.jsonl" >"$TMP/route-made.txt" 2>&1
+out="$(node --experimental-strip-types --no-warnings "$ROOT/tests/guard-corpus-replay.mjs" "$ROOT" --mods "$TMP/mods" --entries "$TMP/route.jsonl" --guards secret 2>&1)"
+verdict_is(){
+  local name="$1" expected="$2"
+  if grep -qxF -- "$expected" <<<"$out"; then check "$name" ok; else check "$name" "$(cat "$TMP/route-made.txt") $out"; fi
+}
+REFUSED='"secret":{"pass":false,"why":"Blocked: this would print the secrets in .env.local. Check it without printing: test -n, its length, or gh auth status."}}'
+verdict_is "the secret guard lets the db-apply skill's own psql route run" '{"id":"route","secret":{"pass":true}}'
+verdict_is "the secret guard refuses the psql route as it was before claude-config#5853" "{\"id\":\"before\",$REFUSED"
+verdict_is "the secret guard refuses the db-apply skill's psql route once it prints a line it read" "{\"id\":\"printing\",$REFUSED"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
