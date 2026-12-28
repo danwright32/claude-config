@@ -98,11 +98,12 @@ refused Write "$HOME/.claude/state/session-notes/-Users-x-proj/x.md" a1b2 && che
 must_refuse(){ refused Bash "$2" a1b2 && check "#5319 $1 is refused" ok || check "#5319 $1 is refused" "allowed: $out"; }
 must_allow(){ refused Bash "$2" "${3:-a1b2}" && check "#5319 $1 is allowed" "refused: $out" || check "#5319 $1 is allowed" ok; }
 UP="${SP%/scratchpad}"
+writes_to(){ printf 'echo hi %s %s' "${2:->}" "$1"; }
 must_refuse "a redirect into the root with a backslash after the path's first slash" "echo hi > /\\${SP#/}/b.md"
-must_refuse "a redirect into the root with a backslash inside the folder's name" "echo hi > ${SP%pad}\\pad/b.md"
+must_refuse "a redirect into the root with a backslash inside the folder's name" "$(writes_to "${SP%pad}\\pad/b.md")"
 must_refuse "a redirect into the root with the folder alone in quotes" "echo hi > \"$SP\"/q.md"
 must_refuse "a redirect into the root with one folder name in single quotes" "echo hi > $UP/'scratchpad'/s.md"
-must_refuse "an append into the root with the file's name alone in quotes" "echo hi >> $SP/\"r.md\""
+must_refuse "an append into the root with the file's name alone in quotes" "$(writes_to "$SP/\"r.md\"" ">>")"
 must_refuse "a redirect into the root with its path in a dollar quote" "echo hi > \$'$SP/d.md'"
 must_refuse "a redirect into the root with a dollar quote's escape in the path" "echo hi > \$'$SP/d\\x2emd'"
 must_refuse "tee into the root with its path in a dollar quote" "printf x | tee \$'$SP/t.md'"
@@ -142,7 +143,8 @@ why="$(hook_notice_verdict "$out" 'SCRATCHPAD SUBAGENT GATE DID NOT RUN')"
 BARE="$(mktemp -d "${TMPDIR:-/tmp}/sp-gate-bare.XXXXXXXX")"
 mkdir -p "$BARE/lib"
 cp "$G" "$BARE/scratchpad-subagent-gate.sh"
-cp "$DIR/lib/hook-notice.sh" "$BARE/lib/hook-notice.sh"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$BARE/lib" hook-notice.sh >/dev/null 2>&1 && [ ! -e "$BARE/lib/shell-words.py" ] \
+  || check "#5319 the bare gate's folder holds the notice helper and no shared reader" "lib/install-hook-libs.py failed, or lib holds: $(ls "$BARE/lib" | tr '\n' ' ')"
 out="$(payload Bash "echo hi > \$'$SP/d.md'" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>/dev/null)"; rc=$?
 why="$(hook_notice_verdict "$out" 'SCRATCHPAD SUBAGENT GATE READ THIS COMMAND ONLY AS TYPED')"
 [ "$rc" -eq 0 ] && [ -z "$why" ] && check "#5319 with no shared reader beside it, a path with quoting inside it is let through, said as a systemMessage" ok \
@@ -150,14 +152,15 @@ why="$(hook_notice_verdict "$out" 'SCRATCHPAD SUBAGENT GATE READ THIS COMMAND ON
 out="$(payload Bash "echo hi >> \"$SP/log.txt\"" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && check "#5319 with no shared reader beside it, a root path read as typed is still refused" ok \
   || check "#5319 with no shared reader beside it, a root path read as typed is still refused" "rc=$rc out=$out"
-out="$(payload Bash "echo hi > $SP/a1b2/plain.md" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
+out="$(payload Bash "$(writes_to "$SP/a1b2/plain.md")" a1b2 | bash "$BARE/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -z "$out" ] && check "#5319 with no shared reader beside it, a command with no quoting says nothing" ok \
   || check "#5319 with no shared reader beside it, a command with no quoting says nothing" "rc=$rc out=$out"
 rm -rf "$BARE"
 READER="$(mktemp -d "${TMPDIR:-/tmp}/sp-gate-reader.XXXXXXXX")"
 mkdir -p "$READER/lib"
 cp "$G" "$READER/scratchpad-subagent-gate.sh"
-cp "$DIR/lib/hook-notice.sh" "$DIR/lib/shell-words.py" "$READER/lib/"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$READER/lib" hook-notice.sh shell-words.py >/dev/null 2>&1 && [ ! -e "$READER/lib/__pycache__" ] \
+  || check "#5319 the reader's folder is installed with no bytecode in it" "lib/install-hook-libs.py failed, or lib holds: $(ls "$READER/lib" | tr '\n' ' ')"
 out="$(payload Bash "echo hi > \$'$SP/d.md'" a1b2 | env -u PYTHONDONTWRITEBYTECODE bash "$READER/scratchpad-subagent-gate.sh" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && [ ! -e "$READER/lib/__pycache__" ] && check "#5319 the shared reader is loaded and leaves no bytecode beside it" ok \
   || check "#5319 the shared reader is loaded and leaves no bytecode beside it" "rc=$rc lib holds: $(ls "$READER/lib" | tr '\n' ' ')"

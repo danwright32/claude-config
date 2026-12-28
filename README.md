@@ -17529,7 +17529,12 @@ titled "Match the settled design" is still one with no mark at all.
 2026-10-21, #1424). The gate lets through `gh issue close <n> --reason "not planned"`,
 `--reason duplicate`, `--duplicate-of <m>` and a REST close sending `state_reason=not_planned` or
 `state_reason=duplicate` on a Match issue below 100%, all judged by one predicate,
-`score_github.abandons`. Any other reason, another case (gh takes `--reason Duplicate` but closes
+`score_github.abandons`. Only a reason written apart from its flag excuses a close
+(`-f state_reason=not_planned`, `-r duplicate`, or a long flag's own `--reason=duplicate`), and
+only when no other reading of the command contradicts it: one written only against a short flag
+(`-fstate_reason=not_planned`) or only in a dollar quote excuses nothing, and one written so that
+differs from the reason written apart stops the excuse (#5319). Any other reason, another case
+(gh takes `--reason Duplicate` but closes
 as completed), two different reasons, an empty `--duplicate-of`, or a reason it cannot read (an
 `--input` file) is judged as a completed close; a GraphQL `closeIssue` is still refused, whatever
 its reason, since which issue it closes is not read. A milestone has no close reason, so a design

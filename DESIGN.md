@@ -5973,11 +5973,12 @@ wait of 100 inside it), so the same load takes it past its limit the same way.
 - **The stop by the clock has rows of its own.** A row that brings the stop with a file never runs
   the line that works out the moment to stop at, so a library that counted from the wrong start,
   or never stopped, kept every gate row green. `test-gate-budget.sh` drives the library with a
-  stand in for a gate: once with the shell's clock (`SECONDS`) set past the stop before the run
-  starts, where the stop is due at once, and once across two real seconds, the only case that
-  waits on time and the only one that runs the timer's wait to its moment. Both fail on a copy whose stop is
-  far off, and the first on a copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST`
-  names the copy).
+  stand in for a gate, in four cases. One has the shell's clock (`SECONDS`) set past the stop
+  before the run starts, where the stop is due at once. Three wait on time: one across two real
+  seconds, which runs the timer's wait to its moment, and two across three (#5819), one with a
+  start that takes a second and one with a `date` that answers a second late, where the stop must
+  not come a second early. The first two fail on a copy whose stop is far off, and the first on a
+  copy that counts from the run's start (`GATE_BUDGET_UNDER_TEST` names the copy).
 
 Measured on 2026-12-08 at a load average of 12 to 14, nine runs each way taken in turn, twice: an
 opening that passes took a median of 0.34 s before and 0.35 s after, a push that passes 0.33 to

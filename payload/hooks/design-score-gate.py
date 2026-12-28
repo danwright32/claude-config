@@ -287,8 +287,6 @@ def _reasons(fields):
 
 def _close_reasons(words):
     reasons = [GH_REASONS.get(r) for r in _flag_values(words, ["-r", "--reason"], ISSUE_FLAGS_WITH_VALUE)]
-    # gh closes as a duplicate when --duplicate-of names an issue; an empty one names
-    # none, and gh then closes as completed, so it is read as no reason it knows.
     return reasons + ["duplicate" if d else None
                       for d in _flag_values(words, ["--duplicate-of"], ISSUE_FLAGS_WITH_VALUE)]
 
