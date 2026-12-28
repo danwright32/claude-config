@@ -111,6 +111,7 @@ def read_agent(job):
     usage = {}
     model = cwd = None
     open_calls = {}
+    settled = set()
     shell_s = 0.0
     calls = []
     errors = []
@@ -187,8 +188,10 @@ def read_agent(job):
                 usage[request[0]] = request[1]
                 model = request[2] or model
             for call_id, cmd in opened:
-                open_calls[call_id] = (t, cmd)
+                if call_id not in settled:
+                    open_calls[call_id] = (t, cmd)
             for call_id in closed:
+                settled.add(call_id)
                 if call_id not in open_calls:
                     continue
                 t0, cmd = open_calls.pop(call_id)
