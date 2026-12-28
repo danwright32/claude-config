@@ -14303,20 +14303,13 @@ other line marks nothing, and the run is asked about as before, the question say
 test project. An inline write, a push, `--db-url`, `--local` and a project not on the list are asked
 about as before. The list is trusted only as git has committed it: its bytes must be what `git show
 HEAD:` gives for it, so an uncommitted or untracked edit (a live ref added by a shell command
-included) is asked about until it is committed, and an Edit, Write or MultiEdit of the list is
-itself asked about, which is why the hook's registration now takes those three tools. Since #2989 a
-shell command that writes the list (any command naming it, in any case, other than a reader such as
-`cat`, `grep` or `git diff` with no redirection into a file) is asked about too, as is one naming it
-where the hook cannot read the command (a heredoc body, a string), and a `git commit` that would add
-a line other than a blank or a comment to any list in its checkout, from the index or the working
-tree; a commit that only removes lines passes. In a checkout holding a list, a commit after any
-other command in the same call (anything but `cd`, a reader, or a git add, rm or read) is asked
-about, since that command could write the list by a glob or a variable first. So a Bash call holding
-the words `git` and `commit` passes the hook's screen; with python3 failing or missing such a commit
-is asked about as a commit (missing passed it until #3023).
+included) is asked about until it is committed. Changing the list is not itself asked about, by an
+edit, a shell command or a commit (Dan, 2026-12-27, #5864). Those questions, from #2643 and #2989,
+decided nothing once a line needed his approval to count (below), and they stopped ordinary work: a
+commit in a checkout named by a variable, and an issue search holding the list's name.
 
-A line counts only when Dan himself approved it (#3023). Asking about `git commit` left every other
-way a line reaches HEAD unasked: a git alias for commit, `git commit-tree`, a merge, a cherry pick, a
+A line counts only when Dan himself approved it (#3023). A line can reach HEAD by many routes a
+question about `git commit` never saw: a git alias for commit, `git commit-tree`, a merge, a cherry pick, a
 rebase, a pull. So the list is judged where it is used: a write passes only for a project whose line
 is in HEAD and that Dan approved, whatever carried the line to HEAD. His approval is a picker,
 read from the session's transcript as his Apply is: one question he answered `Trust` (not one that
@@ -14324,11 +14317,32 @@ timed out, failed or came with its answer filled in), carrying the metadata `{"s
 "db-test-project", "list": "<absolute path of the list>", "project_ref": "<the ref>"}`. The hook
 keeps it on this Mac's record, `~/.claude/state/supabase-test-projects/approved` (one hash per line,
 of the clone, the list's path and the ref; the state folder is never synced), when the main session
-commits the line or runs a file on that project, so later sessions and every worktree of the clone
-do not ask again. The record is held like the list: a shell write naming it and an Edit, Write or
-MultiEdit under it are asked about. A commit adding a line he has not approved is still asked about
-(#2989), the question naming up to eight of them and how he approves one; a commit whose every added
-line he approved passes, and says so when the record could not take one (below).
+runs a command naming the list or a file on that project, so later sessions and every worktree of
+the clone do not ask again. A commit that never names the list saves nothing, and his picker is then
+saved by the first write on that project, in the session he answered it in.
+
+The record decides, so the record is what is held: an Edit, Write or MultiEdit under it is asked
+about, and so is a shell command that could write it. Its folder has the list's own file name, so a
+command holding that name, in any case, is asked about unless every place it stands is one of these:
+- the list itself, written `.claude/supabase-test-projects`, or by its name alone from inside
+  `.claude`, with nothing joined after it;
+- a command that only reads (`cat`, `grep`, `git diff`), with no redirection into the record;
+- a `git commit`, a `gh` issue, pull request, search or API call, an `rg`, or a `find` given nothing
+  to run or delete: none of them writes a file its words name. A `git -c` and a redirection into the
+  record are asked about, and so is a setting naming it in front of any command, a reader included
+  (`GIT_PAGER=... git log`);
+- a heredoc, in a call that runs nothing but such commands and ones that run no text (`cd`, `echo`,
+  `printf`, `mkdir`, `true`, `git add`, `git rm`, `git mv`, `git push`, `git fetch`,
+  `git branch`, `git rev-parse`), so nothing there runs that text (a commit message or an issue
+  body). Beside anything else, `python3` say, or written into a git hook, it is asked about.
+
+The list can itself become the record, moved into the state folder or linked to, so a command naming
+the list is asked about when it copies it somewhere else, or when the call names a `state` folder or
+runs in one, unless it only reads. So is a command that can print the record's path beside one that
+runs what it is handed (`xargs`, a `while read`): any `find`, `ls` or `rg` naming the record, and any
+other reader but `cat` (`grep`, `git`, `stat`, `shasum` and the like) given its path. `xargs wc -l`,
+which only reads, is not.
+
 - Why the hook's own question approves nothing: the first build of #3023 took a commit that ran
   after the question as Dan's yes. Measured on Claude Code 2.1.325 on 2026-11-15, with nobody there
   to answer, the question was refused in auto mode (the same commit ran when no hook asked), under a
@@ -14344,7 +14358,7 @@ line he approved passes, and says so when the record could not take one (below).
 - When the record cannot be written, the hook says so, and his picker still counts for that call (#3058).
   Before, the failure was swallowed: his picker let the main session's call through, nothing was
   kept, and the next session asked him to approve the same line again with no reason given. Now
-  that call, a write or a commit adding the line, still goes through on his picker (Dan chose on
+  that call, a write or a command naming the list, still goes through on his picker (Dan chose on
   2026-11-16 to keep that trust, answering the picker `Keep #3041's old trust`), and the hook says
   beside it, in a notice and never as a question, which line could not be saved, the record's path
   and the error, and that a later session will ask him again until the record can be written.
@@ -14355,22 +14369,11 @@ line he approved passes, and says so when the record could not take one (below).
   second clone of the repository, and for the other Mac (Dan accepted this on 2026-11-15, as the
   main session relayed).
 - What the record cannot see: a line approved once stays approved for that list in that clone, so one
-  taken out and put back by a route nobody asked about is trusted again. And a program that writes
+  taken out and put back is trusted again. A script that names the record and was written by an
+  earlier call is not seen when it runs, nor is a name put together from pieces. And a program that writes
   a picker into the session's transcript is not seen, as for the Apply.
-- What a commit costs, measured on the personal MacBook on 2026-11-15 with `git commit -m x` in this
-  repository, 60 runs each of the hook from main and from #3023 taken turn about at a load average of
-  19 to 24: median 95.6 ms before and 74.3 after, least 86.2 and 64.3 (two earlier runs of 60 a side
-  on earlier builds gave 129.6 and 108.2 at a load average of 15 to 18, and 91.9 and 69.9 at 19 to
-  26). Cut: python3 starts without the site module (5.2 ms), hashlib, datetime and socket load only
-  where used (3.9 ms), the database call library loads for a commit only when its command holds a
-  redirection (7.0 ms), and a commit with nothing before it in its command but a `cd` or a read no
-  longer has git walk the untracked files it cannot commit (14.3 ms against 6.7). Left alone, the
-  largest: the libraries are compiled on every run (about 19 ms), because `-B` keeps python3 from
-  writing bytecode into the synced hooks folder, and a cache elsewhere would be a file no hook asks
-  about that the hook then runs. Nothing was added: the hook is not started after a call.
-  Since #3472 the database call library loads for every commit again, because the command is read
-  a second time whatever it holds (below): 60 runs a side taken turn about on 2026-11-26, at a load
-  average of 35 to 36, gave a median of 127.5 ms before and 139.8 after, least 101.3 and 118.6.
+- What a commit costs: nothing since #5864. One naming no database tool leaves at the screen, and
+  starts neither python3 nor git.
 - What a call naming no database tool costs (#4362), measured on the personal MacBook on 2026-12-05,
   40 runs each of the hook from main and from #4362 taken turn about at a load average of 138 to
   143. A read only `gh api` call holding no screen word leaves at the screen: median 14.2 ms before
@@ -14394,8 +14397,8 @@ a comment, a `#` it read on past and then could not read to the end, and a hered
 the end of (its marker follows a body line ending in a backslash, or no line ends it; its opener
 line ends in a backslash; its quoted marker holds a line break; its marker holds a dollar quote; or
 it is typed on one line). The hook asks the reader about every command naming a database client and
-every command holding `commit` or the test project list's name, whatever else the command holds. It
-used to ask only about one holding a `#`, and a heredoc holds none, so a write or a commit run out
+every command holding the test project list's name, which is the record's too, whatever else it holds. It
+used to ask only about one holding a `#`, and a heredoc holds none, so a write run out
 of such a heredoc was not asked about (each kind reproduced at the hook). A command with a named
 line is refused as one the hook could not check, where one holding a `#` used to be asked about: an
 answer to a question about the part that was read lets the rest run with it. The refusal says which
@@ -14436,7 +14439,7 @@ database with no statement, and any other host's tool of that kind (a Neon branc
 it is listed; and a connector deploy of an edge function that keeps JWT verification on, which is
 code and not a database. Of a deploy that turns it off, two routes: a deploy through a Supabase
 server whose name does not hold supabase, and a call to Supabase's own API (curl, a script). The tool
-names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh`, `test-db-write-ask-git-fails.sh` and, for the record of approved lines, `test-db-write-ask-approved-lines.sh`.
+names were measured on the personal MacBook only. Suites: `test-db-write-ask.sh` and, for the record of approved lines, `test-db-write-ask-approved-lines.sh`.
 
 The auto mode settings themselves (`autoMode` in `settings.json`, with its `soft_deny` and
 `environment` lists) are per Mac: the sync carries neither, so each Mac's copy is corrected on that Mac.
