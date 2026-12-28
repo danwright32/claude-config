@@ -188,9 +188,11 @@ READS_BEHIND = 3
 MAY_BE_MADE = re.compile(r"[$`*?\[]")
 SHELL_STRING_FLAG = re.compile(r"-[A-Za-z]*c\Z")
 BRACES_MAKE_NO_FLAG = re.compile(r"[A-Za-z0-9_./~:@%=,$]")
+VARIABLE_BY_NAME = re.compile(r"\$(?:\{[^{}]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!$-])")
+NO_SUBCOMMAND_HOLDS = re.compile(r"[^a-z0-9-]")
 
 
-def _name_made_as_run(rest):
+def _made_name_and_tail(rest):
     s = rest.lstrip()
     end = sw._word_end(s, 0, s + "\n")
     if not end or s[:end] in TEST_NAMES:
@@ -288,17 +290,34 @@ def _placed_as_gits(as_git, sub):
     return why == "" or (why == "front" and sub in sw.GIT_OWN_COMMANDS)
 
 
+def _subcommands_braces_may_make(word):
+    bare = VARIABLE_BY_NAME.sub("", word)
+    if "{" not in bare:
+        return ()
+    if "$" in bare or "`" in bare:
+        return sw.GIT_OWN_COMMANDS
+    front, back = bare[:bare.index("{")], bare.rpartition("}")[2] if "}" in bare else ""
+    if NO_SUBCOMMAND_HOLDS.search(front + back):
+        return ()
+    if bare != word:
+        return sw.GIT_OWN_COMMANDS
+    return [own for own in sw.GIT_OWN_COMMANDS
+            if own.startswith(front) and own.endswith(back) and len(own) >= len(front) + len(back)]
+
+
 def _read_by_other_words(rest, depth, names, read, braces_count):
-    cut = _name_made_as_run(rest) if names < NAMES_READ_DEEP else None
+    cut = _made_name_and_tail(rest) if names < NAMES_READ_DEEP else None
     if cut is None:
         return []
     name, tail = cut
     as_git = "git" + tail
     sub = sw.git_path(list(sw.command_words(tail)))[0]
+    may_make = _subcommands_braces_may_make(sub) if sub else ()
     parts = []
-    if sub and ("{" in sub or _placed_as_gits(as_git, sub)):
+    if sub and (may_make or _placed_as_gits(as_git, sub)):
         parts = [(READ_AS_GIT, part) for part in read(as_git, depth, names + 1)]
-        if ("{" in tail and ("{" in sub or (braces_count(sub) and _braces_may_make_a_flag(tail, sub)))
+        if ("{" in tail and (any(braces_count(own) for own in may_make)
+                             or (not may_make and braces_count(sub) and _braces_may_make_a_flag(tail, sub)))
                 and _braces_untold(as_git)):
             parts.append((READ_AS_GIT, (BRACES_UNTOLD % sub, as_git, False)))
     for text in [tail] + _commands_behind(tail):

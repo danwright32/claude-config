@@ -370,6 +370,15 @@ agent_allowed "#5269 control: a commit whose message file is written with a rang
 agent_allowed "#5269 control: the same push with git written out" 'git push origin v{1..3}'
 agent_refused "#5269 commit with a flag whose braces nobody can work out, behind a variable" '$X commit --amen{d..d}'
 agent_refused "#5269 push with a short flag whose braces nobody can work out, behind a variable" '$X push -{f..f} origin main'
+agent_allowed "#5269 control: a script named by a variable in braces, with a range among its words" '"$PY" "${SCRIPT}" out{1..3}.txt'
+agent_allowed "#5269 control: a script named by a variable in braces, with a flag named force" '"$PY" "${SCRIPT}" --force'
+agent_allowed "#5269 control: files written with a range as the first word behind a variable" '"$PY" out{1..3}.txt'
+agent_allowed "#5269 control: files in braces under a folder as the first word behind a variable" '"$RM" build/{a,b}.o --force'
+agent_refused "#5269 push --force whose subcommand braces the shell expands make, behind a variable" '$X pu{s,s}h --force origin main'
+agent_refused "#5269 push --force whose subcommand is one of two in braces, behind a variable" '$X {push,pull} --force origin main'
+agent_refused "#5269 push --force whose subcommand is braces behind a variable in braces, behind a variable" '$X ${P}{push,pull} --force origin main'
+agent_refused "#5269 push --force behind a variable with a redirection glued to it" '$X>/dev/null push --force origin main'
+agent_refused "#5269 commit --amend behind a quoted variable with a redirection glued to it" '"$X">/dev/null commit --amend'
 
 echo "a reading of such a name that fails refuses (claude-config#5269)"
 FAIL5269="$WORK/fail5269"; mkdir -p "$FAIL5269"
@@ -387,7 +396,7 @@ def fails(rest):
     raise RuntimeError("made to fail by the test")
 
 
-lib._name_made_as_run = fails
+lib._made_name_and_tail = fails
 sys.exit(lib.main(sys.argv[1:]))
 PY
 printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) exec "%s" "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$REALPY5269" "$FAIL5269/failing-reading.py" "$REALPY5269" > "$FAIL5269/python3"

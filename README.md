@@ -9365,8 +9365,10 @@ A fourth gate reads the same library for a different thing an agent does to its 
   origin main`, `"${G[@]}" commit --amend` and `$(which git) commit --no-verify` are refused,
   saying which word could not be read and to write git out. The reading as git counts only where
   the other words place one of git's own subcommands behind options git has, a value written as a
-  bare substitution included (`$X -C $(pwd) push --force`), so `"${G[@]}" show`, `$X push origin
-  main`, `"$PY" tool.py --no-verify`, `"$RM" -f push` and `$SHELL -c 'npm test'` go through. A
+  bare substitution included (`$X -C $(pwd) push --force`), or where braces the shell expands
+  stand in the subcommand (`$X pu{s,s}h --force`), so `"${G[@]}" show`, `$X push origin main`,
+  `"$PY" tool.py --no-verify`, `"$PY" "${SCRIPT}" --no-verify`, `"$RM" -f push` and `$SHELL -c
+  'npm test'` go through. A
   word in braces that cannot be worked out is refused behind such a name where it may make a
   flag: it starts with a `-`, a `+` or the brace, or holds a `+` behind push (`$X push
   --forc{e..e} origin main`). One that cannot (`"${G[@]}" add f{1..3}.txt`, `"${G[@]}" push origin
@@ -9377,8 +9379,10 @@ A fourth gate reads the same library for a different thing an agent does to its 
   program's name (`G=(git push); "${G[@]}" --force origin main`, or a whole command in one
   variable), a variable read as git behind another variable's options (`$SUDO -u me $X push
   --force`) or behind more than two variables, a heredoc fed to a shell behind a variable, a
-  variable among git's own words (`git push $F origin main`), and a function or an alias that
-  stands for git.
+  variable among git's own words (`git push $F origin main`), a function or an alias that
+  stands for git, and a force push behind a bare substitution that holds a blank (`$X -C $(git
+  rev-parse --show-toplevel) push --force`), which the force push gate lets through with git
+  written out as well.
 
 And a fifth reads it for what an agent's command prints:
 

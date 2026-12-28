@@ -388,6 +388,27 @@ run_hook "$NV_GATE" "$(bash_payload '$X commit -F - <<'\''EOF'\''
 Say why git commit --no-verify is refused
 EOF' a1b2c3d4)"
 allowed "#5269 control: an agent's commit behind a variable whose heredoc message names the flag goes through"
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  allowed "#5269 control: a first word that is a variable in braces is none of git's subcommands, so the command goes through: $line"
+done <<'MADE'
+"$PY" "${SCRIPT}" --no-verify
+"$PY" ${SCRIPT} -n
+"$PY" "${SCRIPT}" out{1..3}.txt
+"${RUNNER[@]}" "${ARGS[@]}" --no-verify
+"$TOOL" "$SUB" --no-verify
+"$PY" out{1..3}.txt --no-verify
+"$RM" build/{a,b}.o
+MADE
+while IFS= read -r line; do
+  run_hook "$NV_GATE" "$(bash_payload "$line" a1b2c3d4)"
+  refused "#5269 an agent's skip behind such a name is refused where braces the shell expands make the subcommand, or a redirection is glued to the name: $line"
+done <<'MADE'
+$X comm{i,i}t --no-verify -m x
+$X {commit,status} --no-verify -m x
+$X>/dev/null commit --no-verify -m x
+"$X">/dev/null commit --no-verify -m x
+MADE
 FAIL5269="$WORK/fail5269"; mkdir -p "$FAIL5269"
 REALPY5269="$(command -v python3)"
 cat > "$FAIL5269/failing-reading.py" <<'PY'
@@ -403,7 +424,7 @@ def fails(rest):
     raise RuntimeError("made to fail by the test")
 
 
-lib._name_made_as_run = fails
+lib._made_name_and_tail = fails
 sys.exit(lib.main(sys.argv[1:]))
 PY
 printf '#!/bin/bash\ncase "$*" in *agent-overrides.py*) exec "%s" "%s" "$@" ;; esac\nexec "%s" "$@"\n' "$REALPY5269" "$FAIL5269/failing-reading.py" "$REALPY5269" > "$FAIL5269/python3"
