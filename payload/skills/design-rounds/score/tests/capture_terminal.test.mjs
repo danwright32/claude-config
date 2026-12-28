@@ -8,7 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bandSpec, builtDocument, capture, loadKit, parseArgs, readModScreen } from "../capture-terminal.mjs";
+import { bandSpec, builtDocument, capture, loadKit, nameInRepository, parseArgs, readModScreen } from "../capture-terminal.mjs";
 
 const PNG = Buffer.from("89504e470d0a1a0a", "hex");
 const kit = await loadKit();
@@ -219,8 +219,24 @@ test("a design frame the mod's fixture draws no band for is recorded as not draw
   const cap = await capture(o, fakeBrowser(), FRAMES, { gitState: git, kit });
   assert.match(cap.frames[1].builtError, /fixture .* draws no band for frame f2/);
   assert.deepEqual(cap.frames[1].checks, []);
-  assert.equal(cap.frames[1].builtError, "the mod's fixture band.screen.json draws no band for frame f2");
-  assert.equal(cap.build, `status-bar's band, from band.screen.json, held to the mod by ${GOOD.provenBy}`);
+  assert.match(cap.frames[1].builtError, /fixture (\S+\/)?band\.screen\.json draws no band for frame f2/);
+  assert.ok(!cap.frames[1].builtError.includes(dir), cap.frames[1].builtError);
+  assert.ok(!cap.build.includes(dir), cap.build);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the mod's fixture is named by its path inside its repository, or by its file name alone where that cannot be had", () => {
+  const { dir, path } = fixtureFile(GOOD);
+  const calls = [];
+  const git = (status, stdout) => (cmd, args) => { calls.push([cmd, ...args]); return { status, stdout }; };
+  assert.equal(nameInRepository(path, git(0, dir + "\n")), "band.screen.json");
+  assert.deepEqual(calls[0], ["git", "-C", dir, "rev-parse", "--show-toplevel"]);
+  assert.equal(nameInRepository(path, git(0, dirname(dir) + "\n")), dir.slice(dirname(dir).length + 1) + "/band.screen.json");
+  assert.equal(nameInRepository(path, git(128, "")), "band.screen.json");
+  assert.equal(nameInRepository(path, git(null, undefined)), "band.screen.json");
+  assert.equal(nameInRepository(path, git(0, "\n")), "band.screen.json");
+  assert.equal(nameInRepository(path, git(0, join(dir, "elsewhere") + "\n")), "band.screen.json");
+  assert.equal(nameInRepository(path, git(0, path + "\n")), "band.screen.json");
   rmSync(dir, { recursive: true, force: true });
 });
 
