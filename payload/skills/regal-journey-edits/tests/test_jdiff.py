@@ -9,6 +9,7 @@ and address in it is invented. The exit names on the conditional node ("yes", "n
 too: the journey read had no conditional node.
 """
 import copy
+import html
 import html.parser
 import json
 import os
@@ -22,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.dirname(HERE)
 JDIFF = os.path.join(SKILL, "jdiff.py")
 PAGE_SCRIPT = os.path.join(SKILL, "read_lines.js")
+CLICK_SCRIPT = os.path.join(SKILL, "click_point.js")
 HARNESS = os.path.join(HERE, "page_harness.js")
 
 with open(os.path.join(HERE, "journey_v1.json"), encoding="utf-8") as f:
@@ -387,6 +389,377 @@ class PageScript(Base):
     def test_a_page_with_no_canvas_is_an_error(self):
         out = self.page_script("<div class=\"app\"><p>Loading</p></div>")
         self.assertIn("error", out)
+
+
+def uid(kind, i):
+    return f"{kind}{i:07d}-0000-4000-8000-{i:012d}"
+
+
+def made_up_journey(node_count, line_count):
+    ids = [uid("b", i) for i in range(node_count)]
+    flow = [{"id": n, "type": "conditional", "data": {"friendlyId": i, "conditionalName": f"Made up step number {i}, a question?"}}
+            for i, n in enumerate(ids)]
+    for k in range(line_count):
+        src, exit_name, dst = ids[k // 2], ("yes", "no")[k % 2], ids[(k + 1) % node_count]
+        flow.append({"id": f"{src}-{exit_name}-to-{dst}", "source": src, "target": dst, "sourceHandle": exit_name})
+    return {"id": V1["id"], "version": 1, "friendlyId": 901, "name": "Made up journey", "flow": flow}
+
+
+def canvas_of(journey, handles=True):
+    edges, nodes = [], []
+    for e in journey["flow"]:
+        if "source" in e:
+            fiber = f' data-fake-fiber-handle="{e["sourceHandle"]}"' if handles else ""
+            edges.append(f'<g class="react-flow__edge" data-testid="rf__edge-{e["id"]}" '
+                         f'aria-label="Edge from {e["source"]} to {e["target"]}"{fiber}></g>')
+        else:
+            nodes.append(f'<div class="react-flow__node" data-id="{e["id"]}">{e["data"]["conditionalName"]}</div>')
+    return "<svg>" + "".join(edges) + "</svg>" + "".join(nodes)
+
+
+class ToolRead(Base):
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(HERE, "canvas.html"), encoding="utf-8") as f:
+            self.canvas_html = f.read()
+
+    def edited(self, old, new):
+        self.assertEqual(self.canvas_html.count(old), 1, old)
+        return self.canvas_html.replace(old, new)
+
+    def tool(self, html_text, options, script=PAGE_SCRIPT, url=EDITOR_URL):
+        with open(script, encoding="utf-8") as f:
+            text = f.read()
+        self.assertTrue(text.endswith("\n})();\n"), f"{script} does not end with the line the skill says to change")
+        ready = self.write("ready.js", text[: -len("})();\n")] + "})(" + options + ");\n")
+        parser = HtmlToTree()
+        parser.feed(html_text)
+        parser.close()
+        tree = self.write("tree.json", parser.root["children"])
+        p = subprocess.run(["node", HARNESS, tree, ready, url, "tool"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def parts(self, html_text, **kw):
+        texts = [self.tool(html_text, "{part: 1}", **kw)]
+        first = self.compact(texts[0])
+        texts += [self.tool(html_text, f"{{part: {n}}}", **kw) for n in range(2, first["parts"] + 1)]
+        return texts
+
+    def compact(self, text):
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            obj = None
+        self.assertIsInstance(obj, dict, f"no compact read came back: {text[:200]}")
+        self.assertEqual(obj.get("format"), "compact 1", text[:200])
+        return obj
+
+    def diff(self, snap, texts):
+        return run("diff", snap, *[self.write(f"part{i}.json", t) for i, t in enumerate(texts)])
+
+
+class CompactRead(ToolRead):
+    def test_the_full_read_is_byte_for_byte_what_it_was(self):
+        parser = HtmlToTree()
+        parser.feed(self.canvas_html)
+        tree = self.write("tree.json", parser.root["children"])
+        p = subprocess.run(["node", HARNESS, tree, PAGE_SCRIPT, EDITOR_URL], capture_output=True, timeout=60)
+        with open(os.path.join(HERE, "canvas_full_read.json"), "rb") as f:
+            self.assertEqual(p.stdout, f.read())
+
+    def test_the_fixture_page_reads_compact_and_diffs_clean(self):
+        texts = self.parts(self.canvas_html)
+        self.assertEqual(len(texts), 1)
+        self.assertLess(len(texts[0]), 1000)
+        rc, text = self.diff(self.snapshot(), texts)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("No differences", text)
+
+    def test_a_moved_line_is_caught(self):
+        html_text = self.edited(f'aria-label="Edge from {N[16]} to {N[14]}"', f'aria-label="Edge from {N[16]} to {N[15]}"')
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 1, text)
+        self.assertIn('Lines removed (1):\n  node 16 "Set Booking Details" to node 14 "Update Tasks in Queue"', text)
+        self.assertIn('Lines added (1):\n  node 16 "Set Booking Details" to node 15 (delay)', text)
+
+    def test_a_deleted_line_is_caught(self):
+        html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', "").replace(
+            'class="react-flow__edge react-flow__edge-buttonedge" data-testid="rf__edge-e0000005', 'class="gone" data-testid="e0000005')
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 1, text)
+        self.assertIn('Lines removed (1):\n  node 14 "Update Tasks in Queue" to node 15 (delay)', text)
+        self.assertNotIn("Lines added", text)
+
+    def test_an_added_line_is_caught(self):
+        html_text = self.edited('<g class="react-flow__connection">',
+                                f'<g class="react-flow__edge" data-testid="rf__edge-new" data-fake-fiber-handle="yes" '
+                                f'aria-label="Edge from {N[3]} to {N[15]}"></g><g class="react-flow__connection">')
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 1, text)
+        self.assertIn('Lines added (1):\n  node 3 "Agent Assigned?", exit yes, to node 15 (delay)', text)
+        self.assertNotIn("Lines removed", text)
+
+    def test_a_changed_exit_is_caught_though_the_line_keeps_its_id(self):
+        html_text = self.edited('data-fake-fiber-handle="no"', 'data-fake-fiber-handle="yes"')
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 1, text)
+        self.assertIn('Lines removed (1):\n  node 3 "Agent Assigned?", exit no, to node 14', text)
+        self.assertIn('Lines added (1):\n  node 3 "Agent Assigned?", exit yes, to node 14', text)
+
+    def test_an_exit_the_page_did_not_show_is_named_not_passed_as_checked(self):
+        rc, text = self.diff(self.snapshot(), self.parts(self.canvas_html))
+        self.assertEqual(rc, 0, text)
+        self.assertIn("Exits not read from the canvas (1)", text)
+        self.assertIn('node 3 "Agent Assigned?", exit yes, to node 16', text)
+        self.assertNotIn("every line and every node on the canvas matches", text)
+
+    def test_two_ids_that_share_their_first_characters_stay_two(self):
+        twin = N[14][:-1] + "5"
+        journey = json.loads(json.dumps(V1).replace(N[15], twin))
+        html_text = self.canvas_html.replace(N[15], twin)
+        snap = self.snapshot(journey)
+        rc, text = self.diff(snap, self.parts(html_text))
+        self.assertEqual(rc, 0, text)
+        moved = html_text.replace(f'aria-label="Edge from {N[16]} to {N[14]}"', f'aria-label="Edge from {N[16]} to {twin}"')
+        rc, text = self.diff(snap, self.parts(moved))
+        self.assertEqual(rc, 1, text)
+        self.assertIn('Lines added (1):\n  node 16 "Set Booking Details" to node 15 (delay)', text)
+
+    def test_a_line_to_a_node_that_is_not_drawn_keeps_its_end(self):
+        html_text = self.edited(f'<div class="react-flow__node react-flow__node-delay" data-id="{N[15]}"', '<div class="off"')
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 1, text)
+        self.assertIn("Nodes in the snapshot not on the canvas (1)", text)
+        self.assertNotIn("Lines ", text)
+
+    def test_large_journeys_fit_the_tool_and_the_full_read_does_not(self):
+        for node_count, line_count, handles in ((60, 90, True), (60, 90, False), (130, 200, True), (400, 700, False)):
+            with self.subTest(nodes=node_count, lines=line_count, handles=handles):
+                journey = made_up_journey(node_count, line_count)
+                html_text = canvas_of(journey, handles)
+                texts = self.parts(html_text)
+                for t in texts:
+                    self.assertNotRegex(t, r"TRUNCATED|BLOCKED")
+                    self.assertLess(len(t), 25000)
+                if node_count < 400:
+                    self.assertEqual(len(texts), 1)
+                else:
+                    self.assertGreater(len(texts), 1)
+                snap = os.path.join(self.tmp, f"snap-{node_count}-{handles}.json")
+                rc, text = run("snap", self.write("made-up.json", journey), snap)
+                self.assertEqual(rc, 0, text)
+                rc, text = self.diff(snap, reversed(texts))
+                self.assertEqual(rc, 0, text[:600])
+                full = self.tool(html_text, "")
+                self.assertIn("TRUNCATED", full)
+                self.assertEqual(self.diff(snap, [full])[0], 2)
+
+    def many_parts(self):
+        journey = made_up_journey(400, 700)
+        return self.snapshot(journey), self.parts(canvas_of(journey)), journey
+
+    def test_a_part_left_out_is_refused_and_named(self):
+        snap, texts, _ = self.many_parts()
+        self.assertGreater(len(texts), 2)
+        rc, text = self.diff(snap, texts[:1] + texts[2:])
+        self.assertEqual(rc, 2, text)
+        self.assertIn(f"part 2 of {len(texts)}", text)
+        self.assertNotIn("No differences", text)
+
+    def test_a_part_given_twice_is_refused(self):
+        snap, texts, _ = self.many_parts()
+        rc, text = self.diff(snap, texts + texts[:1])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("part 1", text)
+
+    def test_parts_of_two_reads_are_refused(self):
+        snap, texts, journey = self.many_parts()
+        first, second = journey["flow"][-1], journey["flow"][-2]
+        first["target"], second["target"] = second["target"], first["target"]
+        later = self.parts(canvas_of(journey))
+        self.assertEqual(len(later), len(texts))
+        rc, text = self.diff(snap, texts[:-1] + later[-1:])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("different reads", text)
+
+    def test_a_part_saved_with_a_row_changed_or_dropped_is_refused(self):
+        snap = self.snapshot()
+        good = self.compact(self.parts(self.canvas_html)[0])
+        for name, old, new in (("a changed exit", "|:no", "|:yes"), ("a dropped row", "\nl|1|2|-", ""), ("a cut row", "|:no", "")):
+            with self.subTest(name):
+                rows = [r.replace(old, new) for r in good["rows"]]
+                self.assertNotEqual(rows, good["rows"], good["rows"])
+                rc, text = self.diff(snap, [json.dumps({**good, "rows": rows})])
+                self.assertEqual(rc, 2, text)
+                self.assertNotIn("No differences", text)
+        for broken in ({**good, "rows": None}, {**good, "parts": 0}, {**good, "part": "1"}, {**good, "check": None}, {**good, "rows": [7]}):
+            rc, text = self.diff(snap, [json.dumps(broken)])
+            self.assertEqual(rc, 2, text)
+            self.assertNotIn("Traceback", text)
+
+    def test_a_label_the_tool_would_blank_is_left_out_and_is_no_difference(self):
+        snap = self.snapshot()
+        for label in ("pick a=made-up; b=2", "?a=made-up&b=2", "a=made-up " + "x" * 90 + ";", "abc.def.madeup", "abcdefMADEUP0123456789"):
+            with self.subTest(label):
+                html_text = self.edited("<div>Delay</div><div>7 days</div><span>15</span>", html.escape(label))
+                texts = self.parts(html_text, url=EDITOR_URL + "?tab=1&view=2")
+                self.assertNotIn("BLOCKED", texts[0])
+                self.assertNotRegex(texts[0], "(?i)made-?up")
+                self.assertIn("(left out: looks like ", texts[0])
+                rc, text = self.diff(snap, texts)
+                self.assertEqual(rc, 0, text)
+        self.assertIn("(left out: looks like cookie or query text)", self.parts(self.edited("7 days", "a=1; b"))[0])
+
+    def test_labels_that_only_together_look_like_a_query_all_come_through(self):
+        html_text = self.edited("7 days", "Wait = 7").replace("Update Tasks in Queue", "R&amp;D; tasks 100% | x")
+        texts = self.parts(html_text)
+        self.assertNotIn("BLOCKED", texts[0])
+        self.assertIn("Wait = 7", texts[0])
+        self.assertIn("R&D; tasks", texts[0])
+        rc, text = self.diff(self.snapshot(), texts)
+        self.assertEqual(rc, 0, text)
+
+    def test_an_id_or_an_exit_the_tool_would_blank_refuses_the_read_without_showing_it(self):
+        snap = self.snapshot()
+        bad = "a=made-up&amp;b=2"
+        for name, html_text in (("node id", self.canvas_html.replace(N[15], bad)),
+                                ("node id", self.canvas_html.replace(N[15], "abcdefMADEUP0123456789")),
+                                ("exit", self.edited('data-fake-fiber-handle="no"', f'data-fake-fiber-handle="{bad}"')),
+                                ("line id", self.edited("rf__edge-e0000005-0000-4000-8000-000000000005", f"rf__edge-{bad}"))):
+            with self.subTest(name):
+                text = self.tool(html_text, "{part: 1}")
+                self.assertNotIn("BLOCKED", text)
+                self.assertNotRegex(text, "(?i)made-?up")
+                rc, said = self.diff(snap, [text])
+                self.assertEqual(rc, 2, said)
+                self.assertRegex(said, f"{name} on this canvas looks like (cookie or query text|encoded data or a key)")
+
+    def test_unreadable_text_the_tool_would_blank_is_left_out(self):
+        html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', 'aria-label="a=made-up; b=2"')
+        text = self.tool(html_text, "{part: 1}")
+        self.assertNotRegex(text, "BLOCKED|made-up")
+        rc, said = self.diff(self.snapshot(), [text])
+        self.assertEqual(rc, 2, said)
+        self.assertIn("(left out: looks like cookie or query text)", said)
+        self.assertIn("e0000005", said)
+
+    def test_an_unreadable_label_cut_inside_an_emoji_is_still_reported(self):
+        snap = self.snapshot()
+        for lead in ("x", "xx"):
+            with self.subTest(lead):
+                html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', f'aria-label="{lead}{chr(0x1F600) * 150}"')
+                text = self.tool(html_text, "{part: 1}")
+                "".join(self.compact(text)["rows"]).encode("utf-8")
+                rc, said = self.diff(snap, [text])
+                self.assertEqual(rc, 2, said)
+                self.assertIn("could not read", said)
+
+    def test_an_id_with_an_emoji_comes_back_whole(self):
+        odd = "node" + chr(0x1F600)
+        journey = json.loads(json.dumps(V1).replace(N[15], odd))
+        rc, text = self.diff(self.snapshot(journey), self.parts(self.canvas_html.replace(N[15], odd)))
+        self.assertEqual(rc, 0, text)
+
+    def test_ids_with_the_marks_the_rows_use_come_back_whole(self):
+        odd = "a|b<c>%=é"
+        journey = json.loads(json.dumps(V1).replace(N[15], odd))
+        html_text = self.canvas_html.replace(N[15], html.escape(odd))
+        rc, text = self.diff(self.snapshot(journey), self.parts(html_text))
+        self.assertEqual(rc, 0, text)
+
+    def test_a_line_it_cannot_read_is_an_error(self):
+        html_text = self.edited(f'aria-label="Edge from {N[14]} to {N[15]}"', "")
+        rc, text = self.diff(self.snapshot(), self.parts(html_text))
+        self.assertEqual(rc, 2, text)
+        self.assertIn("e0000005", text)
+
+    def test_a_page_with_no_canvas_is_an_error(self):
+        rc, text = self.diff(self.snapshot(), [self.tool("<p>Loading</p>", "{part: 1}")])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("no React Flow canvas", text)
+
+    def test_options_it_does_not_know_are_an_error(self):
+        snap = self.snapshot()
+        for options in ("{part: 2}", "{part: 0}", "{part: '1'}", "{compact: true}", "1", "null"):
+            with self.subTest(options):
+                rc, text = self.diff(snap, [self.tool(self.canvas_html, options)])
+                self.assertEqual(rc, 2, text)
+                self.assertRegex(text, r"there is no part 2|run the compact read as \{part: 1\}")
+
+    def test_a_canvas_of_another_journey_is_an_error(self):
+        texts = self.parts(self.canvas_html, url=EDITOR_URL[:-1] + "1")
+        rc, text = self.diff(self.snapshot(), texts)
+        self.assertEqual(rc, 2, text)
+
+    def test_several_files_are_only_for_the_parts_of_a_compact_read(self):
+        rc, text = self.diff(self.snapshot(), [json.dumps(V1), json.dumps(V1)])
+        self.assertEqual(rc, 2, text)
+        self.assertIn("parts", text)
+
+
+class ClickPoint(ToolRead):
+    def page(self, over="", node_rect="400,300,200,100", inside=""):
+        return (f'<div class="react-flow__node" data-id="{N[14]}" data-fake-rect="{node_rect}"><span>Update Tasks</span>{inside}</div>'
+                f'<div class="react-flow__node" data-id="{N[15]}" data-fake-rect="700,300,100,50">7 days</div>{over}')
+
+    def click(self, html_text, node=N[14]):
+        return json.loads(self.tool(html_text, json.dumps(node), script=CLICK_SCRIPT))
+
+    def test_a_clear_node_gives_its_middle(self):
+        out = self.click(self.page())
+        self.assertEqual((out["x"], out["y"]), (500, 350), out)
+        self.assertEqual((out["viewportWidth"], out["viewportHeight"]), (1000, 800))
+        self.assertIn("Update Tasks", out["label"])
+
+    def test_a_delete_button_over_the_middle_is_avoided(self):
+        out = self.click(self.page('<button class="edgebutton" data-fake-layer="5" data-fake-rect="485,335,30,30">x</button>'))
+        self.assertNotIn("error", out)
+        self.assertTrue(400 < out["x"] < 600 and 300 < out["y"] < 400, out)
+        self.assertFalse(480 < out["x"] < 520 and 330 < out["y"] < 370, out)
+
+    def test_a_button_diagonally_beside_the_middle_is_avoided(self):
+        for left, top in ((503, 353), (467, 353), (503, 317), (467, 317)):
+            with self.subTest(left=left, top=top):
+                out = self.click(self.page(f'<button data-fake-layer="5" data-fake-rect="{left},{top},30,30">x</button>'))
+                self.assertNotIn("error", out)
+                near = out["x"] + 4 >= left and out["x"] - 4 < left + 30 and out["y"] + 4 >= top and out["y"] - 4 < top + 30
+                self.assertFalse(near, out)
+
+    def test_a_cover_or_a_label_the_tool_would_blank_is_left_out_of_the_answer(self):
+        for said in ("remove a=made-up", "abcdefMADEUP0123456789", "abc.def.madeup"):
+            with self.subTest(said):
+                cover = f'<button aria-label="{said}" data-fake-layer="5" data-fake-rect="390,290,220,120">x</button>'
+                out = self.click(self.page(cover).replace("Update Tasks", said))
+                self.assertIn("In the way: <button>", out["error"])
+                self.assertNotRegex(json.dumps(out), "(?i)made-?up|BLOCKED")
+                self.assertIn("left out", out["label"])
+        out = self.click(self.page().replace("Update Tasks", "a=made-up"))
+        self.assertEqual((out["x"], out["y"]), (500, 350))
+        self.assertNotIn("made-up", out["label"])
+
+    def test_a_control_inside_the_node_is_avoided(self):
+        for inside in ('<button data-fake-rect="485,335,30,30">x</button>',
+                       '<div class="react-flow__handle" data-fake-rect="485,335,30,30"></div>'):
+            out = self.click(self.page(inside=inside))
+            self.assertNotIn("error", out)
+            self.assertFalse(480 < out["x"] < 520 and 330 < out["y"] < 370, out)
+
+    def test_a_covered_node_gives_no_point_and_names_the_cover(self):
+        out = self.click(self.page('<button class="edgebutton" data-fake-layer="5" data-fake-rect="390,290,220,120">x</button>'))
+        self.assertNotIn("x", out)
+        self.assertIn("edgebutton", out["error"])
+
+    def test_a_node_off_the_screen_gives_no_point(self):
+        out = self.click(self.page(node_rect="1200,300,200,100"))
+        self.assertNotIn("x", out)
+        self.assertIn("off the screen", out["error"])
+
+    def test_an_unknown_node_or_none_gives_no_point(self):
+        for node in ("nope", None, ""):
+            out = self.click(self.page(), node)
+            self.assertNotIn("x", out)
+            self.assertIn("error", out)
 
 
 if __name__ == "__main__":
