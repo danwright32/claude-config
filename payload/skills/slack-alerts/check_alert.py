@@ -50,6 +50,7 @@ RULES = (
     "time-format", "emoji", "dash", "capitals", "machine-plural", "issue-ref", "raw-id",
     "phone-number", "filler",
 )
+NEVER_EXEMPT = ("empty", "phone-number")
 
 # Characters the style rules ban from source are built by code point, so this file holds none.
 BULLET = chr(0x2022)
@@ -156,15 +157,17 @@ ESCAPED_PLUS = re.compile(r"%2b|\\u002b|&#43;", re.I)
 ESCAPED_SPACE = re.compile(r"\\[nrt]|%20")
 HIDDEN_ADDRESS = re.compile(r"<https?://[^|>\s]+\|")
 SHOWN_ADDRESS = re.compile(r"https?://[^\s>|]+")
-SLACK_REFERENCE = re.compile(r"<[@#!][^>|]*\|?")
+SLACK_REFERENCE = re.compile(
+    r"<(?:(?:@[UW][A-Z0-9]+|#[CDG][A-Z0-9]+|!here|!channel|!everyone|!subteam\^[A-Z0-9]+)(?=[|>])|!date\^\d+(?=\^))"
+)
 SINGLE_STAR = re.compile(r"(?<!\*)\*(?!\*)")
 DIGIT_GAP = r"(?:(?:[^\S\n]?[./()\-\u2010-\u2015\u2212]){1,3}[^\S\n]?|[^\S\n])"
 MORE_DIGITS = r"\d(?:" + DIGIT_GAP + r"?\d){" + str(FULL_NUMBER_DIGITS - 1) + ",}"
 PLUS_NUMBER = re.compile(r"(?<!\w)\+[^\S\n]?\(?" + MORE_DIGITS)
 LONG_NUMBER = re.compile(r"(?<!\d)" + MORE_DIGITS)
 AREA_NUMBER = re.compile(
-    r"(?<!\w)(?<!\d[.,\-])(?:1" + DIGIT_GAP + r"?)?\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d"
-    + DIGIT_GAP + r"?\d{4}(?!\w|[.\-]\d)"
+    r"(?<!\w)(?<!\d\.)(?:1" + DIGIT_GAP + r"?)?\(?[2-9]\d\d" + DIGIT_GAP + r"?[2-9]\d\d"
+    + DIGIT_GAP + r"?\d{4}(?!\w|\.(?!0\b)\d)"
 )
 EXTENSION = re.compile(r"(?<=\d{4})(?:x|ext)\.? ?\d{1,6}(?!\w)", re.I)
 YEAR_DIGITS, MONTH_DIGITS, DAY_DIGITS = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])"
@@ -177,6 +180,9 @@ MOMENT = re.compile(
 )
 MONEY = re.compile(r"[$\u20ac\u00a3\u00a5]\s?\d[\d,.]*")
 SERVER_ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+QUOTED_NUMBER = re.compile(
+    MOMENT.pattern + "|" + SERVER_ADDRESS.pattern + "|(?i:" + RAW_ID.pattern + r")|(?P<number>(?:\+ ?)?\(?" + MORE_DIGITS + ")"
+)
 
 
 def plain(text):
@@ -193,13 +199,38 @@ def without_id(match):
     return ";" if digits >= ID_DIGITS and any(letter.isalpha() for letter in word) else word
 
 
+def unescaped(text):
+    return ESCAPED_SPACE.sub(" ", ESCAPED_PLUS.sub("+", UNSEEN.sub("", text)))
+
+
+def on_one_line(text):
+    return re.sub(r"[^\S\n]+", " ", SINGLE_STAR.sub("", text))
+
+
+def digits_of(text):
+    return "".join(letter for letter in text if letter.isdigit())
+
+
+def without_quoted_number(match):
+    if not match.group("number"):
+        return match.group(0)
+    return f"(number ending {digits_of(match.group('number'))[-LAST_DIGITS_SHOWN:]})"
+
+
+def masked(said):
+    readable = on_one_line(unescaped(said))
+    hidden = QUOTED_NUMBER.sub(without_quoted_number, readable)
+    if full_number(hidden):
+        return re.sub(r"\d", "*", hidden)
+    return said if hidden == readable else hidden
+
+
 def full_number(text):
-    text = ESCAPED_SPACE.sub(" ", ESCAPED_PLUS.sub("+", UNSEEN.sub("", text)))
-    text = SLACK_REFERENCE.sub(";", HIDDEN_ADDRESS.sub("<", text))
+    text = SLACK_REFERENCE.sub(";", HIDDEN_ADDRESS.sub("<", unescaped(text)))
     for at, part in enumerate(CODE_PART.split(text)):
         in_code = at % 2 == 1
         if not in_code:
-            part = re.sub(r"[^\S\n]+", " ", SINGLE_STAR.sub("", part))
+            part = on_one_line(part)
         part = MOMENT.sub(";", EXTENSION.sub("", RAW_ID.sub(";", part)))
         found = PLUS_NUMBER.search(part)
         if not found:
@@ -207,7 +238,7 @@ def full_number(text):
             prose = SERVER_ADDRESS.sub(";", re.sub(r"\w+", without_id, part))
             found = AREA_NUMBER.search(part) if in_code else LONG_NUMBER.search(prose)
         if found:
-            return "".join(letter for letter in found.group(0) if letter.isdigit())
+            return digits_of(found.group(0))
     return ""
 
 
@@ -280,8 +311,8 @@ def parse_record(text, alert_keys, source="the record"):
         if what == "exempt":
             if len(rest) != 1:
                 raise RecordError(f"{where}: an exemption names exactly one rule")
-            if rest[0] not in RULES or rest[0] == "empty":
-                raise RecordError(f'{where}: "{rest[0]}" is not a rule an alert can be exempted from ({", ".join(r for r in RULES if r != "empty")})')
+            if rest[0] not in RULES or rest[0] in NEVER_EXEMPT:
+                raise RecordError(f'{where}: "{rest[0]}" is not a rule an alert can be exempted from ({", ".join(r for r in RULES if r not in NEVER_EXEMPT)})')
             entry = "exempt " + rest[0]
         elif what in ALLOWANCES:
             if rest:
@@ -507,7 +538,7 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None):
             break
 
     # An exemption the record holds for this alert lifts that one rule and no other.
-    return [(rule, found[rule]) for rule in RULES if rule in found and "exempt " + rule not in allowances]
+    return [(rule, masked(found[rule])) for rule in RULES if rule in found and "exempt " + rule not in allowances]
 
 
 def main(argv=None):

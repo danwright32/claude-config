@@ -565,6 +565,7 @@ BAD_RECORDS = [
     ("an exemption naming a rule that does not exist", "2026-11-18 page-watch exempt bare-urls", "bare-urls"),
     ("an exemption naming no rule", "2026-11-18 page-watch exempt", "line 1"),
     ("an exemption from saying anything at all", "2026-11-18 page-watch exempt empty", "line 1"),
+    ("an exemption from the phone number rule", "2026-11-18 page-watch exempt phone-number", "line 1"),
     ("a file that is not text", "2026-11-18 page-watch exempt bare-url\n" + chr(0) + "x", "line 2"),
     ("an exemption naming two rules", "2026-11-18 page-watch exempt bare-url link-count", "line 1"),
     ("a key the project does not post", "# a comment first\n2026-11-18 page-wacth exempt bare-url", "line 2"),
@@ -1112,6 +1113,21 @@ NOT_A_PHONE = {
 }
 
 
+REPEATED = "<https://example.com/c/{}|Open caller>"
+QUOTING_A_NUMBER = [
+    ("first-line-title", alert("*Texting 212-555-0147*"), ()),
+    ("first-line-title", alert(f"*The text to {PHONE} notice*"), ()),
+    ("first-line-title", alert(f"*Texting {ISOLATE}+1 (212) 555-0147{END_ISOLATE} notice*"), ()),
+    ("app-name", alert("*212-555-0147 Desk could not send a text today*"), ("212-555-0147 Desk",)),
+    ("link-label", alert(LEAD, link="<https://example.com/c/1|Call 212-555-0147>"), ()),
+    ("link-label", alert(LEAD, link=f"<https://example.com/c/1|{PHONE}>"), ()),
+    ("link-label", alert(LEAD, link="<https://example.com/c/1|Call 212%20555%200147>"), ()),
+    ("link-repeat", alert(LEAD, REPEATED.format("2125550147"), link=REPEATED.format("2125550147/")), ()),
+    ("link-repeat", alert(LEAD, REPEATED.format("%2B12125550147"), link=REPEATED.format("%2B12125550147/")), ()),
+    ("issue-ref", alert(LEAD, "It is the same fault as #2125550147."), ()),
+]
+
+
 def phone_failure(text):
     return dict(check_alert.check(text, "alert")).get("phone-number", "")
 
@@ -1185,9 +1201,79 @@ class PhoneNumbers(unittest.TestCase):
         self.assertIn("FAIL phone-number", result.stdout)
         self.assertNotIn("2125550147", result.stdout + result.stderr)
 
+    def test_no_rule_that_quotes_the_message_repeats_a_full_number(self):
+        for rule, text, apps in QUOTING_A_NUMBER:
+            with self.subTest(rule=rule, text=text):
+                said = dict(check_alert.check(text, "alert", apps=apps))
+                self.assertIn(rule, said)
+                self.assertNotIn("2125550147", re.sub(r"\D", "", " ".join(said.values())))
+                self.assertIn("ending 0147", said[rule])
+
+    def test_the_command_line_never_prints_a_number_another_rule_quotes(self):
+        for rule, text, apps in QUOTING_A_NUMBER:
+            with self.subTest(rule=rule, text=text):
+                result = run(["--kind", "alert"] + [word for app in apps for word in ("--app", app)], text)
+                self.assertIn(f"FAIL {rule}", result.stdout)
+                self.assertNotIn("2125550147", re.sub(r"\D", "", result.stdout + result.stderr))
+
+    def test_a_masked_failure_still_says_which_text_it_means(self):
+        said = dict(check_alert.check(alert(LEAD, link="<https://example.com/c/1|Call 212-555-0147>"), "alert"))
+        self.assertIn('"Call (number ending 0147)" is neither', said["link-label"])
+
+    def test_nothing_the_rule_would_refuse_is_left_in_a_failure(self):
+        text = alert("*Texting 21255501x12 47 notice*")
+        said = dict(check_alert.check(text, "alert"))
+        self.assertEqual(check_alert.full_number(said["first-line-title"]), "")
+        self.assertIn('"Texting ', said["first-line-title"])
+
+    def test_a_date_a_failure_quotes_is_left_as_written(self):
+        said = dict(check_alert.check(alert("*Report 2026-12-28 04:48:47*"), "alert"))
+        self.assertIn('"Report 2026-12-28 04:48:47" is a title', said["first-line-title"])
+
+    def test_a_number_beside_other_values_in_code_fails(self):
+        for answer in ("1042,2125550147,failed", "[1,2125550147]", "1042-2125550147", "2125550147-1042",
+                       "2125550147,1042", "row 7, 212-555-0147, failed", '{"to":2125550147.0}'):
+            for text in (alert(LEAD, FENCE + answer + FENCE), alert(LEAD, f"The answer was `{answer}` today.")):
+                with self.subTest(text=text):
+                    self.assertTrue(phone_failure(text))
+
+    def test_a_decimal_in_code_passes(self):
+        for answer in ("0.2125550147", "3.2125550147", "2125550147.25"):
+            with self.subTest(answer=answer):
+                self.assertEqual(phone_failure(alert(LEAD, FENCE + answer + FENCE)), "")
+
+    def test_only_a_real_slack_reference_is_left_out(self):
+        for text in (
+            alert(LEAD, FENCE + f"<!-- caller {PHONE} -->" + FENCE),
+            alert(LEAD, FENCE + f"<!doctype\ncaller {PHONE}\n>" + FENCE),
+            alert(LEAD, f"<#caller {PHONE}>"),
+            alert(LEAD, "<@2125550147>"),
+            alert(LEAD, link="<https://example.com/c/1|@2125550147>"),
+            alert(LEAD, link="<https://example.com/c/1|#2125550147>"),
+            alert(LEAD, "<!date^1734567890^Call 212-555-0147 {date}|Dec 18>"),
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(phone_failure(text))
+
+    def test_every_real_slack_reference_passes(self):
+        for reference in ("<@U2125550147>", "<@W2125550147|maya>", "<#C2125550147>", "<#C2125550147|field-ops>",
+                          "<!here>", "<!channel>", "<!everyone>", "<!here|here>", "<!subteam^S2125550147|@ops>",
+                          "<!date^2125550147^{date} at {time}^https://example.com/2125550147|Dec 18>"):
+            with self.subTest(reference=reference):
+                self.assertEqual(phone_failure(alert(LEAD, f"It went to {reference} today.")), "")
+
+    def test_no_record_can_exempt_an_alert_from_the_rule(self):
+        with self.assertRaises(check_alert.RecordError) as raised:
+            recorded("2026-11-18 page-watch exempt phone-number")
+        self.assertIn('"phone-number" is not a rule', str(raised.exception))
+        with self.assertRaises(check_alert.RecordError) as listing:
+            recorded("2026-11-18 page-watch exempt bare-urls")
+        self.assertNotIn("phone-number", str(listing.exception))
+        self.assertIn("raw-id", str(listing.exception))
+
     def test_the_skill_states_the_line(self):
         flat = " ".join(skill_text().split())
-        for words in ("10 or more digits", "last 4 digits", "phone-number"):
+        for words in ("10 or more digits", "last 4 digits", "any rule but `phone-number`"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
 
