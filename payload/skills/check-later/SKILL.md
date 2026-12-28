@@ -148,14 +148,16 @@ drafts of about 300 words (some 1,800 characters) overflowed the list. Its parts
      change. The row stays at `In progress` while his answer is open, and goes to `Done` only once
      every follow on Dan approved in it is finished (Dan, 2026-10-23).
    - A row that needs another look, as when it found data too thin to call, keeps its record id and
-     gets a new Start Date, Status `Waiting` and Reminder Saved unticked. It is never replaced by a
-     second row.
+     gets a new Start Date, Status `Waiting` and Reminder Saved unticked. It is never set to `Done`
+     and never replaced by a second row. The session that moves the date tells Dan the new date and
+     pins the reminder card as step 8 says, with the row's own Link, since the reminder he set was
+     for the old date.
 
    The sentence names the row by its record id and the list id, never by its Task, because a text
-   match can find no row or the wrong one: `Then with slack_update_list_record set row <record id>
-   on list F0CB5JMEM2P, column people: In progress as you report; Done, without asking me, once no
-   follow on awaits my approval or your work; to look again later, Waiting with a new Start Date
-   and Reminder Saved unticked.` The record id does not exist until the row is added, so the draft
+   match can find no row or the wrong one: `With slack_update_list_record set row <record id>
+   on list F0CB5JMEM2P, column people: In progress as you report; another look or no call: Waiting,
+   never Done, new Start Date, untick Reminder Saved, do check-later step 8; else Done, without
+   asking me, once no follow on is open.` The record id does not exist until the row is added, so the draft
    carries `<record id>` and step 7 fills it in; an update to an existing row (step 5) uses that
    row's id from the start.
 

@@ -84,7 +84,7 @@ check "the closing part moves Status to In progress on reporting" \
   "$(grep -qF 'Status to `In progress`' <<< "$step4" && echo ok || echo "no In progress step")"
 check "the closing part moves Status to Done" \
   "$(grep -qF 'to `Done`' <<< "$step4" && echo ok || echo "no Done step")"
-row_text="$(grep -oE 'Then with slack_update_list_record set row <record id>[^`]*' <<< "$step4" | head -1)"
+row_text="$(grep -oE '[^`]*[Ww]ith slack_update_list_record set row <record id>[^`]*' <<< "$step4" | head -1)"
 in_step4() {
   check "$1" "$(grep -qF -- "$2" <<< "$step4" && echo ok || echo "no '$2' in step 4")"
 }
@@ -103,10 +103,13 @@ in_step4 "a check whose data was too thin to call counts as needing another look
   'data too thin to call'
 in_row "the row itself says Done needs no question" 'Done, without asking me,'
 in_row "the row itself holds Done while a follow on is open" \
-  'once no follow on awaits my approval or your work'
-in_row "the row itself says another look moves its date" \
-  'to look again later, Waiting with a new Start Date and Reminder Saved unticked'
-kept_whole="Check #2220 in Bidspoke: read the issue and its comment headed Check later, 2026-10-23. Tell me in plain words whether the gate passed, and post it on #2220 as a comment. Ask me with a picker before closing, deleting, rolling back or changing a setting, and propose a short numbered plan for my approval before building. $row_text"
+  'once no follow on is open'
+in_row "the row itself says no call means Waiting with a new date, never Done" \
+  'another look or no call: Waiting, never Done, new Start Date, untick Reminder Saved'
+in_row "the row itself sends a moved date to the reminder card" 'do check-later step 8;'
+in_step4 "whoever moves the date tells Dan and pins the reminder card" \
+  'tells Dan the new date and pins the reminder card as step 8 says'
+kept_whole="Check #2220 in Bidspoke: read the issue and its comment headed Check later, 2026-10-23. Tell me in plain words whether the gate passed, and post it on #2220 as a comment. Ask me with a picker before closing, deleting, rolling back or changing a setting, and propose a short numbered plan for my approval before building. ${row_text/<record id>/Rec0123456789}"
 check "the parts a long draft keeps whole fit in 600 characters with the closing sentence" \
   "$([ -n "$row_text" ] && [ "${#kept_whole}" -le 600 ] && echo ok || echo "${#kept_whole} characters, closing sentence: ${row_text:-none found}")"
 check "the row no longer leaves a check with no call at In progress" \
